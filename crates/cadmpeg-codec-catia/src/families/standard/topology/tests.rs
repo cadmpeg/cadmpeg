@@ -1,18 +1,12 @@
 use super::{incidence_cycles, solve_boundary_orientation_constraints, StandardTopologyDraft};
 use std::collections::HashMap;
 
-fn duplicate_face_slot_fixture(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-) -> Result<Option<Vec<[usize; 2]>>, cadmpeg_core::CodecError> {
-    use super::{
-        complete_duplicate_face_slots, EdgeBoundaryLayout, EdgeRow, StandardIncidenceSearch,
-    };
+/// `count` admitted rows, each with one handle at both ends.
+fn self_loop_rows(count: u32) -> Vec<super::EdgeRow> {
+    use super::{EdgeBoundaryLayout, EdgeRow};
 
-    let rows = (0..3)
+    (0..count)
         .map(|handle| {
-            assert!(
-                EdgeRow::new(0, vec![handle], EdgeBoundaryLayout::CompleteBoundaryRun).is_none()
-            );
             EdgeRow::new(
                 1,
                 vec![handle, handle],
@@ -20,7 +14,20 @@ fn duplicate_face_slot_fixture(
             )
             .expect("admitted edge row")
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+fn duplicate_face_slot_fixture(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+) -> Result<Option<Vec<[usize; 2]>>, cadmpeg_core::CodecError> {
+    use super::{
+        complete_duplicate_face_slots, EdgeBoundaryLayout, EdgeRow, StandardIncidenceSearch,
+    };
+
+    for handle in 0..3 {
+        assert!(EdgeRow::new(0, vec![handle], EdgeBoundaryLayout::CompleteBoundaryRun).is_none());
+    }
+    let rows = self_loop_rows(3);
     complete_duplicate_face_slots(
         ctx,
         &rows,
@@ -166,20 +173,9 @@ fn ambiguous_duplicate_face_fixture(
     edge_classes: Option<&[usize]>,
     mesh_bytes: Option<&[u8]>,
 ) -> Result<Option<Vec<[usize; 2]>>, cadmpeg_core::CodecError> {
-    use super::{
-        complete_duplicate_face_slots, EdgeBoundaryLayout, EdgeRow, StandardIncidenceSearch,
-    };
+    use super::{complete_duplicate_face_slots, StandardIncidenceSearch};
 
-    let rows = (0..4)
-        .map(|handle| {
-            EdgeRow::new(
-                1,
-                vec![handle, handle],
-                EdgeBoundaryLayout::CompleteBoundaryRun,
-            )
-            .expect("admitted edge row")
-        })
-        .collect::<Vec<_>>();
+    let rows = self_loop_rows(4);
     complete_duplicate_face_slots(
         ctx,
         &rows,

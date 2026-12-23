@@ -55,6 +55,31 @@ pub(crate) fn points(coordinates: [[f64; 3]; 2]) -> [cadmpeg_ir::units::FinitePo
     coordinates.map(point)
 }
 
+/// Parses the topology graph of a generated stream.
+#[track_caller]
+pub(crate) fn parsed_graph(bytes: &[u8]) -> crate::families::b5::graph::B5Graph {
+    crate::test_support::with_service_context(|ctx| {
+        crate::families::b5::graph::parse(ctx, bytes, &mut crate::nurbs::LaneRefusals::new())
+    })
+    .expect("parse the graph")
+    .expect("generated topology")
+}
+
+/// Asserts the identities and positions of the generated native vertex chain.
+#[track_caller]
+pub(crate) fn assert_native_vertex_chain(
+    vertices: impl Iterator<Item = (u32, cadmpeg_ir::units::FinitePoint3)>,
+) {
+    let (identities, points): (Vec<_>, Vec<_>) = vertices
+        .map(|(identity, point)| (identity, coordinates(point)))
+        .unzip();
+    assert_eq!(identities, [600, 601, 602]);
+    assert_eq!(
+        points,
+        vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+    );
+}
+
 /// The coordinates of an admitted fixture point.
 pub(crate) fn coordinates(point: cadmpeg_ir::units::FinitePoint3) -> [f64; 3] {
     point.get().into()

@@ -3398,6 +3398,7 @@ mod route_tests {
     use crate::families::e5::records::E5Surface;
     use crate::families::e5::support::{E5CurveSupport, E5CurveSupportKind};
     use crate::test_support::test_e5::affine_support;
+    use crate::test_support::test_geometry::{cylinder, line_pcurve, xy_plane};
 
     use cadmpeg_ir::document::CadIr;
 
@@ -4542,46 +4543,71 @@ mod route_tests {
         .is_none());
     }
 
-    #[test]
-    fn e5_cylinder_isoparametric_boundary_lifts_to_circle_carrier() {
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-            )
-            .expect("valid CylinderSurface fixture"),
-        ));
-        let pcurve = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                cadmpeg_ir::math::Point2::new(0.0, 3.0),
-                cadmpeg_ir::math::Point2::new(1.0, 0.0),
-            )
-            .expect("valid LinePcurve fixture"),
-        );
-        let native = crate::families::e5::graph::E5Pcurve::Line {
-            surface: 0,
-            origin: finite_pair([0.0, 3.0]),
-            direction: finite_pair([1.0, 0.0]),
-            range: finite_pair([0.0, std::f64::consts::FRAC_PI_2]),
-        };
-        let (curve, range) = crate::test_support::with_service_context(|ctx| {
+    /// The E5 boundary curve on `surface` with unit surface scales.
+    #[track_caller]
+    fn boundary_curve(
+        surface: &SurfaceGeometry,
+        native: &E5Pcurve,
+        pcurve: &PcurveGeometry,
+        range: [f64; 2],
+        endpoints: [Point3; 2],
+    ) -> Option<(CurveGeometry, [f64; 2])> {
+        crate::test_support::with_service_context(|ctx| {
             e5_boundary_curve(
                 ctx,
-                &surface,
-                &native,
-                &pcurve,
-                (
-                    [0.0, std::f64::consts::FRAC_PI_2],
-                    [Point3::new(2.0, 0.0, 3.0), Point3::new(0.0, 2.0, 3.0)],
-                ),
+                surface,
+                native,
+                pcurve,
+                (range, endpoints),
                 finite_pair([1.0, 1.0]),
                 &mut crate::nurbs::LaneRefusals::new(),
             )
         })
         .expect("build the E5 boundary curve")
-        .expect("cylinder boundary circle");
+    }
+
+    fn native_line(origin: [f64; 2], direction: [f64; 2], range: [f64; 2]) -> E5Pcurve {
+        E5Pcurve::Line {
+            surface: 0,
+            origin: finite_pair(origin),
+            direction: finite_pair(direction),
+            range: finite_pair(range),
+        }
+    }
+
+    /// The XY plane as E5 surface record 7 with the given parameter scales.
+    fn xy_plane_record(uv_scale: [f64; 2]) -> E5Surface {
+        E5Surface {
+            pos: 0,
+            record_id: 7,
+            geometry: xy_plane(Point3::new(0.0, 0.0, 0.0)),
+            uv_scale: finite_pair(uv_scale),
+        }
+    }
+
+    /// Lifts a quarter turn at height 3 on the radius-2 cylinder about +Z. `v_slope` is the
+    /// transverse drift of the parameter line.
+    #[track_caller]
+    fn lift_quarter_circle(v_slope: f64) -> Option<(CurveGeometry, [f64; 2])> {
+        let surface = cylinder(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        );
+        let range = [0.0, std::f64::consts::FRAC_PI_2];
+        boundary_curve(
+            &surface,
+            &native_line([0.0, 3.0], [1.0, v_slope], range),
+            &line_pcurve([0.0, 3.0], [1.0, v_slope]),
+            range,
+            [Point3::new(2.0, 0.0, 3.0), Point3::new(0.0, 2.0, 3.0)],
+        )
+    }
+
+    #[test]
+    fn e5_cylinder_isoparametric_boundary_lifts_to_circle_carrier() {
+        let (curve, range) = lift_quarter_circle(0.0).expect("cylinder boundary circle");
         assert!(
             matches!(curve, CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve))
                     if {
@@ -4598,45 +4624,8 @@ mod route_tests {
 
     #[test]
     fn e5_nearly_isoparametric_boundary_lifts_to_circle_carrier() {
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-            )
-            .expect("valid CylinderSurface fixture"),
-        ));
-        let transverse_noise = f64::EPSILON;
-        let pcurve = PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(0.0, 3.0),
-                Point2::new(1.0, transverse_noise),
-            )
-            .expect("valid LinePcurve fixture"),
-        );
-        let native = crate::families::e5::graph::E5Pcurve::Line {
-            surface: 0,
-            origin: finite_pair([0.0, 3.0]),
-            direction: finite_pair([1.0, transverse_noise]),
-            range: finite_pair([0.0, std::f64::consts::FRAC_PI_2]),
-        };
-        let (curve, _) = crate::test_support::with_service_context(|ctx| {
-            e5_boundary_curve(
-                ctx,
-                &surface,
-                &native,
-                &pcurve,
-                (
-                    [0.0, std::f64::consts::FRAC_PI_2],
-                    [Point3::new(2.0, 0.0, 3.0), Point3::new(0.0, 2.0, 3.0)],
-                ),
-                finite_pair([1.0, 1.0]),
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-        })
-        .expect("build the E5 boundary curve")
-        .expect("near-isoparametric cylinder boundary circle");
+        let (curve, _) =
+            lift_quarter_circle(f64::EPSILON).expect("near-isoparametric cylinder boundary circle");
         assert!(
             matches!(curve, CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) if { circle_curve.radius().get() == 2.0 })
         );
@@ -4789,19 +4778,7 @@ mod route_tests {
 
     #[test]
     fn e5_jet_pcurve_lowers_onto_a_plane() {
-        let surface = E5Surface {
-            pos: 0,
-            record_id: 7,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid plane fixture"),
-            )),
-            uv_scale: finite_pair([1.0, 1.0]),
-        };
+        let surface = xy_plane_record([1.0, 1.0]);
         let pcurve = jet_pcurve(
             7,
             vec![0.0, 1.0],

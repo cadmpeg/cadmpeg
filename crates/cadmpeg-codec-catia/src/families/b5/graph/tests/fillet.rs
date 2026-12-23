@@ -1,7 +1,8 @@
 use super::super::{
-    parse_supported_surface, supported_surface_parameters_match_carrier, B5Record,
+    parse_supported_surface, supported_surface_parameters_match_carrier,
     B5SupportedSurfaceParameters, B5Surface,
 };
+use crate::families::b5::graph::tests::b5_record;
 
 #[test]
 fn fillet_control_domains_and_positive_zero_are_required() {
@@ -10,13 +11,7 @@ fn fillet_control_domains_and_positive_zero_are_required() {
     payload.extend_from_slice(&[0x03, 0x05]);
     payload.extend_from_slice(&0.0f64.to_le_bytes());
     payload.extend_from_slice(&[0x01, 0x05]);
-    let record = B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x37,
-        object_id: 7,
-        payload,
-    };
+    let record = b5_record(0x37, 7, payload);
     for (slot, invalid) in [
         (0, 0x15),
         (1, 0x01),

@@ -61,26 +61,9 @@ fn decode_float_packed_stream_transfers_reference_closed_b5_topology() {
         ],
     );
     append_b5_record(&mut stream, 0x5d, 901, &[0x81, 0x81, 0x04]);
-    crate::test_support::with_service_context(|ctx| {
-        crate::families::b5::graph::parse(ctx, &stream, &mut crate::nurbs::LaneRefusals::new())
-    })
-    .expect("parse the graph")
-    .expect("generated B5 topology");
+    crate::test_support::test_b5::parsed_graph(&stream);
     let file = object_main_catpart(&stream);
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| crate::container::scan_bytes(
-            ctx,
-            file.clone()
-        ))
-        .expect("scan the container")
-        .variant,
-        Variant::FloatPackedInnerNoFbb
-    );
-
-    let mut cur = Cursor::new(file);
-    let result = CatiaCodec
-        .decode(&mut cur, &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::decode_catpart_as(file, Variant::FloatPackedInnerNoFbb);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(result.ir().geometry.faces.len(), 1);
     assert_eq!(result.ir().geometry.loops.len(), 1);
@@ -173,48 +156,25 @@ fn decode_float_packed_stream_transfers_reference_closed_b5_topology() {
         .parameter_range()
         .map(cadmpeg_ir::units::FiniteVector::get)
         == Some([0.0, 1.0])));
-    assert!(result.report().losses.iter().all(|loss| {
-        !matches!(
-            loss.code.category(),
-            cadmpeg_ir::report::loss::LossCategory::Geometry
-                | cadmpeg_ir::report::loss::LossCategory::Topology
-        ) || loss.severity != cadmpeg_ir::report::Severity::Blocking
-    }));
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    assert!(!crate::test_support::blocks_shape_transfer(result.report()));
+    crate::test_support::assert_neutral_valid(result.ir());
 }
 
 #[test]
 fn decode_float_packed_stream_transfers_a_complete_native_vertex_chain() {
     let stream = b5_closed_triangle_stream_with_native_vertex_chain();
-    let graph = crate::test_support::with_service_context(|ctx| {
-        crate::families::b5::graph::parse(ctx, &stream, &mut crate::nurbs::LaneRefusals::new())
-    })
-    .expect("parse the graph")
-    .expect("generated B5 topology");
+    let graph = crate::test_support::test_b5::parsed_graph(&stream);
     assert!(graph.complete);
     assert_eq!(graph.vertex_incidence_links.len(), 3);
     assert_eq!(graph.parameter_incidences.len(), 3);
     assert_eq!(graph.edges.len(), 3);
     assert_eq!(graph.edge_parameter_incidences.len(), 3);
-    assert_eq!(
+    crate::test_support::test_b5::assert_native_vertex_chain(
         graph
             .vertices
             .logical_vertices()
             .iter()
-            .map(|vertex| vertex.object_id)
-            .collect::<Vec<_>>(),
-        [600, 601, 602]
-    );
-    assert_eq!(
-        graph
-            .vertices
-            .logical_vertices()
-            .iter()
-            .map(|vertex| crate::test_support::test_b5::coordinates(vertex.point))
-            .collect::<Vec<_>>(),
-        vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+            .map(|vertex| (vertex.object_id, vertex.point)),
     );
 
     let result = CatiaCodec
@@ -227,16 +187,8 @@ fn decode_float_packed_stream_transfers_a_complete_native_vertex_chain() {
     assert_eq!(result.ir().geometry.faces.len(), 1);
     assert_eq!(result.ir().geometry.vertices.len(), 3);
     assert_eq!(result.ir().geometry.edges.len(), 3);
-    assert!(result.report().losses.iter().all(|loss| {
-        !matches!(
-            loss.code.category(),
-            cadmpeg_ir::report::loss::LossCategory::Geometry
-                | cadmpeg_ir::report::loss::LossCategory::Topology
-        ) || loss.severity != cadmpeg_ir::report::Severity::Blocking
-    }));
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    assert!(!crate::test_support::blocks_shape_transfer(result.report()));
+    crate::test_support::assert_neutral_valid(result.ir());
 }
 
 /// A `b5 03` object id reaches the neutral model as an unpadded decimal key, so
@@ -257,11 +209,7 @@ fn decode_float_packed_stream_transfers_topology_under_decimal_object_ids() {
         ],
     );
     append_b5_record(&mut stream, 0x5d, 901, &[0x81, 0x81, 0x04]);
-    crate::test_support::with_service_context(|ctx| {
-        crate::families::b5::graph::parse(ctx, &stream, &mut crate::nurbs::LaneRefusals::new())
-    })
-    .expect("parse the graph")
-    .expect("generated B5 topology");
+    crate::test_support::test_b5::parsed_graph(&stream);
 
     let result = CatiaCodec
         .decode(
@@ -287,16 +235,8 @@ fn decode_float_packed_stream_transfers_topology_under_decimal_object_ids() {
             .collect::<Vec<_>>(),
         ["catia:b5:edge#10", "catia:b5:edge#11", "catia:b5:edge#9"]
     );
-    assert!(result.report().losses.iter().all(|loss| {
-        !matches!(
-            loss.code.category(),
-            cadmpeg_ir::report::loss::LossCategory::Geometry
-                | cadmpeg_ir::report::loss::LossCategory::Topology
-        ) || loss.severity != cadmpeg_ir::report::Severity::Blocking
-    }));
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "findings: {:?}", validation.findings);
+    assert!(!crate::test_support::blocks_shape_transfer(result.report()));
+    crate::test_support::assert_neutral_valid(result.ir());
 }
 
 #[test]

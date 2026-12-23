@@ -4306,6 +4306,7 @@ fn source_carrier_tag(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::test_b2::b2_frame;
     use cadmpeg_ir::geometry::analytic::CylinderSurface;
 
     #[test]
@@ -4362,14 +4363,7 @@ mod tests {
             payload.extend_from_slice(&(f64::from(i)).to_le_bytes());
             payload.extend_from_slice(&(f64::from(i) * 2.0).to_le_bytes());
         }
-        let mut frame = vec![
-            0xb2,
-            0x03,
-            0x21,
-            u8::try_from(payload.len()).expect("payload length fits in u8"),
-            0x05,
-        ];
-        frame.extend_from_slice(&payload);
+        let frame = b2_frame(0x21, 0x05, &payload);
         let records = crate::wire::records::consolidated_records(&frame);
         assert_eq!(records.len(), 1);
         let (support_ref, nurbs, range) =
@@ -4396,8 +4390,7 @@ mod tests {
         for v in [0.0_f64, 1.0, 0.0, 1.0] {
             p30.extend_from_slice(&v.to_le_bytes());
         }
-        stream_no_cache.extend([0xb2, 0x03, 0x30, u8::try_from(p30.len()).unwrap(), 0x05]);
-        stream_no_cache.extend_from_slice(&p30);
+        stream_no_cache.extend(b2_frame(0x30, 0x05, &p30));
         let recs1 = crate::wire::records::consolidated_records(&stream_no_cache);
         let journal1 = AllocationJournal::new(&recs1);
         let b2_planes1: HashMap<_, _> = b2_plane_carriers_from_records(&stream_no_cache, &recs1)
@@ -4428,21 +4421,13 @@ mod tests {
         for v in [0.0_f64, 1.0, 0.0, 1.0] {
             p30_with_cache.extend_from_slice(&v.to_le_bytes());
         }
-        stream_with_cache.extend([
-            0xb2,
-            0x03,
-            0x30,
-            u8::try_from(p30_with_cache.len()).unwrap(),
-            0x05,
-        ]);
-        stream_with_cache.extend_from_slice(&p30_with_cache);
+        stream_with_cache.extend(b2_frame(0x30, 0x05, &p30_with_cache));
         let mut p31 = vec![0x09]; // base=backward 2 (addr 1)
         p31.extend_from_slice(&5.0_f64.to_le_bytes());
         for v in [0.0_f64, 0.0, 1.0, 1.0] {
             p31.extend_from_slice(&v.to_le_bytes());
         }
-        stream_with_cache.extend([0xb2, 0x03, 0x31, u8::try_from(p31.len()).unwrap(), 0x05]);
-        stream_with_cache.extend_from_slice(&p31);
+        stream_with_cache.extend(b2_frame(0x31, 0x05, &p31));
         let recs2 = crate::wire::records::consolidated_records(&stream_with_cache);
         let journal2 = AllocationJournal::new(&recs2);
         let b2_planes2: HashMap<_, _> = b2_plane_carriers_from_records(&stream_with_cache, &recs2)
@@ -4635,14 +4620,7 @@ mod tests {
             payload.extend_from_slice(&v.to_le_bytes());
         }
         payload.extend_from_slice(&[0x00, 0x07]);
-        let mut frame = vec![
-            0xb2,
-            0x03,
-            0x16,
-            u8::try_from(payload.len()).expect("payload length fits in u8"),
-            0x05,
-        ];
-        frame.extend_from_slice(&payload);
+        let frame = b2_frame(0x16, 0x05, &payload);
         let records = crate::wire::records::consolidated_records(&frame);
         let mut refusal = crate::nurbs::LaneRefusals::new();
         let curve = super::decode_compact_nurbs_curve(&frame, &[], &records[0], &mut refusal)
@@ -4892,14 +4870,7 @@ mod tests {
             payload.extend_from_slice(&v.to_le_bytes());
         }
         payload.extend_from_slice(&[0xfe, 0xff]);
-        let mut frame = vec![
-            0xb2,
-            0x03,
-            0x20,
-            u8::try_from(payload.len()).expect("payload length fits in u8"),
-            0x05,
-        ];
-        frame.extend_from_slice(&payload);
+        let frame = b2_frame(0x20, 0x05, &payload);
         let records = crate::wire::records::consolidated_records(&frame);
         let mut refusal = crate::nurbs::LaneRefusals::new();
         let (support_ref, _pcurve, range) =
@@ -4930,14 +4901,7 @@ mod tests {
             payload.extend_from_slice(&(f64::from(i)).to_le_bytes());
             payload.extend_from_slice(&(f64::from(i) * 0.5).to_le_bytes());
         }
-        let mut frame = vec![
-            0xb2,
-            0x03,
-            0x21,
-            u8::try_from(payload.len()).expect("payload length fits in u8"),
-            0x05,
-        ];
-        frame.extend_from_slice(&payload);
+        let frame = b2_frame(0x21, 0x05, &payload);
         let records = crate::wire::records::consolidated_records(&frame);
         let (support_ref, nurbs, range) =
             super::decode_u32_bspline_pcurve_payload(&payload).expect("0x21 explicit mults");
@@ -4949,51 +4913,60 @@ mod tests {
         assert!((range[1] - 2.0).abs() < TOL);
     }
 
+    /// Run `use_resolver` over `stream` with no sources and no indexed carriers.
+    fn with_resolver(
+        stream: &[u8],
+        use_resolver: impl for<'a> FnOnce(&CarrierResolver<'a>, &'a [ConsolidatedRecord]),
+    ) {
+        let records = crate::wire::records::consolidated_records(stream);
+        let journal = AllocationJournal::new(&records);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy::service();
+        let (ctx, _) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(stream, &arena, &policy)
+                .expect("test context");
+        let a5 = HashMap::new();
+        let planes = HashMap::new();
+        let cylinders = HashMap::new();
+        let cones = HashMap::new();
+        let spheres = HashMap::new();
+        let tori = HashMap::new();
+        let curves = HashMap::new();
+        let offsets = HashMap::new();
+        let jets = HashMap::new();
+        let resolver = CarrierResolver {
+            ctx: &ctx,
+            data: stream,
+            sources: &[],
+            journal: &journal,
+            a5_by_pos: &a5,
+            a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
+            b2_planes: &planes,
+            b2_cylinders: &cylinders,
+            b2_cones: &cones,
+            b2_spheres: &spheres,
+            b2_tori: &tori,
+            b2_nurbs_curves: &curves,
+            b2_offsets: &offsets,
+            compact_jets: &jets,
+        };
+        use_resolver(&resolver, &records);
+    }
+
     #[test]
     fn unproven_0x25_dual_carrier_0x82_is_refused() {
         let mut dpl = vec![0x82, 0x05, 0x05, 0x0a, 0x05, 0x00];
         for v in [0.0_f64, 1.0, 0.01, 0.0, 1.0] {
             dpl.extend_from_slice(&v.to_le_bytes());
         }
-        let mut stream = vec![0xb2, 0x03, 0x25, u8::try_from(dpl.len()).unwrap(), 0x05];
-        stream.extend_from_slice(&dpl);
-        let records = crate::wire::records::consolidated_records(&stream);
-        let journal = AllocationJournal::new(&records);
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::service();
-        let (ctx, _) =
-            cadmpeg_core::decode::DecodeContext::from_root_bytes(&stream, &arena, &policy)
-                .expect("test context");
-        let empty_a5 = HashMap::new();
-        let empty_planes = HashMap::new();
-        let empty_cyl = HashMap::new();
-        let empty_cone = HashMap::new();
-        let empty_sph = HashMap::new();
-        let empty_tor = HashMap::new();
-        let empty_curves = HashMap::new();
-        let empty_offsets = HashMap::new();
-        let empty_jets = HashMap::new();
-        let resolver = CarrierResolver {
-            ctx: &ctx,
-            data: &stream,
-            sources: &[],
-            journal: &journal,
-            a5_by_pos: &empty_a5,
-            a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-            b2_planes: &empty_planes,
-            b2_cylinders: &empty_cyl,
-            b2_cones: &empty_cone,
-            b2_spheres: &empty_sph,
-            b2_tori: &empty_tor,
-            b2_nurbs_curves: &empty_curves,
-            b2_offsets: &empty_offsets,
-            compact_jets: &empty_jets,
-        };
-        let mut refusal = crate::nurbs::LaneRefusals::new();
-        assert!(resolver
-            .decode_3d_curve(0, &records[0], None, &mut refusal, 0)
-            .expect("no resource error")
-            .is_none());
+        let stream = b2_frame(0x25, 0x05, &dpl);
+        with_resolver(&stream, |resolver, records| {
+            let mut refusal = crate::nurbs::LaneRefusals::new();
+            assert!(resolver
+                .decode_3d_curve(0, &records[0], None, &mut refusal, 0)
+                .expect("no resource error")
+                .is_none());
+        });
     }
 
     #[test]
@@ -5296,18 +5269,6 @@ mod tests {
         assert!(super::collect_compact_jets(&mismatched_frame, &mismatched_records).is_empty());
     }
 
-    fn b2_frame(class: u8, token: u8, payload: &[u8]) -> Vec<u8> {
-        let mut out = vec![
-            0xb2,
-            0x03,
-            class,
-            u8::try_from(payload.len()).unwrap(),
-            token,
-        ];
-        out.extend_from_slice(payload);
-        out
-    }
-
     fn uv_line_payload(support_ref: u8) -> Vec<u8> {
         let mut out = vec![support_ref, 0x00, 0x00];
         for v in [0.0_f64, 0.0, 1.0, 0.0, 0.0, 1.0] {
@@ -5497,43 +5458,13 @@ mod tests {
         frame.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_le_bytes());
         frame.push(0x05);
         frame.extend_from_slice(&payload);
-        let records = crate::wire::records::consolidated_records(&frame);
-        let journal = AllocationJournal::new(&records);
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::service();
-        let (ctx, _) =
-            cadmpeg_core::decode::DecodeContext::from_root_bytes(&frame, &arena, &policy)
-                .expect("ctx");
-        let empty_a5 = HashMap::new();
-        let empty_planes = HashMap::new();
-        let empty_cyl = HashMap::new();
-        let empty_cone = HashMap::new();
-        let empty_sph = HashMap::new();
-        let empty_tor = HashMap::new();
-        let empty_curves = HashMap::new();
-        let empty_offsets = HashMap::new();
-        let empty_jets = HashMap::new();
-        let resolver = CarrierResolver {
-            ctx: &ctx,
-            data: &frame,
-            sources: &[],
-            journal: &journal,
-            a5_by_pos: &empty_a5,
-            a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-            b2_planes: &empty_planes,
-            b2_cylinders: &empty_cyl,
-            b2_cones: &empty_cone,
-            b2_spheres: &empty_sph,
-            b2_tori: &empty_tor,
-            b2_nurbs_curves: &empty_curves,
-            b2_offsets: &empty_offsets,
-            compact_jets: &empty_jets,
-        };
-        let mut refusal = crate::nurbs::LaneRefusals::new();
-        assert!(resolver
-            .resolve_surface_and_chart(0, &records[0], &mut refusal, 0)
-            .expect("no error")
-            .is_none());
+        with_resolver(&frame, |resolver, records| {
+            let mut refusal = crate::nurbs::LaneRefusals::new();
+            assert!(resolver
+                .resolve_surface_and_chart(0, &records[0], &mut refusal, 0)
+                .expect("no error")
+                .is_none());
+        });
     }
 
     #[test]
@@ -5569,60 +5500,30 @@ mod tests {
         };
 
         let stream = make_extrusion(true, 2.0, 6.0, &[0x05, 0x05]);
-        let records = crate::wire::records::consolidated_records(&stream);
-        let journal = AllocationJournal::new(&records);
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::service();
-        let (ctx, _) =
-            cadmpeg_core::decode::DecodeContext::from_root_bytes(&stream, &arena, &policy)
-                .expect("ctx");
-        let empty_a5 = HashMap::new();
-        let empty_planes = HashMap::new();
-        let empty_cyl = HashMap::new();
-        let empty_cone = HashMap::new();
-        let empty_sph = HashMap::new();
-        let empty_tor = HashMap::new();
-        let empty_curves = HashMap::new();
-        let empty_offsets = HashMap::new();
-        let empty_jets = HashMap::new();
-        let resolver = CarrierResolver {
-            ctx: &ctx,
-            data: &stream,
-            sources: &[],
-            journal: &journal,
-            a5_by_pos: &empty_a5,
-            a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-            b2_planes: &empty_planes,
-            b2_cylinders: &empty_cyl,
-            b2_cones: &empty_cone,
-            b2_spheres: &empty_sph,
-            b2_tori: &empty_tor,
-            b2_nurbs_curves: &empty_curves,
-            b2_offsets: &empty_offsets,
-            compact_jets: &empty_jets,
-        };
         let mut refusal = crate::nurbs::LaneRefusals::new();
-        let Some(ResolvedJournalSurface::Extrusion {
-            directrix_range,
-            solved,
-            ..
-        }) = resolver
-            .decode_extrusion(1, &records[1], &mut refusal, 0)
-            .expect("no error")
-        else {
-            panic!("expected extrusion");
-        };
-        assert_eq!(directrix_range, Some([2.0, 6.0]));
-        let p_start =
-            eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &solved, 2.0, 0.0)
-                .expect("start point")
-                .get();
-        let p_end =
-            eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &solved, 6.0, 5.0)
-                .expect("end point")
-                .get();
-        assert!((p_start.x - 2.0).abs() < 1.0e-3);
-        assert!((p_end.x - 6.0).abs() < 1.0e-3 && (p_end.z - 5.0).abs() < 1.0e-3);
+        with_resolver(&stream, |resolver, records| {
+            let Some(ResolvedJournalSurface::Extrusion {
+                directrix_range,
+                solved,
+                ..
+            }) = resolver
+                .decode_extrusion(1, &records[1], &mut refusal, 0)
+                .expect("no error")
+            else {
+                panic!("expected extrusion");
+            };
+            assert_eq!(directrix_range, Some([2.0, 6.0]));
+            let p_start =
+                eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &solved, 2.0, 0.0)
+                    .expect("start point")
+                    .get();
+            let p_end =
+                eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &solved, 6.0, 5.0)
+                    .expect("end point")
+                    .get();
+            assert!((p_start.x - 2.0).abs() < 1.0e-3);
+            assert!((p_end.x - 6.0).abs() < 1.0e-3 && (p_end.z - 5.0).abs() < 1.0e-3);
+        });
 
         // Scaled control `05 11`, descending V `[6.0, 2.0]`, and unstated 8-byte tail are rejected.
         for bad_stream in [
@@ -5630,31 +5531,12 @@ mod tests {
             make_extrusion(true, 6.0, 2.0, &[0x05, 0x05]),
             make_extrusion(true, 2.0, 6.0, &[0u8; 8]),
         ] {
-            let bad_records = crate::wire::records::consolidated_records(&bad_stream);
-            let bad_journal = AllocationJournal::new(&bad_records);
-            let (bad_ctx, _) =
-                cadmpeg_core::decode::DecodeContext::from_root_bytes(&bad_stream, &arena, &policy)
-                    .expect("ctx");
-            let bad_resolver = CarrierResolver {
-                ctx: &bad_ctx,
-                data: &bad_stream,
-                sources: &[],
-                journal: &bad_journal,
-                a5_by_pos: &empty_a5,
-                a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-                b2_planes: &empty_planes,
-                b2_cylinders: &empty_cyl,
-                b2_cones: &empty_cone,
-                b2_spheres: &empty_sph,
-                b2_tori: &empty_tor,
-                b2_nurbs_curves: &empty_curves,
-                b2_offsets: &empty_offsets,
-                compact_jets: &empty_jets,
-            };
-            assert!(bad_resolver
-                .decode_extrusion(1, &bad_records[1], &mut refusal, 0)
-                .expect("no error")
-                .is_none());
+            with_resolver(&bad_stream, |resolver, records| {
+                assert!(resolver
+                    .decode_extrusion(1, &records[1], &mut refusal, 0)
+                    .expect("no error")
+                    .is_none());
+            });
         }
     }
 
@@ -5695,71 +5577,41 @@ mod tests {
         }
 
         let stream = [b2_frame(0x28, 0x05, &cyl), b2_frame(0x21, 0x05, &pcurve)].concat();
-        let records = crate::wire::records::consolidated_records(&stream);
-        let journal = AllocationJournal::new(&records);
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::service();
-        let (ctx, _) =
-            cadmpeg_core::decode::DecodeContext::from_root_bytes(&stream, &arena, &policy)
-                .expect("ctx");
-        let empty_a5 = HashMap::new();
-        let empty_planes = HashMap::new();
-        let empty_cyl = HashMap::new();
-        let empty_cone = HashMap::new();
-        let empty_sph = HashMap::new();
-        let empty_tor = HashMap::new();
-        let empty_curves = HashMap::new();
-        let empty_offsets = HashMap::new();
-        let empty_jets = HashMap::new();
-        let resolver = CarrierResolver {
-            ctx: &ctx,
-            data: &stream,
-            sources: &[],
-            journal: &journal,
-            a5_by_pos: &empty_a5,
-            a5_multi_extent_cache: std::cell::RefCell::new(HashMap::new()),
-            b2_planes: &empty_planes,
-            b2_cylinders: &empty_cyl,
-            b2_cones: &empty_cone,
-            b2_spheres: &empty_sph,
-            b2_tori: &empty_tor,
-            b2_nurbs_curves: &empty_curves,
-            b2_offsets: &empty_offsets,
-            compact_jets: &empty_jets,
-        };
-        let mut refusal = crate::nurbs::LaneRefusals::new();
-        let (lifted, _) = resolver
-            .decode_3d_curve(1, &records[1], None, &mut refusal, 0)
-            .expect("no error")
-            .expect("lifted axis-mask cylinder directrix");
-        let p_end = eval::decode::curve_point(
-            EvaluationAdmission::Standard,
-            &CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(lifted)),
-            1.0,
-        )
-        .expect("endpoint")
-        .get();
-        assert!((p_end.x - 10.0 * 1.0_f64.cos()).abs() < 1.0e-3);
-        assert!((p_end.y - 10.0 * 1.0_f64.sin()).abs() < 1.0e-3);
+        with_resolver(&stream, |resolver, records| {
+            let mut refusal = crate::nurbs::LaneRefusals::new();
+            let (lifted, _) = resolver
+                .decode_3d_curve(1, &records[1], None, &mut refusal, 0)
+                .expect("no error")
+                .expect("lifted axis-mask cylinder directrix");
+            let p_end = eval::decode::curve_point(
+                EvaluationAdmission::Standard,
+                &CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(lifted)),
+                1.0,
+            )
+            .expect("endpoint")
+            .get();
+            assert!((p_end.x - 10.0 * 1.0_f64.cos()).abs() < 1.0e-3);
+            assert!((p_end.y - 10.0 * 1.0_f64.sin()).abs() < 1.0e-3);
 
-        // Oversized distinct knot count on u32le 0x16 returns Ok(None) without allocating.
-        let mut oversized = Vec::new();
-        oversized.extend_from_slice(&64_u32.to_le_bytes());
-        oversized.extend_from_slice(&2_000_000_u32.to_le_bytes());
-        let mut bad_frame = vec![0xa5, 0x03, 0x16];
-        bad_frame.extend_from_slice(&u32::try_from(oversized.len()).unwrap().to_le_bytes());
-        bad_frame.push(0x05);
-        bad_frame.extend_from_slice(&oversized);
-        let bad_records = crate::wire::records::consolidated_records(&bad_frame);
-        assert!(super::decode_u32_nurbs_curve(
-            &ctx,
-            &bad_frame,
-            &[],
-            &bad_records[0],
-            &mut refusal
-        )
-        .expect("no resource error")
-        .is_none());
+            // Oversized distinct knot count on u32le 0x16 returns Ok(None) without allocating.
+            let mut oversized = Vec::new();
+            oversized.extend_from_slice(&64_u32.to_le_bytes());
+            oversized.extend_from_slice(&2_000_000_u32.to_le_bytes());
+            let mut bad_frame = vec![0xa5, 0x03, 0x16];
+            bad_frame.extend_from_slice(&u32::try_from(oversized.len()).unwrap().to_le_bytes());
+            bad_frame.push(0x05);
+            bad_frame.extend_from_slice(&oversized);
+            let bad_records = crate::wire::records::consolidated_records(&bad_frame);
+            assert!(super::decode_u32_nurbs_curve(
+                resolver.ctx,
+                &bad_frame,
+                &[],
+                &bad_records[0],
+                &mut refusal
+            )
+            .expect("no resource error")
+            .is_none());
+        });
     }
 
     #[test]

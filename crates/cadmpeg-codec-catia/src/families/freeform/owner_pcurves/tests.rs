@@ -2,6 +2,7 @@
 
 use super::{attach, replaceable};
 use crate::families::FamilyEntityAdmission;
+use crate::test_support::test_b2::b2_frame;
 use crate::wire::records::consolidated_records;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, PlaneSurface, SphereSurface};
@@ -23,17 +24,6 @@ const RADIUS: f64 = 2.5;
 const EPSILON: f64 = 1.0e-12;
 const ACTIVE: [f64; 2] = [2.4, 4.7];
 
-fn frame(class: u8, payload: &[u8]) -> Vec<u8> {
-    let mut bytes = vec![
-        0xb2,
-        3,
-        class,
-        u8::try_from(payload.len()).expect("small frame"),
-        5,
-    ];
-    bytes.extend(payload);
-    bytes
-}
 fn compact(value: u8) -> u8 {
     value * 4 + 1
 }
@@ -91,16 +81,17 @@ fn source_without_map() -> Vec<u8> {
     jet_frame.push(5);
     jet_frame.extend(jet);
     [
-        frame(0x2a, &sphere),
+        b2_frame(0x2a, 5, &sphere),
         jet_frame,
-        frame(0x27, &[]),
-        frame(0x18, &[compact(1)]),
-        frame(0x5d, &[]),
-        frame(0x5d, &[]),
-        frame(0x5e, &[compact(3), compact(2), compact(1), 3, 3, 0x21]),
-        frame(0x5f, &[0x82, compact(7), 3, 5]),
-        frame(
+        b2_frame(0x27, 5, &[]),
+        b2_frame(0x18, 5, &[compact(1)]),
+        b2_frame(0x5d, 5, &[]),
+        b2_frame(0x5d, 5, &[]),
+        b2_frame(0x5e, 5, &[compact(3), compact(2), compact(1), 3, 3, 0x21]),
+        b2_frame(0x5f, 5, &[0x82, compact(7), 3, 5]),
+        b2_frame(
             0x62,
+            5,
             &[
                 0x85,
                 compact(7),
@@ -111,9 +102,10 @@ fn source_without_map() -> Vec<u8> {
                 1,
             ],
         ),
-        frame(0x5f, &[0x82, compact(7), 3, 5]),
-        frame(
+        b2_frame(0x5f, 5, &[0x82, compact(7), 3, 5]),
+        b2_frame(
             0x62,
+            5,
             &[
                 0x85,
                 compact(7),
@@ -281,6 +273,25 @@ fn add_existing(
         .expect("geometry exactness");
 }
 
+/// Attach the owner pcurves of `data` to `ir` once under a service context.
+fn attach_source(
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
+    data: &[u8],
+) -> super::AttachResult {
+    crate::test_support::with_service_context(|ctx| {
+        attach(
+            ir,
+            annotations,
+            data,
+            &consolidated_records(data),
+            &mut crate::nurbs::LaneRefusals::new(),
+            &mut FamilyEntityAdmission::new(ctx),
+        )
+    })
+    .expect("attach the source owner pcurves")
+}
+
 #[test]
 fn source_closed_sphere_jet_keeps_its_native_interval_and_coedge_direction() {
     let data = source();
@@ -345,7 +356,6 @@ fn source_closed_sphere_jet_keeps_its_native_interval_and_coedge_direction() {
 #[test]
 fn source_jet_rebinds_generated_use_and_removes_its_orphaned_curve() {
     let data = source();
-    let records = consolidated_records(&data);
     let mut ir = fixture();
     let mut annotations = AnnotationBuilder::new();
     add_existing(
@@ -355,22 +365,7 @@ fn source_jet_rebinds_generated_use_and_removes_its_orphaned_curve() {
         "derived_surface_parameter_curve",
     );
     let prior = ir.geometry.pcurves[0].clone();
-    crate::test_support::with_service_context(|ctx| {
-        let mut admission = FamilyEntityAdmission::new(ctx);
-        assert_eq!(
-            attach(
-                &mut ir,
-                &mut annotations,
-                &data,
-                &records,
-                &mut crate::nurbs::LaneRefusals::new(),
-                &mut admission
-            )
-            .expect("source transfer")
-            .pcurves,
-            1
-        );
-    });
+    assert_eq!(attach_source(&mut ir, &mut annotations, &data).pcurves, 1);
     assert_ne!(ir.geometry.coedges[0].pcurves[0].pcurve, prior.id);
     assert!(ir
         .geometry
@@ -403,7 +398,6 @@ fn native_unknown_pcurves_keep_all_model_and_annotation_values() {
         (Exactness::Unknown, "derived_surface_parameter_curve"),
     ] {
         let data = source();
-        let records = consolidated_records(&data);
         let mut ir = fixture();
         let mut annotations = AnnotationBuilder::new();
         add_existing(&mut ir, &mut annotations, exactness, tag);
@@ -413,21 +407,7 @@ fn native_unknown_pcurves_keep_all_model_and_annotation_values() {
             &ir.geometry.coedges[0],
             annotations.annotations()
         ));
-        crate::test_support::with_service_context(|ctx| {
-            assert_eq!(
-                attach(
-                    &mut ir,
-                    &mut annotations,
-                    &data,
-                    &records,
-                    &mut crate::nurbs::LaneRefusals::new(),
-                    &mut FamilyEntityAdmission::new(ctx)
-                )
-                .expect("native preservation")
-                .pcurves,
-                0
-            );
-        });
+        assert_eq!(attach_source(&mut ir, &mut annotations, &data).pcurves, 0);
         assert_eq!(ir, before);
         assert_eq!(annotations.annotations(), &notes);
     }
@@ -500,24 +480,9 @@ fn source_owner_port_face_and_chart_mismatches_withhold_the_jet() {
                     ));
             }
         }
-        let records = consolidated_records(&data);
         let before = ir.clone();
         let mut annotations = AnnotationBuilder::new();
-        crate::test_support::with_service_context(|ctx| {
-            assert_eq!(
-                attach(
-                    &mut ir,
-                    &mut annotations,
-                    &data,
-                    &records,
-                    &mut crate::nurbs::LaneRefusals::new(),
-                    &mut FamilyEntityAdmission::new(ctx)
-                )
-                .expect("closed-source rejection")
-                .pcurves,
-                0
-            );
-        });
+        assert_eq!(attach_source(&mut ir, &mut annotations, &data).pcurves, 0);
         assert_eq!(ir, before);
         assert_eq!(annotations.build(), cadmpeg_ir::Annotations::default());
     }
@@ -574,23 +539,11 @@ fn sphere_chart_scales_positions_and_both_derivative_channels_in_the_native_gaug
 #[test]
 fn another_model_arena_cannot_supply_the_generated_pcurve_identity() {
     let data = source();
-    let records = consolidated_records(&data);
     let mut admitted = fixture();
-    crate::test_support::with_service_context(|ctx| {
-        assert_eq!(
-            attach(
-                &mut admitted,
-                &mut AnnotationBuilder::new(),
-                &data,
-                &records,
-                &mut crate::nurbs::LaneRefusals::new(),
-                &mut FamilyEntityAdmission::new(ctx)
-            )
-            .expect("source transfer")
-            .pcurves,
-            1
-        );
-    });
+    assert_eq!(
+        attach_source(&mut admitted, &mut AnnotationBuilder::new(), &data).pcurves,
+        1
+    );
     let id = admitted.geometry.pcurves[0].id.as_str();
     let mut ir = fixture();
     ir.geometry.points.push(Point::new(
@@ -600,20 +553,10 @@ fn another_model_arena_cannot_supply_the_generated_pcurve_identity() {
     ));
     let before = ir.clone();
     let mut annotations = AnnotationBuilder::new();
-    crate::test_support::with_service_context(|ctx| {
-        let result = attach(
-            &mut ir,
-            &mut annotations,
-            &data,
-            &records,
-            &mut crate::nurbs::LaneRefusals::new(),
-            &mut FamilyEntityAdmission::new(ctx),
-        )
-        .expect("collision preservation");
-        assert_eq!(result.pcurves, 0);
-        assert_eq!(result.unresolved_identity_collisions, 1);
-        assert_eq!(result.unresolved_existing_uses, 0);
-    });
+    let result = attach_source(&mut ir, &mut annotations, &data);
+    assert_eq!(result.pcurves, 0);
+    assert_eq!(result.unresolved_identity_collisions, 1);
+    assert_eq!(result.unresolved_existing_uses, 0);
     assert_eq!(ir, before);
     assert_eq!(annotations.build(), cadmpeg_ir::Annotations::default());
 }
@@ -621,7 +564,6 @@ fn another_model_arena_cannot_supply_the_generated_pcurve_identity() {
 #[test]
 fn a_multi_use_chain_is_preserved_and_counted_as_an_unsupported_replacement() {
     let data = source();
-    let records = consolidated_records(&data);
     let mut ir = fixture();
     let mut annotations = AnnotationBuilder::new();
     add_existing(
@@ -642,20 +584,10 @@ fn a_multi_use_chain_is_preserved_and_counted_as_an_unsupported_replacement() {
     ir.geometry.coedges[0].pcurves.push(second);
     let before = ir.clone();
     let notes = annotations.annotations().clone();
-    crate::test_support::with_service_context(|ctx| {
-        let result = attach(
-            &mut ir,
-            &mut annotations,
-            &data,
-            &records,
-            &mut crate::nurbs::LaneRefusals::new(),
-            &mut FamilyEntityAdmission::new(ctx),
-        )
-        .expect("preserve chain");
-        assert_eq!(result.pcurves, 0);
-        assert_eq!(result.unresolved_existing_uses, 1);
-        assert_eq!(result.unresolved_identity_collisions, 0);
-    });
+    let result = attach_source(&mut ir, &mut annotations, &data);
+    assert_eq!(result.pcurves, 0);
+    assert_eq!(result.unresolved_existing_uses, 1);
+    assert_eq!(result.unresolved_identity_collisions, 0);
     assert_eq!(ir, before);
     assert_eq!(annotations.annotations(), &notes);
 }
@@ -726,29 +658,17 @@ fn source_with_fit(fit: f64, second_operand: u8) -> Vec<u8> {
 #[test]
 fn source_owner_without_a_closed_a25_map_does_not_emit_a_pcurve() {
     let data = source_without_map();
-    let records = consolidated_records(&data);
     let mut ir = fixture();
     let before = ir.clone();
-    crate::test_support::with_service_context(|ctx| {
-        let result = attach(
-            &mut ir,
-            &mut AnnotationBuilder::new(),
-            &data,
-            &records,
-            &mut crate::nurbs::LaneRefusals::new(),
-            &mut FamilyEntityAdmission::new(ctx),
-        )
-        .expect("withhold source map without a fit bound");
-        assert_eq!(result.pcurves, 0);
-        assert_eq!(result.unresolved_source_uses, 1);
-    });
+    let result = attach_source(&mut ir, &mut AnnotationBuilder::new(), &data);
+    assert_eq!(result.pcurves, 0);
+    assert_eq!(result.unresolved_source_uses, 1);
     assert_eq!(ir, before);
 }
 
 #[test]
 fn a_generated_pcurve_shared_by_another_coedge_is_preserved() {
     let data = source();
-    let records = consolidated_records(&data);
     let mut ir = fixture();
     let mut annotations = AnnotationBuilder::new();
     add_existing(
@@ -761,19 +681,9 @@ fn a_generated_pcurve_shared_by_another_coedge_is_preserved() {
     ir.geometry.coedges[1].pcurves = ir.geometry.coedges[0].pcurves.clone();
     let before = ir.clone();
     let prior_annotations = annotations.annotations().clone();
-    crate::test_support::with_service_context(|ctx| {
-        let result = attach(
-            &mut ir,
-            &mut annotations,
-            &data,
-            &records,
-            &mut crate::nurbs::LaneRefusals::new(),
-            &mut FamilyEntityAdmission::new(ctx),
-        )
-        .expect("preserve shared generated pcurve");
-        assert_eq!(result.pcurves, 0);
-        assert_eq!(result.unresolved_existing_uses, 1);
-    });
+    let result = attach_source(&mut ir, &mut annotations, &data);
+    assert_eq!(result.pcurves, 0);
+    assert_eq!(result.unresolved_existing_uses, 1);
     assert_eq!(ir, before);
     assert_eq!(annotations.annotations(), &prior_annotations);
     assert_eq!(ir.geometry.pcurves, [prior]);
@@ -788,7 +698,6 @@ fn source_map_fit_admits_rounded_endpoints_and_withholds_residuals_outside_its_b
         (SOURCE_MODEL_FIT_MM * 0.5, 9, 0),
     ] {
         let data = source_with_fit(SOURCE_MODEL_FIT_MM, operand);
-        let records = consolidated_records(&data);
         let mut ir = fixture();
         let point = &mut ir.geometry.points[0];
         let exact = point.position().get();
@@ -803,21 +712,10 @@ fn source_map_fit_admits_rounded_endpoints_and_withholds_residuals_outside_its_b
         );
         let before = ir.clone();
         let mut annotations = AnnotationBuilder::new();
-        crate::test_support::with_service_context(|ctx| {
-            assert_eq!(
-                attach(
-                    &mut ir,
-                    &mut annotations,
-                    &data,
-                    &records,
-                    &mut crate::nurbs::LaneRefusals::new(),
-                    &mut FamilyEntityAdmission::new(ctx),
-                )
-                .expect("source fit admission")
-                .pcurves,
-                expected,
-            );
-        });
+        assert_eq!(
+            attach_source(&mut ir, &mut annotations, &data).pcurves,
+            expected
+        );
         assert_eq!(ir.geometry.points, before.geometry.points);
         assert_eq!(ir.geometry.vertices, before.geometry.vertices);
         if expected == 0 {

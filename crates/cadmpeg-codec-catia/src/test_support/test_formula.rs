@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Formula and relation-program CATPart builders.
 
-use crate::test_support::test_bytes::be32;
 use crate::test_support::test_container::standard_catpart;
 use crate::test_support::test_object_graph::{
     catalog_stream, entity_table_record, entity_table_record_with_definition_and_value,
@@ -78,9 +77,7 @@ pub(crate) fn standard_catpart_with_relation_expression_signature(
         "RelationExpFct",
     ]));
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }
 
@@ -140,9 +137,7 @@ fn standard_catpart_with_parser_version_relation_expression_roles(
     entries.push("RelationExpFct");
     stream.extend(catalog_stream(&entries));
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }
 
@@ -174,9 +169,7 @@ pub(crate) fn standard_catpart_with_unprefixed_parser_version_relation_expressio
         "RelationExpFct",
     ]));
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }
 
@@ -330,9 +323,7 @@ fn standard_catpart_with_relation_program_records(
         "RelationExpFct",
     ]));
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }
 
@@ -393,9 +384,7 @@ pub(crate) fn standard_catpart_with_configuration_incidences(
         "opened",
     ]));
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }
 
@@ -435,9 +424,7 @@ pub(crate) fn standard_catpart_with_schema_configuration_row_chain() -> Vec<u8> 
         "body",
     ]));
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }
 
@@ -490,9 +477,7 @@ pub(crate) fn standard_catpart_with_schema_field_roles(
         "_SecondRole",
     ]));
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }
 
@@ -522,9 +507,7 @@ pub(crate) fn standard_catpart_with_two_selector_value(
         second,
     ]));
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }
 
@@ -546,9 +529,7 @@ pub(crate) fn standard_catpart_with_range_interval(encoded_range: &[u8], suffix:
         "Range",
     ]));
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }
 
@@ -574,9 +555,7 @@ pub(crate) fn standard_catpart_with_definition_value(
         "Thickness",
     ]));
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }
 
@@ -607,9 +586,7 @@ pub(crate) fn standard_catpart_with_definition_chain_type(
         value_type,
     ]));
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }
 
@@ -636,9 +613,7 @@ pub(crate) fn standard_catpart_with_unassigned_definition_chain_value() -> Vec<u
         "Real",
     ]));
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }
 
@@ -669,9 +644,7 @@ pub(crate) fn standard_catpart_with_two_definition_chain_values() -> Vec<u8> {
         "Real",
     ]));
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }
 
@@ -850,9 +823,7 @@ pub(crate) fn standard_catpart_with_typed_formula_inputs_and_object_payload(
         &catalog.iter().map(String::as_str).collect::<Vec<_>>(),
     ));
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }
 
@@ -1006,8 +977,6 @@ pub(crate) fn standard_catpart_with_formula_chain(case: FormulaChainCase) -> Vec
     stream.extend(catalog_stream(&catalog));
 
     let mut file = standard_catpart();
-    file.splice(16..16, stream);
-    let file_len = u32::try_from(file.len()).expect("bounded CATPart fixture");
-    file[8..12].copy_from_slice(&be32(file_len));
+    crate::test_support::test_container::splice_outer_body(&mut file, stream);
     file
 }

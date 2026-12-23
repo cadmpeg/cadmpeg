@@ -1631,17 +1631,19 @@ mod tests {
         }
     }
 
+    /// The unit pcurve along u on surface 10.
+    fn unit_line_pcurve() -> E5Pcurve {
+        E5Pcurve::Line {
+            surface: 10,
+            origin: finite_pair([0.0, 0.0]),
+            direction: finite_pair([1.0, 0.0]),
+            range: finite_pair([0.0, 1.0]),
+        }
+    }
+
     #[test]
     fn curve_support_wrapper_cycles_are_rejected() {
-        let pcurves = BTreeMap::from([(
-            3,
-            E5Pcurve::Line {
-                surface: 10,
-                origin: finite_pair([0.0, 0.0]),
-                direction: finite_pair([1.0, 0.0]),
-                range: finite_pair([0.0, 1.0]),
-            },
-        )]);
+        let pcurves = BTreeMap::from([(3, unit_line_pcurve())]);
         let support = |pcurves: [u32; 2]| affine_support(pcurves, finite_pair([0.0, 1.0]));
         let supports = BTreeMap::from([(1, support([2, 3])), (2, support([1, 3]))]);
         assert!(!curve_support_reference_closes(
@@ -1655,15 +1657,7 @@ mod tests {
     #[test]
     fn doubled_curve_support_chain_walks_each_support_once() {
         const DEPTH: u32 = 20;
-        let pcurves = BTreeMap::from([(
-            1_000,
-            E5Pcurve::Line {
-                surface: 10,
-                origin: finite_pair([0.0, 0.0]),
-                direction: finite_pair([1.0, 0.0]),
-                range: finite_pair([0.0, 1.0]),
-            },
-        )]);
+        let pcurves = BTreeMap::from([(1_000, unit_line_pcurve())]);
         let support = |pcurves: [u32; 2]| E5CurveSupport {
             kind: E5CurveSupportKind::Intersection {
                 curves: pcurves,
@@ -2238,15 +2232,7 @@ mod tests {
 
     #[test]
     fn intersection_support_on_one_line_pcurve_closes() {
-        let pcurves = BTreeMap::from([(
-            3,
-            E5Pcurve::Line {
-                surface: 10,
-                origin: finite_pair([0.0, 0.0]),
-                direction: finite_pair([1.0, 0.0]),
-                range: finite_pair([0.0, 1.0]),
-            },
-        )]);
+        let pcurves = BTreeMap::from([(3, unit_line_pcurve())]);
         let supports = BTreeMap::from([(
             1,
             E5CurveSupport {

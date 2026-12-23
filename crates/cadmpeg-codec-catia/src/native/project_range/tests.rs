@@ -61,23 +61,11 @@ fn selection(name: &str, offset: u64) -> CatiaEntityValueSchemaSelection {
 }
 fn record(id: u32) -> CatiaObjectRecord {
     CatiaObjectRecord {
-        declared_name: None,
-        field_keys: Vec::new(),
-        id: format!("record-{id}"),
-        parent: "graph".into(),
-        design_object: None,
         entity: Some(CatiaObjectEntity {
             record: format!("entity-{id}"),
             id,
         }),
-        ordinal: 0,
-        byte_offset: 0,
-        byte_len: 0,
         lead: 0x14,
-        head: Vec::new(),
-        inline_body: None,
-        owner: None,
-        class: None,
         storage: Some(CatiaObjectStorage {
             reference: 52,
             record: None,
@@ -87,8 +75,7 @@ fn record(id: u32) -> CatiaObjectRecord {
             size: 0,
             fields: Vec::new(),
         },
-        repeated_reference_schema_selection: None,
-        references: Vec::new(),
+        ..crate::test_support::test_object_graph::bare_object_record(&format!("record-{id}"))
     }
 }
 fn suffix(position: usize, value: f64, modern: bool) -> Vec<u8> {

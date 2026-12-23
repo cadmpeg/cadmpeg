@@ -49,7 +49,11 @@ pub(crate) fn external_reference_segment(target: &str) -> Vec<u8> {
 }
 
 pub(crate) fn outer_body_catpart(body: &[u8]) -> Vec<u8> {
-    let directory_length = DIR_MAGIC.len();
+    outer_catpart(body, DIR_MAGIC)
+}
+
+/// The outer header, `body` and the `directory` the header locates.
+pub(crate) fn outer_catpart(body: &[u8], directory: &[u8]) -> Vec<u8> {
     let directory_offset = 16usize.checked_add(body.len()).expect("bounded outer body");
     let mut file = Vec::new();
     file.extend_from_slice(OUTER_MAGIC);
@@ -57,10 +61,10 @@ pub(crate) fn outer_body_catpart(body: &[u8]) -> Vec<u8> {
         u32::try_from(directory_offset).expect("bounded directory offset"),
     ));
     file.extend_from_slice(&be32(
-        u32::try_from(directory_length).expect("bounded directory length"),
+        u32::try_from(directory.len()).expect("bounded directory length"),
     ));
     file.extend_from_slice(body);
-    file.extend_from_slice(DIR_MAGIC);
+    file.extend_from_slice(directory);
     file
 }
 
@@ -164,6 +168,13 @@ pub(super) fn descriptor(name: &str, phys_off: u32, phys_len: u32) -> Vec<u8> {
     b
 }
 
+/// Insert `body` after the outer header of `file` and state the new length in it.
+pub(crate) fn splice_outer_body(file: &mut Vec<u8>, body: impl IntoIterator<Item = u8>) {
+    file.splice(16..16, body);
+    let file_len = u32::try_from(file.len()).expect("outer fixture length");
+    file[8..12].copy_from_slice(&be32(file_len));
+}
+
 /// Assemble a standard-nested `.CATPart`: a minimal outer header, then a nested
 /// `V5_CFV2` whose `CATIA_V5 CB0001` directory catalogues a `MainDataStream` and
 /// a `SurfacicReps`, with their physical bytes placed right after the inner
@@ -226,17 +237,7 @@ pub(crate) fn outer_directory_catpart() -> Vec<u8> {
     ));
     dir.extend_from_slice(b"CB__END");
 
-    let mut file = Vec::new();
-    file.extend_from_slice(OUTER_MAGIC);
-    file.extend_from_slice(&be32(
-        16 + u32::try_from(payload.len()).expect("fixture value fits u32"),
-    ));
-    file.extend_from_slice(&be32(
-        u32::try_from(dir.len()).expect("fixture value fits u32"),
-    ));
-    file.extend_from_slice(payload);
-    file.extend_from_slice(&dir);
-    file
+    outer_catpart(payload, &dir)
 }
 
 pub(crate) fn outer_container_catpart(stream: &[u8]) -> (Vec<u8>, u64) {

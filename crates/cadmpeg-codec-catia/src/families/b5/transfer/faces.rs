@@ -579,11 +579,7 @@ mod tests {
     fn native_face_with_inner_loop() -> B5Graph {
         let bytes =
             crate::test_support::test_b5::b5_closed_triangle_stream_with_native_vertex_chain();
-        let mut graph = crate::test_support::with_service_context(|ctx| {
-            super::super::super::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
-        })
-        .expect("service decode")
-        .expect("native triangle graph");
+        let mut graph = crate::test_support::test_b5::parsed_graph(&bytes);
         let outer_id = graph.faces[0].loops[0];
         let outer = graph.loops.get_mut(&outer_id).expect("owned outer loop");
         outer.metadata.framing_controls =
@@ -633,11 +629,7 @@ mod tests {
         let mut graph = native_face_with_inner_loop();
         let bytes =
             crate::test_support::test_b5::b5_closed_triangle_stream_with_native_vertex_chain();
-        let mut carrier = crate::test_support::with_service_context(|ctx| {
-            super::super::super::graph::parse(ctx, &bytes, &mut crate::nurbs::LaneRefusals::new())
-        })
-        .expect("service decode")
-        .expect("native plane graph");
+        let mut carrier = crate::test_support::test_b5::parsed_graph(&bytes);
         let id = graph.faces[0].surface;
         graph.surfaces.insert(
             id,
@@ -646,10 +638,11 @@ mod tests {
         graph
     }
 
-    #[test]
-    fn native_plane_sense_uses_unique_outer_control_in_any_record_order() {
+    /// The face of `graph` takes its sense from the outer loop's framing
+    /// control, whatever the loop order.
+    #[track_caller]
+    fn assert_outer_control_decides_sense(mut graph: B5Graph) {
         use cadmpeg_ir::topology::Sense;
-        let mut graph = native_plane_face_with_inner_loop();
         assert_eq!(
             super::native_carrier_face_sense(&graph, &graph.faces[0]),
             Some(Sense::Reversed)
@@ -663,7 +656,7 @@ mod tests {
         graph
             .loops
             .get_mut(&outer)
-            .expect("native outer")
+            .expect("outer loop")
             .metadata
             .framing_controls[0] = B5FramingControl::Control05;
         assert_eq!(
@@ -673,14 +666,25 @@ mod tests {
     }
 
     #[test]
-    fn native_plane_sense_withholds_missing_ambiguous_or_mismatched_outer() {
+    fn native_plane_sense_uses_unique_outer_control_in_any_record_order() {
+        assert_outer_control_decides_sense(native_plane_face_with_inner_loop());
+    }
+
+    /// Two loops with one framing control leave the face of `fixture` no outer.
+    #[track_caller]
+    fn assert_shared_framing_control_withholds_sense(fixture: fn() -> B5Graph) {
         for location in [B5FramingControl::Control03, B5FramingControl::Control05] {
-            let mut graph = native_plane_face_with_inner_loop();
+            let mut graph = fixture();
             for loop_ in graph.loops.values_mut() {
                 loop_.metadata.framing_controls[1] = location;
             }
             assert!(super::native_carrier_face_sense(&graph, &graph.faces[0]).is_none());
         }
+    }
+
+    #[test]
+    fn native_plane_sense_withholds_missing_ambiguous_or_mismatched_outer() {
+        assert_shared_framing_control_withholds_sense(native_plane_face_with_inner_loop);
         let mut graph = native_plane_face_with_inner_loop();
         graph.loops.remove(&graph.faces[0].loops[0]);
         assert!(super::native_carrier_face_sense(&graph, &graph.faces[0]).is_none());
@@ -710,11 +714,7 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/float_packed_native_plane_negative.catpart"
         ));
-        let mut graph = crate::test_support::with_service_context(|ctx| {
-            super::super::super::graph::parse(ctx, bytes, &mut crate::nurbs::LaneRefusals::new())
-        })
-        .expect("service decode")
-        .expect("negative native plane graph");
+        let mut graph = crate::test_support::test_b5::parsed_graph(bytes);
         let mut second = graph.faces[0].clone();
         second.object_id += 1;
         let mut loop_ = graph.loops[&second.loops[0]].clone();
@@ -943,39 +943,12 @@ mod tests {
 
     #[test]
     fn native_torus_sense_uses_unique_outer_without_record_order_inference() {
-        use cadmpeg_ir::topology::Sense;
-        let mut graph = native_torus_face_with_inner_loop();
-        assert_eq!(
-            super::native_carrier_face_sense(&graph, &graph.faces[0]),
-            Some(Sense::Reversed)
-        );
-        graph.faces[0].loops.reverse();
-        assert_eq!(
-            super::native_carrier_face_sense(&graph, &graph.faces[0]),
-            Some(Sense::Reversed)
-        );
-        let outer = graph.faces[0].loops[0];
-        graph
-            .loops
-            .get_mut(&outer)
-            .expect("outer")
-            .metadata
-            .framing_controls[0] = B5FramingControl::Control05;
-        assert_eq!(
-            super::native_carrier_face_sense(&graph, &graph.faces[0]),
-            Some(Sense::Forward)
-        );
+        assert_outer_control_decides_sense(native_torus_face_with_inner_loop());
     }
 
     #[test]
     fn native_torus_sense_withholds_ambiguous_outer_and_mismatched_carrier() {
-        for location in [B5FramingControl::Control03, B5FramingControl::Control05] {
-            let mut graph = native_torus_face_with_inner_loop();
-            for loop_ in graph.loops.values_mut() {
-                loop_.metadata.framing_controls[1] = location;
-            }
-            assert!(super::native_carrier_face_sense(&graph, &graph.faces[0]).is_none());
-        }
+        assert_shared_framing_control_withholds_sense(native_torus_face_with_inner_loop);
         let mut graph = native_torus_face_with_inner_loop();
         let outer = graph.faces[0].loops[0];
         graph.loops.get_mut(&outer).expect("outer").surface = graph.faces[0].surface + 1;
