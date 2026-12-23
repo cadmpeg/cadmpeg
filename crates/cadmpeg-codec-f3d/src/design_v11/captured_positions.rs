@@ -60,13 +60,16 @@ fn options(
     ctx: &DecodeContext<'_>,
     positions: &DesignCapturedPositions,
 ) -> Result<NativeOptions, ResourceLimit> {
-    let values = positions
+    let bytes = positions
         .rows
         .iter()
-        .map(|row| 3 + row.matrix.as_ref().map_or(0, |matrix| matrix.value.len()))
+        .map(|row| {
+            let values = 3 + row.matrix.as_ref().map_or(0, |matrix| matrix.value.len());
+            values * std::mem::size_of::<NativeOption>()
+        })
         .sum::<usize>();
     ctx.admit_optional(
-        u64_from_index(values).saturating_mul(u64_from_index(std::mem::size_of::<NativeOption>())),
+        u64_from_index(bytes),
         0,
         "state F3D captured-position options",
     )?;

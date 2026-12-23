@@ -10,11 +10,13 @@ const MATRIX: [[f64; 4]; 4] = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
+type Change = fn(&mut Vec<u8>, usize);
+
 /// A design with one captured Position of two rows, whose type row states
 /// `version`, in a segment with version `base` of the operation base type.
 /// `change` takes the stream that ends with the scope frame, and the offset of
 /// its reference count.
-fn position_member(version: u32, base: u32, change: fn(&mut Vec<u8>, usize)) -> Vec<u8> {
+fn position_member(version: u32, base: u32, change: Change) -> Vec<u8> {
     const PLACEMENT: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
     const POSITION: &str = "8EE00B00-76BB-49AB-8C25-E837FEC5BDA5";
     const LOCATOR: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
@@ -101,7 +103,7 @@ fn position_reports_an_unread_record_an_unread_envelope_another_version_and_an_a
     use crate::loss::F3dLossCode::{PositionEnvelopeUnparsed, PositionPrefixAssumed};
     let unparsed = PositionEnvelopeUnparsed.kind();
     let assumed = PositionPrefixAssumed.kind();
-    let cases: [(u32, u32, fn(&mut Vec<u8>, usize), bool, Option<_>); 9] = [
+    let cases: [(u32, u32, Change, bool, Option<_>); 9] = [
         (6, 4, |_, _| {}, true, None),
         // Another class version has no known layout.
         (3, 4, |_, _| {}, true, Some(&unparsed)),

@@ -740,7 +740,8 @@ fn decode_header_chunk(
                 &scope,
                 stream_types,
                 stream_ctx.operation_base,
-            )?;
+            )?
+            .map(Box::new);
             losses.extend(match &scope.captured_positions {
                 Some(positions) => super::position::assumed_joints(&scope, positions),
                 None => Some(crate::loss::F3dLossCode::PositionEnvelopeUnparsed.note(format!(

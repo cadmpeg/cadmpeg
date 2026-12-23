@@ -181,7 +181,7 @@ fn version_four_position_preserves_its_single_matrix_row() {
     types.insert(702, (POSITION_PATH_WRAPPER_TYPE_GUID, 1));
     let legacy = read(&bytes, &scope, &types).unwrap();
     assert_eq!(legacy, positions);
-    scope.captured_positions = Some(legacy);
+    scope.captured_positions = Some(Box::new(legacy));
     let decoded: DesignParameterScope = json::from_value(json::to_value(&scope).unwrap()).unwrap();
     assert_eq!(decoded.captured_positions, scope.captured_positions);
 }
@@ -298,7 +298,7 @@ fn position_shares_large_repeated_paths_on_wire_and_enforces_aggregate_budget() 
         ));
         assert!(ctx.resource_refusal().is_some());
     });
-    scope.captured_positions = Some(positions);
+    scope.captured_positions = Some(Box::new(positions));
     let wire = json::to_value(&scope).unwrap();
     assert_eq!(
         wire["captured_positions"]["paths"]
@@ -444,7 +444,7 @@ fn position_with_an_empty_reference_table_reads_joints_and_rows_in_each_version(
                     assert_eq!([first.selector, second.selector], [2, 0]);
                     assert!(second.freedoms.is_empty());
                 }
-                scope.captured_positions = Some(positions);
+                scope.captured_positions = Some(Box::new(positions));
                 let decoded: DesignParameterScope =
                     json::from_value(json::to_value(&scope).unwrap()).unwrap();
                 assert_eq!(decoded, scope, "{context}");
@@ -549,7 +549,7 @@ fn position_suffix_can_end_with_one_zero_byte_for_operation_base_version_one() {
         .unwrap();
         assert_eq!(positions.operation_base_version, base);
         assert_eq!(positions.rows[0].target.value, 700);
-        scope.captured_positions = Some(positions);
+        scope.captured_positions = Some(Box::new(positions));
         let decoded: DesignParameterScope =
             json::from_value(json::to_value(&scope).unwrap()).unwrap();
         assert_eq!(decoded, scope);
@@ -685,7 +685,7 @@ fn version_four_row_keeps_its_fixed_place_after_a_prefix_that_is_not_a_joint_lis
         assert_eq!(positions.rows, stored.rows);
         assert!(assumed_joints(&scope, &positions).is_none());
         let mut scope = scope.clone();
-        scope.captured_positions = Some(positions);
+        scope.captured_positions = Some(Box::new(positions));
         let decoded: DesignParameterScope =
             json::from_value(json::to_value(&scope).unwrap()).unwrap();
         assert_eq!(decoded, scope);

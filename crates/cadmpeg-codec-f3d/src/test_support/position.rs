@@ -136,8 +136,11 @@ pub(crate) struct Record<'a> {
     pub(crate) flag: bool,
     pub(crate) typed: bool,
     pub(crate) joints: &'a [(&'a [u8], u32, u32, &'a [Freedom])],
-    pub(crate) rows: &'a [(u8, u32, Option<[[f64; 4]; 4]>)],
+    pub(crate) rows: &'a [(u8, u32, Option<Matrix>)],
 }
+
+/// Row-major coefficients.
+type Matrix = [[f64; 4]; 4];
 
 pub(crate) type Freedom = (Option<u32>, u32, u32, f64);
 
