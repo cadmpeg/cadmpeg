@@ -1554,6 +1554,8 @@ pub(crate) enum F3dLossCode {
     TsplineRecordUntyped,
     /// Radial symmetry pairs have no unambiguous neutral topology correspondence.
     TsplineRadialMapUnresolved,
+    /// Edges of `100edges` in a cage whose end conditions are not `SUBD_CREASES` are read as creases, or vertices of `100verts` in such a cage or with fewer than two crease edges are read as corners.
+    TsplineSharpListAssumed,
     /// The document was read with a grammar its own declarations do not select.
     SourceDialectUnverified,
     /// Export omits records named by the counted loss message.
@@ -2680,6 +2682,7 @@ impl F3dLossCode {
             Self::XrefMemberUndecoded => "xref.member-undecoded",
             Self::TsplineRecordUntyped => "tspline.record-untyped",
             Self::TsplineRadialMapUnresolved => "tspline.radial-map-unresolved",
+            Self::TsplineSharpListAssumed => "tspline.sharp-list-assumed",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::WriterAppearancePropertiesOmitted => "writer.appearance-properties-omitted",
             Self::WriterProceduralReduced => "writer.procedural-reduced",
@@ -3463,6 +3466,7 @@ impl F3dLossCode {
             | Self::MaterialNotTransferred
             | Self::TsplineRecordUntyped
             | Self::TsplineRadialMapUnresolved
+            | Self::TsplineSharpListAssumed
             | Self::SourceDialectUnverified
             | Self::KernelDialectUnverified
             | Self::KernelCarrierUnparseable
@@ -4243,6 +4247,7 @@ impl F3dLossCode {
             | Self::MeshSurfaceSentinel => LossTaxonomy::CarrierSummary,
             Self::VertexToleranceWidened
             | Self::HelixAxisAssumed
+            | Self::TsplineSharpListAssumed
             | Self::BodyMapSelectorsOrdinalAssumed
             | Self::BodyLinkLengthAssumed
             | Self::SketchRegionBodyOmitted
@@ -5084,6 +5089,7 @@ mod tests {
                 "xref.member-undecoded",
                 "tspline.record-untyped",
                 "tspline.radial-map-unresolved",
+                "tspline.sharp-list-assumed",
                 "source.dialect-unverified",
                 "writer.appearance-properties-omitted",
                 "writer.procedural-reduced",

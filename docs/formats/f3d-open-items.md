@@ -2119,6 +2119,16 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 **Note.** The face operand record is validated as a frame. The Split operation keeps its existing projection rules.
 
+### TS-08. T-spline sharp lists outside the settled form
+
+**Question.** Does `100edges` list creases in a cage whose `end-conditions` value is not `SUBD_CREASES`? What does the limit surface do at a `100verts` vertex with zero or one crease edge?
+
+**Known.** `f3d.md` §1.1.1 "Topology uses zero-based indices in record order" defines both lists under `SUBD_CREASES`. A `MULTIPLE_KNOTS` cage states sharp edges as zero knot intervals. The decoder reads each edge of `100edges` as a crease and each vertex of `100verts` as a corner in both forms.
+
+**Need.** A `MULTIPLE_KNOTS` cage with a creased interior edge, with its stored limit B-rep. A `SUBD_CREASES` cage whose interior vertex is creased alone, with its stored limit B-rep.
+
+**Note.** `tspline.sharp-list-assumed` reports the edges and vertices that take this reading.
+
 ### TS-07. T-spline cage decode-failure taxonomy
 
 **Question.** Which cage program failures are malformed cages, and which are unsupported program generations?

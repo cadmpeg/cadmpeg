@@ -177,6 +177,12 @@ pub(crate) fn decode(
                         parsed.unresolved_radial_pairs
                     )));
                 }
+                if parsed.assumed_crease_edges != 0 || parsed.assumed_corner_vertices != 0 {
+                    losses.push(F3dLossCode::TsplineSharpListAssumed.note(format!(
+                        "T-spline cage {}: {} edge(s) listed only by 100edges are read as creases and {} vertex(es) listed by 100verts are read as corners.",
+                        entry.name, parsed.assumed_crease_edges, parsed.assumed_corner_vertices
+                    )));
+                }
                 cages.push(parsed.surface);
             }
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -274,6 +280,8 @@ struct ParsedCage {
     surface: SubdSurface,
     unknown_record_kinds: BTreeMap<String, usize>,
     unresolved_radial_pairs: usize,
+    assumed_crease_edges: usize,
+    assumed_corner_vertices: usize,
 }
 
 #[derive(Debug)]
@@ -862,18 +870,18 @@ fn build_secondary_layouts(
     Ok(layouts)
 }
 
-enum EditorSelectionKind {
-    Edges,
-    Vertices,
-    Grips,
+enum IndexListKind {
+    CreaseEdges,
+    CornerVertices,
+    SecondaryGrips,
 }
 
-impl EditorSelectionKind {
+impl IndexListKind {
     fn as_str(&self) -> &'static str {
         match self {
-            Self::Edges => "100edges",
-            Self::Vertices => "100verts",
-            Self::Grips => "50000grip",
+            Self::CreaseEdges => "100edges",
+            Self::CornerVertices => "100verts",
+            Self::SecondaryGrips => "50000grip",
         }
     }
 }
@@ -905,10 +913,11 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
     let mut in_grip_map = false;
     let mut declarations = BTreeSet::new();
     let mut derived_grips = Vec::new();
-    let mut selected_edges = BTreeSet::new();
-    let mut selected_vertices = BTreeSet::new();
-    let mut selected_grips = BTreeSet::new();
-    let mut editor_declarations = BTreeSet::new();
+    let mut subd_creases = false;
+    let mut listed_edges = BTreeSet::new();
+    let mut listed_vertices = BTreeSet::new();
+    let mut listed_grips = BTreeSet::new();
+    let mut list_declarations = BTreeSet::new();
     let mut symmetry_blocks = Vec::new();
     let mut current_symmetry: Option<PartialSymmetryBlock> = None;
     let mut terminal_declarations = BTreeSet::new();
@@ -922,17 +931,15 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
         } else if edge_knot_start.is_some() {
             edge_knot_finished = true;
         }
-        let selection = match record_kind {
-            Some("100edges") => Some(EditorSelectionKind::Edges),
-            Some("100verts") => Some(EditorSelectionKind::Vertices),
-            Some("50000grip") => Some(EditorSelectionKind::Grips),
+        let list = match record_kind {
+            Some("100edges") => Some(IndexListKind::CreaseEdges),
+            Some("100verts") => Some(IndexListKind::CornerVertices),
+            Some("50000grip") => Some(IndexListKind::SecondaryGrips),
             _ => None,
         };
-        if let Some(selection) = selection {
-            let label = selection.as_str();
-            if !matches!(selection, EditorSelectionKind::Grips)
-                && !editor_declarations.insert(label)
-            {
+        if let Some(list) = list {
+            let label = list.as_str();
+            if !matches!(list, IndexListKind::SecondaryGrips) && !list_declarations.insert(label) {
                 return Err(malformed(name, format_args!("duplicate {label} record")));
             }
             let mut values = BTreeSet::new();
@@ -940,14 +947,10 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
                 let index = parse_int::<usize>(name, Some(value), label)?;
                 values.insert(index);
             }
-            match selection {
-                EditorSelectionKind::Edges => selected_edges = values,
-                EditorSelectionKind::Vertices => selected_vertices = values,
-                EditorSelectionKind::Grips => {
-                    for value in values {
-                        selected_grips.insert(value);
-                    }
-                }
+            match list {
+                IndexListKind::CreaseEdges => listed_edges = values,
+                IndexListKind::CornerVertices => listed_vertices = values,
+                IndexListKind::SecondaryGrips => listed_grips.extend(values),
             }
             continue;
         }
@@ -961,10 +964,13 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
                 declarations.insert("degree");
             }
             Some(declaration @ ("cap-type" | "end-conditions" | "star-knot-rule")) => {
-                fields
+                let value = fields
                     .next()
                     .ok_or_else(|| malformed(name, format_args!("missing {declaration} value")))?;
                 require_end(name, fields, declaration)?;
+                if declaration == "end-conditions" {
+                    subd_creases = value == "SUBD_CREASES";
+                }
                 declarations.insert(declaration);
             }
             Some("star-smoothness") => {
@@ -1332,24 +1338,27 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
 
     let face_live = face_roots.iter().map(Option::is_some).collect::<Vec<_>>();
     let edge_live = edge_roots.iter().map(Option::is_some).collect::<Vec<_>>();
-    for edge in &selected_edges {
+    for edge in &listed_edges {
         if !edge_live.get(*edge).copied().unwrap_or(false) {
-            return Err(malformed(name, "selected edge is out of range or deleted"));
+            return Err(malformed(name, "listed edge is out of range or deleted"));
         }
     }
-    for vertex in &selected_vertices {
+    for vertex in &listed_vertices {
         if !vertex_live.get(*vertex).copied().unwrap_or(false) {
-            return Err(malformed(
-                name,
-                "selected vertex is out of range or deleted",
-            ));
+            return Err(malformed(name, "listed vertex is out of range or deleted"));
         }
     }
-    for grip in &selected_grips {
+    for grip in &listed_grips {
         if !grip_points.get(*grip).is_some_and(Option::is_some) {
-            return Err(malformed(name, "selected grip is out of range or deleted"));
+            return Err(malformed(name, "listed grip is out of range or deleted"));
         }
     }
+    let assumed_crease_edges = if subd_creases {
+        0
+    } else {
+        listed_edges.difference(&crease_edges).count()
+    };
+    crease_edges.extend(listed_edges);
     let mut typed_symmetry_blocks = Vec::new();
     for block in symmetry_blocks {
         let plane = block
@@ -1652,6 +1661,14 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
         crease_incidence[index_from_u32(vertices[0])] += 1;
         crease_incidence[index_from_u32(vertices[1])] += 1;
     }
+    let corners = listed_vertices
+        .iter()
+        .filter_map(|slot| vertex_ir.get(*slot).copied().flatten())
+        .collect::<BTreeSet<u32>>();
+    let assumed_corner_vertices = corners
+        .iter()
+        .filter(|vertex| !subd_creases || crease_incidence[index_from_u32(**vertex)] < 2)
+        .count();
     let mut vertices = Vec::new();
     for index in 0..live_vertices {
         let vertex_index = u32::try_from(index)
@@ -1659,6 +1676,7 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
         let vertex = SubdVertex::new(
             vertex_points[&vertex_index],
             match crease_incidence[index] {
+                _ if corners.contains(&vertex_index) => SubdVertexTag::Corner,
                 0 => SubdVertexTag::Smooth,
                 1 => SubdVertexTag::Dart,
                 2 => SubdVertexTag::Crease,
@@ -1732,11 +1750,14 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
         },
         unknown_record_kinds,
         unresolved_radial_pairs,
+        assumed_crease_edges,
+        assumed_corner_vertices,
     })
 }
 
 #[cfg(test)]
 mod tests {
+    mod sharp_lists;
     mod user_knots;
 
     use cadmpeg_core::serde_erase::json;
