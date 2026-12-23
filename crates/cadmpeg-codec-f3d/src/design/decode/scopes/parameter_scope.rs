@@ -2353,22 +2353,72 @@ fn tail_flags_at(
     })
 }
 
-/// The timeline state of a feature item tail that starts at `kind_end` and
-/// ends at the paired header `paired_at`, in a plain or the typed form, or in
-/// the form without the null reference slot.
+/// The feature scope base type, whose version adds the null reference slot to
+/// the item tail.
+pub(crate) const SCOPE_BASE_TYPE_GUID: &str = "A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB";
+/// The base type that feature scopes and occurrence relations share, whose
+/// version adds one byte `01` to the item tail and to the relation.
+pub(crate) const ITEM_BASE_TYPE_GUID: &str = "A0A15D26-1F3B-4120-A3F1-9CDDA189AB74";
+
+/// The layout of the item tails and the occurrence relations of a stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::design::decode) enum ItemForm {
+    /// Tails of 76 bytes, or of 196 bytes with typed references, and relations
+    /// of 57 bytes, or of 177 bytes with typed references.
+    Unslotted,
+    /// Tails of 77 bytes, relations of 57 bytes.
+    Slotted,
+    /// Tails of 78 bytes, relations of 58 bytes.
+    Marked,
+}
+
+impl ItemForm {
+    /// The form that the versions of the two base types select. `None` when a
+    /// base type has no row or two rows, or when the pair of versions has no
+    /// specified form.
+    pub(in crate::design::decode) fn of(meta: &crate::metastream::MetaStream) -> Option<Self> {
+        let version = |guid: &str| {
+            let mut rows = meta.types.iter().filter(|row| {
+                row.module == crate::records::entity_header::DESIGN_MODULE_FUSION
+                    && row.type_guid.as_str().eq_ignore_ascii_case(guid)
+            });
+            let version = rows.next()?.version;
+            rows.next().is_none().then_some(version)
+        };
+        match (
+            version(SCOPE_BASE_TYPE_GUID)?,
+            version(ITEM_BASE_TYPE_GUID)?,
+        ) {
+            (3, 1) => Some(Self::Unslotted),
+            (4, 1) => Some(Self::Slotted),
+            (4, 2) => Some(Self::Marked),
+            _ => None,
+        }
+    }
+}
+
+/// The timeline state of a feature item tail of the form `form` that starts
+/// at `kind_end` and ends at the paired header `paired_at`.
 pub(in crate::design::decode) fn item_tail_flags(
     bytes: &[u8],
     kind_end: usize,
     paired_at: usize,
+    form: ItemForm,
 ) -> Option<scope::DesignScopeTailFlags> {
-    let at = plain_scope_tail(bytes, kind_end, paired_at, None)
-        .map(|tail| tail.state)
-        .or_else(|| {
-            let label = tail_label(bytes.get(..paired_at)?, kind_end)
-                .map_or(0, |(label, _)| label.encode_utf16().count());
-            typed_scope_tail(bytes, kind_end, paired_at, false, label)
-        })
-        .or_else(|| unslotted_scope_tail(bytes.get(kind_end..paired_at)?))?;
+    let tail = bytes.get(kind_end..paired_at)?;
+    let label = tail_label(tail, 0).map_or(0, |(label, _)| label.encode_utf16().count());
+    let plain = |length: usize| {
+        (tail.len() == length + 2 * label)
+            .then(|| plain_scope_tail(bytes, kind_end, paired_at, None))
+            .flatten()
+            .map(|tail| tail.state)
+    };
+    let at = match form {
+        ItemForm::Unslotted => typed_scope_tail(bytes, kind_end, paired_at, false, label)
+            .or_else(|| unslotted_scope_tail(tail)),
+        ItemForm::Slotted => plain(crate::layout::unslotted_item_tail::LEN + 1),
+        ItemForm::Marked => plain(named_tail::LEN),
+    }?;
     tail_flags_at(bytes, kind_end, at)
 }
 

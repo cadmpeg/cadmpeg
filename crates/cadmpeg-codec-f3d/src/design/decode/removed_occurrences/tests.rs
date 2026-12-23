@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::design::decode::components::{ComponentDefinition, StreamComponents};
+use crate::design::decode::scopes::parameter_scope::{ITEM_BASE_TYPE_GUID, SCOPE_BASE_TYPE_GUID};
 use crate::records::feature::occurrence_transfer::{DesignOccurrenceTransfer, DesignPasteOwner};
 use crate::records::feature::scope::DesignScopeTailFlags;
 use crate::records::sketch_placement::SketchPlacementMatrix;
@@ -10,9 +11,9 @@ use crate::test_support::occurrence_tree::{
 };
 use crate::test_support::record_archive::with_secondary_records;
 use crate::test_support::remove_instance::{
-    item_tail, paired, relation_record, removal, tail_reference, typed_reference, RelationForm,
-    State, Tail, APPLIED, COMPANION_TYPE_GUID, NEW_COMPONENT_GROUP_TYPE_GUID, RELATION,
-    RELATION_TAG, REMOVE, REMOVE_TAG,
+    item_tail, paired, relation_record, removal, tail_reference, typed_reference, BaseRows,
+    RelationForm, State, Tail, APPLIED, COMPANION_TYPE_GUID, MARKED, NEW_COMPONENT_GROUP_TYPE_GUID,
+    RELATION, RELATION_TAG, REMOVE, REMOVE_TAG, SLOTTED, UNSLOTTED,
 };
 use crate::test_support::streams_fixture::design_metastream_with_magic;
 use crate::test_support::timeline_fixture::{append_timeline_of, TIMELINE_TYPE};
@@ -38,9 +39,9 @@ fn plain_removal(state: State) -> Vec<u8> {
     )
 }
 
-/// The relation that an applied Remove names.
-fn applied_relation(record: &[u8]) -> Option<u64> {
-    match read_removal(record)? {
+/// The relation that an applied Remove of the form `form` names.
+fn applied_relation(record: &[u8], form: ItemForm) -> Option<u64> {
+    match read_removal(record, Some(form))? {
         Removal::Applied { relation, .. } => Some(relation),
         Removal::Moved | Removal::Inactive(_) => None,
     }
@@ -65,6 +66,8 @@ struct Design<'a> {
     also_registered: &'a [u64],
     /// The items of the timeline.
     items: &'a [u32],
+    /// The rows of the two base types.
+    base_rows: BaseRows,
 }
 
 impl Default for Design<'_> {
@@ -72,7 +75,7 @@ impl Default for Design<'_> {
         Self {
             remove: plain_removal(APPLIED),
             remove_owner: local_reference(OWNER),
-            relation: relation_record(RelationForm::Plain57, u64::from(CARRIER)),
+            relation: relation_record(RelationForm::Plain58, u64::from(CARRIER)),
             relation_owner: local_reference(OWNER),
             remove_row: (
                 REMOVE_INSTANCE_TYPE_GUID,
@@ -91,6 +94,7 @@ impl Default for Design<'_> {
             owner_type: OWNER_TYPE,
             also_registered: &[],
             items: &[REMOVE],
+            base_rows: MARKED,
         }
     }
 }
@@ -130,6 +134,12 @@ impl Design<'_> {
                 .collect::<Vec<_>>(),
         );
         types.push(TIMELINE_TYPE);
+        let no_entities: &[u64] = &[];
+        types.extend(
+            self.base_rows
+                .iter()
+                .map(|&(guid, version, add_in)| (guid, "", version, add_in, no_entities)),
+        );
         let meta = design_metastream_with_magic(&types, &records, magic);
         let meta = with_secondary_records(
             meta,
@@ -240,7 +250,12 @@ fn assert_unread(design: &Design<'_>) {
 
 #[test]
 fn an_applied_remove_reads_its_relation_in_each_tail_and_reference_form() {
-    for form in [Tail::Plain78, Tail::Plain77, Tail::Plain76, Tail::Typed196] {
+    for (form, items) in [
+        (Tail::Plain78, ItemForm::Marked),
+        (Tail::Plain77, ItemForm::Slotted),
+        (Tail::Plain76, ItemForm::Unslotted),
+        (Tail::Typed196, ItemForm::Unslotted),
+    ] {
         let relation = tail_reference(
             form,
             u64::from(RELATION),
@@ -254,7 +269,7 @@ fn an_applied_remove_reads_its_relation_in_each_tail_and_reference_form() {
             &item_tail(form, APPLIED),
         );
         assert_eq!(
-            applied_relation(&record),
+            applied_relation(&record, items),
             Some(u64::from(RELATION)),
             "{form:?}"
         );
@@ -276,7 +291,10 @@ fn a_localized_kind_and_a_custom_label_do_not_change_the_reading() {
         "Entfernen",
         &tail,
     );
-    assert_eq!(applied_relation(&record), Some(u64::from(RELATION)));
+    assert_eq!(
+        applied_relation(&record, ItemForm::Slotted),
+        Some(u64::from(RELATION))
+    );
 }
 
 #[test]
@@ -290,7 +308,7 @@ fn a_suppressed_or_rolled_back_remove_removes_nothing() {
     ] {
         assert!(
             matches!(
-                read_removal(&plain_removal(state)),
+                read_removal(&plain_removal(state), Some(ItemForm::Marked)),
                 Some(Removal::Inactive(_))
             ),
             "{state:?}"
@@ -347,7 +365,7 @@ fn an_item_tail_outside_the_specified_forms_is_unread() {
             KIND,
             &tail,
         );
-        assert_eq!(read_removal(&record), None);
+        assert_eq!(read_removal(&record, Some(ItemForm::Unslotted)), None);
     }
 }
 
@@ -361,7 +379,11 @@ fn a_kind_has_1_through_64_code_units() {
             &"R".repeat(units),
             &item_tail(Tail::Plain78, APPLIED),
         );
-        assert_eq!(read_removal(&record).is_some(), read, "{units}");
+        assert_eq!(
+            read_removal(&record, Some(ItemForm::Marked)).is_some(),
+            read,
+            "{units}"
+        );
     }
 }
 
@@ -410,7 +432,7 @@ fn a_remove_without_the_specified_form_is_unread() {
         &item_tail(Tail::Plain78, APPLIED),
     );
     for record in [open_tail, separator, two_keys, no_relation] {
-        assert_eq!(read_removal(&record), None);
+        assert_eq!(read_removal(&record, Some(ItemForm::Marked)), None);
         assert_unread(&Design {
             remove: record,
             ..Design::default()
@@ -430,7 +452,10 @@ fn the_state_before_the_relation_does_not_move_the_reading() {
         KIND,
         &item_tail(Tail::Plain77, APPLIED),
     );
-    assert_eq!(applied_relation(&record), Some(u64::from(RELATION)));
+    assert_eq!(
+        applied_relation(&record, ItemForm::Slotted),
+        Some(u64::from(RELATION))
+    );
 }
 
 /// A stream whose `RemoveInstance` record has a nonnull occurrence key.
@@ -681,19 +706,90 @@ fn a_remove_that_two_timelines_list_agrees_with_both() {
 }
 
 #[test]
-fn an_applied_remove_names_the_carrier_of_each_relation_form() {
-    for form in [
-        RelationForm::Plain57,
+fn the_base_versions_select_the_item_tail_and_the_relation() {
+    let tails = [Tail::Plain78, Tail::Plain77, Tail::Plain76, Tail::Typed196];
+    let relations = [
         RelationForm::Plain58,
+        RelationForm::Plain57,
         RelationForm::Typed177,
+    ];
+    for (base_rows, items, read_tails, read_relations) in [
+        (MARKED, ItemForm::Marked, 0..1, 0..1),
+        (SLOTTED, ItemForm::Slotted, 1..2, 1..2),
+        (UNSLOTTED, ItemForm::Unslotted, 2..4, 1..3),
     ] {
-        let found = Design {
-            relation: relation_record(form, u64::from(CARRIER)),
-            ..Design::default()
+        for (tail_at, tail) in tails.into_iter().enumerate() {
+            let remove = removal(
+                &[0; 22],
+                &local_reference(u64::from(RELATION)),
+                NULL_KEY,
+                KIND,
+                &item_tail(tail, APPLIED),
+            );
+            let tail_read = read_tails.contains(&tail_at);
+            assert_eq!(
+                applied_relation(&remove, items).is_some(),
+                tail_read,
+                "{items:?} {tail:?}"
+            );
+            for (relation_at, relation) in relations.into_iter().enumerate() {
+                let design = Design {
+                    remove: remove.clone(),
+                    relation: relation_record(relation, u64::from(CARRIER)),
+                    base_rows,
+                    ..Design::default()
+                };
+                let expected = if tail_read && read_relations.contains(&relation_at) {
+                    applied(&[CARRIER])
+                } else {
+                    unread(&design)
+                };
+                assert_eq!(
+                    outcome(&design.read()),
+                    expected,
+                    "{items:?} {tail:?} {relation:?}"
+                );
+            }
         }
-        .read();
-        assert_eq!(outcome(&found), applied(&[CARRIER]), "{form:?}");
     }
+}
+
+#[test]
+fn base_rows_without_a_specified_form_leave_a_remove_unread() {
+    const SCOPE: (&str, u32, &str) = (SCOPE_BASE_TYPE_GUID, 4, "Fusion");
+    const ITEM: (&str, u32, &str) = (ITEM_BASE_TYPE_GUID, 2, "Fusion");
+    let rows: [BaseRows; 9] = [
+        &[],
+        &[SCOPE],
+        &[ITEM],
+        &[SCOPE, SCOPE, ITEM],
+        &[SCOPE, ITEM, ITEM],
+        &[(SCOPE_BASE_TYPE_GUID, 4, "Body"), ITEM],
+        &[SCOPE, (ITEM_BASE_TYPE_GUID, 2, "Body")],
+        &[(SCOPE_BASE_TYPE_GUID, 3, "Fusion"), ITEM],
+        &[(SCOPE_BASE_TYPE_GUID, 5, "Fusion"), ITEM],
+    ];
+    for base_rows in rows {
+        assert_unread(&Design {
+            base_rows,
+            ..Design::default()
+        });
+        assert_eq!(
+            outcome(
+                &Design {
+                    base_rows,
+                    ..moved()
+                }
+                .read()
+            ),
+            outcome(&moved().read()),
+            "{base_rows:?}"
+        );
+    }
+}
+
+#[test]
+fn a_typed_owner_reference_names_the_owner_collection() {
     let found = Design {
         remove_owner: typed_reference(OWNER, OWNER_TYPE),
         ..Design::default()
@@ -719,9 +815,18 @@ fn a_relation_without_the_specified_form_is_unread() {
     );
     let mut flagged = relation_record(RelationForm::Typed177, u64::from(CARRIER));
     flagged.insert(21 + 51, 1);
+    let unslotted = removal(
+        &[0; 22],
+        &local_reference(u64::from(RELATION)),
+        NULL_KEY,
+        KIND,
+        &item_tail(Tail::Plain76, APPLIED),
+    );
     for relation in [zero_run, short, carrier_type, typed_carrier, flagged] {
         assert_unread(&Design {
             relation,
+            remove: unslotted.clone(),
+            base_rows: UNSLOTTED,
             ..Design::default()
         });
     }
@@ -779,15 +884,46 @@ fn an_owner_that_is_no_registered_owner_collection_is_unread() {
 }
 
 #[test]
-fn an_inline_type_other_than_the_relation_type_is_unread() {
-    let record = removal(
-        &[0; 22],
-        &typed_reference(u64::from(RELATION), NEW_COMPONENT_GROUP_TYPE_GUID),
-        NULL_KEY,
-        KIND,
-        &item_tail(Tail::Plain78, APPLIED),
-    );
-    assert_eq!(read_removal(&record), None);
+fn only_the_unslotted_form_admits_an_inline_type_and_only_the_relation_type() {
+    for (form, tail, guid, read) in [
+        (
+            ItemForm::Unslotted,
+            Tail::Typed196,
+            DERIVED_INSTANCE_RELATION_TYPE_GUID,
+            true,
+        ),
+        (
+            ItemForm::Unslotted,
+            Tail::Typed196,
+            NEW_COMPONENT_GROUP_TYPE_GUID,
+            false,
+        ),
+        (
+            ItemForm::Slotted,
+            Tail::Plain77,
+            DERIVED_INSTANCE_RELATION_TYPE_GUID,
+            false,
+        ),
+        (
+            ItemForm::Marked,
+            Tail::Plain78,
+            DERIVED_INSTANCE_RELATION_TYPE_GUID,
+            false,
+        ),
+    ] {
+        let record = removal(
+            &[0; 22],
+            &typed_reference(u64::from(RELATION), guid),
+            NULL_KEY,
+            KIND,
+            &item_tail(tail, APPLIED),
+        );
+        assert_eq!(
+            applied_relation(&record, form).is_some(),
+            read,
+            "{form:?} {guid}"
+        );
+    }
 }
 
 #[test]

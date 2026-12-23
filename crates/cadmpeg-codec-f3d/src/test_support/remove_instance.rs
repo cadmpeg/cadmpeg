@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `RemoveInstance` records and their occurrence relations.
 
+use crate::design::decode::scopes::parameter_scope::{ITEM_BASE_TYPE_GUID, SCOPE_BASE_TYPE_GUID};
 use crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
 use crate::test_support::{indexed_header, local_reference, lp_ascii, lp_utf16};
 
@@ -33,6 +34,26 @@ pub(crate) enum Tail {
     Plain76,
     Typed196,
 }
+
+/// The type rows, with their versions and add-ins, of the two base types whose
+/// versions select the item tail and the relation.
+pub(crate) type BaseRows = &'static [(&'static str, u32, &'static str)];
+/// The versions of the 78-byte tail and the 58-byte relation.
+pub(crate) const MARKED: BaseRows = &[
+    (SCOPE_BASE_TYPE_GUID, 4, "Fusion"),
+    (ITEM_BASE_TYPE_GUID, 2, "Fusion"),
+];
+/// The versions of the 77-byte tail and the 57-byte relation.
+pub(crate) const SLOTTED: BaseRows = &[
+    (SCOPE_BASE_TYPE_GUID, 4, "Fusion"),
+    (ITEM_BASE_TYPE_GUID, 1, "Fusion"),
+];
+/// The versions of the 76-byte and 196-byte tails and of the 57-byte and
+/// 177-byte relations.
+pub(crate) const UNSLOTTED: BaseRows = &[
+    (SCOPE_BASE_TYPE_GUID, 3, "Fusion"),
+    (ITEM_BASE_TYPE_GUID, 1, "Fusion"),
+];
 
 /// The state of an item tail: state bytes, no-result flag, rolled-back flag.
 pub(crate) type State = ([u8; 3], u8, u8);

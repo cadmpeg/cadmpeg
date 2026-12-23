@@ -15,7 +15,7 @@ use super::hidden_occurrences::{occurrences_of_paths, stream_roots, CarrierPath}
 use super::new_component::{
     supported, GROUP_BASE as TIMELINE_ITEM_BASE, STEP_BASE as RELATION_BASE,
 };
-use super::scopes::parameter_scope::item_tail_flags;
+use super::scopes::parameter_scope::{item_tail_flags, ItemForm};
 use crate::bytes::{
     is_guid_hyphenated, lp_utf16_bounded, lp_utf16_bounded_view_no_control, take_reference,
     TYPED_LOCAL_REFERENCE_LEN,
@@ -399,6 +399,7 @@ impl StreamRemovals<'_> {
             .map(|frame| (frame.entity_id, frame.start))
             .collect::<HashMap<_, _>>();
         let records = self.records(&frames);
+        let form = ItemForm::of(self.meta);
         let timelines = self
             .meta
             .types
@@ -419,7 +420,7 @@ impl StreamRemovals<'_> {
             };
             let removal = records
                 .get(&(RecordKind::Remove, entity))
-                .and_then(|record| Some((read_removal(record.members)?, record.owner)));
+                .and_then(|record| Some((read_removal(record.members, form)?, record.owner)));
             let Some((removal, owner)) = removal else {
                 out.native.push(record.unread(), Reason::Unread);
                 continue;
@@ -435,8 +436,12 @@ impl StreamRemovals<'_> {
                     continue;
                 }
                 Removal::Inactive(state) => (state, None),
-                Removal::Applied { relation, state } => {
-                    let Some(target) = carrier(&records, relation, owner) else {
+                Removal::Applied {
+                    relation,
+                    form,
+                    state,
+                } => {
+                    let Some(target) = carrier(&records, relation, form, owner) else {
                         out.native.push(record.unread(), Reason::Unread);
                         continue;
                     };
@@ -524,12 +529,14 @@ impl StreamRemovals<'_> {
 fn carrier(
     records: &HashMap<(RecordKind, u64), RegisteredRecord<'_>>,
     index: u64,
+    form: ItemForm,
     owner: u64,
 ) -> Option<u32> {
     let relation = records
         .get(&(RecordKind::Relation, index))
         .filter(|record| record.owner == owner)?;
-    let (carrier, guid) = super::scopes::derived_instance::relation_carrier(relation.members)?;
+    let (carrier, guid) =
+        super::scopes::derived_instance::relation_carrier(relation.members, form)?;
     guid.is_none_or(|guid| guid.eq_ignore_ascii_case(OCCURRENCE_PLACEMENT_TYPE_GUID))
         .then(|| u32::try_from(carrier).ok())?
 }
@@ -544,6 +551,8 @@ enum Removal {
     /// A Remove of the occurrence that the relation names.
     Applied {
         relation: u64,
+        /// The form of the relation and of the item tail.
+        form: ItemForm,
         state: DesignScopeTailFlags,
     },
 }
@@ -551,7 +560,8 @@ enum Removal {
 /// Read a `RemoveInstance` record without its paired header. The relation
 /// reference, the occurrence key, seven zero bytes, the history state, the
 /// localized item kind and the item tail are contiguous and end the record.
-fn read_removal(record: &[u8]) -> Option<Removal> {
+/// `form` is the form of the item tail, when the stream states one.
+fn read_removal(record: &[u8], form: Option<ItemForm>) -> Option<Removal> {
     let length = 36_u32.to_le_bytes();
     let mut keys = memchr::memmem::find_iter(record, &length).filter_map(|key_at| {
         let (key, zeros_at) = lp_utf16_bounded(record, key_at, 36..=36)?;
@@ -570,7 +580,8 @@ fn read_removal(record: &[u8]) -> Option<Removal> {
     if key != NULL_KEY {
         return Some(Removal::Moved);
     }
-    let state = item_tail_flags(record, kind_end, record.len())?;
+    let form = form?;
+    let state = item_tail_flags(record, kind_end, record.len(), form)?;
     if state.suppressed() || state.rolled_back {
         return Some(Removal::Inactive(state));
     }
@@ -582,9 +593,16 @@ fn read_removal(record: &[u8]) -> Option<Removal> {
                 .is_none_or(|guid| guid.eq_ignore_ascii_case(DERIVED_INSTANCE_RELATION_TYPE_GUID)))
         .then_some(relation)
     };
-    let relation =
-        ending_at_key(PLAIN_REFERENCE_LEN).or_else(|| ending_at_key(TYPED_LOCAL_REFERENCE_LEN))?;
-    Some(Removal::Applied { relation, state })
+    let relation = ending_at_key(PLAIN_REFERENCE_LEN).or_else(|| {
+        (form == ItemForm::Unslotted)
+            .then(|| ending_at_key(TYPED_LOCAL_REFERENCE_LEN))
+            .flatten()
+    })?;
+    Some(Removal::Applied {
+        relation,
+        form,
+        state,
+    })
 }
 
 /// Take each occurrence that an applied Remove names out of the product, and

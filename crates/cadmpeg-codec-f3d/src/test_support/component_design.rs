@@ -4,11 +4,12 @@
 
 use cadmpeg_core::decode::u64_from_index;
 
+use crate::metastream::MODERN_SERIALIZER_MAGIC;
 use crate::test_support::component_body_fixture::{append_body_owners, body_type, container_type};
 use crate::test_support::record_archive::with_secondary_records;
 use crate::test_support::remove_instance::{
-    item_tail, paired, relation_record, removal, retagged, RelationForm, State, Tail, RELATION,
-    REMOVE,
+    item_tail, paired, relation_record, removal, retagged, RelationForm, State, Tail, MARKED,
+    RELATION, REMOVE, SLOTTED,
 };
 use crate::test_support::streams_fixture::design_metastream_with_magic;
 use crate::test_support::timeline_fixture::{append_timeline, TIMELINE_TYPE};
@@ -215,13 +216,18 @@ fn component_design(
             |row: usize| -> [u8; 3] { (256 + row).to_string().as_bytes().try_into().unwrap() };
         let relation_tag = class_tag(types.len());
         let remove_tag = class_tag(types.len() + 1);
-        let relation = relation_record(RelationForm::Plain57, carrier);
+        let (tail, relation, base_rows) = if magic == MODERN_SERIALIZER_MAGIC {
+            (Tail::Plain78, RelationForm::Plain58, MARKED)
+        } else {
+            (Tail::Plain77, RelationForm::Plain57, SLOTTED)
+        };
+        let relation = relation_record(relation, carrier);
         let removal = removal(
             &[0; 22],
             &local_reference(u64::from(RELATION)),
             "00000000-0000-0000-0000-000000000000",
             "RemoveInstance",
-            &item_tail(Tail::Plain78, state),
+            &item_tail(tail, state),
         );
         for (record, body, tag) in [
             (RELATION, relation, relation_tag),
@@ -257,6 +263,12 @@ fn component_design(
         ]);
         append_timeline(&mut bulk, &mut records, types.len(), u64::from(REMOVE));
         types.push(TIMELINE_TYPE);
+        let no_entities: &[u64] = &[];
+        types.extend(
+            base_rows
+                .iter()
+                .map(|&(guid, version, add_in)| (guid, "", version, add_in, no_entities)),
+        );
     }
     for (record, entities) in extra.iter().zip(&entities) {
         records.push((entities[0], u64_from_index(bulk.len())));

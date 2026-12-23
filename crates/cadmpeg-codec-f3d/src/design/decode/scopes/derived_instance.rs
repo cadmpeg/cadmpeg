@@ -3,6 +3,7 @@
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
+use super::parameter_scope::ItemForm;
 use crate::layout::{
     derived_instance_count_prefix as count_prefix, derived_instance_guid_trailer as guid_trailer,
     derived_instance_matrix as matrix_layout, derived_instance_prefix as prefix_layout,
@@ -413,16 +414,21 @@ fn relation_frame(
 }
 
 /// The placement-carrier reference of the occurrence relation that `frame`
-/// holds in one of its three forms, whichever timeline item its scope
+/// holds in the form `form`, whichever timeline item its scope
 /// reference names.
-pub(in crate::design::decode) fn relation_carrier(frame: &[u8]) -> Option<LocalReference<'_>> {
-    if ![
-        crate::layout::component_insert_relation_345_57::LEN,
-        crate::layout::component_insert_relation_child_393_58::LEN,
-        crate::layout::component_insert_typed_relation_177::LEN,
-    ]
-    .contains(&frame.len())
-    {
+pub(in crate::design::decode) fn relation_carrier(
+    frame: &[u8],
+    form: ItemForm,
+) -> Option<LocalReference<'_>> {
+    let lengths: &[usize] = match form {
+        ItemForm::Marked => &[crate::layout::component_insert_relation_child_393_58::LEN],
+        ItemForm::Slotted => &[crate::layout::component_insert_relation_345_57::LEN],
+        ItemForm::Unslotted => &[
+            crate::layout::component_insert_relation_345_57::LEN,
+            crate::layout::component_insert_typed_relation_177::LEN,
+        ],
+    };
+    if !lengths.contains(&frame.len()) {
         return None;
     }
     let references = relation_references(frame)?;
