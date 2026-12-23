@@ -287,7 +287,7 @@ impl MergeSession<'_, '_> {
             &mut parent_report.losses,
         );
         let frame_transforms = self.insertion_frames.transforms(&parent_ir.model);
-        let nested_placed = pose_passes::PosePasses {
+        let posed = pose_passes::PosePasses {
             token: self.session.token,
             table,
             member_tables: &self.component_path_tables,
@@ -304,7 +304,7 @@ impl MergeSession<'_, '_> {
         self.insertion_frames.charge(
             &parent_ir.model,
             &frame_transforms,
-            &[&self.operation_protected, &nested_placed],
+            &posed,
             &mut parent_report.losses,
         );
         // A document that a member definition now stands for at every
@@ -762,7 +762,7 @@ impl MergeSession<'_, '_> {
                         .charge(
                             &Model::default(),
                             &std::collections::BTreeMap::new(),
-                            &[],
+                            &std::collections::BTreeSet::new(),
                             &mut parent_report.losses,
                         );
                     (component, component_joints)
@@ -914,8 +914,8 @@ impl MergeSession<'_, '_> {
 /// boundary and contained parents. The occurrences that either projection
 /// places join `protected` only after the second projection, so that the
 /// second projection places them under their parents' final poses. Returns the
-/// result of `place_parents` and the occurrences with superseded own component
-/// paths that the tables place.
+/// result of `place_parents` and the second projection, with the occurrences
+/// that either projection places.
 fn project_operation_poses_around(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
@@ -931,7 +931,7 @@ fn project_operation_poses_around(
         &mut std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
         &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     ) -> Result<usize, CodecError>,
-) -> Result<(usize, Vec<OwnPlaced>), CodecError> {
+) -> Result<(usize, crate::xref_compose::operation_pose::Projection), CodecError> {
     let first = crate::xref_compose::operation_pose::project_in_members_protected(
         ctx,
         token,
@@ -949,7 +949,7 @@ fn project_operation_poses_around(
         .filter_map(|occurrence| Some((occurrence.id.clone(), occurrence.transform?)))
         .collect();
     let placed = place_parents(ir, protected, losses)?;
-    let second = crate::xref_compose::operation_pose::project_in_members_protected(
+    let mut second = crate::xref_compose::operation_pose::project_in_members_protected(
         ctx,
         token,
         ir,
@@ -958,12 +958,12 @@ fn project_operation_poses_around(
         losses,
         &earlier,
     )?;
-    let mut assumed_frames = second.assumed_frames;
+    let mut assumed_frames = std::mem::take(&mut second.assumed_frames);
     assumed_frames.extend(first.assumed_frames.intersection(&second.kept).cloned());
     crate::xref_compose::operation_pose::charge_assumed_frames(&assumed_frames, losses);
-    protected.extend(first.occurrences);
-    protected.extend(second.occurrences);
-    Ok((placed, second.own_placed))
+    second.occurrences.extend(first.occurrences);
+    protected.extend(second.occurrences.iter().cloned());
+    Ok((placed, second))
 }
 
 /// The external document definitions that an occurrence of `model` places.
@@ -1363,6 +1363,8 @@ struct MemberPoseIndex {
     /// The occurrences that their own component paths place with a list of
     /// every owner.
     own_placed: Vec<OwnPlaced>,
+    /// The occurrences that a component path places.
+    posed: std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
 }
 
 impl MemberPoseIndex {
@@ -1432,6 +1434,7 @@ impl MemberPoseIndex {
             children,
             by_native_ref,
             own_placed: Vec::new(),
+            posed: std::collections::BTreeSet::new(),
         })
     }
 }
@@ -2016,6 +2019,7 @@ fn place_contained_poses_in_members_cached(
         };
     let count = placed.len() - owned_placed;
     let mut left_identity = 0usize;
+    let mut posed = Vec::with_capacity(placed.len());
     placed.sort_by_key(|(position, _)| {
         let mut depth = 0;
         let mut at = parent_of(*position);
@@ -2056,9 +2060,11 @@ fn place_contained_poses_in_members_cached(
                 left_identity += 1;
             }
             occurrence.transform = Some(local);
+            posed.push(occurrence.id.clone());
         }
     }
     pose_index.own_placed.extend(own_placed);
+    pose_index.posed.extend(posed);
     if count != 0 {
         let message = if qualified_constraints {
             format!(

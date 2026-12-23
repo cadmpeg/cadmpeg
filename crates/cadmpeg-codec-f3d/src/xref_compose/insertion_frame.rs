@@ -116,7 +116,7 @@ impl InsertionFrames {
         &self,
         model: &Model,
         before: &FrameTransforms,
-        posed: &[&BTreeSet<OccurrenceId>],
+        posed: &BTreeSet<OccurrenceId>,
         losses: &mut Vec<LossNote>,
     ) {
         let by_reference = self.by_reference();
@@ -140,7 +140,7 @@ impl InsertionFrames {
             let unmoved = before
                 .get(&occurrence.id)
                 .is_none_or(|transform| *transform == occurrence.transform);
-            if unmoved && !posed.iter().any(|posed| posed.contains(&occurrence.id)) {
+            if unmoved && !posed.contains(&occurrence.id) {
                 *kept += 1;
             }
         }
@@ -176,7 +176,7 @@ pub(crate) fn unplaced_loss(target: &str, record: Option<u64>, roles: &[String])
 
 fn unplaced(subject: &str) -> LossNote {
     F3dLossCode::XrefPlacementPoseUnstated.note(format!(
-        "{subject}; it stores only the insertion frame and places no occurrence, and neither a direct operation table nor a component-path carrier states its pose"
+        "{subject}; it stores only the insertion frame and places no occurrence, and neither a direct operation table nor a two-element component path states its pose"
     ))
 }
 
@@ -239,7 +239,7 @@ mod tests {
         frames: &InsertionFrames,
         model: &Model,
         before: &FrameTransforms,
-        posed: &[&BTreeSet<OccurrenceId>],
+        posed: &BTreeSet<OccurrenceId>,
     ) -> Vec<String> {
         let mut losses = Vec::new();
         frames.charge(model, before, posed, &mut losses);
@@ -256,18 +256,13 @@ mod tests {
         let before = frames.transforms(&model);
         assert_eq!(before.len(), 2);
         let id = |at: usize| model.occurrences[at].id.clone();
-        let (a, b, c) = (
-            BTreeSet::from([id(0)]),
-            BTreeSet::from([id(1)]),
-            BTreeSet::from([id(2)]),
-        );
         for (posed, kept) in [
-            (&[][..], Some(2)),
-            (&[&c][..], Some(2)),
-            (&[&a][..], Some(1)),
-            (&[&a, &b][..], None),
+            (BTreeSet::new(), Some(2)),
+            (BTreeSet::from([id(2)]), Some(2)),
+            (BTreeSet::from([id(0)]), Some(1)),
+            (BTreeSet::from([id(0), id(1)]), None),
         ] {
-            let messages = charge(&frames, &model, &before, posed);
+            let messages = charge(&frames, &model, &before, &posed);
             assert_eq!(messages.len(), usize::from(kept.is_some()));
             for message in messages {
                 let count = format!("and {} of its 2 placed", kept.unwrap());
@@ -283,19 +278,19 @@ mod tests {
         let frames = frames(true);
         let before = frames.transforms(&model);
         model.occurrences[0].transform = Some(translated(2.0));
-        let messages = charge(&frames, &model, &before, &[]);
+        let messages = charge(&frames, &model, &before, &BTreeSet::new());
         assert_eq!(messages.len(), 1);
         assert!(messages[0].contains("and 1 of its 2 placed"));
         model.occurrences[1].transform = Some(translated(2.0));
-        assert!(charge(&frames, &model, &before, &[]).is_empty());
+        assert!(charge(&frames, &model, &before, &BTreeSet::new()).is_empty());
     }
 
     #[test]
     fn a_placement_without_an_instance_is_charged_when_nothing_names_it() {
         let empty = Model::default();
         let before = FrameTransforms::new();
-        assert!(charge(&frames(true), &empty, &before, &[]).is_empty());
-        let messages = charge(&frames(false), &empty, &before, &[]);
+        assert!(charge(&frames(true), &empty, &before, &BTreeSet::new()).is_empty());
+        let messages = charge(&frames(false), &empty, &before, &BTreeSet::new());
         assert_eq!(messages.len(), 1);
         assert!(messages[0].contains("places no occurrence"));
     }
@@ -310,7 +305,7 @@ mod tests {
             .unwrap();
         let before = FrameTransforms::new();
         // The records of the archive root are not those of the member.
-        let messages = charge(&member, &model(), &before, &[]);
+        let messages = charge(&member, &model(), &before, &BTreeSet::new());
         assert_eq!(messages.len(), 1);
         assert!(messages[0].starts_with("xref member: external occurrence part.f3d "));
         assert!(messages[0].contains("places no occurrence"));
@@ -323,7 +318,7 @@ mod tests {
             .into(),
             ..Model::default()
         };
-        let messages = charge(&member, &scoped, &before, &[]);
+        let messages = charge(&member, &scoped, &before, &BTreeSet::new());
         assert!(messages[0].contains("and 1 of its 1 placed"));
         assert!(frames(false).in_member("member", |_| None).is_err());
     }

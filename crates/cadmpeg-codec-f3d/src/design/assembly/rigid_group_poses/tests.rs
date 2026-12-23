@@ -546,14 +546,15 @@ fn group_moving(
     (joints, frame)
 }
 
-/// Runs the pose passes of the archive merge, rigid groups included.
+/// Runs the pose passes of the archive merge, rigid groups included, and
+/// returns the occurrences that a stored pose places.
 fn place_merged(
     ir: &mut CadIr,
     references: Vec<XrefReference>,
     member_tables: &[(OccurrenceId, crate::xref::XrefTable)],
     operation_poses: &BTreeMap<String, OperationPose>,
     joints: &[ScopeJoint],
-) {
+) -> BTreeSet<OccurrenceId> {
     crate::f3z::merge::pose_passes::PosePasses {
         token: cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         table: &crate::xref::XrefTable {
@@ -574,7 +575,7 @@ fn place_merged(
         &mut BTreeSet::new(),
         &mut Vec::new(),
     )
-    .unwrap();
+    .unwrap()
 }
 
 /// What states the pose of placement 500, 60 mm along x.
@@ -636,12 +637,13 @@ fn an_own_path_keeps_its_world_pose_when_a_rigid_group_places_its_owner() {
             let case = format!("{by:?} {merged}");
             let (reference, tables) = stated(by);
             let (mut ir, joints, frame) = moved_outer_owner(&reference);
-            if merged {
+            let posed = if merged {
                 let references = references_beside(&reference);
-                place_merged(&mut ir, references, &[], &tables, &joints);
+                place_merged(&mut ir, references, &[], &tables, &joints)
             } else {
-                place_standalone(&mut ir, &tables, &joints);
-            }
+                place_standalone(&mut ir, &tables, &joints)
+            };
+            assert_eq!(posed, BTreeSet::from([occ_id("xref-0")]), "{case}");
             let local = |at: usize| ir.model.occurrences[at].transform.unwrap();
             assert_transform_close(local(0), frame);
             let pose = translate(60.0, 0.0, 0.0);
@@ -703,12 +705,13 @@ fn moved_outer_owner(reference: &XrefReference) -> (CadIr, Vec<ScopeJoint>, Tran
     (ir, joints, frame)
 }
 
-/// Runs the pose passes of a document without an archive.
+/// Runs the pose passes of a document without an archive, and returns the
+/// occurrences that a stored pose places.
 fn place_standalone(
     ir: &mut CadIr,
     tables: &BTreeMap<String, OperationPose>,
     joints: &[ScopeJoint],
-) {
+) -> BTreeSet<OccurrenceId> {
     let ctx = service_decode_context();
     let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
     let operations = crate::xref_compose::operation_pose::project_protected(
@@ -728,7 +731,7 @@ fn place_standalone(
         operations,
         &mut Vec::new(),
     )
-    .unwrap();
+    .unwrap()
 }
 
 /// An inserted design holds a local owner, which holds the placement of the

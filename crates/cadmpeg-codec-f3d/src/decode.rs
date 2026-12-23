@@ -3137,7 +3137,7 @@ fn standalone(
     decoded.insertion_frames.charge(
         &decoded.ir.model,
         &frame_transforms,
-        &[&posed],
+        &posed,
         &mut decoded.body.losses,
     );
     let has_scene =

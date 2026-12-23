@@ -178,7 +178,15 @@ pub(crate) fn f3d_with_xref_placements_and_records(
         trailing_records
             .iter()
             .zip(&trailing_ids)
-            .map(|((guid, _, _), ids)| (*guid, "", 1, "Fusion", &ids[..])),
+            .map(|((guid, _, _), ids)| {
+                // The component path is the only trailing type of another module.
+                let module = if *guid == crate::xref::COMPONENT_PATH_TYPE_GUID {
+                    "CommonData"
+                } else {
+                    "Fusion"
+                };
+                (*guid, "", 1, module, &ids[..])
+            }),
     );
     zip.write_all(&design_metastream_with_records(&types, &records))
         .unwrap();

@@ -9,7 +9,9 @@ use crate::layout::legacy_attributed_external_placement_prefix as prefix;
 use crate::loss::F3dLossCode;
 use crate::test_support::component_design::{nested_local_component_design_with, ExtraRecord};
 use crate::test_support::component_insert_fixture::unbound_matrix_insert;
-use crate::test_support::{local_reference, lp_ascii, lp_utf16};
+use crate::test_support::{
+    local_reference, lp_ascii, lp_utf16, typed_cross_document_reference, typed_local_reference,
+};
 
 const ROLE: &str = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
 const MATRIX: [[f64; 4]; 4] = [
@@ -522,15 +524,18 @@ fn an_insert_whose_relation_names_a_prefixed_placement_joins_its_occurrence() {
     }
 }
 
-/// The messages of `xref.placement-pose-unstated`.
-fn unstated_poses(document: Vec<u8>) -> Vec<String> {
-    let decoded = crate::F3dCodec
+fn decode(document: Vec<u8>) -> DecodeResult {
+    crate::F3dCodec
         .decode(
             &mut std::io::Cursor::new(document),
             &DecodeOptions::default(),
         )
-        .unwrap();
-    assert!(!charged(&decoded, F3dLossCode::XrefOwnedPoseNative));
+        .unwrap()
+}
+
+/// The messages of `xref.placement-pose-unstated`.
+fn unstated_poses(decoded: &DecodeResult) -> Vec<String> {
+    assert!(!charged(decoded, F3dLossCode::XrefOwnedPoseNative));
     let losses = decoded.report().losses.iter();
     losses
         .filter(|loss| loss.code == F3dLossCode::XrefPlacementPoseUnstated.kind())
@@ -553,12 +558,10 @@ fn a_placement_is_charged_while_one_of_its_instances_keeps_the_insertion_frame()
     let part = crate::test_support::zip_fixture::f3d_with_smbh(
         &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
     );
-    let top = f3d_with_xref_placements(
-        "assembly-design",
-        "top.f3d",
-        &[("root.f3d", ROLE, crate::xref::IDENTITY_ROWS)],
-        None,
-    );
+    let insertions = [ROLE, "bbbbcccc-dddd-eeee-ffff-000011112222"]
+        .map(|role| ("root.f3d", role, crate::xref::IDENTITY_ROWS));
+    let top = |insertions| f3d_with_xref_placements("assembly-design", "top.f3d", insertions, None);
+    let (once, twice) = (top(&insertions[..1]), top(&insertions[..]));
     for (own_poses, kept) in [
         (&[][..], Some(2)),
         (&[(401, elsewhere)][..], Some(1)),
@@ -567,12 +570,20 @@ fn a_placement_is_charged_while_one_of_its_instances_keeps_the_insertion_frame()
     ] {
         let root = placement_below_a_repeated_component(own_poses);
         let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("part.f3d", &part)]);
-        let below = f3z_archive(
-            "top.f3d",
-            &[("top.f3d", &top), ("root.f3d", &root), ("part.f3d", &part)],
-        );
-        for (document, member) in [(root, false), (archive, false), (below, true)] {
-            let messages = unstated_poses(document)
+        let below = |top: &[u8]| {
+            f3z_archive(
+                "top.f3d",
+                &[("top.f3d", top), ("root.f3d", &root), ("part.f3d", &part)],
+            )
+        };
+        let (once, twice) = (below(&once), below(&twice));
+        for (document, times, member) in [
+            (root, 1, false),
+            (archive, 1, false),
+            (once, 1, true),
+            (twice, 2, true),
+        ] {
+            let messages = unstated_poses(&decode(document))
                 .into_iter()
                 .filter(|message| message.contains("part.f3d"))
                 .collect::<Vec<_>>();
@@ -581,10 +592,165 @@ fn a_placement_is_charged_while_one_of_its_instances_keeps_the_insertion_frame()
                 continue;
             };
             assert_eq!(messages.len(), 1, "{messages:?}");
-            let count = format!("and {kept} of its 2 placed instance(s) keep that frame");
+            let (kept, placed) = (kept * times, 2 * times);
+            let count = format!("and {kept} of its {placed} placed instance(s) keep that frame");
             assert!(messages[0].contains(&count), "{messages:?}");
             assert!(messages[0].contains("Some(10)"), "{messages:?}");
             assert_eq!(messages[0].starts_with("xref "), member, "{messages:?}");
+        }
+    }
+}
+
+/// The form of a component path that names the placement [`RECORD`] inside the
+/// inserted design.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ContainedPath {
+    /// The path states no inline type.
+    Untagged,
+    /// The local element states its type inline.
+    Inline,
+    /// The root component is that of the design that the placement inserts.
+    Nested,
+}
+
+/// The component path `entity` of class `class`: a root component, the
+/// placement [`RECORD`] of the document, then the placement [`RECORD`] of the
+/// design that it inserts.
+fn contained_path(form: ContainedPath, class: u32, entity: u64, pose: [[f64; 4]; 4]) -> Vec<u8> {
+    let root = if form == ContainedPath::Nested {
+        "ccccdddd-eeee-ffff-0000-111122223333"
+    } else {
+        ROLE
+    };
+    let local = if form == ContainedPath::Inline {
+        let mut typed = Vec::new();
+        typed_local_reference(
+            &mut typed,
+            RECORD,
+            super::super::OCCURRENCE_PLACEMENT_TYPE_GUID,
+        );
+        typed
+    } else {
+        local_reference(RECORD)
+    };
+    let elements = [
+        typed_cross_document_reference(250, "E03784ED-5E19-4E14-B9F2-3B07017018CD", root),
+        local,
+        typed_cross_document_reference(RECORD, super::super::OCCURRENCE_PLACEMENT_TYPE_GUID, ROLE),
+    ];
+    let mut bytes = Vec::new();
+    lp_ascii(&mut bytes, &class.to_string());
+    bytes.extend_from_slice(&entity.to_le_bytes());
+    lp_ascii(&mut bytes, "");
+    bytes.push(1);
+    bytes.extend_from_slice(&3_u32.to_le_bytes());
+    for (discriminator, element) in (0_u32..).zip(elements) {
+        bytes.extend(element);
+        bytes.extend_from_slice(&discriminator.to_le_bytes());
+    }
+    bytes.extend_from_slice(&[0, 0]);
+    for value in pose.into_iter().flatten() {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    bytes.extend(local_reference(RECORD));
+    bytes.push(2);
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    bytes.extend_from_slice(&42_u32.to_le_bytes());
+    for target in [8, 3, 6] {
+        bytes.extend(local_reference(target));
+    }
+    bytes
+}
+
+/// A path that names the contained placement and places the insertion, or
+/// places nothing, leaves the contained placement at its insertion frame.
+#[test]
+fn a_contained_path_states_the_pose_of_the_placement_that_it_places() {
+    use crate::test_support::assembly_fixture::{
+        f3d_with_xref_placements_and_records, f3z_archive,
+    };
+    use ContainedPath::{Inline, Nested, Untagged};
+
+    let (frame, _) = prefixed(false, None, 0, Some(MATRIX));
+    let inserted = super::document_with_placement(ROLE, frame);
+    let part = crate::test_support::zip_fixture::f3d_with_smbh(
+        &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
+    );
+    // Each path states the insertion frame, moved along x by its distance in
+    // centimetres. The insertion stands at the identity.
+    for (form, moved, insertion_x, contained_x, kept, disagree) in [
+        (Untagged, &[5.0][..], 50.0, 20.0, true, false),
+        (Untagged, &[5.0, 6.0][..], 0.0, 20.0, true, true),
+        (Nested, &[5.0][..], 50.0, 20.0, true, false),
+        (Inline, &[5.0, 6.0][..], 0.0, 20.0, true, true),
+        (Inline, &[5.0][..], 0.0, 70.0, false, false),
+        (Inline, &[0.0][..], 0.0, 20.0, false, false),
+    ] {
+        let case = format!("{form:?} {moved:?}");
+        let mut paths = Vec::new();
+        let mut records = Vec::new();
+        for ((class, entity), x) in (257..).zip(RECORD + 1..).zip(moved) {
+            let mut pose = MATRIX;
+            pose[0][3] += x;
+            records.push((
+                super::super::COMPONENT_PATH_TYPE_GUID,
+                entity,
+                u64::try_from(paths.len()).unwrap(),
+            ));
+            paths.extend(contained_path(form, class, entity, pose));
+        }
+        let top = f3d_with_xref_placements_and_records(
+            "assembly-design",
+            "top.f3d",
+            &[("root.f3d", ROLE, crate::xref::IDENTITY_ROWS)],
+            None,
+            &paths,
+            &records,
+        );
+        let decoded = decode(f3z_archive(
+            "top.f3d",
+            &[
+                ("top.f3d", &top),
+                ("root.f3d", &inserted),
+                ("part.f3d", &part),
+            ],
+        ));
+        for (member, expected) in [(false, insertion_x), (true, contained_x)] {
+            let xs = decoded
+                .ir()
+                .model
+                .occurrences
+                .iter()
+                .filter(|occurrence| {
+                    occurrence.native_ref.as_ref().is_some_and(|id| {
+                        id.as_str().contains("xref:reference#")
+                            && id.as_str().contains('@') == member
+                    })
+                })
+                .map(|occurrence| occurrence.transform.unwrap_or_default().rows()[0][3])
+                .collect::<Vec<_>>();
+            assert_eq!(xs.len(), 1, "{case}");
+            assert!((xs[0] - expected).abs() < 1e-9, "{case} {member}: {xs:?}");
+        }
+        assert_eq!(
+            charged(&decoded, F3dLossCode::XrefContainedPoseDisagrees),
+            disagree,
+            "{case}"
+        );
+        assert_eq!(
+            charged(&decoded, F3dLossCode::XrefContainedPose),
+            !disagree,
+            "{case}"
+        );
+        let messages = unstated_poses(&decoded);
+        assert_eq!(messages.len(), usize::from(kept), "{case}: {messages:?}");
+        for message in messages {
+            assert!(message.contains("part.f3d"), "{case}: {message}");
+            assert!(
+                message.contains("and 1 of its 1 placed instance(s)"),
+                "{case}: {message}"
+            );
         }
     }
 }
@@ -593,7 +759,7 @@ fn a_placement_is_charged_while_one_of_its_instances_keeps_the_insertion_frame()
 fn a_placement_that_no_reference_takes_is_charged_without_a_table_that_names_it() {
     let (frame, _) = prefixed(false, None, 0, Some(MATRIX));
     let role = "99999999-cccc-dddd-eeee-ffff00001111";
-    let messages = unstated_poses(super::document_with_placement(role, frame));
+    let messages = unstated_poses(&decode(super::document_with_placement(role, frame)));
     assert_eq!(messages.len(), 1, "{messages:?}");
     assert!(messages[0].contains("places no occurrence"), "{messages:?}");
 }
