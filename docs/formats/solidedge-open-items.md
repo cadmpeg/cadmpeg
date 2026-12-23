@@ -468,11 +468,11 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 ### DR-4065E. Unread secondary and tertiary unit settings
 
-**Question.** Where are `DefaultDistanceSecondary`, `DefaultDistanceTertiary`, `DefaultDistancePrecision`, `DefaultAngleSecondary`, `DefaultAngleTertiary`, and `DefaultAnglePrecision` projected, and which values encode each precision/unit selection?
+**Question.** Which values of `DefaultDistancePrecision` and `DefaultAnglePrecision` encode each precision selection? Which neutral fields can state the secondary, tertiary, and precision settings?
 
-**Known.** The Solid Edge decoder reads the primary unit settings and reports the six secondary/tertiary distance and angle unit/precision settings as `settings.not-transferred`.
+**Known.** The property set with index `2` stores all six settings by name beside the primary unit codes (section 2.2 of [solidedge.md](solidedge.md)). The secondary and tertiary settings use the codes of the primary settings, and code `345` selects no unit. They add smaller units to a compound display. The decoder transfers the primary units and reports the six other settings as `settings.not-transferred`. Where no complete set with index `2` stores the length unit code, the decoder states no unit system and `units.unread` names what is absent. When only sets with other indexes store the code, the loss names those indexes; whether such a code is the document unit is open.
 
-**Need.** Save a part template and change only one of the six settings per copy. Compare the settings stream and neutral document metadata to confirm the enum values and whether secondary/tertiary settings affect stored numeric values.
+**Need.** Save a part template and change only one of the six settings per copy. Save the template again in an earlier program version. Compare the settings stream and neutral document metadata to confirm the enum values and whether secondary/tertiary settings affect stored numeric values.
 
 ### DR-4247. Material side of an open profile
 
