@@ -28,7 +28,7 @@ fn every_text_fixture_reads_the_same_as_its_crate_form() {
     let harness = cadmpeg_test_support::golden::Harness::new(
         env!("CARGO_MANIFEST_DIR"),
         "usda",
-        "UPDATE_GOLDEN=1 cargo test-fast golden",
+        "UPDATE_GOLDEN=1 cargo test -p cadmpeg-codec-usd golden",
     );
     for (name, bytes) in harness.fixture_inputs() {
         let text = std::str::from_utf8(&bytes).expect("text");
