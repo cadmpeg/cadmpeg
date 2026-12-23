@@ -41,6 +41,9 @@ const MAX_COMPOSITE_CHILDREN: usize = 100_000;
 const MAX_COMPOSITE_DEGREE: usize = 1024;
 // resource-cap: MAX_COMPOSITE_DEPTH = 4
 const MAX_COMPOSITE_DEPTH: usize = 64;
+/// The poles that the children of one composite may hold together.
+// resource-cap: MAX_COMPOSITE_POLES = 4
+const MAX_COMPOSITE_POLES: usize = 1 << 22;
 
 fn composite_minimum_child_count(global_table: GlobalTable) -> usize {
     if matches!(global_table, GlobalTable::V4_0) {
@@ -782,6 +785,18 @@ pub(super) enum CompositeCurveError {
         /// The nesting depth the flattening admits.
         limit: usize,
     },
+    /// The children of the composite hold more poles than [`MAX_COMPOSITE_POLES`].
+    #[error("the composite holds more than {limit} child poles")]
+    PoleLimit {
+        /// The child poles that one composite admits.
+        limit: usize,
+    },
+    /// The boundary composes more parameter curves than one boundary admits.
+    #[error("the boundary composes more than {limit} parameter curves")]
+    PcurvePieceLimit {
+        /// The parameter curves that one boundary admits.
+        limit: usize,
+    },
     /// Raising the children's Bézier spans to the composite degree exceeds
     /// [`MAX_BEZIER_BLENDS`].
     #[error("raising the children to the composite degree {degree} exceeds MAX_BEZIER_BLENDS")]
@@ -1351,6 +1366,21 @@ fn bounded_edge_for_curve(
     select_composite_edge(ctx, ir, index, geometry, &edge_candidates, tolerance)
 }
 
+/// The flattened carrier of each nested composite, with the deepest nesting at
+/// which it flattened.
+type FlattenedComposites = HashMap<CurveId, (usize, (NurbsCurve, [f64; 2]))>;
+
+/// Add the poles of one more child to the `poles` that a composite holds.
+fn add_child_poles(poles: &mut usize, child: &NurbsCurve) -> Result<(), CompositeCurveError> {
+    *poles = poles
+        .checked_add(child.pole_count())
+        .filter(|poles| *poles <= MAX_COMPOSITE_POLES)
+        .ok_or(CompositeCurveError::PoleLimit {
+            limit: MAX_COMPOSITE_POLES,
+        })?;
+    Ok(())
+}
+
 fn bounded_nurbs_for_id(
     ir: &CadIr,
     curve_id: &CurveId,
@@ -1358,6 +1388,7 @@ fn bounded_nurbs_for_id(
     join_tolerance: Option<f64>,
     ctx: &DecodeContext<'_>,
     index: Option<&CompositeIndex>,
+    flattened: &mut FlattenedComposites,
 ) -> Result<Option<(NurbsCurve, [f64; 2])>, CompositeCurveError> {
     let _nested = ctx.enter_nested("iges_composite_flatten")?;
     if depth >= MAX_COMPOSITE_DEPTH {
@@ -1380,13 +1411,28 @@ fn bounded_nurbs_for_id(
         return Ok(None);
     };
     if let Some(SolvedCurveGeometry::Composite { segments, .. }) = curve.geometry.solved() {
+        if let Some((_, (nurbs, range))) = flattened
+            .get(curve_id)
+            .filter(|(flattened_at, _)| depth <= *flattened_at)
+        {
+            return Ok(Some((nurbs.clone(), *range)));
+        }
         let mut children = Vec::new();
+        let mut poles = 0;
         for segment in segments {
-            let Some(child) =
-                bounded_nurbs_for_id(ir, &segment.curve, depth + 1, join_tolerance, ctx, index)?
+            let Some(child) = bounded_nurbs_for_id(
+                ir,
+                &segment.curve,
+                depth + 1,
+                join_tolerance,
+                ctx,
+                index,
+                flattened,
+            )?
             else {
                 return Ok(None);
             };
+            add_child_poles(&mut poles, &child.0)?;
             let (curve, range) = if segment.same_sense {
                 child
             } else {
@@ -1398,6 +1444,12 @@ fn bounded_nurbs_for_id(
             return Ok(None);
         };
         let range = [0.0, concatenated.segments.end()];
+        if depth > 0 {
+            flattened.insert(
+                curve_id.clone(),
+                (depth, (concatenated.nurbs.clone(), range)),
+            );
+        }
         return Ok(Some((concatenated.nurbs, range)));
     }
     let Some(edge) =
@@ -1518,7 +1570,15 @@ fn bounded_nurbs(
     join_tolerance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<(NurbsCurve, [f64; 2])>, CompositeCurveError> {
-    bounded_nurbs_for_id(ir, curve_id, 0, Some(join_tolerance), ctx, Some(index))
+    bounded_nurbs_for_id(
+        ir,
+        curve_id,
+        0,
+        Some(join_tolerance),
+        ctx,
+        Some(index),
+        &mut HashMap::new(),
+    )
 }
 
 pub(super) fn bounded_nurbs_for_curve(
@@ -1527,7 +1587,7 @@ pub(super) fn bounded_nurbs_for_curve(
     ctx: &DecodeContext<'_>,
     index: Option<&CompositeIndex>,
 ) -> Result<Option<(NurbsCurve, [f64; 2])>, CompositeCurveError> {
-    bounded_nurbs_for_id(ir, curve_id, 0, None, ctx, index)
+    bounded_nurbs_for_id(ir, curve_id, 0, None, ctx, index, &mut HashMap::new())
 }
 
 pub(super) fn bounded_parameter_range_for_curve(
@@ -1555,6 +1615,7 @@ pub(super) fn bounded_nurbs_for_curve_with_tolerance(
         tolerance.filter(|tolerance| tolerance.is_finite() && *tolerance >= 0.0),
         ctx,
         index,
+        &mut HashMap::new(),
     )
 }
 
@@ -2214,10 +2275,17 @@ fn project_with_type_130_policy(
         };
 
         let mut children = Vec::new();
+        let mut poles = 0;
         let mut child_refusal = None;
         for (curve_id, sequence) in curve_ids.iter().zip(&curve_sequences) {
             match bounded_nurbs(ir, &index, curve_id, join_tolerance, ctx) {
-                Ok(Some((curve, range))) => children.push((curve, range, curve_id.clone())),
+                Ok(Some((curve, range))) => {
+                    if let Err(error) = add_child_poles(&mut poles, &curve) {
+                        child_refusal = Some(CompositeRefusal::Other(error));
+                        break;
+                    }
+                    children.push((curve, range, curve_id.clone()));
+                }
                 Ok(None) => {
                     if index.curve_by_id(ir, curve_id).is_none() {
                         carrier.missing_child =
