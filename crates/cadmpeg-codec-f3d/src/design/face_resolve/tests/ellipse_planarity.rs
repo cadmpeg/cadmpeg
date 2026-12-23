@@ -4,6 +4,8 @@ use crate::records::references::DesignClassTag;
 use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
 use cadmpeg_ir::math::{Point3, Vector3};
 
+const LINEAR_TOLERANCE: f64 = 1.0e-6;
+
 fn ellipse(center: Point3, major: Vector3, minor: Vector3) -> SketchCurveIdentity {
     SketchCurveIdentity {
         id: "Design/BulkStream.dat:sketch-curve#7".to_owned(),
@@ -33,7 +35,7 @@ fn an_ellipse_in_the_sketch_plane_is_planar() {
         Vector3::new(1.0, 0.0, 0.0),
         Vector3::new(0.0, -1.0, 0.0),
     );
-    assert!(!sketch_curve_is_spatial(&curve));
+    assert!(!sketch_curve_is_spatial(&curve, LINEAR_TOLERANCE));
 }
 
 #[test]
@@ -48,8 +50,8 @@ fn an_ellipse_off_the_sketch_plane_is_spatial() {
         Vector3::new(1.0, 0.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
     );
-    assert!(sketch_curve_is_spatial(&raised));
-    assert!(sketch_curve_is_spatial(&tilted));
+    assert!(sketch_curve_is_spatial(&raised, LINEAR_TOLERANCE));
+    assert!(sketch_curve_is_spatial(&tilted, LINEAR_TOLERANCE));
 }
 
 #[test]
@@ -60,5 +62,5 @@ fn an_ellipse_whose_axes_leave_no_sketch_normal_is_spatial() {
         Vector3::new(half, half, -1.0e-9),
         Vector3::new(-half, half, 1.0e-9),
     );
-    assert!(sketch_curve_is_spatial(&curve));
+    assert!(sketch_curve_is_spatial(&curve, LINEAR_TOLERANCE));
 }
