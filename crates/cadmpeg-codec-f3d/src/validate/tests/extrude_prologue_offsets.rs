@@ -262,8 +262,8 @@ fn typed_scope_frame_takes_the_opaque_distance_words_of_the_decoder() {
 }
 
 #[test]
-fn typed_scope_frame_takes_an_opaque_word_at_the_end_of_a_two_sided_distance() {
-    use DesignExtrudeExtent::{SymmetricDistance, TwoSidedDistance};
+fn typed_scope_frame_takes_an_opaque_word_at_the_end_of_a_distance() {
+    use DesignExtrudeExtent::{OneSidedDistance, SymmetricDistance, TwoSidedDistance};
     let two_sided = ([2, 0], [1, 1], TwoSidedDistance);
     for ((direction_face_extend, side_extents, form), place, invalid) in [
         (two_sided, 25, false),
@@ -271,6 +271,9 @@ fn typed_scope_frame_takes_an_opaque_word_at_the_end_of_a_two_sided_distance() {
         (two_sided, 24, true),
         (two_sided, 76, true),
         (([2, 2], [1, 1], TwoSidedDistance), 25, false),
+        (([1, 2], [1, 0], OneSidedDistance), 25, false),
+        (([1, 0], [1, 0], OneSidedDistance), 25, false),
+        (([1, 2], [1, 0], OneSidedDistance), 24, true),
         (([3, 2], [1, 1], SymmetricDistance), 25, true),
     ] {
         let mut scope = typed_distance_scope(direction_face_extend, side_extents, form, 0, None);

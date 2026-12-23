@@ -461,6 +461,44 @@ fn a_typed_two_sided_distance_keeps_a_nonzero_target_option_or_last_word() {
 }
 
 #[test]
+fn a_typed_one_sided_distance_keeps_a_nonzero_target_option_or_last_word() {
+    use crate::records::feature::extrude::DesignExtrudeExtent;
+    let members = [701, 702, 703];
+    for operation in [22, 26] {
+        for (face_extend, target_option, last, kept) in [
+            (2, 0, 0, None),
+            (2, 0, 2, Some((2, false))),
+            (0, 0, 2, Some((2, false))),
+            (2, 0, 0x7a31_0c55, Some((0x7a31_0c55, false))),
+            (2, 868_581_616, 2, Some((868_581_616, true))),
+        ] {
+            let (bytes, last_offset) =
+                typed_distance_prologue(operation, [1, face_extend, 0], target_option, false, last);
+            let prologue = read_typed_prologue(&bytes, &members).expect("one-sided typed prologue");
+            assert_eq!(
+                prologue.extent(),
+                Some(DesignExtrudeExtent::OneSidedDistance)
+            );
+            // Second-side value, six zeros, an absent taper slot, and one zero.
+            let target_option_offset = last_offset - (4 + 4 + 6 + 1 + 1);
+            assert_eq!(
+                prologue
+                    .opaque_distance_word()
+                    .map(|word| (word.value.get(), word.byte_offset)),
+                kept.map(|(value, in_target_option)| {
+                    let at = if in_target_option {
+                        target_option_offset
+                    } else {
+                        last_offset
+                    };
+                    (value, u64::try_from(at).unwrap())
+                })
+            );
+        }
+    }
+}
+
+#[test]
 fn a_typed_symmetric_distance_keeps_an_opaque_word_beside_its_measurement() {
     use crate::records::feature::extrude::{
         DesignExtrudeExtent, DesignExtrudeMeasurement, DesignExtrudePrologue,

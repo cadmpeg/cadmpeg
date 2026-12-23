@@ -1316,7 +1316,7 @@ impl OpaqueDistanceWordForm {
         if place == extrude_extent_pair::TARGET_OPTION {
             self.admits_target_option(word.get())
         } else {
-            self.typed_two_sided() && TYPED_LAST_WORDS.contains(&place)
+            self.stores_opaque_last_word() && TYPED_LAST_WORDS.contains(&place)
         }
     }
 
@@ -1335,6 +1335,12 @@ impl OpaqueDistanceWordForm {
     /// Whether this is a two-sided distance of a typed-reference scope.
     fn typed_two_sided(self) -> bool {
         self.typed && self.direction_face_extend[0] == 2 && self.side_extents == [1, 1]
+    }
+
+    /// Whether the word that ends the distance tail of this form is opaque.
+    fn stores_opaque_last_word(self) -> bool {
+        self.typed_two_sided()
+            || (self.typed && self.direction_face_extend[0] == 1 && self.side_extents == [1, 0])
     }
 }
 
@@ -1872,7 +1878,7 @@ fn exact_current_extrude_prologue_with(
                 })
         };
         let typed_last_word = word_form
-            .typed_two_sided()
+            .stores_opaque_last_word()
             .then(|| {
                 measurement_word_offset(
                     bytes,
