@@ -30,6 +30,9 @@ pub(crate) struct DesignMeshSource {
     pub(crate) declared_count: Option<u32>,
     pub(crate) members: Vec<u32>,
     pub(crate) bodies: Vec<u32>,
+    /// The two selection words of each member; absent where the member tail
+    /// has another form.
+    pub(crate) selections: Vec<Option<[u32; 2]>>,
     pub(crate) complete: bool,
 }
 

@@ -491,7 +491,7 @@ pub(crate) mod design_parameter_typed_legacy_owned_prefix {
 /// Spec §3.1. Record length 31 B.
 ///
 /// ```text
-/// Offsets are relative to the indexed header of a discriminated parameter through the comment code-unit count. The comment code units follow, and every later field moves on by their byte length. The wide discriminated form stores every field from the zero run on four bytes later.
+/// Offsets are relative to the indexed header of a discriminated parameter through the comment code-unit count. The comment code units follow, and every later field moves on by their byte length. The wide discriminated form stores four zero bytes after the header flag, and every field from the family discriminator on four bytes later.
 /// ```
 pub(crate) mod design_parameter_discriminated_prefix {
     /// Record length in bytes. Spec §3.1.
@@ -583,15 +583,17 @@ pub(crate) mod design_parameter_tail {
 /// Spec §3.1. Record length 11 B.
 ///
 /// ```text
-/// This trailer is relative to the end of the variable LP-UTF16 expression of a wide discriminated parameter with discriminator 0, 2, 4, 5 or 6.
+/// This trailer is relative to the end of the variable LP-UTF16 expression of a wide discriminated parameter with discriminator 0, 2, 4, 5 or 6. DR-144 gives the first and the fourth flag.
 /// ```
 pub(crate) mod design_parameter_wide_expression_trailer {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 11;
     /// Offset of `text` (`u8`). Spec §3.1.
     pub(crate) const TEXT: usize = 0;
-    /// Offset of `zero_run_5` (`bytes[5]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_5: usize = 1;
+    /// Offset of `zero_run_4` (`bytes[4]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_4: usize = 1;
+    /// Offset of `first_flag` (`u8`). Spec §3.1.
+    pub(crate) const FIRST_FLAG: usize = 5;
     /// Offset of `driven` (`u8`). Spec §3.1.
     pub(crate) const DRIVEN: usize = 6;
     /// Offset of `reserved_7` (`u8`). Spec §3.1.
@@ -600,10 +602,8 @@ pub(crate) mod design_parameter_wide_expression_trailer {
     pub(crate) const RESERVED_7_VALUE: u8 = 0;
     /// Offset of `favorite` (`u8`). Spec §3.1.
     pub(crate) const FAVORITE: usize = 8;
-    /// Offset of `reserved_9` (`u8`). Spec §3.1.
-    pub(crate) const RESERVED_9: usize = 9;
-    /// Stated value of `reserved_9` (`u8`). Spec §3.1.
-    pub(crate) const RESERVED_9_VALUE: u8 = 0;
+    /// Offset of `fourth_flag` (`u8`). Spec §3.1.
+    pub(crate) const FOURTH_FLAG: usize = 9;
     /// Offset of `document` (`u8`). Spec §3.1.
     pub(crate) const DOCUMENT: usize = 10;
 }
@@ -12608,6 +12608,18 @@ pub(crate) mod sheet_metal_fold_scope_prefix {
     pub(crate) const EXTENSION: usize = 20;
 }
 
+/// Byte offsets for the `sheet_metal_bend_line` record.
+///
+/// Spec §3.1.
+pub(crate) mod sheet_metal_bend_line {
+    /// Offset of `zero_run` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `control_bytes` (`bytes[2]`). Spec §3.1.
+    pub(crate) const CONTROL_BYTES: usize = 21;
+    /// Offset of `line_position` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const LINE_POSITION: usize = 23;
+}
+
 /// Byte offsets for the `sheet_metal_unfold_refold_group` record.
 ///
 /// Spec §3.1.
@@ -12758,6 +12770,24 @@ pub(crate) mod sheet_metal_contour_short_prefix {
 pub(crate) mod sheet_metal_contour_expanded_prefix {
     /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
     pub(crate) const OPERATION: usize = 26;
+}
+
+/// Byte offsets for the `sheet_metal_contour_v7_prefix` record.
+///
+/// Spec §3.1.
+///
+/// ```text
+/// Offsets are relative to the scope's primary indexed header. The nullable `AgainstDistance` owner reference follows the vector.
+/// ```
+pub(crate) mod sheet_metal_contour_v7_prefix {
+    /// Offset of `zero_run` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `extension` (`u8`). Spec §3.1.
+    pub(crate) const EXTENSION: usize = 20;
+    /// Offset of `control_zero_run` (`bytes[9]`). Spec §3.1.
+    pub(crate) const CONTROL_ZERO_RUN: usize = 34;
+    /// Offset of `symmetric` (`u8`). Spec §3.1.
+    pub(crate) const SYMMETRIC: usize = 43;
 }
 
 /// Byte offsets for the `sheet_metal_contour_vector_owner` record.

@@ -22,7 +22,7 @@ const MODULE: u32 = 401;
 const PART: u32 = 402;
 
 fn archive(carrier: u32, state: State, magic: u32, assets: &[(&str, &[u8])]) -> Vec<u8> {
-    let (bulk, meta) = removed_component_design(u64::from(carrier), state, magic);
+    let (bulk, meta) = removed_component_design(u64::from(carrier), state, magic, &[]);
     f3d_with_breps_design_and_assets(
         &[("BREP.module.smbh", &synthetic_geometry_smbh())],
         &bulk,

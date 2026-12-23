@@ -7,7 +7,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::swept::{
     Guide, Loft, LoftShape, Rib, Section, SectionForm, SectionShape, SpineLimits, Sweep,
-    SweepControls, SweepSection,
+    SweepControls, SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOptions, ProfileRef, SolidOutput, Targets, Thickness,
@@ -16,7 +16,7 @@ use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Picks, Selection,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
 
 use super::super::profile_check::{Difference, Unchecked};
 use super::super::swept::profile;
@@ -241,6 +241,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
             )
         }
     };
+    let path_record = path;
     let path = path.and_then(|path| {
         use crate::design_read::SweepPath;
         match context.sweep_paths.get(&reader.record.id) {
@@ -324,7 +325,18 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
             }),
     }
     .unwrap_or_else(|| reader.unread_picks("the path of a sweep"));
-    reader.unread("the orientation and the twist of a sweep");
+    let helix = walked_path
+        .or_else(|| context.read.record_of_id(path_record?))
+        .filter(|record| classify(record) == Some(FeatureClass::Helix));
+    let orientation = helix
+        .filter(|record| super::sweep_witness::follows_helix(&reader, record))
+        .map(|_| SweepOrientation::FollowPath);
+    if orientation.is_some() {
+        reader.inferred("definition.operation.value.controls.orientation");
+        reader.inferred("definition.operation.value.controls.twist");
+    } else {
+        reader.unread("the orientation and the twist of a sweep");
+    }
     if reader.record.input_class.is_some() {
         reader.out.sweep_options.push(reader.feature.id.clone());
     }
@@ -341,12 +353,17 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         reader.out.sweep_merges.push(feature);
         reader.inferred(BOOLEAN_FIELD);
     }
+    // A section whose lines keep together about the axis has no twist.
+    let twist = orientation
+        .as_ref()
+        .and_then(|_| Angle::new(0.0))
+        .map(|angle| Twist::Angle(Dimension::Literal(angle)));
     FeatureOperation::Sweep(Box::new(Sweep {
         section,
         path,
         controls: SweepControls {
-            orientation: None,
-            twist: None,
+            orientation,
+            twist,
             scaling: None,
         },
         guides: Vec::new(),

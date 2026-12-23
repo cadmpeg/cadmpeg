@@ -19,29 +19,52 @@ const OWNER_COLLECTION: u64 = 700;
 
 /// A repeated local module with two children and one existing body-map binding.
 pub(crate) fn nested_local_component_design(body_owners: &[u64]) -> (Vec<u8>, Vec<u8>) {
-    component_design(body_owners, true, None, 1234)
+    component_design(body_owners, true, &[], &[], None, 1234)
+}
+
+/// A record that a component design stores beside its own.
+pub(crate) struct ExtraRecord {
+    pub(crate) type_guid: &'static str,
+    pub(crate) version: u32,
+    pub(crate) entity: u32,
+    /// The bytes after the indexed header.
+    pub(crate) payload: Vec<u8>,
+}
+
+/// The nested local module design with `body_payload` in its body-presentation
+/// record and with the `extra` records.
+pub(crate) fn nested_local_component_design_with(
+    body_owners: &[u64],
+    body_payload: &[u8],
+    extra: &[ExtraRecord],
+) -> (Vec<u8>, Vec<u8>) {
+    component_design(body_owners, true, body_payload, extra, None, 1234)
 }
 
 /// The nested local module design with its occurrence placement records
 /// removed: three component definitions, one body-map binding, no occurrence.
 pub(crate) fn flat_component_design(body_owners: &[u64]) -> (Vec<u8>, Vec<u8>) {
-    component_design(body_owners, false, None, 1234)
+    component_design(body_owners, false, &[], &[], None, 1234)
 }
 
 /// The nested local module design, in streams with the serializer magic
 /// `magic`, with a timeline of one item: a Remove in the state `state` of the
-/// occurrence whose placement carrier is `carrier`.
+/// occurrence whose placement carrier is `carrier`, and with the `extra`
+/// records.
 pub(crate) fn removed_component_design(
     carrier: u64,
     state: State,
     magic: u32,
+    extra: &[ExtraRecord],
 ) -> (Vec<u8>, Vec<u8>) {
-    component_design(&[300], true, Some((carrier, state)), magic)
+    component_design(&[300], true, &[], extra, Some((carrier, state)), magic)
 }
 
 fn component_design(
     body_owners: &[u64],
     placements: bool,
+    body_payload: &[u8],
+    extra: &[ExtraRecord],
     remove: Option<(u64, State)>,
     magic: u32,
 ) -> (Vec<u8>, Vec<u8>) {
@@ -137,7 +160,21 @@ fn component_design(
     bulk.extend_from_slice(&1793_u64.to_le_bytes());
     bulk.extend_from_slice(&0_u32.to_le_bytes());
     lp_utf16(&mut bulk, "BREP.module.smbh");
+    let body_start = bulk.len();
+    let mut body_header = Vec::new();
+    indexed_header(&mut body_header, *b"261", 350);
     let containers = append_body_owners(&mut bulk, &mut records, body_owners);
+    let body_end = body_start + body_header.len();
+    bulk.splice(body_end..body_end, body_payload.iter().copied());
+    for (_, offset) in &mut records {
+        if *offset >= u64_from_index(body_end) {
+            *offset += u64_from_index(body_payload.len());
+        }
+    }
+    let entities = extra
+        .iter()
+        .map(|record| [u64::from(record.entity)])
+        .collect::<Vec<_>>();
     let removal_records = [u64::from(RELATION), u64::from(REMOVE)];
     let mut types: Vec<(&str, &str, u32, &str, &[u64])> = vec![
         (
@@ -220,6 +257,23 @@ fn component_design(
         ]);
         append_timeline(&mut bulk, &mut records, types.len(), u64::from(REMOVE));
         types.push(TIMELINE_TYPE);
+    }
+    for (record, entities) in extra.iter().zip(&entities) {
+        records.push((entities[0], u64_from_index(bulk.len())));
+        let tag = format!("{}", 256 + types.len());
+        indexed_header(
+            &mut bulk,
+            tag.as_bytes().try_into().expect("a three-digit class tag"),
+            record.entity,
+        );
+        bulk.extend_from_slice(&record.payload);
+        types.push((
+            record.type_guid,
+            "",
+            record.version,
+            "Component",
+            entities.as_slice(),
+        ));
     }
     let meta = with_secondary_records(
         design_metastream_with_magic(&types, &records, magic),

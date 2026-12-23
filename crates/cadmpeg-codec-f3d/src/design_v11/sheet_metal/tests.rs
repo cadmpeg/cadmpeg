@@ -16,6 +16,9 @@ use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::Exactness;
 
+mod bend;
+mod contour;
+
 const EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;
 const SETTINGS: u32 = 150;
 
@@ -1270,68 +1273,6 @@ fn a_refold_names_the_operations_of_its_group() {
         panic!("expected a selection")
     };
     assert_eq!(names(group), [5, i64::from(SCOPE)]);
-}
-
-#[test]
-fn a_bend_states_its_line_and_one_positive_angle() {
-    let angle = ValueKind::Quantity(Quantity::ANGLE);
-    let document = |angles: &[f64]| {
-        let document = Document::new([scope(DesignFeatureKind::Bend)])
-            .groups([
-                group(0, 100, &[101], DesignOperandRole::ROLE_0X21),
-                group(1, 110, &[111], DesignOperandRole::ROLE_0X10),
-            ])
-            .parameter(
-                "BendRadius",
-                ValueKind::Quantity(Quantity::LENGTH),
-                ParameterValue::Number(real(2.0)),
-            );
-        angles.iter().fold(document, |document, value| {
-            document.parameter(
-                "BendAngle",
-                angle.clone(),
-                ParameterValue::Number(real(*value)),
-            )
-        })
-    };
-    let bend = |stated: &Stated| {
-        let SheetMetalKind::Bend {
-            line,
-            angle,
-            radius,
-            radius_side,
-            ..
-        } = &sheet(stated).kind
-        else {
-            panic!("expected a bend")
-        };
-        assert_eq!(names(line), [101]);
-        assert!(radius.is_some());
-        assert_eq!(*radius_side, Some(RadiusSide::Inside));
-        angle.clone()
-    };
-    let stated = document(&[1.5]).stated();
-    assert!(stated.complete());
-    assert!(matches!(bend(&stated), Some(Dimension::Parameter(_))));
-    let NativeOption::Selection(stationary) =
-        &sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:bend_stationary")]
-    else {
-        panic!("expected a selection")
-    };
-    assert_eq!(names(stationary), [111]);
-
-    for angles in [&[-1.5][..], &[1.5, 0.5]] {
-        let stated = document(angles).stated();
-        assert!(stated.complete());
-        assert_eq!(bend(&stated), None);
-        let NativeOption::List(values) =
-            &sheet(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:bend_angle")]
-        else {
-            panic!("expected a list")
-        };
-        assert_eq!(values.len(), angles.len());
-    }
-    assert!(document(&[]).stated().lost("the angle"));
 }
 
 #[test]

@@ -3599,7 +3599,7 @@ impl CurvePointCache {
 /// A `TRIMMED_CURVE` applies its sense after that of its basis curve, so each
 /// `-` in the chain of basis curves reverses the direction once
 /// (`parasolid.md` §6.4).
-fn curve_sense(
+pub(crate) fn curve_sense(
     graph: &Graph,
     reversed_curves: &BTreeSet<u32>,
     mut xmt: u32,
