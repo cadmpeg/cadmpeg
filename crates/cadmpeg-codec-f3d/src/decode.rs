@@ -2516,6 +2516,12 @@ impl<'a> F3dDecodeSession<'a> {
                 .map(|components| components.roots.len())
                 .sum::<usize>()
                 > 1;
+        self.report
+            .losses
+            .extend(crate::design::components::state_component_properties(
+                &mut self.ir.model,
+                &local_components,
+            ));
         let unresolved_links = self
             .native
             .act_component_links

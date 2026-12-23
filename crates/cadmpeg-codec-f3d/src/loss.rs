@@ -260,6 +260,15 @@ pub(crate) enum F3dLossCode {
     /// Component definitions stored as revised records that each bind a context
     /// UUID; the earliest record defines the component.
     ComponentDefinitionRevised,
+    /// Component definition records that do not have the specified form up to the
+    /// end of their property groups.
+    ComponentPropertiesUnread,
+    /// Stored component properties of a named property set, or of a name other
+    /// than the built-in ones.
+    ComponentPropertyUnassigned,
+    /// Stored part numbers or descriptions of components that no product
+    /// definition states.
+    ComponentPropertiesUnplaced,
     /// Registered component entities with no context-UUID binding in this
     /// document; their naming spaces are dropped.
     ComponentNamingSpaceUnbound,
@@ -716,6 +725,8 @@ pub(crate) enum F3dLossCode {
     ConfigurationScopeWithoutActiveRow,
     /// Configuration properties the design does not state.
     ConfigurationPropertyUnprojected,
+    /// Configuration rows with an empty part-number cell, whose part number is read as the row name.
+    ConfigurationPartNumberNameAssumed,
     /// The rollback marker of a timeline is not read, or a built item follows a rolled-back item; the marker is stated at its most likely position.
     HistoryRollbackUnread,
     /// An unread timeline item precedes the first rolled-back item; the rollback marker can stand before it.
@@ -1683,6 +1694,9 @@ impl F3dLossCode {
             Self::ComponentInsertOrderUnknown => "assembly.component-insert-order-unknown",
             Self::ComponentInsertContainerAssumed => "assembly.component-insert-container-assumed",
             Self::ComponentDefinitionRevised => "assembly.component-definition-revised",
+            Self::ComponentPropertiesUnread => "assembly.component-properties-unread",
+            Self::ComponentPropertyUnassigned => "assembly.component-property-unassigned",
+            Self::ComponentPropertiesUnplaced => "assembly.component-properties-unplaced",
             Self::ComponentNamingSpaceUnbound => "assembly.component-naming-space-unbound",
             Self::ComponentReferenceContextAssumed => {
                 "assembly.component-reference-context-assumed"
@@ -1972,6 +1986,7 @@ impl F3dLossCode {
             }
             Self::ConfigurationScopeWithoutActiveRow => "configuration.scope-without-active-row",
             Self::ConfigurationPropertyUnprojected => "configuration.property-unprojected",
+            Self::ConfigurationPartNumberNameAssumed => "configuration.part-number-name-assumed",
             Self::HistoryRollbackUnread => "history.rollback-unread",
             Self::HistoryRollbackBoundUnread => "history.rollback-bound-unread",
             Self::HistoryTimelineGroupUnread => "history.timeline-group-unread",
@@ -2748,6 +2763,9 @@ impl F3dLossCode {
             | Self::LocalOccurrenceTypeUnregistered
             | Self::RootInstanceDefinitionUnbound
             | Self::ComponentDefinitionRevised
+            | Self::ComponentPropertiesUnread
+            | Self::ComponentPropertyUnassigned
+            | Self::ComponentPropertiesUnplaced
             | Self::ComponentNamingSpaceUnbound
             | Self::ComponentReferenceContextAssumed
             | Self::AssemblyAlignmentPartial
@@ -2911,6 +2929,7 @@ impl F3dLossCode {
             | Self::ConfigurationOverrideValueUnprojected
             | Self::ConfigurationScopeWithoutActiveRow
             | Self::ConfigurationPropertyUnprojected
+            | Self::ConfigurationPartNumberNameAssumed
             | Self::HistoryRollbackUnread
             | Self::HistoryRollbackBoundUnread
             | Self::HistoryTimelineGroupUnread
@@ -3576,6 +3595,7 @@ impl F3dLossCode {
             | Self::ConfigurationOverrideValueUnprojected
             | Self::ConfigurationScopeWithoutActiveRow
             | Self::ConfigurationPropertyUnprojected
+            | Self::ConfigurationPartNumberNameAssumed
             | Self::HistoryRollbackUnread
             | Self::HistoryRollbackBoundUnread
             | Self::HistoryTimelineGroupUnread
@@ -3888,6 +3908,9 @@ impl F3dLossCode {
             | Self::LocalOccurrenceEnvelopeSuperseded
             | Self::RootInstanceDefinitionUnbound
             | Self::ComponentDefinitionRevised
+            | Self::ComponentPropertiesUnread
+            | Self::ComponentPropertyUnassigned
+            | Self::ComponentPropertiesUnplaced
             | Self::ComponentNamingSpaceUnbound
             | Self::ComponentReferenceContextAssumed
             | Self::AssemblyMemberJointPlacementBound => {
@@ -4197,6 +4220,9 @@ mod tests {
                 "assembly.component-insert-container-assumed",
                 "assembly.legacy-insert-frame-assumed",
                 "assembly.component-definition-revised",
+                "assembly.component-properties-unread",
+                "assembly.component-property-unassigned",
+                "assembly.component-properties-unplaced",
                 "assembly.component-naming-space-unbound",
                 "assembly.component-reference-context-assumed",
                 "assembly.root-instance-definition-unbound",
@@ -4403,6 +4429,7 @@ mod tests {
                 "configuration.override-value-unprojected",
                 "configuration.scope-without-active-row",
                 "configuration.property-unprojected",
+                "configuration.part-number-name-assumed",
                 "history.rollback-unread",
                 "history.rollback-bound-unread",
                 "history.timeline-group-unread",

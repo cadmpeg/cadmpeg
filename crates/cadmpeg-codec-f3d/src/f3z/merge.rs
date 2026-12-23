@@ -2145,7 +2145,7 @@ fn define_member(
             .product_definitions
             .retain(|definition| !definition.id.as_str().ends_with(STORED_FRAME_GROUP_SUFFIX));
     }
-    let (top_level, mut identity) = ir
+    let (top_level, mut identity, part_number, description) = ir
         .model
         .product_definitions
         .iter()
@@ -2156,7 +2156,12 @@ fn define_member(
                 Storage::File { document, .. } => document,
                 _ => ExternalDocument::default(),
             };
-            (root.occurrences, document)
+            (
+                root.occurrences,
+                document,
+                root.part_number,
+                root.description,
+            )
         })
         .unwrap_or_default();
     let owned = ir
@@ -2191,6 +2196,8 @@ fn define_member(
         definition.bodies.extend(bodies);
         definition.label = (!label.trim().is_empty()).then(|| label.to_owned());
         definition.occurrences.extend(top_level);
+        definition.part_number = part_number.or(definition.part_number.take());
+        definition.description = description.or(definition.description.take());
         definition.storage = storage;
         crate::tree::retarget_meshes(&mut ir.model, &crate::tree::file_root_id(), &id);
         return Ok(id);
@@ -2200,6 +2207,8 @@ fn define_member(
     definition.label = (!label.trim().is_empty()).then(|| label.to_owned());
     definition.bodies = bodies;
     definition.occurrences = top_level;
+    definition.part_number = part_number;
+    definition.description = description;
     ir.model.product_definitions.push(definition);
     crate::tree::retarget_meshes(&mut ir.model, &crate::tree::file_root_id(), &id);
     Ok(id)
@@ -3857,6 +3866,33 @@ mod tests {
             ir.model.product_definitions[0].bodies,
             [ir.geometry.bodies[0].id.clone()]
         );
+    }
+
+    #[test]
+    fn member_definition_keeps_the_part_number_and_description_of_the_member_root() {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        for defined in [false, true] {
+            let mut ir = cadmpeg_ir::CadIr::empty();
+            ir.source = Some(member_source());
+            let root = crate::tree::file_root(&mut ir.model);
+            root.part_number = Some("P-7".to_owned());
+            root.description = Some("Plate".to_owned());
+            if defined {
+                ir.model
+                    .product_definitions
+                    .push(cadmpeg_ir::products::ProductDefinition::new(
+                        crate::ids::archive_product_definition_id(),
+                        cadmpeg_ir::products::Storage::Embedded,
+                    ));
+            }
+            let id = define_member(&ctx, &mut ir, "member", "member.f3d").unwrap();
+            let [definition] = ir.model.product_definitions.as_slice() else {
+                panic!("one definition")
+            };
+            assert_eq!(definition.id, id);
+            assert_eq!(definition.part_number.as_deref(), Some("P-7"));
+            assert_eq!(definition.description.as_deref(), Some("Plate"));
+        }
     }
 
     #[test]
