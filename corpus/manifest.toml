@@ -1864,6 +1864,30 @@ sha256 = "a0969cd2a534a15afb9a91063a5e2eac104e108c54c70f633dc10403339b9738"
 notes = "CC0 Fusion API save. A suppressed Fillet and a computed Combine after the timeline marker."
 
 [[file]]
+filename = "f3d/torus_join_face.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "5c0df43b604d4e7c5a9cbd89d56abc1b1f0ed69bed6fbd1e11f8405860236b40"
+notes = "CC0 Fusion save. Torus placed in the UI: top face of a 40 x 30 x 10 mm block, centre (20, 15) mm, diameters 20 and 4 mm, position On Center, join; one body z 0..12 mm, 12394.7842 mm3."
+
+[[file]]
+filename = "f3d/torus_outside.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "af9986e4087ab3bba03790f2ac10669fcd96fbdbf2831b58b0e88fcf1aca7c3c"
+notes = "CC0 Fusion save. Torus placed in the UI: root XY plane, centre at the origin, diameters 20 and 4 mm, position Outside, new body; extents x and y -14..14, z -2..2 mm, 947.482 mm3."
+
+[[file]]
 filename = "f3d/timeline_combine_suppressed.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

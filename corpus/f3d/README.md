@@ -388,6 +388,15 @@ Placed through the Fusion UI in Fusion `2706.1.17`. The block is `40 × 30 × 10
 | `cyl_on_face_sketch.f3d` | side face `x = 40` of the block, `D 6`, `H 8`, join | `(40, 14, 5)`, `+x` | `12226.1947` |
 | `cyl_join_two.f3d` | root `XY`, `D 16`, `H 10`, join of two `20 × 30 × 10` blocks at `x 0..20` and `30..50` | `(25, 15, 0)`, `+z` | `13488.6682` |
 
+### Torus primitives
+
+Placed through the Fusion UI in Fusion `2706.1.17`; the dialog `Inner Diameter` is `20 mm` and `Torus Diameter` is `4 mm`. Every fixture yields `1 body`.
+
+| File | Torus | Extents (mm) | Volume (mm³) |
+| --- | --- | --- | ---: |
+| `torus_join_face.f3d` | top face of a `40 × 30 × 10` block at `(20, 15)`, `On Center`, join | block `z 0..12` | `12394.7842` |
+| `torus_outside.f3d` | root `XY` at the origin, `Outside`, new body | `x −14..14, y −14..14, z −2..2` | `947.482` |
+
 ## Pattern fixtures
 
 ### Rectangular patterns

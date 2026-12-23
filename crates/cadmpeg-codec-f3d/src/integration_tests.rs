@@ -72,6 +72,7 @@ mod fusion_surface_revolve;
 mod fusion_tessellate;
 mod fusion_thin_extrude;
 mod fusion_timeline_state;
+mod fusion_torus_primitives;
 mod fusion_two_sided_extrude;
 mod history_deltas;
 mod history_scale;
