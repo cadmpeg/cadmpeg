@@ -384,20 +384,9 @@ impl<'ir> CurveChart<'ir> {
         eval: &Eval<'_, '_>,
         t: f64,
     ) -> Measure<(Point3, Vector3)> {
-        self.point_and_tangent_with_fast_units(eval, t)
-            .map(|(point, tangent, _)| (point, tangent))
-    }
-
-    /// [`Self::point_and_tangent`], also returning the fast NURBS work charge
-    /// when both point and tangent were fused into one evaluation.
-    pub(crate) fn point_and_tangent_with_fast_units(
-        &self,
-        eval: &Eval<'_, '_>,
-        t: f64,
-    ) -> Measure<(Point3, Vector3, usize)> {
         match &self.shape {
             CurveShape::Line { origin, direction } => {
-                Ok((offset(*origin, direction.scale(t)), *direction, 0))
+                Ok((offset(*origin, direction.scale(t)), *direction))
             }
             CurveShape::Conic {
                 center,
@@ -413,27 +402,22 @@ impl<'ir> CurveChart<'ir> {
                         combine(&[(major * cosine, *e1), (minor * sine, *e2)]),
                     ),
                     combine(&[(-major * sine, *e1), (minor * cosine, *e2)]),
-                    0,
                 ))
             }
-            CurveShape::Degenerate { point } => Ok((*point, Vector3::new(0.0, 0.0, 0.0), 0)),
+            CurveShape::Degenerate { point } => Ok((*point, Vector3::new(0.0, 0.0, 0.0))),
             CurveShape::Evaluated => {
                 if let Some(nurbs) = self.nurbs {
-                    let before = eval.work.slice().consumed();
-                    if let Some((point, tangent)) =
-                        super::column::nurbs_curve_point_and_tangent_cached(
-                            eval,
-                            nurbs,
-                            t,
-                            self.placement,
-                            self.span_power.as_ref(),
-                        )?
-                    {
-                        let units = eval.consumed_since(before)?;
-                        return Ok((point, tangent, units));
+                    if let Some(evaluated) = super::column::nurbs_curve_point_and_tangent_cached(
+                        eval,
+                        nurbs,
+                        t,
+                        self.placement,
+                        self.span_power.as_ref(),
+                    )? {
+                        return Ok(evaluated);
                     }
                 }
-                Ok((self.point(eval, t)?, self.tangent(eval, t)?, 0))
+                Ok((self.point(eval, t)?, self.tangent(eval, t)?))
             }
             CurveShape::Unsupported(reason) => Err(MeasureFailure::unavailable(
                 *reason,
