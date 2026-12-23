@@ -701,18 +701,18 @@ fn a_shell_and_a_separation_keep_their_values_under_a_native_kind() {
     }
 }
 
-fn located(value: u32) -> Option<crate::records::identity::Located<u32>> {
-    Some(crate::records::identity::Located { value, offset: 0 })
+fn located(value: u32) -> crate::records::identity::Located<u32> {
+    crate::records::identity::Located { value, offset: 0 }
 }
 
 /// The stored fields of a generation with two bounds and no listed group.
 fn face_groups_of_one_mesh() -> DesignMeshFaceGroups {
     DesignMeshFaceGroups {
         bound_owners: vec![Some(12), Some(13)],
-        method_code: located(1),
-        related_mesh: located(30),
-        source_mesh: located(20),
-        group_count: located(0),
+        method_code: Some(located(1)),
+        related_mesh: Some(located(30)),
+        source_mesh: Some(located(20)),
+        group_count: Some(located(0)),
         ..Default::default()
     }
 }
@@ -743,7 +743,7 @@ fn a_face_group_generation_reports_the_stored_facts_that_it_does_not_state() {
         ..whole.clone()
     };
     let with_groups = DesignMeshFaceGroups {
-        group_count: located(2),
+        group_count: Some(located(2)),
         ..whole.clone()
     };
     let without_count = DesignMeshFaceGroups {
