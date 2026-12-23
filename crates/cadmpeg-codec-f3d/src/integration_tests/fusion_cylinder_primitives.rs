@@ -9,9 +9,7 @@ use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
 use crate::loss::F3dLossCode;
-use crate::test_support::design_facts::{
-    bodies_after, feature, operation, pick_records, scalar, wire,
-};
+use crate::test_support::design_facts::{bodies_after, feature, operation, picks, scalar, wire};
 use crate::F3dCodec;
 
 const TOLERANCE_MM: f64 = 1e-6;
@@ -86,9 +84,10 @@ fn assert_cylinder(bytes: &[u8], expected: &Expected) {
     assert!(close(volume, expected.volume, TOLERANCE_MM3), "{volume}");
 }
 
-fn selected(boolean: &Value) -> Vec<Vec<u64>> {
-    assert_eq!(boolean["targets"]["kind"], "selected", "{boolean}");
-    pick_records(&boolean["targets"]["value"])
+fn selected(boolean: &Value) -> &[Value] {
+    let targets = &boolean["targets"];
+    assert_eq!(targets["kind"], "selected", "{boolean}");
+    picks(targets)
 }
 
 #[test]

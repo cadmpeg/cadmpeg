@@ -346,15 +346,14 @@ fn named_cylinder_binds_version_sixteen_identity_marker() {
 
 #[test]
 fn a_cylinder_whose_body_runs_do_not_read_keeps_its_placement_and_reports_them() {
-    let mut support = placement();
-    support.record_index = 44;
+    let support = placement();
     let mut scope = scope();
     let DesignScopePayloadMut::CylinderPrimitive(Some(cylinder)) = scope.payload_mut() else {
         panic!("expected cylinder");
     };
     cylinder.construction = Some(
         crate::records::feature::primitives::DesignCylinderConstruction {
-            placement_record_index: 44,
+            placement_record_index: u32::try_from(support.record_index).unwrap(),
             bodies: None,
             local_frame: Some(crate::records::identity::Located {
                 value: [
