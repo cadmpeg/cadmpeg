@@ -1610,18 +1610,17 @@ pub(super) fn convert(
     } else {
         source.unstated("the sheet-metal rule");
     }
-    if made
+    let thickness = made
         .as_ref()
-        .and_then(|(made, _)| positive(made.thickness?.value.get()))
-        .is_none()
-    {
+        .and_then(|(made, _)| positive(made.thickness?.value.get()));
+    if thickness.is_none() {
         source.unstated("the thickness");
     }
     FeatureOperation::SheetMetal(Box::new(SheetMetal {
         kind: SheetMetalKind::Convert(Convert {
             body,
             fixed,
-            thickness: None,
+            thickness: thickness.map(Dimension::Literal),
             from: ConvertFrom::ThinSolid,
             rips: Vec::new(),
             bend: BendSpec {

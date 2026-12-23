@@ -32,18 +32,18 @@ fn made(thickness: Option<f64>) -> DesignConvertOperation {
 }
 
 #[test]
-fn a_conversion_takes_its_thickness_from_the_rule_it_made() {
-    for (thickness, unstated) in [(Some(0.2), false), (None, true)] {
-        let stated = converted(made(thickness)).stated();
+fn a_conversion_states_the_thickness_of_the_rule_it_made() {
+    for (stored, thickness) in [(Some(0.2), length_mm(2.0)), (None, None)] {
+        let stated = converted(made(stored)).stated();
         let SheetMetalKind::Convert(convert) = &sheet(&stated).kind else {
             panic!("expected a conversion")
         };
         assert_eq!(convert.rule, Some(rule_id()));
-        assert!(convert.thickness.is_none());
+        assert_eq!(convert.thickness, thickness);
         assert!(stated.noted(F3dLossCode::ConvertRuleAssumed));
         assert!(!stated.noted(F3dLossCode::ConvertFaceOrderAssumed));
         assert!(!stated.lost("the sheet-metal rule"));
-        assert_eq!(stated.lost("the thickness"), unstated);
+        assert_eq!(stated.lost("the thickness"), thickness.is_none());
     }
 }
 
