@@ -212,13 +212,6 @@ fn the_short_closing_form_checks_each_stored_reference() {
             },
         ),
         (
-            "middle reference",
-            Tail {
-                middle: Some(900),
-                ..SHORT_CLOSING
-            },
-        ),
-        (
             "no-result flag",
             Tail {
                 flags: [2, 0],
@@ -316,4 +309,32 @@ fn the_extended_form_of_the_same_length_keeps_its_reading() {
         [SCOPE]
     );
     assert_eq!(tail.references.middle.as_ref().unwrap().value, 900);
+}
+
+#[test]
+fn the_short_closing_form_reads_a_slot_reference_only_for_the_assemble_scope() {
+    let bytes = scope_bytes(&Tail {
+        middle: Some(900),
+        ..SHORT_CLOSING
+    });
+    let tail =
+        super::super::plain_scope_tail(&bytes, KIND_END, paired_at(&bytes), Some(SCOPE)).unwrap();
+    assert_eq!(tail.references.middle.as_ref().unwrap().value, 900);
+    assert_eq!(
+        tail.references.middle.as_ref().unwrap().offset,
+        u64::try_from(KIND_END + 53).unwrap()
+    );
+    assert_eq!(tail.previous_history_state_id, 63);
+    assert!(super::super::plain_scope_tail(&bytes, KIND_END, paired_at(&bytes), None).is_none());
+    assert!(parse_with_type(&bytes, None).is_none());
+
+    let plain = scope_bytes(&Tail {
+        associated: &[],
+        middle: Some(900),
+        closing: None,
+        ..SHORT_CLOSING
+    });
+    assert!(
+        super::super::plain_scope_tail(&plain, KIND_END, paired_at(&plain), Some(SCOPE)).is_none()
+    );
 }

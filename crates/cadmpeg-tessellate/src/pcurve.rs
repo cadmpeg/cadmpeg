@@ -307,6 +307,10 @@ impl Derivation<'_, '_, '_, '_, '_> {
     }
 
     fn bisect(&self, a: &Node, b: &Node, depth: u32, out: &mut Derived) -> Result<(), Refusal> {
+        // The caller refuses a pcurve with more nodes than the cap.
+        if out.nodes.len() > MAX_PCURVE_SAMPLES {
+            return Ok(());
+        }
         let p = controls(a, b);
         let middle = f64::midpoint(a.t, b.t);
         let seed = bezier(&p, 0.5);

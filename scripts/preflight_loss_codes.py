@@ -109,12 +109,13 @@ def test_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def named_in_test_code(text: str, name: str) -> bool:
+def named_in_test_code(context, path, name, cache) -> bool:
     """Whether the name appears as a word inside an inline test item."""
-    spans = test_spans(text)
-    if not spans:
-        return False
-    code = blank(text, strings=False)
+    if path not in cache:
+        text = context.read(path) or ""
+        spans = test_spans(text)
+        cache[path] = spans, blank(text, strings=False) if spans else ""
+    spans, code = cache[path]
     word = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])")
     return any(start <= match.start() < end
                for match in word.finditer(code) for start, end in spans)
@@ -125,7 +126,7 @@ def added_variants(context, path: str) -> list[str]:
             if (match := VARIANT.match(text))]
 
 
-def mentioned_in_tests(context, crate: str, name: str) -> bool:
+def mentioned_in_tests(context, crate: str, name: str, cache) -> bool:
     arguments = ["grep", "-l", "-w", "-F", "-e", name]
     if context.rev:
         arguments.append(context.rev)
@@ -139,19 +140,20 @@ def mentioned_in_tests(context, crate: str, name: str) -> bool:
             continue
         if is_test_path(path) or "tests" in PurePosixPath(path).stem:
             return True
-        if path.endswith(".rs") and named_in_test_code(context.read(path) or "", name):
+        if path.endswith(".rs") and named_in_test_code(context, path, name, cache):
             return True
     return False
 
 
 def run(context):
+    cache = {}
     untested = []
     for path in context.changed_paths():
         if not LOSS.match(path):
             continue
         crate = crate_of(path)
         for name in added_variants(context, path):
-            if not mentioned_in_tests(context, crate, name):
+            if not mentioned_in_tests(context, crate, name, cache):
                 untested.append(f"{path}: {name}")
     if not untested:
         return context.passed("every added loss code is named by a test")

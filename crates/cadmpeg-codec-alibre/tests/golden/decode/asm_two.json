@@ -739,7 +739,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:m0@step:feature#193",
-                "index": 4,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:m0@step:sketch-entity#162"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -765,7 +768,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:m0@step:feature#193",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:m0@step:sketch-entity#159"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -816,7 +822,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:m0@step:feature#193",
-                "index": 2,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:m0@step:sketch-entity#160"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -867,7 +876,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:m0@step:feature#193",
-                "index": 3,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:m0@step:sketch-entity#161"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -918,7 +930,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:m1@step:feature#159",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:m1@step:sketch-entity#128"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -7208,7 +7223,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "0c83716666898b99b55da5740be6b9c6b59b9df26d938f9b05eec0e63dfc46cc",
+    "content_digest": "cb1ba40a93136c7eca7d3d20e64aa9aa7359de3bdaf1de475ea40f45b0a6946e",
     "decode_digest": "30c1986989047bfb06a16990a47ebcc6add85ae072d668e9955567e65c7be860",
     "file_digests": {},
     "retained_records": {},

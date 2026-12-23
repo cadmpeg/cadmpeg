@@ -71,7 +71,7 @@ fn distinguishes_stored_base_and_application_owned_features() {
     let namespace = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("native namespace");
     let objects = namespace
         .arena_as::<crate::native::ObjectRecord>("objects")
@@ -396,7 +396,7 @@ fn transfers_stored_and_external_part_feature_families() {
             }
         ));
     }
-    let namespace = result.ir().native.namespace("fcstd").unwrap();
+    let namespace = result.ir().native.namespace_any("fcstd").unwrap();
     let properties = namespace
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();
@@ -794,7 +794,7 @@ fn preserves_forward_declared_feature_dependencies() {
     let objects = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::ObjectRecord>("objects")
         .unwrap();
@@ -854,7 +854,7 @@ fn orders_forward_linked_sketches_before_profile_consumers() {
         let properties = result
             .ir()
             .native
-            .namespace("fcstd")
+            .namespace_any("fcstd")
             .unwrap()
             .arena_as::<crate::native::PropertyRecord>("properties")
             .unwrap();
@@ -910,7 +910,7 @@ fn retains_native_dependency_cycles_without_neutral_cycle_edges() {
     let objects = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("namespace")
         .arena_as::<crate::native::ObjectRecord>("objects")
         .expect("objects");
@@ -969,7 +969,7 @@ fn retains_cycle_affected_expression_links_only_in_native_properties() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("namespace")
         .arena_as::<crate::native::PropertyRecord>("properties")
         .expect("properties");
@@ -1051,7 +1051,7 @@ fn retains_spreadsheet_expression_cycles_only_in_native_properties() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("namespace")
         .arena_as::<crate::native::PropertyRecord>("properties")
         .expect("properties");
@@ -1278,7 +1278,7 @@ fn custom_forward_link_cycle_is_retained_only_in_native_graph() {
     let properties = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .unwrap()
         .arena_as::<crate::native::PropertyRecord>("properties")
         .unwrap();

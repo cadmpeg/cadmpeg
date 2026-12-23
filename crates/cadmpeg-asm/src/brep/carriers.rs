@@ -12,6 +12,7 @@
 //! with the outputs and the charges of its own decode.
 
 use std::cell::{Cell, RefCell};
+use std::sync::Arc;
 
 use cadmpeg_core::decode::{DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
@@ -31,6 +32,7 @@ pub struct StreamCarriers<'t> {
     /// reference.
     reach: RefCell<ReferenceReach>,
     tables: Cell<u64>,
+    frozen: Option<Arc<FrozenCarriers>>,
     procedural_surfaces: Decoded<DecodedProceduralSurface>,
     surface_caches: Decoded<NurbsSurface>,
     untyped_surface_caches: Decoded<NurbsSurface>,
@@ -38,6 +40,50 @@ pub struct StreamCarriers<'t> {
     cacheless_curves: Decoded<HelixDefinition>,
     isolines: Decoded<NurbsCurve>,
     pcurves: Decoded<(PcurveNurbs, bool)>,
+}
+
+/// Immutable carriers extracted from a decoded head state and shared across
+/// parallel segment workers with zero locks or duplication.
+pub struct FrozenCarriers {
+    procedural_surfaces: FrozenMap<DecodedProceduralSurface>,
+    surface_caches: FrozenMap<NurbsSurface>,
+    untyped_surface_caches: FrozenMap<NurbsSurface>,
+    procedural_curves: FrozenMap<DecodedProceduralCurve>,
+    cacheless_curves: FrozenMap<HelixDefinition>,
+    isolines: FrozenMap<NurbsCurve>,
+    pcurves: FrozenMap<(PcurveNurbs, bool)>,
+}
+
+type FrozenMap<T> = super::FastMap<CarrierKey, FrozenKept<T>>;
+
+struct FrozenKept<T> {
+    keep_alive: TokenSlice,
+    value: Option<T>,
+    trace: DecodeTrace,
+}
+
+fn freeze_map<T>(decoded: Decoded<T>) -> FrozenMap<T> {
+    decoded
+        .0
+        .into_inner()
+        .into_iter()
+        .map(|(key, kept)| {
+            let Kept {
+                _keep_alive: keep_alive,
+                value,
+                trace,
+                ..
+            } = kept;
+            (
+                key,
+                FrozenKept {
+                    keep_alive,
+                    value,
+                    trace,
+                },
+            )
+        })
+        .collect()
 }
 
 impl<'t> StreamCarriers<'t> {
@@ -48,6 +94,7 @@ impl<'t> StreamCarriers<'t> {
             table,
             reach: RefCell::new(ReferenceReach::new(table)),
             tables: Cell::new(0),
+            frozen: None,
             procedural_surfaces: Decoded::default(),
             surface_caches: Decoded::default(),
             untyped_surface_caches: Decoded::default(),
@@ -55,6 +102,29 @@ impl<'t> StreamCarriers<'t> {
             cacheless_curves: Decoded::default(),
             isolines: Decoded::default(),
             pcurves: Decoded::default(),
+        }
+    }
+
+    /// Empty thread-local carrier delta backed by shared immutable head carriers.
+    #[must_use]
+    pub fn with_frozen(table: &'t SubtypeTable, frozen: Arc<FrozenCarriers>) -> Self {
+        Self {
+            frozen: Some(frozen),
+            ..Self::new(table)
+        }
+    }
+
+    /// Consume this cache into an immutable snapshot sharable across threads.
+    #[must_use]
+    pub fn into_frozen(self) -> FrozenCarriers {
+        FrozenCarriers {
+            procedural_surfaces: freeze_map(self.procedural_surfaces),
+            surface_caches: freeze_map(self.surface_caches),
+            untyped_surface_caches: freeze_map(self.untyped_surface_caches),
+            procedural_curves: freeze_map(self.procedural_curves),
+            cacheless_curves: freeze_map(self.cacheless_curves),
+            isolines: freeze_map(self.isolines),
+            pcurves: freeze_map(self.pcurves),
         }
     }
 
@@ -83,6 +153,30 @@ impl<'t> StreamCarriers<'t> {
         self.pcurves.keep(table);
         self.tables.set(table + 1);
     }
+
+    /// Drops all cached carriers so cold decodes do not retain a full second
+    /// copy of decoded NURBS payloads across subsequent steps.
+    pub fn clear(&self) {
+        self.procedural_surfaces.clear();
+        self.surface_caches.clear();
+        self.untyped_surface_caches.clear();
+        self.procedural_curves.clear();
+        self.cacheless_curves.clear();
+        self.isolines.clear();
+        self.pcurves.clear();
+    }
+
+    /// Number of carrier entries currently cached.
+    #[must_use]
+    pub fn cached_count(&self) -> usize {
+        self.procedural_surfaces.len()
+            + self.surface_caches.len()
+            + self.untyped_surface_caches.len()
+            + self.procedural_curves.len()
+            + self.cacheless_curves.len()
+            + self.isolines.len()
+            + self.pcurves.len()
+    }
 }
 
 /// The carrier decodes of one decode of a record table, under the subtype
@@ -101,8 +195,13 @@ impl CarrierDecodes<'_> {
         tokens: &TokenSlice,
     ) -> Option<Result<DecodedProceduralSurface, CodecError>> {
         decode(
-            self.shared
-                .map(|shared| (&shared.procedural_surfaces, shared.tables.get())),
+            self.shared.map(|shared| {
+                (
+                    &shared.procedural_surfaces,
+                    shared.frozen.as_deref().map(|f| &f.procedural_surfaces),
+                    shared.tables.get(),
+                )
+            }),
             ctx,
             (tokens, 0),
             || {
@@ -119,8 +218,13 @@ impl CarrierDecodes<'_> {
         tokens: &TokenSlice,
     ) -> Option<Result<NurbsSurface, CodecError>> {
         decode(
-            self.shared
-                .map(|shared| (&shared.surface_caches, shared.tables.get())),
+            self.shared.map(|shared| {
+                (
+                    &shared.surface_caches,
+                    shared.frozen.as_deref().map(|f| &f.surface_caches),
+                    shared.tables.get(),
+                )
+            }),
             ctx,
             (tokens, 0),
             || crate::nurbs::core::surface_cache_resolving_refs(ctx, tokens, self.table),
@@ -135,8 +239,13 @@ impl CarrierDecodes<'_> {
         tokens: &TokenSlice,
     ) -> Option<Result<NurbsSurface, CodecError>> {
         decode(
-            self.shared
-                .map(|shared| (&shared.untyped_surface_caches, shared.tables.get())),
+            self.shared.map(|shared| {
+                (
+                    &shared.untyped_surface_caches,
+                    shared.frozen.as_deref().map(|f| &f.untyped_surface_caches),
+                    shared.tables.get(),
+                )
+            }),
             ctx,
             (tokens, 0),
             || crate::nurbs::core::untyped_surface_cache_resolving_refs(ctx, tokens, self.table),
@@ -149,8 +258,13 @@ impl CarrierDecodes<'_> {
         tokens: &TokenSlice,
     ) -> Option<Result<DecodedProceduralCurve, CodecError>> {
         decode(
-            self.shared
-                .map(|shared| (&shared.procedural_curves, shared.tables.get())),
+            self.shared.map(|shared| {
+                (
+                    &shared.procedural_curves,
+                    shared.frozen.as_deref().map(|f| &f.procedural_curves),
+                    shared.tables.get(),
+                )
+            }),
             ctx,
             (tokens, 0),
             || crate::nurbs::proc_curve::procedural_curve_resolving_refs(ctx, tokens, self.table),
@@ -163,8 +277,13 @@ impl CarrierDecodes<'_> {
         tokens: &TokenSlice,
     ) -> Option<Result<HelixDefinition, CodecError>> {
         decode(
-            self.shared
-                .map(|shared| (&shared.cacheless_curves, shared.tables.get())),
+            self.shared.map(|shared| {
+                (
+                    &shared.cacheless_curves,
+                    shared.frozen.as_deref().map(|f| &f.cacheless_curves),
+                    shared.tables.get(),
+                )
+            }),
             ctx,
             (tokens, 0),
             || {
@@ -181,8 +300,13 @@ impl CarrierDecodes<'_> {
         tokens: &TokenSlice,
     ) -> Option<Result<NurbsCurve, CodecError>> {
         decode(
-            self.shared
-                .map(|shared| (&shared.isolines, shared.tables.get())),
+            self.shared.map(|shared| {
+                (
+                    &shared.isolines,
+                    shared.frozen.as_deref().map(|f| &f.isolines),
+                    shared.tables.get(),
+                )
+            }),
             ctx,
             (tokens, 0),
             || crate::nurbs::proc_curve::par_int_cur_isoline(ctx, tokens, Some(self.table)),
@@ -206,13 +330,22 @@ impl CarrierDecodes<'_> {
         selector: i64,
     ) -> Option<Result<(PcurveNurbs, bool), CodecError>> {
         decode(
-            self.shared
-                .map(|shared| (&shared.pcurves, shared.tables.get())),
+            self.shared.map(|shared| {
+                (
+                    &shared.pcurves,
+                    shared.frozen.as_deref().map(|f| &f.pcurves),
+                    shared.tables.get(),
+                )
+            }),
             ctx,
             (tokens, selector),
             || {
-                crate::nurbs::proc_curve::pcurve_for_selector_with_chart(
-                    ctx, tokens, selector, self.table,
+                crate::nurbs::proc_curve::pcurve_for_selector_with_construction(
+                    ctx,
+                    tokens,
+                    selector,
+                    self.table,
+                    &|| self.procedural_curve(ctx, tokens),
                 )
             },
         )
@@ -246,6 +379,14 @@ impl<T> Decoded<T> {
     fn keep(&self, table: u64) {
         self.0.borrow_mut().retain(|_, kept| kept.table == table);
     }
+
+    fn clear(&self) {
+        *self.0.borrow_mut() = super::FastMap::default();
+    }
+
+    fn len(&self) -> usize {
+        self.0.borrow().len()
+    }
 }
 
 /// What `run` gives for the record `tokens` and `selector`. With `shared`,
@@ -253,16 +394,27 @@ impl<T> Decoded<T> {
 /// that decodes, the value is taken from `decoded` where `ctx` accepts the
 /// resource operations of the decode that gave it. An error, and a decode
 /// that a limit refuses, are not kept.
+type SharedCache<'a, T> = (&'a Decoded<T>, Option<&'a FrozenMap<T>>, u64);
+
 fn decode<T: Clone>(
-    shared: Option<(&Decoded<T>, u64)>,
+    shared: Option<SharedCache<'_, T>>,
     ctx: &DecodeContext<'_>,
     (tokens, selector): (&TokenSlice, i64),
     run: impl FnOnce() -> Option<Result<T, CodecError>>,
 ) -> Option<Result<T, CodecError>> {
-    let Some((decoded, table)) = shared else {
+    let Some((decoded, frozen, table)) = shared else {
         return run();
     };
     let key = (tokens.as_slice().as_ptr().cast::<Token>().addr(), selector);
+    if let Some(kept) = frozen.and_then(|map| map.get(&key)) {
+        if kept.keep_alive.as_slice().is_empty() {
+            return run();
+        }
+        if ctx.accept_trace(&kept.trace) {
+            return kept.value.clone().map(Ok);
+        }
+        return run();
+    }
     let reused = decoded.0.borrow_mut().get_mut(&key).map(|kept| {
         kept.table = table;
         ctx.accept_trace(&kept.trace).then(|| kept.value.clone())

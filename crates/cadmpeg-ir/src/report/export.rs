@@ -21,9 +21,12 @@ use crate::report::loss::LossNote;
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ExportReport {
+    /// The canonical CADIR document or the native dialect that the export wrote.
     identity: ExportIdentity,
     /// Entity counts and the semantic basis on which they were measured.
     pub census: EntityCensus,
+    /// Which write path produced the exported bytes, and how that path resolved
+    /// source fidelity.
     write_path: WritePath,
     /// Why a writer with a patch or replay path synthesized a file of a
     /// same-format source (§3.4, Paths).

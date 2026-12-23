@@ -268,6 +268,35 @@ fn a_corner_relief_identity_cut_short_at_the_stream_end_stops_the_walk() {
     assert!(matches!(reader.ptr(None), Err(Stop::End(_))));
 }
 
+/// The hop that wraps another is the entry of the reference, and its list holds that of the hop
+/// it wraps after its own words.
+#[test]
+fn a_wrapping_identity_is_the_entry_of_its_reference() {
+    for (class, tail, head) in [
+        ("moMirPatternSurfIdRep_c", &[][..], &[59, 7, 11, 0][..]),
+        ("moLPatternSurfIdRep_c", &[2, 1], &[57, 7, 11, 0, 2, 1]),
+        ("moCirPatternSurfIdRep2_c", &[3, 0], &[124, 7, 11, 0, 3, 0]),
+    ] {
+        let bytes = wrapping_identity(class, tail);
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        reader.open.push(("moFaceRef_c".into(), 0));
+        reader.begin_face_ref(0, 0);
+        reader.ptr(None).expect("the identity reads");
+        reader.end_face_ref(true);
+        let [hop] = reader.face_refs[0].hops.as_slice() else {
+            panic!("one hop: {:?}", reader.face_refs[0].hops);
+        };
+        let list = hop.list().expect("a list");
+        let (own, inner) = list.split_at(head.len());
+        assert_eq!(own, head, "{class}");
+        assert_eq!(inner[0], 74, "{class}");
+        assert_eq!(reader.lists_from(0).as_deref(), Some(&[list][..]));
+    }
+}
+
 #[test]
 fn a_shell_identity_wraps_the_hop_of_the_face_it_offsets() {
     let mut bytes = declaration("moShellSurfIdRep_c");
@@ -388,4 +417,69 @@ fn a_circular_identity_ends_its_tail_before_eight_zero_bytes_and_a_handle_block_
     };
     assert_eq!(value.get("tail"), &V::List(vec![V::Int(3)]));
     assert_eq!(reader.p, end);
+}
+
+/// Reads the identity at the start of `bytes`; returns its value and where it ended.
+fn read_identity(bytes: &[u8]) -> (V, usize) {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(13000));
+    let Ptr::Obj { value, .. } = reader.ptr(None).expect("identity") else {
+        panic!("object");
+    };
+    (value, reader.p)
+}
+
+#[test]
+fn a_copy_identity_writes_one_word_whatever_follows_it() {
+    let copy = wrapping_identity("moCopySurfIdRep_c", &[1]);
+    for after in [
+        &[0; 16][..],
+        &[2, 0, 0, 0, 0, 0, 0, 0],
+        &[1, 0, 0, 0, 0x33, 0, 0, 0],
+    ] {
+        let bytes = [&copy, after].concat();
+        let (value, end) = read_identity(&bytes);
+        assert_eq!(value.get("tail"), &V::List(vec![V::Int(1)]));
+        assert_eq!(end, copy.len(), "{after:?}");
+    }
+}
+
+#[test]
+fn a_draft_identity_writes_one_word() {
+    let mut bytes = declaration("moDraftSurfIdRep_c");
+    bytes.extend([0; 2]);
+    bytes.extend(declaration("moFR_c"));
+    bytes.extend([0; 2 + 8]);
+    bytes.extend(3_u32.to_le_bytes());
+    let end = bytes.len();
+    bytes.extend([0xaa; 4]);
+    assert_eq!(read_identity(&bytes).1, end);
+}
+
+#[test]
+fn a_macro_identity_word_does_not_count_the_words_before_a_hop() {
+    // The word 11 stands before two words and a hop; eleven words on, another hop stands.
+    let hop = {
+        let mut bytes = declaration("moMacroFeatSurfIdRep_c");
+        bytes.extend([0; 2]);
+        bytes.extend(declaration("moFR_c"));
+        bytes.extend([0; 2 + 8]);
+        bytes
+    };
+    let mut bytes = hop.clone();
+    for word in [11_u32, 0, 1] {
+        bytes.extend(word.to_le_bytes());
+    }
+    let end = bytes.len();
+    // Tags of the two classes: a hop of 24 bytes, then 12 bytes and a second one.
+    let tagged = [0x00, 0x80, 0, 0, 0x02, 0x80, 0, 0];
+    for _ in 0..3 {
+        bytes.extend(tagged);
+        bytes.extend([0; 8]);
+        bytes.extend([3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
+        bytes.extend([0; 8]);
+    }
+    assert_eq!(read_identity(&bytes).1, end);
 }

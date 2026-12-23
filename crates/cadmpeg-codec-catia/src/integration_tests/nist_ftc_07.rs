@@ -6,12 +6,14 @@ use std::io::Cursor;
 use std::path::Path;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_test_support::EditableDecodeResult;
 
+use crate::loss::CatiaLossCode;
 use crate::CatiaCodec;
 
 /// One decode of the solid serves every check of its geometry and PMI.
@@ -32,6 +34,19 @@ fn nist_ftc_07_agrees_with_its_ap242_model() {
     nist_ftc_07_plane_semicircle_follows_the_edge_interval(&decoded);
     nist_ftc_07_solid_measures_the_step_validation_properties(&decoded);
     nist_ftc_07_transfers_the_semantic_step_geometric_tolerances(&decoded);
+    nist_ftc_07_states_no_extrude_profile(&decoded);
+}
+
+/// The part stores no `Profile` record, so no feature takes a sketch.
+fn nist_ftc_07_states_no_extrude_profile(decoded: &EditableDecodeResult) {
+    assert!(!decoded
+        .ir()
+        .design
+        .features
+        .iter()
+        .any(|feature| matches!(feature.definition.operation, FeatureOperation::Extrude(_))));
+    let code = CatiaLossCode::DesignProfileContoursAssumed.note("").code;
+    assert!(!decoded.report().losses.iter().any(|loss| loss.code == code));
 }
 
 fn nist_ftc_07_transfers_every_solid_face_carrier(decoded: &EditableDecodeResult) {
@@ -75,7 +90,11 @@ fn nist_ftc_07_transfers_every_solid_face_carrier(decoded: &EditableDecodeResult
         }
     }
     assert_eq!(nurbs, 20);
-    let native = decoded.ir().native.namespace("catia").expect("native data");
+    let native = decoded
+        .ir()
+        .native
+        .namespace_any("catia")
+        .expect("native data");
     let charts: Vec<crate::native::a5_chart::CatiaConsolidatedA5Chart> = native
         .arena_as("consolidated_a5_charts")
         .expect("reload native chart records");
@@ -943,4 +962,202 @@ fn nist_ftc_07_transfers_the_semantic_step_geometric_tolerances(decoded: &Editab
             .unwrap_or_else(|| panic!("no decoded {kind:?} {inches} in {datums:?}"));
         decoded_tolerances.swap_remove(position);
     }
+}
+
+/// Owners and keyed references of the design graph of the part.
+#[test]
+fn nist_ftc_07_object_graph_owners_and_field_keys() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/nist-pmi/catia/nist_ftc_07_asme1_rd_ct5290_ra.CATPart");
+    let bytes = std::fs::read(path).expect("read FTC-07 CATPart");
+    let native = crate::native::CatiaNative::decode(&bytes);
+    let records: Vec<_> = native
+        .object_graphs
+        .iter()
+        .flat_map(|graph| &graph.records)
+        .collect();
+    let record = |entity_id: u32| {
+        records
+            .iter()
+            .find(|record| {
+                record.parent.ends_with("0000376162") && record.entity_id() == Some(entity_id)
+            })
+            .expect("paired object record")
+    };
+    let owner = |entity_id| {
+        let record = record(entity_id);
+        (
+            record.byte_offset,
+            record.class_name(),
+            record.owner_entity_id(),
+        )
+    };
+    assert_eq!(owner(1731), (402_023, Some("SolveManager"), Some(1730)));
+    assert_eq!(owner(2111), (403_114, Some("SolveManager"), Some(2110)));
+    assert_eq!(record(1730).class_name(), Some("PRTSketch"));
+    assert_eq!(record(2110).class_name(), Some("PRTSketch"));
+    assert_eq!(record(2167).class_name(), Some("GSMFill"));
+    let keys = |entity_id| -> Vec<_> {
+        record(entity_id)
+            .field_keys
+            .iter()
+            .map(|key| (key.selection.name.as_deref(), key.target_entity_id))
+            .collect()
+    };
+    assert_eq!(
+        keys(1730),
+        [(Some("SolveManager"), 1731), (Some("AbsoluteAxis"), 1732)]
+    );
+    assert_eq!(
+        keys(2110),
+        [(Some("SolveManager"), 2111), (Some("AbsoluteAxis"), 2112)]
+    );
+    assert!(keys(2167).contains(&(Some("Boundary"), 2110)));
+    assert!(keys(2186).contains(&(Some("StartPoint"), 2128)));
+    assert!(keys(2186).contains(&(Some("EndPoint"), 2187)));
+    // A compact reference after the key selects the solid of the part.
+    assert_eq!(record(19).class_name(), Some("Solid"));
+    assert!(keys(1202).contains(&(Some("Support"), 19)));
+    assert!(keys(2116).contains(&(Some("Support"), 19)));
+    let stored: Vec<_> = records
+        .iter()
+        .filter(|record| record.parent.ends_with("0000376162") && record.lead == 0x54)
+        .collect();
+    assert_eq!(stored.len(), 60);
+    assert!(stored.iter().all(|record| {
+        record.storage_record().is_some() && record.storage_ref() != record.entity_id()
+    }));
+    assert_eq!(
+        stored
+            .iter()
+            .filter(|record| record.storage_ref() == record.owner_entity_id())
+            .count(),
+        23
+    );
+    let first_list = |entity_id| -> Vec<_> {
+        record(entity_id)
+            .references
+            .iter()
+            .filter(|reference| {
+                matches!(
+                    reference.source(),
+                    crate::native::CatiaObjectRecordReferenceSource::ListItem {
+                        list_payload_offset: 0,
+                        ..
+                    }
+                )
+            })
+            .map(crate::native::CatiaObjectRecordReference::entity_id)
+            .collect()
+    };
+    let first_roster = [
+        1731, 1732, 1736, 1755, 1757, 2060, 2062, 2066, 2197, 2199, 2200, 2202, 2220, 2223,
+    ];
+    let second_roster = [
+        2111, 2112, 2116, 2119, 2130, 2131, 2132, 2133, 2138, 2140, 2141, 2142, 2143, 2144, 2145,
+        2146, 2148, 2150, 2152, 2153, 2155, 2157, 2159, 2160, 2161, 2163, 2165, 2169, 2171, 2182,
+        2184, 2186, 2187, 2189, 2190,
+    ];
+    assert_eq!(first_list(1730), first_roster);
+    assert_eq!(first_list(2110), second_roster);
+    assert_eq!(first_list(1680), [1730, 2110, 2167, 3107, 3137, 3097]);
+    for (sketch, roster) in [(1730, &first_roster[..]), (2110, &second_roster)] {
+        let membership = native
+            .design_objects
+            .iter()
+            .find(|object| {
+                object.parent.ends_with("0000376162") && object.owner_entity_id == sketch
+            })
+            .and_then(|object| object.sketch_membership.as_ref())
+            .expect("sketch roster");
+        assert_eq!(
+            membership
+                .items
+                .iter()
+                .map(|item| item.entity_id)
+                .collect::<Vec<_>>(),
+            roster
+        );
+    }
+    let names_of = |stored: u32, selections: Vec<(u32, Option<&str>)>| {
+        let mut names: Vec<_> = selections
+            .into_iter()
+            .filter(|(ordinal, _)| *ordinal == stored)
+            .map(|(_, name)| name.expect("selected catalog entry").to_string())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    };
+    let entities = || {
+        native
+            .entity_records
+            .iter()
+            .filter(|entity| entity.object_graph.ends_with("0000376162"))
+    };
+    for (stored, name) in [(404, "Real"), (511, "PRTSketch"), (583, "2DPoint")] {
+        let selections = entities()
+            .flat_map(|entity| &entity.definition_schema_selections)
+            .map(|selection| (selection.ordinal, selection.name.as_deref()))
+            .collect();
+        assert_eq!(names_of(stored, selections), [name]);
+    }
+    for (stored, name) in [(273, "StartPoint"), (274, "EndPoint"), (539, "DataBloc")] {
+        let selections = entities()
+            .flat_map(|entity| &entity.value_schema_selections)
+            .map(|selection| (selection.ordinal, Some(selection.name.as_str())))
+            .collect();
+        assert_eq!(names_of(stored, selections), [name]);
+    }
+    let suffixes = entities()
+        .filter_map(|entity| entity.suffix_schema_selection.as_ref())
+        .map(|selection| (selection.ordinal, Some(selection.name.as_str())))
+        .collect();
+    assert_eq!(names_of(404, suffixes), ["Real"]);
+    assert!(records.iter().all(|record| {
+        record
+            .field_keys
+            .iter()
+            .all(|key| key.selection.name.as_deref() != Some("Profile"))
+    }));
+}
+
+/// The compact and the fixed form of a definition selector name the class and
+/// the declared name of the same tolerance parameters.
+#[test]
+fn nist_ftc_07_compact_definition_selectors_name_tolerance_scalars() {
+    use crate::native::entity_record::CatiaEntityRecordBody;
+
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/nist-pmi/catia/nist_ftc_07_asme1_rd_ct5290_ra.CATPart");
+    let bytes = std::fs::read(path).expect("read FTC-07 CATPart");
+    let native = crate::native::CatiaNative::decode(&bytes);
+    let catalog = native
+        .catalogs
+        .iter()
+        .find(|catalog| catalog.id.ends_with("0000445298"))
+        .expect("design catalog");
+    assert_eq!(catalog.entries[0xF3 - 0x34].value, "LENGTH");
+    assert_eq!(catalog.entries[0xF4 - 0x34].value, "TolNumValue");
+    assert_eq!(catalog.entries[324 - 1].value, "RefTolNumValue");
+    let classes = |prefix: &[u8]| -> Vec<_> {
+        native
+            .entity_records
+            .iter()
+            .filter(|record| {
+                matches!(&record.body, CatiaEntityRecordBody::Nested { definition_prefix, .. }
+                    if definition_prefix == prefix)
+            })
+            .map(|record| {
+                record
+                    .compact_class
+                    .as_ref()
+                    .map(|class| class.name.as_str())
+            })
+            .collect()
+    };
+    assert_eq!(classes(&[0, 0, 0xF3, 0xF4]), [Some("LENGTH"); 20]);
+    let mut fixed = vec![0, 0, 0xF3, 0x32];
+    fixed.extend_from_slice(&324_u32.to_le_bytes());
+    assert_eq!(classes(&fixed), [Some("LENGTH"); 15]);
 }

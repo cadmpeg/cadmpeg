@@ -807,9 +807,9 @@ mod product_roundtrip {
     }
 }
 
-/// Subset curves whose local cache is no conic or spline: an ellipse subset
-/// whose angle 0 is off the ellipse axes, and a parabola subset with no local
-/// cache. Each is the curve of one unit-cube edge, through both of its
+/// Subset curves whose local cache is no plain conic or spline: an ellipse,
+/// parabola or hyperbola subset that starts off the conic's axis, and a
+/// parabola subset with no local cache. Each is the curve of one unit-cube edge, through both of its
 /// vertices, in either sense.
 #[cfg(all(feature = "step", feature = "iges", feature = "f3d"))]
 mod subset_carriers {
@@ -822,7 +822,7 @@ mod subset_carriers {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
     use cadmpeg_ir::eval::decode::curve_point;
-    use cadmpeg_ir::geometry::analytic::{EllipseCurve, ParabolaCurve};
+    use cadmpeg_ir::geometry::analytic::{EllipseCurve, HyperbolaCurve, ParabolaCurve};
     use cadmpeg_ir::geometry::curve_payloads::SubsetCurveConstruction;
     use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -837,10 +837,19 @@ mod subset_carriers {
     enum Basis {
         Ellipse,
         Parabola,
+        Hyperbola,
         Nurbs,
     }
 
     const RANGE: [f64; 2] = [0.7, 2.0];
+
+    /// Each conic basis, and whether its subset keeps its local cache.
+    const CONICS: [(Basis, bool); 4] = [
+        (Basis::Ellipse, true),
+        (Basis::Parabola, true),
+        (Basis::Hyperbola, true),
+        (Basis::Parabola, false),
+    ];
 
     /// Absolute tolerance for an edge range to lie in its subset interval.
     const EPS_SUBSET_RANGE: f64 = 1.0e-9;
@@ -858,6 +867,9 @@ mod subset_carriers {
             ),
             Basis::Parabola => SolvedCurveGeometry::Parabola(
                 ParabolaCurve::try_new(origin, normal, x, size).unwrap(),
+            ),
+            Basis::Hyperbola => SolvedCurveGeometry::Hyperbola(
+                HyperbolaCurve::try_new(origin, normal, x, size, size).unwrap(),
             ),
             Basis::Nurbs => {
                 let y = cross(normal, x);
@@ -947,7 +959,12 @@ mod subset_carriers {
 
     /// The unit cube with its first edge on a subset of `basis`.
     fn cube(basis: Basis, sense: bool) -> CadIr {
-        chain(basis, &[(RANGE, sense)])
+        cube_with_cache(basis, sense, true)
+    }
+
+    /// The same cube, whose subset has no local cache unless `cached`.
+    fn cube_with_cache(basis: Basis, sense: bool, cached: bool) -> CadIr {
+        chain_with_cache(basis, &[(RANGE, sense)], cached)
     }
 
     /// The links of a two-level chain whose outer local range maps onto
@@ -960,6 +977,10 @@ mod subset_carriers {
     /// The unit cube with its first edge on a chain of subsets over `basis`,
     /// innermost first, that maps the edge onto `RANGE` of the basis.
     fn chain(basis: Basis, links: &[([f64; 2], bool)]) -> CadIr {
+        chain_with_cache(basis, links, true)
+    }
+
+    fn chain_with_cache(basis: Basis, links: &[([f64; 2], bool)], cached: bool) -> CadIr {
         let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
         let edge = ir.geometry.edges[0].clone();
         let position = |vertex: &cadmpeg_ir::ids::VertexId| {
@@ -1021,10 +1042,11 @@ mod subset_carriers {
             if links.len() == 1 {
                 assert_eq!(
                     matches!(cache, Some(SolvedCurveGeometry::Transformed(_))),
-                    matches!(basis, Basis::Ellipse),
+                    !matches!(basis, Basis::Nurbs),
                     "{basis:?}"
                 );
             }
+            let cache = cache.filter(|_| cached);
             let construction =
                 ProceduralCurveId::mint(format!("test:model:construction#subset-{index}")).unwrap();
             ir.geometry
@@ -1084,16 +1106,16 @@ mod subset_carriers {
 
     #[test]
     fn step_writes_each_subset_edge_as_a_trimmed_curve() {
-        for basis in [Basis::Ellipse, Basis::Parabola] {
+        for (basis, cached) in CONICS {
             for sense in [true, false] {
-                let ir = cube(basis, sense);
+                let ir = cube_with_cache(basis, sense, cached);
                 let validation = cadmpeg_ir::validate_neutral(&ir).unwrap();
                 assert!(
                     validation
                         .findings
                         .iter()
                         .all(|finding| finding.severity != cadmpeg_ir::report::Severity::Error),
-                    "{basis:?} {sense}: {:#?}",
+                    "{basis:?} {sense} {cached}: {:#?}",
                     validation.findings
                 );
                 let mut step = Vec::new();
@@ -1110,29 +1132,33 @@ mod subset_carriers {
                     !losses
                         .iter()
                         .any(|code| code == "topology.edge-curve-unsupported"),
-                    "{basis:?} {sense}: {losses:?}"
+                    "{basis:?} {sense} {cached}: {losses:?}"
                 );
                 let text = String::from_utf8(step).unwrap();
                 assert_eq!(
                     text.matches("TRIMMED_CURVE(").count(),
                     1,
-                    "{basis:?} {sense}"
+                    "{basis:?} {sense} {cached}"
                 );
-                assert_eq!(text.matches("EDGE_CURVE(").count(), 12, "{basis:?} {sense}");
+                assert_eq!(
+                    text.matches("EDGE_CURVE(").count(),
+                    12,
+                    "{basis:?} {sense} {cached}"
+                );
             }
         }
     }
 
     #[test]
     fn iges_writes_each_subset_edge_on_its_source_carrier() {
-        for basis in [Basis::Ellipse, Basis::Parabola] {
+        for (basis, cached) in CONICS {
             for sense in [true, false] {
-                let ir = cube(basis, sense);
+                let ir = cube_with_cache(basis, sense, cached);
                 let mut iges = Vec::new();
                 IgesCodec
                     .plan(EncodeInput::new(&ir, None))
                     .and_then(|plan| plan.write_to(&mut iges))
-                    .unwrap_or_else(|error| panic!("{basis:?} {sense}: {error}"));
+                    .unwrap_or_else(|error| panic!("{basis:?} {sense} {cached}: {error}"));
                 assert!(!iges.is_empty());
             }
         }

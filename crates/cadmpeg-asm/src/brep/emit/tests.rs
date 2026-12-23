@@ -486,6 +486,7 @@ fn reversed_intcurve_context_uses_the_parsed_cache_domain() {
                 by_index: &by_index,
                 token_table: &table,
                 shared: None,
+                predecoded: None,
                 purpose: super::super::DecodePurpose::Model,
                 format: crate::asm_format!("f3d"),
             },
@@ -538,7 +539,7 @@ fn reversed_intcurve_context_uses_the_parsed_cache_domain() {
         super::super::transfer::transfer_into_ir(
             &asm_decode_ctx,
             &mut ir,
-            cadmpeg_ir::codec_id!("f3d"),
+            crate::test_support::native_token(),
             out,
         )
         .expect("transfer the decoded curve and its support");

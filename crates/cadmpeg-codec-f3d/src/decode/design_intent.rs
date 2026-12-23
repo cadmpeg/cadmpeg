@@ -115,6 +115,8 @@ pub(super) struct DesignNative {
     pub(super) body_history_tails: crate::history::body_history_tail::BodyHistoryTails,
     /// The ASM history of each parameter scope that binds one, by scope id.
     pub(super) scope_histories: std::collections::HashMap<String, String>,
+    /// The scopes that make or change bodies of which none is active.
+    pub(super) inactive_outputs: std::collections::BTreeSet<String>,
     asm_histories: Vec<AsmHistory>,
     asm_face_boundaries: Vec<AsmFaceBoundary>,
     persistent_references: Vec<PersistentReference>,
@@ -179,6 +181,7 @@ impl DesignNative {
         let Self {
             body_history_tails: _,
             scope_histories: _,
+            inactive_outputs: _,
             parameters: _,
             asm_histories,
             asm_face_boundaries,
@@ -570,7 +573,10 @@ fn decode_histories(
             self.0.fetch_sub(1, Relaxed);
         }
     }
-    const WINDOW: u64 = 128 * 1024 * 1024;
+    const PARALLEL_WINDOW: u64 = 128 * 1024 * 1024;
+    const NORMAL_INFLIGHT: u64 = 32 * 1024 * 1024;
+    const HEAVY_BYTES: u64 = 8 << 20;
+    const WAVE_LIMIT: usize = 32;
     // Only a single-pair history-only result can supply a Derived Base snapshot.
     let snapshots = bindings
         .iter()
@@ -584,91 +590,89 @@ fn decode_histories(
     // and the whole pool for its inner steps, without a speculative walk.
     let end = breps
         .iter()
-        .rposition(|brep| brep.uncompressed_len <= WINDOW)
+        .rposition(|brep| brep.uncompressed_len <= PARALLEL_WINDOW)
         .map_or(0, |last| last + 1);
-    let heavy_count = breps
-        .iter()
-        .filter(|brep| brep.uncompressed_len > (8 << 20))
-        .count();
-    let heavy_inner_workers = (workers / 2).max(1);
-    let started_outer = AtomicUsize::new(0);
-    let active_outer = AtomicUsize::new(0);
-    let mut order: Vec<usize> = (0..end).collect();
-    order.sort_by_key(|&index| (std::cmp::Reverse(breps[index].uncompressed_len), index));
-    let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(end)));
-    let retained_pool = AtomicU64::new(budget.retained);
-    let runs = ctx.fork_each_with(
-        ForkOptions {
-            workers,
-            max_inflight_weight: Some(WINDOW),
-        }
-        .with_heavy_weight(8 << 20)
-        .with_concurrent_heavy(),
-        &order,
-        |&index| breps[index].uncompressed_len,
-        |local, &index| {
-            let started = started_outer.fetch_add(1, Relaxed) + 1;
-            let active = active_outer.fetch_add(1, Relaxed) + 1;
-            let _guard = OuterGuard(&active_outer);
-            let remaining = order.len() - started.min(order.len());
-            let brep = &breps[index];
-            let work = WorkBudget::drawing_from(&work_pool, budget.work);
-            let mut retained = budget.retained;
-            let mut run = Histories::default();
-            let item_workers = if brep.uncompressed_len > (8 << 20) {
-                if heavy_count <= 1 || (active == 1 && remaining == 0) {
-                    workers
-                } else {
-                    heavy_inner_workers
-                }
-            } else if active < workers && remaining < workers {
-                (workers / active).clamp(1, 4)
-            } else {
-                1
-            };
-            let result = run.read_one(
-                local,
-                scan,
-                brep,
-                &mut BindingBudget {
-                    retained: &mut retained,
-                    work: &work,
-                    pool: Some(&retained_pool),
-                    workers: item_workers,
-                },
-                &snapshots,
-            );
-            result.ok()?;
-            if run.unbound != 0
-                || run
-                    .decoded
-                    .iter()
-                    .any(|history| history.binding_budget_exceeded)
-            {
-                return None;
-            }
-            Some((run, work.consumed(), budget.retained - retained))
-        },
-    );
-    let mut slots: Vec<Option<_>> = (0..end).map(|_| None).collect();
-    for (fork, &index) in runs.into_iter().zip(&order) {
-        slots[index] = Some(fork);
-    }
     let mut committed = 0;
-    for slot in &mut slots {
-        let Some(fork) = slot.take() else {
-            break;
-        };
-        let (_, work, retained) = &fork.value;
-        if *work > budget.work || *retained > budget.retained || !ctx.commit_fork(&fork) {
-            break;
+    let mut wave_start = 0;
+    'waves: while wave_start < end {
+        let wave_end = (wave_start + WAVE_LIMIT).min(end);
+        let wave_len = wave_end - wave_start;
+        let mut order: Vec<usize> = (wave_start..wave_end).collect();
+        order.sort_by_key(|&index| (std::cmp::Reverse(breps[index].uncompressed_len), index));
+        let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(wave_len)));
+        let retained_pool = AtomicU64::new(budget.retained);
+        let active_outer = AtomicUsize::new(0);
+        let started_outer = AtomicUsize::new(0);
+        let mut schedule = ForkOptions {
+            workers,
+            max_inflight_weight: Some(NORMAL_INFLIGHT),
         }
-        budget.work -= work;
-        budget.retained -= retained;
-        let (run, _, _) = fork.value;
-        histories.decoded.extend(run.decoded);
-        histories.given_up.extend(run.given_up);
-        committed += 1;
+        .with_heavy_weight(HEAVY_BYTES);
+        schedule.max_heavy_concurrent = 1;
+        let runs = ctx.fork_each_with(
+            schedule,
+            &order,
+            |&index| breps[index].uncompressed_len,
+            |local, &index| {
+                let started = started_outer.fetch_add(1, Relaxed) + 1;
+                let active = active_outer.fetch_add(1, Relaxed) + 1;
+                let _guard = OuterGuard(&active_outer);
+                let remaining = order.len() - started.min(order.len());
+                let brep = &breps[index];
+                let work = WorkBudget::drawing_from(&work_pool, budget.work);
+                let mut retained = budget.retained;
+                let mut run = Histories::default();
+                let item_workers = if brep.uncompressed_len >= HEAVY_BYTES {
+                    workers
+                } else if active < workers && remaining < workers {
+                    (workers / active).clamp(1, 4)
+                } else {
+                    1
+                };
+                let result = run.read_one(
+                    local,
+                    scan,
+                    brep,
+                    &mut BindingBudget {
+                        retained: &mut retained,
+                        work: &work,
+                        pool: Some(&retained_pool),
+                        workers: item_workers,
+                    },
+                    &snapshots,
+                );
+                result.ok()?;
+                if run.unbound != 0
+                    || run
+                        .decoded
+                        .iter()
+                        .any(|history| history.binding_budget_exceeded)
+                {
+                    return None;
+                }
+                Some((run, work.consumed(), budget.retained - retained))
+            },
+        );
+        let mut slots: Vec<Option<_>> = (0..wave_len).map(|_| None).collect();
+        for (fork, &index) in runs.into_iter().zip(&order) {
+            slots[index - wave_start] = Some(fork);
+        }
+        for slot in &mut slots {
+            let Some(fork) = slot.take() else {
+                break 'waves;
+            };
+            let (_, work, retained) = &fork.value;
+            if *work > budget.work || *retained > budget.retained || !ctx.commit_fork(&fork) {
+                break 'waves;
+            }
+            budget.work -= work;
+            budget.retained -= retained;
+            let (run, _, _) = fork.value;
+            histories.decoded.extend(run.decoded);
+            histories.given_up.extend(run.given_up);
+            committed += 1;
+        }
+        wave_start = wave_end;
     }
     histories.read(
         ctx,
@@ -987,6 +991,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         given_up: related_given_up,
         mut scope_histories,
         scope_history_losses,
+        shell_wall_selections,
     } = extend_related_design_records(
         ctx,
         scan,
@@ -1070,9 +1075,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         ),
     );
     losses.extend(
-        crate::design::decode::placement_construction::work_planes::bind_feature_names(
+        crate::design::decode::placement_construction::work_planes::bind_constructed_planes(
             scan,
             &mut design.design_parameter_scopes,
+            &prereqs.design_types,
         ),
     );
     losses.extend(
@@ -1135,6 +1141,14 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         .try_into()
         .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
     design.design_dimension_annotation_frames = annotations?;
+    let typed_frames =
+        frames::typed::decode_typed_dimension_frames(&dimension_inputs, headers, &mut losses)?;
+    design
+        .design_dimension_annotation_frames
+        .extend(typed_frames);
+    design
+        .design_dimension_annotation_frames
+        .sort_by(|a, b| a.id.cmp(&b.id));
     design.design_dimension_presentation_frames = presentations?;
     design.design_dimension_locus_groups = groups?;
     design.design_dimension_null_locus_pairs =
@@ -1177,6 +1191,9 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         scan,
         prereqs.design_sheet_metal_settings_given_up.iter().cloned(),
     )?);
+    losses.extend(crate::design::decode::sheet_metal_settings::assumptions(
+        &design.design_sheet_metal_settings,
+    ));
     losses.extend(
         crate::design::decode::operands::extrude_extent::report_missing_terminations(
             &design.design_parameter_scopes,
@@ -1525,12 +1542,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut losses,
     );
     losses.extend(std::mem::take(&mut bound_outputs.losses));
-    let shell_losses = crate::history::shell_walls::losses(
-        &design.design_parameter_scopes,
+    let shell_losses = crate::history::shell_walls::losses_from_selections(
+        &shell_wall_selections,
         &design.design_construction_operand_groups,
         &design.design_face_operands,
-        &scope_histories,
-        &design.asm_histories,
     );
     design.body_history_tails = body_tails;
     let (sketches, unprofiled, sketch_losses) = sketch_result?;
@@ -1790,7 +1805,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         .tessellations
         .into_iter()
         .collect::<std::collections::HashMap<_, _>>();
+    let mut operations = mesh_records
+        .operations
+        .into_iter()
+        .collect::<std::collections::HashMap<_, _>>();
     for scope in &mut design.design_parameter_scopes {
+        scope.mesh_operation = operations.remove(&scope.id);
         scope.mesh_sources = sources.remove(&scope.id).unwrap_or_default();
         scope.mesh_tessellation = tessellations.remove(&scope.id);
     }
@@ -1867,6 +1887,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         .design_record_headers
         .retain(|header| !phase_one_headers.contains(header.id.as_str()));
     design.scope_histories = scope_histories;
+    design.inactive_outputs = bound_outputs.inactive;
     Ok(DesignOutputs {
         tail_nodes: Some(tails.nodes),
         native: design,
@@ -1961,6 +1982,8 @@ struct RelatedDesignOutcome {
     scope_histories: HashMap<String, String>,
     /// Losses collected while binding `scope_histories`.
     scope_history_losses: Vec<LossNote>,
+    /// Shell wall selections computed once and reused for recipe-vs-wall losses.
+    shell_wall_selections: Vec<crate::history::shell_walls::ShellWallSelection>,
 }
 
 /// Bind each `WorkPoint` input to its carrier, then the persistent subentity
@@ -2219,11 +2242,13 @@ fn extend_related_design_records(
         scan,
         &mut design.design_parameter_scopes,
     )?;
-    crate::design::decode::body_consumers::mark_join_consumed_bodies(
-        scan,
-        &prereqs.design_body_bindings,
-        &mut design.design_parameter_scopes,
-    )?;
+    profile_losses.extend(
+        crate::design::decode::body_consumers::mark_join_consumed_bodies(
+            scan,
+            &prereqs.design_body_bindings,
+            &mut design.design_parameter_scopes,
+        )?,
+    );
     profile_losses.extend(
         crate::design::decode::operands::sketch_profiles::bind_sketch_profiles(
             scan,
@@ -2238,6 +2263,7 @@ fn extend_related_design_records(
             scan,
             &mut design.design_parameter_scopes,
             &design.design_record_headers,
+            &prereqs.design_types,
         )?;
     crate::design::decode::scopes::pipe::bind_constructions(
         scan,
@@ -2546,6 +2572,11 @@ fn extend_related_design_records(
                 &prereqs.construction_recipes,
             )?;
     }
+    profile_losses.extend(
+        crate::design::decode::operands::sketch_profiles::profile_entry_kind_losses(
+            &design.design_profile_curve_selections,
+        ),
+    );
     crate::history::selection::bind_selection_history(
         &mut design.design_entity_selection_operands,
         &mut design.design_parameter_scopes,
@@ -2695,7 +2726,7 @@ fn extend_related_design_records(
         )?;
         (body_recipe_res, Ok(operands), Ok(owner_sources))
     };
-    body_recipe_res?;
+    profile_losses.extend(body_recipe_res?);
     design.design_edge_operands = edge_res?;
     let mut scope_history_losses = Vec::new();
     let mut scope_histories = crate::history::scope_histories::bind_scope_histories(
@@ -2811,7 +2842,7 @@ fn extend_related_design_records(
     design.design_face_operands = face_operands;
     profile_losses.extend(face_operand_losses);
     profile_losses.extend(face_history_losses);
-    crate::history::shell_walls::bind_shell_wall_selections(
+    let shell_wall_selections = crate::history::shell_walls::bind_shell_wall_selections(
         &design.design_parameter_scopes,
         &mut design.design_construction_operand_groups,
         &design.design_face_operands,
@@ -2877,18 +2908,27 @@ fn extend_related_design_records(
         let stream = crate::ids::native_scope(&entry.name);
         stream_lengths.insert(stream, bytes.len());
     }
+    let companion_inputs = crate::design::decode::parameters::ParameterCompanionInputs {
+        parameters: &prereqs.design_parameters,
+        owners: &prereqs.design_parameter_owners,
+        scopes: &design.design_parameter_scopes,
+        entities: &prereqs.design_entity_headers,
+        headers: &design.design_record_headers,
+        recipes: &prereqs.construction_recipes,
+        stream_lengths: &stream_lengths,
+    };
+    for (stream, count) in crate::design::decode::parameters::companions_past_a_parameter(
+        &design.design_parameter_companions,
+        &companion_inputs,
+    ) {
+        profile_losses.push(F3dLossCode::ParameterCompanionPayloadAssumed.note(format!(
+            "{count} parameter companion(s) in {stream} keep the records after a parameter with the null owner in their payload (f3d-open-items.md DR-4322)."
+        )));
+    }
     design.design_parameter_companions =
         crate::design::decode::parameters::bind_parameter_companion_payloads(
             std::mem::take(&mut design.design_parameter_companions),
-            &crate::design::decode::parameters::ParameterCompanionInputs {
-                parameters: &prereqs.design_parameters,
-                owners: &prereqs.design_parameter_owners,
-                scopes: &design.design_parameter_scopes,
-                entities: &prereqs.design_entity_headers,
-                headers: &design.design_record_headers,
-                recipes: &prereqs.construction_recipes,
-                stream_lengths: &stream_lengths,
-            },
+            &companion_inputs,
         );
     design.design_dimension_recipe_records =
         crate::design::decode::dimension_frames::decode_dimension_recipe_records(
@@ -2913,5 +2953,6 @@ fn extend_related_design_records(
         given_up,
         scope_histories,
         scope_history_losses,
+        shell_wall_selections,
     })
 }

@@ -9,6 +9,7 @@ use cadmpeg_core::decode::{
 };
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeFailure, DecodeResult, Decoded};
+use cadmpeg_ir::native::NativeToken;
 
 use super::archive::{self, ClassifiedMember};
 use crate::container::{ContainerScan, F3dContainerKind};
@@ -64,6 +65,11 @@ impl F3zMember {
 /// decode holds its member's expanded entries until it ends, and every result
 /// stays until composition takes it.
 const MEMBER_WORKERS: usize = 8;
+
+/// Most uncompressed member working bytes allowed in flight at once during
+/// parallel member pre-decode so several large members do not collide.
+const MEMBER_INFLIGHT_WEIGHT_BUDGET: u64 = 128 << 20;
+const MEMBER_INFLIGHT_WEIGHT_WINDOW: usize = 128 << 20;
 
 /// An independent member result, including its report body and resource trace.
 ///
@@ -185,6 +191,7 @@ impl F3zDecodedMember {
 /// `Send + Sync`; each decode uses a new local arena and shares no mutable cache.
 pub struct F3zSession<'a> {
     pub(super) scan: ContainerScan<'a>,
+    pub(super) token: NativeToken,
     pub(super) archive: archive::ArchiveSession,
     pub(super) model_root: String,
     pub(super) omitted_drawing_root: Option<String>,
@@ -207,13 +214,18 @@ impl crate::F3dCodec {
         ctx: &DecodeContext<'a>,
         root: View<'a>,
     ) -> Result<F3zSession<'a>, CodecError> {
-        F3zSession::open_scanned(ctx, crate::f3z_observer::scan(ctx, root)?)
+        F3zSession::open_scanned(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(self),
+            crate::f3z_observer::scan(ctx, root)?,
+        )
     }
 }
 
 impl<'a> F3zSession<'a> {
     pub(super) fn open_scanned(
         ctx: &DecodeContext<'a>,
+        token: NativeToken,
         scan: ContainerScan<'a>,
     ) -> Result<Self, CodecError> {
         if !matches!(scan.kind, F3dContainerKind::MultiDocument { .. }) {
@@ -271,6 +283,7 @@ impl<'a> F3zSession<'a> {
         members.sort_by(|a, b| (a.id != model_root, &a.id).cmp(&(b.id != model_root, &b.id)));
         Ok(Self {
             scan,
+            token,
             archive,
             model_root,
             omitted_drawing_root,
@@ -370,20 +383,83 @@ impl<'a> F3zSession<'a> {
     /// [`Self::decode_reachable_members`] on up to `workers` threads. Returns
     /// no result where one thread would decode every member.
     fn decode_reachable_members_on(&self, workers: usize) -> BTreeMap<String, F3zDecodedMember> {
+        struct InflightGuard<'a> {
+            lock: &'a std::sync::Mutex<(u64, usize)>,
+            cvar: &'a std::sync::Condvar,
+            weight: u64,
+        }
+        impl Drop for InflightGuard<'_> {
+            fn drop(&mut self) {
+                let mut guard = self
+                    .lock
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(next_bytes) = guard.0.checked_sub(self.weight) {
+                    guard.0 = next_bytes;
+                }
+                if let Some(next_count) = guard.1.checked_sub(1) {
+                    guard.1 = next_count;
+                }
+                self.cvar.notify_all();
+            }
+        }
         let mut decoded = BTreeMap::new();
         let reachable = self.reachable_members();
         if workers < 2 || reachable.len() < 2 {
             return decoded;
         }
+        let weights: Vec<u64> = reachable
+            .iter()
+            .map(|&id| self.member_working_bytes(id))
+            .collect();
+        let inflight = std::sync::Mutex::new((0_u64, 0_usize));
+        let slot_free = std::sync::Condvar::new();
+        let lock = || {
+            inflight
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
         cadmpeg_core::parallelism::stream(
             reachable.len(),
             workers,
             cadmpeg_core::parallelism::Window {
-                items: reachable.len(),
-                weight: usize::MAX,
+                items: workers.checked_mul(2).unwrap_or(reachable.len()),
+                weight: MEMBER_INFLIGHT_WEIGHT_WINDOW,
             },
-            |at| self.decode_member(reachable[at]),
-            |_| 0,
+            |at| {
+                let weight = weights[at];
+                let _guard = {
+                    let mut guard = lock();
+                    while guard.1 > 0
+                        && guard
+                            .0
+                            .checked_add(weight)
+                            .is_none_or(|sum| sum > MEMBER_INFLIGHT_WEIGHT_BUDGET)
+                    {
+                        guard = slot_free
+                            .wait(guard)
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    }
+                    if let (Some(bytes), Some(count)) =
+                        (guard.0.checked_add(weight), guard.1.checked_add(1))
+                    {
+                        guard.0 = bytes;
+                        guard.1 = count;
+                    }
+                    InflightGuard {
+                        lock: &inflight,
+                        cvar: &slot_free,
+                        weight,
+                    }
+                };
+                self.decode_member(reachable[at])
+            },
+            |member| {
+                member.as_ref().map_or(0, |m| {
+                    let raw = self.member_working_bytes(&m.id);
+                    usize::try_from(raw).unwrap_or(MEMBER_INFLIGHT_WEIGHT_WINDOW)
+                })
+            },
             |_, member| {
                 if let Ok(member) = member {
                     decoded.insert(member.id.clone(), member);
@@ -392,6 +468,21 @@ impl<'a> F3zSession<'a> {
             },
         );
         decoded
+    }
+
+    fn member_working_bytes(&self, id: &str) -> u64 {
+        if let Some(ClassifiedMember::Scanned {
+            working_bytes: Some(bytes),
+            ..
+        }) = self.archive.members.get(id)
+        {
+            return *bytes;
+        }
+        self.members
+            .iter()
+            .find(|m| m.id == id)
+            .and_then(|m| m.bytes.checked_mul(8))
+            .unwrap_or(MEMBER_INFLIGHT_WEIGHT_BUDGET)
     }
 
     /// The decodable members that the model root reaches through member
@@ -547,12 +638,19 @@ impl<'a> F3zSession<'a> {
                 };
                 let mut decoded = crate::decode::decode_archive_member(
                     local,
+                    self.token,
                     scan,
                     &self.archive.layers,
                     design,
                     native_compact,
                 )?;
-                crate::cam::project::scope(local, &mut decoded.ir, id, &mut decoded.body.losses)?;
+                crate::cam::project::scope(
+                    local,
+                    self.token,
+                    &mut decoded.ir,
+                    id,
+                    &mut decoded.body.losses,
+                )?;
                 let mut identity_changed = false;
                 for definition in &mut decoded.ir.model.product_definitions {
                     use cadmpeg_ir::products::Storage;
@@ -583,7 +681,13 @@ impl<'a> F3zSession<'a> {
                     }
                 }
                 if id == self.model_root {
-                    crate::scene::collect(local, scan, &mut decoded.ir, &mut decoded.body.losses)?;
+                    crate::scene::collect(
+                        local,
+                        self.token,
+                        scan,
+                        &mut decoded.ir,
+                        &mut decoded.body.losses,
+                    )?;
                 }
                 if identity_changed || id == self.model_root {
                     decoded.ir.finalize();

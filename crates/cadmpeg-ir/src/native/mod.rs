@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
+use crate::codec::FormatId;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::{CodecId, NonBlankString};
 use cadmpeg_core::CodecError;
@@ -1465,24 +1466,99 @@ impl Serialize for SortedNative<'_> {
     }
 }
 
+/// The right to read and write one format's native namespace.
+///
+/// [`Codec`](crate::codec::Codec) and [`Encoder`](crate::codec::write::Encoder)
+/// mint the token of the backend they wrap and pass it to each backend method
+/// that reads or writes a document.
+///
+/// ```compile_fail,E0624
+/// use cadmpeg_ir::native::NativeToken;
+/// let _ = NativeToken::new(cadmpeg_ir::format_id!("step"));
+/// ```
+///
+/// ```compile_fail,E0451
+/// use cadmpeg_ir::native::NativeToken;
+/// let _ = NativeToken { format: cadmpeg_ir::format_id!("step") };
+/// ```
+///
+/// The map of all namespaces is private to this crate.
+///
+/// ```compile_fail,E0616
+/// let ir = cadmpeg_ir::CadIr::empty();
+/// let _ = &ir.native.0;
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NativeToken {
+    format: FormatId,
+}
+
+impl NativeToken {
+    pub(crate) const fn new(format: FormatId) -> Self {
+        Self { format }
+    }
+
+    /// The format whose namespace this token opens.
+    #[must_use]
+    pub const fn format(self) -> FormatId {
+        self.format
+    }
+}
+
 /// Native records grouped by the codec id of their namespace.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
 pub struct Native(
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
-    pub  BTreeMap<CodecId, NativeNamespace>,
+    pub(crate)  BTreeMap<CodecId, NativeNamespace>,
 );
 
 impl Native {
-    /// Return a source-format namespace.
-    pub fn namespace(&self, format: &str) -> Option<&NativeNamespace> {
+    /// The namespace of the token's format.
+    pub fn own(&self, token: NativeToken) -> Option<&NativeNamespace> {
+        self.0.get(token.format.as_str())
+    }
+
+    /// The namespace of the token's format, created where it is absent.
+    pub fn own_mut(&mut self, token: NativeToken) -> &mut NativeNamespace {
+        self.0.entry(token.format.codec()).or_default()
+    }
+
+    /// The namespace of the token's format, where the document holds it.
+    pub fn own_get_mut(&mut self, token: NativeToken) -> Option<&mut NativeNamespace> {
+        self.0.get_mut(token.format.as_str())
+    }
+
+    /// Removes and returns the namespace of the token's format.
+    pub fn own_remove(&mut self, token: NativeToken) -> Option<NativeNamespace> {
+        self.0.remove(token.format.as_str())
+    }
+
+    /// The namespace of any format, for code that is not a codec.
+    #[doc(hidden)]
+    pub fn namespace_any(&self, format: &str) -> Option<&NativeNamespace> {
         self.0.get(format)
     }
 
-    /// Return or create a source-format namespace.
-    pub fn namespace_mut(&mut self, format: CodecId) -> &mut NativeNamespace {
+    /// The namespace of any format, created where it is absent, for code that
+    /// is not a codec.
+    #[doc(hidden)]
+    pub fn namespace_any_mut(&mut self, format: CodecId) -> &mut NativeNamespace {
         self.0.entry(format).or_default()
+    }
+
+    /// Every namespace in order of codec id, for code that is not a codec.
+    #[doc(hidden)]
+    pub fn iter_any(&self) -> impl Iterator<Item = (&str, &NativeNamespace)> {
+        self.0
+            .iter()
+            .map(|(codec, namespace)| (codec.as_str(), namespace))
+    }
+
+    /// Whether the document holds no namespace.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     /// Whether every namespace arena is in increasing order of id.
@@ -1572,8 +1648,8 @@ impl Native {
         (!copies.is_empty()).then(|| crate::give_up::record_text(&copies))
     }
 
-    /// Removes every record of `id` from `codec`'s arena `arena`, returning
-    /// the number removed.
+    /// Removes every record of `id` from `codec`'s arena `arena`, which is in
+    /// identity order, returning the number removed.
     pub(crate) fn remove_records(&mut self, codec: &str, arena: &str, id: &str) -> usize {
         let Some(records) = self
             .0
@@ -1582,9 +1658,13 @@ impl Native {
         else {
             return 0;
         };
-        let before = records.len();
-        records.retain(|record| record.id() != id);
-        before - records.len()
+        let start = records.partition_point(|record| record.id() < id);
+        let count = records[start..]
+            .iter()
+            .take_while(|record| record.id() == id)
+            .count();
+        records.drain(start..start + count);
+        count
     }
 
     /// Counts each namespace record in `references`.

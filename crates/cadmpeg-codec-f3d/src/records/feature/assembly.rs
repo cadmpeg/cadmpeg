@@ -304,6 +304,9 @@ pub(crate) struct DesignAssemblyAlignment {
     /// Counted references after the feature ordinal of a version-3 `Assemble`
     /// scope, when the count is not zero.
     pub(crate) tail_links: Option<DesignAssemblyOwnerRun>,
+    /// The kind code in the joint record of an `As-built` scope without
+    /// freedoms.
+    pub(crate) joint_code: Option<Located<u32>>,
     /// Members of a rigid group after the two in `form`, in scope order.
     pub(crate) additional_members: Vec<DesignQualifiedAssemblyOperand>,
 }
@@ -401,6 +404,7 @@ impl DesignAssemblyAlignment {
             additional_owner_run: None,
             additional_tail_reference: None,
             tail_links: None,
+            joint_code: None,
             additional_members: Vec::new(),
         })
     }
@@ -574,6 +578,12 @@ struct DesignAssemblyAlignmentSerde {
         deserialize_with = "deserialize_tail_links"
     )]
     tail_links: Option<DesignAssemblyOwnerRun>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_joint_code"
+    )]
+    joint_code: Option<Located<u32>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     additional_operand_frames: Vec<DesignAssemblyOperandFrame>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -585,6 +595,8 @@ cadmpeg_core::named_optional_field!(
     Located<u32>,
     "additional_tail_reference"
 );
+
+cadmpeg_core::named_optional_field!(deserialize_joint_code, Located<u32>, "joint_code");
 
 cadmpeg_core::named_optional_field!(deserialize_tail_links, DesignAssemblyOwnerRun, "tail_links");
 
@@ -665,13 +677,14 @@ impl TryFrom<DesignAssemblyAlignmentSerde> for DesignAssemblyAlignment {
         alignment.additional_owner_run = wire.additional_owner_run;
         alignment.additional_tail_reference = wire.additional_tail_reference;
         alignment.tail_links = wire.tail_links;
+        alignment.joint_code = wire.joint_code;
         Ok(alignment)
     }
 }
 
 impl Serialize for DesignAssemblyAlignment {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut record = serializer.serialize_struct("DesignAssemblyAlignmentSerde", 16)?;
+        let mut record = serializer.serialize_struct("DesignAssemblyAlignmentSerde", 17)?;
         record.serialize_field("angle", &self.angle.get())?;
         record.serialize_field("offset", &self.offset.map(FiniteReal::get))?;
         record.serialize_field("owner_record_indices", &OwnerRecordIndices(&self.owners))?;
@@ -759,6 +772,9 @@ impl Serialize for DesignAssemblyAlignment {
         }
         if let Some(links) = &self.tail_links {
             record.serialize_field("tail_links", links)?;
+        }
+        if let Some(code) = &self.joint_code {
+            record.serialize_field("joint_code", code)?;
         }
         if let Some(sense) = &self.frame_sense {
             record.serialize_field("frame_sense", sense)?;

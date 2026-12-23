@@ -69,7 +69,7 @@ fn text_template_directory_rules_follow_legacy_and_later_dialects() {
             )
             .unwrap();
         assert_eq!(
-            result.ir().native.namespace("iges").unwrap().arenas()["text_templates"].len(),
+            result.ir().native.namespace_any("iges").unwrap().arenas()["text_templates"].len(),
             1
         );
         assert!(
@@ -334,7 +334,8 @@ fn v4_property_display_fields_are_ignored_by_presentation_projection() {
         )
         .unwrap();
 
-    let properties = &result.ir().native.namespace("iges").unwrap().arenas()["product_properties"];
+    let properties =
+        &result.ir().native.namespace_any("iges").unwrap().arenas()["product_properties"];
     assert_eq!(properties.len(), 1);
     assert!(!result.report().losses.iter().any(|loss| {
         loss.code == IgesLossCode::DisplayDataNotProjected.kind()
@@ -514,7 +515,7 @@ fn decode_applies_standard_body_color_and_face_color_override() {
                 && appearance.name.as_deref() == Some("custom")
         ));
     assert_eq!(result.ir().model.appearance_bindings.len(), 2);
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     assert_eq!(native.arenas()["colors"].len(), 1);
     assert_eq!(
         native.arenas()["colors"][0].id(),
@@ -576,7 +577,7 @@ fn decode_keeps_raw_display_pointers_when_definition_targets_do_not_resolve() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let display = result.ir().native.namespace("iges").unwrap().arenas()["display_attributes"]
+    let display = result.ir().native.namespace_any("iges").unwrap().arenas()["display_attributes"]
         .iter()
         .find(|record| record.id() == "iges:presentation:display-attributes#D1")
         .unwrap();
@@ -610,7 +611,7 @@ fn decode_types_template_and_visible_blank_line_fonts() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let line_fonts = &native.arenas()["line_fonts"];
     assert_eq!(line_fonts.len(), 2);
     assert_eq!(line_fonts[0].id(), "iges:presentation:line-font#D3");
@@ -735,7 +736,7 @@ fn decode_types_definition_levels_and_directory_level_links() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     let levels = &native.arenas()["definition_levels"];
     assert_eq!(levels.len(), 1);
     assert_eq!(levels[0].id(), "iges:presentation:definition-levels#D1");
@@ -773,7 +774,8 @@ fn decode_resolves_directory_line_weight_to_millimetres() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let display = &result.ir().native.namespace("iges").unwrap().arenas()["display_attributes"][0];
+    let display =
+        &result.ir().native.namespace_any("iges").unwrap().arenas()["display_attributes"][0];
     assert_eq!(display.fields().unwrap()["line_weight_number"], 1);
     assert_eq!(display.fields().unwrap()["line_weight_mm"], 1.0);
     assert!(
@@ -804,7 +806,8 @@ fn decode_accepts_v5_relative_directory_line_weights() {
         )
         .unwrap();
 
-    let display = &result.ir().native.namespace("iges").unwrap().arenas()["display_attributes"][0];
+    let display =
+        &result.ir().native.namespace_any("iges").unwrap().arenas()["display_attributes"][0];
     assert_eq!(display.fields().unwrap()["line_weight_number"], 3);
     assert_eq!(
         display.fields().unwrap()["line_weight_mm"],
@@ -824,7 +827,7 @@ fn decode_distinguishes_absolute_and_incremental_text_templates() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let templates = &result.ir().native.namespace("iges").unwrap().arenas()["text_templates"];
+    let templates = &result.ir().native.namespace_any("iges").unwrap().arenas()["text_templates"];
     assert_eq!(templates.len(), 2);
     let absolute = templates
         .iter()
@@ -859,7 +862,7 @@ fn decode_preserves_text_font_glyphs_and_supersession() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let fonts = &result.ir().native.namespace("iges").unwrap().arenas()["text_fonts"];
+    let fonts = &result.ir().native.namespace_any("iges").unwrap().arenas()["text_fonts"];
     assert_eq!(fonts.len(), 2);
     let base = fonts
         .iter()
@@ -904,7 +907,7 @@ fn decode_preserves_text_font_glyphs_and_supersession() {
         modification.fields().unwrap()["characters"][0]["motions"][0]["pen_up"],
         true
     );
-    let template = &result.ir().native.namespace("iges").unwrap().arenas()["text_templates"][0];
+    let template = &result.ir().native.namespace_any("iges").unwrap().arenas()["text_templates"][0];
     assert_eq!(
         template.fields().unwrap()["font_definition"],
         "iges:presentation:text-font#D3"
@@ -946,7 +949,7 @@ fn a_free_curve_keeps_its_directory_color_in_its_native_entity() {
     let entity = result
         .ir()
         .native
-        .namespace("iges")
+        .namespace_any("iges")
         .expect("IGES native")
         .arenas()["entities"]
         .iter()
@@ -1034,7 +1037,7 @@ fn decode_reports_conflicting_body_name_properties() {
         decoded
             .ir()
             .native
-            .namespace("iges")
+            .namespace_any("iges")
             .expect("native IGES")
             .arenas()["properties"]
             .len(),
@@ -1076,7 +1079,7 @@ fn decode_keeps_unattached_name_property_in_native_records() {
         decoded
             .ir()
             .native
-            .namespace("iges")
+            .namespace_any("iges")
             .expect("native IGES")
             .arenas()["properties"]
             .len(),

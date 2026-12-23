@@ -200,7 +200,7 @@ pub(super) fn refine(
             break;
         };
         let Some((step_u, step_v)) =
-            cadmpeg_ir::math::solve::least_squares_step(du, dv, point.vector_from(partials.point))
+            super::fast_gauss_newton_step(du, dv, point.vector_from(partials.point))
         else {
             break;
         };

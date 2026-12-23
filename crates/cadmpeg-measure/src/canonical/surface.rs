@@ -37,6 +37,52 @@ pub(crate) struct Partials {
     pub(crate) dv: Vector3,
 }
 
+/// Solve the normal-range 2×2 Gauss-Newton system directly in IEEE-754
+/// binary64, falling back to `least_squares_step` for extreme scales or
+/// ill-conditioned Jacobians.
+#[inline]
+pub(super) fn fast_gauss_newton_step(
+    du: FiniteVector3,
+    dv: FiniteVector3,
+    residual: Vector3,
+) -> Option<(
+    cadmpeg_ir::scalar::FiniteReal,
+    cadmpeg_ir::scalar::FiniteReal,
+)> {
+    let (du_v, dv_v) = (du.get(), dv.get());
+    let du_s = du_v.x.abs().max(du_v.y.abs()).max(du_v.z.abs());
+    let dv_s = dv_v.x.abs().max(dv_v.y.abs()).max(dv_v.z.abs());
+    let res_s = residual.x.abs().max(residual.y.abs()).max(residual.z.abs());
+    if (1.0e-100..=1.0e100).contains(&du_s)
+        && (1.0e-100..=1.0e100).contains(&dv_s)
+        && res_s <= 1.0e100
+    {
+        if res_s == 0.0 {
+            return Some((
+                cadmpeg_ir::scalar::FiniteReal::ZERO,
+                cadmpeg_ir::scalar::FiniteReal::ZERO,
+            ));
+        }
+        let juu = du_v.dot(du_v);
+        let juv = du_v.dot(dv_v);
+        let jvv = dv_v.dot(dv_v);
+        let j_det = juu * jvv - juv * juv;
+        if j_det > 1.0e-14 * (juu * jvv) {
+            let gu = du_v.dot(residual);
+            let gv = dv_v.dot(residual);
+            let step_u = (jvv * gu - juv * gv) / j_det;
+            let step_v = (juu * gv - juv * gu) / j_det;
+            if let (Some(step_u), Some(step_v)) = (
+                cadmpeg_ir::scalar::FiniteReal::new(step_u),
+                cadmpeg_ir::scalar::FiniteReal::new(step_v),
+            ) {
+                return Some((step_u, step_v));
+            }
+        }
+    }
+    cadmpeg_ir::math::solve::least_squares_step(du, dv, residual)
+}
+
 /// The point with its first and second partials.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SecondPartials {
@@ -180,8 +226,10 @@ pub(crate) struct NurbsChart<'ir> {
     pub(crate) evaluation: Option<&'ir SurfaceId>,
     pub(crate) offset_reach: f64,
     pub(crate) column_offset: Option<f64>,
-    /// The distance within which the poles of a `v` side coincide.
-    pub(crate) collapse_tolerance: f64,
+    /// The model points to which a whole `v` side of the pole grid collapses,
+    /// each once: along such a side the surface is one point and `u` is not
+    /// defined.
+    collapsed_v: [Option<Point3>; 2],
     /// The `u` and `v` knot domains.
     pub(crate) domain: [[f64; 2]; 2],
     pub(crate) periods: [Option<f64>; 2],
@@ -227,6 +275,30 @@ fn no_value(message: &str) -> MeasureFailure {
     )
 }
 
+/// The points to which the first and the last `v` side of the pole grid of
+/// `surface` collapse under `placement`, where the poles of the side coincide
+/// within `tolerance`. A point both sides collapse to is given once.
+fn collapsed_v_sides(
+    surface: &NurbsSurface,
+    placement: Placement,
+    tolerance: f64,
+) -> [Option<Point3>; 2] {
+    let Some(last) = surface.v_count().checked_sub(1) else {
+        return [None; 2];
+    };
+    let [first, second] = [0, last].map(|side| {
+        let first = placement.point(surface.pole(0, side)?.get());
+        (1..surface.u_count())
+            .all(|column| {
+                surface
+                    .pole(column, side)
+                    .is_some_and(|pole| placement.point(pole.get()).distance(first) <= tolerance)
+            })
+            .then_some(first)
+    });
+    [first, second.filter(|_| second != first)]
+}
+
 impl<'ir> NurbsChart<'ir> {
     /// The chart of `surface` under `placement`, or `None` when a knot
     /// domain is empty.
@@ -253,7 +325,7 @@ impl<'ir> NurbsChart<'ir> {
             evaluation: None,
             offset_reach: 0.0,
             column_offset: None,
-            collapse_tolerance: 0.0,
+            collapsed_v: collapsed_v_sides(surface, placement, 0.0),
             domain: [u, v],
             periods: [
                 surface.u_periodic().then_some(u[1] - u[0]),
@@ -278,32 +350,6 @@ impl<'ir> NurbsChart<'ir> {
             }
         }
         Some(chart)
-    }
-
-    /// The model points to which a whole `v` side of the pole grid
-    /// collapses: along such a side the surface is one point and `u` is not
-    /// defined.
-    pub(crate) fn collapsed_v_sides(&self) -> Vec<Point3> {
-        let (columns, rows) = (self.surface.u_count(), self.surface.v_count());
-        let mut points = Vec::new();
-        let Some(last) = rows.checked_sub(1) else {
-            return points;
-        };
-        for side in [0, last] {
-            let Some(first) = self.surface.pole(0, side) else {
-                continue;
-            };
-            let first = self.placement.point(first.get());
-            let collapsed = (1..columns).all(|column| {
-                self.surface.pole(column, side).is_some_and(|pole| {
-                    self.placement.point(pole.get()).distance(first) <= self.collapse_tolerance
-                })
-            });
-            if collapsed && !points.contains(&first) {
-                points.push(first);
-            }
-        }
-        points
     }
 
     pub(crate) fn closed_domain(&self, tolerance: f64) -> bool {
@@ -544,6 +590,15 @@ impl<'ir> NurbsChart<'ir> {
             return Ok(None);
         }
         let [u, v] = self.in_domain([u, v]);
+        if let Some(fast) = super::column::nurbs_surface_second_partials_fast(
+            eval,
+            self.surface,
+            u,
+            v,
+            self.placement,
+        )? {
+            return Ok(Some(fast));
+        }
         let local = eval.work.evaluate(eval.ctx, |admission| {
             cadmpeg_ir::eval::nurbs_surface_second_partials(admission, self.surface, u, v)
         })?;
@@ -596,11 +651,9 @@ impl<'ir> NurbsChart<'ir> {
             ) else {
                 break;
             };
-            let Some((step_u, step_v)) = cadmpeg_ir::math::solve::least_squares_step(
-                du,
-                dv,
-                point.vector_from(partials.point),
-            ) else {
+            let Some((step_u, step_v)) =
+                fast_gauss_newton_step(du, dv, point.vector_from(partials.point))
+            else {
                 break;
             };
             let step = [step_u.get(), step_v.get()];
@@ -736,11 +789,9 @@ impl<'ir> NurbsChart<'ir> {
             ) else {
                 break;
             };
-            let Some((step_u, step_v)) = cadmpeg_ir::math::solve::least_squares_step(
-                du,
-                dv,
-                point.vector_from(partials.point),
-            ) else {
+            let Some((step_u, step_v)) =
+                fast_gauss_newton_step(du, dv, point.vector_from(partials.point))
+            else {
                 break;
             };
             let step = [step_u.get(), step_v.get()];
@@ -776,7 +827,7 @@ impl<'ir> NurbsChart<'ir> {
     }
 }
 
-impl NurbsChart<'_> {
+impl<'ir> NurbsChart<'ir> {
     /// The box of the placed control points, which encloses the surface when
     /// every weight is positive.
     pub(crate) fn control_hull(&self) -> Result<Aabb, UnavailableReason> {
@@ -821,8 +872,8 @@ impl NurbsChart<'_> {
     }
 
     /// The knots of the `v` direction.
-    pub(crate) fn v_breaks(&self) -> Vec<f64> {
-        self.surface.v_knots().as_slice().to_vec()
+    pub(crate) fn v_breaks(&self) -> &'ir [f64] {
+        self.surface.v_knots().as_slice()
     }
 
     /// The width of the knot domain of `axis`. An integral along an
@@ -833,8 +884,8 @@ impl NurbsChart<'_> {
     }
 
     /// The knots of the `u` direction.
-    pub(crate) fn u_breaks(&self) -> Vec<f64> {
-        self.surface.u_knots().as_slice().to_vec()
+    pub(crate) fn u_breaks(&self) -> &'ir [f64] {
+        self.surface.u_knots().as_slice()
     }
 
     /// The interior knots of `axis` across which the surface is only C0:
@@ -875,9 +926,7 @@ impl Chart<'_> {
         match self {
             Self::Nurbs(nurbs) => match nurbs.periods {
                 [None, Some(_)] => true,
-                [None, None] => {
-                    distinct_knots(&nurbs.u_breaks()) < distinct_knots(&nurbs.v_breaks())
-                }
+                [None, None] => distinct_knots(nurbs.u_breaks()) < distinct_knots(nurbs.v_breaks()),
                 _ => false,
             },
             _ => false,
@@ -1277,6 +1326,88 @@ impl Chart<'_> {
         })
     }
 
+    /// The rate at which the parameters that the closed inversion of an
+    /// analytic chart gives `point` follow `point` moving at `velocity`. The
+    /// point can stand off the surface. Absent on another chart and where the
+    /// rate has no finite value.
+    pub(crate) fn closed_inversion_velocity(
+        &self,
+        point: Point3,
+        velocity: Vector3,
+    ) -> Option<[f64; 2]> {
+        let turn = |x: f64, y: f64, dx: f64, dy: f64| (x * dy - y * dx) / (x * x + y * y);
+        let rate = match self {
+            Self::Plane(plane) => [
+                velocity.dot(plane.eu) / plane.h,
+                velocity.dot(plane.ev) / plane.h,
+            ],
+            Self::Cylinder(cylinder) => {
+                let d = point.vector_from(cylinder.origin);
+                [
+                    turn(
+                        d.dot(cylinder.e1),
+                        d.dot(cylinder.e2),
+                        velocity.dot(cylinder.e1),
+                        velocity.dot(cylinder.e2),
+                    ),
+                    velocity.dot(cylinder.axis) / cylinder.h,
+                ]
+            }
+            Self::Cone(cone) => {
+                let d = point.vector_from(cone.origin);
+                [
+                    turn(
+                        d.dot(cone.e1),
+                        d.dot(cone.e2) / cone.ratio,
+                        velocity.dot(cone.e1),
+                        velocity.dot(cone.e2) / cone.ratio,
+                    ),
+                    velocity.dot(cone.axis) / cone.h,
+                ]
+            }
+            Self::Sphere(sphere) => {
+                let side = sphere.radius.signum();
+                let d = point.vector_from(sphere.center).scale(side);
+                let velocity = velocity.scale(side);
+                let (x, y) = (d.dot(sphere.e1), d.dot(sphere.e2));
+                let (dx, dy) = (velocity.dot(sphere.e1), velocity.dot(sphere.e2));
+                let ring = x.hypot(y);
+                [
+                    turn(x, y, dx, dy),
+                    turn(
+                        ring,
+                        d.dot(sphere.axis),
+                        (x * dx + y * dy) / ring,
+                        velocity.dot(sphere.axis),
+                    ),
+                ]
+            }
+            Self::Torus(torus) => {
+                let d = point.vector_from(torus.center);
+                let (x, y) = (d.dot(torus.e1), d.dot(torus.e2));
+                let (dx, dy) = (velocity.dot(torus.e1), velocity.dot(torus.e2));
+                let side = if torus.sheet == Some(false) {
+                    -1.0
+                } else {
+                    1.0
+                };
+                let ring = side * x.hypot(y);
+                let profile = turn(
+                    ring - torus.major,
+                    d.dot(torus.axis),
+                    (x * dx + y * dy) / ring,
+                    velocity.dot(torus.axis),
+                );
+                [
+                    turn(x, y, dx, dy),
+                    if torus.reversed { -profile } else { profile },
+                ]
+            }
+            Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
+        };
+        rate.iter().all(|value| value.is_finite()).then_some(rate)
+    }
+
     /// The raw parameters of a model point on an analytic chart. Periodic
     /// parameters are in `(−π, π]`; the caller lifts them.
     fn closed_invert(&self, point: Point3) -> Option<[f64; 2]> {
@@ -1419,7 +1550,7 @@ impl Chart<'_> {
     pub(crate) fn collapsing_within(self, tolerance: f64) -> Self {
         match self {
             Self::Nurbs(nurbs) => Self::Nurbs(NurbsChart {
-                collapse_tolerance: tolerance,
+                collapsed_v: collapsed_v_sides(nurbs.surface, nurbs.placement, tolerance),
                 ..nurbs
             }),
             other => other,
@@ -1431,14 +1562,14 @@ impl Chart<'_> {
     /// pole grid collapses within the chart's collapse tolerance.
     pub(crate) fn singular_points(&self) -> impl Iterator<Item = Point3> {
         let collapsed = match self {
-            Self::Nurbs(nurbs) => nurbs.collapsed_v_sides(),
-            _ => Vec::new(),
+            Self::Nurbs(nurbs) => nurbs.collapsed_v,
+            _ => [None; 2],
         };
         self.apex()
             .map(|(_, apex)| apex)
             .into_iter()
             .chain(self.poles().into_iter().flatten().map(|(_, pole)| pole))
-            .chain(collapsed)
+            .chain(collapsed.into_iter().flatten())
     }
 
     /// Whether `point` lies within `tolerance` of one of the
@@ -1760,6 +1891,58 @@ mod tests {
                 let [iu, iv] = chart.closed_invert(point).unwrap();
                 let again = chart.closed_partials(iu, iv).unwrap().point;
                 assert!(again.distance(point) < 1.0e-12, "{chart:?} {u} {v}");
+            }
+        }
+    }
+
+    /// The parameters of a point off the surface move at the rate that the
+    /// difference quotient of the inversion gives.
+    #[test]
+    fn the_inversion_velocity_is_the_rate_of_the_inversion_off_the_surface() {
+        const STEP: f64 = 1.0e-5;
+        let spindle = Chart::Torus(TorusChart {
+            center: Point3::new(0.0, 0.0, 0.0),
+            e1: x(),
+            e2: y(),
+            axis: z(),
+            major: 2.0,
+            minor: 5.0,
+            sheet: Some(false),
+            reversed: false,
+        });
+        let elliptic = Chart::Cone(ConeChart {
+            origin: Point3::new(0.0, 0.0, 0.0),
+            e1: x(),
+            e2: y(),
+            axis: z(),
+            rho0: 3.0,
+            tau: 0.5,
+            ratio: 0.6,
+            h: 2.0,
+        });
+        let velocity = Vector3::new(0.3, -0.7, 0.4);
+        for (chart, v) in charts()
+            .into_iter()
+            .map(|chart| (chart, 0.2))
+            .chain([(spindle, 3.4), (elliptic, 0.2)])
+        {
+            let partials = chart.closed_partials(0.3, v).unwrap();
+            let normal = partials.du.cross(partials.dv);
+            let point = super::offset(partials.point, normal.scale(0.05 / normal.norm()));
+            let at = |t: f64| {
+                chart
+                    .closed_invert(super::offset(point, velocity.scale(t)))
+                    .unwrap()
+            };
+            let (before, after) = (at(-STEP), at(STEP));
+            let rate = chart.closed_inversion_velocity(point, velocity).unwrap();
+            for axis in [0, 1] {
+                let quotient = (after[axis] - before[axis]) / (2.0 * STEP);
+                assert!(
+                    (rate[axis] - quotient).abs() < 1.0e-8,
+                    "{chart:?} {axis}: {} {quotient}",
+                    rate[axis]
+                );
             }
         }
     }

@@ -266,7 +266,10 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
     } else {
         reader.turn(sensed)
     };
-    let adds = record.input_class.as_deref() == Some("moRevolution_c");
+    let adds = matches!(
+        record.input_class.as_deref(),
+        Some("moRevolution_c" | "moRevolutionThin_c")
+    );
     let source_op = source_boolean(record);
     let output = match source_op {
         Some(SourceBoolean::NewBody) => SolidOutput {
@@ -572,14 +575,19 @@ fn line_record<'a>(
     lines.get(usize::from(position)).map(|(_, entity)| *entity)
 }
 
-/// Whether `entity` is a line, where its curve is known. A block instance or
-/// a text, placed or not, has no line record of its own.
+/// Whether `entity` is a line, where its curve is known. A block instance, a
+/// text, placed or not, or a curve of a text's outline has no line record of
+/// its own.
 fn is_line(entity: &SketchEntity<Planar>) -> Option<bool> {
     let curve = match &entity.definition {
         EntityDefinition::Free(curve) => Some(curve),
         EntityDefinition::Defined { form, solved } => match form.as_ref() {
             EntityForm::BlockInstance(_) | EntityForm::Text(_) => return Some(false),
-            EntityForm::Native(kind) if kind.as_str() == "sldprt:text" => return Some(false),
+            EntityForm::Native(kind)
+                if matches!(kind.as_str(), "sldprt:text" | "sldprt:text_outline") =>
+            {
+                return Some(false)
+            }
             _ => solved.as_ref(),
         },
     };

@@ -106,3 +106,23 @@ fn omitted_point_coordinates_reject_inconsistent_component_after_domain_filterin
     .unwrap();
     assert!(inferred.is_empty());
 }
+
+#[test]
+fn omitted_point_components_solve_independently() {
+    let solvable = [([10, 11], 1.0), ([10, 12], 1.0), ([11, 12], 2.0)];
+    let inconsistent = [
+        ([20, 21], 1.0),
+        ([20, 22], 1.0),
+        ([21, 22], 2.0),
+        ([21, 23], 2.0),
+        ([22, 23], 2.0),
+    ];
+    let lane = lane(&[solvable.as_slice(), inconsistent.as_slice()].concat());
+    let inferred = inferred_point_coordinates_by_index(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &lane,
+        "feature",
+    )
+    .unwrap();
+    assert_eq!(inferred, HashMap::from([(10, [1.0, 0.0])]));
+}

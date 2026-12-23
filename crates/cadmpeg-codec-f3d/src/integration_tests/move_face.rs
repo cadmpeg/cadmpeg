@@ -68,11 +68,11 @@ fn project(fixture: &MoveFaceFixture) -> Projection {
             .collect::<Vec<_>>();
         let headers = decode_related_record_headers(scan, &indices).unwrap();
         let groups =
-            decode_construction_operand_groups(scan, &mut decoded.scopes, &headers).unwrap();
+            decode_construction_operand_groups(scan, &mut decoded.scopes, &headers, &[]).unwrap();
         let timelines = crate::design::test_support::synthetic_feature_timelines(&decoded.scopes);
         let mut ir = cadmpeg_ir::CadIr::empty();
         {
-            let native = ir.native.namespace_mut(cadmpeg_ir::codec_id!("f3d"));
+            let native = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
             native
                 .set_arena(&ctx, "design_parameter_scopes", &decoded.scopes)
                 .unwrap();
@@ -85,9 +85,9 @@ fn project(fixture: &MoveFaceFixture) -> Projection {
         }
         crate::design_v11::project(
             &ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             &mut ir,
             cadmpeg_core::decode::DecodeDepth::Design,
-            &[],
             &std::collections::HashMap::new(),
             crate::design_v11::Reads::default(),
             &mut decoded.losses,

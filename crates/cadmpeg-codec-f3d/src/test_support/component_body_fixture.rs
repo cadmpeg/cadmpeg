@@ -101,6 +101,8 @@ pub(crate) fn history_only_pairs_with_cluster(
 }
 
 pub(crate) const BODY_CONSUMER_SCOPE: u32 = 710;
+/// The browser node that a [`BodyConsumer`] selects first.
+pub(crate) const BODY_CONSUMER_NODE: u32 = 700;
 
 /// A scope that owns one whole-body selection of one browser node.
 #[derive(Clone, Copy)]
@@ -123,6 +125,11 @@ pub(crate) struct BodyConsumer<'a> {
     pub(crate) others: &'a [(u8, u64)],
     /// The selection and the browser nodes write inline-typed references.
     pub(crate) typed_references: bool,
+    /// The browser nodes of the consumed-body run of the scope; `None` writes
+    /// no body runs.
+    pub(crate) consumed_run: Option<&'a [u32]>,
+    /// A timeline lists the scope.
+    pub(crate) listed: bool,
 }
 
 impl<'a> BodyConsumer<'a> {
@@ -140,6 +147,8 @@ impl<'a> BodyConsumer<'a> {
             extrude_operation: None,
             others: &[],
             typed_references: false,
+            consumed_run: None,
+            listed: false,
         }
     }
 
@@ -161,7 +170,7 @@ pub(crate) fn history_only_pairs_with_consumer(
     consumer: Option<BodyConsumer<'_>>,
 ) -> (Vec<u8>, Vec<u8>) {
     const COMPONENT: u64 = 40;
-    const NODE: u32 = 700;
+    const NODE: u32 = BODY_CONSUMER_NODE;
     const SCOPE: u32 = BODY_CONSUMER_SCOPE;
     const SELECTION: u32 = 720;
     let typed = consumer.is_some_and(|consumer| consumer.typed_references);
@@ -361,6 +370,20 @@ pub(crate) fn history_only_pairs_with_consumer(
             bulk.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 1]);
             bulk.extend_from_slice(&operation.to_le_bytes());
         }
+        if let Some(run) = consumer.consumed_run {
+            // No created body, the consumed bodies, and no operand group.
+            bulk.extend_from_slice(&0_u32.to_le_bytes());
+            bulk.extend_from_slice(&u32::try_from(run.len()).unwrap().to_le_bytes());
+            for node in run {
+                local(&mut bulk, u64::from(*node), node_guid);
+            }
+            bulk.extend_from_slice(&0_u32.to_le_bytes());
+            super::lp_utf16(&mut bulk, "00000000-0000-0000-0000-000000000000");
+            let table_gap: &[u8] = if typed { &[0] } else { &[0; 3] };
+            bulk.extend_from_slice(table_gap);
+            bulk.extend_from_slice(&1_u32.to_le_bytes());
+            local(&mut bulk, u64::from(NODE), node_guid);
+        }
         types.push((
             consumer.scope_type_guid,
             "2EDC2536-D95B-4469-8ACA-DC07124D9C43",
@@ -398,6 +421,15 @@ pub(crate) fn history_only_pairs_with_consumer(
         bulk.extend_from_slice(&9_u32.to_le_bytes());
         if let Some(owner) = consumer.selection_owner {
             local(&mut bulk, u64::from(owner), consumer.scope_type_guid);
+        }
+        if consumer.listed {
+            super::timeline_fixture::append_timeline(
+                &mut bulk,
+                &mut records,
+                types.len(),
+                u64::from(SCOPE),
+            );
+            types.push(super::timeline_fixture::TIMELINE_TYPE);
         }
     }
     let meta = super::streams_fixture::design_metastream_with_records(&types, &records);

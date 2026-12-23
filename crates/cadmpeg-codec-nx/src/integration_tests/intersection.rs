@@ -158,9 +158,12 @@ fn intersection_rejection_report_counts_kept_constructions_by_cause() {
         &bytes,
         |_| {},
         |ctx| {
-            let decoded =
-                crate::decode::decode(ctx, cadmpeg_core::decode::View::over_retained(&bytes))
-                    .unwrap();
+            let decoded = crate::decode::decode(
+                ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+                cadmpeg_core::decode::View::over_retained(&bytes),
+            )
+            .unwrap();
             let note = decoded
                 .body
                 .losses
@@ -192,9 +195,12 @@ fn intersection_records_that_share_an_identity_are_each_given_up() {
         &bytes,
         |_| {},
         |ctx| {
-            let decoded =
-                crate::decode::decode(ctx, cadmpeg_core::decode::View::over_retained(&bytes))
-                    .unwrap();
+            let decoded = crate::decode::decode(
+                ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+                cadmpeg_core::decode::View::over_retained(&bytes),
+            )
+            .unwrap();
             let losses = &decoded.body.losses;
             assert!(losses
                 .iter()
@@ -328,9 +334,12 @@ fn an_intersection_record_that_names_no_surface_is_given_up() {
         &bytes,
         |_| {},
         |ctx| {
-            let decoded =
-                crate::decode::decode(ctx, cadmpeg_core::decode::View::over_retained(&bytes))
-                    .unwrap();
+            let decoded = crate::decode::decode(
+                ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+                cadmpeg_core::decode::View::over_retained(&bytes),
+            )
+            .unwrap();
             let losses = &decoded.body.losses;
             assert!(
                 losses.iter().any(|loss| loss.code

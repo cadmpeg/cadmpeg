@@ -101,12 +101,15 @@ fn rmfastload_native_admission_checks_the_owning_section_class_count() {
         .unwrap();
     let (mut ir, _, _) = result.into_parts();
     crate::test_support::with_decode_context(|ctx| {
-        assert!(
-            <crate::NxCodec as CodecBackend>::validate_native(ctx, &ir, None)
-                .unwrap()
-                .is_empty()
-        );
-        let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("nx"));
+        assert!(<crate::NxCodec as CodecBackend>::validate_native(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+            &ir,
+            None
+        )
+        .unwrap()
+        .is_empty());
+        let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("nx"));
         let original =
             json::to_value(&namespace.arenas()["rmfastload_physical_storages"][0]).unwrap();
         let mut bad = original.clone();
