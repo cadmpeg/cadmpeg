@@ -661,16 +661,16 @@ fn the_charge_of_a_derive_source_leaves_its_occurrences_and_records() {
         let source = ir.clone();
         for (at, charged) in [(0, 0), (1, 1)] {
             let mut losses = Vec::new();
-            InsertionFrames::of_reference(&references_beside(&reference)[at].id)
-                .charge_derive_source(
-                    &service_decode_context(),
-                    token,
-                    &mut ir,
-                    &joints,
-                    &tables,
-                    &mut losses,
-                )
-                .unwrap();
+            crate::f3z::merge::derive_source::charge_insertion_frames(
+                &service_decode_context(),
+                token,
+                &InsertionFrames::of_reference(&references_beside(&reference)[at].id),
+                &mut ir,
+                &joints,
+                &tables,
+                &mut losses,
+            )
+            .unwrap();
             assert_eq!(losses.len(), charged, "{by:?}: {losses:?}");
             for loss in losses {
                 assert_eq!(loss.code, F3dLossCode::XrefPlacementPoseUnstated.kind());

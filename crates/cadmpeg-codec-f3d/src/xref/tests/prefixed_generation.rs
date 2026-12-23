@@ -20,6 +20,14 @@ const MATRIX: [[f64; 4]; 4] = [
     [0.0, 0.0, 1.0, 4.0],
     [0.0, 0.0, 0.0, 1.0],
 ];
+/// The pose of [`MATRIX`] below the placements 401 and 404 of
+/// [`placement_below_a_repeated_component`].
+const AT_INSERTION: [[f64; 4]; 4] = [
+    [-1.0, 0.0, 0.0, 0.0],
+    [0.0, -1.0, 0.0, 6.0],
+    [0.0, 0.0, 1.0, 4.0],
+    [0.0, 0.0, 0.0, 1.0],
+];
 /// The record index that [`carrier`] stores.
 const RECORD: u64 = 10;
 
@@ -356,7 +364,7 @@ fn placement_below_a_repeated_component(own_poses: &[(u64, [[f64; 4]; 4])]) -> V
         };
         let chain = [LegacyTestElem::Local(owner), LegacyTestElem::Local(RECORD)];
         let path =
-            legacy_carrier_bytes(u64::from(entity), &[root, chain[0], chain[1]], &chain, pose);
+            legacy_carrier_bytes(u64::from(entity), &[chain[0], chain[1], root], &chain, pose);
         records.push(ExtraRecord {
             type_guid: super::super::COMPONENT_PATH_TYPE_GUID,
             version: 1,
@@ -552,13 +560,6 @@ fn unstated_poses(decoded: &DecodeResult) -> Vec<String> {
 fn a_placement_is_charged_while_one_of_its_instances_keeps_the_insertion_frame() {
     use crate::test_support::assembly_fixture::{f3d_with_xref_placements, f3z_archive};
 
-    // The insertion frame below the placement 404, and another pose.
-    let at_insertion = [
-        [-1.0, 0.0, 0.0, 0.0],
-        [0.0, -1.0, 0.0, 6.0],
-        [0.0, 0.0, 1.0, 4.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
     let elsewhere = MATRIX;
     let part = crate::test_support::zip_fixture::f3d_with_smbh(
         &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
@@ -570,8 +571,8 @@ fn a_placement_is_charged_while_one_of_its_instances_keeps_the_insertion_frame()
     for (own_poses, kept) in [
         (&[][..], Some(2)),
         (&[(401, elsewhere)][..], Some(1)),
-        (&[(404, at_insertion)][..], Some(1)),
-        (&[(401, elsewhere), (404, at_insertion)][..], None),
+        (&[(404, AT_INSERTION)][..], Some(1)),
+        (&[(401, elsewhere), (404, AT_INSERTION)][..], None),
     ] {
         let root = placement_below_a_repeated_component(own_poses);
         let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("part.f3d", &part)]);
@@ -604,6 +605,38 @@ fn a_placement_is_charged_while_one_of_its_instances_keeps_the_insertion_frame()
             assert_eq!(messages[0].starts_with("xref "), member, "{messages:?}");
         }
     }
+}
+
+/// The poses do not move the instances, so only the paths show that they are
+/// placed.
+#[test]
+fn an_own_path_that_repeats_the_insertion_frame_places_its_instance() {
+    let decoded = decode(placement_below_a_repeated_component(&[
+        (401, AT_INSERTION),
+        (404, AT_INSERTION),
+    ]));
+    let messages = unstated_poses(&decoded);
+    assert!(messages.is_empty(), "{messages:?}");
+    assert!(charged(&decoded, F3dLossCode::XrefOwnedPose));
+    assert_eq!(occurrences_by_reference(&decoded), ["part.f3d: 1"]);
+    let placed = decoded
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .find(|occurrence| {
+            let native_ref = occurrence.native_ref.as_ref();
+            native_ref.is_some_and(|id| id.as_str().contains("xref:reference#"))
+        })
+        .unwrap();
+    assert_eq!(
+        placed.transform.unwrap().affine_rows(),
+        [
+            [0.0, -1.0, 0.0, 20.0],
+            [1.0, 0.0, 0.0, 30.0],
+            [0.0, 0.0, 1.0, 40.0],
+        ]
+    );
 }
 
 /// The form of a component path that names the placement [`RECORD`] inside the
@@ -769,7 +802,7 @@ fn deriving_document() -> Vec<u8> {
     lp_ascii(&mut bulk, "");
     bulk.push(1);
     bulk.extend_from_slice(&0_u32.to_le_bytes());
-    lp_utf16(&mut bulk, crate::manifest::GENERATED_ASSET_GUID);
+    lp_utf16(&mut bulk, crate::manifest::GENERATED_ASSET_FOLDER_GUID);
     // The root component of the source.
     bulk.push(1);
     bulk.extend_from_slice(&3_u64.to_le_bytes());

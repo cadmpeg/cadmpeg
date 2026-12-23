@@ -14,6 +14,7 @@ use cadmpeg_ir::{Native, NativeRecord};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
+pub(crate) mod derive_source;
 mod hidden;
 pub(crate) mod pose_passes;
 
@@ -756,17 +757,17 @@ impl MergeSession<'_, '_> {
                         })?;
                         self.operation_poses.insert(key, pose.clone());
                     }
-                    component_poses
-                        .insertion_frames
-                        .in_member(&name, |id| Some(id.to_owned()))?
-                        .charge_derive_source(
-                            self.ctx,
-                            self.session.token,
-                            &mut component.ir,
-                            &component_joints,
-                            &component_poses.operations,
-                            &mut parent_report.losses,
-                        )?;
+                    derive_source::charge_insertion_frames(
+                        self.ctx,
+                        self.session.token,
+                        &component_poses
+                            .insertion_frames
+                            .in_member(&name, |id| Some(id.to_owned()))?,
+                        &mut component.ir,
+                        &component_joints,
+                        &component_poses.operations,
+                        &mut parent_report.losses,
+                    )?;
                     (component, component_joints)
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
