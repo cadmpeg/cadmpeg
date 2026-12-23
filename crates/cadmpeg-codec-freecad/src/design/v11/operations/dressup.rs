@@ -219,8 +219,7 @@ pub(super) fn draft(
     };
     let mut pull_input = input(relation.clone(), source);
     if matches!(read.pull_source, ReadPullSource::Link(_)) {
-        super::along_line(&mut pull_input, source, relation);
-        if pull_input.role.is_some() {
+        if super::along_line(&mut pull_input, source, relation) {
             stating.assumed_pull.set(true);
         }
     }

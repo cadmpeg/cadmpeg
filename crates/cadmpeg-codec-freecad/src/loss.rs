@@ -576,6 +576,7 @@ mod tests {
                 "feature.cyclic-history",
                 "feature.native-kind-retained",
                 "feature.operand-not-transferred",
+                "feature.axis-line-assumed",
                 "feature.array-copies-unstated",
                 "feature.native-value-omitted",
                 "feature.output-not-stated",

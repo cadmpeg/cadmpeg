@@ -5,7 +5,7 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::NativeNameValue;
-use cadmpeg_ir::design::ops::shared::{CompositeStage, PatternLayout};
+use cadmpeg_ir::design::ops::shared::PatternLayout;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::fmt::Write as _;
@@ -232,13 +232,13 @@ fn operation<'a>(result: &'a DecodeResult, name: &str) -> &'a FeatureOperation {
     &feature_of(result.ir(), name).definition.operation
 }
 
+/// A resolved origin, where the layout has one, and direction.
+type Resolved = (Option<Point3>, Vector3);
+
 /// The input of the axis of the feature `name`, and its resolved origin and
 /// direction. A linear run has no origin, and the direction of a mirror is the
 /// normal of its plane.
-fn axis(
-    result: &DecodeResult,
-    name: &str,
-) -> (ConstructionInput, Option<(Option<Point3>, Vector3)>) {
+fn axis(result: &DecodeResult, name: &str) -> (ConstructionInput, Option<Resolved>) {
     match operation(result, name) {
         FeatureOperation::Revolve(revolve) => {
             let axis = revolve.axis.as_ref().expect("an axis");
@@ -579,11 +579,9 @@ fn the_fixture_reads_a_second_direction_a_stage_and_a_helix() {
     let FeatureOperation::Pattern(multi) = operation(&result, "Multi") else {
         panic!("a pattern")
     };
-    let PatternLayout::Composite(stages) = &multi.layout else {
+    // A transformation of one stage states the layout of that stage.
+    let PatternLayout::Linear(stage) = &multi.layout else {
         panic!("{:?}", multi.layout)
-    };
-    let [CompositeStage::Linear(stage)] = stages.as_slice() else {
-        panic!("{stages:?}")
     };
     let direction = &stage.first.direction;
     assert_eq!(

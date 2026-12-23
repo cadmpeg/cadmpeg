@@ -240,13 +240,16 @@ pub(super) fn selected_axis(
     Ok(selected(ctx, property, references, edges)?.map(|(axis, _)| axis))
 }
 
-/// The mirror plane, as a point and a normal, through the sketch line that the
-/// link of `property` selects and the normal of its sketch.
+/// A mirror plane, as a point and a normal, and the line that it goes through.
+type SelectedPlane = ((Point3, UnitVector3), ReadLinePick);
+
+/// The mirror plane through the sketch line that the link of `property` selects
+/// and the normal of its sketch.
 pub(super) fn selected_mirror(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
     references: DesignReferenceGraph<'_>,
-) -> Result<Option<((Point3, UnitVector3), ReadLinePick)>, CodecError> {
+) -> Result<Option<SelectedPlane>, CodecError> {
     if !matches!(selector(property), Some(Selector::Axis(_))) {
         return Ok(None);
     }

@@ -71,8 +71,12 @@ const ASSUMED_PULL: &str =
 const PROFILE_NORMAL_PARALLEL_TOLERANCE: f64 = 1e-9;
 
 /// States `relation` between a construction and the line that `selection`
-/// selects.
-fn along_line(input: &mut ConstructionInput, selection: &ReadSelection, relation: Relation) {
+/// selects. `false` where it selects none.
+fn along_line(
+    input: &mut ConstructionInput,
+    selection: &ReadSelection,
+    relation: Relation,
+) -> bool {
     if let [Some(ReadLink {
         line: ReadLinePick::Read { opposite, .. },
         ..
@@ -83,6 +87,9 @@ fn along_line(input: &mut ConstructionInput, selection: &ReadSelection, relation
             relation,
         });
         input.reversed = opposite.then_some(true);
+        true
+    } else {
+        false
     }
 }
 
