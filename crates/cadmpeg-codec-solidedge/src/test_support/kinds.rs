@@ -3,8 +3,9 @@
 //! (`docs/formats/solidedge.md` §15.4 to §15.7).
 
 use super::{
-    feature_with_streams, part_body, profile_2d_body, profile_group, put_reals, put_words,
-    slot_object, Member2d, Object, ProfileFrame, Slot, EXTENT_CLASSES, EXTENT_SET,
+    feature_with_streams, number_profile_classes, part_body, profile_2d_body, profile_group,
+    put_reals, put_words, slot_object, Member2d, Object, ProfileFrame, Slot, EXTENT_CLASSES,
+    EXTENT_SET,
 };
 
 /// The class names of a kind document, by form.
@@ -152,6 +153,7 @@ pub(crate) fn kind_document(
     let end = body.len();
     body.resize(end + AREA + 4, 0);
     let mut extra = Vec::new();
+    let mut classes = KIND_CLASSES.to_vec();
     match operand {
         Operand::None => {}
         Operand::Edge(_) | Operand::BlankEdge => {
@@ -196,6 +198,7 @@ pub(crate) fn kind_document(
                     .unwrap()
                     .body = profile_2d_body(&ids);
             }
+            number_profile_classes(&mut group, &mut classes);
             extra.extend(group);
             body[end + OBJECT_AFTER_NAME..end + OBJECT_AFTER_NAME + 4]
                 .copy_from_slice(&(EXTENT_SET + 1).to_le_bytes());
@@ -208,5 +211,5 @@ pub(crate) fn kind_document(
             extra.push(object);
         }
     }
-    feature_with_streams(body, extra, &KIND_CLASSES, streams)
+    feature_with_streams(body, extra, &classes, streams)
 }
