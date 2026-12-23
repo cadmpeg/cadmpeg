@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tests: generated nurbs.
 
+use super::equation_definition;
 use super::section_axis_line_carrier;
-use super::{equation_definition, segment_table};
 use crate::decode::feature_history::dependencies::{
     agreed_feature_replay_edge_ids, agreed_feature_replay_geometry_ids,
 };
@@ -30,6 +30,7 @@ use crate::decode::uniqueness::{
 };
 use crate::feature::definitions::ScalarLane;
 use crate::feature::rows::agreed_feature_affected_ids;
+use crate::test_support::segment_table;
 use crate::test_support::{feature_segment, variable_row};
 use crate::test_support::{model_surface, plane_geometry, surface_row};
 use cadmpeg_ir::document::CadIr;
@@ -1298,13 +1299,8 @@ fn unresolved_material_join_does_not_hide_exact_base_body_candidate() {
         trim_vertices: None,
         order_table: None,
         section_3d: Some(crate::feature::definitions::FeatureSection3d {
-            sketch_plane_entity_id: None,
-            sketch_plane_flip: None,
-            reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-            reference_plane_datum_geometry_id: None,
-            orientation: crate::feature::definitions::FeatureSectionOrientation::default(),
-            dimension_ids: Vec::new(),
             offset: section_offset,
+            ..crate::test_support::blank_section()
         }),
         dimensions: None,
         relations: None,

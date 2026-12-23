@@ -652,18 +652,14 @@ mod tests {
                 panic!("declared SKAMP rows");
             };
             rows[0].kind = kind;
-            definition.order_table = Some(crate::feature::definitions::FeatureOrderTable {
-                declared_count: 1,
-                has_prototype: false,
-                entity_ref: None,
-                rows: vec![crate::feature::definitions::FeatureOrderRow {
+            definition.order_table = Some(crate::test_support::order_table(vec![
+                crate::feature::definitions::FeatureOrderRow {
                     external_id: 7,
                     internal_id: 7,
                     bitmask: 0,
                     offset: 0,
-                }],
-                offset: 0,
-            });
+                },
+            ]));
             definition.saved_section = Some(crate::feature::definitions::FeatureSavedSection {
                 entities: vec![crate::feature::definitions::FeatureSavedEntity::Arc(
                     crate::feature::definitions::FeatureSavedArc {

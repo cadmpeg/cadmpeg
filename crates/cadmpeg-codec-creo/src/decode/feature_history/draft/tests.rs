@@ -270,10 +270,7 @@ fn unbounded_plane_rejects_conflicting_carriers() {
 }
 
 fn section_datum_scan() -> crate::container::ContainerScan<'static> {
-    use crate::feature::definitions::{
-        DefinitionIdentity, FeatureDefinition, FeatureSection3d, FeatureSectionOrientation,
-        ReferencePlanes,
-    };
+    use crate::feature::definitions::{DefinitionIdentity, FeatureDefinition, FeatureSection3d};
     use crate::feature::operations::{
         FeatureOperation, FeatureRecipe, OperationKind, OperationName, RecipeResolution,
     };
@@ -296,12 +293,8 @@ fn section_datum_scan() -> crate::container::ContainerScan<'static> {
         saved_section: None,
         section_3d: Some(FeatureSection3d {
             sketch_plane_entity_id: Some(72),
-            sketch_plane_flip: None,
-            reference_planes: ReferencePlanes::Named(Vec::new()),
-            reference_plane_datum_geometry_id: None,
-            orientation: FeatureSectionOrientation::default(),
-            dimension_ids: Vec::new(),
             offset: 7,
+            ..crate::test_support::blank_section()
         }),
         offset: 0,
     });
@@ -393,10 +386,7 @@ fn section_datum_refuses_unresolved_placement() {
 fn cap_direction_retains_only_agreeing_bounded_extent() {
     use crate::decode::operation::ExtrudeExtent;
 
-    use crate::surface::{
-        InlineSurfaceCarrier, InlineType26MinorRadius, PlaneEnvelope, PlaneEnvelopeRecord,
-        SurfaceBodyBoundary, SurfaceKind, SurfaceParameterCarrier, SurfaceParameterRecord,
-    };
+    use crate::surface::{InlineSurfaceCarrier, PlaneEnvelope, PlaneEnvelopeRecord, SurfaceKind};
     use cadmpeg_ir::scalar::NonZeroLength;
     let row = |id, kind| surface_row(id, kind, 7, 0);
     let envelope = |id, corners, equal| PlaneEnvelopeRecord {
@@ -415,21 +405,14 @@ fn cap_direction_retains_only_agreeing_bounded_extent() {
         let origin = [0.0, 0.0, z];
         let axis = [0.0, 0.0, sign];
         let frame = positional_cylinder_frame(origin, axis, [1.0, 0.0, 0.0], 1.0, Some(13.0));
-        let parameter = SurfaceParameterRecord {
-            surface_id: 35,
-            body: Vec::new(),
-            scalar_tokens: Vec::new(),
-            opaque_spans: Vec::new(),
-            scalar_frames: Vec::new(),
-            carrier: SurfaceParameterCarrier::Resolved(InlineSurfaceCarrier::Cylinder {
+        let parameter = crate::test_support::resolved_surface_parameters(
+            35,
+            0,
+            InlineSurfaceCarrier::Cylinder {
                 frame,
                 split_bounds: None,
-            }),
-            boundary: SurfaceBodyBoundary::CompoundClose,
-            offset: 0,
-            type26_minor_radius: InlineType26MinorRadius::Absent,
-            body_offset: 0,
-        };
+            },
+        );
         let surface = model_surface(
             35,
             cylinder_geometry([0.0, 0.0, z], [0.0, 0.0, sign], [1.0, 0.0, 0.0], 1.0),

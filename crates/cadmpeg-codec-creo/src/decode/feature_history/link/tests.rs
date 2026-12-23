@@ -30,13 +30,8 @@ fn section_scan() -> crate::container::ContainerScan<'static> {
             trim_vertices: None,
             order_table: None,
             section_3d: Some(crate::feature::definitions::FeatureSection3d {
-                sketch_plane_entity_id: None,
-                sketch_plane_flip: None,
-                reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-                reference_plane_datum_geometry_id: None,
-                orientation: crate::feature::definitions::FeatureSectionOrientation::default(),
-                dimension_ids: Vec::new(),
                 offset: 20,
+                ..crate::test_support::blank_section()
             }),
             dimensions: None,
             relations: None,

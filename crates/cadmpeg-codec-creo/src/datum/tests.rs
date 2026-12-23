@@ -587,9 +587,7 @@ fn decode_merges_datum_geometry_and_operation_history_by_feature_id() {
         ],
     );
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     assert_eq!(result.ir().design.features.len(), 2);
     let feature = design::feature(result.ir(), 4);
     assert_eq!(
@@ -624,11 +622,7 @@ fn decode_withholds_competing_standalone_datum_planes() {
     let mut datum = b"srf_array\0\xf8\x02".to_vec();
     datum.extend(row.clone());
     datum.extend(row);
-    let data = build_prt("c", &[("ActDatums", datum)]);
-
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_section("ActDatums", datum);
     assert!(result.ir().design.features.is_empty());
     assert_eq!(
         result
@@ -645,10 +639,7 @@ fn decode_withholds_competing_standalone_datum_planes() {
 
 #[test]
 fn decode_retains_named_datum_plane_with_unresolved_placement() {
-    let data = build_prt("c", &[("MdlStatus", b"Datum Plane id 4\0".to_vec())]);
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_section("MdlStatus", b"Datum Plane id 4\0".to_vec());
     let feature = design::feature(result.ir(), 4);
 
     assert_eq!(design::datum_plane(feature), None);

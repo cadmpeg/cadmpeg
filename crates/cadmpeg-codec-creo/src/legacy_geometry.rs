@@ -837,6 +837,7 @@ mod tests {
         RealRun, ValueRecord,
     };
     use crate::test_support::{fixture_offset, object};
+    use crate::test_support::{integer_record, real_record, value_record};
 
     fn scan(persistence: &Persistence) -> super::LegacyGeometryScan {
         scan_checked(persistence).expect("scan the container")
@@ -969,9 +970,7 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
         ]
         .into_iter()
         .zip(10..)
-        .map(|((name, value), offset)| {
-            integer(&row, name, IntegerPayload::Scalar { value }, offset)
-        })
+        .map(|((name, value), offset)| integer_record(&row, name, value, offset))
         .collect();
         Persistence {
             real_values: crate::legacy::TypedValues {
@@ -1037,24 +1036,10 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
                 20,
             )];
             if let Some(signed_half_angle) = signed_half_angle {
-                real_values.push(real_scalar(primitive, "half_angle", signed_half_angle, 21));
+                real_values.push(real_record(primitive, "half_angle", signed_half_angle, 21));
             }
             real_values
         })
-    }
-
-    fn real_scalar(parent: &str, name: &str, value: f64, offset: usize) -> RealRecord {
-        ValueRecord {
-            name: name.to_string(),
-            attribute_id: 0,
-            scope_offset: 0,
-            parent: Some(fixture_offset(parent)),
-            depth: 0,
-            payload: RealPayload::Scalar {
-                value: Real::from_bits(value.to_bits()),
-            },
-            offset,
-        }
     }
 
     fn torus_persistence(major_radius: f64, minor_radius: f64) -> Persistence {
@@ -1067,8 +1052,8 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
                     [0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 2.0, 3.0],
                     20,
                 ),
-                real_scalar(primitive, "radius1", major_radius, 21),
-                real_scalar(primitive, "radius2", minor_radius, 22),
+                real_record(primitive, "radius1", major_radius, 21),
+                real_record(primitive, "radius2", minor_radius, 22),
             ]
         })
     }
@@ -1076,9 +1061,7 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
     #[test]
     fn extracts_row_major_cylinder_carrier_from_active_namespace() {
         let data = fixture(2.0, false);
-        let Ok(persistence) = crate::legacy::scan(&data, std::iter::once(0..data.len())) else {
-            panic!("the fixture states a persistence scope past its own end");
-        };
+        let persistence = crate::test_support::legacy_persistence(&data);
         let result = scan(&persistence);
 
         assert_eq!(result.rows.len(), 1);
@@ -1100,9 +1083,7 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
     #[test]
     fn conflicting_complete_scalar_fields_withhold_legacy_carrier() {
         let data = fixture(2.0, true);
-        let Ok(persistence) = crate::legacy::scan(&data, std::iter::once(0..data.len())) else {
-            panic!("the fixture states a persistence scope past its own end");
-        };
+        let persistence = crate::test_support::legacy_persistence(&data);
         let result = scan(&persistence);
 
         assert_eq!(result.rows.len(), 1);
@@ -1118,9 +1099,7 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
                 "$3FF,0,0,0,3FF,0,0,0,3FF,7FF,0,0",
             )
             .into_bytes();
-        let Ok(persistence) = crate::legacy::scan(&data, std::iter::once(0..data.len())) else {
-            panic!("the fixture states a persistence scope past its own end");
-        };
+        let persistence = crate::test_support::legacy_persistence(&data);
 
         assert!(persistence
             .real_values
@@ -1144,9 +1123,7 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
                 "$3FF,0,0,0,BFF,0,0,0,3FF,0,0,0",
             )
             .into_bytes();
-        let Ok(persistence) = crate::legacy::scan(&data, std::iter::once(0..data.len())) else {
-            panic!("the fixture states a persistence scope past its own end");
-        };
+        let persistence = crate::test_support::legacy_persistence(&data);
 
         assert!(persistence
             .real_values
@@ -1168,9 +1145,7 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
             .replace("Sld_VisGeom", "Sld_NonVisGeom")
             .replace("active_geom", "inactive_geom")
             .into_bytes();
-        let Ok(persistence) = crate::legacy::scan(&data, std::iter::once(0..data.len())) else {
-            panic!("the fixture states a persistence scope past its own end");
-        };
+        let persistence = crate::test_support::legacy_persistence(&data);
         let result = scan(&persistence);
 
         assert!(result.rows.is_empty());
@@ -1371,23 +1346,6 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
         );
     }
 
-    fn integer(
-        parent: &str,
-        name: &str,
-        payload: IntegerPayload,
-        offset: usize,
-    ) -> crate::legacy::IntegerRecord {
-        ValueRecord {
-            name: name.to_string(),
-            attribute_id: 0,
-            scope_offset: 0,
-            parent: Some(fixture_offset(parent)),
-            depth: 0,
-            payload,
-            offset,
-        }
-    }
-
     fn real_array(parent: &str, values: [[f64; 4]; 2], offset: usize) -> crate::legacy::RealRecord {
         let values = values
             .into_iter()
@@ -1413,26 +1371,26 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
         next: [i32; 2],
     ) -> Vec<crate::legacy::IntegerRecord> {
         vec![
-            integer(
+            integer_record(
                 curve,
                 "crv_id",
-                IntegerPayload::Scalar { value: id },
+                id,
                 usize::try_from(id).expect("fixture index fits usize"),
             ),
-            integer(
+            integer_record(
                 curve,
                 "type",
-                IntegerPayload::Scalar { value: 0 },
+                0,
                 100 + usize::try_from(id).expect("fixture index fits usize"),
             ),
-            integer(
+            integer_record(
                 curve,
                 "feat_id",
-                IntegerPayload::Scalar { value: 7 },
+                7,
                 200 + usize::try_from(id).expect("fixture index fits usize"),
             ),
-            integer(
-                curve,
+            value_record(
+                fixture_offset(curve),
                 "crv_pnt_dir",
                 {
                     IntegerPayload::array(
@@ -1449,28 +1407,28 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
                 .expect("numeric array work admission"),
                 300 + usize::try_from(id).expect("fixture index fits usize"),
             ),
-            integer(
+            integer_record(
                 curve,
                 "crv_hdr_geom_ptr[0]",
-                IntegerPayload::Scalar { value: faces[0] },
+                faces[0],
                 400 + usize::try_from(id).expect("fixture index fits usize"),
             ),
-            integer(
+            integer_record(
                 curve,
                 "crv_hdr_geom_ptr[1]",
-                IntegerPayload::Scalar { value: faces[1] },
+                faces[1],
                 500 + usize::try_from(id).expect("fixture index fits usize"),
             ),
-            integer(
+            integer_record(
                 curve,
                 "next_crv_hdr_ptr[0]",
-                IntegerPayload::Scalar { value: next[0] },
+                next[0],
                 600 + usize::try_from(id).expect("fixture index fits usize"),
             ),
-            integer(
+            integer_record(
                 curve,
                 "next_crv_hdr_ptr[1]",
-                IntegerPayload::Scalar { value: next[1] },
+                next[1],
                 700 + usize::try_from(id).expect("fixture index fits usize"),
             ),
         ]

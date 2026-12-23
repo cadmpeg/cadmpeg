@@ -15,16 +15,14 @@ use cadmpeg_ir::design::options::Hand;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::scalar::FiniteReal;
 use std::collections::BTreeMap;
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::geometry::helix::HelixCurveConstruction;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::native::NativeRecord;
 use cadmpeg_ir::Exactness;
 
 use crate::container::{self};
-use crate::CreoCodec;
 
 const EPS_HELIX_FEATURE: f64 = f64::EPSILON;
 
@@ -73,11 +71,7 @@ fn decode_preserves_counted_curve_expression_programs() {
         [0x18, 0xe4, 0x0f, 0xe4, 0x18, 0xe5, 0x0f, 0x18, 0xe6]
     );
 
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     let records = &result.ir().native.namespace_any("creo").unwrap().arenas()["curve_expressions"];
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].fields().unwrap()["entity_id"], 0x094c);
@@ -199,11 +193,7 @@ fn decode_preserves_curve_expression_source_section() {
         .to_vec();
     let data = build_prt("c", &[("FeatDefs", payload)]);
     let scan = container::scan_bytes_ok(data.clone());
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     let records = &result.ir().native.namespace_any("creo").unwrap().arenas()["curve_expressions"];
 
     assert_eq!(records.len(), 1);
@@ -876,9 +866,7 @@ fn decode_binds_curve_expression_dependencies_to_unique_dimensions() {
         ],
     );
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let dimension = design::parameter(result.ir(), "d42");
     let relation = design::parameter(result.ir(), "result");
 
@@ -969,9 +957,7 @@ fn decode_evaluates_relation_model_name_from_unique_counted_header() {
         b"#- CMNM 00bwidget.prt \n".iter().copied(),
     );
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let [parameter] = result.ir().design.parameters.as_slice() else {
         panic!("one curve-expression parameter")
     };

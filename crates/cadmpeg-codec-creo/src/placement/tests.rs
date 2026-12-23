@@ -5,12 +5,8 @@ use crate::test_support::surface_row;
 
 use crate::test_support::build_prt;
 use cadmpeg_ir::scalar::PositiveLength;
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::container::{self};
-use crate::CreoCodec;
 
 use super::{
     definition_local_plane_equation, generated_cylinder_section_transform,
@@ -37,7 +33,34 @@ use crate::feature::definitions::{
 };
 use crate::feature::entity::FeatureEntityTableEntry;
 use crate::feature::rows::FeatureGeometryTableKind;
-use crate::surface::{SurfaceBodyBoundary, SurfaceParameterRecord};
+use crate::surface::SurfaceParameterRecord;
+
+/// Placement sources that hold nothing; a test states the lists it reads.
+const NO_SOURCES: PlacementSources<'static> = PlacementSources {
+    datums: &[],
+    surface_rows: &[],
+    model_planes: &[],
+    outline_planes: &[],
+    plane_envelopes: &[],
+    surface_parameters: &[],
+    geometry_tables: &[],
+    affected_ids: &[],
+};
+
+fn positional_reference(
+    plane_entity_id: u32,
+    segment_id: u32,
+    reference_flip: BinaryFlag,
+) -> FeatureSectionReferencePlane {
+    FeatureSectionReferencePlane {
+        plane_entity_id,
+        reference_type: Some(5),
+        external_reference_id: None,
+        segment_id: Some(segment_id),
+        sub_index: None,
+        reference_flip: Some(reference_flip),
+    }
+}
 
 #[test]
 fn generated_planar_table_shape_rejects_duplicate_entity_ids() {
@@ -100,23 +123,11 @@ fn placement_without_reference_sources_resolves_nothing() {
     let mut definition = blank_definition(42, Some(42));
     definition.section_3d = Some(FeatureSection3d {
         sketch_plane_entity_id: Some(2),
-        sketch_plane_flip: None,
         reference_planes: ReferencePlanes::Named(vec![3]),
-        reference_plane_datum_geometry_id: None,
-        orientation: FeatureSectionOrientation::default(),
-        dimension_ids: Vec::new(),
         offset: 10,
+        ..crate::test_support::blank_section()
     });
-    let sources = PlacementSources {
-        datums: &[],
-        surface_rows: &[],
-        model_planes: &[],
-        outline_planes: &[],
-        plane_envelopes: &[],
-        surface_parameters: &[],
-        geometry_tables: &[],
-        affected_ids: &[],
-    };
+    let sources = NO_SOURCES;
     assert!(resolve(&[definition], &sources, &[]).is_empty());
 }
 
@@ -302,13 +313,7 @@ fn resolves_perpendicular_datum_frame() {
                     datum(3, crate::axis::Axis::X, 1.0),
                     datum(4, crate::axis::Axis::Z, 3.0),
                 ],
-                surface_rows: &[],
-                model_planes: &[],
-                outline_planes: &[],
-                plane_envelopes: &[],
-                surface_parameters: &[],
-                geometry_tables: &[],
-                affected_ids: &[],
+                ..NO_SOURCES
             },
             &[],
         ),
@@ -331,27 +336,11 @@ fn resolves_reference_flip_from_selected_positional_row() {
         sketch_plane_entity_id: Some(2),
         sketch_plane_flip: Some(BinaryFlag::Clear),
         reference_planes: ReferencePlanes::Positional(vec![
-            FeatureSectionReferencePlane {
-                plane_entity_id: 3,
-                reference_type: Some(5),
-                external_reference_id: None,
-                segment_id: Some(3),
-                sub_index: None,
-                reference_flip: Some(BinaryFlag::Clear),
-            },
-            FeatureSectionReferencePlane {
-                plane_entity_id: 4,
-                reference_type: Some(5),
-                external_reference_id: None,
-                segment_id: Some(4),
-                sub_index: None,
-                reference_flip: Some(BinaryFlag::Set),
-            },
+            positional_reference(3, 3, BinaryFlag::Clear),
+            positional_reference(4, 4, BinaryFlag::Set),
         ]),
-        reference_plane_datum_geometry_id: None,
-        orientation: FeatureSectionOrientation::default(),
-        dimension_ids: Vec::new(),
         offset: 100,
+        ..crate::test_support::blank_section()
     });
 
     let transforms = resolve(
@@ -362,13 +351,7 @@ fn resolves_reference_flip_from_selected_positional_row() {
                 datum(3, crate::axis::Axis::X, 1.0),
                 datum(4, crate::axis::Axis::Z, 3.0),
             ],
-            surface_rows: &[],
-            model_planes: &[],
-            outline_planes: &[],
-            plane_envelopes: &[],
-            surface_parameters: &[],
-            geometry_tables: &[],
-            affected_ids: &[],
+            ..NO_SOURCES
         },
         &[],
     );
@@ -387,27 +370,11 @@ fn rejects_duplicate_selected_positional_reference_rows() {
         sketch_plane_entity_id: Some(2),
         sketch_plane_flip: Some(BinaryFlag::Clear),
         reference_planes: ReferencePlanes::Positional(vec![
-            FeatureSectionReferencePlane {
-                plane_entity_id: 4,
-                reference_type: Some(5),
-                external_reference_id: None,
-                segment_id: Some(4),
-                sub_index: None,
-                reference_flip: Some(BinaryFlag::Clear),
-            },
-            FeatureSectionReferencePlane {
-                plane_entity_id: 4,
-                reference_type: Some(5),
-                external_reference_id: None,
-                segment_id: Some(5),
-                sub_index: None,
-                reference_flip: Some(BinaryFlag::Set),
-            },
+            positional_reference(4, 4, BinaryFlag::Clear),
+            positional_reference(4, 5, BinaryFlag::Set),
         ]),
-        reference_plane_datum_geometry_id: None,
-        orientation: FeatureSectionOrientation::default(),
-        dimension_ids: Vec::new(),
         offset: 100,
+        ..crate::test_support::blank_section()
     });
 
     assert!(resolve(
@@ -418,13 +385,7 @@ fn rejects_duplicate_selected_positional_reference_rows() {
                 datum(3, crate::axis::Axis::X, 1.0),
                 datum(4, crate::axis::Axis::Z, 3.0),
             ],
-            surface_rows: &[],
-            model_planes: &[],
-            outline_planes: &[],
-            plane_envelopes: &[],
-            surface_parameters: &[],
-            geometry_tables: &[],
-            affected_ids: &[],
+            ..NO_SOURCES
         },
         &[],
     )
@@ -447,27 +408,12 @@ fn resolves_section_from_complete_local_frame_when_references_are_unresolved() {
         sketch_plane_entity_id: Some(348),
         sketch_plane_flip: Some(BinaryFlag::Clear),
         reference_planes: crate::feature::definitions::ReferencePlanes::Named(vec![2, 274]),
-        reference_plane_datum_geometry_id: None,
-        orientation: FeatureSectionOrientation::default(),
-        dimension_ids: Vec::new(),
         offset: 100,
+        ..crate::test_support::blank_section()
     });
 
     assert_eq!(
-        resolve(
-            &[definition],
-            &PlacementSources {
-                datums: &[],
-                surface_rows: &[],
-                model_planes: &[],
-                outline_planes: &[],
-                plane_envelopes: &[],
-                surface_parameters: &[],
-                geometry_tables: &[],
-                affected_ids: &[],
-            },
-            &[],
-        ),
+        resolve(&[definition], &NO_SOURCES, &[],),
         vec![FeatureSectionTransform::new(
             42,
             Some(42),
@@ -511,13 +457,7 @@ fn parallel_reference_uses_only_a_unique_valid_owned_local_frame() {
     ];
     let sources = PlacementSources {
         datums: &datums,
-        surface_rows: &[],
-        model_planes: &[],
-        outline_planes: &[],
-        plane_envelopes: &[],
-        surface_parameters: &[],
-        geometry_tables: &[],
-        affected_ids: &[],
+        ..NO_SOURCES
     };
     let expected = FeatureSectionTransform::new(
         7301,
@@ -572,12 +512,10 @@ fn resolves_generated_section_from_declared_cap_pair() {
     let definition = FeatureDefinition {
         section_3d: Some(FeatureSection3d {
             sketch_plane_entity_id: Some(42),
-            sketch_plane_flip: None,
             reference_planes: crate::feature::definitions::ReferencePlanes::Named(vec![191]),
             reference_plane_datum_geometry_id: Some(2),
-            orientation: FeatureSectionOrientation::default(),
-            dimension_ids: Vec::new(),
             offset: 100,
+            ..crate::test_support::blank_section()
         }),
         offset: 90,
         ..blank_definition(917, Some(40))
@@ -657,12 +595,9 @@ fn resolves_generated_section_from_declared_cap_pair() {
                     datum(191, crate::axis::Axis::X, 8.0),
                 ],
                 surface_rows: &rows,
-                model_planes: &[],
                 outline_planes: &outlines,
-                plane_envelopes: &[],
-                surface_parameters: &[],
                 geometry_tables: &geometry_tables,
-                affected_ids: &[],
+                ..NO_SOURCES
             },
             &entity_tables,
         ),
@@ -703,10 +638,8 @@ fn resolves_oblique_reference_from_an_earlier_extruded_line() {
             ],
         )),
         segments: Some(FeatureSegmentTable {
-            declared_count: 1,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![FeatureSegment {
+            offset: 20,
+            ..crate::test_support::segment_table(vec![FeatureSegment {
                 kind: FeatureSegmentKind::Line([8, 9]),
                 directions: [None; 3],
                 center_id: None,
@@ -718,19 +651,13 @@ fn resolves_oblique_reference_from_an_earlier_extruded_line() {
                 body: Vec::new(),
                 offset: 20,
             }])
-            .into_iter()
-            .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-            .collect(),
-            offset: 20,
         }),
         section_3d: Some(FeatureSection3d {
             sketch_plane_entity_id: Some(2),
-            sketch_plane_flip: None,
             reference_planes: crate::feature::definitions::ReferencePlanes::Named(vec![4]),
             reference_plane_datum_geometry_id: Some(4),
-            orientation: FeatureSectionOrientation::default(),
-            dimension_ids: Vec::new(),
             offset: 30,
+            ..crate::test_support::blank_section()
         }),
         offset: 5,
         ..blank_definition(917, Some(40))
@@ -738,12 +665,10 @@ fn resolves_oblique_reference_from_an_earlier_extruded_line() {
     let dependent = FeatureDefinition {
         section_3d: Some(FeatureSection3d {
             sketch_plane_entity_id: Some(799),
-            sketch_plane_flip: None,
             reference_planes: crate::feature::definitions::ReferencePlanes::Named(vec![43]),
             reference_plane_datum_geometry_id: Some(43),
-            orientation: FeatureSectionOrientation::default(),
-            dimension_ids: Vec::new(),
             offset: 40,
+            ..crate::test_support::blank_section()
         }),
         offset: 35,
         ..blank_definition(579, Some(579))
@@ -767,12 +692,7 @@ fn resolves_oblique_reference_from_an_earlier_extruded_line() {
                 datum(799, crate::axis::Axis::Z, 1.0),
             ],
             surface_rows: std::slice::from_ref(&generated_plane),
-            model_planes: &[],
-            outline_planes: &[],
-            plane_envelopes: &[],
-            surface_parameters: &[],
-            geometry_tables: &[],
-            affected_ids: &[],
+            ..NO_SOURCES
         },
         &[],
     );
@@ -798,12 +718,7 @@ fn resolves_oblique_reference_from_an_earlier_extruded_line() {
                 datum(799, crate::axis::Axis::Z, 1.0),
             ],
             surface_rows: &[generated_plane, duplicate_plane],
-            model_planes: &[],
-            outline_planes: &[],
-            plane_envelopes: &[],
-            surface_parameters: &[],
-            geometry_tables: &[],
-            affected_ids: &[],
+            ..NO_SOURCES
         },
         &[],
     );
@@ -838,13 +753,8 @@ fn resolves_orientation_from_an_outline_plane_carrier() {
         &[definition],
         &PlacementSources {
             datums: &[datum(2, crate::axis::Axis::X, 2.0)],
-            surface_rows: &[],
-            model_planes: &[],
             outline_planes: &[reference],
-            plane_envelopes: &[],
-            surface_parameters: &[],
-            geometry_tables: &[],
-            affected_ids: &[],
+            ..NO_SOURCES
         },
         &[],
     );
@@ -892,13 +802,9 @@ fn resolves_generated_sketch_datum_from_unique_parent_relation() {
             datum(2, crate::axis::Axis::X, 0.0),
             datum(4, crate::axis::Axis::Y, 0.0),
         ],
-        surface_rows: &[],
-        model_planes: &[],
-        outline_planes: &[],
-        plane_envelopes: &[],
-        surface_parameters: &[],
         geometry_tables: &[geometry_table],
         affected_ids: &[parents],
+        ..NO_SOURCES
     };
     assert!(resolve(std::slice::from_ref(&definition), &sources, &[]).is_empty());
     let datum_entry = FeatureEntityTableEntry {
@@ -974,12 +880,10 @@ fn resolves_generated_plane_from_contextually_unambiguous_envelope_axis() {
     let definition = FeatureDefinition {
         section_3d: Some(FeatureSection3d {
             sketch_plane_entity_id: Some(42),
-            sketch_plane_flip: None,
             reference_planes: crate::feature::definitions::ReferencePlanes::Named(vec![90]),
             reference_plane_datum_geometry_id: Some(2),
-            orientation: FeatureSectionOrientation::default(),
-            dimension_ids: Vec::new(),
             offset: 100,
+            ..crate::test_support::blank_section()
         }),
         offset: 90,
         ..blank_definition(80, Some(40))
@@ -1038,12 +942,10 @@ fn resolves_generated_plane_from_contextually_unambiguous_envelope_axis() {
     let sources = PlacementSources {
         datums: &[datum(2, crate::axis::Axis::X, 0.0)],
         surface_rows: &[row],
-        model_planes: &[],
-        outline_planes: &[],
         plane_envelopes: &[envelope],
-        surface_parameters: &[],
         geometry_tables: &[geometry_table],
         affected_ids: &[parents],
+        ..NO_SOURCES
     };
     assert!(resolve(std::slice::from_ref(&definition), &sources, &[]).is_empty());
     let transforms = resolve(&[definition], &sources, &[datum_table]);
@@ -1089,14 +991,8 @@ fn resolves_section_frame_from_two_generated_arc_cylinders() {
             ],
         )),
         segments: Some(FeatureSegmentTable {
-            declared_count: 2,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![segment(252, 1), segment(255, 2)])
-                .into_iter()
-                .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                .collect(),
             offset: 110,
+            ..crate::test_support::segment_table(vec![segment(252, 1), segment(255, 2)])
         }),
         offset: 90,
         ..blank_definition(917, Some(40))
@@ -1106,12 +1002,10 @@ fn resolves_section_frame_from_two_generated_arc_cylinders() {
         surface_row(822, SurfaceKind::Cylinder, 40, 220),
     ];
     let parameters = |surface_id, origin, offset| SurfaceParameterRecord {
-        surface_id,
-        body: Vec::new(),
-        scalar_tokens: Vec::new(),
-        opaque_spans: Vec::new(),
-        scalar_frames: Vec::new(),
-        carrier: crate::surface::SurfaceParameterCarrier::Resolved(
+        body_offset: offset + 1,
+        ..crate::test_support::resolved_surface_parameters(
+            surface_id,
+            offset,
             crate::surface::InlineSurfaceCarrier::Cylinder {
                 frame: positional_cylinder_frame(
                     origin,
@@ -1122,11 +1016,7 @@ fn resolves_section_frame_from_two_generated_arc_cylinders() {
                 ),
                 split_bounds: None,
             },
-        ),
-        boundary: SurfaceBodyBoundary::CompoundClose,
-        offset,
-        type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
-        body_offset: offset + 1,
+        )
     };
     let parameters = [
         parameters(819, [-12.5, 4.0, 0.0], 200),
@@ -1148,14 +1038,9 @@ fn resolves_section_frame_from_two_generated_arc_cylinders() {
     )
     .with_surface_ids([819, 822])];
     let sources = PlacementSources {
-        datums: &[],
         surface_rows: &rows,
-        model_planes: &[],
-        outline_planes: &[],
-        plane_envelopes: &[],
         surface_parameters: &parameters,
-        geometry_tables: &[],
-        affected_ids: &[],
+        ..NO_SOURCES
     };
 
     assert_eq!(
@@ -1276,19 +1161,13 @@ fn resolves_section_frame_from_complete_generated_planar_prism() {
             ],
         )),
         segments: Some(FeatureSegmentTable {
-            declared_count: 4,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![
+            offset: 110,
+            ..crate::test_support::segment_table(vec![
                 line(4, [1, 2]),
                 line(5, [2, 3]),
                 line(6, [3, 4]),
                 line(7, [4, 1]),
             ])
-            .into_iter()
-            .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-            .collect(),
-            offset: 110,
         }),
         offset: 90,
         ..blank_definition(917, Some(10))
@@ -1337,14 +1216,8 @@ fn resolves_section_frame_from_complete_generated_planar_prism() {
     )
     .with_surface_ids([13, 18, 23, 25, 27, 29])];
     let sources = PlacementSources {
-        datums: &[],
-        surface_rows: &[],
-        model_planes: &[],
         outline_planes: &outlines,
-        plane_envelopes: &[],
-        surface_parameters: &[],
-        geometry_tables: &[],
-        affected_ids: &[],
+        ..NO_SOURCES
     };
 
     assert_eq!(
@@ -1365,16 +1238,13 @@ fn resolves_section_frame_from_complete_generated_planar_prism() {
     let mut oriented_definition = definition;
     oriented_definition.section_3d = Some(FeatureSection3d {
         sketch_plane_entity_id: Some(999),
-        sketch_plane_flip: None,
-        reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-        reference_plane_datum_geometry_id: None,
         orientation: FeatureSectionOrientation {
             section_flip: Some(BinaryFlag::Set),
             reference_flip: Some(BinaryFlag::Clear),
             ..FeatureSectionOrientation::default()
         },
-        dimension_ids: Vec::new(),
         offset: 200,
+        ..crate::test_support::blank_section()
     });
     assert_eq!(
         resolve(&[oriented_definition.clone()], &sources, &tables),
@@ -1476,9 +1346,7 @@ fn scan_decodes_featdefs_gsec3d_placement_references() {
     );
     assert_eq!(section.dimension_ids, vec![7, 257]);
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let sketches = &result.ir().native.namespace_any("creo").unwrap().arenas()["sketches"];
     assert_eq!(sketches.len(), 1);
     assert_eq!(sketches[0].fields().unwrap()["source_section"], "FeatDefs");
@@ -1600,13 +1468,8 @@ fn placement_reference_candidates_reject_foreign_namespaces_and_mixed_rows() {
         reference_flip: Some(BinaryFlag::Clear),
     };
     let mut section = FeatureSection3d {
-        sketch_plane_entity_id: None,
-        sketch_plane_flip: None,
         reference_planes: ReferencePlanes::Positional(vec![row(Some(5))]),
-        reference_plane_datum_geometry_id: None,
-        orientation: FeatureSectionOrientation::default(),
-        dimension_ids: Vec::new(),
-        offset: 0,
+        ..crate::test_support::blank_section()
     };
     assert_eq!(super::unique_carrier_reference_id(&section), Some(815));
     for foreign in [Some(6), Some(21), Some(25), None] {
@@ -1619,22 +1482,10 @@ fn placement_reference_candidates_reject_foreign_namespaces_and_mixed_rows() {
 
 #[test]
 fn placement_reference_candidates_reject_unproved_qualifiers() {
-    let row = FeatureSectionReferencePlane {
-        plane_entity_id: 4,
-        reference_type: Some(5),
-        external_reference_id: None,
-        segment_id: Some(0),
-        sub_index: None,
-        reference_flip: Some(BinaryFlag::Clear),
-    };
+    let row = positional_reference(4, 0, BinaryFlag::Clear);
     let mut section = FeatureSection3d {
-        sketch_plane_entity_id: None,
-        sketch_plane_flip: None,
         reference_planes: ReferencePlanes::Positional(Vec::new()),
-        reference_plane_datum_geometry_id: None,
-        orientation: FeatureSectionOrientation::default(),
-        dimension_ids: Vec::new(),
-        offset: 0,
+        ..crate::test_support::blank_section()
     };
     for qualified in [
         FeatureSectionReferencePlane {
@@ -1654,13 +1505,8 @@ fn placement_reference_candidates_reject_unproved_qualifiers() {
 #[test]
 fn placement_reference_candidates_keep_explicit_target_and_raw_class_identity_separate() {
     let mut section = FeatureSection3d {
-        sketch_plane_entity_id: None,
-        sketch_plane_flip: None,
         reference_planes: ReferencePlanes::Named(vec![173]),
-        reference_plane_datum_geometry_id: None,
-        orientation: FeatureSectionOrientation::default(),
-        dimension_ids: Vec::new(),
-        offset: 0,
+        ..crate::test_support::blank_section()
     };
     assert_eq!(
         section.reference_planes.entity_ids().collect::<Vec<_>>(),
@@ -1693,13 +1539,7 @@ fn reference_normal_places_an_asymmetric_profile_on_positive_u() {
     ];
     let sources = PlacementSources {
         datums: &datums,
-        surface_rows: &[],
-        model_planes: &[],
-        outline_planes: &[],
-        plane_envelopes: &[],
-        surface_parameters: &[],
-        geometry_tables: &[],
-        affected_ids: &[],
+        ..NO_SOURCES
     };
     let frames = resolve(&[definition], &sources, &[]);
     assert_eq!(frames.len(), 1);
@@ -1745,16 +1585,7 @@ fn complete_saved_section_frame_keeps_its_axes_with_reference_flips() {
             .expect("definition")
             .clone();
         definition.identity = blank_definition(42, Some(42)).identity;
-        let sources = PlacementSources {
-            datums: &[],
-            surface_rows: &[],
-            model_planes: &[],
-            outline_planes: &[],
-            plane_envelopes: &[],
-            surface_parameters: &[],
-            geometry_tables: &[],
-            affected_ids: &[],
-        };
+        let sources = NO_SOURCES;
         let section = definition.section_3d.as_ref().expect("section");
         assert_eq!(
             section.sketch_plane_flip,
@@ -1818,16 +1649,7 @@ fn left_handed_saved_section_frame_falls_back_to_reconstruction() {
         section.offset,
     )
     .expect("stored in-plane axes");
-    let sources = PlacementSources {
-        datums: &[],
-        surface_rows: &[],
-        model_planes: &[],
-        outline_planes: &[],
-        plane_envelopes: &[],
-        surface_parameters: &[],
-        geometry_tables: &[],
-        affected_ids: &[],
-    };
+    let sources = NO_SOURCES;
     let resolved = resolve(&[definition], &sources, &[]);
     let [fallback] = resolved.as_slice() else {
         panic!("reconstructed section frame");

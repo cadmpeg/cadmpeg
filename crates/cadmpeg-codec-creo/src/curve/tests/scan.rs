@@ -26,9 +26,7 @@ fn scan_discovers_labeled_curve_prototypes() {
     assert_eq!(scan.curves.prototypes[0].id, 7);
     assert_eq!(scan.curves.prototypes[0].type_byte, 8);
     assert_eq!(scan.curves.prototypes[0].feature_id, Some(4));
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let records = &result.ir().native.namespace_any("creo").unwrap().arenas()["curve_prototypes"];
     assert_eq!(records[0].fields().unwrap()["curve_id"], 7);
     assert_eq!(records[0].fields().unwrap()["type_byte"], 8);
@@ -50,11 +48,7 @@ fn scan_discovers_curve_halfedge_topology() {
     );
     assert_eq!(scan.curves.topology_rows[0].next_edges, [7, 7]);
     assert_eq!(scan.topology.half_edges.len(), 2);
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     let row = &result.ir().native.namespace_any("creo").unwrap().arenas()["curve_topology_rows"][0];
     assert_eq!(row.fields().unwrap()["curve_id"], 7);
     assert_eq!(row.fields().unwrap()["type_byte"], 8);
@@ -120,9 +114,7 @@ fn repeated_curve_rows_receive_source_offset_native_keys() {
         scan.curves.topology_rows[0].id,
         scan.curves.topology_rows[1].id
     );
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let rows = &result
         .ir()
         .native
@@ -190,11 +182,7 @@ fn scan_bounds_curve_parameter_body_before_topology_suffix() {
     assert_eq!(parameters.opaque_spans[0].offset, 13);
     assert_eq!(parameters.opaque_spans[0].raw, [0xff]);
     assert_eq!(parameters.body.last(), Some(&0xff));
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     let record = &result.ir().native.namespace_any("creo").unwrap().arenas()["curve_parameters"][0];
     assert_eq!(record.fields().unwrap()["curve_id"], 7);
     assert_eq!(record.fields().unwrap()["type_byte"], 8);
@@ -303,9 +291,7 @@ fn scan_decodes_pcurve_endpoints_in_both_face_frames() {
     assert_eq!(pcurve.face_0_endpoints, [[1.0; 2]; 2]);
     assert_eq!(pcurve.face_1_endpoints, [[-3.0, 1.0], [-3.0, -3.0]]);
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let records = &result.ir().native.namespace_any("creo").unwrap().arenas()["pcurve_endpoints"];
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].id(), "creo:visibgeom:pcurve_endpoints#7");
@@ -472,9 +458,7 @@ fn scan_decodes_fc_curve_world_coordinate_lane() {
     assert_eq!(coordinates.opaque_spans[0].offset, 0);
     assert_eq!(coordinates.opaque_spans[0].raw, [0xfc, 0x08]);
     assert_eq!(coordinates.opaque_spans[1].raw, [0xff]);
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let records =
         &result.ir().native.namespace_any("creo").unwrap().arenas()["fc_curve_coordinates"];
     assert_eq!(records[0].fields().unwrap()["curve_id"], 7);
@@ -542,9 +526,7 @@ fn scan_validates_fc05_circle_from_record_points() {
     let mut trailing = scan.curves.parameters[0].clone();
     trailing.body.push(0xfe);
     assert!(crate::curve::fc05_circles(&[trailing]).is_empty());
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let records = &result.ir().native.namespace_any("creo").unwrap().arenas()["fc05_circles"];
     assert_eq!(records[0].fields().unwrap()["curve_id"], 7);
     assert_eq!(records[0].fields().unwrap()["radius_mm"], 1.0);
@@ -637,9 +619,7 @@ fn scan_decodes_and_binds_labeled_prototype_topology() {
         scan.curves.bound_prototype_pcurves[0].face_0_endpoints,
         [[1.0; 2]; 2]
     );
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let namespace = result.ir().native.namespace_any("creo").unwrap();
     assert_eq!(
         namespace.arenas()["prototype_pcurves"][0].fields().unwrap()["curve_id"],

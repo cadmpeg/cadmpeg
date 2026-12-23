@@ -1093,13 +1093,10 @@ mod tests {
         let surface_id = SurfaceId::mint("creo:visibgeom:surface#1").expect("identity grammar");
         let surface = Surface {
             id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid plane fixture"),
+            geometry: SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
             )),
             source_object: None,
         };

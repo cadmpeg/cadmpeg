@@ -105,15 +105,7 @@ fn saved_spline_definition() -> crate::feature::definitions::FeatureDefinition {
         trim_entities: None,
         trim_vertices: None,
         order_table: None,
-        section_3d: Some(crate::feature::definitions::FeatureSection3d {
-            sketch_plane_entity_id: None,
-            sketch_plane_flip: None,
-            reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-            reference_plane_datum_geometry_id: None,
-            orientation: crate::feature::definitions::FeatureSectionOrientation::default(),
-            dimension_ids: Vec::new(),
-            offset: 0,
-        }),
+        section_3d: Some(crate::test_support::blank_section()),
         dimensions: None,
         relations: None,
         saved_section: Some(crate::feature::definitions::FeatureSavedSection {
@@ -244,18 +236,14 @@ fn saved_spline_extrusion_transfers_one_surface() {
         panic!("saved spline");
     };
     spline.parameters.as_mut().expect("parameters").value = vec![0.0, 1.0];
-    definition.order_table = Some(crate::feature::definitions::FeatureOrderTable {
-        declared_count: 1,
-        has_prototype: false,
-        entity_ref: None,
-        rows: vec![crate::feature::definitions::FeatureOrderRow {
+    definition.order_table = Some(crate::test_support::order_table(vec![
+        crate::feature::definitions::FeatureOrderRow {
             external_id: 7,
             internal_id: 1,
             bitmask: 0,
             offset: 0,
-        }],
-        offset: 0,
-    });
+        },
+    ]));
     scan.features.definitions.push(definition);
     scan.features.section_transforms.push(
         crate::placement::FeatureSectionTransform::new(

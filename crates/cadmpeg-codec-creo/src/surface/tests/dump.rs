@@ -23,6 +23,14 @@ use crate::CreoCodec;
 
 const EPS_ANALYTIC_FRAME: f64 = 1.0e-12;
 
+/// The number of surfaces the decode placed from a first-instance named prototype.
+fn first_instance_transfers(result: &cadmpeg_ir::codec::DecodeResult) -> usize {
+    wire::coverage_count(
+        result.report(),
+        crate::coverage::TRANSFERRED_FIRST_INSTANCE_PROTOTYPE_SURFACE_COUNT.as_str(),
+    )
+}
+
 #[test]
 fn decode_transfers_positional_line_extrusion_plane() {
     let mut payload = visibgeom_payload(1, 0);
@@ -164,15 +172,10 @@ fn decode_withholds_positional_line_extrusion_for_duplicate_surface_id() {
 
     let mut plane = visibgeom_payload(1, 0);
     plane.extend_from_slice(&[7, 0x26, 5, 0x01, 0, 0, 0xe4, 0xe3]);
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(build_prt(
-                "c",
-                &[("ND:0:VisibGeom:0", extrusion), ("ND:1:VisibGeom:0", plane)],
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&build_prt(
+        "c",
+        &[("ND:0:VisibGeom:0", extrusion), ("ND:1:VisibGeom:0", plane)],
+    ));
 
     assert!(result
         .ir()
@@ -611,11 +614,7 @@ fn decode_transfers_axis_aligned_plane_from_outline() {
     let expected_offset = cadmpeg_core::decode::u64_from_index(
         container::scan_bytes_ok(data.clone()).planes.local_systems[0].offset,
     );
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     let namespace = result.ir().native.namespace_any("creo").unwrap();
     assert_eq!(
         namespace.arenas()["plane_local_systems"][0]
@@ -641,13 +640,10 @@ fn decode_transfers_axis_aligned_plane_from_outline() {
     assert_eq!(surface.id.as_str(), "creo:visibgeom:surface#7");
     assert_eq!(
         surface.geometry,
-        cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                cadmpeg_ir::math::Point3::new(3.0, 0.0, 1.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 0.0, -1.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0)
-            )
-            .unwrap()
+        cadmpeg_ir::geometry::SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+            [3.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+            [0.0, 1.0, 0.0]
         ))
     );
     assert_annotation(
@@ -676,13 +672,10 @@ fn decode_transfers_plane_from_complete_compact_rotation() {
     assert_eq!(result.ir().geometry.surfaces.len(), 1);
     assert_eq!(
         result.ir().geometry.surfaces[0].geometry,
-        cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0)
-            )
-            .unwrap()
+        cadmpeg_ir::geometry::SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0]
         ))
     );
     let coverage = result.report();
@@ -724,13 +717,10 @@ fn decode_uses_support_frame_to_chart_line_shaped_plane_outline() {
     assert_eq!(result.ir().geometry.surfaces.len(), 1);
     assert_eq!(
         result.ir().geometry.surfaces[0].geometry,
-        cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                cadmpeg_ir::math::Point3::new(3.0, 0.0, 0.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 0.0, -1.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0)
-            )
-            .unwrap()
+        cadmpeg_ir::geometry::SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+            [3.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0],
+            [0.0, 1.0, 0.0]
         ))
     );
 }
@@ -749,13 +739,10 @@ fn decode_transfers_held_coordinate_plane_with_canonical_chart() {
     assert_eq!(result.ir().geometry.surfaces.len(), 1);
     assert_eq!(
         result.ir().geometry.surfaces[0].geometry,
-        cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                cadmpeg_ir::math::Point3::new(0.0, 0.0, 1.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
-            )
-            .unwrap()
+        cadmpeg_ir::geometry::SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0]
         ))
     );
 }
@@ -916,22 +903,13 @@ fn decode_places_first_plane_instance_from_named_prototype() {
 
     assert_eq!(
         plane.geometry,
-        cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0)
-            )
-            .unwrap()
+        cadmpeg_ir::geometry::SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0]
         ))
     );
-    assert_eq!(
-        wire::coverage_count(
-            result.report(),
-            crate::coverage::TRANSFERRED_FIRST_INSTANCE_PROTOTYPE_SURFACE_COUNT.as_str()
-        ),
-        1
-    );
+    assert_eq!(first_instance_transfers(&result), 1);
 }
 
 #[test]
@@ -963,13 +941,7 @@ fn decode_does_not_cross_counted_surface_array_frames_for_prototypes() {
     let result = decode_section("ND:0:VisibGeom:0", payload);
 
     assert_unknown_visible_surface(&result.ir().geometry.surfaces, 7);
-    assert_eq!(
-        wire::coverage_count(
-            result.report(),
-            crate::coverage::TRANSFERRED_FIRST_INSTANCE_PROTOTYPE_SURFACE_COUNT.as_str()
-        ),
-        0
-    );
+    assert_eq!(first_instance_transfers(&result), 0);
 }
 
 #[test]
@@ -982,13 +954,7 @@ fn decode_does_not_use_incomplete_frame_for_prototype_join() {
     let result = decode_section("ND:0:VisibGeom:0", payload);
 
     assert_unknown_visible_surface(&result.ir().geometry.surfaces, 7);
-    assert_eq!(
-        wire::coverage_count(
-            result.report(),
-            crate::coverage::TRANSFERRED_FIRST_INSTANCE_PROTOTYPE_SURFACE_COUNT.as_str()
-        ),
-        0
-    );
+    assert_eq!(first_instance_transfers(&result), 0);
 }
 
 #[test]
@@ -1009,13 +975,7 @@ fn decode_binds_prototype_between_same_family_rows_to_the_preceding_instance() {
         .iter()
         .any(|surface| surface.id.as_str() == "creo:visibgeom:surface#7"));
     assert_unknown_visible_surface(&result.ir().geometry.surfaces, 8);
-    assert_eq!(
-        wire::coverage_count(
-            result.report(),
-            crate::coverage::TRANSFERRED_FIRST_INSTANCE_PROTOTYPE_SURFACE_COUNT.as_str()
-        ),
-        1
-    );
+    assert_eq!(first_instance_transfers(&result), 1);
 }
 
 #[test]
@@ -1075,9 +1035,7 @@ fn decode_places_first_interpolation_spline_instance_from_named_prototype() {
     let scan = container::scan_bytes_ok(data.clone());
     assert_eq!(scan.surfaces.rows.len(), 1);
     assert_eq!(scan.surfaces.prototype_records.len(), 1);
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let surface = visible_surface(&result.ir().geometry.surfaces, 7);
     let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = surface.geometry.solved() else {
         panic!("expected NURBS surface");

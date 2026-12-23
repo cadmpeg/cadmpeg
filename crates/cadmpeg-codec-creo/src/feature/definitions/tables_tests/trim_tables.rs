@@ -14,23 +14,35 @@ use crate::feature::definitions::{
     TrimEntryKind, TrimTableClasses, TrimTableHeader, VariableType,
 };
 
+/// The class identifiers these payloads give an `ent_tab`.
+const ENTITY_CLASSES: TrimTableClasses = TrimTableClasses {
+    table: 66,
+    bucket: 67,
+    entry: 67,
+};
+
+/// The class identifiers these payloads give a `vert_tab`.
+const VERTEX_CLASSES: TrimTableClasses = TrimTableClasses {
+    table: 68,
+    bucket: 69,
+    entry: 69,
+};
+
+/// The class identifiers these payloads give a bucketed table whose entries have their own class.
+const BUCKET_CLASSES: TrimTableClasses = TrimTableClasses {
+    table: 66,
+    bucket: 67,
+    entry: 68,
+};
+
 #[test]
 fn positional_trim_entity_table_decodes_without_segments() {
     let payload = b"prefix\xf8\x07\xf7\x42\xfb\xe2\xf7\x43\x00\xe3\
             \x09\x00\x03\x04\xf6\x00\
             \xf4\x04\xf7\x42\xe2\x01\xf8\x13\xf7\x44\xfb\xe2";
-    let entities = positional_trim_entity_table(
-        payload,
-        0,
-        payload.len(),
-        TrimTableClasses {
-            table: 66,
-            bucket: 67,
-            entry: 67,
-        },
-        Some(68),
-    )
-    .expect("positional ent_tab");
+    let entities =
+        positional_trim_entity_table(payload, 0, payload.len(), ENTITY_CLASSES, Some(68))
+            .expect("positional ent_tab");
 
     assert_eq!(entities.declared_count, Some(7));
     assert_eq!(entities.entity_ref, Some(66));
@@ -45,18 +57,9 @@ fn positional_trim_entity_table_retains_an_empty_extent() {
     let payload = b"prefix\xf8\x00\xf7\x42\xfb\xe2\
             \xf8\x01\xf7\x44\xfb\xe2";
 
-    let entities = positional_trim_entity_table(
-        payload,
-        0,
-        payload.len(),
-        TrimTableClasses {
-            table: 66,
-            bucket: 67,
-            entry: 67,
-        },
-        Some(68),
-    )
-    .expect("empty positional ent_tab");
+    let entities =
+        positional_trim_entity_table(payload, 0, payload.len(), ENTITY_CLASSES, Some(68))
+            .expect("empty positional ent_tab");
 
     assert_eq!(entities.declared_count, Some(0));
     assert_eq!(entities.entity_ref, Some(66));
@@ -70,18 +73,8 @@ fn positional_trim_entity_table_withholds_rows_without_the_entry_class() {
     let payload = b"prefix\xf8\x01\xf7\x42\xfb\xe2\
             \x00\xe3\x09\x00\x03\x04\xf6\x00";
 
-    let entities = positional_trim_entity_table(
-        payload,
-        0,
-        payload.len(),
-        TrimTableClasses {
-            table: 66,
-            bucket: 67,
-            entry: 67,
-        },
-        None,
-    )
-    .expect("positional ent_tab header");
+    let entities = positional_trim_entity_table(payload, 0, payload.len(), ENTITY_CLASSES, None)
+        .expect("positional ent_tab header");
 
     assert_eq!(entities.declared_count, Some(1));
     assert!(entities.rows.is_empty());
@@ -190,19 +183,9 @@ fn incomplete_order_tables_do_not_resolve_identifiers() {
 fn positional_trim_vertex_table_is_independent_of_entity_rows() {
     let payload = b"prefix\xf8\x13\xf7\x44\xfb\xe2\xf7\x45\
             \x01\x02\x03\x00\xe2";
-    let vertices = positional_trim_vertex_table(
-        payload,
-        0,
-        payload.len(),
-        TrimTableClasses {
-            table: 68,
-            bucket: 69,
-            entry: 69,
-        },
-        None,
-        None,
-    )
-    .expect("positional vert_tab");
+    let vertices =
+        positional_trim_vertex_table(payload, 0, payload.len(), VERTEX_CLASSES, None, None)
+            .expect("positional vert_tab");
 
     assert_eq!(vertices.declared_count, Some(19));
     assert_eq!(vertices.entity_ref, Some(68));
@@ -216,19 +199,9 @@ fn positional_trim_vertex_table_is_independent_of_entity_rows() {
 fn positional_trim_vertex_table_retains_an_empty_extent() {
     let payload = b"prefix\xf8\x00\xf7\x44\xfb\xe2";
 
-    let vertices = positional_trim_vertex_table(
-        payload,
-        0,
-        payload.len(),
-        TrimTableClasses {
-            table: 68,
-            bucket: 69,
-            entry: 69,
-        },
-        None,
-        None,
-    )
-    .expect("empty positional vert_tab");
+    let vertices =
+        positional_trim_vertex_table(payload, 0, payload.len(), VERTEX_CLASSES, None, None)
+            .expect("empty positional vert_tab");
 
     assert_eq!(vertices.declared_count, Some(0));
     assert_eq!(vertices.entity_ref, Some(68));
@@ -653,11 +626,7 @@ fn trim_buckets_require_the_complete_declared_sequence_and_counts() {
             \x06\x00\xe2\x06\xe0\x00next\0";
     let header = TrimTableHeader {
         declared_count: 7,
-        classes: TrimTableClasses {
-            table: 66,
-            bucket: 67,
-            entry: 68,
-        },
+        classes: BUCKET_CLASSES,
     };
 
     assert_eq!(
@@ -691,11 +660,7 @@ fn trim_buckets_require_the_complete_declared_sequence_and_counts() {
 fn trim_bucket_completeness_rejects_missing_and_extra_vertex_entries() {
     let header = TrimTableHeader {
         declared_count: 1,
-        classes: TrimTableClasses {
-            table: 66,
-            bucket: 67,
-            entry: 68,
-        },
+        classes: BUCKET_CLASSES,
     };
     let missing = b"bucket_index\0\x00bucket_xar\0\xf8\x02\xf7\x43\xfb\xe3\
             \xf7\x44\x01\x02\x03\x00\xe0";
@@ -735,11 +700,7 @@ fn trim_entity_bucket_counts_the_named_prototype_and_complete_bodies() {
             \x09\x00\x03\x04\xf6\x00\xe0";
     let header = TrimTableHeader {
         declared_count: 1,
-        classes: TrimTableClasses {
-            table: 66,
-            bucket: 67,
-            entry: 68,
-        },
+        classes: BUCKET_CLASSES,
     };
     let buckets = trim_buckets(payload, 0, payload.len(), header, TrimEntryKind::Entity);
     assert_eq!(buckets[0].decoded_entry_count, Some(2));
@@ -782,11 +743,7 @@ fn trim_buckets_decode_one_vertex_bucket() {
             \xf7\x44\x01\x02\x03\x00\xe0";
     let header = TrimTableHeader {
         declared_count: 1,
-        classes: TrimTableClasses {
-            table: 66,
-            bucket: 67,
-            entry: 68,
-        },
+        classes: BUCKET_CLASSES,
     };
     assert_eq!(
         trim_buckets(payload, 0, payload.len(), header, TrimEntryKind::Vertex).len(),

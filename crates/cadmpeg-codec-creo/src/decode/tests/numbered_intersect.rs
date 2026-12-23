@@ -123,16 +123,10 @@ fn signed_distance_without_a_spanning_line_requires_equal_endpoint_coordinate() 
         parameter_frames: Vec::new(),
         outlines: Vec::new(),
         variables: None,
-        segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 2,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![line(10, [1, 3]), line(11, [2, 4])])
-                .into_iter()
-                .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                .collect(),
-            offset: 0,
-        }),
+        segments: Some(crate::test_support::segment_table(vec![
+            line(10, [1, 3]),
+            line(11, [2, 4]),
+        ])),
         trim_entities: None,
         trim_vertices: None,
         order_table: None,
@@ -1197,13 +1191,10 @@ fn complementary_split_outlines_establish_a_cylinder_carrier() {
         [[-0.3125, 1.3125], [0.3125, 1.625]],
         [[-0.3125, 1.625], [0.3125, 1.9375]],
     ];
-    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, -1.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
+    let plane = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, -1.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ));
     assert_eq!(
         cylinder_from_complementary_outline_bounds(&plane, bounds),
@@ -1221,13 +1212,10 @@ fn complementary_split_outlines_establish_a_cylinder_carrier() {
 
 #[test]
 fn split_outline_carrier_requires_complementary_square_bounds() {
-    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
+    let plane = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ));
     assert!(cylinder_from_complementary_outline_bounds(
         &plane,

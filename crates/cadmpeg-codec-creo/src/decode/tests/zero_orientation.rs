@@ -431,25 +431,21 @@ fn revolution_axis_uses_the_unique_complete_section_centerline() {
             ],
         )),
         segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 1,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![crate::feature::definitions::FeatureSegment {
-                kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
-                directions: [None; 3],
-                center_id: None,
-                arc_orientation: None,
-                vertical_horizontal: Some(0),
-                radius_ref: None,
-                radius2_ref: None,
-                external_id: 1,
-                body: Vec::new(),
-                offset: 2,
-            }])
-            .into_iter()
-            .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-            .collect(),
             offset: 2,
+            ..crate::test_support::segment_table(vec![
+                crate::feature::definitions::FeatureSegment {
+                    kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
+                    directions: [None; 3],
+                    center_id: None,
+                    arc_orientation: None,
+                    vertical_horizontal: Some(0),
+                    radius_ref: None,
+                    radius2_ref: None,
+                    external_id: 1,
+                    body: Vec::new(),
+                    offset: 2,
+                },
+            ])
         }),
         trim_entities: None,
         trim_vertices: None,
@@ -752,11 +748,8 @@ fn named_revolve_transfers_profile_axis() {
                 .collect(),
             offset: 0,
         }),
-        segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 1,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![crate::feature::definitions::FeatureSegment {
+        segments: Some(crate::test_support::segment_table(vec![
+            crate::feature::definitions::FeatureSegment {
                 kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
                 directions: [None; 3],
                 center_id: None,
@@ -767,23 +760,14 @@ fn named_revolve_transfers_profile_axis() {
                 external_id: 1,
                 body: Vec::new(),
                 offset: 0,
-            }])
-            .into_iter()
-            .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-            .collect(),
-            offset: 0,
-        }),
+            },
+        ])),
         trim_entities: None,
         trim_vertices: None,
         order_table: None,
         section_3d: Some(crate::feature::definitions::FeatureSection3d {
-            sketch_plane_entity_id: None,
-            sketch_plane_flip: None,
-            reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-            reference_plane_datum_geometry_id: None,
-            orientation: crate::feature::definitions::FeatureSectionOrientation::default(),
-            dimension_ids: Vec::new(),
             offset: 90,
+            ..crate::test_support::blank_section()
         }),
         dimensions: None,
         relations: None,
@@ -1117,16 +1101,13 @@ fn saved_spline_collocation_interpolates_points_and_endpoint_derivatives() {
         trim_entities: None,
         trim_vertices: None,
         order_table: Some(crate::feature::definitions::FeatureOrderTable {
-            declared_count: 1,
-            has_prototype: false,
-            entity_ref: None,
-            rows: vec![crate::feature::definitions::FeatureOrderRow {
+            offset: 30,
+            ..crate::test_support::order_table(vec![crate::feature::definitions::FeatureOrderRow {
                 external_id: 42,
                 internal_id: 7,
                 bitmask: 0,
                 offset: 30,
-            }],
-            offset: 30,
+            }])
         }),
         section_3d: None,
         dimensions: None,

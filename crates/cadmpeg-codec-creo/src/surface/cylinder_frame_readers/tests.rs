@@ -12,7 +12,6 @@ fn parameter_records(payload: &[u8]) -> Vec<crate::surface::SurfaceParameterReco
         .expect("cylinder fixture is admitted");
     crate::surface::parameter_records(&ctx, payload).expect("parse the parameter records")
 }
-use crate::surface::SurfaceBodyBoundary;
 use crate::surface::SurfaceParameterRecord;
 use cadmpeg_ir::scalar::PositiveLength;
 
@@ -122,18 +121,11 @@ fn decodes_extended_type24_round_edge_separator_and_shells() {
         }
         body.extend_from_slice(&[0x0f; 6]);
         SurfaceParameterRecord {
-            surface_id: 7,
             body,
-            scalar_tokens: Vec::new(),
-            opaque_spans: Vec::new(),
-            scalar_frames: Vec::new(),
-            carrier: crate::surface::SurfaceParameterCarrier::Unresolved(
+            ..crate::test_support::unresolved_surface_parameters(
+                7,
                 crate::surface::SurfaceKind::Cylinder,
-            ),
-            boundary: SurfaceBodyBoundary::CompoundClose,
-            offset: 0,
-            type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
-            body_offset: 0,
+            )
         }
     };
 
@@ -158,18 +150,11 @@ fn perpendicular_round_edge_uses_equal_endpoint_deltas_as_radius() {
     body.extend_from_slice(&[0x0d, 0x2f, 0x00, 0x00, 0x0f]);
     body.extend_from_slice(&[0xf7, 0x17]);
     let record = SurfaceParameterRecord {
-        surface_id: 7,
         body,
-        scalar_tokens: Vec::new(),
-        opaque_spans: Vec::new(),
-        scalar_frames: Vec::new(),
-        carrier: crate::surface::SurfaceParameterCarrier::Unresolved(
+        ..crate::test_support::unresolved_surface_parameters(
+            7,
             crate::surface::SurfaceKind::Cylinder,
-        ),
-        boundary: SurfaceBodyBoundary::CompoundClose,
-        offset: 0,
-        type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
-        body_offset: 0,
+        )
     };
 
     assert!(record.type24_round_edge_envelope().is_some());

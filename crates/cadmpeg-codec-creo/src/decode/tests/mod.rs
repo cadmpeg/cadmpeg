@@ -14,10 +14,9 @@ use crate::decode::sweep::nurbs::extruded_geometry_surface;
 use crate::decode::sweep::surfaces::placed_section_geometry_curve;
 use crate::feature::definitions::{
     FeatureDefinition, FeatureRelationTable, FeatureRelationTriple, FeatureSegment,
-    FeatureSegmentKind, FeatureSegmentTable, FeatureSkamp, FeatureSolverTableHeader,
-    FeatureVariableRow, FeatureVariableTable, SolverSubtable,
+    FeatureSegmentKind, FeatureSkamp, FeatureSolverTableHeader, FeatureVariableRow,
+    FeatureVariableTable, SolverSubtable,
 };
-use crate::feature::segment_rows::SegmentRow;
 use crate::test_support::feature_entity_table;
 use crate::test_support::{blank_definition, feature_segment, surface_row, table_entry};
 use cadmpeg_ir::design::ids::SketchId;
@@ -63,17 +62,6 @@ pub(super) fn equation_definition(body: &[u8], rows: Vec<FeatureVariableRow>) ->
 pub(super) fn indexed_segment(kind: FeatureSegmentKind, external_id: u32) -> FeatureSegment {
     let offset = usize::try_from(external_id).expect("fixture index fits usize");
     feature_segment(kind, external_id, offset)
-}
-
-/// A complete segment table of ordinary rows.
-pub(super) fn segment_table(segments: Vec<FeatureSegment>) -> FeatureSegmentTable {
-    FeatureSegmentTable {
-        declared_count: u32::try_from(segments.len()).expect("segment count"),
-        has_elided_prototype: false,
-        entity_ref: None,
-        rows: segments.into_iter().map(SegmentRow::Ordinary).collect(),
-        offset: 0,
-    }
 }
 
 /// A relation table whose only skamp is unsatisfied and joins to `equation_id`.

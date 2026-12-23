@@ -259,11 +259,8 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
         parameter_frames: Vec::new(),
         outlines: Vec::new(),
         variables: None,
-        segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 1,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![crate::feature::definitions::FeatureSegment {
+        segments: Some(crate::test_support::segment_table(vec![
+            crate::feature::definitions::FeatureSegment {
                 kind: crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
                 directions: [None; 3],
                 center_id: Some(3),
@@ -274,12 +271,8 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
                 external_id: 11,
                 body: Vec::new(),
                 offset: 0,
-            }])
-            .into_iter()
-            .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-            .collect(),
-            offset: 0,
-        }),
+            },
+        ])),
         trim_entities: None,
         trim_vertices: None,
         order_table: None,
@@ -397,14 +390,9 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
     )
     .is_none());
 
-    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 4.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
+    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(
+        crate::test_support::plane_geometry([0.0, 4.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
+    );
     assert!(super::generated_arc_cylinder_extent(
         &scan,
         &ir,

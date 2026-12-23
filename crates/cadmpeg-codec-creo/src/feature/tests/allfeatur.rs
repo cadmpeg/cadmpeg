@@ -5,6 +5,7 @@ use cadmpeg_test_support::{wire, EditableDecodeResult};
 use crate::test_support::allfeatur_row;
 use crate::test_support::assert_annotation;
 use crate::test_support::build_prt;
+use crate::test_support::scan_visibgeom;
 use crate::test_support::test_design as design;
 use crate::test_support::visibgeom_payload;
 use std::io::Cursor;
@@ -20,7 +21,7 @@ fn scan_collects_feature_owners_from_rows_and_parent_lists() {
     let mut payload = visibgeom_payload(1, 0);
     payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
     payload.extend_from_slice(b"parent_feats\0\xf8\x02\x04\x09");
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_visibgeom(payload);
 
     assert_eq!(scan.features.ids, vec![4, 9]);
 }
@@ -67,11 +68,7 @@ fn scan_binds_allfeatur_mixed_entity_table_to_known_feature() {
     assert_eq!(table.surface_ids(), vec![7]);
     assert_eq!(table.non_surface_entity_ids(), vec![9]);
 
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     let feature = design::feature(result.ir(), 4);
     assert_eq!(
         design::integers(feature, "generated_entities"),
@@ -209,10 +206,14 @@ fn scan_decodes_allfeatur_root_featdefs_schema_class() {
     let mut geometry = visibgeom_payload(2, 0);
     geometry.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
     geometry.extend_from_slice(&[8, 0x22, 9, 0x01, 0, 0]);
-    let allfeatur = vec![
-        4, 0xeb, 0x04, 0, 0x10, 1, 0x80, 0x80, 0, 0xe4, 0xe3, 0xf6, 0x83, 0x95, 0xe1, 0xe3, 9,
-        0xeb, 0x04, 0, 0x10, 1, 0, 0xe5, 0xe3, 0xf6, 0x83, 0x91, 0xe1,
-    ];
+    let allfeatur = crate::test_support::allfeatur_row(
+        4,
+        [0xeb, 0x04],
+        917,
+        &[
+            0xe3, 9, 0xeb, 0x04, 0, 0x10, 1, 0, 0xe5, 0xe3, 0xf6, 0x83, 0x91, 0xe1,
+        ],
+    );
     let data = build_prt(
         "c",
         &[
@@ -239,9 +240,7 @@ fn scan_decodes_allfeatur_root_featdefs_schema_class() {
         Some(913)
     );
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let rows = &result.ir().native.namespace_any("creo").unwrap().arenas()["feature_rows"];
     assert_eq!(rows[0].fields().unwrap()["root_schema_class"], 917);
     assert_eq!(rows[1].fields().unwrap()["root_schema_class"], 913);
@@ -271,11 +270,7 @@ fn scan_resolves_allfeatur_walker_order_entity_references() {
     assert_eq!(scan.features.entity_references[1].source_entity_id, Some(2));
     assert_eq!(scan.features.entity_references[1].target_entity_id, 1);
 
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     let namespace = result
         .ir()
         .native
@@ -359,9 +354,7 @@ fn scan_decodes_allfeatur_choice_field_wrappers() {
         scan.features.choice_fields[1].value,
         crate::feature::rows::FeatureFieldValue::CompactIntArray(vec![3, 4])
     );
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let feature = &result.ir().design.features[0];
     design::assert_unread_round(feature);
     assert_eq!(design::integers(feature, "choice.blend_choice.count"), [7]);
@@ -394,9 +387,7 @@ fn scan_decodes_complete_allfeatur_f9_scalar_slots() {
             decoded_values: Some(vec![0.0, 1.0, 3.0]),
         }
     );
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let namespace = result.ir().native.namespace_any("creo").unwrap();
     let rows = &namespace.arenas()["feature_rows"];
     assert_eq!(rows[0].fields().unwrap()["owner_feature_id"], 4);
@@ -463,11 +454,7 @@ fn scan_decodes_allfeatur_generated_geometry_manifest() {
         Some(&[42, 43][..])
     );
 
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     let tables =
         &result.ir().native.namespace_any("creo").unwrap().arenas()["feature_geometry_tables"];
     assert_eq!(tables.len(), 3);
@@ -509,11 +496,7 @@ fn scan_decodes_complete_allfeatur_loop_history_rosters() {
     assert_eq!(scan.features.loop_history_entries[1].ordinal, 1);
     assert_eq!(scan.features.loop_history_entries[1].loop_id, 43);
 
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     let records =
         &result.ir().native.namespace_any("creo").unwrap().arenas()["feature_loop_history_entries"];
     assert_eq!(records.len(), 2);
@@ -599,9 +582,7 @@ fn scan_decodes_allfeatur_affected_id_arrays() {
     );
     assert_eq!(scan.features.affected_ids[2].ids, vec![1, 3]);
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let records =
         &result.ir().native.namespace_any("creo").unwrap().arenas()["feature_affected_ids"];
     assert_eq!(records.len(), 3);
@@ -641,9 +622,7 @@ fn scan_partitions_allfeatur_positional_round_operands() {
         scan.features.replay_affected_ids[0].edge_extent,
         crate::feature::rows::ReplayExtentSource::Explicit
     );
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let (_, native, size) = design::round(&result.ir().design.features[0]);
     assert_eq!(native, ["creo:allfeatur:replay_edgs_affected#4:9"]);
     assert_eq!(size, None);
@@ -671,9 +650,7 @@ fn scan_decodes_allfeatur_loop_restore_direction_compact_integers() {
     assert_eq!(scan.features.loop_restore_directions[0].value, 0);
     assert_eq!(scan.features.loop_restore_directions[1].value, 167);
     assert_eq!(scan.features.loop_restore_directions[2].value, 1);
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let records = &result.ir().native.namespace_any("creo").unwrap().arenas()
         ["feature_loop_restore_directions"];
     assert_eq!(records[0].fields().unwrap()["value"], 0);
@@ -763,11 +740,7 @@ fn scan_binds_standalone_depdb_section_to_its_recipe_owner() {
     assert_eq!(variables.points()[0].u, Some(1.0));
     assert_eq!(variables.points()[0].v, Some(3.0));
 
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     let records =
         &result.ir().native.namespace_any("creo").unwrap().arenas()["feature_definitions"];
     assert_eq!(records[0].fields().unwrap()["source_section"], "DEPDB_DATA");

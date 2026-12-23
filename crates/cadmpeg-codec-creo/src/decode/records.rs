@@ -3757,9 +3757,8 @@ pub(super) fn sketch_records<'a>(
 mod sketch_projection_tests {
     use super::sketch_records;
     use crate::feature::definitions::{
-        FeatureDefinition, FeatureSection3d, FeatureSectionOrientation,
-        FeatureSectionReferencePlane, FeatureVariableRow, FeatureVariableTable, ReferencePlanes,
-        ScalarLane, VariableType,
+        FeatureDefinition, FeatureSection3d, FeatureSectionReferencePlane, FeatureVariableRow,
+        FeatureVariableTable, ReferencePlanes, ScalarLane, VariableType,
     };
     use crate::test_support::blank_definition;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -3769,12 +3768,10 @@ mod sketch_projection_tests {
         FeatureDefinition {
             section_3d: Some(FeatureSection3d {
                 sketch_plane_entity_id: Some(2),
-                sketch_plane_flip: None,
                 reference_planes: ReferencePlanes::Named(vec![3]),
-                reference_plane_datum_geometry_id: None,
-                orientation: FeatureSectionOrientation::default(),
                 dimension_ids: vec![4],
                 offset: 2,
+                ..crate::test_support::blank_section()
             }),
             offset: 1,
             ..blank_definition(7, None)

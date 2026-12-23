@@ -20,7 +20,7 @@ use crate::feature::definitions::FeatureOrderRow;
 use crate::feature::definitions::FeatureOrderTable;
 use crate::feature::definitions::FeaturePointSegment;
 use crate::feature::definitions::FeatureSection3d;
-use crate::feature::definitions::FeatureSectionOrientation;
+use crate::feature::definitions::FeatureSegment;
 use crate::feature::definitions::FeatureSegmentKind;
 use crate::feature::definitions::FeatureSegmentTable;
 use crate::feature::definitions::FeatureTrimEntity;
@@ -37,6 +37,17 @@ use crate::feature::rows::FeatureGeometryTable;
 use crate::feature::rows::FeatureGeometryTableKind;
 use crate::test_support::feature_entity_table;
 use std::collections::BTreeSet;
+
+/// The positional segment table that `payload` states from its first byte.
+#[track_caller]
+fn positional_segments(payload: &[u8]) -> FeatureSegmentTable {
+    positional_segment_table(payload, 0, payload.len()).expect("segment table admitted")
+}
+
+#[track_caller]
+fn ordinary_row(segments: &FeatureSegmentTable, index: usize) -> &FeatureSegment {
+    segments.rows.ordinary().nth(index).expect("ordinary row")
+}
 
 #[test]
 fn binds_missing_definition_owner_from_unique_generated_datum_table() {
@@ -55,12 +66,8 @@ fn binds_missing_definition_owner_from_unique_generated_datum_table() {
         order_table: None,
         section_3d: Some(FeatureSection3d {
             sketch_plane_entity_id: Some(12),
-            sketch_plane_flip: None,
-            reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-            reference_plane_datum_geometry_id: None,
-            orientation: FeatureSectionOrientation::default(),
-            dimension_ids: Vec::new(),
             offset: 1,
+            ..crate::test_support::blank_section()
         }),
         dimensions: None,
         relations: None,
@@ -464,12 +471,7 @@ fn binds_unique_depdb_section_from_recipe_datum_plane_chain() {
     let mut definition = pending_replay(&[]);
     definition.section_3d = Some(FeatureSection3d {
         sketch_plane_entity_id: Some(249),
-        sketch_plane_flip: None,
-        reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-        reference_plane_datum_geometry_id: None,
-        orientation: FeatureSectionOrientation::default(),
-        dimension_ids: Vec::new(),
-        offset: 0,
+        ..crate::test_support::blank_section()
     });
     let operations = [
         operation(247, Some(FeatureRecipe::ProtrudeRevolve), 10),
@@ -493,12 +495,7 @@ fn depdb_owner_binding_preserves_stored_definition_identifier() {
     };
     definition.section_3d = Some(FeatureSection3d {
         sketch_plane_entity_id: Some(249),
-        sketch_plane_flip: None,
-        reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-        reference_plane_datum_geometry_id: None,
-        orientation: FeatureSectionOrientation::default(),
-        dimension_ids: Vec::new(),
-        offset: 0,
+        ..crate::test_support::blank_section()
     });
     let operations = [
         operation(247, Some(FeatureRecipe::ProtrudeRevolve), 10),
@@ -517,12 +514,7 @@ fn depdb_owner_binding_preserves_stored_definition_identifier() {
 fn withholds_depdb_owner_for_repeated_plane_or_nonconsecutive_datum() {
     let section = FeatureSection3d {
         sketch_plane_entity_id: Some(249),
-        sketch_plane_flip: None,
-        reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-        reference_plane_datum_geometry_id: None,
-        orientation: FeatureSectionOrientation::default(),
-        dimension_ids: Vec::new(),
-        offset: 0,
+        ..crate::test_support::blank_section()
     };
     let mut repeated = [pending_replay(&[]), pending_replay(&[])];
     for definition in &mut repeated {
@@ -557,12 +549,7 @@ fn withholds_depdb_owner_for_repeated_plane_or_nonconsecutive_datum() {
     let mut candidate = pending_replay(&[]);
     candidate.section_3d = Some(FeatureSection3d {
         sketch_plane_entity_id: Some(249),
-        sketch_plane_flip: None,
-        reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-        reference_plane_datum_geometry_id: None,
-        orientation: FeatureSectionOrientation::default(),
-        dimension_ids: Vec::new(),
-        offset: 0,
+        ..crate::test_support::blank_section()
     });
     let definitions = [claimed, candidate];
     let definitions = { bind_section_owners(definitions.into(), &consecutive, &[(0, usize::MAX)]) };
@@ -575,12 +562,7 @@ fn section_owner_binding_does_not_cross_source_range_boundaries() {
     in_range.offset = 100;
     in_range.section_3d = Some(FeatureSection3d {
         sketch_plane_entity_id: Some(249),
-        sketch_plane_flip: None,
-        reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-        reference_plane_datum_geometry_id: None,
-        orientation: FeatureSectionOrientation::default(),
-        dimension_ids: Vec::new(),
-        offset: 0,
+        ..crate::test_support::blank_section()
     });
     let mut outside = in_range.clone();
     outside.offset = 200;
@@ -656,22 +638,13 @@ fn positional_saved_section_replays_its_segment_table() {
     assert_eq!(segments.entity_ref, Some(1));
     assert_eq!(segments.rows.ordinary().count(), 2);
     assert!(segments.is_complete());
-    assert_eq!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[0].point_ids(),
-        [7, 8]
-    );
+    assert_eq!(ordinary_row(segments, 0).point_ids(), [7, 8]);
     assert!(matches!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[1].kind,
+        ordinary_row(segments, 1).kind,
         FeatureSegmentKind::Arc(_)
     ));
-    assert_eq!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[1].center_id,
-        Some(10)
-    );
-    assert_eq!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[1].external_id,
-        43
-    );
+    assert_eq!(ordinary_row(segments, 1).center_id, Some(10));
+    assert_eq!(ordinary_row(segments, 1).external_id, 43);
 }
 
 #[test]
@@ -682,25 +655,15 @@ fn positional_segment_table_stops_at_the_next_s2d_record() {
     payload.extend_from_slice(b"\xe3S2D0004\0");
     payload.extend_from_slice(&[2, 0, 0, 0, 1, 2, 0xf6, 0, 0, 0xf6, 0xf6, 42, 0xe2]);
 
-    let segments =
-        { positional_segment_table(&payload, 0, payload.len()) }.expect("segment table admitted");
+    let segments = positional_segments(&payload);
 
     assert_eq!(segments.declared_count, 3);
     assert!(segments.has_elided_prototype);
     assert_eq!(segments.rows.ordinary().count(), 2);
     assert!(segments.is_complete());
-    assert_eq!(
-        segments.segment(42),
-        Some(&segments.rows.ordinary().cloned().collect::<Vec<_>>()[0])
-    );
-    assert_eq!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[0].external_id,
-        42
-    );
-    assert_eq!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[1].external_id,
-        43
-    );
+    assert_eq!(segments.segment(42), Some(ordinary_row(&segments, 0)));
+    assert_eq!(ordinary_row(&segments, 0).external_id, 42);
+    assert_eq!(ordinary_row(&segments, 1).external_id, 43);
 }
 
 #[test]
@@ -709,15 +672,11 @@ fn positional_segment_extent_excludes_rows_after_the_declared_extent() {
     payload.extend_from_slice(&[2, 0, 0, 0, 7, 8, 0xf6, 0, 0, 0xf6, 0xf6, 42, 0xe2, 0xe3]);
     payload.extend_from_slice(&[3, 0, 0, 0, 8, 9, 10, 1, 0, 11, 12, 43, 0xe2]);
 
-    let segments =
-        { positional_segment_table(&payload, 0, payload.len()) }.expect("segment table admitted");
+    let segments = positional_segments(&payload);
 
     assert!(segments.has_elided_prototype);
     assert_eq!(segments.rows.ordinary().count(), 1);
-    assert_eq!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[0].external_id,
-        42
-    );
+    assert_eq!(ordinary_row(&segments, 0).external_id, 42);
     assert!(segments.is_complete());
 }
 
@@ -728,19 +687,15 @@ fn positional_segment_rows_follow_variable_structural_trailers() {
     payload.extend_from_slice(&[0xe3, 0xe2, 0x81, 0x18, 0x07, 0xe2]);
     payload.extend_from_slice(&[3, 0, 0, 0, 8, 9, 10, 1, 0, 11, 12, 43, 0xe2]);
 
-    let segments =
-        { positional_segment_table(&payload, 0, payload.len()) }.expect("segment table admitted");
+    let segments = positional_segments(&payload);
 
     assert!(segments.is_complete());
     assert_eq!(segments.rows.ordinary().count(), 2);
     assert!(matches!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[1].kind,
+        ordinary_row(&segments, 1).kind,
         FeatureSegmentKind::Arc(_)
     ));
-    assert_eq!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[1].external_id,
-        43
-    );
+    assert_eq!(ordinary_row(&segments, 1).external_id, 43);
 }
 
 #[test]
@@ -1009,23 +964,17 @@ fn segment_rows_expand_compact_slots_and_accept_the_c1_type_wrapper() {
     assert!(segments.is_complete());
     assert_eq!(segments.rows.ordinary().count(), 1);
     assert!(matches!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[0].kind,
+        ordinary_row(&segments, 0).kind,
         FeatureSegmentKind::Line(_)
     ));
     assert_eq!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[0].directions,
+        ordinary_row(&segments, 0).directions,
         [Some(0), Some(0), Some(1)]
     );
+    assert_eq!(ordinary_row(&segments, 0).point_ids(), [9, 11]);
+    assert_eq!(ordinary_row(&segments, 0).external_id, 0);
     assert_eq!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[0].point_ids(),
-        [9, 11]
-    );
-    assert_eq!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[0].external_id,
-        0
-    );
-    assert_eq!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[0].body,
+        ordinary_row(&segments, 0).body,
         payload[10..],
         "the retained body includes the optional type wrapper and row close"
     );

@@ -804,13 +804,10 @@ fn native_parameter_loops_order_non_planar_cylindrical_face() {
 
 #[test]
 fn native_parameter_loops_admit_proven_two_edge_circles() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
+    let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ));
     let outer = side_zero_loop([10, 11]);
     let inner = side_zero_loop([20, 21]);
@@ -1177,13 +1174,10 @@ fn compact_rotation_cylinder_caps_order_disjoint_circular_holes() {
     let outer = make_loop(&[1, 2, 3, 4]);
     let first_hole = make_loop(&[5, 6]);
     let second_hole = make_loop(&[7, 8]);
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("plane"),
+    let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ));
     let outer_points: Vec<[f64; 2]> = vec![[-5.0, -3.0], [5.0, -3.0], [5.0, 3.0], [-5.0, 3.0]];
     for (second_center, admitted) in [(2.0, true), (4.0, false), (-1.0, false)] {
@@ -1315,13 +1309,10 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
     let outer = make_loop(&[1, 2, 3, 4]);
     let first_hole = make_loop(&[5, 6]);
     let second_hole = make_loop(&[7, 8]);
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("plane"),
+    let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ));
     let outer_points: Vec<[f64; 2]> = vec![[-5.0, -3.0], [5.0, -3.0], [5.0, 3.0], [-5.0, 3.0]];
     for (second_center, half_turn, complementary, shifted, admitted) in [
@@ -1766,13 +1757,10 @@ fn paired_cylinder_admission_withdraws_sampled_carrier_loss() {
 
 #[test]
 fn chart_polygon_hole_loops_admit_a_circle_outer_boundary() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
+    let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ));
     let circle_loop = side_zero_loop([10, 11]);
     let square_loop = side_zero_loop([20, 21, 22, 23]);

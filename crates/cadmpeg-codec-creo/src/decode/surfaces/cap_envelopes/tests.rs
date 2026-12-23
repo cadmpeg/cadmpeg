@@ -4,8 +4,7 @@ use super::{complete_cap_envelope_body, withhold_unresolved_cap_envelopes, CAP_S
 use crate::feature::rows::FeatureRow;
 use crate::feature::schema::SchemaClass;
 use crate::surface::{
-    InlineSurfaceCarrier, InlineType26MinorRadius, SurfaceBodyBoundary, SurfaceKind,
-    SurfaceParameterCarrier, SurfaceParameterRecord,
+    InlineSurfaceCarrier, SurfaceKind, SurfaceParameterCarrier, SurfaceParameterRecord,
 };
 use crate::test_support::feature_entity_table;
 use crate::test_support::positional_cylinder_frame;
@@ -51,19 +50,16 @@ fn record(bytes: Vec<u8>) -> SurfaceParameterRecord {
         Some(4.0),
     );
     SurfaceParameterRecord {
-        surface_id: 17,
         body: bytes,
-        scalar_tokens: Vec::new(),
-        opaque_spans: Vec::new(),
-        scalar_frames: Vec::new(),
-        carrier: SurfaceParameterCarrier::Resolved(InlineSurfaceCarrier::Cylinder {
-            frame,
-            split_bounds: None,
-        }),
-        type26_minor_radius: InlineType26MinorRadius::Absent,
-        boundary: SurfaceBodyBoundary::CompoundClose,
-        offset: 30,
         body_offset: 38,
+        ..crate::test_support::resolved_surface_parameters(
+            17,
+            30,
+            InlineSurfaceCarrier::Cylinder {
+                frame,
+                split_bounds: None,
+            },
+        )
     }
 }
 

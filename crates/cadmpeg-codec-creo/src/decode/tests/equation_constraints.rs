@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for section-equation constraint transfer.
 
-use super::{disabling_relations, equation_definition, indexed_segment, segment_table};
+use super::{disabling_relations, equation_definition, indexed_segment};
 use crate::decode::section::relation::{LocusPair, SectionLocus, SectionRelationKind};
 use crate::decode::sketch::axis::SectionAxis;
 use crate::decode::sketch_transfer::constraints::{
@@ -14,6 +14,7 @@ use crate::decode::sketch_transfer::constraints::{
     section_equation_same_coordinate_constraints, section_equation_unsigned_distance_constraints,
 };
 use crate::feature::definitions::ScalarLane;
+use crate::test_support::segment_table;
 use crate::test_support::{blank_definition, variable_row};
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::{

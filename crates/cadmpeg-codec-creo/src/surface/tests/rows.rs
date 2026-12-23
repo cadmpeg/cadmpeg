@@ -61,42 +61,32 @@ fn contour_surface_frames_without_rows_yield_no_records() {
     assert!(records.is_empty());
 }
 
+/// The `count` slots of `body`, read with an empty scalar cache.
+fn declared_slots(body: &[u8], count: usize) -> Option<Vec<Option<f64>>> {
+    crate::surface::scalar_slots(
+        body,
+        count,
+        &scalar::ScalarCache::default(),
+        &mut ScalarBodyRefusal::default(),
+    )
+}
+
 #[test]
 fn scalar_body_slots_decode_one_unit_token() {
     let body = [0xe4];
-    assert_eq!(
-        crate::surface::scalar_slots(
-            &body,
-            1,
-            &scalar::ScalarCache::default(),
-            &mut ScalarBodyRefusal::default(),
-        ),
-        Some(vec![Some(1.0)])
-    );
+    assert_eq!(declared_slots(&body, 1), Some(vec![Some(1.0)]));
 }
 
 #[test]
 fn scalar_body_invalid_token_is_refused() {
     let body = [0xff];
-    assert!(crate::surface::scalar_slots(
-        &body,
-        1,
-        &scalar::ScalarCache::default(),
-        &mut ScalarBodyRefusal::default(),
-    )
-    .is_none());
+    assert!(declared_slots(&body, 1).is_none());
 }
 
 #[test]
 fn scalar_body_trailing_token_is_refused() {
     let body = [0xe4, 0xff];
-    assert!(crate::surface::scalar_slots(
-        &body,
-        1,
-        &scalar::ScalarCache::default(),
-        &mut ScalarBodyRefusal::default(),
-    )
-    .is_none());
+    assert!(declared_slots(&body, 1).is_none());
 }
 
 #[test]
@@ -1260,55 +1250,19 @@ fn tabulated_cylinder_frame_rejects_nonfinite_coordinates() {
 /// the slot it refuses at is the one the byte stands in.
 #[test]
 fn an_undefined_prefix_in_a_scalar_body_refuses_the_complete_body() {
-    let cache = scalar::ScalarCache::default();
-
     // `0xe4` is one and `0x0f` is zero; `0x00` defines no scalar form.
     assert_eq!(
-        crate::surface::scalar_slots(
-            &[0xe4, 0x0f, 0x0f],
-            3,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
+        declared_slots(&[0xe4, 0x0f, 0x0f], 3),
         Some(vec![Some(1.0), Some(0.0), Some(0.0)])
     );
     // The same body with the undefined byte at slot 0, slot 1 and slot 2.
-    assert_eq!(
-        crate::surface::scalar_slots(
-            &[0x00, 0x0f, 0x0f],
-            3,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
-        None
-    );
-    assert_eq!(
-        crate::surface::scalar_slots(
-            &[0xe4, 0x00, 0x0f],
-            3,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
-        None
-    );
-    assert_eq!(
-        crate::surface::scalar_slots(
-            &[0xe4, 0x0f, 0x00],
-            3,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
-        None
-    );
+    assert_eq!(declared_slots(&[0x00, 0x0f, 0x0f], 3), None);
+    assert_eq!(declared_slots(&[0xe4, 0x00, 0x0f], 3), None);
+    assert_eq!(declared_slots(&[0xe4, 0x0f, 0x00], 3), None);
     // The first two slots decode, so the refusal is at slot 2 and not earlier:
     // a two-slot declaration over the same two prefixes decodes.
     assert_eq!(
-        crate::surface::scalar_slots(
-            &[0xe4, 0x0f],
-            2,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
+        declared_slots(&[0xe4, 0x0f], 2),
         Some(vec![Some(1.0), Some(0.0)])
     );
 }
@@ -1319,44 +1273,13 @@ fn an_undefined_prefix_in_a_scalar_body_refuses_the_complete_body() {
 /// read as trailing absent slots.
 #[test]
 fn a_scalar_body_shorter_than_its_declared_count_is_refused() {
-    let cache = scalar::ScalarCache::default();
-
     assert_eq!(
-        crate::surface::scalar_slots(
-            &[0xe4, 0x0f],
-            2,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
+        declared_slots(&[0xe4, 0x0f], 2),
         Some(vec![Some(1.0), Some(0.0)])
     );
-    assert_eq!(
-        crate::surface::scalar_slots(
-            &[0xe4, 0x0f],
-            3,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
-        None
-    );
-    assert_eq!(
-        crate::surface::scalar_slots(
-            &[],
-            1,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
-        None
-    );
-    assert_eq!(
-        crate::surface::scalar_slots(
-            &[],
-            0,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
-        Some(Vec::new())
-    );
+    assert_eq!(declared_slots(&[0xe4, 0x0f], 3), None);
+    assert_eq!(declared_slots(&[], 1), None);
+    assert_eq!(declared_slots(&[], 0), Some(Vec::new()));
 }
 
 /// The format states no rule for a byte left in a bounded scalar body after
@@ -1364,35 +1287,12 @@ fn a_scalar_body_shorter_than_its_declared_count_is_refused() {
 /// for the byte.
 #[test]
 fn a_scalar_body_longer_than_its_declared_count_is_refused() {
-    let cache = scalar::ScalarCache::default();
-
     assert_eq!(
-        crate::surface::scalar_slots(
-            &[0xe4, 0x0f, 0x0f],
-            3,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
+        declared_slots(&[0xe4, 0x0f, 0x0f], 3),
         Some(vec![Some(1.0), Some(0.0), Some(0.0)])
     );
-    assert_eq!(
-        crate::surface::scalar_slots(
-            &[0xe4, 0x0f, 0x0f],
-            2,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
-        None
-    );
-    assert_eq!(
-        crate::surface::scalar_slots(
-            &[0xe4],
-            0,
-            &cache,
-            &mut super::super::ScalarBodyRefusal::default()
-        ),
-        None
-    );
+    assert_eq!(declared_slots(&[0xe4, 0x0f, 0x0f], 2), None);
+    assert_eq!(declared_slots(&[0xe4], 0), None);
 }
 
 /// A refused bounded scalar body is recorded by name. The note states the

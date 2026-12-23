@@ -615,13 +615,11 @@ fn rectilinear_generated_planes_define_one_axial_extrusion_family() {
             sketch_plane_entity_id: Some(30),
             sketch_plane_flip: Some(crate::feature::definitions::BinaryFlag::Clear),
             reference_planes: crate::feature::definitions::ReferencePlanes::Named(vec![29]),
-            reference_plane_datum_geometry_id: None,
             orientation: crate::feature::definitions::FeatureSectionOrientation {
                 section_flip: Some(crate::feature::definitions::BinaryFlag::Set),
                 ..Default::default()
             },
-            dimension_ids: Vec::new(),
-            offset: 0,
+            ..crate::test_support::blank_section()
         };
 
         assert_eq!(

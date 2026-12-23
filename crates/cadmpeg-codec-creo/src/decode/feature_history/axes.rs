@@ -271,13 +271,10 @@ mod full_turn_carrier_tests {
             ExtraCarrier::Plane => add(
                 32,
                 crate::surface::SurfaceKind::Plane,
-                SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("plane fixture"),
+                crate::test_support::plane_geometry(
+                    [0.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    [1.0, 0.0, 0.0],
                 ),
             ),
             ExtraCarrier::Sphere => add(

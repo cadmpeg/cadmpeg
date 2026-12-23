@@ -1334,11 +1334,8 @@ mod tests {
     #[test]
     fn circular_segment_centers_supply_center_loci() {
         let definition = crate::feature::definitions::FeatureDefinition {
-            segments: Some(crate::feature::definitions::FeatureSegmentTable {
-                declared_count: 1,
-                has_elided_prototype: false,
-                entity_ref: None,
-                rows: (vec![crate::feature::definitions::FeatureSegment {
+            segments: Some(crate::test_support::segment_table(vec![
+                crate::feature::definitions::FeatureSegment {
                     kind: crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
                     directions: [None; 3],
                     center_id: Some(3),
@@ -1349,12 +1346,8 @@ mod tests {
                     external_id: 30,
                     body: Vec::new(),
                     offset: 10,
-                }])
-                .into_iter()
-                .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-                .collect(),
-                offset: 0,
-            }),
+                },
+            ])),
             ..blank_definition(917, None)
         };
         let sketch =
@@ -1931,18 +1924,14 @@ mod tests {
                 .collect(),
                 offset: 0,
             }),
-            order_table: Some(crate::feature::definitions::FeatureOrderTable {
-                declared_count: 1,
-                has_prototype: false,
-                entity_ref: None,
-                rows: vec![crate::feature::definitions::FeatureOrderRow {
+            order_table: Some(crate::test_support::order_table(vec![
+                crate::feature::definitions::FeatureOrderRow {
                     external_id: 10,
                     internal_id: 30,
                     bitmask: 0,
                     offset: 30,
-                }],
-                offset: 0,
-            }),
+                },
+            ])),
             saved_section: Some(crate::feature::definitions::FeatureSavedSection {
                 entities: vec![crate::feature::definitions::FeatureSavedEntity::Line(
                     crate::feature::definitions::FeatureSavedLine {

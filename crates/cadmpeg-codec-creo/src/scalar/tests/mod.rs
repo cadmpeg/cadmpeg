@@ -41,6 +41,31 @@ fn with_depth_limit<T>(
     f(&ctx)
 }
 
+/// `decode` finds nothing in `bytes` within two recursive steps, and a one-step
+/// limit refuses the second step as `operation`.
+#[track_caller]
+fn assert_depth_refusal(
+    bytes: &[u8],
+    operation: &str,
+    decode: impl Fn(&cadmpeg_core::decode::DecodeContext<'_>) -> Result<usize, cadmpeg_core::CodecError>,
+) {
+    assert_eq!(
+        with_depth_limit(bytes, 2, &decode).expect("two recursive steps admitted"),
+        0
+    );
+    assert_eq!(with_context(bytes, &decode).expect("decode admitted"), 0);
+    let error = with_depth_limit(bytes, 1, &decode).expect_err("need minus one refuses");
+    let cadmpeg_core::CodecError::ResourceLimit(limit) = error else {
+        panic!("recursive resource refusal expected");
+    };
+    assert_eq!(
+        limit.dimension,
+        cadmpeg_core::decode::ResourceDimension::RecursionDepth
+    );
+    assert_eq!(limit.operation, operation);
+    assert_eq!((limit.limit, limit.used, limit.additional), (1, 1, 1));
+}
+
 #[test]
 fn scalar_cache_deduplicates_equal_images() {
     let images = [0x46, 0x08, 0, 0, 0, 0, 0, 0, 0x46, 0x08, 0, 0, 0, 0, 0, 0];
@@ -50,52 +75,22 @@ fn scalar_cache_deduplicates_equal_images() {
 
 #[test]
 fn inline_explicit_frame_refuses_recursive_depth_before_absent_candidate() {
-    use cadmpeg_core::decode::ResourceDimension;
     let bytes = [0xe4];
     let decode = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
         super::decode_inline_non_plane_local_system_prefix(ctx, &bytes, &ScalarCache::default())
             .map(std::iter::Iterator::count)
     };
-    assert_eq!(
-        with_depth_limit(&bytes, 2, decode).expect("two recursive steps admitted"),
-        0
-    );
-    assert_eq!(
-        with_context(&bytes, decode).expect("decode inline non plane local system prefix"),
-        0
-    );
-    let error = with_depth_limit(&bytes, 1, decode).expect_err("need minus one refuses");
-    let cadmpeg_core::CodecError::ResourceLimit(limit) = error else {
-        panic!("recursive resource refusal expected");
-    };
-    assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
-    assert_eq!(limit.operation, "creo inline explicit frame depth");
-    assert_eq!((limit.limit, limit.used, limit.additional), (1, 1, 1));
+    assert_depth_refusal(&bytes, "creo inline explicit frame depth", decode);
 }
 
 #[test]
 fn inline_origin_refuses_recursive_depth_before_absent_candidate() {
-    use cadmpeg_core::decode::ResourceDimension;
     let bytes = [0x18];
     let decode = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
         super::decode_inline_non_plane_origin_prefix(ctx, &bytes, 0, 0.0, &ScalarCache::default())
             .map(std::iter::Iterator::count)
     };
-    assert_eq!(
-        with_depth_limit(&bytes, 2, decode).expect("two recursive steps admitted"),
-        0
-    );
-    assert_eq!(
-        with_context(&bytes, decode).expect("decode inline non plane origin prefix"),
-        0
-    );
-    let error = with_depth_limit(&bytes, 1, decode).expect_err("need minus one refuses");
-    let cadmpeg_core::CodecError::ResourceLimit(limit) = error else {
-        panic!("recursive resource refusal expected");
-    };
-    assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
-    assert_eq!(limit.operation, "creo inline origin depth");
-    assert_eq!((limit.limit, limit.used, limit.additional), (1, 1, 1));
+    assert_depth_refusal(&bytes, "creo inline origin depth", decode);
 }
 
 #[test]
@@ -141,27 +136,12 @@ fn compact_inline_origin_repeats_the_carried_slot_and_signs_eight_byte_coordinat
 
 #[test]
 fn plane_support_variants_refuses_recursive_depth_before_absent_candidate() {
-    use cadmpeg_core::decode::ResourceDimension;
     let bytes = [0xe4];
     let decode = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
         super::decode_plane_support_lane_variants(ctx, &bytes, &ScalarCache::default())
             .map(|(frames, _)| frames.len())
     };
-    assert_eq!(
-        with_depth_limit(&bytes, 2, decode).expect("two recursive steps admitted"),
-        0
-    );
-    assert_eq!(
-        with_context(&bytes, decode).expect("decode plane support lane variants"),
-        0
-    );
-    let error = with_depth_limit(&bytes, 1, decode).expect_err("need minus one refuses");
-    let cadmpeg_core::CodecError::ResourceLimit(limit) = error else {
-        panic!("recursive resource refusal expected");
-    };
-    assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
-    assert_eq!(limit.operation, "creo plane support variants depth");
-    assert_eq!((limit.limit, limit.used, limit.additional), (1, 1, 1));
+    assert_depth_refusal(&bytes, "creo plane support variants depth", decode);
 }
 
 #[test]

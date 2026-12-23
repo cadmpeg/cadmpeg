@@ -22,16 +22,13 @@ fn section_solver_saved_points_preserve_incidence_symmetry_and_duplicate_refusal
     let definition = base_definition();
     let mut saved_definition = definition;
     saved_definition.order_table = Some(crate::feature::definitions::FeatureOrderTable {
-        declared_count: 1,
-        has_prototype: false,
-        entity_ref: None,
-        rows: vec![crate::feature::definitions::FeatureOrderRow {
+        offset: 80,
+        ..crate::test_support::order_table(vec![crate::feature::definitions::FeatureOrderRow {
             external_id: 14,
             internal_id: 20,
             bitmask: 1,
             offset: 81,
-        }],
-        offset: 80,
+        }])
     });
     saved_definition.saved_section = Some(crate::feature::definitions::FeatureSavedSection {
         entities: vec![crate::feature::definitions::FeatureSavedEntity::Line(

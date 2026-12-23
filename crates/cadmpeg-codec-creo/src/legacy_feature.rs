@@ -286,41 +286,8 @@ fn unique_feature_edge_ids(rows: &[CurveTopologyRow], feature_id: u32) -> Option
 mod tests {
     use super::{scan, RoundDimensionRadius};
     use crate::curve::CurveTopologyRow;
-    use crate::legacy::{
-        IntegerPayload, ObjectPayload, Persistence, Real, RealPayload, ValueRecord,
-    };
-    use crate::test_support::{fixture_offset, object};
-
-    fn integer(
-        parent: &str,
-        name: &str,
-        value: i32,
-        offset: usize,
-    ) -> crate::legacy::IntegerRecord {
-        ValueRecord {
-            name: name.to_string(),
-            attribute_id: 0,
-            scope_offset: 0,
-            parent: Some(fixture_offset(parent)),
-            depth: 0,
-            payload: IntegerPayload::Scalar { value },
-            offset,
-        }
-    }
-
-    fn real(parent: &str, value: f64, offset: usize) -> crate::legacy::RealRecord {
-        ValueRecord {
-            name: "value".to_string(),
-            attribute_id: 0,
-            scope_offset: 0,
-            parent: Some(fixture_offset(parent)),
-            depth: 0,
-            payload: RealPayload::Scalar {
-                value: Real::from_bits(value.to_bits()),
-            },
-            offset,
-        }
-    }
+    use crate::legacy::{ObjectPayload, Persistence};
+    use crate::test_support::{fixture_offset, integer_record, object, real_record};
 
     fn persistence(radii: &[f64]) -> Persistence {
         let mut objects = vec![
@@ -340,8 +307,8 @@ mod tests {
             object("full_data", "Sld_FullData", None, ObjectPayload::Arrow),
         ];
         let mut integer_values = vec![
-            integer("feature", "id", 139, 1),
-            integer("feature_type", "type", 913, 2),
+            integer_record("feature", "id", 139, 1),
+            integer_record("feature_type", "type", 913, 2),
         ];
         let mut real_values = Vec::new();
         let elements = radii
@@ -360,11 +327,11 @@ mod tests {
                     object(&data, "dim_dat_ptr", Some(&element), ObjectPayload::Arrow),
                 ]);
                 integer_values.extend([
-                    integer(&element, "type", 8, 10 + index),
-                    integer(&element, "dim_type", 3, 20 + index),
-                    integer(&element, "feat_id", 139, 30 + index),
+                    integer_record(&element, "type", 8, 10 + index),
+                    integer_record(&element, "dim_type", 3, 20 + index),
+                    integer_record(&element, "feat_id", 139, 30 + index),
                 ]);
-                real_values.push(real(&data, *radius, 40 + index));
+                real_values.push(real_record(&data, "value", *radius, 40 + index));
                 element
             })
             .collect::<Vec<_>>();

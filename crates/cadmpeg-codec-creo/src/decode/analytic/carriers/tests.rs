@@ -203,13 +203,10 @@ fn topology_plane() -> PlaneEquation {
 
 #[test]
 fn existing_plane_carrier_accepts_reversed_normal() {
-    let existing = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 4.0),
-            Vector3::new(0.0, 0.0, -1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
+    let existing = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 4.0],
+        [0.0, 0.0, -1.0],
+        [1.0, 0.0, 0.0],
     ));
 
     assert_eq!(
@@ -220,13 +217,10 @@ fn existing_plane_carrier_accepts_reversed_normal() {
 
 #[test]
 fn existing_plane_carrier_rejects_offset_conflict() {
-    let existing = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 5.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
+    let existing = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 5.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ));
 
     assert_eq!(
@@ -402,24 +396,18 @@ fn duplicate_model_surface_ids_remove_native_carrier() {
     ir.geometry.surfaces.extend([
         carrier_surface(
             7,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
+            SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
             )),
         ),
         carrier_surface(
             7,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 1.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
+            SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+                [0.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
             )),
         ),
     ]);
@@ -944,13 +932,10 @@ fn topology_bound_cylinder_transfer_fixture(
         .extend([circle(1, 0.0), circle(2, 3.0), line]);
     ir.geometry.surfaces.push(carrier_surface(
         10,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(2.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                Vector3::new(0.0, 1.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
+        SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+            [2.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
         )),
     ));
     ir.geometry.surfaces.push(carrier_surface(
@@ -1052,13 +1037,10 @@ fn a_non_visible_namespace_carrier_charges_its_visibility() {
 #[test]
 fn topology_bound_cylinder_winding_sums_each_loop_with_its_holes() {
     let face = 7u32;
-    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, -1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
+    let plane = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0],
+        [1.0, 0.0, 0.0],
     ));
     let line = CurveGeometry::Solved(SolvedCurveGeometry::Line(
         cadmpeg_ir::geometry::analytic::LineCurve::try_new(
