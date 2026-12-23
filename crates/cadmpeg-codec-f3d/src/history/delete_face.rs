@@ -242,10 +242,11 @@ fn remaining_faces(
     if !turnover.deleted.iter().all(|face| slots.contains(*face)) {
         return None;
     }
-    if !turnover.inserted.is_empty()
-        && replaces_a_face(&turnover, &preceding, &history.topology(state)?)
-    {
-        return None;
+    if !turnover.inserted.is_empty() {
+        let result = history.topology(state)?;
+        if replaces_a_face(&turnover, &preceding, &result) {
+            return None;
+        }
     }
     Some(remaining)
 }
