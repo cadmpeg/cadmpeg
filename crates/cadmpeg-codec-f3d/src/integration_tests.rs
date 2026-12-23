@@ -26,6 +26,7 @@ mod external_placement;
 mod extrude_through_all;
 mod f30_placements;
 mod feature_input_geometry;
+mod flange_heights;
 mod fusion_box_primitives;
 mod fusion_circular_patterns;
 mod fusion_coils;
