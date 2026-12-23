@@ -16,6 +16,7 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, PositiveLength};
 
 use super::body::{output, Source, MM_PER_CM};
 use crate::loss::F3dLossCode;
+use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::{
     DesignPipeConstruction, DesignPipeSection, DesignPipeSectionShape, DesignSweepOrientation,
     DesignSweepOrientationKind, DesignSweepProfileScaling,
