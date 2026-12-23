@@ -362,13 +362,13 @@ fn a_container_whose_superseded_record_equals_its_placement_charges_no_captured_
 }
 
 /// `link` at a record of any length with the world pose `world`.
-fn at_record(link: Link, world: Transform, overrules: bool) -> Link {
+fn at_record(link: &Link, world: Transform, overrules: bool) -> Link {
     Link {
         record_pose: Some(PathRecord {
             pose: world,
             overrules,
         }),
-        ..link
+        ..*link
     }
 }
 
@@ -380,7 +380,7 @@ fn a_container_at_a_longer_record_carries_the_contained_occurrence() {
     for (local, assumed) in [(STORED, 0), (MOVED, 2)] {
         let mut middle = link(11, STORED, Some(product(&[TURNED, STORED])));
         middle.placed = AGAIN;
-        let middle = at_record(middle, product(&[RECORD, AGAIN]), true);
+        let middle = at_record(&middle, product(&[RECORD, AGAIN]), true);
         let inner = link(10, STORED, Some(product(&[TURNED, STORED, local])));
         let (placed, frames) = projected(&[container(Some(TURNED)), middle, inner], true);
         assert_rows(placed[0], RECORD);
@@ -402,7 +402,7 @@ fn a_record_that_agrees_with_the_table_keeps_the_occurrence_and_what_it_contains
     let mut middle = link(11, STORED, Some(product(&[TURNED, STORED])));
     middle.placed = [rows[0], rows[1], rows[2]];
     let placement = middle.placed;
-    let middle = at_record(middle, product(&[TURNED, STORED]), false);
+    let middle = at_record(&middle, product(&[TURNED, STORED]), false);
     let inner = link(10, STORED, Some(product(&[TURNED, STORED, MOVED])));
     let (placed, _) = projected(&[container(Some(TURNED)), middle, inner], true);
     assert_rows(placed[0], RECORD);
