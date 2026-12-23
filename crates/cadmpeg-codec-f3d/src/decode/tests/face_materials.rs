@@ -313,7 +313,7 @@ fn an_own_entry_without_a_colour_and_an_asset_yields_to_another_entry() {
         for entries in [[own.clone(), other.clone()], [other, own]] {
             let (visual, color, losses) = resolved(&entries);
             assert_eq!((visual.as_deref(), color), expected);
-            assert_ambiguous(&losses, &["names no decoded appearance"]);
+            assert_ambiguous(&losses, &["selects no decoded appearance"]);
         }
     }
     // Of two entries of the common form, the colour alone holds.
