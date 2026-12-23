@@ -145,6 +145,7 @@ pub(crate) fn decode(
                 ordinal,
                 displays: &displays,
                 primary,
+                embedded: false,
             };
             match partitions.admit(ctx, &source, &mut ir, &mut body.losses)? {
                 Some(admitted) if primary => {
@@ -187,6 +188,7 @@ pub(crate) fn decode(
                     ordinal,
                     displays: &std::collections::BTreeMap::new(),
                     primary: true,
+                    embedded: true,
                 };
                 if let Some(admitted) = partitions.admit(ctx, &source, &mut ir, &mut body.losses)? {
                     keys.extend(admitted.keys);
@@ -323,6 +325,8 @@ struct Source<'s, 'a> {
     /// Whether the partition holds the body state of its document, and not
     /// construction bodies only.
     primary: bool,
+    /// Whether an assembly embeds the document that holds the partition.
+    embedded: bool,
 }
 
 /// What an admitted partition states about its bodies.
@@ -369,6 +373,7 @@ impl Partitions {
             ordinal,
             displays,
             primary,
+            embedded,
         } = *source;
         // The losses of a partition that does not decode leave no body
         // to describe, so they join the report only with the partition.
@@ -443,6 +448,7 @@ impl Partitions {
                 stream,
                 &origin,
                 displays,
+                embedded,
                 &mut partition_losses,
             )?;
             candidate.finalize();

@@ -108,6 +108,7 @@ fn an_embedded_body_copy_is_an_instance_body_in_the_coordinates_of_its_document(
         &result,
         SolidEdgeLossCode::AssemblyEmbeddedBodyUnlinked
     ));
+    assert!(!charged(&result, SolidEdgeLossCode::BodyRoleAssumed));
     assert!(!charged(&result, SolidEdgeLossCode::BodiesPending));
     assert_valid(&result);
 }

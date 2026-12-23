@@ -688,13 +688,15 @@ struct FaceRead {
 /// The document of one partition, and the `res_linear` (metres) that each of
 /// its bodies stores. `displays` maps a body identifier to its body entry
 /// (§12.2); a body whose identifier it does not name has no stated display
-/// state or name.
+/// state or name. `embedded` says whether an assembly embeds the document that
+/// holds the partition (§9.17).
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     records: &PrimaryRecords<'_>,
     stream: u32,
     origin: &Origin,
     displays: &BTreeMap<u32, crate::parts_lite::Entry>,
+    embedded: bool,
     losses: &mut Vec<LossNote>,
 ) -> Result<(CadIr, BTreeMap<BodyId, Option<f64>>), CodecError> {
     let mut nodes = BTreeMap::new();
@@ -756,9 +758,11 @@ pub(crate) fn project(
             )));
         }
         let role = stated.map(|(number, _)| number);
-        if let Some(number) =
-            role.filter(|number| *number != ROLE_DESIGN && *number != ROLE_CONSTRUCTION)
-        {
+        let stated_use = |number: &u32| {
+            matches!(*number, ROLE_DESIGN | ROLE_CONSTRUCTION)
+                || (embedded && *number == ROLE_OCCURRENCE_COPY)
+        };
+        if let Some(number) = role.filter(|number| !stated_use(number)) {
             losses.push(SolidEdgeLossCode::BodyRoleAssumed.note(
                 if number == ROLE_OCCURRENCE_COPY {
                     format!("body role {number} is read as a copy of an occurrence body")
