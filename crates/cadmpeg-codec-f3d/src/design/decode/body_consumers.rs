@@ -9,6 +9,10 @@ use cadmpeg_core::CodecError;
 
 use crate::bytes::{take_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
+use crate::design::decode::meta::FEATURE_TIMELINE_TYPE_GUID;
+use crate::design::decode::scopes::base_feature::{
+    BODY_TO_COMPONENT_TYPE_GUID, PASTE_BODIES_TYPE_GUID,
+};
 use crate::design::decode::text::fixed_guid_end;
 use crate::layout::body_consumer_browser_node_prefix as node_prefix;
 use crate::layout::current_extrude_operation_fields as operation_fields;
@@ -23,10 +27,16 @@ pub(crate) const REMOVE_BODY_TYPE_GUID: &str = "4A782808-FBDD-4351-A10A-F7AE5693
 pub(crate) const EXTRUDE_TYPE_GUID: &str = "DD405BC2-D673-44F0-8833-5CB2A1C186C7";
 const EXTRUDE_TYPE_VERSION: u32 = 8;
 const OPERAND_GROUP_TYPE_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
+const BOUNDARY_FILL_TYPE_GUID: &str = "49004167-470D-4892-B50E-5C589B1486D2";
+/// The paste and body-to-component objects, each of which owns a `Base
+/// Feature` scope.
+const BODY_PLACEMENT_TYPE_GUIDS: [&str; 2] = [PASTE_BODIES_TYPE_GUID, BODY_TO_COMPONENT_TYPE_GUID];
+const BASE_FEATURE_TYPE_GUID: &str = "D7015B81-AB4D-4C89-BED7-AA4411E1964A";
 const LOCAL_REFERENCE_LEN: usize = 11;
 
 /// The Design entity suffix of each body whose hidden browser node a
-/// consuming scope selects, with the entity ids of the scopes that select it.
+/// consuming scope selects, with the entity ids of the scopes that select it
+/// and of the timeline items that own these scopes.
 pub(super) fn consumed_body_entities(
     root: View<'_>,
     meta: &MetaStream,
@@ -125,8 +135,8 @@ struct ConsumedNode {
 /// consumes its hidden participants only when another participant that it
 /// names stores hidden flag `0` or is `listed` in a Body container. A
 /// `Combine` whose runs read ends a selected body that its consumed-node run
-/// omits only where no other scope consumes the body; a `RemoveBody` scope that
-/// the `Combine` names is a part of the `Combine`.
+/// omits only where no other scope consumes the body. Each `RemoveBody` scope
+/// consumes for the item that owns it too.
 fn consumed_nodes(
     root: View<'_>,
     meta: &MetaStream,
@@ -255,26 +265,89 @@ fn consumed_nodes(
     let kept: Vec<_> = kept
         .into_iter()
         .filter(|kept| {
-            !consumed.iter().any(|other| {
-                other.entity == kept.entity
-                    && other.scope != kept.scope
-                    && !frames
-                        .get(&kept.scope)
-                        .is_some_and(|combine| names_record(bytes, *combine, other.scope))
-            })
+            !consumed
+                .iter()
+                .any(|other| other.entity == kept.entity && other.scope != kept.scope)
         })
         .collect();
     consumed.extend(kept);
+    let items = removal_items(bytes, meta, &frames);
+    let owned = consumed
+        .iter()
+        .flat_map(|named| {
+            items
+                .get(&named.scope)
+                .into_iter()
+                .flatten()
+                .map(|item| ConsumedNode {
+                    scope: *item,
+                    extrude: false,
+                    record: named.record,
+                    entity: named.entity,
+                    node: named.node,
+                })
+        })
+        .collect::<Vec<_>>();
+    consumed.extend(owned);
     Ok(consumed)
 }
 
-/// Whether the record at `frame` stores a local reference to `target`.
-fn names_record(bytes: &[u8], frame: PrimaryRecordFrame, target: u64) -> bool {
-    (frame.start..frame.member_end).any(|mut at| {
-        take_reference(bytes, &mut at)
-            .and_then(crate::bytes::Reference::into_local)
-            .is_some_and(|(named, _)| named == target)
-    })
+/// The timeline item that owns each `RemoveBody` scope that no timeline
+/// record lists: the one `Combine`, Boundary Fill, paste, or body-to-component
+/// record that names the scope by a same-segment reference. A scope that
+/// several of these records name has no owner. A paste or body-to-component
+/// object stands in the timeline as the `Base Feature` scope that it owns,
+/// which is given too.
+fn removal_items(
+    bytes: &[u8],
+    meta: &MetaStream,
+    frames: &HashMap<u64, PrimaryRecordFrame>,
+) -> HashMap<u64, BTreeSet<u64>> {
+    let of = |types: &[&str]| {
+        entities_of(meta, |guid| {
+            types.iter().any(|kind| kind.eq_ignore_ascii_case(guid))
+        })
+    };
+    let named_by = |record: u64| {
+        frames
+            .get(&record)
+            .and_then(|frame| bytes.get(frame.start..frame.member_end))
+            .map(|record| {
+                (0..record.len())
+                    .filter_map(|mut at| Some(take_reference(record, &mut at)?.into_local()?.0))
+                    .collect::<HashSet<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let mut removals = of(&[REMOVE_BODY_TYPE_GUID]);
+    if removals.is_empty() {
+        return HashMap::new();
+    }
+    for timeline in of(&[FEATURE_TIMELINE_TYPE_GUID]) {
+        let listed = named_by(timeline);
+        removals.retain(|removal| !listed.contains(removal));
+    }
+    let placements = of(&BODY_PLACEMENT_TYPE_GUIDS);
+    let base_features = of(&[BASE_FEATURE_TYPE_GUID]);
+    let items = of(&[COMBINE_TYPE_GUID, BOUNDARY_FILL_TYPE_GUID]);
+    let mut owners = HashMap::<u64, Vec<BTreeSet<u64>>>::new();
+    for item in items.union(&placements) {
+        let named = named_by(*item);
+        let mut owner = BTreeSet::from([*item]);
+        if placements.contains(item) {
+            owner.extend(named.intersection(&base_features));
+        }
+        for removal in named.intersection(&removals) {
+            owners.entry(*removal).or_default().push(owner.clone());
+        }
+    }
+    owners
+        .into_iter()
+        .filter_map(|(removal, owners)| {
+            let [owner]: [BTreeSet<u64>; 1] = owners.try_into().ok()?;
+            Some((removal, owner))
+        })
+        .collect()
 }
 
 /// The browser nodes of the bodies that an `Extrude` or `Combine` scope
