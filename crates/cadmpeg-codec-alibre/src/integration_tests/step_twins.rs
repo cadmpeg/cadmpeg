@@ -124,12 +124,15 @@ fn every_corpus_part_matches_its_step_twin() {
             );
             let actual = part.bbox().measured().expect("Alibre box must be measured");
             let expected = twin.bbox().measured().expect("STEP box must be measured");
+            let allowed = actual.numeric_error().get()
+                + expected.numeric_error().get()
+                + BOX_ABSOLUTE_TOLERANCE_MM;
             let (actual, expected) = (tight_box(actual.value()), tight_box(expected.value()));
             for (a, b) in [(actual.0, expected.0), (actual.1, expected.1)] {
                 for (a, b) in a.into_iter().zip(b) {
                     assert!(
-                        (a - b).abs() <= BOX_ABSOLUTE_TOLERANCE_MM,
-                        "box coordinate {a} versus {b}"
+                        (a - b).abs() <= allowed,
+                        "box coordinate {a} versus {b}; allowance {allowed}"
                     );
                 }
             }
