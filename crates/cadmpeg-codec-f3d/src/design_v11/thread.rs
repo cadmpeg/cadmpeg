@@ -199,16 +199,19 @@ fn named_by_hole<'a>(
     [stated, unstated]
 }
 
-/// The ids of the thread scopes whose hole feature states their thread in the
-/// suppression state of the scope. Such a scope has no feature of its own.
+/// The ids of the thread scopes whose hole feature states their thread, each
+/// with whether that feature also states their suppression state and result.
+/// The result of the hole is that of its thread; a suppressed pair has none.
+/// A stream with a thread scope without a construction gives `false`, because
+/// that scope can name the hole too.
 pub(super) fn stated_by_hole<'a>(
     features: &[Feature],
     stored: &[crate::design::features::Feature<'_>],
     scopes: &'a [DesignParameterScope],
-) -> BTreeSet<&'a str> {
+) -> BTreeMap<&'a str, bool> {
     let [stated, _] = named_by_hole(features, scopes);
     if stated.is_empty() {
-        return BTreeSet::new();
+        return BTreeMap::new();
     }
     let suppressed = stored
         .iter()
@@ -217,14 +220,40 @@ pub(super) fn stated_by_hole<'a>(
             Some((key, entry.suppressed))
         })
         .collect::<BTreeMap<_, _>>();
+    let unread = scopes
+        .iter()
+        .filter(|scope| {
+            scope.kind() == crate::records::feature::scope::DesignFeatureKind::Thread
+                && scope.thread_construction().is_none()
+        })
+        .filter_map(|scope| native_stream(&scope.id))
+        .collect::<BTreeSet<_>>();
+    let holes = scopes
+        .iter()
+        .filter_map(|scope| Some(((native_stream(&scope.id)?, scope.record_index), scope)))
+        .collect::<BTreeMap<_, _>>();
+    let no_state = |scope: &DesignParameterScope| {
+        scope.history_state_id().is_none() && scope.previous_history_state_id().is_none()
+    };
     stated
         .into_iter()
-        .filter(|(hole, thread)| {
-            let own = native_stream(&thread.id)
-                .and_then(|stream| suppressed.get(&(stream, thread.record_index)));
-            own == suppressed.get(hole)
+        .map(|((stream, hole), thread)| {
+            let own = suppressed.get(&(stream, thread.record_index));
+            let same_result =
+                holes
+                    .get(&(stream, hole))
+                    .zip(own)
+                    .is_some_and(|(scope, suppressed)| {
+                        if *suppressed {
+                            no_state(scope) && no_state(thread)
+                        } else {
+                            result_scope(scope, scopes).is_some_and(|result| result.id == thread.id)
+                        }
+                    });
+            let whole =
+                same_result && own == suppressed.get(&(stream, hole)) && !unread.contains(stream);
+            (thread.id.as_str(), whole)
         })
-        .map(|(_, thread)| thread.id.as_str())
         .collect()
 }
 

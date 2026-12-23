@@ -37,14 +37,24 @@ pub(super) fn report(
         .collect::<HashSet<_>>();
     let hole_threads =
         super::thread::stated_by_hole(&design.features, stored, &records.design_parameter_scopes);
-    let missing_scopes = stored
+    let missing = stored
         .iter()
         .map(|feature| feature.scope.id.as_str())
-        .filter(|scope| !stated_scopes.contains(scope) && !hole_threads.contains(scope))
+        .filter(|scope| !stated_scopes.contains(scope) && hole_threads.get(scope) != Some(&true))
+        .collect::<Vec<_>>();
+    let missing_scopes = missing.len();
+    let unstated_threads = missing
+        .iter()
+        .filter(|scope| hole_threads.contains_key(*scope))
         .count();
     if missing_scopes != 0 {
         losses.push(F3dLossCode::FeatureScopeUnprojected.note(format!(
-            "{missing_scopes} decoded feature scope(s) have no neutral construction-history feature."
+            "{missing_scopes} decoded feature scope(s) have no neutral construction-history feature.{}",
+            if unstated_threads == 0 {
+                String::new()
+            } else {
+                format!(" {unstated_threads} of them is a Thread whose suppression state or result the feature of its Hole does not state.")
+            }
         )));
     }
     let stated_parameters = design
