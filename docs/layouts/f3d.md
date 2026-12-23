@@ -15550,6 +15550,23 @@ Parsed by:
 | 7 | 4 | `record_index` | `u32` | little | spec | the indexed header with the conic's record index |
 | 11 | 8 | `zero_run` | `bytes[8]` | little | spec | the indexed header with the conic's record index, eight zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
 
+## `sketch_spline_carrier_head`
+
+Spec §3.1 · layout: byte offsets · size: 27 B
+
+Offsets are relative to the start of the class payload. The first reference follows at offset 27.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `carrier_reference` | `u64` | little | spec | It stores an eight-byte nullable carrier reference and then a nested sequence of its base type |
+| 8 | 4 | `class_tag_length` | `u32` | little | spec | nested header: `u32 3`, the three-byte decimal class tag, the u32 record index · value `3` |
+| 12 | 3 | `class_tag` | `bytes[3]` | little | spec | nested header: `u32 3`, the three-byte decimal class tag, the u32 record index |
+| 15 | 4 | `record_index` | `u32` | little | spec | nested header: `u32 3`, the three-byte decimal class tag, the u32 record index |
+| 19 | 8 | `zero_run` | `bytes[8]` | little | spec | eight zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+
 ## `sketch_item_relation_head`
 
 Spec §Records of a Sketch item · layout: byte offsets · size: 24 B

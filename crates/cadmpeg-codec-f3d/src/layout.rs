@@ -13184,6 +13184,26 @@ pub(crate) mod sketch_conic_curve_members_head {
     pub(crate) const ZERO_RUN: usize = 11;
 }
 
+/// Byte offsets for the `sketch_spline_carrier_head` record.
+///
+/// Spec §3.1. Record length 27 B.
+///
+/// ```text
+/// Offsets are relative to the start of the class payload. The first reference follows at offset 27.
+/// ```
+pub(crate) mod sketch_spline_carrier_head {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 27;
+    /// Offset of `class_tag_length` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const CLASS_TAG_LENGTH: usize = 8;
+    /// Offset of `class_tag` (`bytes[3]`). Spec §3.1.
+    pub(crate) const CLASS_TAG: usize = 12;
+    /// Offset of `record_index` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const RECORD_INDEX: usize = 15;
+    /// Offset of `zero_run` (`bytes[8]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 19;
+}
+
 /// Byte offsets for the `sketch_item_dimension_frame_linear` record.
 ///
 /// Spec §Records of a Sketch item. Record length 129 B.

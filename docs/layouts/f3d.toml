@@ -52954,6 +52954,52 @@ anchor = "the indexed header with the conic's record index, eight zero bytes"
 value = [0, 0, 0, 0, 0, 0, 0, 0]
 
 [[record]]
+name = "sketch_spline_carrier_head"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs"
+kind = "byte"
+section = "3.1"
+anchor = "The class payload of a sketch NURBS curve"
+size = 27
+note = "Offsets are relative to the start of the class payload. The first reference follows at offset 27."
+
+[[record.field]]
+name = "carrier_reference"
+offset = 0
+type = "u64"
+source = "spec"
+anchor = "It stores an eight-byte nullable carrier reference and then a nested sequence of its base type"
+
+[[record.field]]
+name = "class_tag_length"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "nested header: `u32 3`, the three-byte decimal class tag, the u32 record index"
+value = 3
+
+[[record.field]]
+name = "class_tag"
+offset = 12
+type = "bytes[3]"
+source = "spec"
+anchor = "nested header: `u32 3`, the three-byte decimal class tag, the u32 record index"
+
+[[record.field]]
+name = "record_index"
+offset = 15
+type = "u32"
+source = "spec"
+anchor = "nested header: `u32 3`, the three-byte decimal class tag, the u32 record index"
+
+[[record.field]]
+name = "zero_run"
+offset = 19
+type = "bytes[8]"
+source = "spec"
+anchor = "eight zero bytes"
+value = [0, 0, 0, 0, 0, 0, 0, 0]
+
+[[record]]
 name = "sketch_item_relation_head"
 kind = "byte"
 section = "Records of a Sketch item"

@@ -5823,11 +5823,15 @@ pub(crate) fn sketch_nurbs_members(
 /// The members in the layout with (`state_word`) or without the u32 of carrier
 /// version 4 after the fit tolerance.
 fn sketch_nurbs_layout(bytes: &[u8], base: usize, state_word: bool) -> Option<SketchNurbsMembers> {
-    let head = bytes.get(base..base.checked_add(27)?)?;
-    if View::u32_le_at(head, 8) != Some(3) || head[19..] != [0; 8] {
+    use crate::layout::sketch_spline_carrier_head as head;
+
+    let fields = bytes.get(base..base.checked_add(head::LEN)?)?;
+    if View::u32_le_at(fields, head::CLASS_TAG_LENGTH) != Some(3)
+        || fields[head::ZERO_RUN..] != [0; 8]
+    {
         return None;
     }
-    let mut at = base + head.len();
+    let mut at = base + head::LEN;
     take_local_target(bytes, &mut at)??;
     if bytes.get(at..at + 4)? != [0; 4] {
         return None;
@@ -5861,7 +5865,10 @@ fn sketch_nurbs_carrier_version(
     meta: &crate::metastream::MetaStream,
     payload: &[u8],
 ) -> Option<u32> {
-    let class_tag = std::str::from_utf8(payload.get(133 + 12..133 + 15)?).ok()?;
+    use crate::layout::sketch_spline_carrier_head as head;
+
+    let class_tag =
+        std::str::from_utf8(payload.get(133 + head::CLASS_TAG..133 + head::RECORD_INDEX)?).ok()?;
     let class_tag =
         crate::records::references::DesignClassTag::try_from(class_tag.to_owned()).ok()?;
     let (_, carrier) = super::meta::dynamic_type(meta, &class_tag)?;
