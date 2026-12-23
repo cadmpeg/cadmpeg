@@ -47,8 +47,8 @@ fn edge_operand<'a>(
     }))
 }
 
-/// The rule thickness in millimetres of a scope whose settings override no rule
-/// control.
+/// The rule thickness in millimetres of a scope whose settings set no mask bit
+/// and do not override the bend radius.
 fn inherited_thickness(
     scope: &DesignParameterScope,
     record: u32,
@@ -59,7 +59,7 @@ fn inherited_thickness(
             && settings.record_index == u64::from(record)
             && settings.owner_record_index == u64::from(scope.record_index)
     }))
-    .filter(|settings| settings.mask == 0)?;
+    .filter(|settings| settings.mask == 0 && !settings.overrides_bend_radius())?;
     Some(settings.rule_thickness?.get() * 10.0)
 }
 

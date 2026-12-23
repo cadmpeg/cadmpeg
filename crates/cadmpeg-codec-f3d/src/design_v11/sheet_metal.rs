@@ -805,8 +805,8 @@ pub(super) fn edge_flange(
         Frame::Classed(stored) if stored.resolved_bend_radius.is_some());
     let rule = rule(stored.settings, source);
     let (stored_radius, ruled) = match (resolved, overridden) {
-        (true, _) => (stored.radius, false),
-        (false, true) => (None, false),
+        (_, true) => (None, false),
+        (true, false) => (stored.radius, false),
         (false, false) => (stored.radius, ruled),
     };
     let radius = bend_radius(stored_radius, ruled, source);

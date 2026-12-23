@@ -90,10 +90,15 @@ fn settings_rule_checks_versioned_optional_slots_and_owner_boundary() {
 }
 
 #[test]
-fn settings_rule_scans_a_version_three_frame_that_stores_its_mask_first() {
+fn settings_rule_assumes_a_version_three_frame_that_differs_from_the_stored_order() {
     for typed_references in [false, true] {
-        for (mask_first, ambiguous) in [(false, false), (false, true), (true, false), (true, true)]
-        {
+        for (mask_first, ambiguous, tail) in [
+            (false, false, [1, 0, 0]),
+            (false, true, [1, 0, 0]),
+            (true, false, [1, 0, 0]),
+            (true, true, [1, 0, 0]),
+            (false, false, [1, 1, 0]),
+        ] {
             let mut bytes = Vec::new();
             indexed_header(&mut bytes, *b"000", 30);
             bytes.extend([0; 10]);
@@ -110,7 +115,7 @@ fn settings_rule_scans_a_version_three_frame_that_stores_its_mask_first() {
             if ambiguous {
                 reference(&mut bytes, 61, typed_references.then_some(RULE_GUID));
             }
-            bytes.extend([1, 0, 0]);
+            bytes.extend(tail);
             reference(
                 &mut bytes,
                 31,
@@ -129,7 +134,7 @@ fn settings_rule_scans_a_version_three_frame_that_stores_its_mask_first() {
             let records = IndexedRecordOffsets::build(&bytes);
             assert_eq!(
                 settings_rule(&bytes, &records, &types, 30, 80, UNFOLD_GUID),
-                (!ambiguous).then_some((60, mask_first))
+                (!ambiguous).then_some((60, mask_first || tail != [1, 0, 0]))
             );
             assert_eq!(
                 settings_rule(&bytes, &records, &types, 30, 81, UNFOLD_GUID),
@@ -142,6 +147,27 @@ fn settings_rule_scans_a_version_three_frame_that_stores_its_mask_first() {
             );
         }
     }
+}
+
+#[test]
+fn a_mask_first_frame_of_version_three_names_a_rule_of_any_version() {
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"000", 30);
+    bytes.extend([0; 10]);
+    bytes.extend(4_u32.to_le_bytes());
+    bytes.extend([0; 9]);
+    reference(&mut bytes, 60, None);
+    bytes.extend([0; 2]);
+    reference(&mut bytes, 31, None);
+    bytes.push(0);
+    reference(&mut bytes, 80, None);
+    indexed_header(&mut bytes, *b"001", 30);
+    let types = HashMap::from([(30, (SETTINGS_GUID, 3)), (60, (RULE_GUID, 2))]);
+    let records = IndexedRecordOffsets::build(&bytes);
+    assert_eq!(
+        settings_rule(&bytes, &records, &types, 30, 80, UNFOLD_GUID),
+        Some((60, true))
+    );
 }
 
 #[test]
