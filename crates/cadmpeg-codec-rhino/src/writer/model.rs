@@ -1,3 +1,4 @@
+use cadmpeg_ir::codec::write::required_edge_ends;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -528,7 +529,7 @@ impl<'a> WritableModel<'a> {
                                 "planar sheet cannot reuse an edge in one loop".into(),
                             ));
                         }
-                        let ends = super::edge_ends(edge)?;
+                        let ends = required_edge_ends("Rhino", edge)?;
                         let start = if coedge.sense == Sense::Forward {
                             &ends.start
                         } else {
@@ -559,7 +560,10 @@ impl<'a> WritableModel<'a> {
             .partition(|edge| super::is_singular_edge(edge));
         let mut singular = BTreeMap::new();
         for edge in singular_edges {
-            let vertex = resolve(&vertex_positions, super::edge_ends(edge)?.start.as_str())?;
+            let vertex = resolve(
+                &vertex_positions,
+                required_edge_ends("Rhino", edge)?.start.as_str(),
+            )?;
             singular.insert(edge.id.as_str(), (vertex, edge));
         }
         let edge_positions = positions(ordered_edges.iter().map(|edge| edge.id.as_str()))?;
@@ -708,7 +712,7 @@ impl<'a> WritableModel<'a> {
                     )))
                 }
             };
-            let ends = super::edge_ends(edge)?;
+            let ends = required_edge_ends("Rhino", edge)?;
             let start = resolve(&vertex_positions, ends.start.as_str())?;
             let end = resolve(&vertex_positions, ends.end.as_str())?;
             let tolerance = stated_write_tolerance(edge.tolerance, ir);

@@ -4854,18 +4854,6 @@ fn is_singular_edge(edge: &cadmpeg_ir::topology::Edge) -> bool {
             .is_some_and(|ends| ends.start == ends.end)
 }
 
-/// The two vertices that bound an edge. A Rhino Brep edge names both.
-fn edge_ends(
-    edge: &cadmpeg_ir::topology::Edge,
-) -> Result<&cadmpeg_ir::topology::EdgeEnds, CodecError> {
-    edge.ends.as_ref().ok_or_else(|| {
-        CodecError::NotImplemented(format!(
-            "Rhino writer does not encode edge {} with no vertex",
-            edge.id
-        ))
-    })
-}
-
 fn unit_color_channel(value: f64) -> Result<u8, CodecError> {
     cadmpeg_core::convert::truncate_f64_to_u8((value * 255.0).round())
         .ok_or_else(|| CodecError::Malformed("color channel is outside byte range".into()))

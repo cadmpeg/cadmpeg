@@ -383,9 +383,11 @@ where
     listed(ExportLossCode::ValueUnwritable, format, reason, ids)
 }
 
-/// One note of `code` that lists every entry of `ids`, sorted, after their
-/// count.
-fn listed<I, S>(code: ExportLossCode, format: &str, reason: &str, ids: I) -> Option<LossNote>
+/// The message of a write loss that states what the `format` writer does,
+/// `reason`, for each entry of `ids`, listed sorted after their count. `None`
+/// when `ids` is empty.
+#[must_use]
+pub fn listed_message<I, S>(format: &str, reason: &str, ids: I) -> Option<String>
 where
     I: IntoIterator<Item = S>,
     S: Into<String>,
@@ -396,11 +398,21 @@ where
     }
     ids.sort_unstable();
     ids.dedup();
-    Some(code.note(format!(
+    Some(format!(
         "the {format} write {reason} ({}): {}",
         ids.len(),
         ids.join(", ")
-    )))
+    ))
+}
+
+/// One note of `code` that lists every entry of `ids`, sorted, after their
+/// count.
+fn listed<I, S>(code: ExportLossCode, format: &str, reason: &str, ids: I) -> Option<LossNote>
+where
+    I: IntoIterator<Item = S>,
+    S: Into<String>,
+{
+    listed_message(format, reason, ids).map(|message| code.note(message))
 }
 
 /// `export:value.quantized`: the writer writes these values at a coarser

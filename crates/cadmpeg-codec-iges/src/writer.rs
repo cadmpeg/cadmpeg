@@ -17,6 +17,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::codec::write::edge_ranges::open_edge_ranges;
+use cadmpeg_ir::codec::write::required_edge_ends;
 use cadmpeg_ir::codec::write::{
     output_empty, record_invalid, ArenaCoverage, ArenaDisposition, ArenaDispositions, ExportBody,
     NativeDispositions, WritePath,
@@ -1593,19 +1594,6 @@ fn has_brep_topology(ir: &CadIr) -> bool {
     shell_face_counts.values().any(|count| *count > 1)
 }
 
-/// The two vertices that bound an edge. IGES bounds every edge it writes by
-/// two vertices.
-fn edge_ends(
-    edge: &cadmpeg_ir::topology::Edge,
-) -> Result<&cadmpeg_ir::topology::EdgeEnds, CodecError> {
-    edge.ends.as_ref().ok_or_else(|| {
-        CodecError::NotImplemented(format!(
-            "IGES writer does not encode edge {} with no vertex",
-            edge.id
-        ))
-    })
-}
-
 fn procedural_reduction_losses(index: &TopologyIndex<'_>) -> Result<Vec<LossNote>, CodecError> {
     let ir = index.ir;
     let mut surface_count = 0;
@@ -2602,7 +2590,7 @@ fn brep_entities(
                         CodecError::malformed(format_args!("IGES B-rep edge {edge_id} is missing"))
                     })?;
                     let curve_index = edge_curve_indices[edge_id];
-                    let ends = edge_ends(edge)?;
+                    let ends = required_edge_ends("IGES", edge)?;
                     let start_index = vertex_indices[ends.start.as_str()];
                     let end_index = vertex_indices[ends.end.as_str()];
                     write!(
@@ -3999,7 +3987,7 @@ fn validate_trimmed_sheet_topology<'a>(
                             &flatten_curve(solved_curve(curve)?)?,
                         )?)
                     })?;
-                    let ends = edge_ends(edge)?;
+                    let ends = required_edge_ends("IGES", edge)?;
                     let start_vertex = index
                         .vertices
                         .get(ends.start.as_str())
@@ -7308,7 +7296,7 @@ fn curve_reference_span_inner(
                                 )));
                             }
                         }
-                        let ends = edge_ends(edge)?;
+                        let ends = required_edge_ends("IGES", edge)?;
                         let start = point_position(ir, &vertex_point_id(ir, &ends.start)?)?.get();
                         let end = point_position(ir, &vertex_point_id(ir, &ends.end)?)?.get();
                         let edge_tolerance = edge_topology_tolerance(ir, edge)?;
@@ -7842,7 +7830,7 @@ fn edge_span(
             edge.id
         )));
     }
-    let ends = edge_ends(edge)?;
+    let ends = required_edge_ends("IGES", edge)?;
     let start = point_position(records, &vertex_point_id(records, &ends.start)?)?.get();
     let end = point_position(records, &vertex_point_id(records, &ends.end)?)?.get();
     if matches!(
