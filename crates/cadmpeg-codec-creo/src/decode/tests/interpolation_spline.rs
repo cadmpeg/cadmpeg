@@ -342,7 +342,7 @@ fn extrusion_profiles_require_one_oppositely_oriented_hole() {
     assert!(outer_area > 0.0);
     assert!(profiles[1].area() < 0.0);
 
-    assert!(ordered_extrusion_profiles(
+    let same_winding = ordered_extrusion_profiles(
         &ctx,
         vec![
             rectangle([-2.0, -2.0], [2.0, 2.0], false),
@@ -351,7 +351,15 @@ fn extrusion_profiles_require_one_oppositely_oriented_hole() {
         &mut LaneRefusals::new(),
     )
     .expect("order the extrusion profiles")
-    .is_none());
+    .expect("outer and hole with one direction");
+    assert_eq!(same_winding[0].entities(), &outer);
+    assert!((same_winding[1].area() + 4.0).abs() < 1.0e-12);
+    for (index, entity) in same_winding[1].entities().iter().enumerate() {
+        assert_eq!(
+            entity.end(),
+            same_winding[1].entities()[(index + 1) % 4].start()
+        );
+    }
     assert!(ordered_extrusion_profiles(
         &ctx,
         vec![

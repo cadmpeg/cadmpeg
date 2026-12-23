@@ -82,17 +82,29 @@ fn all_pairs_ordered(ctx: &DecodeContext<'_>, profiles: Vec<ExtrusionProfile>) -
             .expect("validate")?,
         );
     }
-    let outer_area = validated[*outer].area();
-    if validated.iter().enumerate().any(|(index, profile)| {
-        index != *outer && profile.area().is_sign_positive() == outer_area.is_sign_positive()
-    }) {
-        return None;
-    }
     validated.swap(0, *outer);
+    let outer_positive = validated[0].area().is_sign_positive();
     Some(
         validated
             .into_iter()
-            .map(|profile| (profile.entities().clone(), profile.area()))
+            .enumerate()
+            .map(|(index, profile)| {
+                if index == 0 || profile.area().is_sign_positive() != outer_positive {
+                    return (profile.entities().clone(), profile.area());
+                }
+                let reversed = profile
+                    .entities()
+                    .iter()
+                    .rev()
+                    .map(|entity| {
+                        let geometry = entity.geometry().to_sketch().expect("section geometry");
+                        ProfileEntity::new(ctx, geometry, !entity.reversed())
+                            .expect("construct the profile entity")
+                            .expect("finite endpoints")
+                    })
+                    .collect();
+                (reversed, -profile.area())
+            })
             .collect(),
     )
 }

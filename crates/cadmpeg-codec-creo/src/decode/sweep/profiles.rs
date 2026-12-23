@@ -589,6 +589,10 @@ impl ProfileEntity {
     pub(super) fn reversed(&self) -> bool {
         self.reversed
     }
+    fn reverse(&mut self) {
+        self.reversed = !self.reversed;
+        std::mem::swap(&mut self.start, &mut self.end);
+    }
     pub(in super::super) fn start(&self) -> [f64; 2] {
         let point = self.start.get();
         [point.u, point.v]
@@ -606,6 +610,15 @@ pub(in super::super) struct ValidatedProfile {
 }
 
 impl ValidatedProfile {
+    /// Traverses the profile in the opposite direction.
+    fn reverse(&mut self) {
+        self.entities.reverse();
+        for entity in &mut self.entities {
+            entity.reverse();
+        }
+        self.area = self.area.negated();
+    }
+
     #[cfg(test)]
     fn new(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -1962,8 +1975,9 @@ fn inner_profiles_nest(
 
 /// Order a profile set as one outer profile followed by its holes, when no
 /// two segments meet away from their shared endpoints, exactly one profile
-/// contains the others, no hole contains another, and every hole winds
-/// against the outer profile.
+/// contains the others, and no hole contains another. A hole that winds with
+/// the outer profile is reversed, because the direction of a saved section
+/// curve does not state which side of it has material.
 ///
 /// Validation that stops at a local cap returns `None` and records the cap in
 /// `refusal`.
@@ -2090,13 +2104,13 @@ fn order_validated_profiles(
         validated.push(profile);
     }
     let mut profiles = validated;
-    let outer_area = profiles[outer].area();
-    if profiles.iter().enumerate().any(|(index, profile)| {
-        index != outer && profile.area().is_sign_positive() == outer_area.is_sign_positive()
-    }) {
-        return Ok(None);
-    }
     profiles.swap(0, outer);
+    let outer_positive = profiles[0].area().is_sign_positive();
+    for hole in &mut profiles[1..] {
+        if hole.area().is_sign_positive() == outer_positive {
+            hole.reverse();
+        }
+    }
     Ok(Some(profiles))
 }
 
