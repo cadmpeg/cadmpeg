@@ -411,8 +411,11 @@ pub(crate) fn project(
     let mut folders_dropped = order::regeneration_order(&mut timeline, &[], orders());
     let mut entries = parameters::Entries::new(histories, parameter_histories, &timeline)?;
     losses.extend(entries.outside(&read.parameters));
+    let mut decoded = parameters::Decoded::new(&read.parameters, lanes, configuration_maps);
+    decoded.hold_companion_dimensions(histories, lanes);
+    decoded.repeat_dimensions(histories);
     let mut readings = parameters::Readings::new(
-        parameters::Decoded::new(&read.parameters, lanes, configuration_maps),
+        decoded,
         length,
         length_places,
         equations::stored_values(&managers, active, &timeline.features, |feature, name| {
@@ -650,7 +653,7 @@ pub(crate) fn project(
     );
     let mut sketches = typed.sketches;
     let names = typed.names;
-    let inferred = typed.inferred;
+    let mut inferred = typed.inferred;
     let mut group = group(std::mem::take(&mut sketches.outside));
     if let Some((_, members)) = &mut group {
         suppression.base(&configurations, members);
@@ -907,6 +910,41 @@ pub(crate) fn project(
                 &timeline.features,
                 &between.blend_unavailable,
             ));
+            let mut unread = typed.unread.clone();
+            let settled = states::booleans::settle(
+                &mut timeline.features,
+                &states::booleans::Settled {
+                    evaluations: states
+                        .evaluations
+                        .iter()
+                        .chain(&between.evaluations)
+                        .collect(),
+                    configuration: configurations.active.as_ref(),
+                    current: (&at, &bodies),
+                },
+                &mut unread,
+                |feature| {
+                    let native = feature
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str);
+                    histories
+                        .iter()
+                        .flat_map(|history| &history.features)
+                        .find(|record| Some(record.id.as_str()) == native)
+                        .is_some_and(ops::adds_material)
+                },
+            );
+            if !settled.is_empty() {
+                let noted = ops::operand_note(&typed.unread);
+                losses.retain(|loss| Some(loss) != noted.as_ref());
+                losses.extend(ops::operand_note(&unread));
+                inferred.extend(
+                    settled
+                        .into_iter()
+                        .map(|feature| (feature, ops::BOOLEAN_FIELD)),
+                );
+            }
             (states, between)
         } else {
             (

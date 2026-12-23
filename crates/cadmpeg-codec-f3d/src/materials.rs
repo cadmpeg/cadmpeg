@@ -2064,7 +2064,7 @@ fn collect_body_appearances(
         return Ok(out);
     }
     let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes);
-    let mut stream_strings = None;
+    let mut stream_appearances = None;
     let mut owned = BTreeSet::new();
     for frame in crate::metastream::primary_record_frames(metadata, bytes.len())? {
         if let Some(version) = bodies.get(&frame.entity_id) {
@@ -2101,15 +2101,24 @@ fn collect_body_appearances(
                 out.material.push((frame.entity_id, token));
             }
         } else if occurrences.contains(&frame.entity_id) {
-            let strings = stream_strings.get_or_insert_with(|| lp_utf16_strings(bytes));
-            out.set
-                .extend(marked_visual_tokens(strings).filter_map(|(index, visual)| {
-                    (frame.start..frame.end)
-                        .contains(&strings[index].0)
-                        .then(|| body_node_candidate(strings, index, &nodes))
-                        .flatten()
-                        .map(|entity| (entity, visual))
-                }));
+            let entries = stream_appearances.get_or_insert_with(|| {
+                let strings = lp_utf16_strings(bytes);
+                let mut window = BodyNodeWindow::new(&strings, &nodes);
+                let entries = marked_visual_tokens(&strings)
+                    .filter_map(|(index, visual)| {
+                        let entity = window.candidate(index)?;
+                        Some((strings[index].0, (entity, visual)))
+                    })
+                    .collect::<Vec<_>>();
+                entries
+            });
+            let first = entries.partition_point(|(offset, _)| *offset < frame.start);
+            out.set.extend(
+                entries[first..]
+                    .iter()
+                    .take_while(|(offset, _)| *offset < frame.end)
+                    .map(|(_, pair)| pair.clone()),
+            );
         }
     }
     out.owner_assumed.retain(|given| !owned.contains(given));
@@ -2124,12 +2133,13 @@ fn body_record_appearances(
     nodes: &std::collections::HashMap<String, u64>,
 ) -> Vec<(u64, DesignVisualToken)> {
     let own = stored_appearance(strings).map(|(visual, _)| visual);
+    let mut window = BodyNodeWindow::new(strings, nodes);
     marked_visual_tokens(strings)
         .filter_map(|(index, visual)| {
             let entity = if Some(index) == own {
                 record_node_candidate(strings, index, nodes)
             } else {
-                body_node_candidate(strings, index, nodes)
+                window.candidate(index)
             };
             entity.map(|entity| (entity, visual))
         })
@@ -2139,18 +2149,22 @@ fn body_record_appearances(
 /// The index of the library identifier of the physical material: the one before
 /// the first physical-material token.
 fn named_physical_library(strings: &[(usize, String)]) -> Option<usize> {
-    let is_token = |value: &str| {
-        value
+    strings.windows(2).position(names_physical_material)
+}
+
+/// Whether `pair` is a library identifier and a physical-material token.
+fn names_physical_material(pair: &[(usize, String)]) -> bool {
+    let [(_, library), (_, token)] = pair else {
+        return false;
+    };
+    names_guid(library)
+        && token
             .strip_prefix("Prism")
-            .unwrap_or(value)
+            .unwrap_or(token)
             .strip_prefix("Material-")
             .is_some_and(|number| {
                 !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
             })
-    };
-    strings
-        .windows(2)
-        .position(|pair| names_guid(&pair[0].1) && is_token(&pair[1].1))
 }
 
 fn names_guid(value: &str) -> bool {
@@ -2264,55 +2278,113 @@ pub(crate) fn browser_body_appearances(
     )
 }
 
-/// The browser-node entity the strings before one visual token name.
-///
-/// `visual_index` is the index of the visual token itself, which
-/// `marked_visual_tokens` proved is the string before the marker. The
-/// candidate window is the strings between the physical-material library
-/// identifier and that token, so the token's own index bounds it and no index
-/// is derived twice.
-fn body_node_candidate(
-    strings: &[(usize, String)],
-    visual_index: usize,
-    nodes: &std::collections::HashMap<String, u64>,
-) -> Option<u64> {
-    let marker = physical_library_before(&strings[..=visual_index])?;
-    sole_node(&strings[..visual_index], marker, nodes)
+/// The browser-node entities a run of strings names.
+#[derive(Clone, Copy)]
+enum NamedEntity {
+    None,
+    One(u64),
+    Several,
 }
 
-/// As [`body_node_candidate`], for the visual token of the body in the strings
-/// of one body-presentation record. Without a known physical-material library
-/// identifier, every string of the record before the token counts.
+/// The first string of the candidate window that the library identifier at
+/// `library` opens: the third string before it.
+fn window_start(library: usize) -> usize {
+    library - library.min(3)
+}
+
+/// The candidate window of successive visual tokens: the three strings before
+/// the library identifier of the physical material, and every string from it
+/// to the token, which is outside the window. The identifier is the last one of
+/// the standard library at or before the token, or else the first one before a
+/// physical-material token.
+struct BodyNodeWindow<'a> {
+    strings: &'a [(usize, String)],
+    nodes: &'a std::collections::HashMap<String, u64>,
+    /// The end of the window.
+    end: usize,
+    /// The entities the window names, where an identifier opens one.
+    named: Option<NamedEntity>,
+}
+
+impl<'a> BodyNodeWindow<'a> {
+    fn new(
+        strings: &'a [(usize, String)],
+        nodes: &'a std::collections::HashMap<String, u64>,
+    ) -> Self {
+        Self {
+            strings,
+            nodes,
+            end: 0,
+            named: None,
+        }
+    }
+
+    /// The one entity the window of the token at `visual_index` names. The
+    /// indexes of successive calls do not decrease.
+    fn candidate(&mut self, visual_index: usize) -> Option<u64> {
+        for index in self.end..=visual_index {
+            if self.strings[index].1 == crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID {
+                self.open(index, index);
+            } else if self.named.is_none()
+                && index > 0
+                && names_physical_material(&self.strings[index - 1..=index])
+            {
+                self.open(index - 1, index);
+            }
+            if index < visual_index {
+                self.include(index);
+            }
+        }
+        self.end = visual_index;
+        match self.named {
+            Some(NamedEntity::One(entity)) => Some(entity),
+            Some(NamedEntity::None | NamedEntity::Several) | None => None,
+        }
+    }
+
+    /// Opens the window of the identifier at `library`, up to `end`.
+    fn open(&mut self, library: usize, end: usize) {
+        self.named = Some(NamedEntity::None);
+        for index in window_start(library)..end {
+            self.include(index);
+        }
+    }
+
+    fn include(&mut self, index: usize) {
+        let Some(named) = &mut self.named else {
+            return;
+        };
+        if matches!(named, NamedEntity::Several) {
+            return;
+        }
+        let Some(&entity) = self.nodes.get(&self.strings[index].1.to_ascii_lowercase()) else {
+            return;
+        };
+        *named = match *named {
+            NamedEntity::None => NamedEntity::One(entity),
+            NamedEntity::One(previous) if previous == entity => NamedEntity::One(entity),
+            NamedEntity::One(_) | NamedEntity::Several => NamedEntity::Several,
+        };
+    }
+}
+
+/// The one browser-node entity that the strings before the visual token of the
+/// body in a body-presentation record name: those of a [`BodyNodeWindow`], or
+/// every one where the record has no library identifier of a physical material.
 fn record_node_candidate(
     strings: &[(usize, String)],
     visual_index: usize,
     nodes: &std::collections::HashMap<String, u64>,
 ) -> Option<u64> {
-    let marker = physical_library_before(&strings[..=visual_index]).unwrap_or(0);
-    sole_node(&strings[..visual_index], marker, nodes)
-}
-
-/// The last standard library identifier of a physical material among
-/// `strings`, or the one of a user library.
-fn physical_library_before(strings: &[(usize, String)]) -> Option<usize> {
-    strings
+    let read = &strings[..=visual_index];
+    let library = read
         .iter()
         .rposition(|(_, value)| value == crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID)
-        .or_else(|| named_physical_library(strings))
-}
-
-/// The one browser-node entity that the three strings before `marker` and
-/// every string from it on name.
-fn sole_node(
-    strings: &[(usize, String)],
-    marker: usize,
-    nodes: &std::collections::HashMap<String, u64>,
-) -> Option<u64> {
-    let mut named = strings
+        .or_else(|| named_physical_library(read))
+        .unwrap_or(0);
+    let mut named = strings[window_start(library)..visual_index]
         .iter()
-        .enumerate()
-        .filter(|(ordinal, _)| ordinal + 3 >= marker)
-        .filter_map(|(_, (_, value))| nodes.get(&value.to_ascii_lowercase()).copied());
+        .filter_map(|(_, value)| nodes.get(&value.to_ascii_lowercase()).copied());
     let first = named.next()?;
     named.all(|entity| entity == first).then_some(first)
 }

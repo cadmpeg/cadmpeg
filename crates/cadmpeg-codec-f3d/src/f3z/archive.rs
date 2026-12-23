@@ -13,6 +13,7 @@ use serde::Deserialize;
 use crate::container::ContainerScan;
 use crate::loss::F3dLossCode;
 use crate::xref::lineage::LineageMembers;
+use crate::xref::message_name;
 
 const MANIFEST_ENTRY: &str = "Manifest.json";
 const DESIGN_DESCRIPTION_ENTRY: &str = "DesignDescription.json";
@@ -72,42 +73,53 @@ pub(super) fn document_identities(
     let description = ctx.parse_json_value(text, "read F3Z document identities")?;
     let mut identities = BTreeMap::<String, ExternalDocument>::new();
     let mut conflicts = std::collections::BTreeSet::new();
-    if let Some(graphs) = description
+    let objects = description
         .pointer("/designDescription/designGraphs")
         .and_then(serde_json::Value::as_array)
-    {
-        for graph in graphs {
-            if let Some(objects) = graph
+        .into_iter()
+        .flatten()
+        .filter_map(|graph| {
+            graph
                 .get("designObjects")
                 .and_then(serde_json::Value::as_array)
-            {
-                for object in objects {
-                    let Some(path) = object
-                        .get("relativePath")
-                        .and_then(serde_json::Value::as_str)
-                    else {
-                        continue;
-                    };
-                    let identity = ExternalDocument {
-                        document_id: object
-                            .get("lineage")
-                            .and_then(serde_json::Value::as_str)
-                            .and_then(NonBlankString::new),
-                        version: object
-                            .get("about")
-                            .and_then(serde_json::Value::as_str)
-                            .and_then(NonBlankString::new),
-                        ..ExternalDocument::default()
-                    };
-                    let previous = identities.entry(path.to_owned()).or_default();
-                    for (field, stored, incoming) in [
-                        ("lineage", &mut previous.document_id, identity.document_id),
-                        ("about", &mut previous.version, identity.version),
-                    ] {
-                        merge_identity_field(path, field, stored, incoming, &mut conflicts, losses);
-                    }
-                }
-            }
+        })
+        .flatten()
+        .filter_map(|object| {
+            let path = object
+                .get("relativePath")
+                .and_then(serde_json::Value::as_str)?;
+            Some((path, object))
+        });
+    let paths = objects
+        .clone()
+        .map(|(path, _)| path)
+        .collect::<std::collections::BTreeSet<_>>();
+    for (path, object) in objects {
+        let identity = ExternalDocument {
+            document_id: object
+                .get("lineage")
+                .and_then(serde_json::Value::as_str)
+                .and_then(NonBlankString::new),
+            version: object
+                .get("about")
+                .and_then(serde_json::Value::as_str)
+                .and_then(NonBlankString::new),
+            ..ExternalDocument::default()
+        };
+        let previous = identities.entry(path.to_owned()).or_default();
+        for (field, stored, incoming) in [
+            ("lineage", &mut previous.document_id, identity.document_id),
+            ("about", &mut previous.version, identity.version),
+        ] {
+            merge_identity_field(
+                path,
+                &paths,
+                field,
+                stored,
+                incoming,
+                &mut conflicts,
+                losses,
+            );
         }
     }
     Ok(identities)
@@ -115,6 +127,7 @@ pub(super) fn document_identities(
 
 fn merge_identity_field(
     path: &str,
+    paths: &std::collections::BTreeSet<&str>,
     field: &str,
     stored: &mut Option<cadmpeg_core::text::NonBlankString>,
     incoming: Option<cadmpeg_core::text::NonBlankString>,
@@ -127,8 +140,9 @@ fn merge_identity_field(
     }
     match (stored.as_ref(), incoming) {
         (Some(previous), Some(value)) if previous != &value => {
+            let name = message_name(path, paths.iter().copied());
             losses.push(F3dLossCode::XrefArchiveIdentityDisagrees.note(format!(
-                "{path}: conflicting {field} identities {previous:?} and {value:?}; the member supplies its own {field}"
+                "{name}: conflicting {field} identities {previous:?} and {value:?}; the member supplies its own {field}"
             )));
             *stored = None;
             conflicts.insert(key);
@@ -588,6 +602,7 @@ mod tests {
             let mut losses = Vec::new();
             merge_identity_field(
                 "target.f3d",
+                &std::collections::BTreeSet::new(),
                 "lineage",
                 &mut stored,
                 incoming,
@@ -607,6 +622,7 @@ mod tests {
         for value in ["urn:lineage:second", "urn:lineage:first"] {
             merge_identity_field(
                 "target.f3d",
+                &std::collections::BTreeSet::new(),
                 "lineage",
                 &mut stored,
                 NonBlankString::new(value),

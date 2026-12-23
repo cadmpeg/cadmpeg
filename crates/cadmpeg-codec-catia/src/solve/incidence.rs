@@ -1052,11 +1052,10 @@ impl FaceFactorGraph {
         initial: impl IntoIterator<Item = usize>,
         budget: &WorkBudget,
     ) -> Option<bool> {
-        let mut queue = VecDeque::new();
-        for arc in initial {
-            queue.push_back(arc);
-        }
+        let mut queue = initial.into_iter().collect::<VecDeque<usize>>();
+        let mut queued = queue.iter().copied().collect::<HashSet<usize>>();
         while let Some(arc_index) = queue.pop_front() {
+            queued.remove(&arc_index);
             let arc = &self.arcs[arc_index];
             let mut changed = false;
             for (configuration, supports) in arc.supports.iter().enumerate() {
@@ -1084,7 +1083,9 @@ impl FaceFactorGraph {
                 return Some(false);
             }
             for &incoming in &self.incoming[arc.left] {
-                queue.push_back(incoming);
+                if queued.insert(incoming) {
+                    queue.push_back(incoming);
+                }
             }
         }
         Some(true)
@@ -1222,7 +1223,9 @@ fn prune_face_configuration_support(
             }
         }
     }
+    let mut queued = queue.iter().copied().collect::<HashSet<(usize, usize)>>();
     while let Some((left, right)) = queue.pop_front() {
+        queued.remove(&(left, right));
         let word_count = domains[right].len().div_ceil(index_from_u32(u64::BITS));
         let mut present = HashMap::<usize, Vec<u64>>::new();
         let mut matching = HashMap::<(usize, [usize; 2]), Vec<u64>>::new();
@@ -1295,7 +1298,7 @@ fn prune_face_configuration_support(
                 retain
             });
             for &neighbor in &neighbors[left] {
-                if neighbor != right {
+                if neighbor != right && queued.insert((neighbor, left)) {
                     queue.push_back((neighbor, left));
                 }
             }

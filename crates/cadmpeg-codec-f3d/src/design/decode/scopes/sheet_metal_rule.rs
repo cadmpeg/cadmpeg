@@ -1,10 +1,10 @@
 use super::parameter_scope::ParameterScopeSources;
-use crate::bytes::{lp_utf16_bounded, take_reference};
+use crate::bytes::take_reference;
+use crate::design::decode::sheet_metal_rule_record::{self, RuleValues};
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::identity::Located;
 use cadmpeg_core::decode::{u64_from_index, View};
-use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use std::collections::HashMap;
 
 pub(super) type Types<'a> = HashMap<u64, (&'a str, u32)>;
@@ -218,12 +218,7 @@ fn exact_settings_rule(
     result
 }
 
-pub(super) struct RuleValues {
-    pub(super) first_value: Located<FiniteReal>,
-    pub(super) thickness: Located<PositiveReal>,
-    pub(super) material_scalar: Located<FiniteReal>,
-}
-
+/// The values of the one frame of rule record `index` that reads.
 pub(super) fn rule_values(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -231,71 +226,23 @@ pub(super) fn rule_values(
     index: u32,
 ) -> Option<RuleValues> {
     let (guid, version) = *types.get(&u64::from(index))?;
-    if !guid.eq_ignore_ascii_case(RULE_GUID) || !matches!(version, 0 | 1) {
+    if !guid.eq_ignore_ascii_case(RULE_GUID) {
         return None;
     }
+    // A bend-allowance record has no paired header, so its frame ends at the
+    // next header of any record.
+    let frame = |index: u32| {
+        let start = *records.offsets(index).first()?;
+        let end = records
+            .next_header(start.checked_add(1)?)
+            .map_or(bytes.len(), |header| header.offset);
+        View::over_retained(bytes).child(start, end)
+    };
     let mut result = None;
     for (start, end) in records.frames(index) {
-        let frame = View::over_retained(bytes).child(start, end)?;
-        let mut view = frame;
-        view.skip(11)?;
-        if view.take(10)? != [0; 10] {
-            continue;
-        }
-        if version == 0 {
-            let count = view.u32_le()?;
-            view.counted(u64::from(count), 11)?;
-            for _ in 0..count {
-                local(&mut view, types, Some(SETTINGS_GUID))?;
-            }
-        }
-        view.u32_le()?;
-        let (_, after_name) = lp_utf16_bounded(bytes, view.position(), 1..=64)?;
-        if after_name > end {
-            continue;
-        }
-        view.seek(after_name)?;
-        let Some(first) = FiniteReal::new(view.f64_le()?) else {
-            continue;
-        };
-        for at in view.position()..end {
-            let Some((material, after_material)) = lp_utf16_bounded(bytes, at, 1..=128) else {
-                continue;
-            };
-            if material.is_empty() || after_material > end {
-                continue;
-            }
-            let Some((name, after_thickness)) = lp_utf16_bounded(bytes, after_material, 1..=64)
-            else {
-                continue;
-            };
-            if name != "Thickness" || after_thickness.checked_add(8)? > end {
-                continue;
-            }
-            let mut scalar_view = frame;
-            scalar_view.seek(after_thickness)?;
-            let thickness = scalar_view.f64_le()?;
-            let thickness = PositiveReal::new(thickness)?;
-            let offset = at.checked_sub(8)?;
-            scalar_view.seek(offset)?;
-            let scalar = FiniteReal::new(scalar_view.f64_le()?)?;
-            if result
-                .replace(RuleValues {
-                    first_value: Located {
-                        value: first,
-                        offset: u64_from_index(after_name),
-                    },
-                    thickness: Located {
-                        value: thickness,
-                        offset: u64_from_index(after_thickness),
-                    },
-                    material_scalar: Located {
-                        value: scalar,
-                        offset: u64_from_index(offset),
-                    },
-                })
-                .is_some()
-            {
+        let view = View::over_retained(bytes).child(start, end)?;
+        if let Some(values) = sheet_metal_rule_record::read(view, version, types, frame) {
+            if result.replace(values).is_some() {
                 return None;
             }
         }
