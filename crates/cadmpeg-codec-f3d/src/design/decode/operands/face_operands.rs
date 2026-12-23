@@ -3,6 +3,7 @@
 
 use super::edge_operands::is_surface_untrim_face_group;
 use super::face_operand_frames::parse_face_operand;
+use super::sketch_profiles::parse_profile_curve_selection_prefix;
 use crate::container::ContainerScan;
 use crate::design::decode::meta::{scan_unambiguous_design_primary_frames, DesignPrimaryFrame};
 use crate::design::decode::text::design_record_id;
@@ -383,6 +384,20 @@ pub(crate) fn decode_face_operands(
             let Some(header) = header else {
                 continue;
             };
+            // A selection of Sketch curves holds no face recipe: the next one in
+            // the stream belongs to another record.
+            if registered_frame.is_none()
+                && parse_profile_curve_selection_prefix(
+                    bytes,
+                    &records,
+                    group,
+                    group_member_ordinal,
+                    header,
+                )
+                .is_some()
+            {
+                continue;
+            }
             let caller_next_byte_offset = group
                 .members()
                 .get(group_member_index + 1)
