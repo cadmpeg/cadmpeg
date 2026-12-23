@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::read_with;
+use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 
 fn header_bytes(end_condition: u32, depth: f64) -> Vec<u8> {
@@ -13,12 +14,11 @@ fn header_bytes(end_condition: u32, depth: f64) -> Vec<u8> {
 }
 
 fn header_from(bytes: &[u8]) -> Res<()> {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    read_header(&mut reader)?;
-    assert_eq!(reader.p, 18);
-    Ok(())
+    read_with(bytes, None, |reader| {
+        read_header(reader)?;
+        assert_eq!(reader.p, 18);
+        Ok(())
+    })
 }
 
 fn tail_from(words: [u32; 3], native: [u8; 8]) -> Res<[u8; 8]> {
@@ -27,13 +27,11 @@ fn tail_from(words: [u32; 3], native: [u8; 8]) -> Res<[u8; 8]> {
         .flat_map(u32::to_le_bytes)
         .collect::<Vec<_>>();
     bytes.extend_from_slice(&native);
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-    let value = read_catalog_tail(&mut reader)?;
-    assert_eq!(reader.p, 20);
-    Ok(value)
+    read_with(&bytes, None, |reader| {
+        let value = read_catalog_tail(reader)?;
+        assert_eq!(reader.p, 20);
+        Ok(value)
+    })
 }
 
 #[test]
@@ -78,16 +76,14 @@ fn suffix_padding_ends_at_the_next_archive_object_or_stream_end() {
             let mut bytes = RECORD_END.to_vec();
             bytes.resize(RECORD_END.len() + count, 0);
             bytes.extend_from_slice(next);
-            let arena = DecodeArena::new();
-            let (ctx, _) =
-                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
             let known = HashMap::from([
                 (1, std::sync::Arc::from("moNodeName_c")),
                 (256, std::sync::Arc::from("moNodeName_c")),
             ]);
-            let mut reader = Reader::new(&ctx, &bytes, 0, known, 1000, None);
-            read_record_end(&mut reader).unwrap();
-            assert_eq!(reader.p, RECORD_END.len() + count);
+            read_with_classes(&bytes, known, 1000, None, |reader| {
+                read_record_end(reader).unwrap();
+                assert_eq!(reader.p, RECORD_END.len() + count);
+            });
         }
     }
 }
@@ -95,12 +91,10 @@ fn suffix_padding_ends_at_the_next_archive_object_or_stream_end() {
 #[test]
 fn suffix_preserves_nonzero_unframed_data_as_a_stopped_record() {
     let bytes = [&RECORD_END[..], &[0, 0, 2, 0]].concat();
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 1000, None);
-    assert!(read_record_end(&mut reader).is_err());
-    assert_eq!(reader.p, RECORD_END.len() + 2);
+    read_with_classes(&bytes, HashMap::new(), 1000, None, |reader| {
+        assert!(read_record_end(reader).is_err());
+        assert_eq!(reader.p, RECORD_END.len() + 2);
+    });
 }
 
 /// A reader over `bytes` that knows `moNodeName_c` at class index 1.
@@ -114,11 +108,8 @@ fn with_version_reader<T>(
     version: Option<u32>,
     read: impl FnOnce(&mut Reader<'_>) -> T,
 ) -> T {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
     let known = HashMap::from([(1, std::sync::Arc::from("moNodeName_c"))]);
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 1000, version);
-    read(&mut reader)
+    read_with_classes(bytes, known, 1000, version, |reader| read(reader))
 }
 
 fn words(values: [u32; 3]) -> Vec<u8> {
@@ -383,11 +374,10 @@ fn a_record_end_without_its_word_states_its_reading_as_an_assumption() {
 
 /// Reads `bytes` as the bytes after an instance table; returns where the reader stands.
 fn instance_tail_from(bytes: &[u8]) -> Res<usize> {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    read_instance_tail(&mut reader)?;
-    Ok(reader.p)
+    read_with(bytes, None, |reader| {
+        read_instance_tail(reader)?;
+        Ok(reader.p)
+    })
 }
 
 /// `zeros` zero bytes, the little-endian u32 `flag` and an empty `CString`.
@@ -480,12 +470,11 @@ fn face_form_bytes(word: u32, support: bool, depth: f64, one: u32) -> (Vec<u8>, 
 
 /// Runs `read_face_form` over `bytes` in a file of `swVersion` 9000 with `class` at class index 1.
 fn face_form_from(bytes: &[u8], class: &str) -> (Res<bool>, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
     let known = HashMap::from([(1, std::sync::Arc::<str>::from(class))]);
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 2, Some(9000));
-    let result = read_face_form(&mut reader);
-    (result, reader.p)
+    read_with_classes(bytes, known, 2, Some(9000), |reader| {
+        let result = read_face_form(reader);
+        (result, reader.p)
+    })
 }
 
 #[test]
@@ -583,22 +572,20 @@ fn body_scope_keeps_pointer_and_identifier_only_forms() {
         }
         let end = bytes.len();
         bytes.extend(declaration("moPMarkRecord_c"));
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
-        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 2, Some(16000));
-        let scope = read_body_scope(&mut reader).unwrap();
-        assert_eq!(reader.p, end);
-        assert_eq!(scope.get("ids"), &V::List(vec![V::Int(103), V::Int(107)]));
-        assert_eq!(
-            scope.get("words"),
-            &V::List(vec![V::Int(27), V::Int(109), V::Int(53), V::Int(1)])
-        );
-        if explicit {
-            assert!(matches!(scope.get("bodies"), V::List(bodies) if bodies.len() == 1));
-        } else {
-            assert_eq!(scope.get("bodies"), &V::None);
-        }
+        read_with_classes(&bytes, HashMap::new(), 2, Some(16000), |reader| {
+            let scope = read_body_scope(reader).unwrap();
+            assert_eq!(reader.p, end);
+            assert_eq!(scope.get("ids"), &V::List(vec![V::Int(103), V::Int(107)]));
+            assert_eq!(
+                scope.get("words"),
+                &V::List(vec![V::Int(27), V::Int(109), V::Int(53), V::Int(1)])
+            );
+            if explicit {
+                assert!(matches!(scope.get("bodies"), V::List(bodies) if bodies.len() == 1));
+            } else {
+                assert_eq!(scope.get("bodies"), &V::None);
+            }
+        });
     }
 }
 
@@ -623,11 +610,10 @@ fn instance_list(word: u32, keys: &[u32], zeros: &[u8]) -> Vec<u8> {
 }
 
 fn instances_from(bytes: &[u8]) -> (Res<Vec<V>>, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    let value = read_instances(&mut reader);
-    (value, reader.p)
+    read_with(bytes, None, |reader| {
+        let value = read_instances(reader);
+        (value, reader.p)
+    })
 }
 
 #[test]
@@ -650,11 +636,10 @@ fn an_instance_list_can_hold_u32_one_in_its_zero_bytes_after_either_word() {
 }
 
 fn pitch_end(bytes: &[u8]) -> usize {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    skip_pitch(&mut reader).unwrap();
-    reader.p
+    read_with(bytes, None, |reader| {
+        skip_pitch(reader).unwrap();
+        reader.p
+    })
 }
 
 #[test]
@@ -702,15 +687,13 @@ fn a_zero_suffix_ends_before_the_tag_that_a_nested_object_follows() {
     // `00 8c` reads as a tag of class 0xc00; `8c 81` is the sketch feature and `04 80` its name.
     let mut bytes = vec![0; 8];
     bytes.extend_from_slice(&[0x8c, 0x81, 0x04, 0x80, 0xff, 0xfe, 0xff, 0]);
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
     let known = HashMap::from([
         (0xc00, "sgSkOffsetDim".into()),
         (0x18c, "moProfileFeature_c".into()),
         (4, "moNodeName_c".into()),
     ]);
-    let mut reader = Reader::new(&ctx, &bytes, 0, known, 0x2000, Some(14000));
-    super::read_zero_suffix(&mut reader, "hole suffix").expect("the suffix reads");
-    assert_eq!(reader.p, 8);
+    read_with_classes(&bytes, known, 0x2000, Some(14000), |reader| {
+        super::read_zero_suffix(reader, "hole suffix").expect("the suffix reads");
+        assert_eq!(reader.p, 8);
+    });
 }

@@ -20,44 +20,34 @@ mod tagged;
 /// name alone.
 #[proc_macro_derive(DeserializeName, attributes(serde))]
 pub fn deserialize_name(input: TokenStream) -> TokenStream {
-    let expanded = parse(input).map_or_else(
-        |message| compile_error(&message),
-        |enumeration| expand(&enumeration),
-    );
-    expanded
-        .parse()
-        .or_else(|error: LexError| compile_error(&error.to_string()).parse())
-        .unwrap_or_default()
+    tokens(parse(input).map(|enumeration| expand(&enumeration)))
 }
 
 /// Derives a `Deserialize` for an enum tagged by serde's `tag`, or by `tag`
 /// and `content`, that reads each payload from JSON text.
 #[proc_macro_derive(DeserializeTagged, attributes(serde))]
 pub fn deserialize_tagged(input: TokenStream) -> TokenStream {
-    let expanded = tagged::derive(input).unwrap_or_else(|message| compile_error(&message));
-    expanded
-        .parse()
-        .or_else(|error: LexError| compile_error(&error.to_string()).parse())
-        .unwrap_or_default()
+    tokens(tagged::derive(input))
 }
 
 /// Derives the structural order of §2.5 from a struct's or an enum's
 /// declaration.
 #[proc_macro_derive(StructuralOrd, attributes(serde))]
 pub fn structural_ord(input: TokenStream) -> TokenStream {
-    let expanded = structural::derive(input).unwrap_or_else(|message| compile_error(&message));
-    expanded
-        .parse()
-        .or_else(|error: LexError| compile_error(&error.to_string()).parse())
-        .unwrap_or_default()
+    tokens(structural::derive(input))
 }
 
 /// Derives the in-place floating-point zero walk of every field.
 #[proc_macro_derive(OneZero, attributes(one_zero))]
 pub fn one_zero(input: TokenStream) -> TokenStream {
-    let expanded =
-        structural::derive_one_zero(input).unwrap_or_else(|message| compile_error(&message));
+    tokens(structural::derive_one_zero(input))
+}
+
+/// The tokens of a derive's `expanded` text, or of the `compile_error!` that
+/// states why there is none.
+fn tokens(expanded: Result<String, String>) -> TokenStream {
     expanded
+        .unwrap_or_else(|message| compile_error(&message))
         .parse()
         .or_else(|error: LexError| compile_error(&error.to_string()).parse())
         .unwrap_or_default()

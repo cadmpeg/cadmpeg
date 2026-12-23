@@ -27,7 +27,7 @@
 //! `R` maps a row vector `p` to `p R + t`; CADIR applies a transform to a
 //! column vector, so its linear rows are the columns of `R`.
 
-mod collection;
+pub(crate) mod collection;
 mod pattern;
 mod visibility;
 
@@ -59,7 +59,7 @@ mod relations;
 /// The class of the object that lists the occurrences.
 const COLLECTION_CLASS: &str = "References Collection Object";
 /// The class of an occurrence.
-const REFERENCE_CLASSES: [&str; 2] = ["CLSID_JAsmReference", "JAsmReference"];
+pub(crate) const REFERENCE_CLASSES: [&str; 2] = ["CLSID_JAsmReference", "JAsmReference"];
 /// The class of a referenced document's site.
 pub(crate) const SITE_CLASSES: [&str; 2] = ["CLSID_JSite", "JSite"];
 /// The up-level counts of the absolute and the relative moniker (§9.3).
@@ -94,7 +94,7 @@ const EPS_DET: f64 = 1e-6;
 /// Largest deviation of the stored trailing word from `1`.
 const EPS_UNIT: f64 = 1e-9;
 
-fn occurrence_id(object: u32) -> OccurrenceId {
+pub(crate) fn occurrence_id(object: u32) -> OccurrenceId {
     OccurrenceId::compose(
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "occurrence"),
         object,
@@ -142,15 +142,6 @@ struct Stored {
     transform: Result<Transform, String>,
 }
 
-fn reals<const N: usize>(bytes: &[u8], at: usize) -> Option<[f64; N]> {
-    let mut values = [0.0; N];
-    for (index, value) in values.iter_mut().enumerate() {
-        let offset = index.checked_mul(8)?.checked_add(at)?;
-        *value = View::f64_le_at(bytes, offset).filter(|real| real.is_finite())?;
-    }
-    Some(values)
-}
-
 /// Whether `r` is orthonormal with determinant +1.
 fn proper_rotation(r: &[[f64; 3]; 3]) -> bool {
     for (i, row_i) in r.iter().enumerate() {
@@ -171,16 +162,18 @@ fn proper_rotation(r: &[[f64; 3]; 3]) -> bool {
     (det - 1.0).abs() <= EPS_DET
 }
 
-fn placement(
+/// The placement whose rotation, translation in metres and unit value are at
+/// the given offsets of `bytes`.
+pub(crate) fn placement(
     bytes: &[u8],
     rotation: usize,
     translation: usize,
     unit: usize,
 ) -> Result<Transform, String> {
     let (Some(flat), Some(t), Some([unit])) = (
-        reals::<9>(bytes, rotation),
-        reals::<3>(bytes, translation),
-        reals::<1>(bytes, unit),
+        View::finite_f64s_le_at::<9>(bytes, rotation),
+        View::finite_f64s_le_at::<3>(bytes, translation),
+        View::finite_f64s_le_at::<1>(bytes, unit),
     ) else {
         return Err("the rotation or translation holds a value that is not finite".into());
     };

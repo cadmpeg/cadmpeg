@@ -3,11 +3,9 @@
 
 use crate::{
     feature::{
-        motion::BODY_SELECTION_TYPE, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
-        PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, BOOLEAN_TYPE, BOUNDARY_PATCH_TYPE,
-        FEATURE_TYPE, SURFACE_BODY_TYPE,
+        motion::BODY_SELECTION_TYPE, PmDcFeature, PmDcFeatureProperty, PmDcFeatureReferenceFamily,
+        BOOLEAN_TYPE, BOUNDARY_PATCH_TYPE, FEATURE_TYPE,
     },
-    pmdc::PmDcReference,
     record_identity::RecordTypeId,
 };
 
@@ -15,8 +13,7 @@ pub(super) fn definition<'a>(
     source: &PmDcFeature,
     resolve: impl Fn(u32) -> Option<&'a PmDcFeatureProperty>,
 ) -> Option<super::super::operation::Operation> {
-    if source.save_version_major != 19
-        || source.properties.marker() != 2
+    if source.properties.marker() != 2
         || source.identity.type_id != RecordTypeId::from_bytes(FEATURE_TYPE)
     {
         return None;
@@ -38,56 +35,29 @@ pub(super) fn definition<'a>(
     {
         return None;
     }
-    let typed = |reference: PmDcReference, type_id| {
-        if !reference.qualified() {
-            return None;
-        }
-        let property = resolve(reference.index())?;
-        (property.identity.type_id == RecordTypeId::from_bytes(type_id)).then_some(property)
-    };
-    let enumeration = |reference: PmDcReference, record_type, expected_type, expected_value| {
-        matches!(
-            typed(reference, record_type).map(|p| &p.kind),
-            Some(PmDcFeaturePropertyKind::Enumeration {
-                family: PmDcFeatureEnumFamily::Auxiliary,
-                type_value,
-                value,
-            }) if *type_value == expected_type && *value == expected_value
-        )
-    };
-    let boolean = |reference, record_type| {
-        matches!(
-            typed(reference, record_type).map(|p| &p.kind),
-            Some(PmDcFeaturePropertyKind::Boolean { name, name_value: 0, value: false })
-                if name.is_empty()
-        )
-    };
-    if !enumeration(*mode, super::SPLIT_ENUM_TYPE, 3, 1)
-        || !enumeration(*tool_kind, super::TOOL_ENUM_TYPE, 4, 3)
-        || !boolean(*control, BOOLEAN_TYPE)
-        || !boolean(*side_control, super::SPLIT_BOOLEAN_TYPE)
+    let records = super::Operands(resolve);
+    if records.enumeration(*mode, super::SPLIT_ENUM_TYPE, 3) != Some(1)
+        || records.enumeration(*tool_kind, super::TOOL_ENUM_TYPE, 4) != Some(3)
+        || records.unnamed_boolean(*control, BOOLEAN_TYPE) != Some(false)
     {
         return None;
     }
-    let references =
-        |reference: PmDcReference, type_id, expected| match &typed(reference, type_id)?.kind {
-            PmDcFeaturePropertyKind::References { family, items }
-                if *family == expected && items.marker() == 2 =>
-            {
-                Some(items.references())
-            }
-            _ => None,
-        };
-    if !references(
-        *patches,
-        BOUNDARY_PATCH_TYPE,
-        PmDcFeatureReferenceFamily::BoundaryPatch,
-    )?
-    .is_empty()
+    let keep = if records.unnamed_boolean(*side_control, super::SPLIT_BOOLEAN_TYPE)? {
+        super::super::operation::TrimSide::Forward
+    } else {
+        super::super::operation::TrimSide::Reverse
+    };
+    if !records
+        .references(
+            *patches,
+            BOUNDARY_PATCH_TYPE,
+            PmDcFeatureReferenceFamily::BoundaryPatch,
+        )?
+        .is_empty()
     {
         return None;
     }
-    let [target] = references(
+    let [target] = records.references(
         *inputs,
         BODY_SELECTION_TYPE,
         PmDcFeatureReferenceFamily::BodySelection,
@@ -95,28 +65,21 @@ pub(super) fn definition<'a>(
     else {
         return None;
     };
-    let body = |reference| {
-        let property = typed(reference, SURFACE_BODY_TYPE)?;
-        match property.kind {
-            PmDcFeaturePropertyKind::SurfaceBody { body }
-                if body.index() != 0 && !body.qualified() =>
-            {
-                Some(property.id())
-            }
-            _ => None,
-        }
-    };
-    let target = body(*target)?;
-    let surface = body(*surface)?;
+    let target = records.body(*target)?;
+    let surface = records.body(*surface)?;
     if target == surface {
         return None;
     }
     let operation = super::super::operation::Operation::Trim {
         targets: super::super::maps::BodyOperand::one(target),
         tools: super::super::maps::BodyOperand::one(surface),
-        keep: super::super::operation::TrimSide::Unread,
+        keep,
     };
     Some(operation)
+}
+
+pub(super) fn version_assumed(source: &PmDcFeature) -> bool {
+    source.save_version_major != 19
 }
 
 #[cfg(test)]

@@ -17,7 +17,7 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::Exactness;
 
-use super::body::{construction, input, output, Source};
+use super::body::{input, output, Source};
 use crate::design::datum::Frame;
 use crate::loss::F3dLossCode;
 use crate::records::feature::coil::{
@@ -178,7 +178,7 @@ fn placement(
         (None, Some(_)) => None,
         (None, None) => Some(source.unread("the placement")),
     };
-    construction(
+    Construction::new(
         reference
             .map(|reference| input(reference, None))
             .into_iter()

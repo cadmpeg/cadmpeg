@@ -4,6 +4,7 @@
 use crate::design::decode::placement_construction::work_planes::{
     ANGLE_REF_TYPE, TANGENT_REF_TYPE,
 };
+use cadmpeg_ir::design::construction::Construction;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -20,7 +21,7 @@ use cadmpeg_ir::design::selection::OrderedSelection;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::body::{self, construction as built, Source};
+use super::body::{self, Source};
 use super::{read, selections};
 use crate::design::datum::{axis, position, Frame};
 use crate::loss::F3dLossCode;
@@ -92,7 +93,7 @@ pub(super) fn joint_origin(
     }
     let input = body::input(reference.unwrap_or_else(selections::unread), None);
     Some(datum(
-        DatumElement::Frame(built(vec![input], Some(resolved))),
+        DatumElement::Frame(Construction::new(vec![input], Some(resolved))),
         native_options,
     ))
 }
@@ -839,19 +840,20 @@ fn line_angle_parent(
 }
 
 /// Whether the turn of a compact angle plane about a line of unit direction
-/// `line` by `angle` is specified: the line runs along +x, +y, or +z, or the
-/// angle is zero.
+/// `line` by `angle` is specified: the line runs along +x or +z, or the angle
+/// is zero and the line is parallel to x, y, or z.
 fn line_turn_specified(line: cadmpeg_ir::math::Vector3, angle: f64, sin_angular: f64) -> bool {
     use cadmpeg_ir::math::Vector3;
-    let axes = [
-        Vector3::new(1.0, 0.0, 0.0),
-        Vector3::new(0.0, 1.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-    ];
-    angle.abs() <= sin_angular
-        || axes
-            .into_iter()
-            .any(|axis| line.dot(axis) > 0.0 && line.cross(axis).norm() <= sin_angular)
+    let zero = angle.abs() <= sin_angular;
+    [
+        (Vector3::new(1.0, 0.0, 0.0), true),
+        (Vector3::new(0.0, 1.0, 0.0), false),
+        (Vector3::new(0.0, 0.0, 1.0), true),
+    ]
+    .into_iter()
+    .any(|(axis, turned)| {
+        line.cross(axis).norm() <= sin_angular && (zero || turned && line.dot(axis) > 0.0)
+    })
 }
 
 /// The inputs of a work plane whose placement has `refType` 3 and whose
@@ -936,7 +938,7 @@ fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReadin
             (Some((_, direction)), Some(_))
                 if !line_turn_specified(*direction, value, sin_angular) =>
             {
-                Some("the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, the sketch line taken as the axis, and no parent-plane selection; its solved frame agrees with the turn that f3d.md §3.1 states, which is assumed for a line that does not run along +x, +y, or +z at an angle that is not zero (open item DR-12)".to_owned())
+                Some("the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, the sketch line taken as the axis, and no parent-plane selection; its solved frame agrees with the turn that f3d.md §3.1 states, which is assumed for a line of this direction at this angle (open item DR-12)".to_owned())
             }
             (_, Some(_)) => None,
             (Some(_), None) => Some("the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, the sketch line taken as the axis, and no parent-plane selection, and its solved frame is not the plane of that line at the RotateAngle value to the reference normal that f3d.md §3.1 states, so the parent remains unread".to_owned()),
@@ -1539,7 +1541,7 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
         }
     };
     Some(datum(
-        DatumElement::Plane(built(inputs, resolved)),
+        DatumElement::Plane(Construction::new(inputs, resolved)),
         NativeOptions::new(),
     ))
 }
@@ -1554,7 +1556,7 @@ pub(super) fn axis(
         return Ok(None);
     }
     Ok(Some(datum(
-        DatumElement::Axis(built(axis.inputs, axis.line)),
+        DatumElement::Axis(Construction::new(axis.inputs, axis.line)),
         axis.native_options,
     )))
 }
@@ -1597,7 +1599,7 @@ pub(super) fn point(
         inputs
     };
     Some(datum(
-        DatumElement::Points(vec![built(inputs, Some(position))]),
+        DatumElement::Points(vec![Construction::new(inputs, Some(position))]),
         NativeOptions::new(),
     ))
 }

@@ -3,9 +3,10 @@
 use crate::design::decode::operands::work_constructions::{
     angle_plane_input, work_plane_input_selection,
 };
+use crate::design::test_support::selection_envelope_head;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::path_features::pipe::RECIPE_GUID;
-use crate::test_support::{indexed_header, lp_utf16};
+use crate::test_support::indexed_header;
 use std::collections::HashMap;
 
 const INPUT: u32 = 100;
@@ -15,17 +16,14 @@ const IDENTITY: &str = "90055C05-546C-4EE7-B3C9-3DD922AD0C9C";
 /// The entity selection `INPUT` with `identity` after the header of its
 /// identity record `INPUT + 3`, closed by the header of record `next`.
 fn selection(identity: &[u8], next: u32) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"369", INPUT);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.push(1);
-    bytes.extend_from_slice(&(INPUT + 3).to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    lp_utf16(&mut bytes, "7b3dec6f-f69c-4bfa-a537-9274f341c66e");
-    lp_utf16(&mut bytes, "2b40eee7-408c-429b-9216-8b6f7e9a62c9");
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 4]);
+    let mut bytes = selection_envelope_head(
+        *b"369",
+        INPUT,
+        INPUT + 3,
+        None,
+        1,
+        "2b40eee7-408c-429b-9216-8b6f7e9a62c9",
+    );
     indexed_header(&mut bytes, *b"257", INPUT);
     indexed_header(&mut bytes, *b"306", INPUT + 1);
     indexed_header(&mut bytes, *b"359", INPUT + 2);

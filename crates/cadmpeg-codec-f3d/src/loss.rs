@@ -175,6 +175,9 @@ pub(crate) enum F3dLossCode {
     /// third pad byte after two point references, and that project to a
     /// planar sketch entity, are read as fixed lines.
     SketchFixedLineAssumed,
+    /// Circular sketch curves that store the fixed byte `1` and that project
+    /// to a planar sketch entity are read as fixed curves.
+    SketchFixedArcAssumed,
     /// Planar sketches with a scope placement frame whose translation is
     /// neither the foot of the design origin nor a `WorkPlane` origin with the
     /// same normal start their coordinates at the stored translation.
@@ -229,7 +232,8 @@ pub(crate) enum F3dLossCode {
     LocalOccurrenceOwnerCycle,
     /// Repeated local instance trees exceed the decode limits.
     LocalOccurrenceExpansionLimit,
-    /// A component feature names no unique expanded occurrence.
+    /// A component feature, or a `Combine` tool of another component than its
+    /// target, names no unique expanded occurrence.
     FeatureOccurrencePathUnresolved,
     /// A sketch collection owner does not bind one component definition.
     SketchOwnerUnresolved,
@@ -903,7 +907,9 @@ pub(crate) enum F3dLossCode {
     /// A body-recipe operand takes an assumed history: the unique one whose BREP
     /// holds every candidate face of the operand, where several histories hold
     /// its state pair; or that of the operands with the same recipe, where no
-    /// one history has the state pair of the scope and the operand.
+    /// one history has the state pair of the scope and the operand. A `Combine`
+    /// tool is assumed to be a body of the history of its target, where the
+    /// component of one of the two is unknown.
     HistoricalBodyRecipeHistoryInferred,
     /// A `Fillet` edge is the best-ranked deleted one of several geometric candidates.
     HistoricalFilletEdgeAmbiguous,
@@ -951,10 +957,9 @@ pub(crate) enum F3dLossCode {
     SketchPatternStateUnprojected,
     /// Sketch Geometry members set the byte-34 flag, which has no neutral sketch field.
     SketchGeometryFlagUnprojected,
-    /// Sketch curves store the tail pad byte of a fixed line but are circular
-    /// arcs, are lines that store no unit auxiliary normal, or are lines that
-    /// project to no planar sketch entity, so the reader emits no Fixed
-    /// relation for them.
+    /// Sketch curves store the fixed byte but are neither circular curves nor
+    /// lines that store a unit auxiliary normal, or project to no planar
+    /// sketch entity, so the reader emits no Fixed relation for them.
     SketchFixedLineUnprojected,
     /// A spatial sketch's closed-profile search stopped at a local cap.
     SketchProfileSearchCapped,
@@ -1113,6 +1118,10 @@ pub(crate) enum F3dLossCode {
     /// stored rings do not state its loops with their pieces, also covers the
     /// sketch loops inside it that its hole list does not name.
     FeatureProfileRegionDivisionAssumed,
+    /// Extrude profile selections took the regions that a stored transition
+    /// shows, where the stored rings contradict none and do not all close, or
+    /// where the reading of the stored rings reached a work cap.
+    FeatureProfileTransitionRegionAssumed,
     /// Extrude profile selections assume the smallest concentric sketch-circle ring set that
     /// covers a cap bounded by a preceding body cylinder.
     FeatureProfileBodyCircleRingsAssumed,
@@ -1375,6 +1384,8 @@ pub(crate) enum F3dLossCode {
     XrefPlacementUndecoded,
     XrefPlacementLeadingNullDiscriminatorAssumed,
     XrefPlacementLeadingTargetDiffersAssumed,
+    /// A compact legacy placement with the ordinal prefix `1` is read like one with `0`.
+    XrefPlacementOrdinalPrefixOneAssumed,
     /// A compact legacy carrier states only the insertion frame, which is taken as its pose.
     XrefPlacementPoseUnstated,
     /// An external reference has no admitted occurrence placement.
@@ -1752,6 +1763,7 @@ impl F3dLossCode {
             Self::SketchFixedPointAssumed => "sketch.fixed-point-assumed",
             Self::SketchCurveTailConstructionAssumed => "sketch.curve-tail-construction-assumed",
             Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
+            Self::SketchFixedArcAssumed => "sketch.fixed-arc-assumed",
             Self::SketchOriginAssumed => "sketch.origin-assumed",
             Self::SketchOffsetOneOperandAssumed => "sketch.offset-one-operand-assumed",
             Self::ChamferEdgeRoleAssumed => "feature.chamfer-edge-role-assumed",
@@ -2325,6 +2337,9 @@ impl F3dLossCode {
             Self::FeatureProfileHoleBoundaryInferred => "feature.profile-hole-boundary-inferred",
             Self::FeatureProfileRegionHoleInferred => "feature.profile-region-hole-inferred",
             Self::FeatureProfileRegionDivisionAssumed => "feature.profile-region-division-assumed",
+            Self::FeatureProfileTransitionRegionAssumed => {
+                "feature.profile-transition-region-assumed"
+            }
             Self::FeatureProfileBodyCircleRingsAssumed => {
                 "feature.profile-body-circle-rings-assumed"
             }
@@ -2577,6 +2592,9 @@ impl F3dLossCode {
             }
             Self::XrefPlacementLeadingTargetDiffersAssumed => {
                 "xref.placement-leading-target-differs-assumed"
+            }
+            Self::XrefPlacementOrdinalPrefixOneAssumed => {
+                "xref.placement-ordinal-prefix-one-assumed"
             }
             Self::XrefPlacementUndecoded => "xref.placement-undecoded",
             Self::XrefPlacementPoseUnstated => "xref.placement-pose-unstated",
@@ -2884,6 +2902,7 @@ impl F3dLossCode {
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchFixedLineAssumed
+            | Self::SketchFixedArcAssumed
             | Self::DimensionPairedFlagAssumed
             | Self::DimensionCompanionRelationAssumed
             | Self::DimensionFrameRelationAssumed
@@ -3254,6 +3273,7 @@ impl F3dLossCode {
             | Self::FeatureProfileHoleBoundaryInferred
             | Self::FeatureProfileRegionHoleInferred
             | Self::FeatureProfileRegionDivisionAssumed
+            | Self::FeatureProfileTransitionRegionAssumed
             | Self::FeatureProfileBodyCircleRingsAssumed
             | Self::FeatureSpatialProfileTransitionAssumed
             | Self::DeleteFaceFrameControlsAssumed
@@ -3404,6 +3424,7 @@ impl F3dLossCode {
             | Self::XrefArchiveIdentityDisagrees
             | Self::XrefPlacementLeadingNullDiscriminatorAssumed
             | Self::XrefPlacementLeadingTargetDiffersAssumed
+            | Self::XrefPlacementOrdinalPrefixOneAssumed
             | Self::XrefPlacementUndecoded
             | Self::XrefPlacementPoseUnstated
             | Self::XrefOccurrenceUnplaced
@@ -3580,6 +3601,7 @@ impl F3dLossCode {
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchFixedLineAssumed
+            | Self::SketchFixedArcAssumed
             | Self::DimensionPairedFlagAssumed
             | Self::DimensionCompanionRelationAssumed
             | Self::DimensionFrameRelationAssumed
@@ -3654,6 +3676,7 @@ impl F3dLossCode {
             | Self::XrefMemberUndecoded
             | Self::XrefPlacementLeadingNullDiscriminatorAssumed
             | Self::XrefPlacementLeadingTargetDiffersAssumed
+            | Self::XrefPlacementOrdinalPrefixOneAssumed
             | Self::XrefPlacementUndecoded
             | Self::XrefPlacementPoseUnstated
             | Self::XrefOccurrenceUnplaced
@@ -3939,6 +3962,7 @@ impl F3dLossCode {
             | Self::FeatureProfileHoleBoundaryInferred
             | Self::FeatureProfileRegionHoleInferred
             | Self::FeatureProfileRegionDivisionAssumed
+            | Self::FeatureProfileTransitionRegionAssumed
             | Self::FeatureProfileBodyCircleRingsAssumed
             | Self::FeatureSpatialProfileTransitionAssumed
             | Self::DeleteFaceFrameControlsAssumed
@@ -4422,6 +4446,7 @@ mod tests {
                 "sketch.fixed-point-assumed",
                 "sketch.curve-tail-construction-assumed",
                 "sketch.fixed-line-assumed",
+                "sketch.fixed-arc-assumed",
                 "sketch.origin-assumed",
                 "sketch.offset-one-operand-assumed",
                 "feature.chamfer-edge-role-assumed",
@@ -4835,6 +4860,7 @@ mod tests {
                 "feature.profile-hole-boundary-inferred",
                 "feature.profile-region-hole-inferred",
                 "feature.profile-region-division-assumed",
+                "feature.profile-transition-region-assumed",
                 "feature.profile-body-circle-rings-assumed",
                 "feature.spatial-profile-transition-assumed",
                 "feature.delete-face-frame-controls-assumed",
@@ -4994,6 +5020,7 @@ mod tests {
                 "xref.placement-undecoded",
                 "xref.placement-leading-null-discriminator-assumed",
                 "xref.placement-leading-target-differs-assumed",
+                "xref.placement-ordinal-prefix-one-assumed",
                 "xref.placement-pose-unstated",
                 "xref.occurrence-unplaced",
                 "xref.placement-identity-assumed",
@@ -5105,18 +5132,10 @@ mod tests {
     /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
-        let mut seen = BTreeSet::new();
-        for code in F3dLossCode::ALL {
-            let text = code.code();
-            assert!(seen.insert(text), "duplicate code {text}");
-            let (family, detail) = text.split_once('.').expect("family.detail shape");
-            assert!(!family.is_empty() && !detail.is_empty());
-            assert!(
-                text.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'-'),
-                "code {text} is not lowercase kebab"
-            );
-        }
+        cadmpeg_test_support::losses::assert_codes_well_formed(
+            F3dLossCode::ALL.iter().map(|code| code.code()),
+            u8::is_ascii_lowercase,
+        );
     }
 
     #[test]

@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Construction lines whose stored carrier and endpoints disagree.
 
-use super::{closed_square_inventory, hinted_relation, real};
-use crate::pmdc::{PmDcReference, PmDcReferenceList};
-use crate::record_identity::Located;
-use crate::sketch::{project, SketchProjection as Projected};
-use crate::sketch::{PmDcSketchEntityKind, SketchInventory, SKETCH_TYPE};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
+use super::add_relation;
+use super::projection;
+use super::{closed_square_inventory, real};
+use crate::sketch::{PmDcSketchEntityKind, SketchInventory};
 const CONSTRUCTION_FLAG: u32 = 0x8_0000;
 const PROFILE_FLAG: u32 = 0x40;
 /// Native reference of the first square side.
@@ -21,7 +18,7 @@ fn edit_first_side(inventory: &mut SketchInventory, flags: u32, skew: bool) {
         .iter()
         .position(|entity| matches!(entity.kind, PmDcSketchEntityKind::Line { .. }))
         .expect("square side");
-    crate::test_support::sketch_curves::edit_entity(&mut inventory.entities[index], |payload| {
+    inventory.entities[index].edit(|payload| {
         payload.entity_flags = flags;
         if skew {
             let PmDcSketchEntityKind::Line { direction, .. } = &mut payload.kind else {
@@ -30,31 +27,6 @@ fn edit_first_side(inventory: &mut SketchInventory, flags: u32, skew: bool) {
             *direction = [real(1.0), real(1.0)];
         }
     });
-}
-
-/// Lists the relation at ordinal 11, a coincidence of the first side with a
-/// corner point, in the sketch.
-fn add_relation(inventory: &mut SketchInventory) {
-    inventory.constraints.push(hinted_relation(0));
-    let sketch = &inventory.sketches[0];
-    let (marker, metadata, mut references) = sketch.entities.clone().into_parts();
-    references.push(PmDcReference::new(12, false).expect("test reference index fits 31 bits"));
-    let mut payload = (**sketch).clone();
-    payload.entities =
-        PmDcReferenceList::new(marker, metadata, references).expect("extended entity list");
-    inventory.sketches[0] = Located::new(
-        payload,
-        crate::record_identity::RecordTypeId::from_bytes(SKETCH_TYPE),
-        cadmpeg_ir::identity_key!("segment"),
-        2,
-    );
-}
-
-fn projection(inventory: &SketchInventory) -> Projected {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("projection context");
-    project(&ctx, inventory, &[]).expect("sketch projection")
 }
 
 #[test]
@@ -105,7 +77,7 @@ fn shift_first_side_origin(inventory: &mut SketchInventory, flags: u32, origin_y
         .iter()
         .position(|entity| matches!(entity.kind, PmDcSketchEntityKind::Line { .. }))
         .expect("square side");
-    crate::test_support::sketch_curves::edit_entity(&mut inventory.entities[index], |payload| {
+    inventory.entities[index].edit(|payload| {
         payload.entity_flags = flags;
         let PmDcSketchEntityKind::Line { origin, .. } = &mut payload.kind else {
             panic!("square side")

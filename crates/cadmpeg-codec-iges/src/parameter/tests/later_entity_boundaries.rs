@@ -1,21 +1,113 @@
+use super::assert_candidate_counts;
+use super::assert_no_groups;
+use super::assert_sole_groups;
+use super::boundary_case;
+use super::boundary_entries;
+use super::by_sequence;
+use super::directory_target_with_form;
 use super::integer_parameter_record;
 use super::token_parameter_record;
-use crate::parameter::analyze_trailing_pointer_groups_for_global_table;
+use super::valid_generic_starts;
+use crate::directory::DirectoryEntry;
 use crate::parameter::analyze_trailing_pointer_groups_with_records_for_global_table;
-use crate::parameter::entity_primary_end;
 use crate::parameter::entity_primary_end_with_records;
-use crate::parameter::groups_for_candidate;
-use crate::parameter::structural_pointer_group_candidates;
+use crate::parameter::ParameterRecord;
 use crate::parameter::TokenValue;
+use crate::parameter::TrailingPointerAnalysis;
 use crate::test_support::directory_target;
 use std::collections::BTreeMap;
 
+/// The Type 322 definition at sequence 9, whose one attribute ends in `value_count`.
+fn attribute_definition_record(value_count: TokenValue) -> ParameterRecord {
+    token_parameter_record(
+        9,
+        vec![
+            322_i64.into(),
+            TokenValue::String(b"ATTR".to_vec().into()),
+            1_i64.into(),
+            1_i64.into(),
+            10_i64.into(),
+            1_i64.into(),
+            value_count,
+        ],
+    )
+}
+
+/// Analyzes the Type 422 instance `record` with its definition record under the
+/// 5.x entity table, where the candidate count and the valid candidate count
+/// must both be `count`.
+#[track_caller]
+fn analyzed_instance(
+    definition: &ParameterRecord,
+    record: &ParameterRecord,
+    directory: &BTreeMap<u32, &DirectoryEntry>,
+    count: usize,
+) -> TrailingPointerAnalysis {
+    let records = BTreeMap::from([(9, definition), (11, record)]);
+    let analysis = analyze_trailing_pointer_groups_with_records_for_global_table(
+        record,
+        directory,
+        &records,
+        crate::global::GlobalTable::V5Later,
+    );
+    let primary_end = entity_primary_end_with_records(record, directory, &records);
+    assert_candidate_counts(&analysis, record, directory, primary_end, count);
+    analysis
+}
+
+/// [`assert_sole_groups`] for a Type 422 instance and its definition record.
+#[track_caller]
+fn assert_sole_instance_groups(
+    definition: &ParameterRecord,
+    record: &ParameterRecord,
+    directory: &BTreeMap<u32, &DirectoryEntry>,
+    token_start: usize,
+    associations: &[u32],
+    properties: &[u32],
+) {
+    let Some(groups) = analyzed_instance(definition, record, directory, 1).groups() else {
+        panic!("no groups: {}", boundary_case(record, directory));
+    };
+    assert_eq!(
+        groups.token_start,
+        token_start,
+        "{}",
+        boundary_case(record, directory)
+    );
+    assert_eq!(
+        groups.associations().copied().collect::<Vec<_>>(),
+        associations,
+        "{}",
+        boundary_case(record, directory)
+    );
+    assert_eq!(
+        groups.properties().copied().collect::<Vec<_>>(),
+        properties,
+        "{}",
+        boundary_case(record, directory)
+    );
+}
+
+/// [`assert_no_groups`] for a Type 422 instance and its definition record.
+#[track_caller]
+fn assert_no_instance_groups(
+    definition: &ParameterRecord,
+    record: &ParameterRecord,
+    directory: &BTreeMap<u32, &DirectoryEntry>,
+) {
+    assert!(
+        analyzed_instance(definition, record, directory, 0)
+            .groups()
+            .is_none(),
+        "{}",
+        boundary_case(record, directory)
+    );
+}
+
 #[test]
 fn type308_malformed_counts_or_spans_do_not_enable_generic_recovery() {
-    let association = directory_target(1, 212);
-    let property = directory_target(5, 406);
-    let source = directory_target(11, 308);
-    let directory = BTreeMap::from([(1, &association), (5, &property), (11, &source)]);
+    let entries = boundary_entries(1, 5, directory_target(11, 308));
+    let directory = by_sequence(&entries);
     let malformed = [
         vec![
             308.into(),
@@ -61,21 +153,8 @@ fn type308_malformed_counts_or_spans_do_not_enable_generic_recovery() {
         ],
     ];
     for values in malformed {
-        let analysis_record = token_parameter_record(11, values);
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &analysis_record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &analysis_record,
-                entity_primary_end(&analysis_record, &directory)
-            ),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        let record = token_parameter_record(11, values);
+        assert_no_groups(&record, &directory);
     }
 }
 
@@ -89,9 +168,8 @@ fn type302_entity_table_boundary_follows_variable_class_grammar() {
             .iter()
             .map(|item_count| 3 + item_count)
             .sum::<usize>();
-        let mut source = directory_target(11, 302);
-        source.form = 5001;
-        let directory = BTreeMap::from([(1, &association), (5, &property), (11, &source)]);
+        let source = directory_target_with_form(11, 302, 5001);
+        let directory = by_sequence([&association, &property, &source]);
         let class_count = i64::try_from(item_counts.len()).expect("test class count fits");
         let mut values: Vec<TokenValue> = vec![302_i64.into(), class_count.into()];
         for item_count in item_counts {
@@ -106,24 +184,8 @@ fn type302_entity_table_boundary_follows_variable_class_grammar() {
         }
         values.extend([1_i64.into(), 1_i64.into(), 1_i64.into(), 5_i64.into()]);
 
-        let analysis_record = token_parameter_record(11, values);
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &analysis_record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &analysis_record,
-                entity_primary_end(&analysis_record, &directory)
-            ),
-            1
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1);
-        let groups = analysis.groups().expect("Type 302 table boundary");
-        assert_eq!(groups.token_start, expected_start);
-        assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-        assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![5]);
+        let record = token_parameter_record(11, values);
+        assert_sole_groups(&record, &directory, expected_start, &[1], &[5]);
     }
 }
 
@@ -132,48 +194,18 @@ fn type302_table_boundary_precedes_valid_generic_alternative() {
     let association_1 = directory_target(1, 212);
     let association_3 = directory_target(3, 212);
     let property = directory_target(5, 406);
-    let mut source = directory_target(11, 302);
-    source.form = 5001;
-    let directory = BTreeMap::from([
-        (1, &association_1),
-        (3, &association_3),
-        (5, &property),
-        (11, &source),
-    ]);
+    let source = directory_target_with_form(11, 302, 5001);
+    let directory = by_sequence([&association_1, &association_3, &property, &source]);
     let record = integer_parameter_record(11, &[302, 1, 1, 1, 2, 1, 2, 1, 3, 1, 5]);
-    let valid_starts = structural_pointer_group_candidates(&record)
-        .into_iter()
-        .filter(|candidate| {
-            groups_for_candidate(&record, &directory, *candidate)
-                .is_some_and(|groups| groups.fully_valid().is_some())
-        })
-        .map(|candidate| candidate.token_start)
-        .collect::<Vec<_>>();
-    assert_eq!(valid_starts, vec![6, 7]);
+    assert_eq!(valid_generic_starts(&record, &directory), [6, 7]);
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("Type 302 table boundary");
-    assert_eq!(groups.token_start, 7);
-    assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![3]);
-    assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![5]);
+    assert_sole_groups(&record, &directory, 7, &[3], &[5]);
 }
 
 #[test]
 fn type302_malformed_class_counts_or_spans_do_not_enable_generic_recovery() {
-    let association = directory_target(1, 212);
-    let property = directory_target(5, 406);
-    let mut source = directory_target(11, 302);
-    source.form = 5001;
-    let directory = BTreeMap::from([(1, &association), (5, &property), (11, &source)]);
+    let entries = boundary_entries(1, 5, directory_target_with_form(11, 302, 5001));
+    let directory = by_sequence(&entries);
     let malformed: Vec<Vec<TokenValue>> = vec![
         vec![
             302_i64.into(),
@@ -247,21 +279,8 @@ fn type302_malformed_class_counts_or_spans_do_not_enable_generic_recovery() {
         ],
     ];
     for values in malformed {
-        let analysis_record = token_parameter_record(11, values);
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &analysis_record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &analysis_record,
-                entity_primary_end(&analysis_record, &directory)
-            ),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        let record = token_parameter_record(11, values);
+        assert_no_groups(&record, &directory);
     }
 }
 
@@ -271,9 +290,8 @@ fn type316_entity_table_boundary_follows_unit_entry_count() {
     let property = directory_target(5, 406);
 
     for (count, expected_start) in [(1_usize, 5_usize), (2, 8)] {
-        let mut source = directory_target(9, 316);
-        source.form = 0;
-        let directory = BTreeMap::from([(1, &association), (5, &property), (9, &source)]);
+        let source = directory_target(9, 316);
+        let directory = by_sequence([&association, &property, &source]);
         let mut values: Vec<TokenValue> = vec![
             316_i64.into(),
             (i64::try_from(count).expect("test count fits i64")).into(),
@@ -287,24 +305,8 @@ fn type316_entity_table_boundary_follows_unit_entry_count() {
         }
         values.extend([1_i64.into(), 1_i64.into(), 1_i64.into(), 5_i64.into()]);
 
-        let analysis_record = token_parameter_record(9, values);
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &analysis_record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &analysis_record,
-                entity_primary_end(&analysis_record, &directory)
-            ),
-            1
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1);
-        let groups = analysis.groups().expect("Type 316 table boundary");
-        assert_eq!(groups.token_start, expected_start);
-        assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
-        assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![5]);
+        let record = token_parameter_record(9, values);
+        assert_sole_groups(&record, &directory, expected_start, &[1], &[5]);
     }
 }
 
@@ -313,14 +315,8 @@ fn type316_table_boundary_precedes_valid_generic_alternative() {
     let association_1 = directory_target(1, 212);
     let association_3 = directory_target(3, 212);
     let property = directory_target(5, 406);
-    let mut source = directory_target(9, 316);
-    source.form = 0;
-    let directory = BTreeMap::from([
-        (1, &association_1),
-        (3, &association_3),
-        (5, &property),
-        (9, &source),
-    ]);
+    let source = directory_target(9, 316);
+    let directory = by_sequence([&association_1, &association_3, &property, &source]);
     let record = token_parameter_record(
         9,
         vec![
@@ -335,39 +331,15 @@ fn type316_table_boundary_precedes_valid_generic_alternative() {
             5_i64.into(),
         ],
     );
-    let valid_starts = structural_pointer_group_candidates(&record)
-        .into_iter()
-        .filter(|candidate| {
-            groups_for_candidate(&record, &directory, *candidate)
-                .is_some_and(|groups| groups.fully_valid().is_some())
-        })
-        .map(|candidate| candidate.token_start)
-        .collect::<Vec<_>>();
-    assert_eq!(valid_starts, vec![4, 5]);
+    assert_eq!(valid_generic_starts(&record, &directory), [4, 5]);
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("Type 316 table boundary");
-    assert_eq!(groups.token_start, 5);
-    assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![3]);
-    assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![5]);
+    assert_sole_groups(&record, &directory, 5, &[3], &[5]);
 }
 
 #[test]
 fn type316_malformed_count_or_span_does_not_enable_generic_recovery() {
-    let association = directory_target(1, 212);
-    let property = directory_target(5, 406);
-    let mut source = directory_target(9, 316);
-    source.form = 0;
-    let directory = BTreeMap::from([(1, &association), (5, &property), (9, &source)]);
+    let entries = boundary_entries(1, 5, directory_target(9, 316));
+    let directory = by_sequence(&entries);
     let malformed: Vec<Vec<TokenValue>> = vec![
         vec![
             316_i64.into(),
@@ -409,21 +381,8 @@ fn type316_malformed_count_or_span_does_not_enable_generic_recovery() {
         ],
     ];
     for values in malformed {
-        let analysis_record = token_parameter_record(9, values);
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &analysis_record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &analysis_record,
-                entity_primary_end(&analysis_record, &directory)
-            ),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        let record = token_parameter_record(9, values);
+        assert_no_groups(&record, &directory);
     }
 }
 
@@ -441,9 +400,8 @@ fn type322_entity_table_boundary_follows_form_specific_attribute_values() {
             .iter()
             .map(|count| 3 + count * value_stride)
             .sum::<usize>();
-        let mut source = directory_target(11, 322);
-        source.form = form;
-        let directory = BTreeMap::from([(1, &association), (5, &property), (11, &source)]);
+        let source = directory_target_with_form(11, 322, form);
+        let directory = by_sequence([&association, &property, &source]);
         let attribute_count = i64::try_from(value_counts.len()).expect("test count fits");
         let mut values: Vec<TokenValue> = vec![
             322_i64.into(),
@@ -471,33 +429,8 @@ fn type322_entity_table_boundary_follows_form_specific_attribute_values() {
         }
         values.extend([1_i64.into(), 1_i64.into(), 1_i64.into(), 5_i64.into()]);
 
-        let analysis_record = token_parameter_record(11, values);
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &analysis_record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &analysis_record,
-                entity_primary_end(&analysis_record, &directory)
-            ),
-            1,
-            "form={form}"
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1, "form={form}");
-        let groups = analysis.groups().expect("Type 322 table boundary");
-        assert_eq!(groups.token_start, expected_start, "form={form}");
-        assert_eq!(
-            groups.associations().copied().collect::<Vec<_>>(),
-            vec![1],
-            "form={form}"
-        );
-        assert_eq!(
-            groups.properties().copied().collect::<Vec<_>>(),
-            vec![5],
-            "form={form}"
-        );
+        let record = token_parameter_record(11, values);
+        assert_sole_groups(&record, &directory, expected_start, &[1], &[5]);
     }
 }
 
@@ -506,14 +439,8 @@ fn type322_table_boundary_precedes_valid_generic_alternative() {
     let association_1 = directory_target(1, 212);
     let association_3 = directory_target(3, 212);
     let property = directory_target(5, 406);
-    let mut source = directory_target(11, 322);
-    source.form = 1;
-    let directory = BTreeMap::from([
-        (1, &association_1),
-        (3, &association_3),
-        (5, &property),
-        (11, &source),
-    ]);
+    let source = directory_target_with_form(11, 322, 1);
+    let directory = by_sequence([&association_1, &association_3, &property, &source]);
     let record = token_parameter_record(
         11,
         vec![
@@ -532,39 +459,15 @@ fn type322_table_boundary_precedes_valid_generic_alternative() {
             5_i64.into(),
         ],
     );
-    let valid_starts = structural_pointer_group_candidates(&record)
-        .into_iter()
-        .filter(|candidate| {
-            groups_for_candidate(&record, &directory, *candidate)
-                .is_some_and(|groups| groups.fully_valid().is_some())
-        })
-        .map(|candidate| candidate.token_start)
-        .collect::<Vec<_>>();
-    assert_eq!(valid_starts, vec![8, 9]);
+    assert_eq!(valid_generic_starts(&record, &directory), [8, 9]);
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("Type 322 table boundary");
-    assert_eq!(groups.token_start, 9);
-    assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![3]);
-    assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![5]);
+    assert_sole_groups(&record, &directory, 9, &[3], &[5]);
 }
 
 #[test]
 fn type322_malformed_counts_or_spans_do_not_enable_generic_recovery() {
-    let association = directory_target(1, 212);
-    let property = directory_target(5, 406);
-    let mut source = directory_target(11, 322);
-    source.form = 1;
-    let directory = BTreeMap::from([(1, &association), (5, &property), (11, &source)]);
+    let entries = boundary_entries(1, 5, directory_target_with_form(11, 322, 1));
+    let directory = by_sequence(&entries);
     let malformed: Vec<Vec<TokenValue>> = vec![
         vec![
             322_i64.into(),
@@ -651,21 +554,8 @@ fn type322_malformed_counts_or_spans_do_not_enable_generic_recovery() {
         ],
     ];
     for values in malformed {
-        let analysis_record = token_parameter_record(11, values);
-        let analysis = analyze_trailing_pointer_groups_for_global_table(
-            &analysis_record,
-            &directory,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &analysis_record,
-                entity_primary_end(&analysis_record, &directory)
-            ),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        let record = token_parameter_record(11, values);
+        assert_no_groups(&record, &directory);
     }
 }
 
@@ -673,20 +563,8 @@ fn type322_malformed_counts_or_spans_do_not_enable_generic_recovery() {
 fn type422_entity_table_boundary_follows_referenced_definition_shape() {
     let association = directory_target(1, 212);
     let property = directory_target(5, 406);
-    let mut definition = directory_target(9, 322);
-    definition.form = 0;
-    let definition_record = token_parameter_record(
-        9,
-        vec![
-            322_i64.into(),
-            TokenValue::String(b"ATTR".to_vec().into()),
-            1_i64.into(),
-            1_i64.into(),
-            10_i64.into(),
-            1_i64.into(),
-            2_i64.into(),
-        ],
-    );
+    let definition = directory_target(9, 322);
+    let definition_record = attribute_definition_record(2_i64.into());
     for (form, values, expected_start) in [
         (
             0_i64,
@@ -721,40 +599,15 @@ fn type422_entity_table_boundary_follows_referenced_definition_shape() {
         let mut instance = directory_target(11, 422);
         instance.form = form;
         instance.structure = -9;
-        let directory = BTreeMap::from([
-            (1, &association),
-            (5, &property),
-            (9, &definition),
-            (11, &instance),
-        ]);
+        let directory = by_sequence([&association, &property, &definition, &instance]);
         let instance_record = token_parameter_record(11, values);
-        let records = BTreeMap::from([(9, &definition_record), (11, &instance_record)]);
-        let analysis = analyze_trailing_pointer_groups_with_records_for_global_table(
+        assert_sole_instance_groups(
+            &definition_record,
             &instance_record,
             &directory,
-            &records,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                &instance_record,
-                entity_primary_end_with_records(&instance_record, &directory, &records)
-            ),
-            1,
-            "form={form}"
-        );
-        assert_eq!(analysis.valid_candidate_count(), 1, "form={form}");
-        let groups = analysis.groups().expect("Type 422 table boundary");
-        assert_eq!(groups.token_start, expected_start, "form={form}");
-        assert_eq!(
-            groups.associations().copied().collect::<Vec<_>>(),
-            vec![1],
-            "form={form}"
-        );
-        assert_eq!(
-            groups.properties().copied().collect::<Vec<_>>(),
-            vec![5],
-            "form={form}"
+            expected_start,
+            &[1],
+            &[5],
         );
     }
 }
@@ -764,102 +617,36 @@ fn type422_table_boundary_precedes_valid_generic_alternative() {
     let association_1 = directory_target(1, 212);
     let association_3 = directory_target(3, 212);
     let property = directory_target(5, 406);
-    let mut definition = directory_target(9, 322);
-    definition.form = 0;
+    let definition = directory_target(9, 322);
     let mut instance = directory_target(11, 422);
     instance.form = 1;
     instance.structure = -9;
-    let directory = BTreeMap::from([
-        (1, &association_1),
-        (3, &association_3),
-        (5, &property),
-        (9, &definition),
-        (11, &instance),
+    let directory = by_sequence([
+        &association_1,
+        &association_3,
+        &property,
+        &definition,
+        &instance,
     ]);
-    let definition_record = token_parameter_record(
-        9,
-        vec![
-            322_i64.into(),
-            TokenValue::String(b"ATTR".to_vec().into()),
-            1_i64.into(),
-            1_i64.into(),
-            10_i64.into(),
-            1_i64.into(),
-            2_i64.into(),
-        ],
-    );
+    let definition_record = attribute_definition_record(2_i64.into());
     let record = integer_parameter_record(11, &[422, 1, 7, 2, 1, 3, 1, 5]);
-    let records = BTreeMap::from([(9, &definition_record), (11, &record)]);
-    let valid_starts = structural_pointer_group_candidates(&record)
-        .into_iter()
-        .filter(|candidate| {
-            groups_for_candidate(&record, &directory, *candidate)
-                .is_some_and(|groups| groups.fully_valid().is_some())
-        })
-        .map(|candidate| candidate.token_start)
-        .collect::<Vec<_>>();
-    assert_eq!(valid_starts, vec![3, 4]);
+    assert_eq!(valid_generic_starts(&record, &directory), [3, 4]);
 
-    let analysis = analyze_trailing_pointer_groups_with_records_for_global_table(
-        &record,
-        &directory,
-        &records,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(
-            &record,
-            entity_primary_end_with_records(&record, &directory, &records)
-        ),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("Type 422 table boundary");
-    assert_eq!(groups.token_start, 4);
-    assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![3]);
-    assert_eq!(groups.properties().copied().collect::<Vec<_>>(), vec![5]);
+    assert_sole_instance_groups(&definition_record, &record, &directory, 4, &[3], &[5]);
 }
 
 #[test]
 fn type422_malformed_definition_or_value_span_does_not_enable_generic_recovery() {
     let association = directory_target(1, 212);
     let property = directory_target(5, 406);
-    let mut definition = directory_target(9, 322);
-    definition.form = 0;
+    let definition = directory_target(9, 322);
     let mut instance = directory_target(11, 422);
     instance.form = 1;
     instance.structure = -9;
-    let directory = BTreeMap::from([
-        (1, &association),
-        (5, &property),
-        (9, &definition),
-        (11, &instance),
-    ]);
+    let directory = by_sequence([&association, &property, &definition, &instance]);
     let definitions = [
-        token_parameter_record(
-            9,
-            vec![
-                322_i64.into(),
-                TokenValue::String(b"ATTR".to_vec().into()),
-                1_i64.into(),
-                1_i64.into(),
-                10_i64.into(),
-                1_i64.into(),
-                2_i64.into(),
-            ],
-        ),
-        token_parameter_record(
-            9,
-            vec![
-                322_i64.into(),
-                TokenValue::String(b"ATTR".to_vec().into()),
-                1_i64.into(),
-                1_i64.into(),
-                10_i64.into(),
-                1_i64.into(),
-                TokenValue::String(b"bad-count".to_vec().into()),
-            ],
-        ),
+        attribute_definition_record(2_i64.into()),
+        attribute_definition_record(TokenValue::String(b"bad-count".to_vec().into())),
     ];
     let instances = [
         integer_parameter_record(11, &[422, -1, 7, 2, 1, 1, 1, 5]),
@@ -884,47 +671,13 @@ fn type422_malformed_definition_or_value_span_does_not_enable_generic_recovery()
         (&definitions[0], &instances[2]),
         (&definitions[1], &instances[2]),
     ] {
-        let records = BTreeMap::from([(9, definition_record), (11, instance_record)]);
-        let analysis = analyze_trailing_pointer_groups_with_records_for_global_table(
-            instance_record,
-            &directory,
-            &records,
-            crate::global::GlobalTable::V5Later,
-        );
-        assert_eq!(
-            analysis.candidate_count(
-                instance_record,
-                entity_primary_end_with_records(instance_record, &directory, &records)
-            ),
-            0
-        );
-        assert_eq!(analysis.valid_candidate_count(), 0);
-        assert!(analysis.groups().is_none());
+        assert_no_instance_groups(definition_record, instance_record, &directory);
     }
 
     let mut unresolved_instance = instance;
     unresolved_instance.structure = 0;
     let unresolved_record = integer_parameter_record(11, &[422, 1, 7, 2, 1, 1, 1, 5]);
-    let records = BTreeMap::from([(9, &definitions[0]), (11, &unresolved_record)]);
-    let unresolved_directory = BTreeMap::from([
-        (1, &association),
-        (5, &property),
-        (9, &definition),
-        (11, &unresolved_instance),
-    ]);
-    let analysis = analyze_trailing_pointer_groups_with_records_for_global_table(
-        &unresolved_record,
-        &unresolved_directory,
-        &records,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(
-            &unresolved_record,
-            entity_primary_end_with_records(&unresolved_record, &unresolved_directory, &records)
-        ),
-        0
-    );
-    assert_eq!(analysis.valid_candidate_count(), 0);
-    assert!(analysis.groups().is_none());
+    let unresolved_directory =
+        by_sequence([&association, &property, &definition, &unresolved_instance]);
+    assert_no_instance_groups(&definitions[0], &unresolved_record, &unresolved_directory);
 }

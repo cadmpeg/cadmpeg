@@ -7,18 +7,20 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::StepLossCode;
-use crate::parse::{Exchange, RawRecord, Value};
+use crate::parse::{Exchange, Value};
 
 use super::decode_text;
 use super::StageOutcome;
-use super::{RecordExt, ValueExt};
+use super::{first_partial, RecordExt, ValueExt};
 
 pub(super) fn decode(exchange: &Exchange) -> Result<StageOutcome<()>, CodecError> {
     let mut losses = Vec::new();
     let mut documents = BTreeMap::new();
     let mut sources = BTreeMap::new();
     for (&id, record) in exchange.records() {
-        if let Some(parameters) = document_parameters(record) {
+        if let Some(parameters) = first_partial(record, &["DOCUMENT", "DOCUMENT_FILE"])
+            .map(|partial| partial.parameters.as_slice())
+        {
             let identifier = parameters
                 .first()
                 .and_then(|value| {
@@ -70,7 +72,12 @@ pub(super) fn decode(exchange: &Exchange) -> Result<StageOutcome<()>, CodecError
     let mut notes = BTreeSet::new();
 
     for (&id, record) in exchange.records() {
-        if let Some(parameters) = document_reference_parameters(record) {
+        if let Some(parameters) = first_partial(
+            record,
+            &["DOCUMENT_REFERENCE", "APPLIED_DOCUMENT_REFERENCE"],
+        )
+        .map(|partial| partial.parameters.as_slice())
+        {
             let Some(document_id) = parameters.first().and_then(ValueExt::reference) else {
                 continue;
             };
@@ -125,20 +132,6 @@ pub(super) fn decode(exchange: &Exchange) -> Result<StageOutcome<()>, CodecError
         notes: ordered_notes,
         losses,
     })
-}
-
-fn document_parameters(record: &RawRecord) -> Option<&[Value]> {
-    record
-        .partial("DOCUMENT")
-        .or_else(|| record.partial("DOCUMENT_FILE"))
-        .map(|partial| partial.parameters.as_slice())
-}
-
-fn document_reference_parameters(record: &RawRecord) -> Option<&[Value]> {
-    record
-        .partial("DOCUMENT_REFERENCE")
-        .or_else(|| record.partial("APPLIED_DOCUMENT_REFERENCE"))
-        .map(|partial| partial.parameters.as_slice())
 }
 
 fn source_text(

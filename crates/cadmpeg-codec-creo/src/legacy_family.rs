@@ -602,6 +602,7 @@ mod tests {
     };
     use crate::legacy;
     use crate::legacy::{NumericPayload, ObjectPayload, ObjectRecord, Persistence, StringPayload};
+    use crate::test_support::value_record;
     use cadmpeg_core::serde_erase::json;
 
     fn fixture_offset(id: &str) -> usize {
@@ -642,45 +643,22 @@ mod tests {
     }
 
     fn integer(parent: &str, name: &str, value: i32, offset: usize) -> legacy::IntegerRecord {
-        legacy::ValueRecord {
-            name: name.to_string(),
-            attribute_id: 0,
-            scope_offset: 0,
-            parent: Some(fixture_offset(parent)),
-            depth: 0,
-            payload: NumericPayload::Scalar { value },
-            offset,
-        }
+        let payload = NumericPayload::Scalar { value };
+        value_record(fixture_offset(parent), name, payload, offset)
     }
 
     fn real(parent: &str, name: &str, value: f64, offset: usize) -> legacy::RealRecord {
-        legacy::ValueRecord {
-            name: name.to_string(),
-            attribute_id: 0,
-            scope_offset: 0,
-            parent: Some(fixture_offset(parent)),
-            depth: 0,
-            payload: NumericPayload::Scalar {
-                value: legacy::Real::from_bits(value.to_bits()),
-            },
-            offset,
-        }
+        let value = legacy::Real::from_bits(value.to_bits());
+        let payload = NumericPayload::Scalar { value };
+        value_record(fixture_offset(parent), name, payload, offset)
     }
 
     fn string(parent: &str, name: &str, value: &str, offset: usize) -> legacy::StringRecord {
-        legacy::ValueRecord {
-            name: name.to_string(),
-            attribute_id: 0,
-            scope_offset: 0,
-            parent: Some(fixture_offset(parent)),
-            depth: 0,
-            payload: StringPayload::Scalar {
-                value: legacy::StringValue::Utf8 {
-                    text: value.to_string(),
-                },
-            },
-            offset,
-        }
+        let text = value.to_string();
+        let payload = StringPayload::Scalar {
+            value: legacy::StringValue::Utf8 { text },
+        };
+        value_record(fixture_offset(parent), name, payload, offset)
     }
 
     fn complete_table() -> Persistence {

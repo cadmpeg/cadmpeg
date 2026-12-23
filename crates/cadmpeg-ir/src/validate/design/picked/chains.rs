@@ -11,6 +11,7 @@
 //! ends are one node where they are one vertex or lie within the linear
 //! tolerance of each other.
 
+use crate::disjoint_set;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::design::feature::FeatureOperation;
@@ -147,21 +148,29 @@ fn link(points: &[Point3], curves: &[[usize; 2]], tolerance: f64) -> Linked {
                 break;
             }
             if points[first].vector_from(points[second]).norm() <= tolerance {
-                join(&mut parent, first, second);
+                disjoint_set::union(&mut parent, second, first);
             }
         }
     }
     let mut pieces = parent.clone();
     let mut degree = vec![0; points.len()];
     for &[start, end] in curves {
-        let (start, end) = (root(&mut parent, start), root(&mut parent, end));
+        let (start, end) = (
+            disjoint_set::root(&mut parent, start),
+            disjoint_set::root(&mut parent, end),
+        );
         degree[start] += 1;
         degree[end] += 1;
-        join(&mut pieces, start, end);
+        disjoint_set::union(&mut pieces, end, start);
     }
-    let node: Vec<usize> = (0..points.len()).map(|at| root(&mut parent, at)).collect();
+    let node: Vec<usize> = (0..points.len())
+        .map(|at| disjoint_set::root(&mut parent, at))
+        .collect();
     let nodes: BTreeSet<usize> = node.iter().copied().collect();
-    let components: BTreeSet<usize> = nodes.iter().map(|&at| root(&mut pieces, at)).collect();
+    let components: BTreeSet<usize> = nodes
+        .iter()
+        .map(|&at| disjoint_set::root(&mut pieces, at))
+        .collect();
     let shape = if components.len() > 1 {
         Shape::Disconnected
     } else if nodes.iter().any(|&at| degree[at] > 2) {
@@ -176,19 +185,6 @@ fn link(points: &[Point3], curves: &[[usize; 2]], tolerance: f64) -> Linked {
         node,
         degree,
     }
-}
-
-fn root(parent: &mut [usize], mut at: usize) -> usize {
-    while parent[at] != at {
-        parent[at] = parent[parent[at]];
-        at = parent[at];
-    }
-    at
-}
-
-fn join(parent: &mut [usize], first: usize, second: usize) {
-    let (first, second) = (root(parent, first), root(parent, second));
-    parent[first] = second;
 }
 
 /// The one vertex `selection` resolves to in the state.

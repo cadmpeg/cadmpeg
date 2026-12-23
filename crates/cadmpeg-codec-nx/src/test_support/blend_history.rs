@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::test_bytes::{put_f64, put_ref, put_vec3, record};
+use cadmpeg_parasolid::test_support::fixed_record::{put_f64, put_ref, put_vec3, record};
 
 pub(crate) fn primary_partition() -> Vec<u8> {
     let mut partition = b"PS".to_vec();

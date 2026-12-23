@@ -1,3 +1,4 @@
+use super::partly_shared_point_quotient;
 use crate::solve::incidence::compact_boundary_domain_viable;
 use crate::solve::mesh_quotient::quotient::MeshQuotient;
 use crate::solve::mesh_quotient::AssignmentOrder;
@@ -10,6 +11,123 @@ use crate::solve::tests::repeated_domain;
 use cadmpeg_core::decode::WorkBudget;
 use std::collections::HashSet;
 use std::sync::Arc;
+
+/// A deferred face with one cycle of `length` slots that holds each of
+/// `exact_uses` once.
+fn deferred_face(
+    length: usize,
+    exact_uses: [MeshBoundaryEdgeCandidate; 2],
+    missing_edges: Vec<usize>,
+) -> MeshFaceBoundaryDomain {
+    MeshFaceBoundaryDomain::DeferredValidation(
+        crate::solve::missing_edge::MeshDeferredFaceBoundary {
+            cycles: vec![crate::solve::missing_edge::MeshDeferredBoundaryCycle {
+                length,
+                exact_uses: exact_uses.map(|use_| (use_, 1)).to_vec(),
+            }],
+            missing_edges,
+        },
+    )
+}
+
+/// A deferred face whose two exact uses, edge 0 forward and edge 1 reversed as
+/// `second_reversed` states, close a two-corner cycle.
+fn two_edge_deferred_face(second_reversed: bool) -> MeshFaceBoundaryDomain {
+    let use_ = |edge, reversed| MeshBoundaryEdgeCandidate {
+        edge,
+        start: edge,
+        end: (edge + 1) % 2,
+        reversed: Some(reversed),
+    };
+    deferred_face(2, [use_(0, false), use_(1, second_reversed)], Vec::new())
+}
+
+/// A four-slot face with exact uses of edges 0 and 1 and two missing edges,
+/// with the eight-node quotient of its endpoint ports.
+fn deferred_gap_face() -> (MeshFaceBoundaryDomain, MeshQuotient) {
+    let use_ = |edge, start| MeshBoundaryEdgeCandidate {
+        edge,
+        start,
+        end: (start + 1) % 4,
+        reversed: Some(false),
+    };
+    let face = deferred_face(4, [use_(0, 0), use_(1, 2)], vec![2, 3]);
+    let quotient = MeshQuotient::new(
+        (0..8)
+            .map(|node| Arc::new(HashSet::from([[0, 1, 2, 3, 1, 2, 3, 0][node]])))
+            .collect(),
+    );
+    (face, quotient)
+}
+
+/// Propagates the common quotient of one face with two anchored runs of
+/// direction `reversed`.
+#[track_caller]
+fn propagate_anchored_runs(reversed: Option<bool>) -> MeshQuotient {
+    catia_test_context!(ctx);
+    let use_ = |edge, start| MeshBoundaryEdgeCandidate {
+        edge,
+        start,
+        end: (start + 1) % 2,
+        reversed,
+    };
+    let domains = [deferred_face(2, [use_(0, 0), use_(1, 1)], Vec::new())];
+    let candidates = vec![vec![[0, 1]], vec![[0, 1]]];
+    let mut quotient = crate::solve::mesh_quotient::quotient::initial_mesh_quotient(
+        &candidates,
+        2,
+        &[[0, 1], [2, 3]],
+    )
+    .expect("build the initial mesh quotient")
+    .expect("initial quotient");
+    crate::solve::mesh_quotient::common_propagation::propagate_common_ordered_face_quotients(
+        &ctx,
+        &domains,
+        &candidates,
+        &mut quotient,
+        &WorkBudget::new(100),
+    )
+    .expect("propagate common ordered face quotients")
+    .expect("anchored run quotient");
+    quotient
+}
+
+/// Asserts that the two nodes of each pair share one component root.
+#[track_caller]
+fn assert_same_roots(quotient: &mut MeshQuotient, pairs: &[(usize, usize)]) {
+    for &(left, right) in pairs {
+        assert_eq!(
+            quotient.find(left).expect("find the component root"),
+            quotient.find(right).expect("find the component root"),
+            "nodes {left} and {right}"
+        );
+    }
+}
+
+/// The endpoint-pair solutions of one face, with every complete solution
+/// admitted and no quotient.
+#[track_caller]
+fn one_face_pair_solutions(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    choices: &[Vec<[usize; 2]>],
+    edge_faces: &[[usize; 2]],
+    point_count: usize,
+    domains: Option<&[MeshFaceBoundaryDomain]>,
+) -> Vec<Vec<[usize; 2]>> {
+    crate::solve::incidence::component_incidence_pair_solutions(
+        ctx,
+        choices,
+        edge_faces,
+        1,
+        point_count,
+        domains,
+        None,
+        None,
+        &|_| Ok(true),
+    )
+    .expect("find the component incidence pair solutions")
+    .expect("a component solution")
+}
 
 #[test]
 fn incidence_components_join_only_through_shared_face_vertices() {
@@ -33,19 +151,7 @@ fn incidence_component_preflight_ignores_disjoint_unassigned_cycles_on_the_same_
     let choices = vec![vec![[0, 0], [1, 1]], vec![[2, 2], [3, 3]]];
     let edge_faces = [[0, 0], [0, 0]];
 
-    let solutions = crate::solve::incidence::component_incidence_pair_solutions(
-        &ctx,
-        &choices,
-        &edge_faces,
-        1,
-        4,
-        None,
-        None,
-        None,
-        &|_| Ok(true),
-    )
-    .expect("find the component incidence pair solutions")
-    .expect("independent same-face cycle solutions");
+    let solutions = one_face_pair_solutions(&ctx, &choices, &edge_faces, 4, None);
 
     assert_eq!(solutions.len(), 4);
 }
@@ -53,19 +159,13 @@ fn incidence_component_preflight_ignores_disjoint_unassigned_cycles_on_the_same_
 #[test]
 fn incidence_component_composition_does_not_allocate_the_declared_point_product() {
     catia_test_context!(ctx);
-    let solutions = crate::solve::incidence::component_incidence_pair_solutions(
+    let solutions = one_face_pair_solutions(
         &ctx,
         &[vec![[usize::MAX - 1, usize::MAX - 1]]],
         &[[0, 0]],
-        1,
         usize::MAX,
         None,
-        None,
-        None,
-        &|_| Ok(true),
-    )
-    .expect("find the component incidence pair solutions")
-    .expect("sparse component degree state");
+    );
 
     assert_eq!(solutions, vec![vec![[usize::MAX - 1, usize::MAX - 1]]]);
 }
@@ -81,19 +181,7 @@ fn incidence_component_preflight_retains_fixed_chain_frontiers() {
     ];
     let edge_faces = [[0, 0]; 4];
 
-    let solutions = crate::solve::incidence::component_incidence_pair_solutions(
-        &ctx,
-        &choices,
-        &edge_faces,
-        1,
-        6,
-        None,
-        None,
-        None,
-        &|_| Ok(true),
-    )
-    .expect("find the component incidence pair solutions")
-    .expect("fixed-chain component frontier");
+    let solutions = one_face_pair_solutions(&ctx, &choices, &edge_faces, 6, None);
 
     assert_eq!(solutions, vec![vec![[0, 1], [1, 3], [3, 4], [4, 0]]]);
 }
@@ -235,18 +323,7 @@ fn incidence_components_include_overlapping_quotient_domains() {
         vec![[6, 7], [6, 8]],
     ];
     let edge_faces = [[0, 0], [1, 1], [2, 2]];
-    let quotient = MeshQuotient::new(
-        [
-            HashSet::from([0, 1]),
-            HashSet::from([0, 2]),
-            HashSet::from([1, 3]),
-            HashSet::from([3, 4]),
-            HashSet::from([6, 7]),
-            HashSet::from([6, 8]),
-        ]
-        .map(Arc::new)
-        .to_vec(),
-    );
+    let quotient = partly_shared_point_quotient();
 
     assert_eq!(
         crate::solve::incidence::incidence_choice_components(
@@ -345,19 +422,8 @@ fn incidence_components_reject_degree_cycles_in_the_wrong_edge_order() {
         },
     ])];
 
-    let solutions = crate::solve::incidence::component_incidence_pair_solutions(
-        &ctx,
-        &choices,
-        &edge_faces,
-        1,
-        4,
-        Some(&mesh_assignments),
-        None,
-        None,
-        &|_| Ok(true),
-    )
-    .expect("find the component incidence pair solutions")
-    .expect("ordered component solution");
+    let solutions =
+        one_face_pair_solutions(&ctx, &choices, &edge_faces, 4, Some(&mesh_assignments));
 
     assert_eq!(solutions.len(), 1);
     assert_eq!(solutions[0], [[0, 1], [1, 2], [2, 3], [3, 0]]);
@@ -375,19 +441,7 @@ fn incidence_unordered_full_cycle_rejects_disconnected_degree_cycles() {
     let edge_faces = [[0, 0]; 4];
     let domains = vec![MeshFaceBoundaryDomain::UnorderedFullCycle(vec![0, 1, 2, 3])];
 
-    let solutions = crate::solve::incidence::component_incidence_pair_solutions(
-        &ctx,
-        &choices,
-        &edge_faces,
-        1,
-        4,
-        Some(&domains),
-        None,
-        None,
-        &|_| Ok(true),
-    )
-    .expect("find the component incidence pair solutions")
-    .expect("connected cycle solution");
+    let solutions = one_face_pair_solutions(&ctx, &choices, &edge_faces, 4, Some(&domains));
 
     assert_eq!(solutions, vec![vec![[0, 1], [1, 2], [2, 3], [0, 3]]]);
 }
@@ -475,90 +529,13 @@ fn deferred_boundary_materialization_assigns_canonical_positive_spans() {
 
 #[test]
 fn deferred_anchored_runs_propagate_forced_adjacencies() {
-    catia_test_context!(ctx);
-    let use_ = |edge, start| MeshBoundaryEdgeCandidate {
-        edge,
-        start,
-        end: (start + 1) % 2,
-        reversed: Some(false),
-    };
-    let domains = [MeshFaceBoundaryDomain::DeferredValidation(
-        crate::solve::missing_edge::MeshDeferredFaceBoundary {
-            cycles: vec![crate::solve::missing_edge::MeshDeferredBoundaryCycle {
-                length: 2,
-                exact_uses: vec![(use_(0, 0), 1), (use_(1, 1), 1)],
-            }],
-            missing_edges: Vec::new(),
-        },
-    )];
-    let candidates = vec![vec![[0, 1]], vec![[0, 1]]];
-    let mut quotient = crate::solve::mesh_quotient::quotient::initial_mesh_quotient(
-        &candidates,
-        2,
-        &[[0, 1], [2, 3]],
-    )
-    .expect("build the initial mesh quotient")
-    .expect("initial quotient");
-    let budget = WorkBudget::new(100);
-
-    crate::solve::mesh_quotient::common_propagation::propagate_common_ordered_face_quotients(
-        &ctx,
-        &domains,
-        &candidates,
-        &mut quotient,
-        &budget,
-    )
-    .expect("propagate common ordered face quotients")
-    .expect("forced deferred quotient");
-
-    assert_eq!(
-        quotient.find(0).expect("find the component root"),
-        quotient.find(3).expect("find the component root")
-    );
-    assert_eq!(
-        quotient.find(1).expect("find the component root"),
-        quotient.find(2).expect("find the component root")
-    );
+    let mut quotient = propagate_anchored_runs(Some(false));
+    assert_same_roots(&mut quotient, &[(0, 3), (1, 2)]);
 }
 
 #[test]
 fn deferred_quotient_retains_unknown_exact_run_direction() {
-    catia_test_context!(ctx);
-    let use_ = |edge, start| MeshBoundaryEdgeCandidate {
-        edge,
-        start,
-        end: (start + 1) % 2,
-        reversed: None,
-    };
-    let domains = [MeshFaceBoundaryDomain::DeferredValidation(
-        crate::solve::missing_edge::MeshDeferredFaceBoundary {
-            cycles: vec![crate::solve::missing_edge::MeshDeferredBoundaryCycle {
-                length: 2,
-                exact_uses: vec![(use_(0, 0), 1), (use_(1, 1), 1)],
-            }],
-            missing_edges: Vec::new(),
-        },
-    )];
-    let candidates = vec![vec![[0, 1]], vec![[0, 1]]];
-    let mut quotient = crate::solve::mesh_quotient::quotient::initial_mesh_quotient(
-        &candidates,
-        2,
-        &[[0, 1], [2, 3]],
-    )
-    .expect("build the initial mesh quotient")
-    .expect("initial quotient");
-    let budget = WorkBudget::new(100);
-
-    crate::solve::mesh_quotient::common_propagation::propagate_common_ordered_face_quotients(
-        &ctx,
-        &domains,
-        &candidates,
-        &mut quotient,
-        &budget,
-    )
-    .expect("propagate common ordered face quotients")
-    .expect("unknown exact direction is deferred");
-
+    let mut quotient = propagate_anchored_runs(None);
     assert_ne!(
         quotient.find(0).expect("find the component root"),
         quotient.find(3).expect("find the component root")
@@ -568,32 +545,13 @@ fn deferred_quotient_retains_unknown_exact_run_direction() {
 #[test]
 fn deferred_gap_search_propagates_quotient_forced_edge_order() {
     catia_test_context!(ctx);
-    let use_ = |edge, start| MeshBoundaryEdgeCandidate {
-        edge,
-        start,
-        end: (start + 1) % 4,
-        reversed: Some(false),
-    };
-    let domains = [MeshFaceBoundaryDomain::DeferredValidation(
-        crate::solve::missing_edge::MeshDeferredFaceBoundary {
-            cycles: vec![crate::solve::missing_edge::MeshDeferredBoundaryCycle {
-                length: 4,
-                exact_uses: vec![(use_(0, 0), 1), (use_(1, 2), 1)],
-            }],
-            missing_edges: vec![2, 3],
-        },
-    )];
+    let (face, mut quotient) = deferred_gap_face();
     let candidates = vec![vec![[0, 1]], vec![[2, 3]], vec![[1, 2]], vec![[0, 3]]];
-    let mut quotient = MeshQuotient::new(
-        (0..8)
-            .map(|node| Arc::new(HashSet::from([[0, 1, 2, 3, 1, 2, 3, 0][node]])))
-            .collect(),
-    );
     let budget = WorkBudget::new(10_000);
 
     crate::solve::mesh_quotient::common_propagation::propagate_common_ordered_face_quotients(
         &ctx,
-        &domains,
+        &[face],
         &candidates,
         &mut quotient,
         &budget,
@@ -601,22 +559,7 @@ fn deferred_gap_search_propagates_quotient_forced_edge_order() {
     .expect("propagate common ordered face quotients")
     .expect("deferred gap quotient");
 
-    assert_eq!(
-        quotient.find(1).expect("find the component root"),
-        quotient.find(4).expect("find the component root")
-    );
-    assert_eq!(
-        quotient.find(5).expect("find the component root"),
-        quotient.find(2).expect("find the component root")
-    );
-    assert_eq!(
-        quotient.find(3).expect("find the component root"),
-        quotient.find(6).expect("find the component root")
-    );
-    assert_eq!(
-        quotient.find(7).expect("find the component root"),
-        quotient.find(0).expect("find the component root")
-    );
+    assert_same_roots(&mut quotient, &[(1, 4), (5, 2), (3, 6), (7, 0)]);
 }
 
 #[test]
@@ -899,32 +842,13 @@ fn unordered_component_enumeration_is_atomic_at_its_state_limit() {
 
 #[test]
 fn deferred_components_select_gap_orders_in_the_abstract_quotient() {
-    let use_ = |edge, start| MeshBoundaryEdgeCandidate {
-        edge,
-        start,
-        end: (start + 1) % 4,
-        reversed: Some(false),
-    };
-    let domains = [MeshFaceBoundaryDomain::DeferredValidation(
-        crate::solve::missing_edge::MeshDeferredFaceBoundary {
-            cycles: vec![crate::solve::missing_edge::MeshDeferredBoundaryCycle {
-                length: 4,
-                exact_uses: vec![(use_(0, 0), 1), (use_(1, 2), 1)],
-            }],
-            missing_edges: vec![2, 3],
-        },
-    )];
-    let candidates = vec![Vec::new(); 4];
     catia_test_context!(ctx);
-    let mut quotient = MeshQuotient::new(
-        (0..8)
-            .map(|node| Arc::new(HashSet::from([[0, 1, 2, 3, 1, 2, 3, 0][node]])))
-            .collect(),
-    );
+    let (face, mut quotient) = deferred_gap_face();
+    let candidates = vec![Vec::new(); 4];
 
     crate::solve::mesh_quotient::common_propagation::propagate_common_boundary_components(
         &ctx,
-        &domains,
+        &[face],
         &candidates,
         &mut quotient,
         &WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS),
@@ -932,44 +856,12 @@ fn deferred_components_select_gap_orders_in_the_abstract_quotient() {
     .expect("propagate common boundary components")
     .expect("deferred component quotient");
 
-    assert_eq!(
-        quotient.find(1).expect("find the component root"),
-        quotient.find(4).expect("find the component root")
-    );
-    assert_eq!(
-        quotient.find(5).expect("find the component root"),
-        quotient.find(2).expect("find the component root")
-    );
-    assert_eq!(
-        quotient.find(3).expect("find the component root"),
-        quotient.find(6).expect("find the component root")
-    );
-    assert_eq!(
-        quotient.find(7).expect("find the component root"),
-        quotient.find(0).expect("find the component root")
-    );
+    assert_same_roots(&mut quotient, &[(1, 4), (5, 2), (3, 6), (7, 0)]);
 }
 
 #[test]
 fn deferred_faces_share_one_endpoint_quotient() {
     catia_test_context!(ctx);
-    let use_ = |edge, reversed| MeshBoundaryEdgeCandidate {
-        edge,
-        start: edge,
-        end: (edge + 1) % 2,
-        reversed: Some(reversed),
-    };
-    let domain = |second_reversed| {
-        MeshFaceBoundaryDomain::DeferredValidation(
-            crate::solve::missing_edge::MeshDeferredFaceBoundary {
-                cycles: vec![crate::solve::missing_edge::MeshDeferredBoundaryCycle {
-                    length: 2,
-                    exact_uses: vec![(use_(0, false), 1), (use_(1, second_reversed), 1)],
-                }],
-                missing_edges: Vec::new(),
-            },
-        )
-    };
     let choices = vec![vec![[0, 1]], vec![[0, 1]]];
     let quotient = crate::solve::mesh_quotient::quotient::initial_mesh_quotient(
         &choices,
@@ -983,7 +875,7 @@ fn deferred_faces_share_one_endpoint_quotient() {
     assert!(
         crate::solve::incidence::compact_boundary_domains_jointly_viable(
             &ctx,
-            &[domain(false), domain(false)],
+            &[two_edge_deferred_face(false), two_edge_deferred_face(false)],
             &choices,
             &[Some([0, 1]), Some([0, 1])],
             None,
@@ -995,7 +887,7 @@ fn deferred_faces_share_one_endpoint_quotient() {
     assert!(
         !crate::solve::incidence::compact_boundary_domains_jointly_viable(
             &ctx,
-            &[domain(false), domain(true)],
+            &[two_edge_deferred_face(false), two_edge_deferred_face(true)],
             &choices,
             &[Some([0, 1]), Some([0, 1])],
             None,
@@ -1050,23 +942,6 @@ fn compact_faces_share_one_physical_edge_direction_gauge() {
 #[test]
 fn compact_face_quotient_states_accumulate_across_calls() {
     catia_test_context!(ctx);
-    let use_ = |edge, reversed| MeshBoundaryEdgeCandidate {
-        edge,
-        start: edge,
-        end: (edge + 1) % 2,
-        reversed: Some(reversed),
-    };
-    let domain = |second_reversed| {
-        MeshFaceBoundaryDomain::DeferredValidation(
-            crate::solve::missing_edge::MeshDeferredFaceBoundary {
-                cycles: vec![crate::solve::missing_edge::MeshDeferredBoundaryCycle {
-                    length: 2,
-                    exact_uses: vec![(use_(0, false), 1), (use_(1, second_reversed), 1)],
-                }],
-                missing_edges: Vec::new(),
-            },
-        )
-    };
     let choices = vec![vec![[0, 1]], vec![[0, 1]]];
     let assignment = [Some([0, 1]), Some([0, 1])];
     let quotient = crate::solve::mesh_quotient::quotient::initial_mesh_quotient(
@@ -1077,8 +952,8 @@ fn compact_face_quotient_states_accumulate_across_calls() {
     .expect("build the initial mesh quotient")
     .expect("initial quotient");
     let budget = WorkBudget::new(10_000);
-    let first = domain(false);
-    let conflicting = domain(true);
+    let first = two_edge_deferred_face(false);
+    let conflicting = two_edge_deferred_face(true);
     let initial = vec![(quotient.clone(), HashSet::new())];
 
     let crate::solve::incidence::CompactBoundaryAdvanceOutcome::Complete(first_states) =

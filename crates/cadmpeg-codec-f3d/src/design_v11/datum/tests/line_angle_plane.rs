@@ -278,7 +278,6 @@ fn line() -> EntityDefinition<Planar> {
 #[test]
 fn a_compact_angle_plane_turns_the_reference_normal_of_its_sketch_line() {
     const EPS: f64 = 1e-9;
-    let half = 0.5_f64.sqrt();
     let (sin60, cos60) = (0.75_f64.sqrt(), 0.5);
     for (label, along, sketch_y, degrees, normal, reference) in [
         (
@@ -304,14 +303,6 @@ fn a_compact_angle_plane_turns_the_reference_normal_of_its_sketch_line() {
             30.0,
             [-cos60, sin60, 0.0],
             [0.0, 1.0, 0.0],
-        ),
-        (
-            "skew axis, from +z without its part along the axis",
-            [half, 0.0, half],
-            [half, 0.0, -half],
-            0.0,
-            [-half, 0.0, half],
-            [-half, 0.0, half],
         ),
     ] {
         let at = [
@@ -440,11 +431,16 @@ fn a_line_in_another_direction_at_a_nonzero_angle_states_its_parent_with_an_assu
 }
 
 #[test]
-fn the_turn_is_specified_for_the_positive_axis_directions_and_the_zero_angle() {
-    for axis in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
+fn the_turn_is_specified_about_x_and_z_and_for_the_axes_at_the_zero_angle() {
+    for (axis, turned) in [
+        ([1.0, 0.0, 0.0], true),
+        ([0.0, 1.0, 0.0], false),
+        ([0.0, 0.0, 1.0], true),
+    ] {
         let line = vector(axis);
         for (line, angle, specified) in [
-            (line, 1.0, true),
+            (line, 1.0, turned),
+            (line, 0.0, true),
             (line.scale(-1.0), 1.0, false),
             (line.scale(-1.0), 0.0, true),
         ] {
@@ -455,6 +451,9 @@ fn the_turn_is_specified_for_the_positive_axis_directions_and_the_zero_angle() {
             );
         }
     }
+    let half = 0.5_f64.sqrt();
+    let skew = Vector3::new(half, 0.0, half);
+    assert!(!super::super::line_turn_specified(skew, 0.0, 1e-3));
 }
 
 #[test]

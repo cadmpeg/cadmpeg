@@ -1,51 +1,8 @@
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayload};
-use crate::records::placement_construction::DesignPlacementConstruction;
+use crate::test_support::placement_construction::{placement, primitive_scope};
 use cadmpeg_core::serde_erase::json;
 
-fn placement() -> DesignPlacementConstruction {
-    let mut bytes = Vec::new();
-    crate::test_support::indexed_header(&mut bytes, *b"317", 255);
-    bytes.extend_from_slice(&[0; 10]);
-    for value in [0.0_f64; 3] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&[0; 10]);
-    let rows = [
-        [1.0_f64, 0.0, 0.0, 0.1],
-        [0.0, 0.0, 1.0, 0.2],
-        [0.0, -1.0, 0.0, 0.3],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
-    for value in rows.into_iter().flatten() {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&0.0_f64.to_le_bytes());
-    bytes.extend_from_slice(&0.0_f64.to_le_bytes());
-    bytes.extend_from_slice(&0.0_f64.to_le_bytes());
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.push(0);
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 2]);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    crate::test_support::with_decode_context(|ctx| {
-        crate::design::decode::placement_construction::decode_frame(
-            ctx,
-            "f3d:Design/BulkStream.dat:design-placement-construction#0".into(),
-            cadmpeg_core::decode::View::over_retained(&bytes),
-            9,
-        )
-        .unwrap()
-        .unwrap()
-    })
-}
-
 fn scope() -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:scope#1",
-        DesignFeatureKind::SpherePrimitive,
-        1,
-    );
     let sphere = json::from_value(cadmpeg_core::json!({
         "placement_record_index": 255,
         "transform": [[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,0.0],[0.0,0.0,0.0,1.0]],
@@ -54,19 +11,12 @@ fn scope() -> DesignParameterScope {
         "operation": "new_body", "operation_offset": 20
     }))
     .unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.reference_members =
-                crate::records::identity::ReferenceRun::unlocated(vec![251, 255, 259, 264]);
-            draft.payload =
-                crate::records::feature::primitives::DesignSolidPrimitive::Sphere(sphere).into();
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    scope
+    primitive_scope(
+        "f3d:Design/BulkStream.dat:scope#1",
+        DesignFeatureKind::SpherePrimitive,
+        vec![251, 255, 259, 264],
+        crate::records::feature::primitives::DesignSolidPrimitive::Sphere(sphere),
+    )
 }
 
 #[test]

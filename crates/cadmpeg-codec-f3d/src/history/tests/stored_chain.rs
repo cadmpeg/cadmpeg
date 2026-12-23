@@ -3,10 +3,11 @@
 
 use cadmpeg_asm::history::{delta_state_offsets, read_delta_state_header, DeltaStateHeaderRead};
 use cadmpeg_asm::kernel_header::RefWidth;
+use cadmpeg_asm::nurbs::reader::take_tagged_int;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 
-use crate::history::{take_int, PREAMBLE};
+use crate::history::PREAMBLE;
 
 /// The `.smbh` history stream of the Fusion archive `archive`.
 fn history_stream(archive: &'static [u8]) -> Vec<u8> {
@@ -33,10 +34,10 @@ fn a_stored_chain_of_five_states_stands_in_node_index_order() {
         .expect("a history_stream preamble");
     let mut position = at + PREAMBLE.len();
     for _ in 0..4 {
-        take_int(&stream, &mut position, 0x04, RefWidth::Four).expect("a preamble value");
+        take_tagged_int(&stream, &mut position, 0x04, RefWidth::Four).expect("a preamble value");
     }
     let references = (0..4)
-        .map(|_| take_int(&stream, &mut position, 0x0c, RefWidth::Four))
+        .map(|_| take_tagged_int(&stream, &mut position, 0x0c, RefWidth::Four))
         .collect::<Option<Vec<_>>>()
         .expect("four preamble references");
     assert_eq!(references, [-1, 0, 1, -1]);

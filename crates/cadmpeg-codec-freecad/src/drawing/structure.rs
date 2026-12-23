@@ -194,12 +194,16 @@ pub(crate) fn resolve_targets(
     let mut occurrences = HashMap::new();
     claim(
         &mut occurrences,
-        ir.model.occurrences.iter().map(|occurrence| {
-            let target = PmiTarget::Occurrence {
-                occurrence: occurrence.id.clone(),
-            };
-            (occurrence.native_ref.as_ref().map(Identity::as_str), target)
-        }),
+        ir.model
+            .occurrences
+            .iter()
+            .filter(|occurrence| !crate::product::is_array_copy(occurrence, parents))
+            .map(|occurrence| {
+                let target = PmiTarget::Occurrence {
+                    occurrence: occurrence.id.clone(),
+                };
+                (occurrence.native_ref.as_ref().map(Identity::as_str), target)
+            }),
     );
     let mut products = HashMap::new();
     claim(

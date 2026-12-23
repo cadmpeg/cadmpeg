@@ -11,7 +11,7 @@ use cadmpeg_ir::design::selection::{Members, Ordered, Picked};
 use cadmpeg_ir::geometry::{
     analytic::PlaneSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{ShellId, SurfaceId, VertexId};
+use cadmpeg_ir::ids::{ProceduralSurfaceId, ShellId, SurfaceId, VertexId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
 
@@ -212,6 +212,7 @@ fn edited_losses(
     }
     (edits.records)(&mut records);
     (edits.ir)(&mut ir);
+    let batch = batch_losses(ir.clone(), &records, &definition, losses.clone());
     resolve(
         &mut ir,
         &records,
@@ -225,7 +226,49 @@ fn edited_losses(
         &mut losses,
     )
     .unwrap();
+    if let Some(batch) = batch {
+        assert_eq!(batch, losses);
+    }
     losses
+}
+
+/// The losses of the walk of `definition` in a batch with a scope that holds
+/// no feature. `None` where no helper thread is free for a batch.
+fn batch_losses(
+    mut ir: CadIr,
+    records: &Records,
+    definition: &ProductDefinitionId,
+    mut losses: Vec<LossNote>,
+) -> Option<Vec<LossNote>> {
+    use super::super::{
+        apply_scope_outcome, walk_batch_with_base, ScopePickRequest, SharedBaseGeometry,
+    };
+    let empty = ProductDefinitionId::mint("f3d:model:product-definition#empty").unwrap();
+    let (histories, consumed) = (HashMap::new(), BTreeMap::new());
+    let moved = BTreeSet::new();
+    let requests = [definition, &empty].map(|scope_definition| ScopePickRequest {
+        scope_definition,
+        inputs: Inputs {
+            scope_histories: &histories,
+            body_tails: &[],
+            bound_move_faces: &moved,
+        },
+        head_consumed: &consumed,
+    });
+    let base = SharedBaseGeometry::new(&ir.geometry);
+    let outcomes = walk_batch_with_base(&mut ir, &base, records, &requests).unwrap()?;
+    for (request, outcome) in requests.iter().zip(outcomes) {
+        apply_scope_outcome(
+            &mut ir,
+            &base,
+            records,
+            request,
+            outcome,
+            &mut Vec::new(),
+            &mut losses,
+        );
+    }
+    Some(losses)
 }
 
 #[test]
@@ -468,6 +511,55 @@ fn a_face_whose_surface_one_state_does_not_state_proves_nothing() {
 }
 
 #[test]
+fn a_surface_that_the_base_geometry_does_not_solve_proves_nothing() {
+    for (solved, proven) in [(true, true), (false, false)] {
+        assert_eq!(
+            proven_with(&Edits {
+                ir: &|ir| {
+                    let records = &ir.design.evaluations[0].content.as_ref().unwrap().delta;
+                    let mut surface = records.records.surfaces[0].clone();
+                    if !solved {
+                        surface.geometry = SurfaceGeometry::Procedural {
+                            construction: ProceduralSurfaceId::mint("f3d:brep:procedural#7")
+                                .unwrap(),
+                            cache: None,
+                        };
+                    }
+                    ir.geometry.surfaces.push(surface);
+                },
+                ..Edits::default()
+            }),
+            proven,
+            "{solved}"
+        );
+    }
+}
+
+#[test]
+fn a_slot_of_two_faces_in_the_input_states_proves_nothing() {
+    for (second_face, proven) in [(false, true), (true, false)] {
+        assert_eq!(
+            proven_with(&Edits {
+                ir: &|ir| {
+                    let mut state = ir.design.evaluations[0].clone();
+                    state.id = EvaluationId::mint("f3d:eval:evaluation#second").unwrap();
+                    if second_face {
+                        let faces = &mut state.content.as_mut().unwrap().delta.records.faces;
+                        let mut face = faces[0].clone();
+                        face.id = FaceId::mint("f3d:brep/other/brep:entity#7").unwrap();
+                        faces.push(face);
+                    }
+                    ir.design.evaluations.push(state);
+                },
+                ..Edits::default()
+            }),
+            proven,
+            "{second_face}"
+        );
+    }
+}
+
+#[test]
 fn a_record_with_another_operand_proves_nothing() {
     let proven = |edit: &dyn Fn(&mut Records)| {
         proven_with(&Edits {
@@ -592,9 +684,9 @@ fn a_record_with_another_operand_or_conflicting_faces_has_no_sole_faces() {
     assert_eq!(
         read(&|slots| {
             slots.faces.remove(&key);
-            slots.bodies.insert(key, recipe(None, Some(9)));
+            slots.bodies.insert(key, recipe(None, Some(8)));
         }),
-        Some((vec![9], false))
+        Some((vec![8], true))
     );
     assert_eq!(
         read(&|slots| {
@@ -602,14 +694,27 @@ fn a_record_with_another_operand_or_conflicting_faces_has_no_sole_faces() {
         }),
         Some((vec![7], false))
     );
-    let refused: [&dyn Fn(&mut OperandSlots<'_>); 11] = [
+    let refused: [&dyn Fn(&mut OperandSlots<'_>); 14] = [
         &|slots| {
+            slots.bodies.insert(key, recipe(None, Some(9)));
+        },
+        &|slots| {
+            slots.faces.remove(&key);
             slots.bodies.insert(key, recipe(None, Some(9)));
         },
         &|slots| {
             slots.faces.remove(&key);
             slots.datum_face_candidates.insert(key, None);
             slots.bodies.insert(key, recipe(None, Some(9)));
+        },
+        &|slots| {
+            slots.faces.remove(&key);
+            slots.datum_face_candidates.remove(&key);
+            slots.bodies.insert(key, recipe(None, Some(9)));
+        },
+        &|slots| {
+            slots.faces.insert(key, Some((vec![7, 8], false)));
+            slots.bodies.insert(key, recipe(None, Some(7)));
         },
         &|slots| {
             slots.other_operands.insert(key);

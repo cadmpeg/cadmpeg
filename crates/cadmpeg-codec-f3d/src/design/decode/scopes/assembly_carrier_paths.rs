@@ -11,9 +11,10 @@ use crate::layout::assembly_class_307_264_joint_origin_scope as class_307_joint_
 use super::legacy_operand_paths::ASSEMBLY_MARKED_REFERENCE_LEN;
 use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::exact_same_segment_record_reference;
+use super::shared_frames::identity_guid_pair;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
-use crate::design::decode::text::{fixed_guid_end, fixed_relaxed_guid_text, fixed_utf16_ascii_eq};
+use crate::design::decode::text::{fixed_guid_end, fixed_utf16_ascii_eq};
 use crate::layout::assembly_class_363_264_frame_360_child as class_363_child;
 use crate::layout::assembly_class_363_264_frame_360_leading as class_363_leading;
 use crate::layout::assembly_class_363_264_frame_363_carrier as class_363_carrier;
@@ -401,31 +402,12 @@ fn exact_class_363_identity_guids(
     )>,
     CodecError,
 > {
-    (|| {
-        let occurrence_at = start.checked_add(class_363_identity::OCCURRENCE_GUID)?;
-        let identity_at = start.checked_add(class_363_identity::COMPONENT_IDENTITY_GUID)?;
-        let (occurrence_guid, occurrence_end) = match fixed_relaxed_guid_text(bytes, occurrence_at)
-        {
-            Ok(Some(value)) => value,
-            Ok(None) => return None,
-            Err(error) => return Some(Err(error)),
-        };
-        let (identity_guid, identity_end) = match fixed_relaxed_guid_text(bytes, identity_at) {
-            Ok(Some(value)) => value,
-            Ok(None) => return None,
-            Err(error) => return Some(Err(error)),
-        };
-        if occurrence_end != identity_at || identity_end != identity_at.checked_add(76)? {
-            return None;
-        }
-        Some(Ok((
-            occurrence_guid,
-            identity_guid,
-            u64::try_from(occurrence_at.checked_add(4)?).ok()?,
-            u64::try_from(identity_at.checked_add(4)?).ok()?,
-        )))
-    })()
-    .transpose()
+    identity_guid_pair(
+        bytes,
+        start,
+        class_363_identity::OCCURRENCE_GUID,
+        class_363_identity::COMPONENT_IDENTITY_GUID,
+    )
 }
 
 #[cfg(test)]
