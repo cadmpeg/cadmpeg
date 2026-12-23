@@ -2771,6 +2771,7 @@ mod tests {
                 "design.sheet-thickness-name-conflict",
                 "design.sheet-convert-unread",
                 "design.sheet-kind-native",
+                "design.sheet-break-corner-unproven",
                 "design.flat-pattern-folder-split",
                 "design.datum-unresolved",
                 "design.folder-dropped",
