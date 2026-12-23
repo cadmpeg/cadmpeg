@@ -1,4 +1,5 @@
 use super::*;
+use cadmpeg_ir::design::ops::sheet_metal::SheetMetal;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 
 const TOLERANCE: f64 = 1.0e-12;
@@ -129,12 +130,7 @@ fn a_typed_flange_pick_names_the_flange_and_lies_on_the_base_flange_sheet() {
         </Feature>
     </Keywords>"#;
     let ir = super::super::tests::part_with_history(keywords, &[]);
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let mut timeline = super::super::tree::timeline(&native.feature_histories).unwrap();
     let entries = Entries::new(
         &native.feature_histories,
@@ -403,12 +399,7 @@ fn bend_lengths_name_the_children_of_the_window_in_stream_order() {
             ("moOneBend_c", "Later", 37),
         ],
     );
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let timeline = super::super::tree::timeline(&native.feature_histories).unwrap();
     let entries = Entries::new(
         &native.feature_histories,

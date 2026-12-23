@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::{legacy_shifted, ShiftedSides};
 use crate::records::feature::extrude::DesignExtrudeExtent;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::extrude::DesignExtrudePrologue;
@@ -417,21 +418,19 @@ fn marked_slots_are_read_when_the_slot_run_ends_at_the_first_side_extent() {
         bytes[cursor..cursor + 4].copy_from_slice(&2u32.to_le_bytes());
         (bytes, cursor)
     };
-    let prologue = |first_side_extent_offset: usize| DesignExtrudePrologue::LegacyShifted {
-        operation_prefix_marker_offset: None,
-        operation: DesignExtrudeOperation::Cut,
-        operation_offset: u64::try_from(OPERATION).unwrap(),
-        direction_face_extend_values: [1, 1],
-        side_extent_discriminators: [2, 0],
-        side_extent_discriminator_offsets: [u64::try_from(first_side_extent_offset).unwrap(), 180],
-        extent: Some(DesignExtrudeExtent::OneSidedToFace),
-        direction_face_extend_offsets: [30, 34],
-        direction_reversed: false,
-        direction_reversed_offset: 38,
-        solid_operation: true,
-        solid_operation_offset: 39,
-        start: DesignExtrudeStart::FromFace,
-        start_offset: 40,
+    let prologue = |first_side_extent_offset: usize| {
+        legacy_shifted(
+            u64::try_from(OPERATION).unwrap(),
+            DesignExtrudeOperation::Cut,
+            [1, 1],
+            false,
+            DesignExtrudeStart::FromFace,
+            &ShiftedSides {
+                discriminators: [2, 0],
+                offsets: [u64::try_from(first_side_extent_offset).unwrap(), 180],
+                extent: DesignExtrudeExtent::OneSidedToFace,
+            },
+        )
     };
 
     let (bytes, extent_at) = build([true, false, false, true, false, true, true]);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::Slots;
+use crate::history::rows::Rows;
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::{
     AsmHistoricalBodyDesignLink, AsmHistoricalCarrierBinding, AsmHistoricalCoedge,
@@ -95,82 +96,8 @@ impl SlotTable {
 
     #[inline]
     fn next_gen(&mut self) -> u32 {
-        if let Some(next) = self.gen.checked_add(1) {
-            self.gen = next;
-        } else {
-            self.marks.fill(0);
-            self.gen = 1;
-        }
+        cadmpeg_core::collections::next_epoch(&mut self.gen, &mut self.marks);
         self.gen
-    }
-}
-
-/// Inline storage for the common single-row key, spilling to a heap vector
-/// only when multiple rows share the same key.
-#[derive(Default)]
-enum Rows<T> {
-    #[default]
-    Empty,
-    One(T),
-    Many(Vec<T>),
-}
-
-impl<T> Rows<T> {
-    #[inline]
-    fn push(&mut self, value: T) {
-        match self {
-            Self::Empty => *self = Self::One(value),
-            Self::Many(items) => items.push(value),
-            Self::One(_) => {
-                let Self::One(first) = std::mem::replace(self, Self::Empty) else {
-                    return;
-                };
-                *self = Self::Many(vec![first, value]);
-            }
-        }
-    }
-
-    #[inline]
-    fn as_slice(&self) -> &[T] {
-        match self {
-            Self::Empty => &[],
-            Self::One(item) => std::slice::from_ref(item),
-            Self::Many(items) => items.as_slice(),
-        }
-    }
-}
-
-impl<T: Clone> Rows<T> {
-    #[inline]
-    fn assign_slice(&mut self, rows: &[T]) {
-        match rows {
-            [] => *self = Self::Empty,
-            [single] => *self = Self::One(single.clone()),
-            _ => match self {
-                Self::Many(vec) => {
-                    vec.clear();
-                    vec.extend_from_slice(rows);
-                }
-                _ => *self = Self::Many(rows.to_vec()),
-            },
-        }
-    }
-
-    #[inline]
-    fn extend_from_slice(&mut self, rows: &[T]) {
-        match self {
-            Self::Empty => self.assign_slice(rows),
-            Self::Many(items) => items.extend_from_slice(rows),
-            Self::One(_) => {
-                let Self::One(first) = std::mem::replace(self, Self::Empty) else {
-                    return;
-                };
-                let mut items = Vec::with_capacity(1 + rows.len());
-                items.push(first);
-                items.extend_from_slice(rows);
-                *self = Self::Many(items);
-            }
-        }
     }
 }
 
@@ -210,6 +137,19 @@ impl<T> FamilyMap<T> {
 
     #[inline]
     fn push_row(&mut self, idx: usize, value: T) {
+        self.upsert(idx, value, Rows::One, Rows::push);
+    }
+
+    /// Gives `idx` a pool slot that holds `fresh(source)`, or applies `update`
+    /// to the rows that `idx` already has.
+    #[inline]
+    fn upsert<S>(
+        &mut self,
+        idx: usize,
+        source: S,
+        fresh: impl FnOnce(S) -> Rows<T>,
+        update: impl FnOnce(&mut Rows<T>, S),
+    ) {
         if idx >= self.index.len() {
             self.index.resize(idx + 1, u32::MAX);
         }
@@ -217,19 +157,19 @@ impl<T> FamilyMap<T> {
         if p == u32::MAX {
             let slot_p = if let Some(recycled) = self.free.pop() {
                 if let Some(pi) = pool_index(recycled) {
-                    self.pool[pi] = Rows::One(value);
+                    self.pool[pi] = fresh(source);
                 }
                 recycled
             } else {
                 let Ok(next) = u32::try_from(self.pool.len()) else {
                     return;
                 };
-                self.pool.push(Rows::One(value));
+                self.pool.push(fresh(source));
                 next
             };
             self.index[idx] = slot_p;
         } else if let Some(pi) = pool_index(p) {
-            self.pool[pi].push(value);
+            update(&mut self.pool[pi], source);
         }
     }
 
@@ -251,29 +191,16 @@ impl<T> FamilyMap<T> {
 impl<T: Clone> FamilyMap<T> {
     #[inline]
     fn set_slice(&mut self, idx: usize, rows: &[T]) {
-        if idx >= self.index.len() {
-            self.index.resize(idx + 1, u32::MAX);
-        }
-        let p = self.index[idx];
-        if p == u32::MAX {
-            let mut slot = Rows::Empty;
-            slot.assign_slice(rows);
-            let slot_p = if let Some(recycled) = self.free.pop() {
-                if let Some(pi) = pool_index(recycled) {
-                    self.pool[pi] = slot;
-                }
-                recycled
-            } else {
-                let Ok(next) = u32::try_from(self.pool.len()) else {
-                    return;
-                };
-                self.pool.push(slot);
-                next
-            };
-            self.index[idx] = slot_p;
-        } else if let Some(pi) = pool_index(p) {
-            self.pool[pi].assign_slice(rows);
-        }
+        self.upsert(
+            idx,
+            rows,
+            |rows| {
+                let mut slot = Rows::Empty;
+                slot.assign_slice(rows);
+                slot
+            },
+            Rows::assign_slice,
+        );
     }
 
     #[inline]

@@ -132,6 +132,8 @@ pub(crate) enum SolidEdgeLossCode {
     AssemblyOccurrenceOrderAssumed,
     AssemblyCollectionFormAssumed,
     AssemblyReferenceUnread,
+    AssemblyInstanceBodyAssumed,
+    AssemblyEmbeddedBodyUnlinked,
     AssemblyVisibilityUnread,
     AssemblyVisibilityFormAssumed,
     AssemblyPatternUnread,
@@ -576,6 +578,14 @@ impl SolidEdgeLossCode {
             Self::AssemblyReferenceUnread => {
                 ("assembly.reference-unread", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::AssemblyInstanceBodyAssumed => (
+                "assembly.instance-body-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::AssemblyEmbeddedBodyUnlinked => (
+                "assembly.embedded-body-unlinked",
+                LossTaxonomy::RecordNotTyped,
+            ),
             Self::AssemblyVisibilityUnread => (
                 "assembly.visibility-unread",
                 LossTaxonomy::MetadataNotTransferred,

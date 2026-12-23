@@ -20,10 +20,12 @@ use crate::feature::definitions::FeatureOrderRow;
 use crate::feature::definitions::FeatureOrderTable;
 use crate::feature::definitions::FeaturePointSegment;
 use crate::feature::definitions::FeatureSection3d;
-use crate::feature::definitions::FeatureSectionOrientation;
+use crate::feature::definitions::FeatureSegment;
 use crate::feature::definitions::FeatureSegmentKind;
+use crate::feature::definitions::FeatureSegmentTable;
 use crate::feature::definitions::FeatureTrimEntity;
 use crate::feature::definitions::FeatureTrimEntityTable;
+use crate::feature::definitions::PrototypeRow;
 use crate::feature::definitions::TrimEntityKind;
 use crate::feature::entity::FeatureEntityTable;
 use crate::feature::entity::FeatureEntityTableEntry;
@@ -33,7 +35,19 @@ use crate::feature::operations::OperationKind;
 use crate::feature::operations::OperationName;
 use crate::feature::rows::FeatureGeometryTable;
 use crate::feature::rows::FeatureGeometryTableKind;
+use crate::test_support::feature_entity_table;
 use std::collections::BTreeSet;
+
+/// The positional segment table that `payload` states from its first byte.
+#[track_caller]
+fn positional_segments(payload: &[u8]) -> FeatureSegmentTable {
+    positional_segment_table(payload, 0, payload.len()).expect("segment table admitted")
+}
+
+#[track_caller]
+fn ordinary_row(segments: &FeatureSegmentTable, index: usize) -> &FeatureSegment {
+    segments.rows.ordinary().nth(index).expect("ordinary row")
+}
 
 #[test]
 fn binds_missing_definition_owner_from_unique_generated_datum_table() {
@@ -52,12 +66,8 @@ fn binds_missing_definition_owner_from_unique_generated_datum_table() {
         order_table: None,
         section_3d: Some(FeatureSection3d {
             sketch_plane_entity_id: Some(12),
-            sketch_plane_flip: None,
-            reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-            reference_plane_datum_geometry_id: None,
-            orientation: FeatureSectionOrientation::default(),
-            dimension_ids: Vec::new(),
             offset: 1,
+            ..crate::test_support::blank_section()
         }),
         dimensions: None,
         relations: None,
@@ -166,7 +176,7 @@ fn trim_external_id_uniqueness_uses_admitted_sorted_ids() {
 }
 
 fn generated_entity_table(owner: u32, source_ids: &[u32]) -> FeatureEntityTable {
-    FeatureEntityTable::new(
+    feature_entity_table(
         owner,
         80,
         source_ids
@@ -180,8 +190,6 @@ fn generated_entity_table(owner: u32, source_ids: &[u32]) -> FeatureEntityTable 
                 end_offset: index + 1,
             })
             .collect(),
-        &std::collections::BTreeSet::new(),
-        0,
     )
     .with_surface_ids([])
 }
@@ -463,12 +471,7 @@ fn binds_unique_depdb_section_from_recipe_datum_plane_chain() {
     let mut definition = pending_replay(&[]);
     definition.section_3d = Some(FeatureSection3d {
         sketch_plane_entity_id: Some(249),
-        sketch_plane_flip: None,
-        reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-        reference_plane_datum_geometry_id: None,
-        orientation: FeatureSectionOrientation::default(),
-        dimension_ids: Vec::new(),
-        offset: 0,
+        ..crate::test_support::blank_section()
     });
     let operations = [
         operation(247, Some(FeatureRecipe::ProtrudeRevolve), 10),
@@ -492,12 +495,7 @@ fn depdb_owner_binding_preserves_stored_definition_identifier() {
     };
     definition.section_3d = Some(FeatureSection3d {
         sketch_plane_entity_id: Some(249),
-        sketch_plane_flip: None,
-        reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-        reference_plane_datum_geometry_id: None,
-        orientation: FeatureSectionOrientation::default(),
-        dimension_ids: Vec::new(),
-        offset: 0,
+        ..crate::test_support::blank_section()
     });
     let operations = [
         operation(247, Some(FeatureRecipe::ProtrudeRevolve), 10),
@@ -516,12 +514,7 @@ fn depdb_owner_binding_preserves_stored_definition_identifier() {
 fn withholds_depdb_owner_for_repeated_plane_or_nonconsecutive_datum() {
     let section = FeatureSection3d {
         sketch_plane_entity_id: Some(249),
-        sketch_plane_flip: None,
-        reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-        reference_plane_datum_geometry_id: None,
-        orientation: FeatureSectionOrientation::default(),
-        dimension_ids: Vec::new(),
-        offset: 0,
+        ..crate::test_support::blank_section()
     };
     let mut repeated = [pending_replay(&[]), pending_replay(&[])];
     for definition in &mut repeated {
@@ -556,12 +549,7 @@ fn withholds_depdb_owner_for_repeated_plane_or_nonconsecutive_datum() {
     let mut candidate = pending_replay(&[]);
     candidate.section_3d = Some(FeatureSection3d {
         sketch_plane_entity_id: Some(249),
-        sketch_plane_flip: None,
-        reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-        reference_plane_datum_geometry_id: None,
-        orientation: FeatureSectionOrientation::default(),
-        dimension_ids: Vec::new(),
-        offset: 0,
+        ..crate::test_support::blank_section()
     });
     let definitions = [claimed, candidate];
     let definitions = { bind_section_owners(definitions.into(), &consecutive, &[(0, usize::MAX)]) };
@@ -574,12 +562,7 @@ fn section_owner_binding_does_not_cross_source_range_boundaries() {
     in_range.offset = 100;
     in_range.section_3d = Some(FeatureSection3d {
         sketch_plane_entity_id: Some(249),
-        sketch_plane_flip: None,
-        reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-        reference_plane_datum_geometry_id: None,
-        orientation: FeatureSectionOrientation::default(),
-        dimension_ids: Vec::new(),
-        offset: 0,
+        ..crate::test_support::blank_section()
     });
     let mut outside = in_range.clone();
     outside.offset = 200;
@@ -655,22 +638,13 @@ fn positional_saved_section_replays_its_segment_table() {
     assert_eq!(segments.entity_ref, Some(1));
     assert_eq!(segments.rows.ordinary().count(), 2);
     assert!(segments.is_complete());
-    assert_eq!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[0].point_ids(),
-        [7, 8]
-    );
+    assert_eq!(ordinary_row(segments, 0).point_ids(), [7, 8]);
     assert!(matches!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[1].kind,
+        ordinary_row(segments, 1).kind,
         FeatureSegmentKind::Arc(_)
     ));
-    assert_eq!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[1].center_id,
-        Some(10)
-    );
-    assert_eq!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[1].external_id,
-        43
-    );
+    assert_eq!(ordinary_row(segments, 1).center_id, Some(10));
+    assert_eq!(ordinary_row(segments, 1).external_id, 43);
 }
 
 #[test]
@@ -681,25 +655,15 @@ fn positional_segment_table_stops_at_the_next_s2d_record() {
     payload.extend_from_slice(b"\xe3S2D0004\0");
     payload.extend_from_slice(&[2, 0, 0, 0, 1, 2, 0xf6, 0, 0, 0xf6, 0xf6, 42, 0xe2]);
 
-    let segments =
-        { positional_segment_table(&payload, 0, payload.len()) }.expect("segment table admitted");
+    let segments = positional_segments(&payload);
 
     assert_eq!(segments.declared_count, 3);
     assert!(segments.has_elided_prototype);
     assert_eq!(segments.rows.ordinary().count(), 2);
     assert!(segments.is_complete());
-    assert_eq!(
-        segments.segment(42),
-        Some(&segments.rows.ordinary().cloned().collect::<Vec<_>>()[0])
-    );
-    assert_eq!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[0].external_id,
-        42
-    );
-    assert_eq!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[1].external_id,
-        43
-    );
+    assert_eq!(segments.segment(42), Some(ordinary_row(&segments, 0)));
+    assert_eq!(ordinary_row(&segments, 0).external_id, 42);
+    assert_eq!(ordinary_row(&segments, 1).external_id, 43);
 }
 
 #[test]
@@ -708,15 +672,11 @@ fn positional_segment_extent_excludes_rows_after_the_declared_extent() {
     payload.extend_from_slice(&[2, 0, 0, 0, 7, 8, 0xf6, 0, 0, 0xf6, 0xf6, 42, 0xe2, 0xe3]);
     payload.extend_from_slice(&[3, 0, 0, 0, 8, 9, 10, 1, 0, 11, 12, 43, 0xe2]);
 
-    let segments =
-        { positional_segment_table(&payload, 0, payload.len()) }.expect("segment table admitted");
+    let segments = positional_segments(&payload);
 
     assert!(segments.has_elided_prototype);
     assert_eq!(segments.rows.ordinary().count(), 1);
-    assert_eq!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[0].external_id,
-        42
-    );
+    assert_eq!(ordinary_row(&segments, 0).external_id, 42);
     assert!(segments.is_complete());
 }
 
@@ -727,19 +687,15 @@ fn positional_segment_rows_follow_variable_structural_trailers() {
     payload.extend_from_slice(&[0xe3, 0xe2, 0x81, 0x18, 0x07, 0xe2]);
     payload.extend_from_slice(&[3, 0, 0, 0, 8, 9, 10, 1, 0, 11, 12, 43, 0xe2]);
 
-    let segments =
-        { positional_segment_table(&payload, 0, payload.len()) }.expect("segment table admitted");
+    let segments = positional_segments(&payload);
 
     assert!(segments.is_complete());
     assert_eq!(segments.rows.ordinary().count(), 2);
     assert!(matches!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[1].kind,
+        ordinary_row(&segments, 1).kind,
         FeatureSegmentKind::Arc(_)
     ));
-    assert_eq!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[1].external_id,
-        43
-    );
+    assert_eq!(ordinary_row(&segments, 1).external_id, 43);
 }
 
 #[test]
@@ -752,16 +708,7 @@ fn segment_tables_retain_extents_without_decoded_rows() {
     assert!(!segments.is_complete());
 
     let positional = b"\xf8\x02\xf7\x01\xfb\xe2\xf2\xf7\x01\xe2";
-    let segments = {
-        segment_table_body(
-            positional,
-            0,
-            0,
-            positional.len(),
-            crate::feature::definitions::PrototypeRow::Present,
-        )
-    }
-    .expect("segment table admitted");
+    let segments = segment_body(positional).expect("segment table admitted");
     assert_eq!(segments.declared_count, 2);
     assert_eq!(segments.entity_ref, Some(1));
     assert!(segments.rows.ordinary().next().is_none());
@@ -772,14 +719,7 @@ fn segment_tables_retain_extents_without_decoded_rows() {
 fn segment_table_prototype_close_requires_the_header_class() {
     let payload = b"\xf8\x02\xf7\x01\xfb\xe2\xf2\xf7\x02\xe2";
 
-    assert!(segment_table_body(
-        payload,
-        0,
-        0,
-        payload.len(),
-        crate::feature::definitions::PrototypeRow::Elided
-    )
-    .is_none());
+    assert!(segment_table_body(payload, 0, 0, payload.len(), PrototypeRow::Elided).is_none());
 }
 
 #[test]
@@ -819,17 +759,24 @@ fn segment_tables_type_section_reference_lines() {
         0xf8, 1, 0xf7, 1, 0xfb, 0xe2, 0xf2, 0xf7, 1, 0xe2, 2, 0, 1, 0, 10, 0xf6, 0xf6, 0, 0, 0xf6,
         0xf6, 1, 0xe2,
     ];
-    let segments = segment_table_body(
-        &malformed_known,
-        0,
-        0,
-        malformed_known.len(),
-        crate::feature::definitions::PrototypeRow::Present,
-    )
-    .expect("malformed known segment table");
+    let segments = segment_body(&malformed_known).expect("malformed known segment table");
     assert!(!segments.is_complete());
     assert!(segments.rows.ordinary().next().is_none());
     assert!(segments.rows.opaque().next().is_none());
+}
+
+/// Reads a whole payload as a segment table body whose prototype row is present.
+fn segment_body(payload: &[u8]) -> Option<FeatureSegmentTable> {
+    segment_table_body(payload, 0, 0, payload.len(), PrototypeRow::Present)
+}
+
+#[track_caller]
+fn assert_single_opaque(segments: &FeatureSegmentTable, kind: u32) {
+    assert_eq!(segments.rows.opaque().count(), 1);
+    assert_eq!(
+        segments.rows.opaque().cloned().collect::<Vec<_>>()[0].kind,
+        kind
+    );
 }
 
 #[test]
@@ -839,14 +786,7 @@ fn segment_tables_type_bounded_section_curves() {
         22, 0xe2,
     ];
 
-    let segments = segment_table_body(
-        &payload,
-        0,
-        0,
-        payload.len(),
-        crate::feature::definitions::PrototypeRow::Present,
-    )
-    .expect("bounded curve segment table");
+    let segments = segment_body(&payload).expect("bounded curve segment table");
 
     assert!(segments.is_complete());
     assert!(segments.rows.opaque().next().is_none());
@@ -867,21 +807,10 @@ fn segment_tables_type_bounded_section_curves() {
 
     let mut missing_endpoint = payload;
     missing_endpoint[14] = 0xf6;
-    let segments = segment_table_body(
-        &missing_endpoint,
-        0,
-        0,
-        missing_endpoint.len(),
-        crate::feature::definitions::PrototypeRow::Present,
-    )
-    .expect("incomplete bounded curve segment table");
+    let segments = segment_body(&missing_endpoint).expect("incomplete bounded curve segment table");
     assert!(segments.is_complete());
     assert!(segments.rows.bounded_curves().next().is_none());
-    assert_eq!(segments.rows.opaque().count(), 1);
-    assert_eq!(
-        segments.rows.opaque().cloned().collect::<Vec<_>>()[0].kind,
-        12
-    );
+    assert_single_opaque(&segments, 12);
 }
 
 #[test]
@@ -891,14 +820,7 @@ fn segment_tables_type_complete_circle_rows() {
         22, 0xe2,
     ];
 
-    let segments = segment_table_body(
-        &payload,
-        0,
-        0,
-        payload.len(),
-        crate::feature::definitions::PrototypeRow::Present,
-    )
-    .expect("circle segment table");
+    let segments = segment_body(&payload).expect("circle segment table");
 
     assert!(segments.is_complete());
     assert!(segments.rows.ordinary().next().is_none());
@@ -915,21 +837,10 @@ fn segment_tables_type_complete_circle_rows() {
 
     let mut malformed = payload;
     malformed[11] = 1;
-    let segments = segment_table_body(
-        &malformed,
-        0,
-        0,
-        malformed.len(),
-        crate::feature::definitions::PrototypeRow::Present,
-    )
-    .expect("noncanonical circle segment table");
+    let segments = segment_body(&malformed).expect("noncanonical circle segment table");
     assert!(segments.is_complete());
     assert!(segments.rows.circles().next().is_none());
-    assert_eq!(segments.rows.opaque().count(), 1);
-    assert_eq!(
-        segments.rows.opaque().cloned().collect::<Vec<_>>()[0].kind,
-        10
-    );
+    assert_single_opaque(&segments, 10);
 }
 
 #[test]
@@ -939,14 +850,7 @@ fn segment_tables_type_saved_conic_rows() {
         120, 0xe2,
     ];
 
-    let segments = segment_table_body(
-        &payload,
-        0,
-        0,
-        payload.len(),
-        crate::feature::definitions::PrototypeRow::Present,
-    )
-    .expect("conic segment table");
+    let segments = segment_body(&payload).expect("conic segment table");
 
     assert!(segments.is_complete());
     assert!(segments.rows.opaque().next().is_none());
@@ -963,21 +867,10 @@ fn segment_tables_type_saved_conic_rows() {
 
     let mut malformed = payload;
     malformed[18] = 0;
-    let segments = segment_table_body(
-        &malformed,
-        0,
-        0,
-        malformed.len(),
-        crate::feature::definitions::PrototypeRow::Present,
-    )
-    .expect("noncanonical conic segment table");
+    let segments = segment_body(&malformed).expect("noncanonical conic segment table");
     assert!(segments.is_complete());
     assert!(segments.rows.conics().next().is_none());
-    assert_eq!(segments.rows.opaque().count(), 1);
-    assert_eq!(
-        segments.rows.opaque().cloned().collect::<Vec<_>>()[0].kind,
-        58
-    );
+    assert_single_opaque(&segments, 58);
 }
 
 #[test]
@@ -987,14 +880,7 @@ fn segment_tables_type_complete_point_rows() {
         0xf6, 22, 0xe2,
     ];
 
-    let segments = segment_table_body(
-        &payload,
-        0,
-        0,
-        payload.len(),
-        crate::feature::definitions::PrototypeRow::Present,
-    )
-    .expect("point segment table");
+    let segments = segment_body(&payload).expect("point segment table");
 
     assert!(segments.is_complete());
     assert!(segments.rows.ordinary().next().is_none());
@@ -1010,21 +896,10 @@ fn segment_tables_type_complete_point_rows() {
 
     let mut malformed = payload;
     malformed[19] = 1;
-    let segments = segment_table_body(
-        &malformed,
-        0,
-        0,
-        malformed.len(),
-        crate::feature::definitions::PrototypeRow::Present,
-    )
-    .expect("noncanonical point segment table");
+    let segments = segment_body(&malformed).expect("noncanonical point segment table");
     assert!(segments.is_complete());
     assert!(segments.rows.points().next().is_none());
-    assert_eq!(segments.rows.opaque().count(), 1);
-    assert_eq!(
-        segments.rows.opaque().cloned().collect::<Vec<_>>()[0].kind,
-        1
-    );
+    assert_single_opaque(&segments, 1);
 }
 
 #[test]
@@ -1034,14 +909,7 @@ fn segment_tables_type_complete_centered_line_rows() {
         22, 0xe2,
     ];
 
-    let segments = segment_table_body(
-        &payload,
-        0,
-        0,
-        payload.len(),
-        crate::feature::definitions::PrototypeRow::Present,
-    )
-    .expect("centered line segment table");
+    let segments = segment_body(&payload).expect("centered line segment table");
 
     assert!(segments.is_complete());
     assert!(segments.rows.ordinary().next().is_none());
@@ -1057,14 +925,7 @@ fn segment_tables_type_complete_centered_line_rows() {
 
     let mut other_type_47 = payload;
     other_type_47[16] = 0;
-    let segments = segment_table_body(
-        &other_type_47,
-        0,
-        0,
-        other_type_47.len(),
-        crate::feature::definitions::PrototypeRow::Present,
-    )
-    .expect("other type-47 segment table");
+    let segments = segment_body(&other_type_47).expect("other type-47 segment table");
     assert!(segments.is_complete());
     assert_eq!(
         segments.rows.centered_lines().cloned().collect::<Vec<_>>(),
@@ -1078,21 +939,11 @@ fn segment_tables_type_complete_centered_line_rows() {
 
     let mut missing_construction_ref = payload;
     missing_construction_ref[19] = 0xf6;
-    let segments = segment_table_body(
-        &missing_construction_ref,
-        0,
-        0,
-        missing_construction_ref.len(),
-        crate::feature::definitions::PrototypeRow::Present,
-    )
-    .expect("incomplete centered-line segment table");
+    let segments =
+        segment_body(&missing_construction_ref).expect("incomplete centered-line segment table");
     assert!(segments.is_complete());
     assert!(segments.rows.centered_lines().next().is_none());
-    assert_eq!(segments.rows.opaque().count(), 1);
-    assert_eq!(
-        segments.rows.opaque().cloned().collect::<Vec<_>>()[0].kind,
-        47
-    );
+    assert_single_opaque(&segments, 47);
     assert_eq!(
         segments.rows.opaque().cloned().collect::<Vec<_>>()[0].body,
         missing_construction_ref[10..]
@@ -1106,35 +957,22 @@ fn segment_rows_expand_compact_slots_and_accept_the_c1_type_wrapper() {
         3, 0, 0xe6, 0xe2,
     ];
 
-    let segments = segment_table_body(
-        &payload,
-        0,
-        0,
-        payload.len(),
-        crate::feature::definitions::PrototypeRow::Present,
-    )
-    .expect("segment table");
+    let segments = segment_body(&payload).expect("segment table");
 
     assert!(segments.is_complete());
     assert_eq!(segments.rows.ordinary().count(), 1);
     assert!(matches!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[0].kind,
+        ordinary_row(&segments, 0).kind,
         FeatureSegmentKind::Line(_)
     ));
     assert_eq!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[0].directions,
+        ordinary_row(&segments, 0).directions,
         [Some(0), Some(0), Some(1)]
     );
+    assert_eq!(ordinary_row(&segments, 0).point_ids(), [9, 11]);
+    assert_eq!(ordinary_row(&segments, 0).external_id, 0);
     assert_eq!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[0].point_ids(),
-        [9, 11]
-    );
-    assert_eq!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[0].external_id,
-        0
-    );
-    assert_eq!(
-        segments.rows.ordinary().cloned().collect::<Vec<_>>()[0].body,
+        ordinary_row(&segments, 0).body,
         payload[10..],
         "the retained body includes the optional type wrapper and row close"
     );

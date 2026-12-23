@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::design::push_defining_point;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
@@ -573,29 +574,6 @@ fn a_curve_ends_at_its_defining_point_entity() {
     assert_eq!(sketch.points[end].at, [0.01, 0.0]);
     ir.design.sketch_entities.reverse();
     assert_eq!(written(&ir).sketch, sketch, "the order follows identity");
-}
-
-/// Adds to `sketch` the point entity `key` at `at`, which is each of `roles`.
-fn push_defining_point(
-    ir: &mut CadIr,
-    sketch: &str,
-    key: &str,
-    at: [f64; 2],
-    roles: &[(&str, DefiningRole)],
-) {
-    let mut entity = design::entity(
-        &sketch_id(sketch),
-        key,
-        PlanarCurve::Point(point(at[0], at[1])),
-    );
-    entity.roles = roles
-        .iter()
-        .map(|(of, role)| EntityRole {
-            of: entity_id(of),
-            role: role.clone(),
-        })
-        .collect();
-    ir.design.sketch_entities.push(entity);
 }
 
 const OPEN: &str = "the curves of sketch synthetic:test:sketch#Rectangle are not closed chains \

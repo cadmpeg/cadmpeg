@@ -821,8 +821,13 @@ fn zip_relation_members(
     resolved: Vec<SketchRelationOperand>,
 ) -> Result<SketchRelationMembers, SketchRelationPayloadError> {
     let len = members.len();
-    let offsets = pad_or_check("member_offsets", offsets, len)?;
-    let resolved = pad_resolved("resolved_members", resolved, len)?;
+    let offsets = pad_or_check("member_offsets", offsets, len, 0)?;
+    let resolved = pad_or_check(
+        "resolved_members",
+        resolved.into_iter().map(Some).collect(),
+        len,
+        None,
+    )?;
     let ordinals = if ordinals.is_empty() {
         (0..len).map(|_| None).collect::<Vec<_>>()
     } else if ordinals.len() == len {
@@ -858,8 +863,13 @@ fn zip_return_members(
     resolved: Vec<SketchRelationOperand>,
 ) -> Result<SketchRelationReturnMembers, SketchRelationPayloadError> {
     let len = members.len();
-    let offsets = pad_or_check("return_member_offsets", offsets, len)?;
-    let resolved = pad_resolved("resolved_return_members", resolved, len)?;
+    let offsets = pad_or_check("return_member_offsets", offsets, len, 0)?;
+    let resolved = pad_or_check(
+        "resolved_return_members",
+        resolved.into_iter().map(Some).collect(),
+        len,
+        None,
+    )?;
     (members
         .into_iter()
         .zip(offsets)
@@ -878,32 +888,17 @@ fn zip_return_members(
     .try_into()
 }
 
-fn pad_or_check(
+/// `len` copies of `pad` for absent `values`, or `values` where their length is `len`.
+fn pad_or_check<T: Clone>(
     name: &str,
-    values: Vec<u32>,
+    values: Vec<T>,
     len: usize,
-) -> Result<Vec<u32>, SketchRelationPayloadError> {
+    pad: T,
+) -> Result<Vec<T>, SketchRelationPayloadError> {
     if values.is_empty() {
-        Ok((0..len).map(|_| 0).collect())
+        Ok((0..len).map(|_| pad.clone()).collect())
     } else if values.len() == len {
         Ok(values)
-    } else {
-        Err(SketchRelationPayloadError(format!(
-            "sketch relation {name} length {} does not match members {len}",
-            values.len()
-        )))
-    }
-}
-
-fn pad_resolved(
-    name: &str,
-    values: Vec<SketchRelationOperand>,
-    len: usize,
-) -> Result<Vec<Option<SketchRelationOperand>>, SketchRelationPayloadError> {
-    if values.is_empty() {
-        Ok((0..len).map(|_| None).collect())
-    } else if values.len() == len {
-        Ok(values.into_iter().map(Some).collect::<Vec<_>>())
     } else {
         Err(SketchRelationPayloadError(format!(
             "sketch relation {name} length {} does not match members {len}",

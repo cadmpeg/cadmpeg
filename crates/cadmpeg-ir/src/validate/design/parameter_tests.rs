@@ -15,6 +15,7 @@ use crate::design::expr::{
     Neutral,
 };
 use crate::design::feature::{FeatureOperation, FuzzyTolerance};
+use crate::design::ids::ParameterId;
 use crate::design::ops::shared::{Law, Limit, Span};
 use crate::design::ops::sheet_metal::{
     AngleRange, BendAllowance, BendEquations, BendQuantity, BendSpec, BendTableAngle,
@@ -39,10 +40,10 @@ use crate::products::{
     ProductDefinition, Storage,
 };
 use crate::report::Severity;
-use crate::scalar::{Angle, FiniteReal, Length};
+use crate::scalar::{Angle, FiniteReal, Length, PositiveReal};
 use crate::validate::design::fixture::{
-    assert_finding, assert_no_design_finding, design_findings, document, feature, id, parameter,
-    unresolved,
+    assert_finding, assert_no_design_finding, assert_no_finding_containing, assert_warning,
+    design_findings, document, feature, id, parameter, unresolved,
 };
 
 const LENGTH: ValueKind = ValueKind::Quantity(Quantity::LENGTH);
@@ -74,18 +75,6 @@ fn with_width() -> CadIr {
     width.value = Some(number(2.0));
     ir.design.parameters.push(width);
     ir
-}
-
-#[track_caller]
-fn assert_warning(ir: &CadIr, fragment: &str) {
-    let findings = design_findings(ir);
-    assert!(
-        findings
-            .iter()
-            .any(|finding| finding.severity == Severity::Warning
-                && finding.message.contains(fragment)),
-        "no design warning containing {fragment:?} in {findings:#?}"
-    );
 }
 
 #[test]
@@ -165,17 +154,14 @@ fn a_cell_parameter_states_no_position() {
     assert_eq!(findings.len(), clean.len() + 1, "{findings:#?}");
 }
 
-#[test]
-fn a_parameter_a_sketch_dimension_binds_needs_no_name() {
-    let mut ir = with_width();
-    ir.design.parameters[0].name = None;
-    assert_finding(&ir, "states no name but is no spreadsheet cell's parameter");
+/// Adds a sketch weight that `value` binds to the parameter `key`.
+fn bind_weight(ir: &mut CadIr, key: &str, value: fn(ParameterId) -> Dimension<PositiveReal>) {
     ir.design.sketch_constraints.push(SketchConstraint {
-        id: id("sketch-constraint", "width"),
+        id: id("sketch-constraint", key),
         sketch: id("sketch", "profile"),
         relation: SketchRelation::Weight {
             pole: id("sketch-entity", "pole"),
-            value: Dimension::Parameter(id("parameter", "width")),
+            value: value(id("parameter", key)),
         },
         name: None,
         active: None,
@@ -183,6 +169,14 @@ fn a_parameter_a_sketch_dimension_binds_needs_no_name() {
         source_settings: BTreeMap::new(),
         native_ref: None,
     });
+}
+
+#[test]
+fn a_parameter_a_sketch_dimension_binds_needs_no_name() {
+    let mut ir = with_width();
+    ir.design.parameters[0].name = None;
+    assert_finding(&ir, "states no name but is no spreadsheet cell's parameter");
+    bind_weight(&mut ir, "width", Dimension::Parameter);
     let findings = design_findings(&ir);
     assert!(
         !findings
@@ -353,19 +347,7 @@ fn driven_parameters_are_bound() {
     let mut ir = with_width();
     ir.design.parameters.push(parameter("measured", LENGTH));
     assert_warning(&ir, "driven parameter is bound by no dimension");
-    ir.design.sketch_constraints.push(SketchConstraint {
-        id: id("sketch-constraint", "measured"),
-        sketch: id("sketch", "profile"),
-        relation: SketchRelation::Weight {
-            pole: id("sketch-entity", "pole"),
-            value: Dimension::Negated(id("parameter", "measured")),
-        },
-        name: None,
-        active: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    });
+    bind_weight(&mut ir, "measured", Dimension::Negated);
     let findings = design_findings(&ir);
     assert!(
         !findings
@@ -695,17 +677,6 @@ fn cached_values_agree_with_their_expressions() {
     count.definition = expression("7 / 2", &[]);
     ir.design.parameters.push(count);
     assert_warning(&ir, "evaluates to 3.5, not a whole number");
-}
-
-#[track_caller]
-fn assert_no_finding_containing(ir: &CadIr, fragment: &str) {
-    let findings = design_findings(ir);
-    assert!(
-        !findings
-            .iter()
-            .any(|finding| finding.message.contains(fragment)),
-        "a design finding contains {fragment:?}: {findings:#?}"
-    );
 }
 
 /// `with_width` with the angle parameter `turn`, of expression 270° and of

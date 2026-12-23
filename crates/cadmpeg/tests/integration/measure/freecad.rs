@@ -7,11 +7,11 @@ use std::collections::BTreeMap;
 use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 
-use assert_cmd::Command;
 use predicates::prelude::predicate;
 use serde_json::Value;
 
 use super::{assert_measured, assert_volume_or_candidate, measure_json};
+use crate::binary_support::cadmpeg;
 
 fn corpus(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -173,8 +173,7 @@ fn freecad_compound_whole_faces() {
 #[test]
 fn a_geometry_depth_decode_notes_its_sub_full_scope() {
     let path = corpus("core_design_product.FCStd");
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args(["measure", path.to_str().unwrap()])
         .assert()
         .success()

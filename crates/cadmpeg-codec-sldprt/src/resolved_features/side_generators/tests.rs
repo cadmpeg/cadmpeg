@@ -1,16 +1,23 @@
-use std::collections::{BTreeSet, HashMap};
+use crate::test_support::history::bare_lane;
+use crate::test_support::records::input_class;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
 use super::{join, polygon_faces, profile_sketches, Record, SideGenerators, SurfaceClasses};
 use crate::design_read::nodes::{Node, Role};
-use crate::design_read::sketches::{Sketch, SketchEntityUse, SketchPlacement};
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
+    SketchPlacement,
+};
 use crate::design_read::DesignRead;
 use crate::records::{
     FeatureInputClass, FeatureInputComponentPathEntry, FeatureInputGeneratedSurfaceIdentity,
-    FeatureInputLane, LineSides,
+    FeatureInputLane, LineSides, SketchInputEntity, SketchInputKind,
 };
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::units::FinitePoint2;
 
 fn entity(name: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("synthetic:test:id#{name}")).expect("identity grammar")
@@ -29,6 +36,66 @@ fn record(state: u32, next: u32, line: Option<([f64; 2], [f64; 2])>) -> Record {
 
 fn ids(values: &[u32]) -> BTreeSet<u32> {
     values.iter().copied().collect()
+}
+
+/// The line from `start` to `end` as the entity `name` and its lane marker at
+/// `offset`.
+fn profile_line(
+    sketch: &SketchId,
+    name: &str,
+    offset: u64,
+    start: [f64; 2],
+    end: [f64; 2],
+) -> (SketchInputEntity, SketchEntity) {
+    let point = |[u, v]: [f64; 2]| FinitePoint2::new(Point2::new(u, v)).unwrap();
+    let marker = SketchInputEntity::new(
+        name.to_owned(),
+        "lane",
+        0,
+        offset,
+        SketchInputKind::LineOrCircle,
+    );
+    let geometry = SketchGeometry::from_parts(SketchGeometryDefinition::Line {
+        start: point(start),
+        end: point(end),
+    })
+    .unwrap();
+    (
+        marker,
+        SketchEntity::new(entity(name), sketch.clone(), geometry)
+            .with_native_ref(Some(name.to_owned())),
+    )
+}
+
+/// Puts the markers of `items` in the profile of `lane` and derives the side
+/// generators of extrusion 45 over their entities.
+fn extrusion_over(
+    lane: &mut FeatureInputLane,
+    items: &[(SketchInputEntity, SketchEntity)],
+    tags: &super::LaneTagClasses,
+    outside_profile: &HashSet<SketchEntityId>,
+) -> SideGenerators {
+    for (marker, _) in items {
+        let mut marker = marker.clone();
+        marker.feature_ref = Some("profile".into());
+        lane.sketch_entities.push(marker);
+    }
+    let entities = items.iter().map(|(_, entity)| entity).collect::<Vec<_>>();
+    let markers = lane
+        .sketch_entities
+        .iter()
+        .map(|marker| (marker.id(), (&*lane, marker)))
+        .collect();
+    let mut generators = SideGenerators::default();
+    generators.extrusion(
+        45,
+        &entities,
+        &markers,
+        (tags, &[]),
+        outside_profile,
+        &mut std::collections::HashMap::new(),
+    );
+    generators
 }
 
 /// The four sides of a square, in contour order.
@@ -242,34 +309,13 @@ fn identity(
 }
 
 fn class(offset: u64, name: &str) -> FeatureInputClass {
-    FeatureInputClass {
-        id: format!("class-{offset}"),
-        parent: "lane".into(),
-        ordinal: 0,
-        offset,
-        name: name.into(),
-    }
+    input_class(&format!("class-{offset}"), "lane", offset, name)
 }
 
 /// An end-face class declared at 100 and a side-face class at 200, each with
 /// its first identity inline, then identities that carry the classes' cells.
 fn surface_lane(side: u16, end: u16) -> FeatureInputLane {
-    let mut lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
-    };
+    let mut lane = bare_lane("lane");
     // A declaration is 6 bytes, its name, then 2 bytes before the identity.
     lane.classes = vec![
         class(100, "moEndFaceSurfIdRep_c"),
@@ -694,10 +740,7 @@ fn zero_tail_generators(
     extra: Vec<FeatureInputGeneratedSurfaceIdentity>,
     tags: &super::LaneTagClasses,
 ) -> (SideGenerators, Vec<SketchEntityId>) {
-    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
     use crate::layout::current_extended_zero_tail_92_profile_curve as tail;
-    use crate::records::{SketchInputEntity, SketchInputKind};
-    use cadmpeg_ir::{math::Point2, units::FinitePoint2};
 
     let mut lane = surface_lane(0x8120, 0x8110);
     lane.generated_surface_identities = vec![
@@ -728,50 +771,24 @@ fn zero_tail_generators(
         .copy_from_slice(&tail::SIGNED_SELECTOR_VALUE.to_le_bytes());
     lane.native_payload = bytes.into();
     let sketch = SketchId::mint("synthetic:test:sketch#polygon").unwrap();
-    let mut entities = Vec::new();
+    let mut items = Vec::new();
     for (index, (start, end)) in (0u32..).zip(square()) {
-        let name = format!("line-{index}");
-        let mut marker = SketchInputEntity::new(
-            name.clone(),
-            "lane",
-            0,
-            u64::from(index) * u64::try_from(tail::LEN).expect("record length fits"),
-            SketchInputKind::LineOrCircle,
-        );
-        marker.feature_ref = Some("profile".into());
+        let offset = u64::from(index) * u64::try_from(tail::LEN).expect("record length fits");
+        let (mut marker, entity) =
+            profile_line(&sketch, &format!("line-{index}"), offset, start, end);
         if index < 3 {
             marker.line_sides = Some(LineSides {
                 state: 0,
                 next_side: Some(7 + index),
             });
         }
-        lane.sketch_entities.push(marker);
-        let point = |[u, v]: [f64; 2]| FinitePoint2::new(Point2::new(u, v)).unwrap();
-        let geometry = SketchGeometry::from_parts(SketchGeometryDefinition::Line {
-            start: point(start),
-            end: point(end),
-        })
-        .unwrap();
-        entities.push(
-            SketchEntity::new(entity(&name), sketch.clone(), geometry).with_native_ref(Some(name)),
-        );
+        items.push((marker, entity));
     }
-    let markers = lane
-        .sketch_entities
+    let generators = extrusion_over(&mut lane, &items, tags, &HashSet::default());
+    let ids = items
         .iter()
-        .map(|marker| (marker.id(), (&lane, marker)))
+        .map(|(_, entity)| entity.id().clone())
         .collect();
-    let refs = entities.iter().collect::<Vec<_>>();
-    let mut generators = SideGenerators::default();
-    generators.extrusion(
-        45,
-        &refs,
-        &markers,
-        (tags, &[]),
-        &std::collections::HashSet::new(),
-        &mut std::collections::HashMap::new(),
-    );
-    let ids = entities.iter().map(|entity| entity.id().clone()).collect();
     (generators, ids)
 }
 
@@ -905,11 +922,6 @@ fn push_arc_record(
 
 #[test]
 fn legacy_84_byte_lines_on_locus_05_00_01_00_and_pre14_join_side_faces() {
-    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
-    use crate::records::{SketchInputEntity, SketchInputKind};
-    use cadmpeg_ir::{math::Point2, units::FinitePoint2};
-    use std::collections::HashSet;
-
     let mut lane = surface_lane(0x8120, 0x8110);
     lane.generated_surface_identities = vec![
         identity(128, None, 0),
@@ -963,64 +975,30 @@ fn legacy_84_byte_lines_on_locus_05_00_01_00_and_pre14_join_side_faces() {
     ];
     lane.native_payload = payload.into();
     let sketch = SketchId::mint("synthetic:test:sketch#legacy").unwrap();
-    let point = |[u, v]: [f64; 2]| FinitePoint2::new(Point2::new(u, v)).unwrap();
-    let mut entities = Vec::new();
-    for (index, ((offset, start), end)) in offs
+    let items = offs
         .into_iter()
         .zip(corners)
         .zip(corners.iter().cycle().skip(1).copied())
         .enumerate()
-    {
-        let name = format!("legacy-line-{index}");
-        let mut marker = SketchInputEntity::new(
-            name.clone(),
-            "lane",
-            0,
-            offset,
-            SketchInputKind::LineOrCircle,
-        );
-        marker.feature_ref = Some("profile".into());
-        lane.sketch_entities.push(marker);
-        let geometry = SketchGeometry::from_parts(SketchGeometryDefinition::Line {
-            start: point(start),
-            end: point(end),
+        .map(|(index, ((offset, start), end))| {
+            profile_line(&sketch, &format!("legacy-line-{index}"), offset, start, end)
         })
-        .unwrap();
-        entities.push(
-            SketchEntity::new(entity(&name), sketch.clone(), geometry).with_native_ref(Some(name)),
-        );
-    }
-    let markers = lane
-        .sketch_entities
-        .iter()
-        .map(|marker| (marker.id(), (&lane, marker)))
-        .collect();
-    let refs = entities.iter().collect::<Vec<_>>();
-    let mut generators = SideGenerators::default();
-    generators.extrusion(
-        45,
-        &refs,
-        &markers,
-        (&super::LaneTagClasses::new(), &[]),
+        .collect::<Vec<_>>();
+    let generators = extrusion_over(
+        &mut lane,
+        &items,
+        &super::LaneTagClasses::new(),
         &HashSet::new(),
-        &mut std::collections::HashMap::new(),
     );
-    assert_eq!(generators.generator(45, 3), Some(entities[0].id()));
-    assert_eq!(generators.generator(45, 2), Some(entities[1].id()));
-    assert_eq!(generators.generator(45, 1), Some(entities[2].id()));
-    assert_eq!(generators.generator(45, 4), Some(entities[3].id()));
+    assert_eq!(generators.generator(45, 3), Some(items[0].1.id()));
+    assert_eq!(generators.generator(45, 2), Some(items[1].1.id()));
+    assert_eq!(generators.generator(45, 1), Some(items[2].1.id()));
+    assert_eq!(generators.generator(45, 4), Some(items[3].1.id()));
 }
 
 #[test]
 fn terminal_90_byte_line_then_pre14_arc_list_joins_lines_and_arcs() {
-    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
-    use crate::records::{SketchInputEntity, SketchInputKind};
-    use cadmpeg_ir::{
-        math::Point2,
-        scalar::{Angle, PositiveLength},
-        units::FinitePoint2,
-    };
-    use std::collections::HashSet;
+    use cadmpeg_ir::scalar::{Angle, PositiveLength};
 
     let mut lane = surface_lane(0x8120, 0x8110);
     lane.generated_surface_identities = vec![
@@ -1084,25 +1062,6 @@ fn terminal_90_byte_line_then_pre14_arc_list_joins_lines_and_arcs() {
 
     let sketch = SketchId::mint("synthetic:test:sketch#mixed").unwrap();
     let point = |[u, v]: [f64; 2]| FinitePoint2::new(Point2::new(u, v)).unwrap();
-    let line = |name: &str, offset: u64, start, end| {
-        let marker = SketchInputEntity::new(
-            name.to_owned(),
-            "lane",
-            0,
-            offset,
-            SketchInputKind::LineOrCircle,
-        );
-        let geometry = SketchGeometry::from_parts(SketchGeometryDefinition::Line {
-            start: point(start),
-            end: point(end),
-        })
-        .unwrap();
-        (
-            marker,
-            SketchEntity::new(entity(name), sketch.clone(), geometry)
-                .with_native_ref(Some(name.to_owned())),
-        )
-    };
     let arc = |name: &str, offset: u64, start_rad: f64, end_rad: f64| {
         let marker =
             SketchInputEntity::new(name.to_owned(), "lane", 0, offset, SketchInputKind::Arc);
@@ -1119,11 +1078,11 @@ fn terminal_90_byte_line_then_pre14_arc_list_joins_lines_and_arcs() {
                 .with_native_ref(Some(name.to_owned())),
         )
     };
-    let mut items = vec![
-        line("outside", outside_off, [0.0, 0.0], [20.0, 0.0]),
-        line("l0", l0_off, [0.0, 0.0], [20.0, 0.0]),
-        line("l1", l1_off, [20.0, 10.0], [0.0, 10.0]),
-        line("l2", l2_off, [0.0, 10.0], [0.0, 0.0]),
+    let items = vec![
+        profile_line(&sketch, "outside", outside_off, [0.0, 0.0], [20.0, 0.0]),
+        profile_line(&sketch, "l0", l0_off, [0.0, 0.0], [20.0, 0.0]),
+        profile_line(&sketch, "l1", l1_off, [20.0, 10.0], [0.0, 10.0]),
+        profile_line(&sketch, "l2", l2_off, [0.0, 10.0], [0.0, 0.0]),
         arc(
             "a0",
             a0_off,
@@ -1137,25 +1096,11 @@ fn terminal_90_byte_line_then_pre14_arc_list_joins_lines_and_arcs() {
             -std::f64::consts::FRAC_PI_2,
         ),
     ];
-    for (marker, _) in &mut items {
-        marker.feature_ref = Some("profile".into());
-        lane.sketch_entities.push(marker.clone());
-    }
-    let entities = items.iter().map(|(_, entity)| entity).collect::<Vec<_>>();
-    let outside_profile = HashSet::from([entity("outside")]);
-    let markers = lane
-        .sketch_entities
-        .iter()
-        .map(|marker| (marker.id(), (&lane, marker)))
-        .collect();
-    let mut generators = SideGenerators::default();
-    generators.extrusion(
-        45,
-        &entities,
-        &markers,
-        (&super::LaneTagClasses::new(), &[]),
-        &outside_profile,
-        &mut std::collections::HashMap::new(),
+    let generators = extrusion_over(
+        &mut lane,
+        &items,
+        &super::LaneTagClasses::new(),
+        &HashSet::from([entity("outside")]),
     );
     assert_eq!(generators.generator(45, 2), Some(&entity("l0")));
     assert_eq!(generators.generator(45, 4), Some(&entity("l1")));
@@ -1166,11 +1111,6 @@ fn terminal_90_byte_line_then_pre14_arc_list_joins_lines_and_arcs() {
 
 #[test]
 fn duplicate_side_claim_in_sketch_list_emits_no_ambiguous_generator() {
-    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
-    use crate::records::{SketchInputEntity, SketchInputKind};
-    use cadmpeg_ir::{math::Point2, units::FinitePoint2};
-    use std::collections::HashSet;
-
     let mut lane = surface_lane(0x8120, 0x8110);
     lane.generated_surface_identities = vec![
         identity(128, None, 0),
@@ -1202,42 +1142,19 @@ fn duplicate_side_claim_in_sketch_list_emits_no_ambiguous_generator() {
     );
     lane.native_payload = payload.into();
     let sketch = SketchId::mint("synthetic:test:sketch#dup").unwrap();
-    let point = |[u, v]: [f64; 2]| FinitePoint2::new(Point2::new(u, v)).unwrap();
-    let mut entities = Vec::new();
-    for (index, offset) in [first, second].into_iter().enumerate() {
-        let name = format!("dup-{index}");
-        let mut marker = SketchInputEntity::new(
-            name.clone(),
-            "lane",
-            0,
-            offset,
-            SketchInputKind::LineOrCircle,
-        );
-        marker.feature_ref = Some("profile".into());
-        lane.sketch_entities.push(marker);
-        let geometry = SketchGeometry::from_parts(SketchGeometryDefinition::Line {
-            start: point([0.0, 0.0]),
-            end: point([10.0, 0.0]),
+    let items = [first, second]
+        .into_iter()
+        .enumerate()
+        .map(|(index, offset)| {
+            let name = format!("dup-{index}");
+            profile_line(&sketch, &name, offset, [0.0, 0.0], [10.0, 0.0])
         })
-        .unwrap();
-        entities.push(
-            SketchEntity::new(entity(&name), sketch.clone(), geometry).with_native_ref(Some(name)),
-        );
-    }
-    let markers = lane
-        .sketch_entities
-        .iter()
-        .map(|marker| (marker.id(), (&lane, marker)))
-        .collect();
-    let refs = entities.iter().collect::<Vec<_>>();
-    let mut generators = SideGenerators::default();
-    generators.extrusion(
-        45,
-        &refs,
-        &markers,
-        (&super::LaneTagClasses::new(), &[]),
+        .collect::<Vec<_>>();
+    let generators = extrusion_over(
+        &mut lane,
+        &items,
+        &super::LaneTagClasses::new(),
         &HashSet::new(),
-        &mut std::collections::HashMap::new(),
     );
     assert_eq!(generators.generator(45, 2), None);
 }

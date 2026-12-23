@@ -2223,16 +2223,6 @@ fn bind_opaque_geometry(brep: &mut Brep, source: &UnknownId) {
         .collect();
 }
 
-/// Copy source bytes that the decoded output keeps.
-fn retained_copy(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-    operation: &'static str,
-) -> Result<Vec<u8>, CodecError> {
-    ctx.retain_bytes(u64_from_index(bytes.len()), operation)?;
-    Ok(bytes.to_vec())
-}
-
 fn merge_brep(target: &mut Brep, mut source: Brep) -> Result<(), CodecError> {
     // Sequence links are source-local and belong only to the selected SWIFT
     // source. Alternate configuration sequences must not enter its namespace.
@@ -2905,7 +2895,7 @@ fn push_display_meshes_with_schedule(
         unknowns.push(UnknownRecord::retained(
             display_id,
             0,
-            retained_copy(ctx, display.payload(), "retain SLDPRT display section")?,
+            ctx.retained_copy(display.payload(), "retain SLDPRT display section")?,
             display_links,
         ));
     }
@@ -4264,7 +4254,7 @@ fn build_ir(
                     }
                     crate::annotations::note_member_record(&mut annotations, member)?;
                     let bytes =
-                        retained_copy(ctx, member.stored_payload(), "retain SLDPRT member")?;
+                        ctx.retained_copy(member.stored_payload(), "retain SLDPRT member")?;
                     unknown_index_by_id
                         .entry(id.as_str().to_owned())
                         .or_insert(unknowns.len());
@@ -5182,7 +5172,7 @@ fn unprojected_source_meta(
         unknowns.push(UnknownRecord::retained(
             id,
             offset,
-            retained_copy(ctx, site.payload, "retain SLDPRT active site")?,
+            ctx.retained_copy(site.payload, "retain SLDPRT active site")?,
             Vec::new(),
         ));
     }
@@ -5990,7 +5980,7 @@ fn preserve_source_image(
     unknowns.push(UnknownRecord::retained(
         id,
         0,
-        retained_copy(ctx, scan.source_image, "retain SLDPRT source image")?,
+        ctx.retained_copy(scan.source_image, "retain SLDPRT source image")?,
         Vec::new(),
     ));
     Ok(())

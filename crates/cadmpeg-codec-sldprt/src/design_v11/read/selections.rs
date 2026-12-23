@@ -244,6 +244,23 @@ impl Read<'_> {
         exact.thread(&lane.id, &record.name)
     }
 
+    /// The wall type that the object of the thin feature `record` states.
+    pub(in crate::design_v11) fn thin_wall(&self, record: &records::Feature) -> Option<u32> {
+        let (lane, start, end) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.thin_wall(&lane.id, &(start..end))
+    }
+
+    /// The chamfer `record` that the archive walk read.
+    pub(in crate::design_v11) fn walked_chamfer(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::reader::WalkedChamfer> {
+        let exact = self.objects.witnessed.exact_profiles;
+        let lane = self.lane(|lane| exact.chamfer(&lane.id, &record.name).is_some())?;
+        exact.chamfer(&lane.id, &record.name)
+    }
+
     /// The bodies that the object of `record` selects, each by the
     /// `FACE_ID_2001` list of a face of it.
     pub(in crate::design_v11) fn walked_bodies(

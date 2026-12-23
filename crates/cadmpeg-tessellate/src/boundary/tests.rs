@@ -118,6 +118,39 @@ fn a_displacement_across_both_parameters_runs_along_neither() {
     assert!(!along_one_parameter([0.0, 0.0]));
 }
 
+/// Bisect `curve` over `[0, 1]` under the default options, and give the
+/// parameters and points of the samples.
+#[track_caller]
+fn bisect_unit(
+    curve: &dyn Fn(f64) -> Result<Point3, crate::face::Refusal>,
+) -> (Vec<f64>, Vec<Point3>) {
+    let ir = cadmpeg_ir::CadIr::empty();
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let work = cadmpeg_core::decode::WorkBudget::new(1 << 20);
+    let options = crate::Options::default();
+    let sampler = Sampler {
+        index: &index,
+        work: &work,
+        admission: cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        chord: options.chord,
+        angle: options.angle,
+    };
+    let start = curve(0.0).unwrap();
+    let end = (1.0, curve(1.0).unwrap());
+    let (mut params, mut points) = (vec![0.0], vec![start]);
+    let mut exhausted = false;
+    sampler
+        .bisect(
+            curve,
+            (0.0, start),
+            end,
+            0,
+            (&mut params, &mut points, &mut exhausted),
+        )
+        .unwrap();
+    (params, points)
+}
+
 #[test]
 fn a_curve_piece_of_no_length_takes_no_turn_samples() {
     // Points of a piece whose poles coincide differ by rounding noise only,
@@ -130,29 +163,7 @@ fn a_curve_piece_of_no_length_takes_no_turn_samples() {
             -60.0,
         ))
     };
-    let ir = cadmpeg_ir::CadIr::empty();
-    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-    let work = cadmpeg_core::decode::WorkBudget::new(1 << 20);
-    let options = crate::Options::default();
-    let sampler = Sampler {
-        index: &index,
-        work: &work,
-        admission: cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        chord: options.chord,
-        angle: options.angle,
-    };
-    let (mut params, mut points) = (vec![0.0], vec![noisy(0.0).unwrap()]);
-    let end = (1.0, noisy(1.0).unwrap());
-    let mut exhausted = false;
-    sampler
-        .bisect(
-            &noisy,
-            (0.0, points[0]),
-            end,
-            0,
-            (&mut params, &mut points, &mut exhausted),
-        )
-        .unwrap();
+    let (params, _) = bisect_unit(&noisy);
     assert_eq!(params, [0.0, 1.0]);
 }
 
@@ -166,30 +177,7 @@ fn a_curve_that_never_settles_stops_at_the_sample_cap() {
             0.0,
         ))
     };
-    let ir = cadmpeg_ir::CadIr::empty();
-    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
-    let work = cadmpeg_core::decode::WorkBudget::new(1 << 20);
-    let options = crate::Options::default();
-    let sampler = Sampler {
-        index: &index,
-        work: &work,
-        admission: cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        chord: options.chord,
-        angle: options.angle,
-    };
-    let start = scattered(0.0).unwrap();
-    let end = (1.0, scattered(1.0).unwrap());
-    let (mut params, mut points) = (vec![0.0], vec![start]);
-    let mut exhausted = false;
-    sampler
-        .bisect(
-            &scattered,
-            (0.0, start),
-            end,
-            0,
-            (&mut params, &mut points, &mut exhausted),
-        )
-        .unwrap();
+    let (params, points) = bisect_unit(&scattered);
     assert_eq!(params.len(), super::MAX_EDGE_SAMPLES + 1);
     assert_eq!(points.len(), params.len());
 }

@@ -80,6 +80,8 @@ Built through the Fusion API in Fusion `2706.1.17` with the root component activ
 | `timeline_suppressed_rolled.f3d` | 4 of 6 | `Combine1` is rolled back; `Fillet1` is suppressed and rolled back |
 | `timeline_combine_suppressed.f3d` | 6 of 7 | `Combine1` is suppressed, `Fillet1` is active, and `Fillet2` is suppressed and rolled back |
 | `timeline_marker_after_occurrence.f3d` | 3 of 5 | Timeline contains `Sketch1`, `Extrude1`, an occurrence of a new empty component, `Sketch2`, and `Extrude2`, with the marker directly after the occurrence |
+| `timeline_position_rolled_back.f3d` | 6 of 7 | Components `A` and `B` hold one box each; the captured position `Position1` of the moved `B` is rolled back |
+| `timeline_position_suppressed.f3d` | 7 of 7 | The same design with `Position1` suppressed |
 | `timeline_group_suppressed.f3d` | — | `Sketch3` and `Extrude3` cut a `5 mm` hole at `(15, 15) mm` through `T` inside suppressed timeline group `HoleGroup`; the API reports both items suppressed |
 
 ## Extrude fixtures
@@ -110,6 +112,10 @@ Built through the Fusion API in Fusion `2706.1.17`. `Extrude1` creates a `20 × 
 | `extrude_sign_bottom_pos.f3d` | Root `XY`, `z = 0` | `6 mm` | `+6 mm` | `z = 0..6 mm` |
 | `extrude_sign_bottom_pos_reversed.f3d` | Root `XY`, `z = 0` | `-( 6 mm )` | `−6 mm` | Nothing |
 | `extrude_sign_user_parameter.f3d` | Top face, `z = 10` | `neg`, user parameter `neg = -6 mm` | `−6 mm` | `z = 4..10 mm` |
+
+### Extrude to a cylinder face
+
+Built through the Fusion API in Fusion `2706.1.17`. `extrude_to_cylinder_face.f3d` extrudes a `6 × 10 mm` rectangle from `z = 20 mm` down to the side face of a radius-`10 mm` cylinder about the line `x = 20`, `z = 0`, as a new body of `609.1256 mm³`. Its cylinder-face end carries two equal generic-tag attributes.
 
 ### Tapered Cuts
 

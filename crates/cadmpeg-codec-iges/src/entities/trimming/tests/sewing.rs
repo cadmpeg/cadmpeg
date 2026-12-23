@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic Type 144 trimmed-surface relaxation and solid sewing tests.
 
-use std::io::Cursor;
-
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::BodyKind;
@@ -13,8 +10,8 @@ use cadmpeg_measure::value::Quantity;
 use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
 use crate::loss::IgesLossCode;
+use crate::test_support::decode;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-use crate::IgesCodec;
 
 fn entity(
     entity_type: i64,
@@ -23,13 +20,7 @@ fn entity(
     status: &'static str,
     parameters: String,
 ) -> OwnedTestEntity {
-    OwnedTestEntity {
-        entity_type,
-        form,
-        label: label.into(),
-        status,
-        parameters,
-    }
+    OwnedTestEntity::new(entity_type, form, label, status, parameters)
 }
 
 fn dir_seq(index: usize) -> usize {
@@ -319,12 +310,7 @@ fn two_boxes_type_144_with_relaxed_flags_sew_into_two_solids() {
         },
     );
 
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&entities)),
-            &DecodeOptions::default(),
-        )
-        .expect("decode two relaxed Type 144 boxes");
+    let result = decode(owned_test_file(&entities));
 
     assert_eq!(result.ir().geometry.faces.len(), 12);
     assert_eq!(result.ir().geometry.bodies.len(), 2);
@@ -385,12 +371,7 @@ fn single_box_type_144_with_102_126_curves_and_pcurve_only_face_sews_into_one_so
         },
     );
 
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&entities)),
-            &DecodeOptions::default(),
-        )
-        .expect("decode single 144 box with 102+126");
+    let result = decode(owned_test_file(&entities));
 
     assert_eq!(result.ir().geometry.faces.len(), 6);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
@@ -424,12 +405,7 @@ fn open_trimmed_surfaces_remain_sheet_bodies() {
             pcurve_only: false,
         },
     );
-    let single_result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&single_face)),
-            &DecodeOptions::default(),
-        )
-        .expect("decode single open trimmed face");
+    let single_result = decode(owned_test_file(&single_face));
     assert_eq!(single_result.ir().geometry.faces.len(), 1);
     assert_eq!(single_result.ir().geometry.bodies.len(), 1);
     assert_eq!(single_result.ir().geometry.bodies[0].kind, BodyKind::Sheet);
@@ -448,12 +424,7 @@ fn open_trimmed_surfaces_remain_sheet_bodies() {
             omit_top_face: true,
         },
     );
-    let open_result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&open_box)),
-            &DecodeOptions::default(),
-        )
-        .expect("decode open 5-face box");
+    let open_result = decode(owned_test_file(&open_box));
     assert_eq!(open_result.ir().geometry.faces.len(), 5);
     assert_eq!(open_result.ir().geometry.bodies.len(), 1);
     assert_eq!(open_result.ir().geometry.bodies[0].kind, BodyKind::Sheet);
@@ -484,12 +455,7 @@ fn trimmed_surface_with_missing_support_carrier_is_refused() {
         entity(144, 0, "FACE", "00000000", "144,99,1,0,3;".into()),
     ];
 
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&entities)),
-            &DecodeOptions::default(),
-        )
-        .expect("decode malformed missing carrier");
+    let result = decode(owned_test_file(&entities));
 
     assert!(result.ir().geometry.faces.is_empty());
     assert!(result.ir().geometry.bodies.is_empty());
@@ -523,12 +489,7 @@ fn parallel_edge_sampling_matches_serial_over_large_open_sheet_count() {
             cfg,
         );
     }
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&entities)),
-            &DecodeOptions::default(),
-        )
-        .expect("decode 18 disjoint trimmed faces");
+    let result = decode(owned_test_file(&entities));
     assert_eq!(result.ir().geometry.faces.len(), 18);
     assert_eq!(result.ir().geometry.bodies.len(), 18);
     assert!(

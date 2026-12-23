@@ -17,6 +17,7 @@ use crate::test_support::assembly_fixture::{
 use crate::test_support::legacy_occurrence_record;
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::native_fixture::f3d_native;
+use crate::test_support::path_carrier::{carrier_record, element, single_closing_reference};
 use crate::test_support::repeated_target_placement::{
     repeated_target_occurrence_record, repeated_target_occurrence_record_with_path_role,
 };
@@ -352,45 +353,27 @@ fn occurrence_record_with_serializer_magic(
     transform: Option<[[f64; 4]; 4]>,
     serializer_magic: Option<u32>,
 ) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(b"380");
-    bytes.extend_from_slice(&entity_id.to_le_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(
-        &(u32::try_from(discriminators.len()).expect("fixture value fits u32")).to_le_bytes(),
-    );
-    for (ordinal, discriminator) in discriminators.iter().enumerate() {
-        let target = 100 + u64_from_index(ordinal);
-        if ordinal + 1 == discriminators.len() {
-            bytes.extend(cross_document_reference(target, role));
-        } else {
-            bytes.extend(local_reference(target));
-        }
-        bytes.extend_from_slice(&discriminator.to_le_bytes());
-    }
-    bytes.push(0);
-    match transform {
-        Some(transform) => {
-            bytes.push(0);
-            for value in transform.into_iter().flatten() {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-        }
-        None => bytes.push(1),
-    }
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend(local_reference(7));
-    if serializer_magic == Some(crate::metastream::MODERN_SERIALIZER_MAGIC) {
-        bytes.push(2);
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&42_u32.to_le_bytes());
-        bytes.extend(local_reference(8));
-    }
-    bytes.extend(local_reference(3));
-    bytes.extend(local_reference(6));
-    bytes
+    let elements: Vec<_> = discriminators
+        .iter()
+        .enumerate()
+        .map(|(ordinal, discriminator)| {
+            let target = 100 + u64_from_index(ordinal);
+            let reference = if ordinal + 1 == discriminators.len() {
+                cross_document_reference(target, role)
+            } else {
+                local_reference(target)
+            };
+            element(reference, *discriminator)
+        })
+        .collect();
+    let type_row = serializer_magic == Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
+    carrier_record(
+        b"380",
+        entity_id,
+        &elements,
+        transform,
+        &single_closing_reference(7, type_row),
+    )
 }
 
 fn document_with_modern_placement(role: &str, matrix: [[f64; 4]; 4]) -> Vec<u8> {
@@ -1364,11 +1347,26 @@ fn tagged_placement_tail_requires_the_modern_serializer_magic() {
     );
 }
 
+/// An assembly archive whose design segment holds `placement`, tagged `256`, as
+/// the typed placement record of `part.f3d` under `role`.
+fn paired_design_archive(role: &str, mut placement: Vec<u8>) -> Vec<u8> {
+    placement[4..7].copy_from_slice(b"256");
+    let meta = design_metastream_with_records(
+        &[(
+            super::OCCURRENCE_PLACEMENT_TYPE_GUID,
+            "",
+            2,
+            "Component",
+            &[10],
+        )],
+        &[(10, 0)],
+    );
+    document_with_streams(role, &meta, &placement)
+}
+
 #[test]
 fn paired_design_metastream_selects_the_tagged_placement_form() {
     let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
-    let properties =
-        br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
     let placement = occurrence_record_with_serializer_magic(
         role,
         10,
@@ -1381,37 +1379,7 @@ fn paired_design_metastream_selects_the_tagged_placement_form() {
         ]),
         Some(crate::metastream::MODERN_SERIALIZER_MAGIC),
     );
-    let mut placement = placement;
-    placement[4..7].copy_from_slice(b"256");
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file("Properties.dat", stored).unwrap();
-    zip.write_all(
-        &(u32::try_from(properties.len()).expect("fixture value fits u32")).to_le_bytes(),
-    )
-    .unwrap();
-    zip.write_all(properties).unwrap();
-    zip.start_file("RedirectionsStream.dat", stored).unwrap();
-    zip.write_all(redirections_json("root.f3d", &[("part.f3d", role)]).as_bytes())
-        .unwrap();
-    zip.start_file("FusionAssetName[Active]/Design1/MetaStream.dat", stored)
-        .unwrap();
-    zip.write_all(&design_metastream_with_records(
-        &[(
-            super::OCCURRENCE_PLACEMENT_TYPE_GUID,
-            "",
-            2,
-            "Component",
-            &[10],
-        )],
-        &[(10, 0)],
-    ))
-    .unwrap();
-    zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
-        .unwrap();
-    zip.write_all(&placement).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = paired_design_archive(role, placement);
 
     let decoded = F3dCodec
         .decode(&mut Cursor::new(archive), &DecodeOptions::default())
@@ -1432,8 +1400,6 @@ fn paired_design_metastream_selects_the_tagged_placement_form() {
 #[test]
 fn paired_design_metastream_selects_the_legacy_typed_placement_form() {
     let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
-    let properties =
-        br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
     let placement = legacy_occurrence_record(
         role,
         10,
@@ -1444,37 +1410,7 @@ fn paired_design_metastream_selects_the_legacy_typed_placement_form() {
             [0.0, 0.0, 0.0, 1.0],
         ]),
     );
-    let mut placement = placement;
-    placement[4..7].copy_from_slice(b"256");
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file("Properties.dat", stored).unwrap();
-    zip.write_all(
-        &(u32::try_from(properties.len()).expect("fixture value fits u32")).to_le_bytes(),
-    )
-    .unwrap();
-    zip.write_all(properties).unwrap();
-    zip.start_file("RedirectionsStream.dat", stored).unwrap();
-    zip.write_all(redirections_json("root.f3d", &[("part.f3d", role)]).as_bytes())
-        .unwrap();
-    zip.start_file("FusionAssetName[Active]/Design1/MetaStream.dat", stored)
-        .unwrap();
-    zip.write_all(&design_metastream_with_records(
-        &[(
-            super::OCCURRENCE_PLACEMENT_TYPE_GUID,
-            "",
-            2,
-            "Component",
-            &[10],
-        )],
-        &[(10, 0)],
-    ))
-    .unwrap();
-    zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
-        .unwrap();
-    zip.write_all(&placement).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = paired_design_archive(role, placement);
 
     let decoded = F3dCodec
         .decode(&mut Cursor::new(archive), &DecodeOptions::default())
@@ -1495,8 +1431,6 @@ fn paired_design_metastream_selects_the_legacy_typed_placement_form() {
 #[test]
 fn malformed_typed_role_placement_reports_a_loss() {
     let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
-    let properties =
-        br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
     let mut placement = occurrence_record_with_serializer_magic(
         role,
         10,
@@ -1505,37 +1439,8 @@ fn malformed_typed_role_placement_reports_a_loss() {
         Some(crate::metastream::MODERN_SERIALIZER_MAGIC),
     );
     placement.pop();
-    placement[4..7].copy_from_slice(b"256");
 
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file("Properties.dat", stored).unwrap();
-    zip.write_all(
-        &(u32::try_from(properties.len()).expect("fixture value fits u32")).to_le_bytes(),
-    )
-    .unwrap();
-    zip.write_all(properties).unwrap();
-    zip.start_file("RedirectionsStream.dat", stored).unwrap();
-    zip.write_all(redirections_json("root.f3d", &[("part.f3d", role)]).as_bytes())
-        .unwrap();
-    zip.start_file("FusionAssetName[Active]/Design1/MetaStream.dat", stored)
-        .unwrap();
-    zip.write_all(&design_metastream_with_records(
-        &[(
-            super::OCCURRENCE_PLACEMENT_TYPE_GUID,
-            "",
-            2,
-            "Component",
-            &[10],
-        )],
-        &[(10, 0)],
-    ))
-    .unwrap();
-    zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
-        .unwrap();
-    zip.write_all(&placement).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = paired_design_archive(role, placement);
 
     let decoded = F3dCodec
         .decode(&mut Cursor::new(archive), &DecodeOptions::default())
@@ -1655,38 +1560,20 @@ fn component_path_carrier(
     transform: [[f64; 4]; 4],
     local_first: bool,
 ) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(b"257");
-    bytes.extend_from_slice(&entity_id.to_le_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&2_u32.to_le_bytes());
-    let mut document = cross_document_reference(100, role);
-    document.extend_from_slice(&1_u32.to_le_bytes());
-    let mut placement = local_reference(placement_record);
-    placement.extend_from_slice(&0_u32.to_le_bytes());
-    if local_first {
-        bytes.extend(placement);
-        bytes.extend(document);
+    let document = element(cross_document_reference(100, role), 1);
+    let placement = element(local_reference(placement_record), 0);
+    let elements = if local_first {
+        [placement, document]
     } else {
-        bytes.extend(document);
-        bytes.extend(placement);
-    }
-    bytes.push(0);
-    bytes.push(0);
-    for value in transform.into_iter().flatten() {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend(local_reference(7));
-    bytes.push(2);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend_from_slice(&42_u32.to_le_bytes());
-    bytes.extend(local_reference(8));
-    bytes.extend(local_reference(3));
-    bytes.extend(local_reference(6));
-    bytes
+        [document, placement]
+    };
+    carrier_record(
+        b"257",
+        entity_id,
+        &elements,
+        Some(transform),
+        &single_closing_reference(7, true),
+    )
 }
 
 #[test]
@@ -1908,6 +1795,7 @@ mod compact_generation;
 mod compact_legacy_placement;
 mod local_path_closure;
 mod partial_tables;
+mod prefixed_generation;
 
 mod component_insert_selection;
 mod legacy_moved_carrier;
