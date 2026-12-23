@@ -29,8 +29,9 @@ pub(crate) struct DesignDerivedSource {
     pub(crate) kind: DesignDerivedSourceKind,
     /// The record of the element in its document.
     pub(crate) record_index: u64,
-    /// Whether the document identity of the element equals the identity of
-    /// the root component element. Absent where the record has no root
+    /// Whether the source identity of the element equals that of the root
+    /// component element: its source occurrence identity, or its asset GUID
+    /// and cloud file. Absent where the record has no root
     /// component element, where an identity is zero, and where the asset GUID
     /// and the cloud file disagree.
     #[serde(
@@ -89,7 +90,8 @@ pub(crate) struct Wire {
     pub(crate) scopes: Vec<DesignDerivedContextScope>,
 }
 
-/// The GUID that a record stores where it names no document.
+/// The GUID that a record stores in the place of an asset GUID that it does
+/// not state.
 pub(crate) const ZERO_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
 impl TryFrom<Wire> for DesignDerivedContext {

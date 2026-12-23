@@ -2,7 +2,7 @@
 //! `DerivedContext` records: older derive operations (f3d.md §1.5, "An older
 //! derive operation is stored as one `DerivedContext` record").
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
@@ -60,7 +60,7 @@ impl Form {
     }
 }
 
-/// The document that a source element names.
+/// The source identity of an element.
 enum Document {
     Key(u64),
     File { asset: String, urn: String },
@@ -400,7 +400,7 @@ pub(crate) fn decode(
             .map(|frame| (frame.entity_id, frame))
             .collect::<HashMap<_, _>>();
         for (tag, row) in rows {
-            for &entity in row.entities.values() {
+            for entity in row.entities.values().copied().collect::<BTreeSet<_>>() {
                 let context = by_record.get(&entity).and_then(|frame| {
                     let record = bytes.get(frame.start..frame.member_end)?;
                     if !crate::metastream::indexed_header_selects(record, tag, entity) {

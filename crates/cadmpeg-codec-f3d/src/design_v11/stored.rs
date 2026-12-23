@@ -157,6 +157,9 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
             if !snapshot {
                 source.unread.push(super::derived_context::UNREAD_FRAME);
             }
+            source
+                .unread
+                .push(super::derived_context::UNREAD_ASSOCIATIVITY);
         }
         _ if snapshot => source.unread.push("the source of the derived bodies"),
         _ => source

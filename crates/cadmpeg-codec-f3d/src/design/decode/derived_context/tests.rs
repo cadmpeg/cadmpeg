@@ -24,7 +24,7 @@ const OTHER_URN: &str = "urn:adsk.wipprod:fs.file:vf.xyz?version=3";
 const TAG: [u8; 3] = *b"256";
 const KEY: u64 = 7;
 
-/// A source element of a scope: its record, and whether it has the document
+/// A source element of a scope: its record, and whether it has the source
 /// identity of the root component element. A record of `SKETCH` or more is a sketch.
 type Body = (u64, bool);
 const SKETCH: u64 = 1000;
@@ -111,7 +111,7 @@ fn frame(form: Form, asset: &str, plain: &[u32], entries: &[(u32, &[Option<Body>
     }
     frame.text("Source v17");
     if form == Form::Name {
-        frame.bytes.push(0);
+        frame.fixed(&[0]);
     }
     frame.fixed(&[0, 1, 0, 0, 0, 0]);
     let count = |count: usize| u32::try_from(count).unwrap().to_le_bytes();
@@ -129,7 +129,7 @@ fn frame(form: Form, asset: &str, plain: &[u32], entries: &[(u32, &[Option<Body>
             match source {
                 Some(body) if body.0 < SKETCH => frame.element(form, *body, BODY_TYPE),
                 Some(sketch) => frame.element(form, *sketch, SKETCH_TYPE),
-                None => frame.bytes.push(0),
+                None => frame.fixed(&[0]),
             }
         }
         frame.reference(485);
@@ -165,7 +165,7 @@ fn frame(form: Form, asset: &str, plain: &[u32], entries: &[(u32, &[Option<Body>
     frame.fixed(&[0; 2]);
     frame.reference(476);
     if scopes.is_empty() {
-        frame.bytes.push(0);
+        frame.fixed(&[0]);
     } else {
         frame.reference(RECORD);
     }
@@ -226,8 +226,8 @@ fn a_body_of_a_record_without_a_root_element_compares_with_no_identity() {
     assert_eq!(matches_source_identity(&frame.bytes, Form::Name), None);
 }
 
-/// Whether the one body of the record `bytes` has the document identity of
-/// the root component element.
+/// Whether the one body of the record `bytes` has the source identity of the
+/// root component element.
 fn matches_source_identity(bytes: &[u8], form: Form) -> Option<bool> {
     let parsed = parse(bytes, RECORD, form).expect("a record");
     let [scope] = parsed.scopes.as_slice() else {
@@ -315,6 +315,41 @@ fn a_cloud_file_element_is_compared_where_both_its_identities_agree() {
     assert_eq!(body(OTHER_ASSET, URN), None);
 }
 
+/// `bytes` with the last text `from` replaced by `to`, of any length.
+fn with_text(bytes: &[u8], from: &str, to: &str) -> Vec<u8> {
+    let from = text(from);
+    let at = bytes
+        .windows(from.len())
+        .rposition(|window| window == from)
+        .unwrap();
+    let mut out = bytes.to_vec();
+    out.splice(at..at + from.len(), text(to));
+    out
+}
+
+#[test]
+fn a_cloud_file_element_with_a_text_off_its_form_leaves_the_record_unread() {
+    let bytes = frame(Form::Urn, ASSET, &[], &[(490, &[Some((855, false))])]).bytes;
+    let reads = |from: &str, to: &str| {
+        let changed = with_text(&bytes, from, to);
+        parse(&changed, RECORD, Form::Urn).is_some()
+    };
+    assert!(reads(OTHER_ASSET, UNKEPT) && reads(OTHER_URN, "a"));
+    assert!(!reads(OTHER_ASSET, "9999abcd-2222-4333-8444-55555555555g"));
+    assert!(!reads(OTHER_URN, ""));
+}
+
+#[test]
+fn a_document_name_has_at_most_1024_code_units() {
+    let bytes = frame(Form::Key, ASSET, &[486], &[]).bytes;
+    let reads = |units: usize| {
+        let changed = with_text(&bytes, "Source v17", &"v".repeat(units));
+        parse(&changed, RECORD, Form::Key).is_some()
+    };
+    assert!(reads(1) && reads(1024));
+    assert!(!reads(0) && !reads(1025));
+}
+
 #[test]
 fn a_root_element_with_another_asset_than_its_record_leaves_it_unread() {
     let bytes = frame(Form::Urn, ASSET, &[486], &[]).bytes;
@@ -385,13 +420,12 @@ fn the_name_form_can_store_a_reference_after_the_name() {
 
 #[test]
 fn a_changed_fixed_byte_leaves_the_record_unread() {
-    for form in [Form::Name, Form::Key, Form::Urn] {
-        let frame = frame(
-            form,
-            ASSET,
-            &[486],
-            &[(490, &[Some((855, true))]), (494, &[None])],
-        );
+    let entries: &[(u32, &[Option<Body>])] = &[(490, &[Some((855, true))]), (494, &[None])];
+    for (form, plain, entries) in [Form::Name, Form::Key, Form::Urn]
+        .into_iter()
+        .flat_map(|form| [(form, &[486][..], entries), (form, &[], &[])])
+    {
+        let frame = frame(form, ASSET, plain, entries);
         assert!(parse(&frame.bytes, RECORD, form).is_some());
         for at in &frame.fixed {
             let mut changed = frame.bytes.clone();
@@ -611,6 +645,40 @@ fn a_record_whose_header_names_another_type_or_record_stays_unread() {
             0
         );
     }
+}
+
+#[test]
+fn a_record_that_its_type_row_names_twice_is_one_record() {
+    let bytes = frame(Form::Key, ASSET, &[486], &[]).bytes;
+    let (type_guid, base, version, add_in, _) = CONTEXT_ROW;
+    let twice = (type_guid, base, version, add_in, &[RECORD as u64; 2][..]);
+    assert_eq!(decoded((&[twice, base_row(2)], &bytes), None).len(), 1);
+}
+
+#[test]
+fn a_segment_without_its_records_or_of_another_kind_states_no_derive() {
+    let bytes = frame(Form::Key, ASSET, &[486], &[]).bytes;
+    let record = (u64::from(RECORD), 0);
+    let meta = |records: &[(u64, u64)]| {
+        design_metastream_with_records(&[CONTEXT_ROW, base_row(2)], records)
+    };
+    assert_eq!(contexts(&bytes, &meta(&[record]), &[]).len(), 1);
+    // The primary index names the record twice.
+    assert!(contexts(&bytes, &meta(&[record, record]), &[]).is_empty());
+    let other = |segment: &str, with_records: bool| {
+        let names = ["MetaStream.dat", "BulkStream.dat"].map(|name| format!("{segment}/{name}"));
+        let meta = meta(&[record]);
+        let streams = [(names[0].as_str(), &meta[..]), (&names[1], &bytes)];
+        let streams = if with_records {
+            &streams[..]
+        } else {
+            &streams[..1]
+        };
+        contexts(&bytes, &design_metastream_with_records(&[], &[]), streams).len()
+    };
+    assert_eq!(other(SECOND_DESIGN, true), 1);
+    assert_eq!(other(SECOND_DESIGN, false), 0);
+    assert_eq!(other("FusionAssetName[Active]/FusionOther1", true), 0);
 }
 
 /// `meta`, whose secondary record index is empty, with one secondary record.

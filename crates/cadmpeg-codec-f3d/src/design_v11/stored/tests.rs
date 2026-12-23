@@ -235,7 +235,7 @@ fn linked(stated: &Stated) -> (&[BodyId], &cadmpeg_ir::design::feature::Link) {
     else {
         panic!("a link: {:#?}", stated.operation);
     };
-    assert!(link.transform.is_none());
+    assert!(link.transform.is_none() && link.associative.is_none());
     assert_ne!(link.source.is_some(), link.document.is_some());
     assert!(stated.noted(F3dLossCode::FeatureDerivedSourceAssumed));
     let [mark] = stated.marks.as_slice() else {
@@ -264,17 +264,17 @@ fn a_derived_base_links_the_source_document_that_its_derive_record_names() {
         (
             serde_json::Value::Null,
             false,
-            "does not state the source bodies (the derive record names none), the frame of the derived bodies.",
+            "does not state the source bodies (the derive record names none for the feature), the frame of the derived bodies, the associativity of the link.",
         ),
         (
             body_of(Some(true)),
             true,
-            "does not state the frame of the derived bodies.",
+            "does not state the frame of the derived bodies, the associativity of the link.",
         ),
         (
             body_of(Some(false)),
             false,
-            "does not state the source bodies (the derive record names one with another document identity), the frame",
+            "does not state the source bodies (the derive record names one with another source identity), the frame",
         ),
         (
             body_of(None),
@@ -291,12 +291,10 @@ fn a_derived_base_links_the_source_document_that_its_derive_record_names() {
 }
 
 #[test]
-fn a_derived_base_whose_scopes_its_record_does_not_name_keeps_its_base_origin_and_loss() {
-    let null = serde_json::Value::Null;
+fn a_derived_base_that_its_record_does_not_name_keeps_its_base_origin_and_loss() {
     for context in [
         None,
-        Some(vec![(SCOPE + 1, null.clone())]),
-        Some(vec![(SCOPE, null.clone()), (SCOPE + 1, null.clone())]),
+        Some(vec![(SCOPE + 1, serde_json::Value::Null)]),
         Some(Vec::new()),
     ] {
         let stated = derived_from(context.as_deref());
@@ -304,6 +302,20 @@ fn a_derived_base_whose_scopes_its_record_does_not_name_keeps_its_base_origin_an
         assert!(!stated.noted(F3dLossCode::FeatureDerivedSourceAssumed));
         assert_eq!(contributed(&stated), Some(&[body("a")][..]), "{context:?}");
     }
+}
+
+#[test]
+fn a_scope_that_only_the_record_names_leaves_the_link_and_a_loss() {
+    let source = cadmpeg_core::json!({ "kind": "body", "record_index": 855, "matches_source_identity": true });
+    let stated = derived_from(Some(&[
+        (SCOPE, source),
+        (SCOPE + 1, serde_json::Value::Null),
+    ]));
+    let (bodies, link) = linked(&stated);
+    assert_eq!(bodies, [body("a")]);
+    assert!(link.source.is_some());
+    assert!(stated
+        .lost("does not state the sources of the other scopes of the derive record, the frame"));
 }
 
 #[test]
@@ -536,13 +548,10 @@ fn a_derived_base_snapshot_still_reports_the_omitted_source() {
         assert_eq!(bodies, [body("a")]);
         assert_eq!(link.source.is_some(), picks);
         assert_eq!(
-            stated.lost("does not state the source bodies (the derive record names none)."),
+            stated.lost("the source bodies (the derive record names none for the feature)"),
             !picks
         );
-        assert_eq!(
-            stated.noted(F3dLossCode::FeatureDesignOperandOmitted),
-            !picks
-        );
+        assert!(stated.lost("the associativity of the link") && !stated.lost("the frame"));
     }
 }
 
@@ -603,10 +612,10 @@ fn a_captured_source_pair_beside_a_current_one_reports_the_other_components() {
     assert!(part.lost("the sources of the other scopes of the derive record"));
     assert!(part.lost("the bodies of the other components"));
 
-    // A record that leaves out a scope which names it settles no source.
+    // The record leaves out the other scope, which names it as its owner.
     document.records.design_derived_contexts = vec![derive_record(&rows[..1])];
-    let other = document.stated();
-    assert_eq!(contributed(&other), Some(&[body("a")][..]));
-    assert!(other.lost("the source of the derived bodies"));
-    assert!(!other.noted(F3dLossCode::FeatureDerivedSourceAssumed));
+    let own = document.stated();
+    assert!(linked(&own).1.source.is_some());
+    assert!(!own.lost("the sources of the other scopes of the derive record"));
+    assert!(own.lost("the bodies of the other components"));
 }

@@ -52,7 +52,7 @@ use crate::records::decal::DesignDecalImage;
 use crate::records::entity_header::SegmentType;
 use crate::records::feature::combine::DesignCombineOperation;
 use crate::records::feature::derived_base::{
-    derived_base_groups, derived_base_owner, owned_derived_bases, partly_captured_owners,
+    derived_base_groups, derived_base_owner, partly_captured_owners,
 };
 use crate::records::feature::derived_context::DesignDerivedContext;
 use crate::records::feature::hole::DesignHoleFaceSelection;
@@ -135,7 +135,6 @@ pub(super) struct Index<'a> {
     decals: HashMap<(&'a str, u32), Option<&'a DesignDecalImage>>,
     derived_bases: HashMap<(&'a str, u32), Vec<&'a DesignParameterScope>>,
     derived_contexts: super::derived_context::Contexts<'a>,
-    owned_derived_bases: HashMap<(&'a str, u32), BTreeSet<u32>>,
     /// The owners of the derived base scopes that no group holds beside it.
     partly_captured: HashSet<(&'a str, u32)>,
     work_points: HashMap<FeatureId, FinitePoint3>,
@@ -703,7 +702,6 @@ impl<'a> Index<'a> {
             })),
             derived_bases: derived_base_groups(&records.design_parameter_scopes),
             derived_contexts: super::derived_context::index(&records.design_derived_contexts),
-            owned_derived_bases: owned_derived_bases(&records.design_parameter_scopes),
             partly_captured: partly_captured_owners(&records.design_parameter_scopes),
             work_points:
                 records
@@ -917,8 +915,8 @@ impl<'a> Read<'a> {
     }
 
     /// The derive record that owns the derived base scopes which `scope` leads
-    /// as one feature, and these scopes. `None` where the record does not name
-    /// exactly the scopes that name it as their owner.
+    /// as one feature, and these scopes. `None` where the record leaves out one
+    /// of them.
     pub(super) fn derived_context(
         &self,
         scope: &'a DesignParameterScope,
@@ -931,10 +929,8 @@ impl<'a> Read<'a> {
             .iter()
             .map(|scope| scope.scope_record_index)
             .collect::<BTreeSet<_>>();
-        (self.index.owned_derived_bases.get(&key) == Some(&named)).then(|| {
-            let led = group.iter().map(|scope| scope.record_index).collect();
-            (context, led)
-        })
+        let led = group.iter().map(|scope| scope.record_index).collect();
+        named.is_superset(&led).then_some((context, led))
     }
 
     /// Whether the owner of the derived base `scope` owns another source-pair

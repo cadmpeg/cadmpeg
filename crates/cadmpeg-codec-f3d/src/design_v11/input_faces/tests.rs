@@ -498,7 +498,7 @@ mod validated {
         else {
             panic!("a stored base");
         };
-        *origin = derived_origin(LinkSource::Document(scope.definition.clone()), None);
+        *origin = derived_origin(LinkSource::Document(scope.definition.clone()), None, None);
         crate::test_support::with_decode_context(|ctx| {
             resolve(ctx, &mut ir, &scope, &mut Vec::new(), &mut Vec::new()).unwrap();
         });

@@ -2,6 +2,7 @@
 //! The links of derived features to their source documents, and those that the
 //! decoder reads from a `DerivedContext` record (f3d.md §1.5).
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -24,13 +25,16 @@ use super::exactness::Mark;
 use super::timeline::Projected;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::derived_base::owned_derived_bases;
+use crate::records::feature::derived_base::derived_base_owners;
 use crate::records::feature::derived_context::{DesignDerivedContext, DesignDerivedSourceKind};
 use crate::records::feature::scope::DesignParameterScope;
 
 /// The operand that every link of a derive record leaves unread, except where
 /// a history holds the derived body.
 pub(super) const UNREAD_FRAME: &str = "the frame of the derived bodies";
+
+/// The operand that no field of a derive record states.
+pub(super) const UNREAD_ASSOCIATIVITY: &str = "the associativity of the link";
 
 /// The derive records by stream and record index.
 pub(super) type Contexts<'a> = HashMap<(&'a str, u32), &'a DesignDerivedContext>;
@@ -45,7 +49,7 @@ pub(super) fn index(contexts: &[DesignDerivedContext]) -> Contexts<'_> {
 /// The definition of the document that `context` names: one for each cloud
 /// file version. Records without one share a definition where their asset GUID
 /// and their name are equal. A record without an asset GUID has its own.
-fn definition_id(context: &DesignDerivedContext) -> ProductDefinitionId {
+pub(crate) fn definition_id(context: &DesignDerivedContext) -> ProductDefinitionId {
     let name = &context.source_name;
     let key = match (&context.source_version_urn, &context.source_asset) {
         (Some(version), _) => format!("version {version}"),
@@ -93,7 +97,11 @@ pub(crate) enum LinkSource {
 }
 
 /// The origin of a derived feature: a link to `source` that states no map.
-pub(crate) fn derived_origin(source: LinkSource, native_ref: Option<Identity>) -> StoredOrigin {
+pub(crate) fn derived_origin(
+    source: LinkSource,
+    associative: Option<bool>,
+    native_ref: Option<Identity>,
+) -> StoredOrigin {
     let (source, document) = match source {
         LinkSource::Elements(source) => (Some(source), None),
         LinkSource::Document(definition) => (
@@ -109,7 +117,7 @@ pub(crate) fn derived_origin(source: LinkSource, native_ref: Option<Identity>) -
         document,
         transform: None,
         scale: None,
-        associative: Some(true),
+        associative,
         state: None,
         native_ref,
     }))
@@ -176,14 +184,14 @@ pub(crate) fn source_selection(
 }
 
 /// The source bodies that the derive operation `context` names for its scopes
-/// `led`, where each of them names one or more bodies with the document
+/// `led`, where each of them names one or more bodies with the source
 /// identity of the root component element and nothing else. Otherwise, what
 /// the link leaves unread of them.
 fn bodies(
     context: &DesignDerivedContext,
     led: &BTreeSet<u32>,
 ) -> Result<SetSelection, &'static str> {
-    const UNREAD: &str = "the source bodies (the derive record names none)";
+    const UNREAD: &str = "the source bodies (the derive record names none for the feature)";
     const PARTIAL: &str = "the source bodies (the derive record names none for a scope or for a reference of a scope)";
     let scopes = context
         .scopes
@@ -208,7 +216,7 @@ fn bodies(
                 }
                 (_, Some(false)) => {
                     return Err(
-                        "the source bodies (the derive record names one with another document identity)",
+                        "the source bodies (the derive record names one with another source identity)",
                     );
                 }
                 (_, None) => {
@@ -242,7 +250,7 @@ pub(super) fn linked(context: &DesignDerivedContext, led: &BTreeSet<u32>) -> Lin
         Ok(bodies) => (
             LinkSource::Elements(bodies),
             None,
-            format!("the document `{name}` that the derive record names is read as the source of the derive, and the bodies with its document identity as the source bodies (DR-4509)"),
+            format!("the document `{name}` that the derive record names is read as the source of the derive, and the bodies with the source identity of its root component as the source bodies (DR-4509)"),
             "value.origin.source",
         ),
         Err(unread) => (
@@ -253,7 +261,7 @@ pub(super) fn linked(context: &DesignDerivedContext, led: &BTreeSet<u32>) -> Lin
         ),
     };
     Linked {
-        origin: derived_origin(source, native_record_id(context.id.clone())),
+        origin: derived_origin(source, None, native_record_id(context.id.clone())),
         unread,
         assumed,
         field,
@@ -270,7 +278,7 @@ pub(super) fn link_items(
     (marks, incomplete): (&mut Vec<Mark>, &mut BTreeSet<FeatureId>),
     losses: &mut Vec<LossNote>,
 ) {
-    let owned = owned_derived_bases(scopes);
+    let owners = derived_base_owners(scopes);
     for projected in documents.values_mut() {
         for feature in &mut projected.features {
             let FeatureOperation::Native {
@@ -286,7 +294,7 @@ pub(super) fn link_items(
                 .get(&feature.id)
                 .and_then(|(stream, record)| {
                     let key = (stream.as_str(), u32::try_from(*record).ok()?);
-                    contexts.get(&key).filter(|_| !owned.contains_key(&key))
+                    contexts.get(&key).filter(|_| !owners.contains(&key))
                 })
                 .filter(|context| context.scopes.is_empty())
             else {
@@ -304,7 +312,12 @@ pub(super) fn link_items(
             losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
                 "feature {}: the design operation does not state {}.",
                 feature.id,
-                Vec::from_iter(link.unread.into_iter().chain([UNREAD_FRAME])).join(", ")
+                Vec::from_iter(
+                    link.unread
+                        .into_iter()
+                        .chain([UNREAD_FRAME, UNREAD_ASSOCIATIVITY])
+                )
+                .join(", ")
             )));
             losses.push(
                 F3dLossCode::FeatureDerivedSourceAssumed
@@ -332,11 +345,12 @@ fn link_record(feature: &Feature) -> Option<&str> {
 
 /// Add the external definition of the document of each derive record that a
 /// feature of `ir` links to. Of the records that share a definition, the first
-/// gives its name.
+/// gives its name, and a loss names each other name.
 pub(super) fn define(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     contexts: &[DesignDerivedContext],
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let named = ir
         .design
@@ -344,22 +358,29 @@ pub(super) fn define(
         .iter()
         .filter_map(link_record)
         .collect::<BTreeSet<_>>();
-    let mut known = ir
-        .model
-        .product_definitions
-        .iter()
-        .map(|definition| definition.id.clone())
-        .collect::<BTreeSet<_>>();
+    let mut known = BTreeMap::new();
     for context in contexts
         .iter()
         .filter(|context| named.contains(context.id.as_str()))
     {
-        if known.insert(definition_id(context)) {
-            ctx.charge_entities(1, "F3D derive source definition")?;
-            ir.model.product_definitions.push(definition(context));
+        let name = context.source_name.as_str();
+        match known.entry(definition_id(context)) {
+            Entry::Vacant(vacant) => {
+                vacant.insert(name);
+                ctx.charge_entities(1, "F3D derive source definition")?;
+                ir.model.product_definitions.push(definition(context));
+            }
+            Entry::Occupied(first) if *first.get() != name => {
+                losses.push(F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
+                    "derive record {}: the document `{name}` has the stored version of the document `{}` and takes its name (DR-4509).",
+                    context.id,
+                    first.get()
+                )));
+            }
+            Entry::Occupied(_) => {}
         }
     }
-    unite(ir)
+    Ok(())
 }
 
 /// The lineage and the version of the document of `definition`.
@@ -373,30 +394,47 @@ fn identity(definition: &ProductDefinition) -> Option<(NonBlankString, NonBlankS
 }
 
 /// Link each derive to the definition that `ir` already has of its source
-/// document at that version, first to one that the decode read
-/// (`cadir-v11.md` §8.1), and remove the definition of the derive.
-fn unite(ir: &mut CadIr) -> Result<(), CodecError> {
+/// document, and remove the definition of the derive: the one that `members`
+/// gives, or else one of the document at that version, first one that the
+/// decode read (`cadir-v11.md` §8.1). A loss names a document that several
+/// such definitions state.
+pub(crate) fn unite(
+    ir: &mut CadIr,
+    members: &BTreeMap<ProductDefinitionId, ProductDefinitionId>,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
     let definitions = &mut ir.model.product_definitions;
-    let (derived, others) = definitions
-        .iter()
-        .partition::<Vec<_>, _>(|definition| definition.id.as_str().contains("derive:document#"));
-    let (files, external) = others
-        .into_iter()
-        .partition::<Vec<_>, _>(|definition| matches!(definition.storage, Storage::File { .. }));
-    let mut held = BTreeMap::new();
-    for definition in files.into_iter().chain(external) {
+    let derives =
+        |definition: &&ProductDefinition| definition.id.as_str().contains("derive:document#");
+    // The definitions of each document that the decode read, and the others.
+    let mut stated = [BTreeMap::<_, Vec<_>>::new(), BTreeMap::new()];
+    for definition in definitions.iter().filter(|row| !derives(row)) {
         if let Some(identity) = identity(definition) {
-            held.entry(identity)
-                .or_insert_with(|| definition.id.clone());
+            let read = matches!(definition.storage, Storage::File { .. });
+            let [files, external] = &mut stated;
+            let held = if read { files } else { external };
+            held.entry(identity).or_default().push(&definition.id);
         }
     }
-    let united = derived
-        .into_iter()
-        .filter_map(|definition| {
-            let held = held.get(&identity(definition)?)?;
-            Some((definition.id.clone(), held.clone()))
-        })
-        .collect::<BTreeMap<_, _>>();
+    let mut united = BTreeMap::new();
+    for definition in definitions.iter().filter(derives) {
+        let held = members.get(&definition.id).or_else(|| {
+            let identity = identity(definition)?;
+            let held = stated.iter().find_map(|held| held.get(&identity))?;
+            let (first, others) = held.split_first()?;
+            if !others.is_empty() {
+                losses.push(F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
+                    "{} definitions have the stored version of the derive source `{}`, and the derive links the first of them, {first} (DR-4509).",
+                    held.len(),
+                    definition.source_name.as_deref().unwrap_or_default()
+                )));
+            }
+            Some(*first)
+        });
+        if let Some(held) = held {
+            united.insert(definition.id.clone(), held.clone());
+        }
+    }
     if united.is_empty() {
         return Ok(());
     }

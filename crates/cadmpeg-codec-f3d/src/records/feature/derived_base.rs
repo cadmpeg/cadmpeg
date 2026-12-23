@@ -72,24 +72,23 @@ pub(crate) fn derived_base_owner(scope: &super::scope::DesignParameterScope) -> 
         })
 }
 
-/// The derived base scopes that name each owner, by stream and record index.
-/// A source-pair scope counts also where [`derived_base_owner`] does not give
-/// its owner a feature.
-pub(crate) fn owned_derived_bases<'a>(
+/// The records that a derived base scope names as its owner, by stream and
+/// record index. A source-pair scope counts also where [`derived_base_owner`]
+/// does not give its owner a feature.
+pub(crate) fn derived_base_owners<'a>(
     scopes: impl IntoIterator<Item = &'a super::scope::DesignParameterScope>,
-) -> std::collections::HashMap<(&'a str, u32), std::collections::BTreeSet<u32>> {
-    let mut owned = std::collections::HashMap::<_, std::collections::BTreeSet<_>>::new();
-    for scope in scopes {
-        let owner = match (&scope.derived_base_owner, &scope.derived_base_source) {
-            (Some(owner), _) => Some(owner.record_index.value),
-            (None, Some(source)) => u32::try_from(source.owner_record.value).ok(),
-            (None, None) => None,
-        };
-        if let Some(key) = crate::ids::native_stream(&scope.id).zip(owner) {
-            owned.entry(key).or_default().insert(scope.record_index);
-        }
-    }
-    owned
+) -> std::collections::HashSet<(&'a str, u32)> {
+    scopes
+        .into_iter()
+        .filter_map(|scope| {
+            let owner = match (&scope.derived_base_owner, &scope.derived_base_source) {
+                (Some(owner), _) => Some(owner.record_index.value),
+                (None, Some(source)) => u32::try_from(source.owner_record.value).ok(),
+                (None, None) => None,
+            };
+            crate::ids::native_stream(&scope.id).zip(owner)
+        })
+        .collect()
 }
 
 /// Whether `scope` names its owner only in its source pair, and no history

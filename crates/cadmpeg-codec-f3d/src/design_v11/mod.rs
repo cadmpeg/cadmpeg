@@ -806,7 +806,10 @@ pub(crate) fn project_with_states(
         }
     }
     ir.design.features.extend(projected_features);
-    derived_context::define(ctx, ir, &records.design_derived_contexts)?;
+    derived_context::define(ctx, ir, &records.design_derived_contexts, losses)?;
+    if !merged_document {
+        derived_context::unite(ir, &BTreeMap::new(), losses)?;
+    }
     losses.extend(joint::unbound(scope_joints, &ir.design.features));
     ctx.charge_entities(
         u64::try_from(scoped_parameters.len() + scoped_configurations.records.len())

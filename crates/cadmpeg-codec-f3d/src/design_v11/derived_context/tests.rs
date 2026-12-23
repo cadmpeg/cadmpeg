@@ -14,12 +14,13 @@ use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{PickContext, Picks};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::{CadIr, Exactness};
 
 use super::super::exactness::Mark;
 use super::super::timeline::Projected;
-use super::{define, definition, definition_id, index, link_items, linked, Linked};
+use super::{define, definition, definition_id, index, link_items, linked, unite, Linked};
 use crate::loss::F3dLossCode;
 use crate::records::feature::derived_base::{DesignDerivedBaseOwner, DesignDerivedBaseSource};
 use crate::records::feature::derived_context::{
@@ -151,6 +152,7 @@ fn each_source_body_in_the_source_document_is_one_pick_of_the_link() {
     let (link, unread) = link(&context, &all(&context));
     assert_eq!(unread, None);
     assert!(link.document.is_none() && link.transform.is_none() && link.scale.is_none());
+    assert_eq!(link.associative, None);
     assert_eq!(
         link.native_ref
             .as_ref()
@@ -197,7 +199,7 @@ fn a_record_that_names_no_body_links_the_document() {
     for scopes in scopes {
         assert_eq!(
             unread(scopes),
-            "the source bodies (the derive record names none)"
+            "the source bodies (the derive record names none for the feature)"
         );
     }
 }
@@ -208,7 +210,7 @@ fn a_source_that_is_not_a_body_of_the_source_document_leaves_the_bodies_unread()
     for (other, reason) in [
         (
             Some((Body, 856, Some(false))),
-            "the source bodies (the derive record names one with another document identity)",
+            "the source bodies (the derive record names one with another source identity)",
         ),
         (
             Some((Body, 856, None)),
@@ -266,7 +268,7 @@ fn the_sources_of_a_scope_that_the_feature_does_not_hold_are_no_picks() {
         picked(&[43]),
         (
             None,
-            Some("the source bodies (the derive record names none)")
+            Some("the source bodies (the derive record names none for the feature)")
         )
     );
 }
@@ -383,7 +385,7 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
             let assumed = linked(&contexts[0], &BTreeSet::new()).assumed;
             [
                 F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-                    "feature {feature}: the design operation does not state the source bodies (the derive record names none), the frame of the derived bodies."
+                    "feature {feature}: the design operation does not state the source bodies (the derive record names none for the feature), the frame of the derived bodies, the associativity of the link."
                 )),
                 F3dLossCode::FeatureDerivedSourceAssumed
                     .note(format!("feature {feature}: {assumed}.")),
@@ -436,36 +438,45 @@ fn named(ir: &CadIr) -> Vec<ProductDefinitionId> {
 }
 
 /// The definitions of records that `change` alters, by the first record of
-/// each.
+/// each, and the losses.
 fn definitions_of<const N: usize>(
     records: [u32; N],
     change: impl Fn(&mut [DesignDerivedContext; N]),
-) -> Vec<usize> {
+) -> (Vec<usize>, Vec<LossNote>) {
     let mut contexts = records.map(|record| context(record, &[]));
     change(&mut contexts);
     let mut ir = design(&contexts);
-    define(&service_decode_context(), &mut ir, &contexts).unwrap();
+    let mut losses = Vec::new();
+    define(&service_decode_context(), &mut ir, &contexts, &mut losses).unwrap();
     let named = named(&ir);
-    defined(&ir)
+    let found = defined(&ir)
         .iter()
         .map(|id| named.iter().position(|named| named == id).unwrap())
-        .collect()
+        .collect();
+    (found, losses)
 }
 
 #[test]
 fn the_records_of_one_cloud_file_version_share_one_definition() {
-    let found = definitions_of([40, 50, 60, 70], |contexts| {
+    let (found, losses) = definitions_of([40, 50, 60, 70], |contexts| {
         contexts[1].source_name = "Other v17".to_owned();
         contexts[2].source_asset = None;
         contexts[3].source_version_urn = Some(VERSION.replace("17", "18"));
     });
     assert_eq!(found, [0, 3]);
+    let id = &context(50, &[]).id;
+    assert_eq!(
+        losses,
+        [F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
+            "derive record {id}: the document `Other v17` has the stored version of the document `Source v17` and takes its name (DR-4509)."
+        ))]
+    );
 }
 
 #[test]
 fn the_records_of_one_asset_and_name_share_one_definition() {
     let asset = "aaaaaaaa-2222-4333-8444-555555555555";
-    let found = definitions_of([40, 50, 60, 70], |contexts| {
+    let (found, losses) = definitions_of([40, 50, 60, 70], |contexts| {
         for context in contexts.iter_mut() {
             context.source_version_urn = None;
             context.source_asset = Some(asset.to_owned());
@@ -474,18 +485,18 @@ fn the_records_of_one_asset_and_name_share_one_definition() {
         contexts[2].source_name = "Source v18".to_owned();
         contexts[3].source_asset = Some(ASSET.to_owned());
     });
-    assert_eq!(found, [0, 2, 3]);
+    assert_eq!((found, losses), (vec![0, 2, 3], Vec::new()));
 }
 
 #[test]
 fn a_record_that_stores_only_a_name_has_its_own_definition() {
-    let found = definitions_of([40, 50], |contexts| {
+    let (found, losses) = definitions_of([40, 50], |contexts| {
         for context in contexts {
             context.source_version_urn = None;
             context.source_asset = None;
         }
     });
-    assert_eq!(found, [0, 1]);
+    assert_eq!((found, losses), (vec![0, 1], Vec::new()));
 }
 
 #[test]
@@ -493,60 +504,113 @@ fn a_record_that_no_feature_links_defines_no_document() {
     let mut contexts = [40, 50].map(|record| context(record, &[]));
     contexts[1].source_version_urn = Some(VERSION.replace("17", "18"));
     let mut ir = design(&contexts[..1]);
-    define(&service_decode_context(), &mut ir, &contexts).unwrap();
+    define(
+        &service_decode_context(),
+        &mut ir,
+        &contexts,
+        &mut Vec::new(),
+    )
+    .unwrap();
     assert_eq!(defined(&ir), [definition_id(&contexts[0])]);
 }
 
-#[test]
-fn a_derive_links_the_definition_that_the_document_has_of_its_source() {
-    let ctx = service_decode_context();
-    let document = |version: Option<&str>| ExternalDocument {
+/// The definition `key` of the source document at `version`, which the
+/// decode read where `read` holds.
+fn held(key: &str, version: Option<&str>, read: bool) -> ProductDefinition {
+    let document = ExternalDocument {
         document_id: NonBlankString::new("urn:adsk.wipprod:dm.lineage:SourceKey"),
         version: version.and_then(NonBlankString::new),
         ..ExternalDocument::default()
     };
-    let row = |key: &str, storage| {
-        let id = ProductDefinitionId::mint(format!("f3d:model:product-definition#{key}")).unwrap();
-        ProductDefinition::new(id, storage)
-    };
-    let external = row("external", Storage::External(document(Some(VERSION))));
-    let file = row(
-        "file",
+    let storage = if read {
         Storage::File {
-            document: document(Some(VERSION)),
+            document,
             source: None,
-        },
-    );
-    let contexts = [
+        }
+    } else {
+        Storage::External(document)
+    };
+    let id = ProductDefinitionId::mint(format!("f3d:model:product-definition#{key}")).unwrap();
+    ProductDefinition::new(id, storage)
+}
+
+/// Two linked records of one document, one of which picks two bodies.
+fn two_records() -> [DesignDerivedContext; 2] {
+    [
         context(40, &[]),
         context(50, &[&[Some((Body, 855, IN)), Some((Body, 856, IN))]]),
-    ];
-    let own = definition_id(&contexts[0]);
-    for (held, target) in [
+    ]
+}
+
+/// The design of `two_records` beside the definitions `held`, after its
+/// derives take the definitions that it has and those of `members`.
+fn united(
+    held: Vec<ProductDefinition>,
+    members: &BTreeMap<ProductDefinitionId, ProductDefinitionId>,
+) -> (CadIr, Vec<LossNote>) {
+    let contexts = two_records();
+    let mut ir = design(&contexts);
+    ir.model.product_definitions = held;
+    let mut losses = Vec::new();
+    define(&service_decode_context(), &mut ir, &contexts, &mut losses).unwrap();
+    unite(&mut ir, members, &mut losses).unwrap();
+    (ir, losses)
+}
+
+#[test]
+fn a_derive_links_the_definition_that_the_document_has_of_its_source() {
+    let external = held("external", Some(VERSION), false);
+    let file = held("file", Some(VERSION), true);
+    let own = definition_id(&two_records()[0]);
+    for (rows, target) in [
         (vec![external.clone(), file.clone()], file.id.clone()),
         (vec![external.clone()], external.id.clone()),
+        (vec![held("latest", None, false)], own.clone()),
         (
-            vec![row("latest", Storage::External(document(None)))],
-            own.clone(),
-        ),
-        (
-            vec![row(
-                "newer",
-                Storage::External(document(Some(&VERSION.replace("17", "18")))),
-            )],
+            vec![held("newer", Some(&VERSION.replace("17", "18")), true)],
             own.clone(),
         ),
     ] {
-        let mut ir = design(&contexts);
-        ir.model.product_definitions = held.clone();
-        define(&ctx, &mut ir, &contexts).unwrap();
+        let (ir, losses) = united(rows.clone(), &BTreeMap::new());
+        assert_eq!(losses, []);
         assert_eq!(named(&ir), vec![target.clone(); 3]);
-        let mut expected = held.into_iter().map(|row| row.id).collect::<Vec<_>>();
+        let mut expected = rows.into_iter().map(|row| row.id).collect::<Vec<_>>();
         if target == own {
             expected.push(target);
         }
         assert_eq!(defined(&ir), expected);
     }
+}
+
+#[test]
+fn a_loss_names_the_definitions_that_state_one_source_version() {
+    for read in [false, true] {
+        let rows = ["first", "second"].map(|key| held(key, Some(VERSION), read));
+        let [first, second] = rows.clone().map(|row| row.id);
+        let (ir, losses) = united(rows.to_vec(), &BTreeMap::new());
+        assert_eq!(named(&ir), vec![first.clone(); 3]);
+        assert_eq!(defined(&ir), [first.clone(), second]);
+        assert_eq!(
+            losses,
+            [F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
+                "2 definitions have the stored version of the derive source `Source v17`, and the derive links the first of them, {first} (DR-4509)."
+            ))]
+        );
+    }
+    // One of them is a document that the decode read.
+    let rows = [false, true].map(|read| held(&read.to_string(), Some(VERSION), read));
+    assert_eq!(united(rows.to_vec(), &BTreeMap::new()).1, []);
+}
+
+#[test]
+fn a_derive_links_the_archive_member_of_its_source() {
+    let member = held("member", None, true);
+    let same_version = held("file", Some(VERSION), true);
+    let members = BTreeMap::from([(definition_id(&two_records()[0]), member.id.clone())]);
+    let (ir, losses) = united(vec![same_version.clone(), member.clone()], &members);
+    assert_eq!(losses, []);
+    assert_eq!(named(&ir), vec![member.id.clone(); 3]);
+    assert_eq!(defined(&ir), [same_version.id, member.id]);
 }
 
 /// The name, the document identity, the version, and the mark of the

@@ -61,7 +61,11 @@ fn a_current_base_feature_has_an_explicit_after_state_without_copying_geometry()
             .collect();
         let mut design = design(&["base"], "base", bodies);
         let origin = if linked {
-            derived_origin(LinkSource::Document(design.scope.definition.clone()), None)
+            derived_origin(
+                LinkSource::Document(design.scope.definition.clone()),
+                None,
+                None,
+            )
         } else {
             StoredOrigin::Base {}
         };

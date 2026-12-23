@@ -21,15 +21,19 @@ use super::F3zSession;
 use crate::design::decode::external_derive::{
     decode_external_derives, DesignExternalDerive, EXTERNAL_DERIVE_TYPE,
 };
-use crate::design_v11::derived_context::{derived_origin, source_selection, LinkSource};
+use crate::design_v11::derived_context::{
+    definition_id, derived_origin, source_selection, unite, LinkSource,
+};
 use crate::loss::F3dLossCode;
+use crate::records::feature::derived_context::DesignDerivedContext;
 use crate::xref::message_name;
 
-/// The derive records of one archive member and the members its Redirections
-/// table lists as derived sources.
+/// The derive records of one archive member, in both forms, and the members
+/// its Redirections table lists as derived sources.
 struct Document {
     asset_guid: Option<String>,
     derives: Vec<DesignExternalDerive>,
+    contexts: Vec<DesignDerivedContext>,
     sources: Vec<String>,
 }
 
@@ -42,11 +46,21 @@ pub(super) struct Followed {
     /// The derive records of each member that holds one, with the target
     /// member of each, by member path.
     documents: BTreeMap<String, Vec<(DesignExternalDerive, String)>>,
+    /// The source member of each `DerivedContext` record, by the external
+    /// definition of the document that it names.
+    contexts: BTreeMap<ProductDefinitionId, Source>,
     /// The identity of each followed source member.
     identities: BTreeMap<String, ExternalDocument>,
     /// The definition and placement scope of each source member that the
     /// merge read.
     merged: BTreeMap<String, (ProductDefinitionId, String)>,
+}
+
+/// The archive member that holds the document of a `DerivedContext` record.
+struct Source {
+    path: String,
+    /// The member is the one that states the version URN of the record.
+    settled: bool,
 }
 
 impl Followed {
@@ -82,6 +96,7 @@ fn read_document(
         .archive
         .with_member_scan(&session.scan, path, |scan| {
             let derives = decode_external_derives(scan)?;
+            let contexts = crate::design::decode::derived_context::decode(ctx, scan)?;
             let sources = match crate::xref::decode(ctx, scan, &mut Vec::new()) {
                 Ok(Some(table)) => table
                     .derived_references
@@ -94,6 +109,7 @@ fn read_document(
             Ok(Document {
                 asset_guid: scan.design_asset_guid().map(str::to_owned),
                 derives,
+                contexts,
                 sources,
             })
         });
@@ -129,6 +145,48 @@ fn locate(
     Ok(None)
 }
 
+/// The member among `sources` that holds the document of `context`: one that
+/// states its version URN, or else the first of the Design asset GUID that the
+/// record stores and of no other version.
+fn context_source(
+    ctx: &DecodeContext<'_>,
+    session: &F3zSession<'_>,
+    cache: &mut BTreeMap<String, Option<Document>>,
+    sources: &[String],
+    context: &DesignDerivedContext,
+) -> Result<Option<Source>, CodecError> {
+    let version = context.source_version_urn.as_deref();
+    let stated = |path: &str| {
+        let identity = session.document_identity(path)?;
+        identity.version.as_ref().map(NonBlankString::as_str)
+    };
+    if version.is_some() {
+        let same = sources
+            .iter()
+            .filter(|path| stated(path) == version)
+            .collect::<BTreeSet<_>>();
+        if let Some(path) = same.first() {
+            return Ok(Some(Source {
+                path: (*path).clone(),
+                settled: same.len() == 1,
+            }));
+        }
+    }
+    let Some(guid) = &context.source_asset else {
+        return Ok(None);
+    };
+    let candidates = sources
+        .iter()
+        .filter(|path| version.is_none() || stated(path).is_none())
+        .cloned()
+        .collect::<Vec<_>>();
+    let path = locate(ctx, session, cache, &candidates, guid)?;
+    Ok(path.map(|path| Source {
+        path,
+        settled: false,
+    }))
+}
+
 /// Resolves each derive record of the model root, and of each member it
 /// reaches, to the archive member that holds its source document.
 pub(super) fn resolve(
@@ -146,10 +204,15 @@ pub(super) fn resolve(
     let mut visited = BTreeSet::from([root.clone()]);
     let mut pending = vec![root];
     while let Some(from) = pending.pop() {
-        let (derives, sources) = match cache.get(&from).and_then(Option::as_ref) {
-            Some(document) => (document.derives.clone(), document.sources.clone()),
+        let (derives, contexts, sources) = match cache.get(&from).and_then(Option::as_ref) {
+            Some(document) => (
+                document.derives.clone(),
+                document.contexts.clone(),
+                document.sources.clone(),
+            ),
             None => continue,
         };
+        let mut targets = Vec::new();
         for derive in derives {
             let Some(to) = locate(
                 ctx,
@@ -166,6 +229,19 @@ pub(super) fn resolve(
                 .entry(from.clone())
                 .or_default()
                 .push((derive, to.clone()));
+            targets.push(to);
+        }
+        for context in contexts {
+            let Some(source) = context_source(ctx, session, &mut cache, &sources, &context)? else {
+                continue;
+            };
+            targets.push(source.path.clone());
+            followed
+                .contexts
+                .entry(definition_id(&context))
+                .or_insert(source);
+        }
+        for to in targets {
             if visited.insert(to.clone()) {
                 let identity = session.document_identity(&to).cloned().unwrap_or_default();
                 followed.identities.insert(
@@ -257,6 +333,7 @@ fn link_timeline_item(features: &mut [Feature], record_index: u32, source: &SetS
             tessellations: Vec::new(),
             origin: derived_origin(
                 LinkSource::Elements(source.clone()),
+                Some(true),
                 feature.native_ref.clone(),
             ),
             native_options: native_options.clone(),
@@ -297,15 +374,15 @@ fn link_features(
             || LinkSource::Document(definition.clone()),
             LinkSource::Elements,
         );
-        *origin = derived_origin(named, Some(native_ref.clone()));
+        *origin = derived_origin(named, Some(true), Some(native_ref.clone()));
         linked.push(native_ref.as_str().to_owned());
     }
     linked
 }
 
 /// Gives each followed source member that the merge did not read an external
-/// definition, and links the stored feature of each derive scope to the
-/// definition of its source member.
+/// definition, and links the stored feature of each derive scope and of each
+/// `DerivedContext` record to the definition of its source member.
 pub(super) fn apply(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
@@ -314,9 +391,6 @@ pub(super) fn apply(
     losses: &mut Vec<LossNote>,
     notes: &mut Vec<String>,
 ) -> Result<(), CodecError> {
-    if followed.documents.is_empty() {
-        return Ok(());
-    }
     let mut definitions = BTreeMap::new();
     for (path, document) in &followed.identities {
         if let Some((definition, _)) = followed.merged.get(path) {
@@ -338,7 +412,11 @@ pub(super) fn apply(
         }
         definitions.insert(path.clone(), id);
     }
-    let scopes = scope_ids(ctx, token, ir)?;
+    let scopes = if followed.documents.is_empty() {
+        BTreeMap::new()
+    } else {
+        scope_ids(ctx, token, ir)?
+    };
     for (from, derives) in &followed.documents {
         let member = if *from == followed.root {
             Some(None)
@@ -441,7 +519,31 @@ pub(super) fn apply(
             ));
         }
     }
-    Ok(())
+    let mut members = BTreeMap::new();
+    for (document, source) in &followed.contexts {
+        let named = ir
+            .model
+            .product_definitions
+            .iter()
+            .find(|definition| definition.id == *document);
+        let (Some(member), Some(named)) = (definitions.get(&source.path), named) else {
+            continue;
+        };
+        if !source.settled {
+            let known = followed
+                .identities
+                .keys()
+                .map(String::as_str)
+                .chain([followed.root.as_str()]);
+            losses.push(F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
+                "the archive member {} is read as the document `{}` that a derive record names (DR-4509).",
+                message_name(&source.path, known),
+                named.source_name.as_deref().unwrap_or_default()
+            )));
+        }
+        members.insert(document.clone(), member.clone());
+    }
+    unite(ir, &members, losses)
 }
 
 #[cfg(test)]
