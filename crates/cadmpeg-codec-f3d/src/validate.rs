@@ -550,7 +550,7 @@ fn validate_loaded(
             |operand| &operand.id,
             |operands, histories| {
                 // discarded-value: the decoder reported these losses when it bound the operands.
-                history::face_operand_history::bind_face_operand_history_candidates(
+                let _ = history::face_operand_history::bind_face_operand_history_candidates(
                     decode,
                     operands,
                     &native.design_parameter_scopes,
@@ -558,8 +558,8 @@ fn validate_loaded(
                     &native.construction_recipes,
                     history::binding_histories::BindingHistories::Shared(histories),
                     &scope_histories,
-                )
-                .map(drop)
+                )?;
+                Ok::<_, CodecError>(())
             },
         )?;
         scope_histories
