@@ -65,8 +65,9 @@ fn removed_and_remaining_numbers_give_the_piece_count() {
 }
 
 #[test]
-fn a_piece_of_an_earlier_trim_is_numbered_again() {
+fn a_piece_of_an_earlier_trim_is_divided_where_the_numbers_start_at_one() {
     assert_eq!(read(&[2], &[(42, 1)], &[(6, 1)]), Some((42, 2)));
+    assert_eq!(read(&[3], &[(42, 2)], &[(6, 2)]), None);
     // Two pieces of an earlier division carry the name.
     assert_eq!(read(&[2], &[(42, 1), (43, 2)], &[(42, 1), (43, 2)]), None);
 }
