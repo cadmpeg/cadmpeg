@@ -593,6 +593,8 @@ pub(crate) enum Member2d {
     Deleted,
     /// The identifier of the member at this earlier index, listed again.
     Repeat(usize),
+    /// The identifier of a member object that another profile group stores.
+    Shared(u32),
     /// A hole position by x and y.
     Hole([f64; 2]),
     /// A spline by its poles and its knots with their multiplicities.
@@ -638,10 +640,14 @@ pub(crate) fn profile_group(
             ids.push(ids[*earlier]);
             continue;
         }
+        if let Member2d::Shared(id) = member {
+            ids.push(*id);
+            continue;
+        }
         let id = first_member + u32::try_from(index).unwrap();
         ids.push(id);
         let (form, body) = match member {
-            Member2d::None | Member2d::AssumedEmpty | Member2d::Repeat(_) => {
+            Member2d::None | Member2d::AssumedEmpty | Member2d::Repeat(_) | Member2d::Shared(_) => {
                 panic!("handled above")
             }
             Member2d::Line(values) => (8, curve_body(&values[..], 42)),
@@ -1692,3 +1698,54 @@ pub(crate) fn assembly_copy_body(name: &str, reference: u32, plane: u32) -> Vec<
 }
 
 pub(crate) mod legacy;
+
+/// One body record of a `CLSID_JMPartOwner` object (§12.3).
+pub(crate) fn body_record(
+    kind: u8,
+    form: u32,
+    creator: u32,
+    features: &[u32],
+    name: &str,
+) -> Vec<u8> {
+    let mut bytes = vec![1, 0, kind, 0x84];
+    bytes.extend(form.to_le_bytes());
+    if form & 0x8000_0000 != 0 {
+        bytes.extend([0; 8]);
+    }
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(0_u32.to_le_bytes());
+    bytes.push(1);
+    bytes.extend(creator.to_le_bytes());
+    bytes.extend(u32::try_from(features.len()).unwrap().to_le_bytes());
+    for feature in features {
+        bytes.extend(feature.to_le_bytes());
+    }
+    if form & 1 == 0 {
+        bytes.extend(1_u32.to_le_bytes());
+    } else {
+        bytes.extend(
+            u32::try_from(name.encode_utf16().count())
+                .unwrap()
+                .to_le_bytes(),
+        );
+        for unit in name.encode_utf16() {
+            bytes.extend(unit.to_le_bytes());
+        }
+        bytes.extend(1_u32.to_le_bytes());
+    }
+    bytes
+}
+
+/// A `CLSID_JMPartOwner` object, frame included, with `entries` table entries,
+/// at least one (§12.3).
+pub(crate) fn part_owner_bodies(entries: u32, records: &[Vec<u8>]) -> Vec<u8> {
+    let count = usize::try_from(entries).unwrap();
+    let mut bytes = vec![0; 59 + count.div_ceil(8) + 16 * count + 399];
+    bytes[33..37].copy_from_slice(&entries.to_le_bytes());
+    bytes.extend(u32::try_from(records.len()).unwrap().to_le_bytes());
+    for record in records {
+        bytes.extend(record);
+    }
+    bytes.extend(15_u32.to_le_bytes());
+    bytes
+}

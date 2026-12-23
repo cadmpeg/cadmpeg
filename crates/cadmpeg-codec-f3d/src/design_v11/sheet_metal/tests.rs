@@ -20,6 +20,7 @@ use cadmpeg_ir::Exactness;
 
 mod bend;
 mod bend_radius;
+mod contour;
 
 const EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;
 const SETTINGS: u32 = 150;
