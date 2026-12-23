@@ -267,14 +267,14 @@ fn a_component_path_carrier_states_the_pose_of_a_compact_placement() {
         0x0102_0304_0506_0708,
         current,
     );
-    let pose = super::super::component_path_pose(&carrier, magic).expect("component path pose");
-    assert_eq!(pose.placement_record_index, 10);
+    let posed = super::super::posed_placement(&carrier, magic).expect("component path pose");
+    assert_eq!(posed, 10);
     let mut stated = failures.clone();
-    super::super::retain_unstated_poses(&mut stated, &[pose]);
+    super::super::retain_unstated_poses(&mut stated, &std::collections::HashSet::from([posed]));
     assert!(stated.is_empty());
     // Without one, the report stays.
     let mut unstated = failures;
-    super::super::retain_unstated_poses(&mut unstated, &[]);
+    super::super::retain_unstated_poses(&mut unstated, &std::collections::HashSet::new());
     assert_eq!(unstated.len(), 1);
 }
 

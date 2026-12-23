@@ -12,6 +12,8 @@ use crate::records::feature::assembly_features::{
 use crate::records::xref::{XrefContainedPose, XrefOwnedPose, XrefPlacementSource, XrefReference};
 use crate::test_support::{local_reference, typed_cross_document_reference};
 
+mod owner_chain;
+
 const ROLE: &str = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
 const ROOT_COMPONENT: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 const PLACEMENT: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
@@ -489,7 +491,7 @@ fn an_owned_external_occurrence_takes_its_own_pose_unless_a_contained_pose_place
         ),
         (8506, &[9222][..], ROLE)
     );
-    // Its own carrier lists an owner; a two-element carrier is #486's form.
+    // A two-element carrier whose chain names the placement alone has no owner.
     assert!(crate::xref::owned_component_path_pose(
         &owned_carrier(11, &[], translation(20.0, 4.0, 0.0)),
         magic

@@ -3074,6 +3074,13 @@ fn standalone(
         &std::collections::BTreeSet::new(),
         &mut decoded.body.losses,
     )?;
+    let operation_protected = crate::xref_compose::own_path::place(
+        ctx,
+        token,
+        &mut decoded.ir,
+        operation_protected,
+        &mut decoded.body.losses,
+    )?;
     crate::design::assembly::rigid_group_poses::state_member_poses(
         ctx,
         token,

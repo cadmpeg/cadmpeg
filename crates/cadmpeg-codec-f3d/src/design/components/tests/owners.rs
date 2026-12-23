@@ -183,6 +183,61 @@ fn a_unique_owner_chain_composes_and_unresolved_owners_keep_the_root_placement()
 }
 
 #[test]
+fn a_chained_own_path_places_an_occurrence_whose_owner_does_not_resolve() {
+    let components = two_component_stream(Some(276));
+    let bodies = BTreeSet::new();
+    let sources = super::super::LocalComponentSources {
+        hidden_bodies: None,
+        scopes: &[],
+        occurrences: &[],
+        paths: &[],
+        components: &components,
+        body_bindings: &[],
+        bodies: Some(&bodies),
+        limits: cadmpeg_core::decode::ResourceLimits::default(),
+    };
+    let pose = |x: f64| {
+        let mut rows = crate::xref::IDENTITY_ROWS;
+        rows[0][3] = x;
+        crate::test_support::own_path_fixture::own_pose(99, "external-role", 500, &[700, 500], rows)
+    };
+    let unresolved = crate::loss::F3dLossCode::XrefOwnerUnresolved.kind();
+    let current = crate::loss::F3dLossCode::XrefPlacementCurrentPose.kind();
+    for (owner, poses, x, losses) in [
+        (
+            Some(999),
+            vec![pose(4.0)],
+            40.0,
+            vec![unresolved.clone(), current.clone()],
+        ),
+        (None, vec![pose(4.0)], 40.0, vec![current]),
+        // Two poses select none.
+        (
+            Some(999),
+            vec![pose(4.0), pose(5.0)],
+            20.0,
+            vec![unresolved],
+        ),
+        // The root component holds the occurrence, so the chain is superseded.
+        (Some(DOCUMENT_ROOT), vec![pose(4.0)], 20.0, Vec::new()),
+    ] {
+        let mut table = external_owner_table(owner.unwrap_or(DOCUMENT_ROOT));
+        table.references[0].owned_poses = poses;
+        if owner.is_none() {
+            table.references[0].placement_source.as_mut().unwrap().owner = None;
+        }
+        let projection = crate::xref_compose::project_occurrences(&table, &sources, &[]).unwrap();
+        assert_eq!(
+            projection.occurrences[0].transform.unwrap().rows()[0][3],
+            x,
+            "{owner:?}"
+        );
+        let codes = projection.losses.into_iter().map(|loss| loss.code);
+        assert_eq!(codes.collect::<Vec<_>>(), losses, "{owner:?}");
+    }
+}
+
+#[test]
 fn an_unbound_fallback_body_has_a_stored_frame_definition() {
     let components = std::collections::BTreeMap::from([(
         super::STREAM.to_owned(),
