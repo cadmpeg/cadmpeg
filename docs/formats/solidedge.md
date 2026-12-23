@@ -2304,8 +2304,20 @@ or hole that the record lists takes that body when all of these conditions hold:
 - No listed feature has an unread effect on bodies.
 
 This reading assumes that no earlier pattern or protrusion made a second body at
-the position of the feature. It charges `feature.boolean-target-assumed`. In all
-other cases the target stays unread.
+the position of the feature. It charges `feature.boolean-target-assumed`.
+
+An older document can store no body record (§12.3). When no feature is rolled
+back and its stored bodies meet one of the two conditions above for one design
+body, an active Boolean feature or hole takes that body when all of these
+conditions hold:
+
+- The first listed feature that can change a body is a protrusion, base tab or
+  base contour flange, and it is before the feature.
+- No listed feature has an unread effect on bodies.
+
+This reading assumes that each earlier protrusion and pattern joined that body.
+It charges `feature.boolean-target-assumed`. In all other cases the target stays
+unread.
 
 ### 12.3 Body records of CLSID_JMPartOwner
 
@@ -2365,6 +2377,38 @@ feature object is the object that created the body: of class
 document with `k` construction bodies holds `k` such objects. A sheet-metal
 body is a design body. The body ordinal of a named record equals the number
 in its default name.
+
+A document with the older class `PartObject` (§4.2) has another form of the
+owner object. When an older owner stores body records, `N` and `E` are as above.
+The first body record of an older owner starts at offset `E + 16N + 410`. The 11
+bytes before it are `01 00 01` and eight zero bytes. The records follow one
+another, and the `u32` value 15 follows the last record. Other data follows the
+value 15. The position of a record count is not known.
+
+An older body record starts with these fields:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | `u8` flags |
+| 1 | `u8` value `0` |
+| 2 | `u8` body kind: `1` design body, `2` construction body |
+| 3 | `u8` marker: `0x06` for a design body, `0x05` for a construction body |
+| 4 | `u32` identifier of the creator object |
+| 8 | `u32` style of the body |
+| 12 | `u8` value `1` |
+| 13 | `u32` identifier of the creator object again |
+
+The creator object is the feature object that created the body. In the record of
+a design body, two `u32` words of value 1 follow. In each record, a `u32` feature
+count `m` and `m` `u32` feature object identifiers come last. The list of a design
+body also names the feature objects that a mirror or a pattern created. The
+decoder does not read the records of an older owner when a field with a stated
+value has another value.
+
+An older owner can also store no body record. Its last counted function name is
+then `JMPartOwnerTransFunction` with one zero byte. The object ends 68 bytes after
+that zero byte. The first four of these bytes are the `u32` value 2. An older owner
+that stores body records continues after these 68 bytes.
 
 ## 13. Document version declarations
 

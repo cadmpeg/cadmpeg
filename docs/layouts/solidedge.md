@@ -3024,6 +3024,66 @@ Parsed by:
 | 9 | 4 | `feature` | `u32` | little | spec | \| 9 \| `u32` identifier of the feature object \| |
 | 13 | 4 | `feature_count` | `u32` | little | spec | \| 13 \| `u32` feature count `m` \| |
 
+## `part_owner_older_body_start`
+
+Spec §12.3 · layout: byte offsets · size: 410 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/body_records/older.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 399 | 11 | `prefix` | `bytes[11]` | little | spec | are `01 00 01` and eight zero bytes · value `[1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]` |
+
+Unstated regions:
+
+- `0..399` (399 B): Offsets count from the end of the entry table.
+
+## `part_owner_older_body_record`
+
+Spec §12.3 · layout: byte offsets · size: 17 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/body_records/older.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `flags` | `u8` | little | spec | \| 0 \| `u8` flags \| |
+| 1 | 1 | `zero` | `u8` | little | spec | \| 1 \| `u8` value `0` \| · value `0` |
+| 2 | 1 | `kind` | `u8` | little | spec | \| 2 \| `u8` body kind: `1` design body, `2` construction body \| |
+| 3 | 1 | `marker` | `u8` | little | spec | \| 3 \| `u8` marker: `0x06` for a design body, `0x05` for a construction body \| |
+| 4 | 4 | `creator` | `u32` | little | spec | \| 4 \| `u32` identifier of the creator object \| |
+| 8 | 4 | `style` | `u32` | little | spec | \| 8 \| `u32` style of the body \| |
+| 12 | 1 | `one` | `u8` | little | spec | \| 12 \| `u8` value `1` \| · value `1` |
+| 13 | 4 | `creator_repeat` | `u32` | little | spec | \| 13 \| `u32` identifier of the creator object again \| |
+
+## `part_owner_older_body_ones`
+
+Spec §12.3 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/body_records/older.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `one` | `u32` | little | spec | two `u32` words of value 1 follow · value `1` |
+| 4 | 4 | `one_repeat` | `u32` | little | spec | two `u32` words of value 1 follow · value `1` |
+
+## `part_owner_function_end`
+
+Spec §12.3 · layout: byte offsets · size: 68 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/body_records/older.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `reference_count` | `u32` | little | spec | The first four of these bytes are the `u32` value 2 · value `2` |
+
+Unstated regions:
+
+- `4..68` (64 B): The bytes after the count are not read.
+
 ## Not tabulated
 
 | Area | Spec | Reason |
