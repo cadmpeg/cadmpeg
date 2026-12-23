@@ -21,7 +21,7 @@ fn an_operation_keeps_the_groups_that_close_and_names_the_others_once() {
         assert_eq!(stated.complete(), unclosed.is_empty());
         assert_eq!(
             stated.lost(
-                "the construction groups at the records {102, 104}, whose frames do not close"
+                "the operands of each construction group that does not close, at the records {102, 104}"
             ),
             !unclosed.is_empty()
         );

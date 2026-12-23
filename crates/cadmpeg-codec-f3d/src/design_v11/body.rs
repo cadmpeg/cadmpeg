@@ -565,7 +565,7 @@ pub(super) fn project(
                 .iter()
                 .collect::<BTreeSet<_>>();
             source.unstated(format!(
-                "the construction groups at the records {records:?}, whose frames do not close"
+                "the operands of each construction group that does not close, at the records {records:?}"
             ));
         }
         if let Some(operation) = &operation {
