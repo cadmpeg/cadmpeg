@@ -410,6 +410,7 @@ fn mirrored(tail: Tail<'static>) -> Owned<'static> {
     Owned {
         tail,
         created: false,
+        unread: false,
     }
 }
 
@@ -417,6 +418,7 @@ fn created(tail: Tail<'static>) -> Owned<'static> {
     Owned {
         tail,
         created: true,
+        unread: false,
     }
 }
 
@@ -450,6 +452,8 @@ fn an_owned_state_lies_in_the_history_that_its_scope_binds() {
         created(tail(7, 6, Z)),
     ] {
         assert_eq!(kind(&[unplaced]), Kind::Tailless);
+        let reason = items.unplaced(&[unplaced], &histories(&STORED), &BTreeSet::new());
+        assert!(reason.is_some());
         let Kind::Owned { parts, open } = kind(&[unplaced, mirrored(tail(3, 2, Y))]) else {
             panic!("the other component is placed");
         };
@@ -774,6 +778,42 @@ fn a_component_with_a_scope_that_stores_no_state_is_left_open() {
             stateless(mirror(73, (2, 3), 50, false)),
         ]),
         open
+    );
+}
+
+/// The first scope belongs to a recognised component of the item, and the
+/// record that names the item of the second does not read.
+#[test]
+fn an_item_that_can_own_an_unread_component_is_left_open() {
+    let kind_of = |scopes: Vec<DesignParameterScope>| {
+        let bindings = HashMap::from([(scopes[0].id.clone(), Y.expect("a history").to_owned())]);
+        let records = document(scopes, &[50]);
+        let items = Items::new(&records, &bindings);
+        let owned = items.get(STREAM, 50).expect("the item owns states");
+        items.kind(Kind::Tailless, owned, &histories(&STORED), &BTreeSet::new())
+    };
+    let unread = |kind: DesignFeatureKind| {
+        let mut scope = scope(kind, 81, (7, 8));
+        scope.component_unread = true;
+        scope
+    };
+    let derived = || DesignFeatureKind::native("Derived Base Feature");
+    let created = || component(80, (2, 3), 50, 40);
+    let mirrored = || mirror(72, (2, 3), 50, false);
+    let open = Kind::Owned {
+        parts: vec![part(1, 3, 2)],
+        open: Some("the record of a component that it can own is not read".to_owned()),
+    };
+    let whole = owned(&[part(1, 3, 2)]);
+    assert_eq!(
+        kind_of(vec![created(), unread(DesignFeatureKind::Extrude)]),
+        open
+    );
+    assert_eq!(kind_of(vec![mirrored(), unread(derived())]), open);
+    assert_eq!(kind_of(vec![created(), unread(derived())]), whole);
+    assert_eq!(
+        kind_of(vec![mirrored(), unread(DesignFeatureKind::Extrude)]),
+        whole
     );
 }
 

@@ -81,11 +81,15 @@ fn the_bodies_of_two_mirrored_components_stand_from_their_mirror_item_on() {
 
 #[test]
 fn a_rolled_back_mirror_of_two_components_makes_no_body() {
-    let (current, states, _) = bodies(include_bytes!(
+    let (current, states, unread) = bodies(include_bytes!(
         "../../../../corpus/f3d/mirror_two_components_rolled.f3d"
     ));
     assert_eq!(current, 4);
-    assert!(states.iter().all(|(_, count)| *count <= 4), "{states:?}");
+    assert!(unread.is_empty(), "{unread:#?}");
+    assert!(
+        states.iter().all(|(at, count)| *at < MIRROR && *count <= 4),
+        "{states:?}"
+    );
 }
 
 /// The number of evaluations of each of the members `a.f3d` and `b.f3d` of

@@ -29,6 +29,23 @@ pub(super) struct Owned<'a> {
     /// The item creates the component: its history holds no body before the
     /// item.
     pub(super) created: bool,
+    /// The item can own a component whose record does not read; the other
+    /// fields then say nothing.
+    pub(super) unread: bool,
+}
+
+impl Owned<'_> {
+    /// A component that an item can own and that is not read.
+    const UNREAD: Self = Self {
+        tail: Tail {
+            state: None,
+            previous: None,
+            flags: None,
+            history: None,
+        },
+        created: false,
+        unread: true,
+    };
 }
 
 /// The states that timeline items own, by stream and record index of the
@@ -61,10 +78,16 @@ impl<'a> Items<'a> {
             .collect::<HashSet<_>>();
         let mut components =
             BTreeMap::<(&str, u64), BTreeMap<Component, Vec<&DesignParameterScope>>>::new();
+        // The streams with a component that no item is known to own, and
+        // whether a component-mirror item can own it.
+        let mut unread = HashSet::<(&'a str, bool)>::new();
         for scope in scopes {
             let stream = stream_of(scope);
             if items.contains(&(stream, u64::from(scope.record_index))) {
                 continue;
+            }
+            if scope.component_unread {
+                unread.insert((stream, is_derived_base(scope)));
             }
             let (item, component) = if is_derived_base(scope) {
                 // A source pair names its owner also where the scope stores no
@@ -102,6 +125,12 @@ impl<'a> Items<'a> {
                     .push(scope);
             }
         }
+        let is_open =
+            |stream: &'a str, parts: &BTreeMap<Component, Vec<&'a DesignParameterScope>>| {
+                parts
+                    .keys()
+                    .any(|part| unread.contains(&(stream, matches!(part, Component::Derived(_)))))
+            };
         let mut owned = HashMap::new();
         if !components.is_empty() {
             for ((stream, owner), group) in derived_base_groups(scopes) {
@@ -111,7 +140,7 @@ impl<'a> Items<'a> {
                 else {
                     continue;
                 };
-                let others = parts
+                let mut others = parts
                     .iter()
                     .filter(|(component, _)| {
                         !group
@@ -120,16 +149,23 @@ impl<'a> Items<'a> {
                     })
                     .map(|(component, scopes)| state(*component, scopes, histories))
                     .collect::<Vec<_>>();
+                if is_open(stream, parts) {
+                    others.push(Owned::UNREAD);
+                }
                 if !others.is_empty() {
                     owned.insert((stream, u64::from(first.record_index)), others);
                 }
             }
         }
         owned.extend(components.into_iter().map(|(key, parts)| {
-            let parts = parts
+            let open = is_open(key.0, &parts);
+            let mut parts = parts
                 .into_iter()
                 .map(|(component, scopes)| state(component, &scopes, histories))
-                .collect();
+                .collect::<Vec<_>>();
+            if open {
+                parts.push(Owned::UNREAD);
+            }
             (key, parts)
         }));
         Self {
@@ -190,6 +226,37 @@ impl<'a> Items<'a> {
         if !matches!(kind, Kind::Tailless | Kind::Bound { .. }) {
             return kind;
         }
+        let (parts, open) = self.parts(&kind, owned, histories, body_states);
+        if parts.is_empty() || parts.iter().copied().eq(kind.parts()) && open.is_empty() {
+            return kind;
+        }
+        Kind::Owned {
+            parts,
+            open: (!open.is_empty()).then(|| joined(open)),
+        }
+    }
+
+    /// Why no state of `owned` is placed, for an item with no state of its
+    /// own.
+    pub(super) fn unplaced(
+        &self,
+        owned: &[Owned<'_>],
+        histories: &[History<'_>],
+        body_states: &BTreeSet<String>,
+    ) -> Option<String> {
+        let (parts, open) = self.parts(&Kind::Tailless, owned, histories, body_states);
+        (parts.is_empty() && !open.is_empty()).then(|| joined(open))
+    }
+
+    /// The states of `kind` and `owned`, one for each history, and why others
+    /// are not placed.
+    fn parts(
+        &self,
+        kind: &Kind,
+        owned: &[Owned<'_>],
+        histories: &[History<'_>],
+        body_states: &BTreeSet<String>,
+    ) -> (Vec<Part>, BTreeSet<String>) {
         let mut found = BTreeMap::<usize, Vec<Part>>::new();
         for part in kind.parts() {
             found.entry(part.history).or_default().push(part);
@@ -223,14 +290,12 @@ impl<'a> Items<'a> {
                 }
             }
         }
-        if parts.is_empty() || parts.iter().copied().eq(kind.parts()) && open.is_empty() {
-            return kind;
-        }
-        Kind::Owned {
-            parts,
-            open: (!open.is_empty()).then(|| open.into_iter().collect::<Vec<_>>().join("; ")),
-        }
+        (parts, open)
     }
+}
+
+fn joined(reasons: BTreeSet<String>) -> String {
+    reasons.into_iter().collect::<Vec<_>>().join("; ")
 }
 
 /// Whether a scope of `kind` can change the bodies of its component.
@@ -282,6 +347,7 @@ fn state<'a>(
             history,
         },
         created: matches!(component, Component::Created(_)),
+        unread: false,
     }
 }
 
@@ -292,6 +358,9 @@ fn place(
     histories: &[History<'_>],
     body_states: &BTreeSet<String>,
 ) -> Result<Part, String> {
+    if owned.unread {
+        return Err("the record of a component that it can own is not read".to_owned());
+    }
     let state = owned
         .tail
         .state

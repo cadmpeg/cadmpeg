@@ -13,6 +13,7 @@ use crate::container::ContainerScan;
 use crate::layout::component_record_with_item as layout;
 use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 use crate::records::feature::component_item::{DesignComponentItem, COLLECTION_REFERENCE};
+use crate::records::feature::derived_base::is_derived_base;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::identity::Located;
 
@@ -38,6 +39,62 @@ pub(super) fn zeros(bytes: &[u8], at: usize, len: usize) -> bool {
     at.checked_add(len)
         .and_then(|end| bytes.get(at..end))
         .is_some_and(|reserved| reserved.iter().all(|byte| *byte == 0))
+}
+
+/// Whether a marked reference to one of `targets` stands anywhere in `bytes`.
+pub(super) fn names_any(bytes: &[u8], targets: &HashSet<u64>) -> bool {
+    (0..bytes.len()).any(|at| {
+        bytes.get(at) == Some(&1)
+            && at
+                .checked_add(1)
+                .and_then(|target| View::u64_le_at(bytes, target))
+                .is_some_and(|target| targets.contains(&target))
+    })
+}
+
+/// The items that component records name.
+#[derive(Default)]
+struct Created {
+    /// The item of each record, at its offset in the stream, by owner
+    /// collection. `None` for a collection that several records name.
+    items: HashMap<u32, Option<Located<u32>>>,
+    /// A record that does not read names a PCB item.
+    unread: bool,
+}
+
+/// A record of the component type.
+struct Record<'a> {
+    /// The record has the module and the version that [`component_record`]
+    /// reads.
+    known: bool,
+    bytes: &'a [u8],
+    /// Where the record starts in the stream, and its paired header in the
+    /// record.
+    start: usize,
+    paired: usize,
+}
+
+/// The items that `records` name, where `pcb` are the PCB items.
+fn created<'a>(records: impl Iterator<Item = Record<'a>>, pcb: &HashSet<u64>) -> Created {
+    let mut created = Created::default();
+    for record in records {
+        let read = component_record(record.bytes, record.paired)
+            .filter(|_| record.known)
+            .and_then(|(item, collection)| {
+                let offset = u64_from_index(record.start).checked_add(item.offset)?;
+                Some((Located { offset, ..item }, collection))
+            });
+        let Some((item, collection)) = read else {
+            created.unread |= names_any(record.bytes, pcb);
+            continue;
+        };
+        created
+            .items
+            .entry(collection)
+            .and_modify(|found| *found = None)
+            .or_insert(Some(item));
+    }
+    created
 }
 
 /// The item and the owner collection that the component record `record`
@@ -103,31 +160,28 @@ pub(crate) fn mark_component_items(
             .entry_view(&entry.name)
             .ok_or_else(|| CodecError::malformed(format_args!("entry {} not found", entry.name)))?;
         let bytes = view.window();
-        let mut created = HashMap::<u32, Option<Located<u32>>>::new();
-        for frame in frames
+        let records = frames
             .iter()
-            .filter(|frame| registered(frame.design_type, COMPONENT_RECORD, &[1]))
-        {
-            let Some((item, collection)) = bytes
-                .get(frame.start..frame.end)
-                .zip(frame.member_end.checked_sub(frame.start))
-                .and_then(|(record, paired)| component_record(record, paired))
-                .filter(|(item, _)| items.contains(&u64::from(item.value)))
-            else {
-                continue;
-            };
-            let item = u64_from_index(frame.start)
-                .checked_add(item.offset)
-                .map(|offset| Located { offset, ..item });
-            created
-                .entry(collection)
-                .and_modify(|found| *found = None)
-                .or_insert(item);
-        }
+            .filter(|frame| {
+                frame
+                    .design_type
+                    .type_guid
+                    .as_str()
+                    .eq_ignore_ascii_case(COMPONENT_RECORD)
+            })
+            .filter_map(|frame| {
+                Some(Record {
+                    known: registered(frame.design_type, COMPONENT_RECORD, &[1]),
+                    bytes: bytes.get(frame.start..frame.end)?,
+                    start: frame.start,
+                    paired: frame.member_end.checked_sub(frame.start)?,
+                })
+            });
         mark(
             view,
             &crate::ids::native_scope(&entry.name),
-            &created,
+            &created(records, &items),
+            &items,
             scopes,
         );
     }
@@ -135,11 +189,15 @@ pub(crate) fn mark_component_items(
 }
 
 /// Marks each of `scopes` in `stream`, whose bytes are `view`, with the item
-/// that `created` holds for its owner collection.
+/// that `created` holds for its owner collection where that is one of `pcb`.
+/// A scope whose collection does not read, or whose component can be that of
+/// a PCB item and has no one record, is marked as unread. The frame of a
+/// derived base scope names its item.
 fn mark(
     view: View<'_>,
     stream: &str,
-    created: &HashMap<u32, Option<Located<u32>>>,
+    created: &Created,
+    pcb: &HashSet<u64>,
     scopes: &mut [DesignParameterScope],
 ) {
     for scope in scopes
@@ -152,15 +210,32 @@ fn mark(
         else {
             continue;
         };
-        scope.component_item = local(view.window(), at).and_then(|(collection, _)| {
-            Some(DesignComponentItem {
-                item: (*created.get(&collection)?)?,
-                collection: Located {
-                    value: collection,
-                    offset: u64_from_index(at.checked_add(1)?),
-                },
-            })
-        });
+        let state = scope.history_state_id();
+        let changes = !is_derived_base(scope)
+            && state.is_some()
+            && state != scope.previous_history_state_id();
+        let collection = local(view.window(), at)
+            .zip(at.checked_add(1))
+            .map(|((value, _), at)| Located {
+                value,
+                offset: u64_from_index(at),
+            });
+        let Some(collection) = collection else {
+            scope.component_unread |= changes;
+            continue;
+        };
+        match created.items.get(&collection.value) {
+            Some(Some(item)) if pcb.contains(&u64::from(item.value)) => {
+                scope.component_item = Some(DesignComponentItem {
+                    item: *item,
+                    collection,
+                });
+                scope.component_unread = false;
+            }
+            Some(Some(_)) => {}
+            Some(None) => scope.component_unread |= changes,
+            None => scope.component_unread |= changes && created.unread,
+        }
     }
 }
 

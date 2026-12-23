@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 
-use super::{component_record, mark, DesignComponentItem, COLLECTION_REFERENCE};
+use super::{
+    component_record, created, mark, Created, DesignComponentItem, Record, COLLECTION_REFERENCE,
+};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
 
@@ -104,16 +106,59 @@ fn a_component_record_with_other_bytes_names_no_item() {
     assert_eq!(component_record(&longer, paired), None);
 }
 
+/// What the records `(known, bytes, start)` name, where [`ITEM`] is the one
+/// PCB item.
+fn created_by(records: &[(bool, &[u8], usize)], paired: usize) -> Created {
+    created(
+        records.iter().map(|(known, bytes, start)| Record {
+            known: *known,
+            bytes,
+            start: *start,
+            paired,
+        }),
+        &HashSet::from([u64::from(ITEM)]),
+    )
+}
+
+#[test]
+fn a_collection_that_two_records_name_has_no_item() {
+    let (bytes, paired) = record(&[0, 0], false);
+    let one = created_by(&[(true, &bytes, 1000)], paired);
+    let item = Located {
+        value: ITEM,
+        offset: 1047,
+    };
+    assert_eq!(one.items, HashMap::from([(COLLECTION, Some(item))]));
+    assert!(!one.unread);
+    let two = created_by(&[(true, &bytes, 1000), (true, &bytes, 2000)], paired);
+    assert_eq!(two.items, HashMap::from([(COLLECTION, None)]));
+}
+
+#[test]
+fn a_record_that_does_not_read_and_names_a_pcb_item_is_unread() {
+    let (bytes, paired) = record(&[0, 0], false);
+    let version = created_by(&[(false, &bytes, 0)], paired);
+    assert!(version.unread && version.items.is_empty());
+    let mut refused = bytes.clone();
+    refused[69] ^= 2;
+    assert!(created_by(&[(true, &refused, 0)], paired).unread);
+    let mut other = refused;
+    other[47] ^= 2;
+    assert!(!created_by(&[(true, &other, 0)], paired).unread);
+}
+
 #[test]
 fn a_scope_takes_the_item_of_its_owner_collection() {
     let mut scope = DesignParameterScope::empty(
         &format!("{STREAM}:design-parameter-scope#0"),
-        DesignFeatureKind::native("Derived Base Feature"),
+        DesignFeatureKind::native("Board"),
         322,
     );
     scope
         .try_edit(|draft| {
             draft.byte_offset = 100;
+            draft.history_state_id = Some(3);
+            draft.previous_history_state_id = Some(2);
             draft.reference_count_offset = draft.byte_offset + 9;
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
             draft.layout_fixture_references();
@@ -131,7 +176,7 @@ fn a_scope_takes_the_item_of_its_owner_collection() {
         value: ITEM,
         offset: 47,
     };
-    let marked = |scope: &DesignParameterScope, created: Option<Located<u32>>, stream: &str| {
+    let marks = |scope: &DesignParameterScope, created: &Created, stream: &str| {
         let mut scopes = [scope.clone()];
         let arena = DecodeArena::new();
         let (_, view) =
@@ -139,10 +184,18 @@ fn a_scope_takes_the_item_of_its_owner_collection() {
         mark(
             view,
             stream,
-            &HashMap::from([(COLLECTION, created)]),
+            created,
+            &HashSet::from([u64::from(ITEM)]),
             &mut scopes,
         );
-        scopes[0].component_item
+        (scopes[0].component_item, scopes[0].component_unread)
+    };
+    let named = |item: Option<Located<u32>>| Created {
+        items: HashMap::from([(COLLECTION, item)]),
+        unread: false,
+    };
+    let marked = |scope: &DesignParameterScope, item: Option<Located<u32>>, stream: &str| {
+        marks(scope, &named(item), stream).0
     };
     let found = marked(&scope, Some(item), STREAM).unwrap();
     assert_eq!(
@@ -157,6 +210,17 @@ fn a_scope_takes_the_item_of_its_owner_collection() {
     );
     assert_eq!(marked(&scope, None, STREAM), None);
     assert_eq!(marked(&scope, Some(item), "f3d:other"), None);
+
+    assert!(!marks(&scope, &named(Some(item)), STREAM).1);
+    let group = Located { value: 213, ..item };
+    assert_eq!(marks(&scope, &named(Some(group)), STREAM), (None, false));
+    assert_eq!(marks(&scope, &named(None), STREAM), (None, true));
+    let none = |unread| Created {
+        items: HashMap::new(),
+        unread,
+    };
+    assert_eq!(marks(&scope, &none(true), STREAM), (None, true));
+    assert_eq!(marks(&scope, &none(false), STREAM), (None, false));
 
     scope.component_item = Some(found);
     let wire = json::to_value(&scope).unwrap();

@@ -911,6 +911,9 @@ struct Entry<'a> {
     /// The history whose bodies the item deletes, where its parameter scope
     /// binds one and the item stores no state id.
     deleted_in: Option<usize>,
+    /// Why no state of the components that the item makes is placed, where
+    /// the item owns scopes and stores no tail.
+    open: Option<String>,
     kind: Kind,
 }
 
@@ -1650,7 +1653,10 @@ fn unresolved(
         .filter_map(|entry| {
             let reason = match &entry.kind {
                 Kind::Unresolved(reason) => reason.clone(),
-                Kind::Tailless => "its scope tail is not read".to_owned(),
+                Kind::Tailless => entry.open.as_ref().map_or_else(
+                    || "its scope tail is not read".to_owned(),
+                    |open| format!("no state of a component that it makes is placed: {open}"),
+                ),
                 Kind::Ambiguous {
                     state, contested, ..
                 } => format!(
@@ -2467,10 +2473,14 @@ impl<'r> Reader<'r, '_> {
             }
             Some((tail, Some(state))) => bind(histories, &tail, state),
         };
-        let kind = match self.owned.get(stream, *record) {
+        let owned = self.owned.get(stream, *record);
+        let kind = match owned {
             Some(owned) => self.owned.kind(kind, owned, histories, self.body_states),
             None => kind,
         };
+        let open = owned
+            .filter(|_| kind == Kind::Tailless)
+            .and_then(|owned| self.owned.unplaced(owned, histories, self.body_states));
         Ok(Some(Entry {
             feature,
             stream: stream.as_str(),
@@ -2481,6 +2491,7 @@ impl<'r> Reader<'r, '_> {
             role,
             current: false,
             deleted_in,
+            open,
             kind,
         }))
     }

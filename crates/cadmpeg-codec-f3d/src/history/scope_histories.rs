@@ -77,13 +77,19 @@ pub(crate) fn bind_scope_histories(
     let edge_index = std::cell::OnceCell::new();
     let mut resolved = HashMap::<String, String>::new();
     let mut inferred_scopes = HashSet::<String>::new();
+    let mut unconfirmed = Vec::new();
     for (scope, candidates) in &candidates {
+        let group = bindings
+            .get(&crate::ids::member_key(&scope.id))
+            .map_or(&[][..], Vec::as_slice);
+        if !confirms_results(scope, group, candidates) {
+            unconfirmed.push(scope.id.as_str());
+        }
         if candidates.len() == 1 {
             insert_scope_history_binding(&mut resolved, &scope.id, &candidates[0].id);
             continue;
         }
         let occurrence = crate::ids::member_key(&scope.id);
-        let group = bindings.get(&occurrence).map_or(&[][..], Vec::as_slice);
         if let Some(history_id) = stored_result_history(scope, group, candidates)
             .or_else(|| derived_result_history(scope, group, candidates))
             .or_else(|| combine_body_node_history(scope, group, candidates))
@@ -215,7 +221,38 @@ pub(crate) fn bind_scope_histories(
             }
         }
     }
+    for scope in unconfirmed {
+        if let Some(history) = resolved.get(scope) {
+            losses.push(crate::loss::F3dLossCode::DerivedBaseHistoryAssumed.note(format!(
+                "scope {scope}: it is taken to commit its states to {history}, and the Design body map does not name the BREP blob of that history for each of its saved result bodies."
+            )));
+        }
+    }
     resolved
+}
+
+/// Whether the body map does not contradict that one of `candidates` is the
+/// history of the saved result bodies of `scope`: of several candidates it
+/// names one for them all, and it names no other blob than that of a sole
+/// candidate for any of them.
+fn confirms_results(
+    scope: &crate::records::feature::scope::DesignParameterScope,
+    body_bindings: &[&crate::records::bodies::DesignBodyBinding],
+    candidates: &[&AsmHistory],
+) -> bool {
+    let results = derived_base_results(scope);
+    if results.is_empty() {
+        return true;
+    }
+    let [sole] = candidates else {
+        return derived_result_history(scope, body_bindings, candidates).is_some();
+    };
+    let results = results.into_iter().collect::<HashSet<_>>();
+    let source = historical_brep_source(&sole.id);
+    body_bindings
+        .iter()
+        .filter(|binding| results.contains(&binding.entity_suffix))
+        .all(|binding| binding.blob_name().strip_prefix("BREP.") == source)
 }
 
 /// The one candidate history whose BREP blob holds a body suffix binding.

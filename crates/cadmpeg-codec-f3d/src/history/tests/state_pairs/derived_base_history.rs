@@ -4,6 +4,7 @@
 
 use crate::history::scope_histories::bind_scope_histories;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use crate::loss::F3dLossCode;
 use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
 use crate::records::feature::derived_base::{
     DesignDerivedBaseOwner, DesignDerivedBaseRun, DesignDerivedBaseSource,
@@ -100,24 +101,42 @@ fn mirrored(record: u32, result: u32) -> DesignParameterScope {
 /// The BREP whose history each of `scopes` binds, where the BREPs `a`, `b`
 /// and `c` store the same states.
 fn bound(scopes: &[DesignParameterScope], bindings: &[DesignBodyBinding]) -> Vec<Option<char>> {
-    let sources = ['a', 'b', 'c'];
-    let histories = sources.map(|source| history(&source.to_string()));
+    let (found, assumed) = bound_among(&['a', 'b', 'c'], scopes, bindings);
+    assert_eq!(assumed, 0);
+    found
+}
+
+/// The BREP of `sources` whose history each of `scopes` binds, and how many
+/// of these histories a loss calls assumed.
+fn bound_among(
+    sources: &[char],
+    scopes: &[DesignParameterScope],
+    bindings: &[DesignBodyBinding],
+) -> (Vec<Option<char>>, usize) {
+    let histories = sources
+        .iter()
+        .map(|source| history(&source.to_string()))
+        .collect::<Vec<_>>();
+    let mut losses = Vec::new();
     let found = bind_scope_histories(
         scopes,
         bindings,
         &[],
         Default::default(),
         &histories,
-        &mut Vec::new(),
+        &mut losses,
     );
-    scopes
+    let assumed = F3dLossCode::DerivedBaseHistoryAssumed.kind();
+    let assumed = losses.iter().filter(|loss| loss.code == assumed).count();
+    let found = scopes
         .iter()
         .map(|scope| {
             let id = found.get(&scope.id)?;
             let at = histories.iter().position(|history| history.id == *id)?;
             Some(sources[at])
         })
-        .collect()
+        .collect();
+    (found, assumed)
 }
 
 /// The entities of both result bodies follow both scopes in record order, so
@@ -166,4 +185,32 @@ fn a_mirrored_component_with_several_bodies_reads_the_one_history_of_them_all() 
     assert_eq!(bound(&[run(&[89, 90])], &bindings), [Some('b')]);
     assert_eq!(bound(&[run(&[89, 92])], &bindings), [None]);
     assert_eq!(bound(&[run(&[89, 91])], &bindings), [None]);
+}
+
+#[test]
+fn a_history_that_the_result_bodies_do_not_confirm_is_assumed() {
+    let bindings = [binding(89, "b"), binding(92, "a")];
+    assert_eq!(
+        bound_among(
+            &['a', 'b'],
+            &[mirrored(70, 88), mirrored(80, 92)],
+            &bindings
+        ),
+        (vec![Some('b'), Some('a')], 1),
+        "the one history that no other scope takes"
+    );
+    assert_eq!(
+        bound_among(&['a'], &[mirrored(80, 89)], &bindings),
+        (vec![Some('a')], 1),
+        "the body map names another blob than that of the one history"
+    );
+    assert_eq!(
+        bound_among(&['a'], &[mirrored(80, 88)], &bindings),
+        (vec![Some('a')], 0),
+        "the body map names no blob"
+    );
+    assert_eq!(
+        bound_among(&['a'], &[mirrored(80, 92)], &bindings),
+        (vec![Some('a')], 0)
+    );
 }

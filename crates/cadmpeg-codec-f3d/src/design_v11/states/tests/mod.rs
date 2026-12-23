@@ -509,6 +509,7 @@ fn walk_deleting<'d>(
                 role,
                 current: false,
                 deleted_in: deleted.get(position).copied().flatten(),
+                open: None,
                 kind,
             }
         })

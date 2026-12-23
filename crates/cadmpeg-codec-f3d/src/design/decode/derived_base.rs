@@ -18,7 +18,7 @@ use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use std::collections::HashSet;
 
-use super::component_items::{local, registered, zeros};
+use super::component_items::{local, names_any, registered, zeros};
 use super::meta::{metadata_for_bulk_stream, scan_design_primary_frames, DesignPrimaryFrame};
 
 const MIRROR_COMPONENT: &str = "71BBEDD5-81F8-4585-816B-05908C207204";
@@ -95,7 +95,8 @@ pub(crate) fn mark_derived_base_owners(
 
 /// Record the body run of each `Derived Base Feature` scope that a
 /// component-mirror item owns and whose result bodies its owner and source
-/// pair do not name.
+/// pair do not name. A scope that changes its history and whose frame names
+/// such an item in another form is marked as unread.
 pub(crate) fn mark_derived_base_runs(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
@@ -139,13 +140,24 @@ pub(crate) fn mark_derived_base_runs(
             ) else {
                 continue;
             };
-            scope.derived_base_run = view
-                .child(start, end)
-                .and_then(|frame| derived_base_run(frame.window(), start))
-                .filter(|run| mirrors.contains(&u64::from(run.owner.value)));
+            if let Some(frame) = view.child(start, end) {
+                mark_run(scope, frame.window(), start, &mirrors);
+            }
         }
     }
     Ok(())
+}
+
+/// Records what `frame`, the frame of `scope` at stream offset `start`, names
+/// of the component-mirror items `mirrors`.
+fn mark_run(scope: &mut DesignParameterScope, frame: &[u8], start: usize, mirrors: &HashSet<u64>) {
+    scope.derived_base_run =
+        derived_base_run(frame, start).filter(|run| mirrors.contains(&u64::from(run.owner.value)));
+    let state = scope.history_state_id();
+    scope.component_unread = scope.derived_base_run.is_none()
+        && scope.derived_base_owner.is_none()
+        && (state.is_none() || state != scope.previous_history_state_id())
+        && names_any(frame, mirrors);
 }
 
 /// The owner and the result bodies that `frame`, which starts at stream

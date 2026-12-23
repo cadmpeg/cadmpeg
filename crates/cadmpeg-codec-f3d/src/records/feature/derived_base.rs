@@ -166,33 +166,51 @@ pub(crate) struct DesignDerivedBaseRun {
     pub(crate) results: Vec<Located<u32>>,
 }
 
-/// The sizes of a body element: a plain or a typed local reference and four
-/// zero bytes.
-const BODY_ELEMENTS: [u64; 2] = [15, 55];
+/// The size of a body element with a plain local reference: the reference and
+/// four zero bytes.
+const BODY_ELEMENT: u64 = 15;
+
+/// How much longer a typed local reference is than a plain one.
+const TYPED: u64 = 40;
 
 impl DesignDerivedBaseRun {
-    /// Whether the references are at the positions of one element form in the
-    /// frame at `byte_offset`, before `end`.
+    /// Whether the references are at the positions of a run of plain and typed
+    /// elements in the frame at `byte_offset`, before `end`.
     pub(crate) fn frame_holds(&self, byte_offset: u64, end: u64) -> bool {
         use crate::layout::derived_base_source_pair_prefix as prefix;
 
-        let count = u64_from_index(self.results.len());
-        let holds = |element: u64| {
-            let first = byte_offset.checked_add(u64_from_index(prefix::PARAMETER_BODY_RECORD))?;
-            let at = |index: u64| first.checked_add(index.checked_mul(element)?);
-            for (index, body) in (count..).zip(&self.results) {
-                if body.value == 0 || at(index)? != body.offset {
-                    return None;
-                }
-            }
-            // The byte one and a zero u32 stand between the run and the owner.
-            let owner = at(count.checked_mul(2)?)?.checked_add(5)?;
-            (self.owner.value != 0 && self.owner.offset == owner && owner < end).then_some(())
+        // Whether `elements` plain or typed elements fill `from..to`.
+        let fill = |from: u64, to: u64, elements: u64| {
+            elements
+                .checked_mul(BODY_ELEMENT)
+                .and_then(|plain| to.checked_sub(from)?.checked_sub(plain))
+                .is_some_and(|rest| rest.is_multiple_of(TYPED) && rest / TYPED <= elements)
         };
-        count != 0
-            && BODY_ELEMENTS
-                .into_iter()
-                .any(|element| holds(element).is_some())
+        let Some(start) = byte_offset.checked_add(u64_from_index(prefix::PARAMETER_BODY_RECORD))
+        else {
+            return false;
+        };
+        // The byte one and a zero u32 stand between the run and the owner.
+        let Some(run_end) = self.owner.offset.checked_sub(5) else {
+            return false;
+        };
+        let Some(first) = self.results.first() else {
+            return false;
+        };
+        let ends = self
+            .results
+            .iter()
+            .skip(1)
+            .map(|body| body.offset)
+            .chain([run_end]);
+        self.owner.value != 0
+            && self.owner.offset < end
+            && fill(start, first.offset, u64_from_index(self.results.len()))
+            && self
+                .results
+                .iter()
+                .zip(ends)
+                .all(|(body, end)| body.value != 0 && fill(body.offset, end, 1))
     }
 }
 

@@ -1311,6 +1311,10 @@ pub(crate) struct DesignParameterScope {
     /// The timeline item that creates the component of the scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) component_item: Option<super::component_item::DesignComponentItem>,
+    /// A PCB or component-mirror item can own the scope, and the record that
+    /// names the item does not read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) component_unread: bool,
     /// Per-file dynamic class tag of the paired header.
     pub(crate) paired_class_tag: DesignClassTag,
     /// Byte offset of the paired indexed record header.
@@ -1951,6 +1955,9 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_component_item"
     )]
     component_item: Option<super::component_item::DesignComponentItem>,
+    /// Whether the record that names the item of the component does not read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    component_unread: bool,
     /// Exact point-and-direction construction carried by a `Hole` scope.
     #[serde(
         default,
@@ -3446,7 +3453,13 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
                 "component_item disagrees with scope".into(),
             ));
         }
+        if wire.component_unread && wire.component_item.is_some() {
+            return Err(DesignParameterScopePayloadError(
+                "component_unread with a component_item".into(),
+            ));
+        }
         admitted.component_item = wire.component_item;
+        admitted.component_unread = wire.component_unread;
         Ok(admitted)
     }
 }
@@ -3562,6 +3575,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             derived_base_source: scope.derived_base_source,
             derived_base_run: scope.derived_base_run,
             component_item: scope.component_item,
+            component_unread: scope.component_unread,
             hole_construction: None,
             hole_extent: None,
             sketch_entity: None,
@@ -4144,6 +4158,7 @@ impl DesignParameterScope {
             derived_base_source: None,
             derived_base_run: None,
             component_item: None,
+            component_unread: false,
             paired_class_tag: draft.paired_class_tag,
             paired_byte_offset: draft.paired_byte_offset,
         };
