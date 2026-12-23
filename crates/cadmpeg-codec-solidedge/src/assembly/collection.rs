@@ -59,6 +59,17 @@ pub(super) fn listing(bytes: &[u8]) -> Listing<'_> {
     }
 }
 
+/// The object identifiers of the list of form 3 whose form byte stands at
+/// `form_at`. `None` for another form, for no entry and where an entry does not
+/// fit.
+pub(crate) fn flagged_objects(bytes: &[u8], form_at: usize) -> Option<Vec<u32>> {
+    let found = listing(bytes.get(form_at.checked_sub(header::FORM)?..)?);
+    let complete = bytes.get(form_at) == Some(&FORM_FLAGGED)
+        && found.declared > 0
+        && found.entries.len() == found.declared;
+    complete.then(|| found.entries.iter().map(|entry| entry.object).collect())
+}
+
 fn counted(bytes: &[u8], declared: usize) -> Vec<Entry<'_>> {
     let mut entries = Vec::new();
     let mut at = header::LEN;
@@ -117,7 +128,7 @@ fn flagged_entry(bytes: &[u8], index: usize, at: usize) -> Option<(Entry<'_>, us
 
 #[cfg(test)]
 mod tests {
-    use super::{listing, Entry};
+    use super::{flagged_objects, listing, Entry};
 
     fn head(form: u8, count: u32) -> Vec<u8> {
         let mut bytes = vec![0; 16];
@@ -182,6 +193,23 @@ mod tests {
         assert_eq!(found.entries, [entry(20, b"")]);
         assert_eq!(found.assumed_form, Some(2));
         assert_eq!(listing(&head(2, 0)).assumed_form, None);
+    }
+
+    #[test]
+    fn a_list_inside_an_object_reads_only_when_it_is_complete() {
+        let mut bytes = vec![7; 9];
+        bytes.extend_from_slice(&head(3, 2));
+        bytes.push(0b10);
+        bytes.extend_from_slice(&20_u32.to_le_bytes());
+        bytes.extend_from_slice(b"\x10a:1\0");
+        bytes.extend_from_slice(&21_u32.to_le_bytes());
+        assert_eq!(flagged_objects(&bytes, 24), Some(vec![20, 21]));
+        assert_eq!(flagged_objects(&bytes[..bytes.len() - 1], 24), None);
+        assert_eq!(flagged_objects(&bytes, 14), None);
+        assert_eq!(flagged_objects(&bytes, usize::MAX), None);
+        bytes[24] = 1;
+        assert_eq!(flagged_objects(&bytes, 24), None);
+        assert_eq!(flagged_objects(&head(3, 0), 15), None);
     }
 
     #[test]

@@ -297,6 +297,37 @@ fn a_mirror_group_replaces_the_parts_of_its_result_group() {
 }
 
 #[test]
+fn a_mirror_group_stands_for_its_parts_and_their_result_group() {
+    let apart = |objects: &[Object]| {
+        let Navigator::Features { sections, .. } = read(objects, navigator) else {
+            panic!("expected chain order");
+        };
+        sections.apart
+    };
+    let mut direct = holes();
+    direct.push(plane());
+    assert_eq!(apart(&direct), Vec::<u32>::new());
+    direct.push(mirror_group(
+        400,
+        result_list(85, (5, 13), &[10]),
+        &[40],
+        40,
+    ));
+    assert_eq!(apart(&direct), vec![10]);
+
+    let mut nested = holes();
+    nested.push(plane());
+    nested.push(result_group(410, (5, 13), &[20, 10]));
+    nested.push(mirror_group(
+        400,
+        result_list(85, (5, 13), &[410]),
+        &[40],
+        40,
+    ));
+    assert_eq!(apart(&nested), vec![10, 20, 410]);
+}
+
+#[test]
 fn a_mirror_group_that_contradicts_the_chain_leaves_its_parts_in_the_order() {
     for (results, seeds, previous) in [
         (&[20][..], &[40][..], 40),

@@ -52,6 +52,21 @@ impl Placed {
             .collect()
     }
 
+    /// The objects that the mirror groups stand for: the parts that each one
+    /// created, and the group that holds those parts.
+    pub(super) fn replaced(&self, cluster: &Cluster<'_>, types: &TypeTable) -> Vec<u32> {
+        let holders = self
+            .mirrors
+            .keys()
+            .filter_map(|&id| result_group(cluster, types, &cluster.object(id)?));
+        self.mirrors
+            .values()
+            .flatten()
+            .copied()
+            .chain(holders)
+            .collect()
+    }
+
     /// The listed feature that a rollback position at `id` names: the last
     /// member of a pattern group, or the mirror group that created a part.
     pub(super) fn last_feature(&self, id: u32) -> u32 {

@@ -27,7 +27,7 @@
 //! `R` maps a row vector `p` to `p R + t`; CADIR applies a transform to a
 //! column vector, so its linear rows are the columns of `R`.
 
-mod collection;
+pub(crate) mod collection;
 mod pattern;
 mod visibility;
 
