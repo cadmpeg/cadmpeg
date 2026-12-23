@@ -1882,6 +1882,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut design.design_parameter_scopes,
         &occurrence_paths,
     );
+    losses.extend(crate::history::combine_tools::tool_occurrence_losses(
+        &design.design_body_recipe_operands,
+        &prereqs.design_component_naming_spaces,
+        &prereqs.design_component_occurrences,
+        products.occurrences,
+    ));
     losses.extend(crate::design::components::placed::read(
         &mut design.design_parameter_scopes,
         &timeline_scopes,
@@ -2609,11 +2615,6 @@ fn extend_related_design_records(
         geometry.persistent_subentity_tags,
         &design.design_parameter_scopes,
     );
-    profile_losses.extend(crate::history::linked_states::inferred_history_losses(
-        &design.design_body_recipe_operands,
-        &design.design_parameter_scopes,
-        &design.asm_histories,
-    ));
     if cadmpeg_core::parallelism() > 1 && design.asm_histories.len() > 1 {
         let histories = &design.asm_histories;
         crate::scoped::ordered(histories.len(), |index| {
@@ -2636,11 +2637,12 @@ fn extend_related_design_records(
         let (extrude_res, body_recipe_res, edge_res, owner_sources_res) = crate::scoped::scope(
             |scope| {
                 let h_body = scope.spawn(move || {
-                    crate::history::body_recipe_operands::bind_body_recipe_operand_history_candidates(
+                    crate::history::combine_tools::bind_body_operands(
                         body_operands,
                         recipes,
                         scopes,
-                        crate::history::binding_histories::BindingHistories::Shared(histories),
+                        naming_spaces,
+                        histories,
                     )
                 });
                 let h_extrude = scope.spawn(move || {
@@ -2704,13 +2706,13 @@ fn extend_related_design_records(
         extrude_res?;
         (body_recipe_res, edge_res, owner_sources_res)
     } else {
-        let body_recipe_res =
-            crate::history::body_recipe_operands::bind_body_recipe_operand_history_candidates(
-                &mut design.design_body_recipe_operands,
-                &prereqs.construction_recipes,
-                &design.design_parameter_scopes,
-                crate::history::binding_histories::BindingHistories::Shared(&design.asm_histories),
-            );
+        let body_recipe_res = crate::history::combine_tools::bind_body_operands(
+            &mut design.design_body_recipe_operands,
+            &prereqs.construction_recipes,
+            &design.design_parameter_scopes,
+            &prereqs.design_component_naming_spaces,
+            &design.asm_histories,
+        );
         crate::design::decode::operands::extrude_selections::bind_extrude_selection_identities(
             &mut design.design_extrude_selection_members,
             &design.design_construction_operand_identities,
@@ -2743,7 +2745,7 @@ fn extend_related_design_records(
         )?;
         (body_recipe_res, Ok(operands), Ok(owner_sources))
     };
-    profile_losses.extend(body_recipe_res?);
+    profile_losses.extend(body_recipe_res?.into_iter().map(|(_, loss)| loss));
     design.design_edge_operands = edge_res?;
     let mut scope_history_losses = Vec::new();
     let mut scope_histories = crate::history::scope_histories::bind_scope_histories(
