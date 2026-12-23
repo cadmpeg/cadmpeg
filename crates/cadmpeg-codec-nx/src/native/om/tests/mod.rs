@@ -134,8 +134,8 @@ fn om_offset_store_values_precede_unique_product_anchor() {
 
 #[test]
 fn data_block_control_form_route_projects_fixture() {
-    let container =
-        crate::test_support::test_prt::ug_part_container(offset_only_indexed_om_section());
+    let file = crate::test_support::test_prt::ug_part_prt(offset_only_indexed_om_section());
+    let container = crate::container::scan_bytes(file.as_slice()).expect("control form fixture");
     container.indexed_om_sections();
     let forms = crate::test_support::with_decode_context(|ctx| {
         super::data_block_control_forms(ctx, &container)
@@ -242,9 +242,11 @@ fn part_color_route_projects_complete_palette() {
 #[test]
 fn data_block_control_reference_route_projects_fixture() {
     let control = [0xe0, 0, 0, 0, 1, 0xc0, 0, 0, 1];
-    let container = crate::test_support::test_prt::ug_part_container(
+    let file = crate::test_support::test_prt::ug_part_prt(
         offset_only_indexed_om_section_with_control(&control),
     );
+    let container =
+        crate::container::scan_bytes(file.as_slice()).expect("control reference fixture");
     container.indexed_om_sections();
     let references = crate::test_support::with_decode_context(|ctx| {
         super::data_block_control_references(ctx, &container)
@@ -406,7 +408,9 @@ fn data_block_control_index_value_resolves_in_range_target() {
     let control = [0, 0, 7, 0, 0, 0, 0x20, 0x10, 0, 0];
     let at = find(&section, &control).expect("control prefix in synthetic section");
     section[at + 2..at + 6].copy_from_slice(&1u32.to_le_bytes());
-    let container = crate::test_support::test_prt::ug_part_container(section);
+    let file = crate::test_support::test_prt::ug_part_prt(section);
+    let container =
+        crate::container::scan_bytes(file.as_slice()).expect("in-range control target fixture");
     container.indexed_om_sections();
     let values = crate::test_support::with_decode_context(|ctx| {
         super::data_block_control_index_values(ctx, &container)

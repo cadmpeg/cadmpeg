@@ -219,7 +219,8 @@ fn container_reuses_materialized_indexed_sections_for_borrowed_input() {
 #[test]
 fn container_reuses_borrowed_offset_store_block_index() {
     let section = offset_only_indexed_om_section_with_index_values();
-    let container = crate::test_support::test_prt::ug_part_container(section);
+    let file = crate::test_support::test_prt::ug_part_prt(section);
+    let container = crate::container::scan_bytes(file.as_slice()).unwrap();
     let _ = container.indexed_om_sections();
     let first = container
         .cached_offset_data_block_bytes()

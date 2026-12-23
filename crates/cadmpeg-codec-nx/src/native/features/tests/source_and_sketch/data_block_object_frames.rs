@@ -14,7 +14,9 @@ fn data_block_object_frame_route_admits_fixture() {
         &[(&[0xff; 4], "EXTRUDE", Vec::new())],
         &store_records,
     );
-    let container = crate::test_support::test_prt::ug_part_container(payload);
+    let file = crate::test_support::test_prt::ug_part_prt(payload);
+    let container = crate::container::scan_bytes(file.as_slice())
+        .expect("synthetic data block object frame container");
     container.indexed_om_sections();
     let records =
         crate::test_support::with_decode_context(|ctx| data_block_object_frames(ctx, &container))
