@@ -28,6 +28,7 @@ use clap::Args;
 use super::features::status_text;
 use super::semantic::{self, scope_choices, Cell, ScopeChoice, Table};
 use crate::application::refusal::ApplicationError;
+use crate::design_projection::feature_name;
 
 const HEADER: &[&str] = &[
     "scope",
@@ -238,7 +239,7 @@ fn base_text(content: Option<&StateContent>) -> Option<String> {
     })
 }
 
-fn position_text(position: &Position) -> String {
+pub(super) fn position_text(position: &Position) -> String {
     match position {
         Position::Start(id) => format!("start:{}", id.as_str()),
         Position::After(member) => format!("after:{}", member_text(member)),
@@ -264,14 +265,6 @@ fn position_feature(position: &Position) -> Option<&str> {
         Position::After(Member::Feature(id)) => Some(id.as_str()),
         Position::After(Member::Container(_)) | Position::Start(_) => None,
     }
-}
-
-fn feature_name<'a>(ir: &'a CadIr, id: &str) -> Option<&'a str> {
-    ir.design
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == id)
-        .and_then(|feature| feature.name.as_deref())
 }
 
 struct Ranks {

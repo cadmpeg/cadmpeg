@@ -5,19 +5,10 @@ use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use serde_json::Value;
 
-fn bundle(kind: &str, parameters: &Value) -> Vec<u8> {
-    review::edit(&fixture("plate-fillet"), |path, value| {
-        if path.ends_with("/features.json") {
-            value["features"][2]["featureType"] = json!(kind);
-            value["features"][2]["parameters"] = parameters.clone();
-        }
-    })
-}
-
 #[test]
 fn offset_surface_copies_faces_with_signed_distance() {
     for (reverse, distance) in [(false, 2.0), (true, -2.0)] {
-        let result = review::decode(&bundle(
+        let result = review::decode(&review::plate_bundle(
             "offsetSurface",
             &json!([
                 {"parameterId":"surfacesAndFaces","queries":[{"deterministicIds":["surface-face"]}]},
@@ -38,7 +29,7 @@ fn offset_surface_copies_faces_with_signed_distance() {
 
 #[test]
 fn blind_surface_extension_states_distance_and_tangent_propagation() {
-    let result = review::decode(&bundle(
+    let result = review::decode(&review::plate_bundle(
         "extendSurface",
         &json!([
             {"parameterId":"entities","queries":[{"deterministicIds":["surface-edge"]}]},
@@ -73,7 +64,7 @@ fn surface_network_and_ruled_controls_keep_native_parameters_with_named_loss() {
         ),
         ("ruledSurface", "onshape/surface.ruled-frame-unsupported"),
     ] {
-        let result = review::decode(&bundle(
+        let result = review::decode(&review::plate_bundle(
             kind,
             &json!([
                 {"parameterId":"surfaceOperationType","value":"NEW"}
@@ -230,7 +221,7 @@ fn absent_surface_controls_refuse_without_default_assumptions() {
                 .as_array_mut()
                 .unwrap()
                 .retain(|parameter| parameter["parameterId"] != *key);
-            let result = review::decode(&bundle(kind, &parameters));
+            let result = review::decode(&review::plate_bundle(kind, &parameters));
             assert_eq!(
                 review::design_operation(result.ir(), "Corner round")["kind"],
                 "unresolved"
@@ -253,7 +244,7 @@ fn malformed_surface_records_keep_unresolved_loss() {
         let mut parameters = surface_parameters(kind);
         let duplicate = parameters[0].clone();
         parameters.as_array_mut().unwrap().push(duplicate);
-        let result = review::decode(&bundle(kind, &parameters));
+        let result = review::decode(&review::plate_bundle(kind, &parameters));
         assert_eq!(
             review::design_operation(result.ir(), "Corner round")["kind"],
             "unresolved"
@@ -270,7 +261,7 @@ fn malformed_surface_records_keep_unresolved_loss() {
 fn reversed_extension_keeps_unresolved_loss() {
     let mut parameters = surface_parameters("extendSurface");
     parameters[3]["value"] = json!(true);
-    let result = review::decode(&bundle("extendSurface", &parameters));
+    let result = review::decode(&review::plate_bundle("extendSurface", &parameters));
     assert_eq!(
         review::design_operation(result.ir(), "Corner round")["kind"],
         "unresolved"

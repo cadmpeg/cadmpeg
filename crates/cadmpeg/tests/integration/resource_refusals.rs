@@ -4,10 +4,11 @@
 use cadmpeg_core::serde_erase::json;
 use std::fs;
 
-use assert_cmd::Command;
 use cadmpeg_ir::CadIr;
 use serde_json::Value;
 use tempfile::tempdir;
+
+use crate::binary_support::{cadmpeg, read_json, success_json};
 
 fn assert_resource_report(value: &Value, command: &str) {
     assert_eq!(value["ir_version"], cadmpeg_ir::IR_VERSION);
@@ -41,8 +42,7 @@ fn check_json_reports_a_tiny_input_policy_refusal() {
     let directory = tempdir().unwrap();
     let input = directory.path().join("input.cadir.json");
     fs::write(&input, b"12345").unwrap();
-    let output = Command::cargo_bin("cadmpeg")
-        .unwrap()
+    let output = cadmpeg()
         .args([
             "check",
             input.to_str().unwrap(),
@@ -82,7 +82,7 @@ fn report_files_retain_resource_refusals_without_writing_artifacts() {
         let artifact = directory
             .path()
             .join(format!("{command}-output.cadir.json"));
-        let mut process = Command::cargo_bin("cadmpeg").unwrap();
+        let mut process = cadmpeg();
         process.args([command, input.to_str().unwrap()]);
         if command == "diff" {
             process.arg(&input).args(["--from-a", "cadir"]);
@@ -109,7 +109,7 @@ fn report_files_retain_resource_refusals_without_writing_artifacts() {
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(2), "{command}");
-        let value: Value = json::from_slice(&fs::read(&report).unwrap()).unwrap();
+        let value: Value = read_json(&report);
         assert_resource_report(&value, command);
         if matches!(command, "dump" | "convert") {
             assert!(output.stdout.is_empty(), "{command}");
@@ -128,8 +128,7 @@ fn check_resource_report_works_without_json_stdout() {
     let input = directory.path().join("input.cadir.json");
     let report = directory.path().join("check-report.json");
     fs::write(&input, b"12345").unwrap();
-    let output = Command::cargo_bin("cadmpeg")
-        .unwrap()
+    let output = cadmpeg()
         .args([
             "check",
             input.to_str().unwrap(),
@@ -144,7 +143,7 @@ fn check_resource_report_works_without_json_stdout() {
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
-    let value: Value = json::from_slice(&fs::read(report).unwrap()).unwrap();
+    let value: Value = read_json(report);
     assert_resource_report(&value, "check");
 }
 
@@ -164,7 +163,7 @@ fn codec_failures_write_one_envelope_for_each_reporting_command() {
             let report = directory
                 .path()
                 .join(format!("{command}-{right_fails}-report.json"));
-            let mut process = Command::cargo_bin("cadmpeg").unwrap();
+            let mut process = cadmpeg();
             process.arg(command);
             if command == "diff" {
                 if right_fails {
@@ -196,7 +195,7 @@ fn codec_failures_write_one_envelope_for_each_reporting_command() {
                 .output()
                 .unwrap();
             assert_eq!(output.status.code(), Some(2));
-            let value: Value = json::from_slice(&fs::read(report).unwrap()).unwrap();
+            let value: Value = read_json(report);
             assert_eq!(value["command"], command);
             assert_eq!(value["status"], "failed");
             assert_eq!(value["refusal"]["stage"], "decode");
@@ -222,8 +221,7 @@ fn binary_stdout_guard_writes_the_requested_refusal_report() {
     let input = directory.path().join("input.cadir.json");
     fs::write(&input, CadIr::empty().to_canonical_json().unwrap()).unwrap();
     let report = directory.path().join("binary-stdout-report.json");
-    let output = Command::cargo_bin("cadmpeg")
-        .unwrap()
+    let output = cadmpeg()
         .args([
             "convert",
             input.to_str().unwrap(),
@@ -236,7 +234,7 @@ fn binary_stdout_guard_writes_the_requested_refusal_report() {
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
-    let value: Value = json::from_slice(&fs::read(report).unwrap()).unwrap();
+    let value: Value = read_json(report);
     assert_eq!(value["status"], "failed");
     assert_eq!(value["refusal"]["code"], "binary_stdout_rejected");
     assert_eq!(value["refusal"]["stage"], "plan");
@@ -253,8 +251,7 @@ fn an_unopenable_report_directory_is_refused_before_the_decode() {
         .join("missing-directory")
         .join("report.json");
     fs::write(&input, b"12345").unwrap();
-    let output = Command::cargo_bin("cadmpeg")
-        .unwrap()
+    let output = cadmpeg()
         .args([
             "check",
             input.to_str().unwrap(),
@@ -287,8 +284,7 @@ fn diff_refusal_report_cannot_replace_either_input() {
     }
     for limit in ["4".to_owned(), text.len().to_string()] {
         for report in [&left, &right] {
-            Command::cargo_bin("cadmpeg")
-                .unwrap()
+            cadmpeg()
                 .args([
                     "diff",
                     left.to_str().unwrap(),
@@ -316,21 +312,15 @@ fn input_byte_override_admits_the_exact_file_length() {
     let input = directory.path().join("input.cadir.json");
     let text = CadIr::empty().to_canonical_json().unwrap();
     fs::write(&input, &text).unwrap();
-    let output = Command::cargo_bin("cadmpeg")
-        .unwrap()
-        .args([
-            "check",
-            input.to_str().unwrap(),
-            "--json",
-            "--limits",
-            "service",
-            "--max-input-bytes",
-            &text.len().to_string(),
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(0));
-    let value: Value = json::from_slice(&output.stdout).unwrap();
+    let value = success_json(cadmpeg().args([
+        "check",
+        input.to_str().unwrap(),
+        "--json",
+        "--limits",
+        "service",
+        "--max-input-bytes",
+        &text.len().to_string(),
+    ]));
     assert_eq!(value["status"], "ok");
     assert!(value["refusal"].is_null());
 }
@@ -348,8 +338,7 @@ fn check_json_retains_semantic_decode_refusals() {
         (&unsupported, "step", "unsupported_dialect"),
     ] {
         let report = directory.path().join(format!("{code}-report.json"));
-        let output = Command::cargo_bin("cadmpeg")
-            .unwrap()
+        let output = cadmpeg()
             .args([
                 "check",
                 input.to_str().unwrap(),
@@ -367,7 +356,7 @@ fn check_json_retains_semantic_decode_refusals() {
         assert_eq!(value["status"], "refused");
         assert_eq!(value["refusal"]["stage"], "decode");
         assert_eq!(value["refusal"]["code"], code);
-        let saved: Value = json::from_slice(&fs::read(report).unwrap()).unwrap();
+        let saved: Value = read_json(report);
         assert_eq!(saved, value);
     }
 }
@@ -377,8 +366,7 @@ fn inspect_container_json_retains_resource_evidence() {
     let directory = tempdir().unwrap();
     let input = directory.path().join("input.bin");
     fs::write(&input, b"12345").unwrap();
-    let output = Command::cargo_bin("cadmpeg")
-        .unwrap()
+    let output = cadmpeg()
         .args([
             "inspect",
             "container",

@@ -42,6 +42,16 @@ pub(crate) fn edit(bytes: &[u8], mut edit: impl FnMut(&str, &mut Value)) -> Vec<
         }
     })
 }
+/// The `plate-fillet` bundle with its third feature replaced by `kind` and
+/// `parameters`.
+pub(crate) fn plate_bundle(kind: &str, parameters: &Value) -> Vec<u8> {
+    edit(&super::fixture("plate-fillet"), |path, value| {
+        if path.ends_with("/features.json") {
+            value["features"][2]["featureType"] = json!(kind);
+            value["features"][2]["parameters"] = parameters.clone();
+        }
+    })
+}
 pub(crate) fn decode(bytes: &[u8]) -> DecodeResult {
     super::codec()
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())

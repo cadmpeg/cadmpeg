@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 
+use crate::binary_support::cadmpeg;
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
@@ -575,10 +576,6 @@ fn feature_text(ir: &CadIr, name: &str) -> String {
         .to_owned()
 }
 
-fn cadmpeg() -> assert_cmd::Command {
-    crate::binary_support::cadmpeg()
-}
-
 fn write_bytes(name: &str, bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(name);
@@ -778,30 +775,31 @@ fn edit_to_usd_refuses_a_parameter_edit() {
     refuse_parameter_edit("out.usd");
 }
 
-#[test]
-fn edit_set_writes_the_recomputed_solidcraft_parameters() {
-    let (dir, _) = write_bytes("source.f3d", &fixture());
-    let params = query(dir.path(), &["query", "params", "source.f3d"]);
+/// The ids of `w` and `d` in `source`, and the dependents table of `w`.
+fn width_and_dependents(dir: &std::path::Path, source: &str) -> ([String; 2], String) {
+    let params = query(dir, &["query", "params", source]);
     let (header, rows) = table(&params);
-    let width_id = column(&header, row_named(&header, &rows, "w"), "id").to_owned();
-    let depth_id = column(&header, row_named(&header, &rows, "d"), "id").to_owned();
-    let dependents = query(
-        dir.path(),
-        &["query", "dependents", "source.f3d", "--parameter", "w"],
-    );
-    let (dependent_header, dependent_rows) = table(&dependents);
-    let feature_ids: Vec<String> = dependent_rows
-        .iter()
-        .filter(|row| column(&dependent_header, row, "kind") == "feature")
-        .map(|row| column(&dependent_header, row, "id").to_owned())
-        .collect();
-    assert!(feature_ids.len() >= 2, "{dependents}");
-    let output = dir.path().join("edited.sc");
+    let ids =
+        ["w", "d"].map(|name| column(&header, row_named(&header, &rows, name), "id").to_owned());
+    let dependents = query(dir, &["query", "dependents", source, "--parameter", "w"]);
+    (ids, dependents)
+}
+
+/// Sets `w` of `source` to 30 mm, writing `edited.sc`. The command report must
+/// state the edit, the recompute of `d`, `feature_ids` among the affected
+/// features and a stale state.
+#[track_caller]
+fn set_width_30mm(
+    dir: &std::path::Path,
+    source: &str,
+    [width_id, depth_id]: [&str; 2],
+    feature_ids: &[String],
+) {
     let asserted = cadmpeg()
-        .current_dir(dir.path())
+        .current_dir(dir)
         .args([
             "edit",
-            "source.f3d",
+            source,
             "--set",
             "w=30mm",
             "-o",
@@ -814,13 +812,13 @@ fn edit_set_writes_the_recomputed_solidcraft_parameters() {
     let value = json_stdout(&asserted);
     assert_eq!(value["command"], "edit");
     assert_eq!(value["status"], "ok");
-    let applied = entry(&value["edit"]["applied_edits"], "parameter", &width_id);
+    let applied = entry(&value["edit"]["applied_edits"], "parameter", width_id);
     assert_cached(&applied["old_value"], 20.0);
     assert_eq!(number(&applied["new_value"]["value"]), 30.0);
     let driven = entry(
         &value["edit"]["recomputed_parameters"],
         "parameter",
-        &depth_id,
+        depth_id,
     );
     assert_cached(&driven["old_value"], 45.0);
     assert_cached(&driven["new_value"], 65.0);
@@ -828,7 +826,7 @@ fn edit_set_writes_the_recomputed_solidcraft_parameters() {
     let affected = value["edit"]["affected_features"]
         .as_array()
         .expect("affected_features");
-    for id in &feature_ids {
+    for id in feature_ids {
         assert!(
             affected.iter().any(|item| item["id"].as_str() == Some(id)),
             "{affected:?} missing {id}"
@@ -841,17 +839,37 @@ fn edit_set_writes_the_recomputed_solidcraft_parameters() {
         states.iter().any(|state| state["new_status"] == "stale"),
         "{states:?}"
     );
-    assert!(output.is_file());
-    let written = query(dir.path(), &["query", "params", "edited.sc"]);
+}
+
+/// `file` states these values of `w` and `d`.
+#[track_caller]
+fn assert_w_and_d(dir: &std::path::Path, file: &str, w: &str, d: &str) {
+    let written = query(dir, &["query", "params", file]);
     let (header, rows) = table(&written);
-    assert_eq!(
-        column(&header, row_named(&header, &rows, "w"), "value"),
-        "30"
+    assert_eq!(column(&header, row_named(&header, &rows, "w"), "value"), w);
+    assert_eq!(column(&header, row_named(&header, &rows, "d"), "value"), d);
+}
+
+#[test]
+fn edit_set_writes_the_recomputed_solidcraft_parameters() {
+    let (dir, _) = write_bytes("source.f3d", &fixture());
+    let ([width_id, depth_id], dependents) = width_and_dependents(dir.path(), "source.f3d");
+    let (dependent_header, dependent_rows) = table(&dependents);
+    let feature_ids: Vec<String> = dependent_rows
+        .iter()
+        .filter(|row| column(&dependent_header, row, "kind") == "feature")
+        .map(|row| column(&dependent_header, row, "id").to_owned())
+        .collect();
+    assert!(feature_ids.len() >= 2, "{dependents}");
+    set_width_30mm(
+        dir.path(),
+        "source.f3d",
+        [&width_id, &depth_id],
+        &feature_ids,
     );
-    assert_eq!(
-        column(&header, row_named(&header, &rows, "d"), "value"),
-        "65"
-    );
+    let output = dir.path().join("edited.sc");
+    assert!(output.is_file());
+    assert_w_and_d(dir.path(), "edited.sc", "30", "65");
 }
 
 #[test]
@@ -876,16 +894,7 @@ fn edit_config_writes_the_wide_override() {
     assert_eq!(value["command"], "edit");
     assert_eq!(value["status"], "ok");
     assert!(output.is_file());
-    let written = query(dir.path(), &["query", "params", "switched.sc"]);
-    let (header, rows) = table(&written);
-    assert_eq!(
-        column(&header, row_named(&header, &rows, "w"), "value"),
-        "35"
-    );
-    assert_eq!(
-        column(&header, row_named(&header, &rows, "d"), "value"),
-        "75"
-    );
+    assert_w_and_d(dir.path(), "switched.sc", "35", "75");
 }
 
 #[cfg(feature = "step")]
@@ -1057,14 +1066,7 @@ fn edit_set_rewrites_a_solidcraft_file() {
             .any(|name| name.starts_with("cache/")),
         "the edited container starts with a model cache"
     );
-    let params = query(dir.path(), &["query", "params", "part.sc"]);
-    let (header, rows) = table(&params);
-    let width_id = column(&header, row_named(&header, &rows, "w"), "id").to_owned();
-    let depth_id = column(&header, row_named(&header, &rows, "d"), "id").to_owned();
-    let dependents = query(
-        dir.path(),
-        &["query", "dependents", "part.sc", "--parameter", "w"],
-    );
+    let ([width_id, depth_id], dependents) = width_and_dependents(dir.path(), "part.sc");
     let (dependent_header, dependent_rows) = table(&dependents);
     let feature_ids: Vec<String> = ["Sketch", "Extrude1"]
         .into_iter()
@@ -1083,51 +1085,8 @@ fn edit_set_rewrites_a_solidcraft_file() {
             .to_owned()
         })
         .collect();
+    set_width_30mm(dir.path(), "part.sc", [&width_id, &depth_id], &feature_ids);
     let output = dir.path().join("edited.sc");
-    let asserted = cadmpeg()
-        .current_dir(dir.path())
-        .args([
-            "edit",
-            "part.sc",
-            "--set",
-            "w=30mm",
-            "-o",
-            "edited.sc",
-            "--report",
-            "-",
-        ])
-        .assert()
-        .success();
-    let value = json_stdout(&asserted);
-    assert_eq!(value["command"], "edit");
-    assert_eq!(value["status"], "ok");
-    let applied = entry(&value["edit"]["applied_edits"], "parameter", &width_id);
-    assert_cached(&applied["old_value"], 20.0);
-    assert_eq!(number(&applied["new_value"]["value"]), 30.0);
-    let driven = entry(
-        &value["edit"]["recomputed_parameters"],
-        "parameter",
-        &depth_id,
-    );
-    assert_cached(&driven["old_value"], 45.0);
-    assert_cached(&driven["new_value"], 65.0);
-    assert_eq!(value["edit"]["cleared_parameters"], json!([]));
-    let affected = value["edit"]["affected_features"]
-        .as_array()
-        .expect("affected_features");
-    for id in &feature_ids {
-        assert!(
-            affected.iter().any(|item| item["id"].as_str() == Some(id)),
-            "{affected:?} missing {id}"
-        );
-    }
-    let states = value["edit"]["invalidated_states"]
-        .as_array()
-        .expect("invalidated_states");
-    assert!(
-        states.iter().any(|state| state["new_status"] == "stale"),
-        "{states:?}"
-    );
     let edited = std::fs::read(&output).unwrap();
     assert!(
         member_names(&edited)
@@ -1136,16 +1095,7 @@ fn edit_set_rewrites_a_solidcraft_file() {
         "{:?}",
         member_names(&edited)
     );
-    let written = query(dir.path(), &["query", "params", "edited.sc"]);
-    let (header, rows) = table(&written);
-    assert_eq!(
-        column(&header, row_named(&header, &rows, "w"), "value"),
-        "30"
-    );
-    assert_eq!(
-        column(&header, row_named(&header, &rows, "d"), "value"),
-        "65"
-    );
+    assert_w_and_d(dir.path(), "edited.sc", "30", "65");
 }
 
 #[test]

@@ -12,7 +12,7 @@ use cadmpeg_ir::IR_VERSION;
 use predicates::prelude::predicate;
 use tempfile::tempdir;
 
-use crate::binary_support::cadmpeg;
+use crate::binary_support::{assert_refused, cadmpeg, success_json};
 use crate::query_support::write;
 
 fn with_version(mut document: serde_json::Value) -> String {
@@ -130,20 +130,15 @@ fn item_where_runs_before_head_and_projects_matches() {
         .success()
         .stdout("id\tkind\nr8\tcylinder\nr9\tcylinder\n");
 
-    let matches = cadmpeg()
-        .args([
-            "query",
-            "item",
-            file,
-            "model.order",
-            "--where",
-            "kind=cylinder",
-            "--json",
-        ])
-        .output()
-        .unwrap();
-    assert!(matches.status.success());
-    let value: serde_json::Value = json::from_slice(&matches.stdout).unwrap();
+    let value = success_json(cadmpeg().args([
+        "query",
+        "item",
+        file,
+        "model.order",
+        "--where",
+        "kind=cylinder",
+        "--json",
+    ]));
     let ids: Vec<&str> = value["payload"]
         .as_array()
         .unwrap()
@@ -182,8 +177,8 @@ fn item_where_on_an_existing_id_names_the_record() {
     );
     assert!(!stderr.contains("no record"));
 
-    cadmpeg()
-        .args([
+    assert_refused(
+        &[
             "query",
             "item",
             file,
@@ -191,10 +186,9 @@ fn item_where_on_an_existing_id_names_the_record() {
             "gone",
             "--where",
             "kind=plane",
-        ])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("no record in model.picked"));
+        ],
+        &["no record in model.picked"],
+    );
 }
 
 #[test]
@@ -203,29 +197,26 @@ fn item_where_rejects_a_bad_predicate_unknown_arena_and_non_cadir() {
     let path = write_mixed(dir.path());
     let file = path.to_str().unwrap();
 
-    cadmpeg()
-        .args(["query", "item", file, "model.rows", "--where", "kind"])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("PATH=VALUE"));
-    cadmpeg()
-        .args(["query", "item", file, "model.rows", "--where", "a..b=1"])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("empty segment"));
+    assert_refused(
+        &["query", "item", file, "model.rows", "--where", "kind"],
+        &["PATH=VALUE"],
+    );
+    assert_refused(
+        &["query", "item", file, "model.rows", "--where", "a..b=1"],
+        &["empty segment"],
+    );
 
-    cadmpeg()
-        .args([
+    assert_refused(
+        &[
             "query",
             "item",
             file,
             "model.missing",
             "--where",
             "kind=plane",
-        ])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("unknown arena"));
+        ],
+        &["unknown arena"],
+    );
 
     let report = write(
         dir.path(),
@@ -236,18 +227,17 @@ fn item_where_rejects_a_bad_predicate_unknown_arena_and_non_cadir() {
             "refusal": null
         })),
     );
-    cadmpeg()
-        .args([
+    assert_refused(
+        &[
             "query",
             "item",
             report.to_str().unwrap(),
             "model.rows",
             "--where",
             "kind=plane",
-        ])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("command report"));
+        ],
+        &["command report"],
+    );
 }
 
 #[test]
@@ -351,13 +341,12 @@ fn group_reads_stdin_and_rejects_bad_input() {
         .success()
         .stdout(GROUP_TSV);
 
-    cadmpeg()
-        .args(["query", "group", file, "model.rows", "--by", "a..b"])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("empty segment"));
-    cadmpeg()
-        .args([
+    assert_refused(
+        &["query", "group", file, "model.rows", "--by", "a..b"],
+        &["empty segment"],
+    );
+    assert_refused(
+        &[
             "query",
             "group",
             file,
@@ -366,15 +355,13 @@ fn group_reads_stdin_and_rejects_bad_input() {
             "bucket",
             "--where",
             "=plane",
-        ])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("empty path"));
-    cadmpeg()
-        .args(["query", "group", file, "model.nope", "--by", "id"])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("unknown arena"));
+        ],
+        &["empty path"],
+    );
+    assert_refused(
+        &["query", "group", file, "model.nope", "--by", "id"],
+        &["unknown arena"],
+    );
 
     let report = write(
         dir.path(),
@@ -385,18 +372,17 @@ fn group_reads_stdin_and_rejects_bad_input() {
             "refusal": null
         })),
     );
-    cadmpeg()
-        .args([
+    assert_refused(
+        &[
             "query",
             "group",
             report.to_str().unwrap(),
             "model.rows",
             "--by",
             "id",
-        ])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("command report"));
+        ],
+        &["command report"],
+    );
 }
 
 #[test]

@@ -4,6 +4,7 @@
 #![allow(clippy::indexing_slicing)]
 
 use super::bundle::{changed, design_kinds, read};
+use crate::reader::Model;
 use crate::test_support::{fixture, Charge, Loss, Report};
 use cadmpeg_core::json;
 
@@ -18,6 +19,23 @@ fn native(report: &Report) -> Vec<&Loss> {
         .collect()
 }
 
+/// Asserts that the derived feature stayed native and that its one loss states
+/// `reason`.
+#[track_caller]
+fn assert_left_native(model: &Model, report: &Report, reason: &str) {
+    assert_eq!(design_kinds(model)[2], "native", "{:?}", report.losses());
+    let losses = native(report);
+    let [loss] = losses.as_slice() else {
+        panic!("one {NATIVE} loss: {:?}", report.losses());
+    };
+    assert!(loss.detail.contains(reason), "{}", loss.detail);
+    assert!(
+        loss.detail.ends_with("; subject: Derived"),
+        "{}",
+        loss.detail
+    );
+}
+
 #[test]
 fn a_derived_feature_without_a_pinned_reference_stays_native_with_a_loss() {
     let bytes = changed(&fixture("derived"), |path, value| {
@@ -26,24 +44,13 @@ fn a_derived_feature_without_a_pinned_reference_stays_native_with_a_loss() {
         }
     });
     let (model, report) = read(&bytes).unwrap();
-    assert_eq!(design_kinds(&model)[2], "native", "{:?}", report.losses());
+    assert_left_native(
+        &model,
+        &report,
+        "the derived reference has no pinned document/version/element identity",
+    );
     let operation = crate::test_support::review::design_operation(&model.ir, "Derived");
     assert_eq!(operation["kind"], "native");
-    let losses = native(&report);
-    let [loss] = losses.as_slice() else {
-        panic!("one {NATIVE} loss: {:?}", report.losses());
-    };
-    assert!(
-        loss.detail
-            .contains("the derived reference has no pinned document/version/element identity"),
-        "{}",
-        loss.detail
-    );
-    assert!(
-        loss.detail.ends_with("; subject: Derived"),
-        "{}",
-        loss.detail
-    );
 }
 
 #[test]
@@ -57,21 +64,10 @@ fn a_derived_feature_without_a_part_studio_parameter_stays_native_with_a_loss() 
         }
     });
     let (model, report) = read(&bytes).unwrap();
-    assert_eq!(design_kinds(&model)[2], "native", "{:?}", report.losses());
-    let losses = native(&report);
-    let [loss] = losses.as_slice() else {
-        panic!("one {NATIVE} loss: {:?}", report.losses());
-    };
-    assert!(
-        loss.detail
-            .contains("the derived Part Studio reference is not resolved"),
-        "{}",
-        loss.detail
-    );
-    assert!(
-        loss.detail.ends_with("; subject: Derived"),
-        "{}",
-        loss.detail
+    assert_left_native(
+        &model,
+        &report,
+        "the derived Part Studio reference is not resolved",
     );
 }
 
