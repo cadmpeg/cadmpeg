@@ -1008,6 +1008,7 @@ fn bind_occurrences(
                                 .map(crate::records::xref::XrefPlacementTransform::try_from)
                                 .transpose()
                                 .ok()?,
+                            superseded: false,
                         })
                     })
                     .collect::<Vec<_>>();
@@ -1198,6 +1199,7 @@ fn current_pose(
         carrier_record_index: pose.carrier_record_index,
         frame_bytes: pose.frame_bytes.clone().into(),
         transform,
+        superseded: false,
     })
 }
 
@@ -1666,6 +1668,11 @@ pub(crate) fn current_pose_matches(reference: &XrefReference) -> bool {
     let Some(source) = &reference.placement_source else {
         return false;
     };
+    if current.superseded
+        && (source.owner.is_none() || !own_path_chain_is_placement(&current.frame_bytes))
+    {
+        return false;
+    }
     [None, Some(crate::metastream::MODERN_SERIALIZER_MAGIC)]
         .into_iter()
         .filter_map(|magic| component_path_pose(&current.frame_bytes, magic))
@@ -2817,8 +2824,9 @@ struct TwoElementPath {
     role: String,
     legacy_target: Option<(u64, u64)>,
     /// The local owners that the closing occurrence chain names before the
-    /// placement, innermost first. Empty when the chain names no owner.
-    chain_owners: Vec<u64>,
+    /// placement, innermost first. `None` when the record closes in another
+    /// form.
+    chain_owners: Option<Vec<u64>>,
     transform: Option<[[f64; 4]; 4]>,
 }
 
@@ -2855,7 +2863,7 @@ fn two_element_path(body: &[u8], serializer_magic: Option<u32>) -> Option<TwoEle
     let chain_owners = if cross_document_target(document, ROOT_COMPONENT_TYPE_GUID).is_some() {
         closing_chain_owners(body, closed.tail_offset, placement_record_index)
     } else {
-        Vec::new()
+        None
     };
     Some(TwoElementPath {
         placement_record_index,
@@ -2867,13 +2875,22 @@ fn two_element_path(body: &[u8], serializer_magic: Option<u32>) -> Option<TwoEle
 }
 
 /// The local owners that a closing occurrence chain names before
-/// `placement`, innermost first. Empty when the chain does not end with
-/// `placement` or names it alone.
-fn closing_chain_owners(body: &[u8], tail_offset: usize, placement: u64) -> Vec<u64> {
-    match closing_local_prefix(body, tail_offset).as_deref() {
-        Some([owners @ .., last]) if *last == placement => owners.iter().rev().copied().collect(),
-        _ => Vec::new(),
+/// `placement`, innermost first. `None` when the chain does not end with
+/// `placement`.
+fn closing_chain_owners(body: &[u8], tail_offset: usize, placement: u64) -> Option<Vec<u64>> {
+    match closing_local_prefix(body, tail_offset)?.as_slice() {
+        [owners @ .., last] if *last == placement => Some(owners.iter().rev().copied().collect()),
+        _ => None,
     }
+}
+
+/// Whether `body` is an own component path with two elements whose closing
+/// occurrence chain names the placement alone.
+pub(crate) fn own_path_chain_is_placement(body: &[u8]) -> bool {
+    [None, Some(crate::metastream::MODERN_SERIALIZER_MAGIC)]
+        .into_iter()
+        .filter_map(|magic| two_element_path(body, magic))
+        .any(|path| path.chain_owners.is_some_and(|owners| owners.is_empty()))
 }
 
 /// Parse a component-path carrier whose path is one cross-document element and
@@ -2885,7 +2902,7 @@ pub(crate) fn component_path_pose(
     serializer_magic: Option<u32>,
 ) -> Option<ComponentPathPose> {
     let path = two_element_path(body, serializer_magic)?;
-    if !path.chain_owners.is_empty() {
+    if path.chain_owners.is_some_and(|owners| !owners.is_empty()) {
         return None;
     }
     Some(ComponentPathPose {
@@ -3445,15 +3462,13 @@ pub(crate) fn owned_component_path_pose(
     serializer_magic: Option<u32>,
 ) -> Option<OwnedPathPose> {
     if let Some(path) = two_element_path(body, serializer_magic) {
-        if path.chain_owners.is_empty() {
-            return None;
-        }
+        let owner_record_indices = path.chain_owners.filter(|owners| !owners.is_empty())?;
         return Some(OwnedPathPose {
             carrier_record_index: View::u64_le_at(body, 7)?,
             role: path.role,
             legacy_identity: path.legacy_target.map(|(_, identity)| identity),
             placement_record_index: path.placement_record_index,
-            owner_record_indices: path.chain_owners,
+            owner_record_indices,
             transform: path.transform,
             frame_bytes: body.to_vec(),
         });
@@ -3567,8 +3582,33 @@ pub(crate) fn owned_pose_reaches(
     }
 }
 
+/// Whether the `superseded` marks of the owned poses fit the placement: it
+/// states the owner that decides them, and poses with one owner list in one
+/// form have one mark.
+fn owned_marks_match(reference: &XrefReference, owner_stated: bool) -> bool {
+    let chain = |pose: &crate::records::xref::XrefOwnedPose| {
+        (
+            owned_path_states_chain(&pose.frame_bytes),
+            pose.owner_record_indices.clone(),
+        )
+    };
+    let marked = reference
+        .owned_poses
+        .iter()
+        .filter(|pose| pose.superseded)
+        .map(chain)
+        .collect::<HashSet<_>>();
+    marked.is_empty()
+        || (owner_stated
+            && reference
+                .owned_poses
+                .iter()
+                .all(|pose| pose.superseded || !marked.contains(&chain(pose))))
+}
+
 /// Re-read a reference's retained owned poses through the carrier parser and
-/// require each to name this reference's role and placement record.
+/// require each to name this reference's role and placement record, with a
+/// `superseded` mark that fits the placement.
 pub(crate) fn owned_poses_match(reference: &XrefReference) -> bool {
     if reference.owned_poses.is_empty() {
         return true;
@@ -3576,6 +3616,9 @@ pub(crate) fn owned_poses_match(reference: &XrefReference) -> bool {
     let Some(source) = &reference.placement_source else {
         return false;
     };
+    if !owned_marks_match(reference, source.owner.is_some()) {
+        return false;
+    }
     reference.owned_poses.iter().all(|retained| {
         [None, Some(crate::metastream::MODERN_SERIALIZER_MAGIC)]
             .into_iter()

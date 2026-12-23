@@ -299,6 +299,7 @@ fn validation_reads_the_owners_from_the_closing_chain() {
             carrier_record_index: 11,
             frame_bytes: own_path(11, ROLE, 8506, chain, rows).into(),
             transform: Some(rows.try_into().unwrap()),
+            superseded: false,
         });
         reference
     };
@@ -306,4 +307,133 @@ fn validation_reads_the_owners_from_the_closing_chain() {
     assert!(!crate::xref::current_pose_matches(&as_current(&[
         9222, 8506
     ])));
+}
+
+#[test]
+fn validation_checks_the_superseded_mark_against_the_record() {
+    let owner = |target| {
+        Some(crate::records::xref::XrefLocalOwner {
+            target,
+            type_guid: None,
+        })
+    };
+    let marked = |owned_poses: Vec<XrefOwnedPose>| {
+        let mut reference = with_owned(Vec::new(), owned_poses);
+        reference.placement_source.as_mut().unwrap().owner = owner(52);
+        reference.owned_poses[0].superseded = true;
+        reference
+    };
+    let first = || chained(11, &[9222], 20.0);
+    assert!(crate::xref::owned_poses_match(&marked(vec![
+        first(),
+        chained(12, &[9300, 9222], 21.0)
+    ])));
+    // Two poses of one chain have one mark.
+    assert!(!crate::xref::owned_poses_match(&marked(vec![
+        first(),
+        chained(12, &[9222], 21.0)
+    ])));
+    // A placement without an owner decides no chain.
+    let mut without_owner = marked(vec![first()]);
+    without_owner.placement_source.as_mut().unwrap().owner = None;
+    assert!(!crate::xref::owned_poses_match(&without_owner));
+
+    let current = |chain: &[u64]| {
+        let mut reference = with_owned(Vec::new(), Vec::new());
+        reference.placement_source.as_mut().unwrap().owner = owner(52);
+        let rows = translation(20.0, 4.0, 0.0);
+        reference.current_pose = Some(XrefCurrentPose {
+            carrier_record_index: 11,
+            frame_bytes: own_path(11, ROLE, 8506, chain, rows).into(),
+            transform: Some(rows.try_into().unwrap()),
+            superseded: true,
+        });
+        reference
+    };
+    assert!(crate::xref::current_pose_matches(&current(&[8506])));
+    assert!(!crate::xref::current_pose_matches(&current(&[8506, 9222])));
+}
+
+/// Occurrence 9300 places component 51 in the root component 50, and
+/// occurrence 9222 places component 52, which holds the placement, in 51.
+#[test]
+fn the_mark_follows_the_owners_of_a_path_as_far_as_the_path_lists_them() {
+    use crate::design::decode::components::{ComponentDefinition, StreamComponents};
+
+    const STREAM: &str = "f3d:Design/BulkStream.dat";
+    let definition = |root_entity: u64| ComponentDefinition {
+        root_entity,
+        context_uuid: format!("00000000-0000-4000-8000-{root_entity:012}")
+            .try_into()
+            .unwrap(),
+        name: None,
+    };
+    let components = BTreeMap::from([(
+        STREAM.to_owned(),
+        StreamComponents {
+            roots: BTreeMap::from([
+                (1, definition(50)),
+                (2, definition(51)),
+                (3, definition(52)),
+            ]),
+            root_component: Some(1),
+            ..Default::default()
+        },
+    )]);
+    let mut outer = local_carrier(
+        "f3d:Design/BulkStream.dat:design-component-occurrence#9300",
+        9300,
+    );
+    outer.component_record_index = 2;
+    outer.owner_entity = 50;
+    let mut inner = local_carrier(OWNER, 9222);
+    inner.component_record_index = 3;
+    inner.owner_entity = 51;
+    let mut unbound = local_carrier(
+        "f3d:Design/BulkStream.dat:design-component-occurrence#9400",
+        9400,
+    );
+    unbound.component_record_index = 4;
+    let carriers = [outer, inner, unbound];
+    let sources = crate::design::components::LocalComponentSources {
+        hidden_bodies: None,
+        scopes: &[],
+        occurrences: &carriers,
+        paths: &[],
+        components: &components,
+        body_bindings: &[],
+        bodies: None,
+        limits: cadmpeg_core::decode::ResourceLimits::default(),
+    };
+    let instance = [occurrence("f3d:model:occurrence#inner", Some(OWNER), 0.0)];
+    let listed = |owners: &[u64]| owned(11, owners, translation(20.0, 4.0, 0.0));
+    for (pose, superseded) in [
+        // A path with three or more elements lists its owners innermost first
+        // and can omit outer ones.
+        (listed(&[9222]), false),
+        (listed(&[9222, 9300]), false),
+        (listed(&[9300]), true),
+        (chained(11, &[9300, 9222], 20.0), false),
+        (chained(11, &[9222], 20.0), true),
+        (chained(11, &[7, 9222], 20.0), true),
+        // The component that occurrence 9400 places is not known.
+        (chained(11, &[9300, 9400], 20.0), false),
+    ] {
+        for (local, superseded) in [(&instance[..], superseded), (&[], false)] {
+            let mut reference = with_owned(Vec::new(), vec![pose.clone()]);
+            let source = reference.placement_source.as_mut().unwrap();
+            STREAM.clone_into(&mut source.stream);
+            source.owner = Some(crate::records::xref::XrefLocalOwner {
+                target: 52,
+                type_guid: None,
+            });
+            let mut references = [reference];
+            crate::xref_compose::superseded::mark(&mut references, &sources, local);
+            assert_eq!(
+                references[0].owned_poses[0].superseded, superseded,
+                "{:?}",
+                pose.owner_record_indices
+            );
+        }
+    }
 }

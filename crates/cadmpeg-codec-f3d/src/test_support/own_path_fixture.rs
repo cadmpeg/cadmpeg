@@ -85,5 +85,6 @@ pub(crate) fn own_pose(
         frame_bytes: bytes.into(),
         owner_record_indices: pose.owner_record_indices,
         transform: pose.transform.map(|rows| rows.try_into().unwrap()),
+        superseded: false,
     }
 }

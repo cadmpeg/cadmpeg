@@ -119,6 +119,7 @@ fn owned(entity_id: u64, owners: &[u64], world: [[f64; 4]; 4]) -> XrefOwnedPose 
         frame_bytes: bytes.into(),
         owner_record_indices: pose.owner_record_indices,
         transform: pose.transform.map(|rows| rows.try_into().unwrap()),
+        superseded: false,
     }
 }
 
@@ -1313,6 +1314,7 @@ fn component_path_chain_keeps_a_child_local_pose_when_its_source_frame_agrees() 
         carrier_record_index: current.carrier_record_index,
         frame_bytes: current_bytes.into(),
         transform: current.transform.map(|rows| rows.try_into().unwrap()),
+        superseded: false,
     });
     let (ir, losses, _) = placed_reference_edit(reference, 100.0, |ir, parents| {
         parents[3].1 = parents[0].1.clone();
