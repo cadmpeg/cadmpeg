@@ -391,6 +391,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
                 body_sources: None,
                 axis_line: false,
                 axis_reference: None,
+                axis_entity: None,
                 body_carrier: None,
                 other_sources: false,
                 mirror_plane: None,
@@ -593,6 +594,7 @@ fn pattern_fields(
         }
         let axis_at = reader.p;
         let ax = reader.ptr(None)?;
+        let axis_entity = reader.entity_from(axis_at);
         item1(reader, &ax)?;
         let mut z = 0;
         while z < PATTERN_END_GAP && reader.zeros(reader.p + z, 1) {
@@ -607,7 +609,7 @@ fn pattern_fields(
                 }
             }
             if !ax.is_null() {
-                reader.note_pattern_axis_reference(axis_at);
+                reader.note_pattern_axis_reference(axis_at, axis_entity.clone());
             }
             reader.skip(z);
             if !isclass(reader, reader.p, DISPLAY)? {
@@ -630,7 +632,7 @@ fn pattern_fields(
             }
             reader.note_pattern_axis(&tail, flag, ax.class() == Some("moLineRef_w"));
             if !ax.is_null() {
-                reader.note_pattern_axis_reference(axis_at);
+                reader.note_pattern_axis_reference(axis_at, axis_entity.clone());
             }
             display_objects(reader)?;
             while reader.byte(reader.p)? <= 1 && isclass(reader, reader.p + 1, DISPLAY)? {

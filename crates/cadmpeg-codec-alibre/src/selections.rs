@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{
-    GenerationRole, NameEntry, NameKind, NativeName, NativeNameValue, TopoName,
+    GenerationRole, Generator, NameEntry, NameKind, NativeName, NativeNameValue, TopoName,
 };
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickTarget, Picked};
@@ -28,8 +28,9 @@ use cadmpeg_ir::ids::FaceId;
 
 use cadmpeg_core::text::NonBlankString;
 
-use crate::autograph::{Autograph, FaceCode, FaceRecord, Target, EXTRUSION_KIND};
-use crate::history::{Frame, History, Operation};
+use crate::autograph::{Autograph, FaceCode, FaceRecord, Target, EXTRUSION_KIND, REVOLUTION_KIND};
+use crate::design::mint;
+use crate::history::{Curve, Frame, History, Operation};
 
 const AUTOGRAPH_ATTRIBUTE: &str = "Autograph-Alibre-attrib";
 const STATE_ATTRIBUTE: &str = "StateID-Alibre-attrib";
@@ -103,8 +104,8 @@ fn role(record: &FaceRecord, operation: &Operation) -> GenerationRole {
         (Operation::Extrude { .. }, EXTRUSION_KIND, FaceCode::Front) => GenerationRole::Start,
         (Operation::Extrude { .. }, EXTRUSION_KIND, FaceCode::Back) => GenerationRole::End,
         (Operation::Extrude { .. }, EXTRUSION_KIND, FaceCode::Lateral) => GenerationRole::Side,
-        (Operation::Revolve { .. }, 5, FaceCode::Front) => GenerationRole::Start,
-        (Operation::Revolve { .. }, 5, FaceCode::Back) => GenerationRole::End,
+        (Operation::Revolve { .. }, REVOLUTION_KIND, FaceCode::Front) => GenerationRole::Start,
+        (Operation::Revolve { .. }, REVOLUTION_KIND, FaceCode::Back) => GenerationRole::End,
         (Operation::Loft { .. }, 9, FaceCode::Front) => GenerationRole::Start,
         (Operation::Loft { .. }, 9, FaceCode::Back) => GenerationRole::End,
         (_, _, code) => GenerationRole::Other(match code {
@@ -123,9 +124,35 @@ fn discriminator(record: &FaceRecord) -> Option<u32> {
     }
 }
 
+/// The sketch curve that sweeps the lateral face `record` of an extrusion or a
+/// revolution: the line or circle of the profile sketch whose number is the one
+/// discriminator of the record. `None` for any other record, and where the
+/// sketch holds no line or circle of that number: no committed file shows the
+/// wall of another curve.
+fn generator(record: &FaceRecord, operation: &Operation, history: &History) -> Option<Generator> {
+    let sketch = match (operation, record.kind, record.code) {
+        (Operation::Extrude { sketch, .. }, EXTRUSION_KIND, FaceCode::Lateral)
+        | (Operation::Revolve { sketch, .. }, REVOLUTION_KIND, FaceCode::Lateral) => *sketch,
+        _ => return None,
+    };
+    let number = discriminator(record)?;
+    let Operation::Sketch(sketch) = &history.features.get(sketch)?.operation else {
+        return None;
+    };
+    let curve = sketch.primitives.iter().find(|primitive| {
+        primitive.number == Some(number)
+            && matches!(primitive.curve, Curve::Line { .. } | Curve::Circle { .. })
+    })?;
+    mint("sketch-entity", curve.record)
+        .ok()
+        .map(Generator::SketchEntity)
+}
+
 /// The name that the face record `record` gives to its face, where the state
 /// of the record is a state of `history` whose feature is `features` at that
-/// position and the record holds at most one discriminator.
+/// position and the record holds at most one discriminator. The name states the
+/// generating sketch curve where the discriminator names one, and the
+/// discriminator itself otherwise.
 fn generated(
     autograph: &Autograph,
     history: &History,
@@ -137,12 +164,18 @@ fn generated(
         return None;
     }
     let at = *history.indexed.get(&entry.state)?;
+    let operation = &history.features.get(at)?.operation;
+    let generator = generator(entry, operation, history);
+    let index = match generator {
+        Some(_) => None,
+        None => discriminator(entry),
+    };
     Some(TopoName::Generated {
         kind: NameKind::Face,
         feature: features.get(at)?.clone(),
-        role: Some(role(entry, &history.features.get(at)?.operation)),
-        generator: None,
-        index: discriminator(entry),
+        role: Some(role(entry, operation)),
+        generator,
+        index,
     })
 }
 
@@ -432,6 +465,7 @@ impl Selections {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::history::{End, Feature, Primitive, Sketch, Support};
     use cadmpeg_core::decode::View;
 
     #[test]
@@ -461,6 +495,70 @@ mod tests {
             split: BTreeMap::from([(1, 2)]),
         };
         assert!(selections.edge("#0").is_none());
+    }
+
+    #[test]
+    fn a_lateral_face_takes_the_sketch_curve_of_its_number() {
+        let line = |record, number| Primitive {
+            record,
+            curve: Curve::Line {
+                start: [0.0, 0.0],
+                end: [1.0, 0.0],
+            },
+            number,
+        };
+        let history = History {
+            features: vec![Feature {
+                record: 1,
+                name: "Sketch1".to_owned(),
+                operation: Operation::Sketch(Box::new(Sketch {
+                    record: 2,
+                    name: "Sketch1".to_owned(),
+                    frame: Frame {
+                        origin: [0.0; 3],
+                        x: [1.0, 0.0, 0.0],
+                        y: [0.0, 1.0, 0.0],
+                        z: [0.0, 0.0, 1.0],
+                    },
+                    support: Support::Plane(0),
+                    primitives: vec![
+                        Primitive {
+                            record: 10,
+                            curve: Curve::Point([0.0, 0.0]),
+                            number: Some(1),
+                        },
+                        line(11, Some(2)),
+                        line(12, None),
+                    ],
+                    points: Vec::new(),
+                    constraints: Vec::new(),
+                })),
+            }],
+            ..History::default()
+        };
+        let extrude = Operation::Extrude {
+            cut: Some(false),
+            sketch: 0,
+            end: End::ThroughAll,
+            reversed: false,
+        };
+        let record = |numbers| FaceRecord {
+            state: 1,
+            kind: EXTRUSION_KIND,
+            code: FaceCode::Lateral,
+            numbers,
+        };
+        assert_eq!(
+            generator(&record(vec![2]), &extrude, &history),
+            Some(Generator::SketchEntity(
+                mint("sketch-entity", 11_u32).unwrap()
+            ))
+        );
+        // A point sweeps no wall, a number the block does not state at its
+        // position names no curve, and two numbers name no one curve.
+        for numbers in [vec![1], vec![3], vec![65537], vec![2, 1], Vec::new()] {
+            assert_eq!(generator(&record(numbers), &extrude, &history), None);
+        }
     }
 
     #[test]

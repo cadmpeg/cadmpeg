@@ -10,6 +10,7 @@ pub(super) enum OnshapeLossCode {
     SheetMetalFlangePlacementAssumed,
     ExtrudeBodyFaceUnsupported,
     ExtrudeFaceOrientationAssumed,
+    SymmetricDepthAssumed,
     HistoryNotSupported,
     SketchFaceProducerUnresolved,
     HoleVersionUnsupported,
@@ -31,6 +32,7 @@ pub(super) enum OnshapeLossCode {
     PlaneNotSupported,
     PlaneAxisAssumed,
     SketchPlaneAssumed,
+    SketchSolutionUnread,
     SketchTextAssumed,
     SketchTextBaselineUnlinked,
     RegionCrossingOrderAssumed,
@@ -104,6 +106,7 @@ pub(super) enum OnshapeLossCode {
 impl OnshapeLossCode {
     const fn code(self) -> &'static str {
         match self {
+            Self::SymmetricDepthAssumed => "history.symmetric-depth-assumed",
             Self::ExtrudeFaceOrientationAssumed => "extrude.face-orientation-assumed",
             Self::ExtrudeBodyFaceUnsupported => "extrude.body-face-unsupported",
             Self::SheetMetalNative => "sheet-metal.form-native",
@@ -120,6 +123,7 @@ impl OnshapeLossCode {
             Self::SketchTextBaselineUnlinked => "sketch.text-baseline-unlinked",
             Self::SketchTextAssumed => "sketch.text-assumed",
             Self::SketchPlaneAssumed => "sketch.plane-assumed",
+            Self::SketchSolutionUnread => "sketch.solution-unread",
             Self::RegionCrossingOrderAssumed => "sketch.region-crossing-order-assumed",
             Self::RegionArrangementAssumed => "sketch.region-arrangement-assumed",
             Self::RegionBoundaryInferred => "sketch.region-boundary-inferred",

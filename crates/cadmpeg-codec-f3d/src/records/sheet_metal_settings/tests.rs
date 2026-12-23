@@ -52,28 +52,50 @@ fn settings_wire_couples_version_arity_and_source_identity() {
 }
 
 #[test]
-fn leading_reference_form_has_no_mask() {
+fn settings_wire_requires_its_mask_and_references_each_present_slot() {
     use super::DesignSheetMetalSettings;
     let wire = cadmpeg_core::json!({
         "id": "f3d:Design1/BulkStream.dat:design-sheet-metal-settings#20",
-        "record_index": 50, "byte_offset": 20, "paired_byte_offset": 100,
-        "inputs": {"version": "v3_leading_reference", "first": 55, "rule_reference_tail": "0000"},
+        "record_index": 50, "byte_offset": 20, "paired_byte_offset": 100, "mask": 4,
+        "inputs": {
+            "version": "v3",
+            "slots": [55, 56, null, null, null, null, null, null, null],
+            "rule_reference_tail": "010000",
+        },
         "rule_record_index": 51, "presentation_record_index": 52,
         "owner_record_index": 53, "context_record_index": 54,
     });
     let record: DesignSheetMetalSettings = json::from_value(wire.clone()).unwrap();
     assert_eq!(json::to_value(&record).unwrap(), wire);
-    assert_eq!(record.mask, None);
     assert_eq!(
         record.record_references().collect::<Vec<_>>(),
-        [50, 55, 51, 52, 53, 54]
+        [50, 55, 56, 51, 52, 53, 54]
     );
-    let mut with_mask = wire.clone();
-    with_mask["mask"] = cadmpeg_core::json!(0);
-    assert!(json::from_value::<DesignSheetMetalSettings>(with_mask).is_err());
-    let mut slots = wire;
-    slots["inputs"] = cadmpeg_core::json!({
-        "version": "v3", "slots": Vec::from([None::<u64>; 9]), "rule_reference_tail": "0000",
-    });
-    assert!(json::from_value::<DesignSheetMetalSettings>(slots).is_err());
+    let mut unmasked = wire;
+    unmasked.as_object_mut().unwrap().remove("mask");
+    assert!(json::from_value::<DesignSheetMetalSettings>(unmasked).is_err());
+}
+
+#[test]
+fn settings_wire_states_an_assumed_mask_order_of_version_three_alone() {
+    use super::DesignSheetMetalSettings;
+    for (version, count) in [("v2", 7), ("v3", 9)] {
+        let mut wire = cadmpeg_core::json!({
+            "id": "f3d:Design1/BulkStream.dat:design-sheet-metal-settings#20",
+            "record_index": 50, "byte_offset": 20, "paired_byte_offset": 100, "mask": 4,
+            "inputs": {"version": version, "slots": (0..count).map(|_| None::<u64>).collect::<Vec<_>>()},
+            "rule_record_index": 51, "presentation_record_index": 52,
+            "owner_record_index": 53, "context_record_index": 54,
+            "mask_order_assumed": true, "slot_roles_assumed": true,
+        });
+        if version == "v3" {
+            wire["inputs"]["rule_reference_tail"] = cadmpeg_core::json!("0000");
+        }
+        let record = json::from_value::<DesignSheetMetalSettings>(wire.clone());
+        if version == "v3" {
+            assert_eq!(json::to_value(record.unwrap()).unwrap(), wire);
+        } else {
+            assert!(record.is_err());
+        }
+    }
 }

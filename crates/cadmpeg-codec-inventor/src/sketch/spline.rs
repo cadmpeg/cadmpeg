@@ -346,8 +346,7 @@ impl SplineRecord {
     /// listed points that equal its end poles. The order list gives the order
     /// of the listed points along the curve; its first and last entries select
     /// the end points, which lie at the end poles within the kernel linear
-    /// tolerance. A record that lists several points selects two distinct end
-    /// points.
+    /// tolerance. One point at both ends requires equal end poles.
     fn stored_curve(
         &self,
         entity: &PmDcSketchEntity,
@@ -369,7 +368,7 @@ impl SplineRecord {
         let first = usize::try_from(order[0]).map_err(|_| CurveRefusal::EndpointJoin)?;
         let last =
             usize::try_from(order[order.len() - 1]).map_err(|_| CurveRefusal::EndpointJoin)?;
-        if references.len() > 1 && first == last {
+        if references[first] == references[last] && !curve.periodic() {
             return Err(CurveRefusal::EndpointJoin);
         }
         let poles = [

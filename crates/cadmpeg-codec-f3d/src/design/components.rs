@@ -105,6 +105,7 @@ pub(crate) fn project_local_components_with_types(
     let mut projector = Projector::new(sources);
     let mut types_by_stream = std::collections::HashMap::new();
     let mut qualifier_placed = BTreeSet::new();
+    let mut unplaced_copies = Vec::new();
     for scope in sources.scopes {
         let stream = crate::ids::native_stream(&scope.id).unwrap_or_default();
         let relation_only = scope.assembly_alignment().is_some_and(|alignment| {
@@ -194,7 +195,11 @@ pub(crate) fn project_local_components_with_types(
             )?;
         }
         if let Some(construction) = scope.derived_instance_construction() {
-            projector.place_derived(stream, construction)?;
+            if construction.places_no_source() {
+                unplaced_copies.push((stream, construction));
+            } else {
+                projector.place_derived(stream, construction)?;
+            }
         }
         let Some(
             crate::records::feature::patterns::DesignRectangularPatternInstances::Components {
@@ -216,6 +221,9 @@ pub(crate) fn project_local_components_with_types(
                 occurrence.instance.transform.value,
             )?;
         }
+    }
+    for (stream, construction) in unplaced_copies {
+        projector.place_derived(stream, construction)?;
     }
     projector.path_poses.operation_placed = projector
         .occurrences
@@ -329,10 +337,11 @@ fn is_world_identity(transform: cadmpeg_ir::transform::Transform) -> bool {
 ///
 /// A body with no Body-container membership takes its entity-cluster
 /// component. The other bodies of its ASM history stream state further
-/// candidates: the components that own them. When there is at least one
-/// candidate besides the cluster component, and every instance of every
-/// candidate sits at the identity world pose, each candidate places the body
-/// at its stored frame, so the body stays in the cluster component.
+/// candidates: the components that own them, except through an owner roster.
+/// When there is at least one candidate besides the cluster component, and
+/// every instance of every candidate sits at the identity world pose, each
+/// candidate places the body at its stored frame, so the body stays in the
+/// cluster component.
 fn agreed_fallback_bodies(
     occurrences: &BTreeMap<String, (Occurrence, Option<&DesignComponentOccurrence>)>,
     parents: &BTreeMap<String, OccurrenceId>,
@@ -358,7 +367,11 @@ fn agreed_fallback_bodies(
         let Some(stream) = crate::ids::native_stream(sibling.id()) else {
             continue;
         };
-        let Some(owner) = sibling.component_owner.as_ref() else {
+        let Some(owner) = sibling
+            .component_owner
+            .as_ref()
+            .filter(|owner| owner.roster.is_none())
+        else {
             continue;
         };
         let Some(record) = owner.component_for(sibling.entity_suffix) else {
@@ -451,6 +464,8 @@ enum ComponentIdentity<'a> {
 #[derive(Default)]
 struct DerivedProjectionLosses {
     carrier_placements: usize,
+    /// Carriers whose scope stores an empty source placement run.
+    unplaced_copies: usize,
     scope_placements: usize,
     context_transforms: usize,
     definitions: usize,
@@ -896,6 +911,7 @@ impl<'a> Projector<'a> {
         ) {
             self.derived.context_transforms += 1;
         }
+        let unplaced_copy = construction.places_no_source();
         for source in &construction.sources {
             let Some(carrier) = source
                 .relation
@@ -928,7 +944,11 @@ impl<'a> Projector<'a> {
                     value
                 }
                 _ if neutral_affine(carrier_transform).is_some() => {
-                    self.derived.carrier_placements += 1;
+                    if unplaced_copy {
+                        self.derived.unplaced_copies += 1;
+                    } else {
+                        self.derived.carrier_placements += 1;
+                    }
                     carrier_transform
                 }
                 _ => {
@@ -945,6 +965,11 @@ impl<'a> Projector<'a> {
                 &carrier.occurrence_guid,
                 transform,
             )?;
+            if unplaced_copy {
+                if let Some((placed, _)) = self.occurrences.get_mut(occurrence.as_str()) {
+                    placed.suppressed = Some(true);
+                }
+            }
         }
         Ok(())
     }
@@ -1108,7 +1133,10 @@ impl<'a> Projector<'a> {
                     }
                     operation_placements.insert(
                         carrier.id.as_str(),
-                        occurrence.transform.unwrap_or_default(),
+                        (
+                            occurrence.transform.unwrap_or_default(),
+                            occurrence.suppressed,
+                        ),
                     );
                 }
             }
@@ -1247,7 +1275,7 @@ impl<'a> Projector<'a> {
                         native_id.clone()
                     };
                     if nested {
-                        let transform = operation_placements
+                        let (transform, suppressed) = operation_placements
                             .get(carrier.id.as_str())
                             .copied()
                             .map_or_else(
@@ -1257,12 +1285,14 @@ impl<'a> Projector<'a> {
                                             .transform()
                                             .map_or(IDENTITY, |frame| frame.value.into()),
                                     )
+                                    .map(|transform| (transform, None))
                                 },
                                 Ok,
                             )?;
                         let definition = self.naming_space_definition(stream, target);
                         let mut occurrence =
                             Occurrence::new(id.clone(), definition, Some(transform));
+                        occurrence.suppressed = suppressed;
                         occurrence.native_ref = native_record_id(carrier.id.clone());
                         occurrence.name = carrier.instance_name().map(str::to_owned);
                         self.parents.insert(id.as_str().to_owned(), parent.clone());
@@ -1869,7 +1899,17 @@ impl<'a> Projector<'a> {
             .values()
             .flat_map(|definition| &definition.bodies)
             .collect::<BTreeSet<_>>();
+        let held = self
+            .definitions
+            .values()
+            .flat_map(|definition| {
+                let id = definition.id.as_str();
+                definition.bodies.iter().map(move |body| (id, body))
+            })
+            .collect::<BTreeSet<_>>();
         let mut unbound = BTreeMap::<&str, BTreeSet<BodyId>>::new();
+        let mut roster_owners = 0_usize;
+        let mut undefined_roster_owners = 0_usize;
         for binding in self.sources.body_bindings {
             let Some(body) = binding.body.as_ref() else {
                 continue;
@@ -1877,7 +1917,29 @@ impl<'a> Projector<'a> {
             let Some(stream) = crate::ids::native_stream(binding.id()) else {
                 continue;
             };
-            if binding.component_owner.is_none()
+            let through_roster = binding
+                .component_owner
+                .as_ref()
+                .filter(|owner| owner.roster.is_some());
+            let undefined = through_roster.is_some_and(|owner| {
+                let Some(record) = owner.component_for(binding.entity_suffix) else {
+                    return true;
+                };
+                let root = self
+                    .sources
+                    .components
+                    .get(stream)
+                    .and_then(|components| components.roots.get(&record));
+                let id = root.map_or_else(
+                    || crate::ids::neutral_component_record_id(stream, record),
+                    |root| crate::record_ids::neutral_component_id(&root.context_uuid),
+                );
+                let implicit = root.is_some() && !self.definitions.contains_key(id.as_str());
+                !implicit && !held.contains(&(id.as_str(), body))
+            });
+            undefined_roster_owners += usize::from(undefined);
+            roster_owners += usize::from(through_roster.is_some() && !undefined);
+            if (binding.component_owner.is_none() || undefined)
                 && self
                     .sources
                     .bodies
@@ -2081,6 +2143,16 @@ impl<'a> Projector<'a> {
                 "{unresolved_owners} solved body binding(s) have no unique admitted Body-container component owner."
             )));
         }
+        if undefined_roster_owners != 0 {
+            losses.push(F3dLossCode::ComponentBodyOwnerUnresolved.note(format!(
+                "{undefined_roster_owners} solved body binding(s) keep their stored frames because no product definition of the component definition that the owner roster names holds the body (DR-114)."
+            )));
+        }
+        if roster_owners != 0 {
+            losses.push(F3dLossCode::ComponentBodyOwnerRosterAssumed.note(format!(
+                "{roster_owners} solved body binding(s) are in a Body container whose owner is not a component definition; the component definition of the roster that lists that owner is assumed to own them, and each occurrence of it places them (DR-114)"
+            )));
+        }
         if stored_frame_occurrences != 0 {
             losses.push(F3dLossCode::StoredFrameOccurrence.note(format!(
                 "{stored_frame_occurrences} component definition(s) own bodies but have no placed occurrence; each is placed once below the document root with the identity transform, so its bodies keep their stored frames"
@@ -2110,6 +2182,8 @@ impl<'a> Projector<'a> {
         for (count, code, message) in [
             (self.derived.carrier_placements, F3dLossCode::FeatureDerivedInstanceCarrierPlacementAssumed,
              "occurrence placement(s) use the carrier matrix because the scope has no unique usable source matrix (DR-486)"),
+            (self.derived.unplaced_copies, F3dLossCode::FeatureDerivedInstanceUnplacedSuppressed,
+             "occurrence carrier(s) are out of the product because their DerivedInstance scope stores an empty source placement run; their instances are stated as suppressed at the carrier matrix"),
             (self.derived.scope_placements, F3dLossCode::FeatureDerivedInstanceScopePlacementAssumed,
              "occurrence placement(s) use the scope source matrix in place of a different carrier matrix; both values stay native (DR-486)"),
             (self.derived.context_transforms, F3dLossCode::FeatureDerivedInstanceContextTransformAssumed,
@@ -2781,6 +2855,7 @@ pub(crate) fn neutral_transform(
 mod tests {
     mod component_properties;
     mod copy_paste;
+    mod derived_copies;
     mod instance_names;
     mod legacy_inserts;
     mod owners;
@@ -2890,9 +2965,13 @@ mod tests {
     }
 
     fn binding(offset: u64, entity_suffix: u64, body: &str) -> DesignBodyBinding {
+        binding_in(STREAM, offset, entity_suffix, body)
+    }
+
+    fn binding_in(stream: &str, offset: u64, entity_suffix: u64, body: &str) -> DesignBodyBinding {
         json::from_value(cadmpeg_core::json!({
-            "id": format!("{STREAM}:design-body-binding#{offset}"),
-            "stream": "Design/BulkStream.dat",
+            "id": format!("{stream}:design-body-binding#{offset}"),
+            "stream": stream.strip_prefix("f3d:").unwrap(),
             "pair_count": 1,
             "pair_ordinal": 0,
             "asm_body_key": 11,

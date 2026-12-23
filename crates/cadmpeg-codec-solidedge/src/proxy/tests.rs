@@ -276,3 +276,124 @@ fn a_repeated_edge_record_is_one_pick() {
     assert!(read);
     assert_eq!(picks.len(), 1);
 }
+
+/// A spline face of 3 by 2 poles, of degree 2 in u and 1 in v, with its
+/// geometry class identifier. Pole (u, v) is at (10u, 20v, 0) mm.
+fn spline_face(flag: u32, weights: &[f64]) -> Vec<u8> {
+    let mut bytes = vec![0xa0, 0x09, 0x1d, 0x96, 0x16, 0x3a];
+    bytes.extend(super::GEOMETRY_TAIL);
+    bytes.push(24);
+    let reals = |bytes: &mut Vec<u8>, values: &[f64]| {
+        for value in values {
+            bytes.extend(value.to_le_bytes());
+        }
+    };
+    bytes.extend(3_u32.to_le_bytes());
+    bytes.extend(2_u32.to_le_bytes());
+    for v in [0.0, 0.02] {
+        for u in [0.0, 0.01, 0.02] {
+            reals(&mut bytes, &[u, v, 0.0]);
+        }
+    }
+    bytes.extend(flag.to_le_bytes());
+    reals(&mut bytes, weights);
+    bytes.extend(6_u32.to_le_bytes());
+    reals(&mut bytes, &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+    bytes.extend(4_u32.to_le_bytes());
+    reals(&mut bytes, &[0.0, 0.0, 1.0, 1.0]);
+    bytes
+}
+
+fn spline_of(bytes: &[u8]) -> cadmpeg_ir::geometry::nurbs::NurbsSurface {
+    match super::face_witness(bytes).unwrap().surface {
+        Some(cadmpeg_ir::geometry::InlineSurface::Nurbs(surface)) => surface,
+        other => panic!("expected a spline surface, found {other:?}"),
+    }
+}
+
+#[test]
+fn a_spline_face_states_its_poles_with_u_fastest() {
+    let surface = spline_of(&spline_face(0, &[]));
+    assert_eq!((surface.u_degree(), surface.v_degree()), (2, 1));
+    assert!(surface.weights().is_none());
+    let pole = surface.pole(2, 1).unwrap().get();
+    assert!((pole.x - 20.0).abs() < EPS_MM);
+    assert!((pole.y - 20.0).abs() < EPS_MM);
+}
+
+#[test]
+fn a_rational_spline_face_states_weights_in_pole_order() {
+    let surface = spline_of(&spline_face(1, &[1.0, 0.5, 1.0, 1.0, 0.25, 1.0]));
+    let weights = surface.weights().unwrap();
+    assert_eq!(weights[1][0].get(), 0.5);
+    assert_eq!(weights[1][1].get(), 0.25);
+    let pole = surface.pole(1, 1).unwrap().get();
+    assert!((pole.x - 10.0).abs() < EPS_MM);
+    assert!((pole.y - 20.0).abs() < EPS_MM);
+}
+
+#[test]
+fn an_invalid_spline_face_states_no_surface() {
+    assert!(super::face_witness(&spline_face(2, &[])).is_none());
+    assert!(super::face_witness(&spline_face(1, &[1.0, 0.0, 1.0, 1.0, 1.0, 1.0])).is_none());
+    let whole = spline_face(0, &[]);
+    assert!(super::face_witness(&whole[..whole.len() - 1]).is_none());
+    for (at, count) in [(17, 0_u32), (17, u32::MAX), (21, 3), (173, 5)] {
+        let mut bytes = whole.clone();
+        bytes[at..at + 4].copy_from_slice(&count.to_le_bytes());
+        assert!(super::face_witness(&bytes).is_none(), "{at} {count}");
+    }
+}
+
+fn faces_of(count: u32, records: &[u8]) -> (usize, bool) {
+    let bytes = crate::test_support::topology_proxy(10, 1, count, records);
+    let object = crate::psm::Object {
+        id: 1,
+        form: 0,
+        flags: 0,
+        bytes: &bytes,
+    };
+    let (selection, complete) =
+        super::face_selection::<cadmpeg_ir::design::selection::Unordered>(&object);
+    let picks = match selection.picks {
+        cadmpeg_ir::design::selection::Picks::Named(picks) => picks.into_vec().len(),
+        _ => 0,
+    };
+    (picks, complete)
+}
+
+#[test]
+fn a_face_selection_is_complete_when_each_stated_record_reads() {
+    let cylinder = analytic(23);
+    let spline = spline_face(0, &[]);
+    let both = [cylinder.clone(), spline].concat();
+    assert_eq!(faces_of(2, &both), (2, true));
+    assert_eq!(faces_of(3, &both), (2, false));
+    let unread = [cylinder, analytic(17)].concat();
+    assert_eq!(faces_of(2, &unread), (2, false));
+    assert_eq!(faces_of(0, &[]), (0, false));
+}
+
+#[test]
+fn two_faces_on_one_cylinder_are_two_picks() {
+    let both = [analytic(23), analytic(23)].concat();
+    assert_eq!(faces_of(2, &both), (2, true));
+}
+
+#[test]
+fn a_record_of_an_edge_leaves_a_face_selection_unread() {
+    let mixed = [analytic(23), analytic(16)].concat();
+    assert_eq!(faces_of(2, &mixed), (0, false));
+}
+
+#[test]
+fn a_whole_body_proxy_states_its_body_identifier() {
+    let body = crate::test_support::topology_proxy(15, 7, 0, &[]);
+    assert_eq!(super::picked_body(&body), Some(7));
+    for (at, value) in [(16, 0), (17, 1), (30, 1)] {
+        let mut other = body.clone();
+        other[at] = value;
+        assert_eq!(super::picked_body(&other), None);
+    }
+    assert_eq!(super::picked_body(&body[..24]), None);
+}

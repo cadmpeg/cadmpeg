@@ -996,6 +996,25 @@ fn unreadable_child_map_reference_keeps_independent_geometry() {
     assert!(crate::test_support::validate_native(recovered.ir()).is_empty());
 }
 
+#[test]
+fn a_given_up_element_map_names_a_stored_property() {
+    let decoded = crate::test_support::decode_without_native(&unreadable_child_map_archive());
+    let ir = decoded.ir();
+    assert_valid_document(ir);
+    let stored = crate::test_support::stored_properties(ir);
+    let named = ir
+        .native_unknowns("fcstd")
+        .expect("stubs")
+        .into_iter()
+        .flat_map(|stub| stub.links)
+        .filter(|link| link.as_str().starts_with("fcstd:native:property#"))
+        .collect::<Vec<_>>();
+    let [property] = named.as_slice() else {
+        panic!("one containing property: {named:?}");
+    };
+    assert!(stored.contains(property.as_str()));
+}
+
 /// An element map the decoder gives up charges `record.unreadable` naming the
 /// map, so a pinned decode refuses.
 #[test]
