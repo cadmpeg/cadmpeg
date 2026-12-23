@@ -857,6 +857,14 @@ pub(crate) enum Slot {
         target_offset: usize,
         value: f64,
     },
+    /// A `CLSID_JDim` of `length` bytes with its target at `target` and the
+    /// repeated target at `repeat`.
+    DimLegacy {
+        length: usize,
+        target: usize,
+        repeat: usize,
+        value: f64,
+    },
     /// A `CLSID_JDim` whose repeated target differs from its target.
     DimBroken(f64),
     /// A `CLSID_JMRefAxis` through `point` along `direction`.
@@ -906,6 +914,18 @@ fn slot_object(id: u32, slot: Slot) -> Option<Object> {
             target_offset,
             value,
         } => (15, dim_body(target_offset, 7, 7, value)),
+        Slot::DimLegacy {
+            length,
+            target,
+            repeat,
+            value,
+        } => {
+            let mut body = vec![0_u8; length - 8];
+            put_words(&mut body, target - 4, &[1, 7]);
+            put_words(&mut body, repeat, &[7]);
+            put_reals(&mut body, repeat + 4, &[value]);
+            (15, body)
+        }
         Slot::DimBroken(value) => (15, dim_body(148, 7, 8, value)),
         Slot::Axis { point, direction } => {
             let mut body = vec![0_u8; 61 - 8];
