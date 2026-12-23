@@ -253,6 +253,31 @@ pub fn refine_intersection_charts(
         };
         Some([points.first()?.get(), points.last()?.get()])
     };
+    // The support of the ball `construction` that the chart side `other` is.
+    // The chart then runs along the ball's contact on that support. Where the
+    // support is itself a blend, the two pipes are tangent along that contact,
+    // so their intersection does not place it.
+    let touched_support =
+        |construction: &cadmpeg_ir::ids::ProceduralSurfaceId, other: Side<'_>| -> Option<usize> {
+            rolling_index
+                .blends
+                .get(construction)?
+                .supports()
+                .iter()
+                .position(|support| {
+                    support
+                        .as_ref()
+                        .and_then(|support| rolling_index.surfaces.get(&support.surface))
+                        .is_some_and(|&surface| match other {
+                            Side::Surface(other) => surface == other,
+                            Side::Ball(other) => matches!(
+                                surface,
+                                SurfaceGeometry::Procedural { construction, .. }
+                                    if construction == other
+                            ),
+                        })
+                })
+        };
     let mut charts = Vec::new();
     for (index, curve) in brep.curves.iter().enumerate() {
         let (stored, sides, tolerance) = match &curve.geometry {
@@ -303,20 +328,7 @@ pub fn refine_intersection_charts(
                 }
                 Side::Ball(id) => {
                     key.add([1].into_iter())?;
-                    let touched = match sides[1 - slot] {
-                        Side::Surface(other) => rolling_index
-                            .blends
-                            .get(id)?
-                            .supports()
-                            .iter()
-                            .position(|support| {
-                                support.as_ref().and_then(|support| {
-                                    rolling_index.surfaces.get(&support.surface)
-                                }) == Some(&other)
-                            }),
-                        Side::Ball(_) => None,
-                    };
-                    match touched {
+                    match touched_support(id, sides[1 - slot]) {
                         Some(pos) => {
                             key.add([1, cadmpeg_core::decode::u64_from_index(pos)].into_iter())?;
                         }
@@ -372,20 +384,7 @@ pub fn refine_intersection_charts(
                         Side::Surface(surface) => Support::Analytic(surface),
                         Side::Ball(construction) => {
                             let ball = balls[slot].as_deref()?;
-                            let Side::Surface(other) = chart.2[1 - slot] else {
-                                return Some(Support::Pipe(ball));
-                            };
-                            let touched = rolling_index
-                                .blends
-                                .get(construction)?
-                                .supports()
-                                .iter()
-                                .position(|support| {
-                                    support.as_ref().and_then(|support| {
-                                        rolling_index.surfaces.get(&support.surface)
-                                    }) == Some(&other)
-                                });
-                            match touched {
+                            match touched_support(construction, chart.2[1 - slot]) {
                                 Some(touched) => Support::Track(ball, touched),
                                 None => Support::Pipe(ball),
                             }
