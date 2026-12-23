@@ -571,12 +571,10 @@ impl Stating<'_> {
         selection: &ReadSelection,
     ) -> Option<PlaneValue> {
         match target {
-            PickTarget::Datum { feature, part }
-                if matches!(
-                    part,
-                    None | Some(DatumPart::Principal(PrincipalEntity::XyPlane))
-                ) =>
-            {
+            PickTarget::Datum {
+                feature,
+                part: None | Some(DatumPart::Principal(PrincipalEntity::XyPlane)),
+            } => {
                 let ReadOperation::Datum(datum) = &self.context.features.get(feature)?.operation
                 else {
                     return None;

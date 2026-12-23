@@ -148,7 +148,10 @@ fn a_pad_ends_at_a_datum_plane_listed_before_it() {
 #[test]
 fn an_offset_from_a_datum_plane_is_measured_along_its_normal() {
     // The pad runs along +Z. A half turn about X faces the plane against it.
-    for (placement, distance) in [(turned(0.0, 1.0), 2.0), (turned(1.0, 0.0), -2.0)] {
+    for (placement, binding) in [
+        (turned(0.0, 1.0), "parameter"),
+        (turned(1.0, 0.0), "negated"),
+    ] {
         let ir = body(
             "Pad",
             &[
@@ -160,7 +163,10 @@ fn an_offset_from_a_datum_plane_is_measured_along_its_normal() {
         let end = end_plane(&ir, "Pad");
         let input = &end["inputs"][0];
         assert_eq!(input["role"]["relation"]["kind"], json!("offset"));
-        assert_eq!(input["value"]["value"]["value"], json!(distance));
+        assert_eq!(
+            input["value"]["value"],
+            json!({"kind": binding, "value": "fcstd:design:parameter#Pad:Offset"})
+        );
         assert_eq!(end["resolved"]["origin"]["z"], json!(14.0));
     }
 }
