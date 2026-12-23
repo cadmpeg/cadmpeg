@@ -311,6 +311,54 @@ pub(super) fn ordered_parallel_cap_extent(
     ))
 }
 
+/// Whether the start cap of an ordered extrusion lies on the section plane.
+///
+/// The stored envelope of the class-204 cap states one constant model axis. The
+/// cap lies on the section plane when the section normal and the travel follow
+/// that axis and the cap station is the station of the section origin. A missing
+/// or repeated envelope states nothing.
+pub(in super::super) fn start_cap_lies_on_section(
+    scan: &ContainerScan,
+    feature_id: u32,
+    transform: &crate::placement::FeatureSectionTransform,
+    travel: [f64; 3],
+) -> bool {
+    let station = || {
+        let table = exactly_one(scan.features.entity_tables.iter().filter(|table| {
+            table.feature_id == feature_id && table.ordered_extrusion_caps().is_some()
+        }))?;
+        let (start, _) = table.ordered_extrusion_caps()?;
+        let envelope = exactly_one(
+            scan.planes
+                .envelopes
+                .iter()
+                .chain(&scan.planes.nonvisible_envelopes)
+                .filter(|envelope| envelope.surface_id == start.entity_id),
+        )?;
+        let crate::surface::PlaneEnvelope::Standard { corners_3d, .. } = &envelope.envelope else {
+            return None;
+        };
+        let mut axes = (0..3).filter(|&axis| envelope.corner_coordinate_equal[axis] == Some(true));
+        let axis = axes.next()?;
+        axes.next().is_none().then_some(())?;
+        Some((axis, (*corners_3d.first()?.get(axis)?)?))
+    };
+    let Some((axis, station)) = station() else {
+        return false;
+    };
+    let follows_axis = |vector: [f64; 3]| {
+        vector
+            .get(axis)
+            .is_some_and(|component| (component.abs() - 1.0).abs() <= EPS_AXIS_ALIGNMENT)
+    };
+    let Some(&origin) = transform.origin().get(axis) else {
+        return false;
+    };
+    follows_axis(transform.normal())
+        && follows_axis(travel)
+        && (station - origin).abs() <= EPS_GEOMETRY_AGREEMENT * station.abs().max(1.0)
+}
+
 pub(in super::super) fn generated_cap_plane_extent(
     scan: &ContainerScan,
     ir: &CadIr,
