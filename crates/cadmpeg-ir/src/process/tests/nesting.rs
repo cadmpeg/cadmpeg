@@ -10,11 +10,11 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use super::fixtures::{cycles, operation_id};
-use super::read_desktop;
 use crate::bounds::MAX_DOCUMENT_DEPTH;
 use crate::process::cycle::Cycle;
 use crate::process::setup::{ProgramStep, Step};
 use crate::process::toolpath::Motion;
+use crate::test_support::round_trip::read_desktop;
 
 fn folders(depth: usize) -> Step {
     (0..depth).fold(Step::Operation(operation_id(1)), |step, _| Step::Folder {

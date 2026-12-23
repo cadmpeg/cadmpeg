@@ -3,14 +3,14 @@
 
 use cadmpeg_core::json;
 
-use super::{
-    angle, bound, construction, length, lit, point3, refuses, selection, text, to_value, unread,
-    Report,
-};
 use crate::design::construction::kinds;
+use crate::design::ops::shared::tests::fixtures::{
+    angle_fills, angle_sides, angle_spacings, bound, construction, length, length_fills,
+    length_sides, lit, point as point3, selection, text, unread,
+};
 use crate::design::ops::shared::{Locus, RunSides, Spacing, UpToFill};
-use crate::design::options::SymmetricMeasure;
-use crate::scalar::{Angle, Length};
+use crate::scalar::Length;
+use crate::test_support::round_trip::{refuses, to_value, Report};
 
 fn locus() -> Vec<Locus> {
     vec![
@@ -19,14 +19,6 @@ fn locus() -> Vec<Locus> {
             1.0, 2.0, 3.0,
         ))))),
     ]
-}
-
-fn length_fills() -> Vec<UpToFill<Length>> {
-    vec![UpToFill::Count(lit(4)), UpToFill::Pitch(lit(length(2.5)))]
-}
-
-fn angle_fills() -> Vec<UpToFill<Angle>> {
-    vec![UpToFill::Count(bound(1)), UpToFill::Pitch(lit(angle(0.5)))]
 }
 
 pub(super) fn length_spacings() -> Vec<Spacing<Length>> {
@@ -60,55 +52,6 @@ pub(super) fn length_spacings() -> Vec<Spacing<Length>> {
         },
         Spacing::List(vec![Some(lit(length(1.0))), Some(lit(length(2.0)))]),
         Spacing::Native(text("nx:pattern_spacing")),
-    ]
-}
-
-pub(super) fn angle_spacings() -> Vec<Spacing<Angle>> {
-    vec![
-        Spacing::Pitch {
-            count: Some(lit(6)),
-            pitch: Some(lit(angle(1.0))),
-        },
-        Spacing::Span {
-            count: Some(lit(4)),
-            span: Some(lit(angle(3.0))),
-        },
-        Spacing::Fit {
-            count: Some(lit(8)),
-        },
-        Spacing::List(Vec::new()),
-    ]
-}
-
-pub(super) fn length_sides() -> Vec<RunSides<Length>> {
-    vec![
-        RunSides::One,
-        RunSides::Against,
-        RunSides::Symmetric {
-            count: Some(SymmetricMeasure::Total),
-            extent: Some(SymmetricMeasure::PerSide),
-        },
-        RunSides::Symmetric {
-            count: None,
-            extent: None,
-        },
-        RunSides::Reverse(Box::new(Spacing::Pitch {
-            count: Some(lit(2)),
-            pitch: Some(lit(length(5.0))),
-        })),
-    ]
-}
-
-pub(super) fn angle_sides() -> Vec<RunSides<Angle>> {
-    vec![
-        RunSides::One,
-        RunSides::Symmetric {
-            count: Some(SymmetricMeasure::PerSide),
-            extent: None,
-        },
-        RunSides::Reverse(Box::new(Spacing::Fit {
-            count: Some(lit(3)),
-        })),
     ]
 }
 

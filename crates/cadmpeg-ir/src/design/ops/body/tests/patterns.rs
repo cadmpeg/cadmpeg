@@ -5,18 +5,24 @@ use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::json;
 use std::collections::BTreeMap;
 
-use super::{
-    angle, axis_construction, direction_construction, faces, id, length, literal, options, ordered,
-    parameter, plane_construction, point_construction, refuses, settings, text, to_value, unread,
-    Report,
-};
+use super::{faces, options, ordered, settings};
 use crate::design::construction::{FrameAxis, ScalarDimension};
 use crate::design::expr::{Expression, ExpressionDialect, ExpressionToken, Neutral, Node};
 use crate::design::ids::ParameterId;
 use crate::design::names::InstanceIndex;
+use crate::design::names::NameKind;
 use crate::design::ops::body::{
     AdjustAgainst, InstanceChange, InstanceOverride, Pattern, PatternInstances, PatternMember,
     PatternMethod, PatternSeeds,
+};
+use crate::design::ops::shared::tests::fixtures::{
+    angle, bound as parameter, id, length, lit as literal, text, unread,
+};
+use crate::design::ops::shared::tests::fixtures::{
+    angle_fills, angle_sides, angle_spacings, length_fills, length_sides,
+};
+use crate::design::ops::shared::tests::generated::{
+    axis_construction, direction_construction, plane_construction, point_construction,
 };
 use crate::design::ops::shared::{
     ChainLayout, ChainLink, ChainLinks, CircularLayout, CompositeStage, DimensionRun,
@@ -27,6 +33,7 @@ use crate::design::options::SymmetricMeasure;
 use crate::design::read;
 use crate::design::tests::arm_failures;
 use crate::scalar::{Angle, Length, PositiveReal};
+use crate::test_support::round_trip::{refuses, to_value, Report};
 
 fn increments() -> Vec<Increment> {
     vec![
@@ -41,24 +48,10 @@ fn increments() -> Vec<Increment> {
     ]
 }
 
-fn length_fills() -> Vec<UpToFill<Length>> {
-    vec![
-        UpToFill::Count(literal(4)),
-        UpToFill::Pitch(literal(length(2.5))),
-    ]
-}
-
-fn angle_fills() -> Vec<UpToFill<Angle>> {
-    vec![
-        UpToFill::Count(parameter(1)),
-        UpToFill::Pitch(literal(angle(0.5))),
-    ]
-}
-
 fn loci() -> Vec<Locus> {
     vec![
         Locus::Centroid,
-        Locus::Point(Box::new(point_construction())),
+        Locus::Point(Box::new(point_construction(NameKind::Face))),
     ]
 }
 
@@ -93,55 +86,6 @@ fn length_spacings() -> Vec<Spacing<Length>> {
         },
         Spacing::List(vec![Some(literal(length(1.0))), Some(literal(length(2.0)))]),
         Spacing::Native(text("f3d:path_spacing")),
-    ]
-}
-
-fn angle_spacings() -> Vec<Spacing<Angle>> {
-    vec![
-        Spacing::Pitch {
-            count: Some(literal(6)),
-            pitch: Some(literal(angle(1.0))),
-        },
-        Spacing::Span {
-            count: Some(literal(4)),
-            span: Some(literal(angle(3.0))),
-        },
-        Spacing::Fit {
-            count: Some(literal(8)),
-        },
-        Spacing::List(Vec::new()),
-    ]
-}
-
-fn length_sides() -> Vec<RunSides<Length>> {
-    vec![
-        RunSides::One,
-        RunSides::Against,
-        RunSides::Symmetric {
-            count: Some(SymmetricMeasure::Total),
-            extent: Some(SymmetricMeasure::PerSide),
-        },
-        RunSides::Symmetric {
-            count: None,
-            extent: None,
-        },
-        RunSides::Reverse(Box::new(Spacing::Pitch {
-            count: Some(literal(2)),
-            pitch: Some(literal(length(5.0))),
-        })),
-    ]
-}
-
-fn angle_sides() -> Vec<RunSides<Angle>> {
-    vec![
-        RunSides::One,
-        RunSides::Symmetric {
-            count: Some(SymmetricMeasure::PerSide),
-            extent: None,
-        },
-        RunSides::Reverse(Box::new(Spacing::Fit {
-            count: Some(literal(3)),
-        })),
     ]
 }
 
@@ -197,7 +141,7 @@ fn linear_runs() -> Vec<LinearRun> {
     length_runs()
         .into_iter()
         .map(|run| LinearRun {
-            direction: direction_construction(),
+            direction: direction_construction(NameKind::Face),
             run,
         })
         .collect()
@@ -206,7 +150,7 @@ fn linear_runs() -> Vec<LinearRun> {
 fn path_references() -> Vec<PathReference> {
     vec![
         PathReference::PlaneNormal,
-        PathReference::Direction(Box::new(direction_construction())),
+        PathReference::Direction(Box::new(direction_construction(NameKind::Face))),
     ]
 }
 
@@ -221,9 +165,9 @@ fn orientations() -> Vec<InstanceOrientation> {
             seed_axis: None,
         },
         InstanceOrientation::Rolled {
-            reference: PathReference::Direction(Box::new(direction_construction())),
+            reference: PathReference::Direction(Box::new(direction_construction(NameKind::Face))),
             reference_axis: FrameAxis::Z,
-            seed_axis: Some(Box::new(direction_construction())),
+            seed_axis: Some(Box::new(direction_construction(NameKind::Face))),
         },
         InstanceOrientation::Native(text("nx:pattern_orientation")),
     ]
@@ -271,7 +215,10 @@ fn tables() -> Vec<DimensionTable> {
 fn chain_links() -> Vec<ChainLinks> {
     vec![
         ChainLinks::Connected(vec![ChainLink {
-            pins: [axis_construction(), axis_construction()],
+            pins: [
+                axis_construction(NameKind::Face),
+                axis_construction(NameKind::Face),
+            ],
         }]),
         ChainLinks::Connected(Vec::new()),
         ChainLinks::Native {
@@ -312,13 +259,13 @@ fn linear_layouts() -> Vec<LinearLayout> {
 fn circular_layouts() -> Vec<CircularLayout> {
     vec![
         CircularLayout {
-            axis: axis_construction(),
+            axis: axis_construction(NameKind::Face),
             angular: angle_runs().remove(0),
             radial: length_runs().pop(),
             orientation: Some(InstanceOrientation::Follow),
         },
         CircularLayout {
-            axis: axis_construction(),
+            axis: axis_construction(NameKind::Face),
             angular: angle_runs().remove(1),
             radial: None,
             orientation: None,
@@ -329,11 +276,11 @@ fn circular_layouts() -> Vec<CircularLayout> {
 fn mirror_layouts() -> Vec<MirrorLayout> {
     vec![
         MirrorLayout {
-            plane: plane_construction(),
+            plane: plane_construction(NameKind::Face),
             stitch_tolerance: Some(literal(length(0.01))),
         },
         MirrorLayout {
-            plane: plane_construction(),
+            plane: plane_construction(NameKind::Face),
             stitch_tolerance: None,
         },
     ]
@@ -349,7 +296,7 @@ fn scale_layouts() -> Vec<ScaleLayout> {
         ScaleLayout {
             factor: Some(parameter(12)),
             count: Some(literal(3)),
-            center: Locus::Point(Box::new(point_construction())),
+            center: Locus::Point(Box::new(point_construction(NameKind::Face))),
         },
     ]
 }
@@ -383,7 +330,7 @@ fn layouts() -> Vec<PatternLayout> {
         },
         PatternLayout::Points {
             points: ordered(11),
-            reference: Some(Locus::Point(Box::new(point_construction()))),
+            reference: Some(Locus::Point(Box::new(point_construction(NameKind::Face)))),
         },
         PatternLayout::Points {
             points: ordered(11),
@@ -544,7 +491,10 @@ fn every_pattern_type_round_trips() {
     report.check(
         "ChainLink",
         vec![ChainLink {
-            pins: [axis_construction(), axis_construction()],
+            pins: [
+                axis_construction(NameKind::Face),
+                axis_construction(NameKind::Face),
+            ],
         }],
     );
     report.check("LinearRun", linear_runs());
@@ -671,7 +621,10 @@ fn varied_parameters_are_an_object_with_distinct_keys() {
 #[test]
 fn a_chain_link_holds_two_pins() {
     let link = ChainLink {
-        pins: [axis_construction(), axis_construction()],
+        pins: [
+            axis_construction(NameKind::Face),
+            axis_construction(NameKind::Face),
+        ],
     };
     let mut value = to_value(&link);
     let pins = value["pins"].as_array_mut().unwrap();

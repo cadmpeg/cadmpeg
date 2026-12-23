@@ -27,4 +27,6 @@ pub(crate) mod edit;
 pub(crate) mod evaluation_cycles;
 pub(crate) mod evaluation_work;
 pub(crate) mod nurbs;
+pub(crate) mod round_trip;
+pub(crate) mod sweep;
 pub(crate) mod wire;

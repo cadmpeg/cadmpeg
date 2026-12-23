@@ -4,6 +4,7 @@
 //! their schemas.
 
 pub(in crate::design::ops) mod fixtures;
+pub(in crate::design::ops) mod generated;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -13,6 +14,7 @@ use super::*;
 use crate::design::ops::sketch::{TextAlign, TextContent, TextHorizontalBox, TextVerticalBox};
 use crate::design::tests::unit_variants::{assert_units_refuse_value, reads, Reader};
 use crate::scalar::PositiveLength;
+use crate::test_support::round_trip::{refuses, to_value, Report};
 use fixtures::*;
 
 pub(in crate::design::ops) fn text_content_samples() -> Vec<TextContent> {

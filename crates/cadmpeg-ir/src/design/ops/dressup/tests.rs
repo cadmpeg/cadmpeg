@@ -4,68 +4,27 @@
 
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Debug;
 use std::path::Path;
 
 use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::json;
-use cadmpeg_core::text::NonBlankString;
-use serde::de::DeserializeOwned;
-use serde::Serialize;
 
 use super::*;
-use crate::design::construction::{
-    ConstructionInput, ConstructionKind, FrameValue, InputReference, InputRole, PlaneValue,
-    Relation, Subject,
+use crate::design::names::NameKind;
+use crate::design::ops::shared::tests::fixtures::{
+    bound as parameter, fraction, id, length, lit as literal, nonnegative as non_negative,
+    positive, text, unread,
 };
-use crate::design::ids::ParameterId;
-use crate::design::names::{NameKind, TopoName};
+use crate::design::ops::shared::tests::generated::{
+    construction, direction_construction, edge_selection as selection, frame_construction,
+    plane_construction, point_construction,
+};
 use crate::design::options::{NativeOption, Solidify, WallSide};
 use crate::design::read;
-use crate::design::selection::{
-    Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection, Unordered,
-};
+use crate::design::selection::{Anchor, Members, Picks, Selection, Unordered};
 use crate::design::tests::arm_failures;
 use crate::design::tests::unit_variants::{assert_units_refuse_value, reads, Reader};
-use crate::math::Point3;
-use crate::units::FinitePoint3;
-use crate::units::UnitVector3;
-
-fn id<T>(kind: &str, key: u32) -> T
-where
-    T: TryFrom<String>,
-    T::Error: Debug,
-{
-    T::try_from(format!("test:design:{kind}#{key}")).unwrap()
-}
-
-fn text(value: &str) -> NonBlankString {
-    NonBlankString::new(value).unwrap()
-}
-
-fn literal<T>(value: T) -> Dimension<T> {
-    Dimension::Literal(value)
-}
-
-fn parameter<T>(key: u32) -> Dimension<T> {
-    Dimension::Parameter(id::<ParameterId>("parameter", key))
-}
-
-fn length(value: f64) -> Length {
-    Length::new(value).unwrap()
-}
-
-fn positive(value: f64) -> PositiveLength {
-    PositiveLength::new(value).unwrap()
-}
-
-fn non_negative(value: f64) -> NonNegativeLength {
-    NonNegativeLength::new(value).unwrap()
-}
-
-fn fraction(value: f64) -> Fraction {
-    Fraction::new(value).unwrap()
-}
+use crate::test_support::round_trip::{refuses, to_value, Report};
 
 fn slope(value: f64) -> SlopeAngle {
     SlopeAngle::new(value).unwrap()
@@ -73,88 +32,6 @@ fn slope(value: f64) -> SlopeAngle {
 
 fn interior(value: f64) -> InteriorAngle {
     InteriorAngle::new(value).unwrap()
-}
-
-fn point(x: f64, y: f64, z: f64) -> FinitePoint3 {
-    FinitePoint3::new(Point3 { x, y, z }).unwrap()
-}
-
-fn picked(key: u32) -> Picked {
-    Picked {
-        target: PickTarget::Entity(TopoName::Generated {
-            kind: NameKind::Edge,
-            feature: id("feature", key),
-            role: None,
-            generator: None,
-            index: None,
-        }),
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
-}
-
-fn selection<O: MemberOrder>(key: u32) -> Selection<O> {
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(vec![picked(key)]).unwrap()),
-        native: None,
-    }
-}
-
-fn unread<O: MemberOrder>() -> Selection<O> {
-    Selection {
-        at: Anchor::Current,
-        picks: Picks::Unread,
-        native: None,
-    }
-}
-
-fn construction<K: ConstructionKind>(resolved: Option<K::Value>) -> Construction<K> {
-    Construction {
-        inputs: vec![ConstructionInput {
-            role: Some(InputRole {
-                subject: Subject::Whole,
-                relation: Relation::Coincident,
-            }),
-            reference: Some(InputReference::Picks(selection(90))),
-            value: None,
-            reversed: None,
-        }],
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved,
-        resolved_in: BTreeMap::new(),
-    }
-}
-
-fn point_construction() -> Construction<kinds::Point> {
-    construction(Some(point(1.0, 2.0, 3.0)))
-}
-
-fn direction_construction() -> Construction<kinds::Direction> {
-    construction(Some(UnitVector3::Z_AXIS))
-}
-
-fn plane_construction() -> Construction<kinds::Plane> {
-    construction(Some(PlaneValue {
-        origin: point(0.0, 0.0, 0.0),
-        normal: UnitVector3::Z_AXIS,
-        x_axis: UnitVector3::X_AXIS,
-    }))
-}
-
-fn frame_construction() -> Construction<kinds::Frame> {
-    construction(Some(FrameValue {
-        origin: point(0.0, 0.0, 1.0),
-        x_axis: UnitVector3::X_AXIS,
-        y_axis: UnitVector3::Y_AXIS,
-        z_axis: UnitVector3::Z_AXIS,
-    }))
 }
 
 fn options() -> NativeOptions {
@@ -169,76 +46,6 @@ fn settings() -> NativeOptions {
         crate::codec_name!("freecad:Mode"),
         NativeOption::Text(literal(text("Skin"))),
     )])
-}
-
-/// Writes `value`, reads it back strictly under the desktop ceilings, writes
-/// it again, and requires the same bytes and the same value.
-fn round_trip<T: Serialize + DeserializeOwned + PartialEq + Debug>(
-    value: &T,
-) -> Result<(), String> {
-    let first = json::to_string(value).map_err(|error| error.to_string())?;
-    let back: T = read::from_str(&first, &ResourceLimits::desktop())
-        .map_err(|error| format!("{first}: {error}"))?;
-    let second = json::to_string(&back).map_err(|error| error.to_string())?;
-    if first != second {
-        return Err(format!("{first} wrote back as {second}"));
-    }
-    if &back != value {
-        return Err(format!("{first} read back as another value"));
-    }
-    Ok(())
-}
-
-fn to_value<T: Serialize>(value: &T) -> serde_json::Value {
-    json::to_value(value).unwrap()
-}
-
-/// Reads `text`, requires a refusal, and returns its message.
-fn refuses<T: DeserializeOwned + Debug>(text: &str) -> String {
-    match read::from_str::<T>(text, &ResourceLimits::desktop()) {
-        Ok(value) => panic!("{text} was read as {value:?}"),
-        Err(error) => error.to_string(),
-    }
-}
-
-#[derive(Default)]
-struct Report {
-    failures: Vec<String>,
-}
-
-impl Report {
-    fn check<T: Serialize + DeserializeOwned + PartialEq + Debug>(
-        &mut self,
-        name: &str,
-        samples: Vec<T>,
-    ) {
-        if samples.is_empty() {
-            self.failures.push(format!("{name} has no sample"));
-        }
-        for sample in samples {
-            if let Err(error) = round_trip(&sample) {
-                self.failures.push(format!("{name}: {error}"));
-            }
-        }
-    }
-
-    /// Requires one sample per variant, told apart by the wire tag.
-    fn variants<T: Serialize>(&mut self, name: &str, samples: &[T], expected: usize) {
-        let tags = samples
-            .iter()
-            .map(|sample| match to_value(sample) {
-                serde_json::Value::Object(mut fields) => fields.remove("kind").unwrap_or_default(),
-                tag => tag,
-            })
-            .map(|tag| tag.to_string())
-            .collect::<BTreeSet<_>>();
-        if tags.len() != expected {
-            self.failures.push(format!(
-                "{name}: {} of {expected} variants sampled",
-                tags.len()
-            ));
-        }
-    }
 }
 
 fn interpolations() -> Vec<Interpolation> {
@@ -263,7 +70,7 @@ fn station_ats() -> Vec<StationAt> {
             along: Along::Edge(selection(2)),
             fraction: Some(parameter(1)),
         },
-        StationAt::Point(point_construction()),
+        StationAt::Point(point_construction(NameKind::Edge)),
         StationAt::Native(text("nx:arc_length")),
     ]
 }
@@ -391,7 +198,7 @@ fn fillet_sets() -> Vec<FilletSet> {
             second: Box::new(second.clone()),
             section,
             spine: Some(selection(4)),
-            near: Some(point_construction()),
+            near: Some(point_construction(NameKind::Edge)),
             trim: Some(literal(true)),
         },
         FilletSet::Faces {
@@ -448,7 +255,7 @@ fn corner_styles() -> Vec<CornerStyle> {
 fn limit_ats() -> Vec<LimitAt> {
     vec![
         LimitAt::Element(selection(1)),
-        LimitAt::Point(point_construction()),
+        LimitAt::Point(point_construction(NameKind::Edge)),
     ]
 }
 
@@ -459,7 +266,7 @@ fn blend_limits() -> Vec<BlendLimit> {
             reversed: Some(literal(false)),
         },
         BlendLimit {
-            at: LimitAt::Point(point_construction()),
+            at: LimitAt::Point(point_construction(NameKind::Edge)),
             reversed: None,
         },
     ]
@@ -786,8 +593,8 @@ fn drafts() -> Vec<Draft> {
     vec![
         Draft {
             sets: draft_sets(),
-            pull: Some(direction_construction()),
-            neutral: Some(plane_construction()),
+            pull: Some(direction_construction(NameKind::Edge)),
+            neutral: Some(plane_construction(NameKind::Edge)),
             parting: Some(selection(3)),
             steps: Some(StepFaces::Tapered),
             native_options: options(),
@@ -903,13 +710,13 @@ fn hole_shapes() -> Vec<HoleShape> {
             bore,
             length: Some(literal(positive(20.0))),
             measure: Some(SlotLength::CenterToCenter),
-            direction: Box::new(direction_construction()),
+            direction: Box::new(direction_construction(NameKind::Edge)),
         },
         HoleShape::Slot {
             bore: bare,
             length: Some(parameter(1)),
             measure: None,
-            direction: Box::new(direction_construction()),
+            direction: Box::new(direction_construction(NameKind::Edge)),
         },
     ]
 }
@@ -932,16 +739,16 @@ fn hole_positions() -> Vec<HolePositions> {
             points: unread(),
             centers: None,
         },
-        HolePositions::Placed(vec![point_construction()]),
+        HolePositions::Placed(vec![point_construction(NameKind::Edge)]),
         HolePositions::PointsAndPlaced {
             points: selection(1),
             centers: Some(BTreeSet::from([CenterSource::Points])),
-            placed: vec![point_construction()],
+            placed: vec![point_construction(NameKind::Edge)],
         },
         HolePositions::PointsAndPlaced {
             points: unread(),
             centers: None,
-            placed: vec![point_construction()],
+            placed: vec![point_construction(NameKind::Edge)],
         },
     ]
 }
@@ -1038,7 +845,7 @@ fn holes() -> Vec<Hole> {
         Hole {
             positions: hole_positions().remove(0),
             start: Some(selection(1)),
-            direction: Some(direction_construction()),
+            direction: Some(direction_construction(NameKind::Edge)),
             shape: hole_shapes().remove(0),
             extent: Some(Limit::ThroughAll),
             standard: standard_sizes().pop(),
@@ -1113,7 +920,7 @@ fn embosses() -> Vec<Emboss> {
             effect: emboss_effects().remove(0),
             face: Some(selection(2)),
             mapping: Some(EmbossMapping::Wrap),
-            direction: Some(direction_construction()),
+            direction: Some(direction_construction(NameKind::Edge)),
             targets: Some(Targets::Selected(selection(3))),
             native_options: options(),
             source_settings: settings(),
@@ -1146,7 +953,7 @@ fn domes() -> Vec<Dome> {
             height: Some(literal(non_negative(0.0))),
             concave: Some(literal(true)),
             shape: Some(DomeShape::Elliptical),
-            direction: Some(direction_construction()),
+            direction: Some(direction_construction(NameKind::Edge)),
             points: Some(selection(2)),
             native_options: options(),
             source_settings: settings(),
@@ -1167,13 +974,13 @@ fn domes() -> Vec<Dome> {
 fn decal_placements() -> Vec<DecalPlacement> {
     vec![
         DecalPlacement {
-            frame: frame_construction(),
+            frame: frame_construction(NameKind::Edge),
             width: Some(literal(positive(40.0))),
             height: Some(parameter(1)),
             mirrored: Some(true),
         },
         DecalPlacement {
-            frame: construction(None),
+            frame: construction(NameKind::Edge, None),
             width: Some(literal(positive(10.0))),
             height: Some(literal(positive(5.0))),
             mirrored: Some(false),

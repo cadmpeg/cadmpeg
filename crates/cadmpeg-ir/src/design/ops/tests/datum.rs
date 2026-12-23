@@ -4,17 +4,18 @@
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 
-use super::{
-    construction, id, native_options, point3, positive_real, refuses, selection, to_value, unread,
-    Report,
-};
+use super::native_options;
 use crate::design::construction::{kinds, AxisValue, FrameValue, PlaneValue};
 use crate::design::feature::{Link, LinkState};
 use crate::design::ops::datum::{Datum, DatumElement};
+use crate::design::ops::shared::tests::fixtures::{
+    construction, id, point as point3, positive_real, selection, unread,
+};
 use crate::design::options::NativeOptions;
 use crate::design::selection::DefinitionRef;
 use crate::design::tests::arm_failures;
 use crate::ids::ProductDefinitionId;
+use crate::test_support::round_trip::{refuses, to_value, Report};
 use crate::transform::Transform;
 use crate::units::UnitVector3;
 

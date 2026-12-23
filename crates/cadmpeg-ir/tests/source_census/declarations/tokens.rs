@@ -8,6 +8,7 @@
 //! so the census reads the trees themselves and fails a proof that one of them
 //! could change.
 
+use crate::flatten_tokens;
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
 /// Keywords that can stand before a `!` that negates a parenthesized operand.
@@ -232,7 +233,7 @@ fn walk(
         }
         if let Some((kind, name, stream, width)) = tree_at(&trees, index) {
             let mut tokens = Vec::new();
-            flatten(stream.clone(), &mut tokens);
+            flatten_tokens(&stream, &mut tokens);
             let mut calls = Vec::new();
             called_macros(stream.clone(), &mut calls);
             found.trees.push(MacroTree {
@@ -289,16 +290,6 @@ fn walk(
     }
 }
 
-/// Appends every token of `stream`, descending into groups.
-fn flatten(stream: TokenStream, tokens: &mut Vec<String>) {
-    for tree in stream {
-        match tree {
-            TokenTree::Group(group) => flatten(group.stream(), tokens),
-            other => tokens.push(other.to_string()),
-        }
-    }
-}
-
 /// Records each `original as alias` of the `use` tree that `after` starts.
 fn renames(after: &[TokenTree], found: &mut Vec<(String, String)>) {
     let mut tokens = Vec::new();
@@ -306,7 +297,7 @@ fn renames(after: &[TokenTree], found: &mut Vec<(String, String)>) {
         if matches!(tree, TokenTree::Punct(punct) if punct.as_char() == ';') {
             break;
         }
-        flatten(tree.clone().into(), &mut tokens);
+        flatten_tokens(&tree.clone().into(), &mut tokens);
     }
     for window in tokens.windows(3) {
         if window[1] == "as" && window[2] != "_" {

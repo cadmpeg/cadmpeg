@@ -5,7 +5,6 @@ use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 
 use super::fixtures::{self, constant, parameter, text, uuid};
-use super::{read_desktop, refuses, to_value};
 use crate::process::cycle::Cycle;
 use crate::process::operation::{Operation, OperationClass, OperationKind};
 use crate::process::setup::{AxisClass, JobKind};
@@ -13,6 +12,7 @@ use crate::process::stock::WcsOrigin;
 use crate::process::technology::Technology;
 use crate::process::tool::{Machine, RotaryAxes, Uuid};
 use crate::process::Choice;
+use crate::test_support::round_trip::{read_desktop, refuses, to_value};
 
 #[test]
 fn a_uuid_is_its_hyphenated_lower_case_string() {
