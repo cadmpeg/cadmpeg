@@ -205,6 +205,7 @@ fn read_construction(
         context_placement,
         trailer_guid,
         sources,
+        component_mirror: None,
     })
 }
 

@@ -10,19 +10,32 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::InstanceIndex;
-use cadmpeg_ir::design::ops::assembly::{ComponentInstance, ComponentPattern, Place, PlaceSet};
+use cadmpeg_ir::design::ops::assembly::{
+    ComponentInstance, ComponentPattern, MirrorComponents, MirrorResult, Place, PlaceSet,
+};
 use cadmpeg_ir::design::ops::shared::PatternLayout;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::selection::{PickTarget, Witness};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use super::body::Source;
+use super::body::{input, Source, MM_PER_CM};
 use super::joint::Places;
+use super::read::named;
 use super::records::Records;
+use crate::design::datum::Frame;
 use crate::ids::native_stream;
+use crate::records::feature::assembly_features::{
+    DesignDerivedInstanceConstruction, DesignPlacedOccurrences,
+};
 use crate::records::feature::occurrence_transfer::DesignOccurrenceTransferMode;
-use cadmpeg_ir::design::construction::{kinds, Construction, PostStep};
+use crate::records::feature::scope::DesignParameterScope;
+use cadmpeg_ir::design::construction::{
+    kinds, Construction, PlaneValue, PostStep, Relation, Subject,
+};
 use cadmpeg_ir::design::ops::assembly::PlacementBase;
 
 /// Project creation groups and bind occurrence-transfer carriers.
@@ -400,6 +413,9 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
             source.scope.kind_name(),
         )?)),
     )]);
+    if let Some(mirror) = mirror(source, placed, &source_settings) {
+        return Some(mirror);
+    }
     Some(match occurrences.as_slice() {
         [] => {
             let sources = placed.unjoined.len() + placed.occurrences.len();
@@ -440,6 +456,131 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
             }))
         }
     })
+}
+
+/// The largest distance, in millimetres, between the stored origin of a
+/// mirrored occurrence and the reflection of its seed's origin.
+const EPS_MIRRORED_ORIGIN_MM: f64 = 1.0e-5;
+
+/// The definition that lists the result of each step that states a component
+/// mirror, by scope id: the assembly that the mirror belongs to (§5.1).
+/// `None` stands for the root definition.
+pub(super) fn mirror_owners<'a>(
+    scopes: &'a [DesignParameterScope],
+    definitions: &[ProductDefinition],
+) -> HashMap<&'a str, Option<ProductDefinitionId>> {
+    let results = scopes
+        .iter()
+        .filter_map(|scope| {
+            let placed = scope.placed_occurrences.as_ref()?;
+            placed.mirror_seed.as_ref()?;
+            let [result] = placed.occurrences.as_slice() else {
+                return None;
+            };
+            Some((result, scope.id.as_str()))
+        })
+        .collect::<HashMap<_, _>>();
+    if results.is_empty() {
+        return HashMap::new();
+    }
+    definitions
+        .iter()
+        .flat_map(|definition| {
+            definition
+                .occurrences
+                .iter()
+                .map(move |occurrence| (occurrence, definition))
+        })
+        .filter_map(|(occurrence, definition)| {
+            let owner = (!definition.is_root()).then(|| definition.id.clone());
+            Some((*results.get(occurrence)?, owner))
+        })
+        .collect()
+}
+
+/// The mirror that a step of a component-mirror item states: its result is
+/// the opposite-hand copy of one seed.
+fn mirror(
+    source: &mut Source<'_>,
+    placed: &DesignPlacedOccurrences,
+    source_settings: &NativeOptions,
+) -> Option<FeatureOperation> {
+    const SEED: &str = "the mirrored component";
+    const PLANE: &str = "the mirror plane";
+    let scope = source.scope;
+    let construction = scope.derived_instance_construction()?;
+    let step = construction.component_mirror.as_ref()?;
+    let [result] = placed.occurrences.as_slice() else {
+        return None;
+    };
+    if !placed.complete() || !source.read.places_occurrence(result) {
+        return None;
+    }
+    let seed = source
+        .read
+        .component(placed.mirror_seed.as_ref()?, source.component)?;
+    let resolved = step
+        .plane
+        .as_ref()
+        .and_then(|plane| Frame::from(plane.placement).plane())
+        .filter(|plane| mirrors(construction, plane));
+    if step.plane.is_some() && resolved.is_none() {
+        source.unstated("the position of the mirror plane");
+    }
+    let pick = step.plane.as_ref().map(|plane| {
+        let record = plane.selection_record_index;
+        plane
+            .identity
+            .and_then(|identity| {
+                source
+                    .read
+                    .identified_plane(scope, source.component, record, identity)
+            })
+            .unwrap_or_else(|| {
+                let mut pick = named(PickTarget::Native { within: None }, record);
+                pick.witness = resolved.as_ref().map(|plane| Witness {
+                    point: Some(plane.origin),
+                    direction: Some(plane.normal),
+                    ..Witness::default()
+                });
+                pick
+            })
+    });
+    let selection = source.selection(pick.into_iter().collect(), PLANE);
+    Some(FeatureOperation::MirrorComponents(Box::new(
+        MirrorComponents {
+            seeds: source.selection(vec![seed], SEED),
+            plane: Construction::new(
+                vec![input(
+                    selection,
+                    Some((Subject::Whole, Relation::Coincident)),
+                )],
+                resolved,
+            ),
+            results: vec![MirrorResult {
+                occurrence: result.clone(),
+                orientation: None,
+            }],
+            native_options: NativeOptions::new(),
+            source_settings: source_settings.clone(),
+        },
+    )))
+}
+
+/// Whether `plane` takes the origin of the seed of `construction` to the
+/// origin of its result.
+fn mirrors(construction: &DesignDerivedInstanceConstruction, plane: &PlaneValue) -> bool {
+    let origin =
+        |rows: [[f64; 4]; 4]| Vector3::new(rows[0][3], rows[1][3], rows[2][3]).scale(MM_PER_CM);
+    let Some(result) = construction.placement_for(construction.primary_reference.target) else {
+        return false;
+    };
+    let seed = origin(construction.context_placement.value());
+    let normal = *plane.normal.as_raw();
+    let at = plane.origin.get();
+    let distance = (seed - Vector3::new(at.x, at.y, at.z)).dot(normal);
+    let reflected = seed - normal.scale(2.0 * distance);
+    (reflected - origin(result.value())).norm() <= EPS_MIRRORED_ORIGIN_MM
 }
 
 /// A pattern whose seed and instances are component occurrences.

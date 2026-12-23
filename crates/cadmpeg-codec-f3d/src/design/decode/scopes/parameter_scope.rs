@@ -1414,8 +1414,18 @@ fn decode_header_chunk(
             }
         }
         {
-            let construction =
+            let mut construction =
                 derived_instance::construction(ctx, bytes, records, &scope, component_occurrences)?;
+            if let Some(construction) = &mut construction {
+                construction.component_mirror = super::component_mirror::step(
+                    ctx,
+                    bytes,
+                    records,
+                    &scope,
+                    stream_types,
+                    construction,
+                )?;
+            }
             if let scope::DesignScopePayloadMut::DerivedInstance(slot) = scope.payload_mut() {
                 *slot = construction;
             }

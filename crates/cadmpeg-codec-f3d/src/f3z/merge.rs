@@ -3445,6 +3445,7 @@ fn rescope_typed_fields(
         "design_parameter_scopes" => {
             if let Some(Value::Object(placed)) = fields.get_mut("placed_occurrences") {
                 scope_typed_array_field(placed, "occurrences", scope)?;
+                scope_typed_field(placed, "mirror_seed", scope)?;
             }
             if let Some(Value::Object(swept)) = fields.get_mut("swept_selection") {
                 if let Some(profile) = swept.get_mut("profile") {

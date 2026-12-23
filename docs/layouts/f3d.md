@@ -13449,6 +13449,27 @@ Parsed by:
 | 105 | 4 | `ordinal` | `u32` | little | spec | The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0` |
 | 109 | 5 | `zero_run_5` | `bytes[5]` | little | spec | The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0` |
 
+## `component_mirror_item_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 39 B
+
+Offsets are relative to the item's indexed header. The offsets after the placement reference hold when it is the eleven-byte same-segment form.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/component_mirror.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The item stores its placement reference after the indexed header and ten zero bytes |
+| 21 | 11 | `placement` | `bytes[11]` | little | spec | The item stores its placement reference after the indexed header and ten zero bytes |
+| 32 | 2 | `zero_pair` | `bytes[2]` | little | spec | Two zero bytes, `u8 1`, a u32 step count · value `[0, 0]` |
+| 34 | 1 | `step_marker` | `u8` | little | spec | Two zero bytes, `u8 1`, a u32 step count · value `1` |
+| 35 | 4 | `step_count` | `u32` | little | spec | Two zero bytes, `u8 1`, a u32 step count |
+
+Unstated regions:
+
+- `11..21` (10 B): Ten zero bytes follow the indexed header.
+
 ## `derived_instance_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 36 B

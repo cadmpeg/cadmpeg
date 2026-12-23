@@ -1941,6 +1941,49 @@ impl<'a> Read<'a> {
         if let Some(entity @ OriginEntity::Plane(_)) = self.origin_entity(scope, identity) {
             return Some(origin_pick(selection.record_index, entity));
         }
+        self.constructed_plane(scope, stream, identity)
+    }
+
+    /// The pick of the plane that the record `record` selects by its entity
+    /// identity `identity`, in a feature of `component`, or of the definition
+    /// of the scope: an origin plane of that component, or a work plane.
+    pub(super) fn identified_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        component: Option<&ProductDefinitionId>,
+        record: u32,
+        identity: u64,
+    ) -> Option<Picked> {
+        let stream = native_stream(&scope.id)?;
+        let sole = || self.index.origins.get(stream)?.get(&identity).copied();
+        let entity = match component {
+            None => sole().or_else(|| self.root_origin_entity(scope, identity)),
+            Some(component) => definition_component_uuid(component)
+                .and_then(|uuid| {
+                    self.index
+                        .component_origins
+                        .get(stream)?
+                        .get(&uuid)?
+                        .get(&identity)
+                        .copied()
+                })
+                .or_else(sole),
+        };
+        if let Some(entity @ OriginEntity::Plane(_)) = entity {
+            return Some(origin_pick(record, entity));
+        }
+        self.constructed_plane(scope, stream, identity)
+    }
+
+    /// The pick of the work plane at the record after `identity`, where the
+    /// type table lists `identity` as a construction plane and as no origin
+    /// entity.
+    fn constructed_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        stream: &str,
+        identity: u64,
+    ) -> Option<Picked> {
         if classify_origin_entity(self.index.design_types, stream, identity)
             != OriginClassification::NotOrigin
             || !is_construction_plane_entity(self.index.design_types, stream, identity)
@@ -2482,6 +2525,11 @@ fn scope_component_uuid(scope: &DesignParameterScope) -> Option<String> {
     else {
         return None;
     };
+    definition_component_uuid(id)
+}
+
+/// The naming-space UUID of the component that `id` stands for.
+fn definition_component_uuid(id: &ProductDefinitionId) -> Option<String> {
     let trimmed = id
         .as_str()
         .strip_suffix("/stored-frame")

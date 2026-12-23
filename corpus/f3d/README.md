@@ -49,6 +49,8 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 
 ### Component mirror after the removal of a nested component
 
+Built through the Fusion API in Fusion `2706.1.17` (`mirror_component_origin_plane.f3d`). Component `A` holds a `40 × 30 × 10 mm` box. Component `B` holds a `10 mm` cube, and its occurrence lies at `x = 50 mm`. A component mirror of `B:1` across the YZ origin plane follows.
+
 Built through the Fusion API in Fusion `2706.1.17` (`mirror_component_with_removed_child.f3d`). Component `Outer` (`20 × 10 × 5 mm` box) holds `Inner` (`6 mm` cube) and `Inner2` (`4 mm` cube). `Inner` is added to the root as `Inner:2`, and `Inner:1` is removed from `Outer`. A component mirror of `Outer:1` across `x = 50 mm` follows.
 
 | Occurrence in Fusion | Volume (mm³) |
