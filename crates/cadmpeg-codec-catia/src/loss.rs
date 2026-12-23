@@ -229,6 +229,8 @@ pub(crate) enum CatiaLossCode {
     TopologyB5GraphUnclosed,
     /// Fitted face subsets represent only part of a native body.
     TopologyOwnedPatchSubset,
+    /// Unselected native body groups stay outside the transferred bodies.
+    TopologyUnselectedBodiesRetained,
     /// Visible body references lack one complete allocation-scope resolution.
     TopologyBodySelectionUnresolved,
     /// Non-rolling-ball face sense uses inferred roster and chart parity.
@@ -335,6 +337,8 @@ pub(crate) enum CatiaLossCode {
     HistoryParameterDomainsNative,
     /// The quantity of a parameter has no neutral form.
     HistoryParameterQuantityNative,
+    /// A `Tolerance` property of a parameter cannot be stated as neutral deviations (DI-18).
+    HistoryParameterToleranceNative,
     /// The cells of a design table are read as rows below one header row.
     /// Open item DI-13 records the evidence.
     DesignTableRowsAssumed,
@@ -352,6 +356,9 @@ pub(crate) enum CatiaLossCode {
     /// A legacy value whose role or type does not establish a physical
     /// quantity transfers as its stored real number without a unit.
     HistoryLegacyInlineQuantityUnread,
+    /// Parameters that hold an input parameter the decoder resolved as text,
+    /// or omit it, and state no dependency on that parameter.
+    DesignParameterReferenceAsText,
     /// Unread feature trees and omitted tree placements.
     DesignTreeRecordsUnstated,
     /// A stated container has an unread member list.
@@ -849,6 +856,7 @@ impl CatiaLossCode {
             }
             Self::TopologyB5GraphUnclosed => "topology.b5-graph-unclosed",
             Self::TopologyOwnedPatchSubset => "topology.owned-patch-subset",
+            Self::TopologyUnselectedBodiesRetained => "topology.unselected-bodies-retained",
             Self::TopologyBodySelectionUnresolved => "topology.body-selection-unresolved",
             Self::TopologyOwnedPatchSenseInferred => "topology.owned-patch-sense-inferred",
             Self::TopologyEndpointStationReadingInferred => {
@@ -896,6 +904,7 @@ impl CatiaLossCode {
             Self::HistoryKnowledgeObjectsNative => "history.knowledge-objects-native",
             Self::HistoryParameterDomainsNative => "history.parameter-domains-native",
             Self::HistoryParameterQuantityNative => "history.parameter-quantity-native",
+            Self::HistoryParameterToleranceNative => "history.parameter-tolerance-native",
             Self::DesignTableRowsAssumed => "design.table-rows-assumed",
             Self::DesignTableRowsUnstated => "design.table-rows-unstated",
             Self::HistoryFeaturesUnread => "history.features-unread",
@@ -903,6 +912,7 @@ impl CatiaLossCode {
             Self::HistoryObjectListOpenerAssumed => "history.object-list-opener-assumed",
             Self::HistoryLegacyNamesUnresolved => "history.legacy-names-unresolved",
             Self::HistoryLegacyInlineQuantityUnread => "history.legacy-inline-quantity-unread",
+            Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
             Self::DesignTreeRecordsUnstated => "design.tree-records-unstated",
             Self::DesignMemberListUnread => "design.member-list-unread",
             Self::DesignBooleanToolUnread => "design.boolean-tool-unread",
@@ -1189,8 +1199,10 @@ impl CatiaLossCode {
             | Self::HistoryKnowledgeObjectsNative
             | Self::HistoryParameterDomainsNative
             | Self::HistoryParameterQuantityNative
+            | Self::HistoryParameterToleranceNative
             | Self::DesignTableRowsUnstated
             | Self::HistoryFeaturesUnread
+            | Self::TopologyUnselectedBodiesRetained
             | Self::AssemblyConstraintsNotTransferred
             | Self::AssemblyConstraintAttributeUnread
             | Self::AssemblyFeatureInputsNotTransferred
@@ -1198,6 +1210,7 @@ impl CatiaLossCode {
             | Self::AssemblyConnectorGeometryUnread
             | Self::AssemblyConnectorSenseAssumed
             | Self::AssemblyApplicationDataNotTransferred => LossTaxonomy::FeatureHistoryRetained,
+            Self::DesignParameterReferenceAsText => LossTaxonomy::ParametricRecordOmitted,
             Self::DesignTreeRecordsUnstated
             | Self::DesignMemberListUnread
             | Self::DesignBooleanToolUnread
@@ -1343,6 +1356,7 @@ mod tests {
                 "topology.object-stream-work-slice-exhausted",
                 "topology.b5-graph-unclosed",
                 "topology.owned-patch-subset",
+                "topology.unselected-bodies-retained",
                 "topology.body-selection-unresolved",
                 "topology.owned-patch-sense-inferred",
                 "topology.endpoint-station-reading-inferred",
@@ -1386,6 +1400,7 @@ mod tests {
                 "history.knowledge-objects-native",
                 "history.parameter-domains-native",
                 "history.parameter-quantity-native",
+                "history.parameter-tolerance-native",
                 "design.table-rows-assumed",
                 "design.table-rows-unstated",
                 "history.features-unread",
@@ -1393,6 +1408,7 @@ mod tests {
                 "history.object-list-opener-assumed",
                 "history.legacy-names-unresolved",
                 "history.legacy-inline-quantity-unread",
+                "design.parameter-reference-as-text",
                 "design.tree-records-unstated",
                 "design.member-list-unread",
                 "design.boolean-tool-unread",

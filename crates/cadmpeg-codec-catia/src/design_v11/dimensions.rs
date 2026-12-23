@@ -517,10 +517,10 @@ impl OwnedScalar {
             kind: Some(self.kind.value()),
             unit: None,
             display: None,
-            tolerance: None,
+            tolerance: self.tolerance.clone(),
             decimals: None,
             comment: None,
-            native_options: BTreeMap::new(),
+            native_options: self.options.clone(),
             source_settings: BTreeMap::new(),
             native_ref: native_record_id(self.native_ref.clone()),
         })

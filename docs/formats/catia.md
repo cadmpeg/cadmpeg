@@ -101,6 +101,9 @@ named group. A display span (§3.6) whose allocation end is that of a
 class-`5b` group draws a named group, and a hidden body or set has no span. No
 record thus tells the group of a hidden body from an earlier state, and the
 decoder transfers no group that a non-empty list does not name. The decoder
+counts each omitted valid class-`5b` flag-`13` body root on the same source
+and charges `topology.unselected-bodies-retained`, stating that assumption; the
+native records stay retained. The decoder
 maps the list first through compact header widths, then through signed header
 deltas, then through width-4 identity tokens. The list is unresolved when two
 allocation windows of the accepted journal name different sets, or when no
@@ -130,7 +133,11 @@ faces, loops, and edges close without the records of the other groups. A group
 that does not close gives up only its own faces. When the list names groups of
 the stream and none of them owns a face other than a datum face, the one group
 with a class-`65` roster is the body, and it is hidden. The decoder charges
-`topology.b5-hidden-body-assumed` for that body.
+`topology.b5-hidden-body-assumed` for that body. Otherwise, each closed
+class-`5b` body group that the list does not name is omitted, and the decoder
+charges `topology.unselected-bodies-retained` with that count, stating the
+assumption that each omitted group is an earlier state or a hidden body; the
+stream bytes stay retained.
 
 ### 3.2 Inner `V5_CFV2`
 
@@ -2601,7 +2608,9 @@ Two properties (§7.3.3) of a lead-`2` parameter bound its value. Both are lists
 | `Tolerance` | an empty list, or the lower deviation and the upper deviation |
 | `Range` | the lower bound, the lower mark, the upper bound, and the upper mark |
 
-A mark of zero states no bound on its side, and its bound is not used. A mark of one states that the value can equal the bound. A lower mark of two states that the value is more than the bound, and an upper mark of two is read as the same state of the upper bound.
+A mark of zero states no bound on its side, and its bound is not used. A mark of one states that the value can equal the bound. A lower mark of two states that the value is more than the bound, and an upper mark of two is read as the same state of the upper bound. A `Range` whose length is not four stays native under `catia:range` and charges `history.parameter-domains-native`.
+
+A `Tolerance` list that is absent, null, empty, or `[0.0, 0.0]` states no tolerance. Two finite reals `[lower, upper]` with `lower < upper` on a quantity parameter transfer as neutral deviations in the canonical unit of the parameter (millimetres for `LENGTH`, radians converted from stored degrees for `ANGLE`). A nonempty `Tolerance` that does not meet those conditions (such as equal nonzero, reversed, non-finite, unread, or non-quantity values) stays native under `catia:tolerance` and charges `history.parameter-tolerance-native` (DI-18).
 
 The property `ListOfValues` holds the values that a parameter can take, in stored order: a list of texts for a `String`, and a list of reals for a numeric type. A null item is an empty text. An empty list states no restriction. The stored value is an item of the list, or it is empty.
 

@@ -75,6 +75,40 @@ fn a_shown_group_owns_its_result_faces_and_no_datum_face() {
 }
 
 #[test]
+fn body_groups_counts_omitted_closed_groups() {
+    let mut bytes = b5_closed_triangle_stream_with_native_vertex_chain();
+    append_group(&mut bytes, 900, true, &[FACE]);
+    append_group(&mut bytes, 910, true, &[FACE]);
+    append_group(&mut bytes, 920, false, &[]);
+    let count = |bytes: &[u8], shown: &[u32]| -> (Vec<B5BodyGroup>, usize) {
+        let shown = shown.iter().copied().collect::<HashSet<_>>();
+        match select_object_stream_population(&[bytes.to_vec()], &shown, None) {
+            ObjectStreamSelection::Selected {
+                groups,
+                excluded_groups,
+                ..
+            } => (groups, excluded_groups),
+            _ => panic!("expected one selected run"),
+        }
+    };
+    // Shown 900 omits closed solid 910.
+    let (selected, excluded) = count(&bytes, &[900]);
+    assert_eq!(selected, [group(900, true, true, true)]);
+    assert_eq!(excluded, 1);
+    // Shown 920 owns no face, leaving 2 solid hidden groups -> neither transfers, 2 excluded.
+    let (selected, excluded) = count(&bytes, &[920]);
+    assert!(selected.is_empty());
+    assert_eq!(excluded, 2);
+    // With only one solid hidden group and empty shown, that group transfers -> 0 excluded.
+    let mut single = b5_closed_triangle_stream_with_native_vertex_chain();
+    append_group(&mut single, 900, true, &[FACE]);
+    append_group(&mut single, 920, false, &[]);
+    let (selected, excluded) = count(&single, &[920]);
+    assert_eq!(selected, [group(900, true, false, true)]);
+    assert_eq!(excluded, 0);
+}
+
+#[test]
 fn the_one_body_root_is_hidden_when_no_shown_group_owns_a_result_face() {
     let mut bytes = b5_closed_triangle_stream_with_native_vertex_chain();
     append_group(&mut bytes, 900, true, &[FACE]);

@@ -51,6 +51,11 @@ impl ValueType {
         matches!(self, Self::Area | Self::Volume | Self::Mass | Self::Density)
     }
 
+    /// Whether the value type names a numeric physical or dimensionless quantity.
+    pub(super) const fn is_quantity(self) -> bool {
+        !matches!(self, Self::Integer | Self::Boolean | Self::Text)
+    }
+
     pub(super) const fn kind(self) -> ValueKind {
         ValueKind::Quantity(match self {
             Self::Length => Quantity::LENGTH,

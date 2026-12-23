@@ -492,6 +492,7 @@ pub(super) fn try_decode_freeform_surfaces(
             object_frames,
             selected_object_records,
             body_groups,
+            excluded_groups,
             census_object_records,
         ) = match object_selection {
             crate::families::b5::graph::ObjectStreamSelection::Exhausted { run_count } => (
@@ -502,6 +503,7 @@ pub(super) fn try_decode_freeform_surfaces(
                 Vec::new(),
                 Vec::new(),
                 Vec::new(),
+                0,
                 Vec::new(),
             ),
             crate::families::b5::graph::ObjectStreamSelection::Unselected {
@@ -515,6 +517,7 @@ pub(super) fn try_decode_freeform_surfaces(
                 Vec::new(),
                 Vec::new(),
                 Vec::new(),
+                0,
                 census_records,
             ),
             crate::families::b5::graph::ObjectStreamSelection::Selected {
@@ -522,6 +525,7 @@ pub(super) fn try_decode_freeform_surfaces(
                 frames,
                 records,
                 groups,
+                excluded_groups,
                 census_records,
                 run_count,
             } => (
@@ -532,6 +536,7 @@ pub(super) fn try_decode_freeform_surfaces(
                 frames,
                 records,
                 groups,
+                excluded_groups,
                 census_records,
             ),
         };
@@ -1351,6 +1356,18 @@ pub(super) fn try_decode_freeform_surfaces(
             )));
         }
         losses.extend(owned_patch_loss);
+        if excluded_groups != 0 && (!body_groups.is_empty() || !topology_transferred) {
+            losses.push(
+                CatiaLossCode::TopologyUnselectedBodiesRetained
+                    .note(format!(
+                        "{excluded_groups} closed class-5b body group(s) of the object stream \
+                         are not named by the visible-body list and were omitted under the \
+                         assumption that each is an earlier state or a hidden body. The records \
+                         stay inside retained record {payload_id}."
+                    ))
+                    .with_count(u64_from_index(excluded_groups)),
+            );
+        }
         insert_unresolved_carrier_loss(&ir, &mut losses);
         if let Err(error) =
             link_payload_carriers(&ir, &mut unknowns[payload_index], &mut annotations)
@@ -4584,6 +4601,9 @@ fn append_a8_rolling_ball_pools(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod unselected_tests;
 
 #[cfg(test)]
 mod tests {

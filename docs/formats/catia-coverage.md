@@ -333,8 +333,13 @@ current levels require those matrices and representative fixtures.
   quantity gives a native kind with the stored value, which
   `history.parameter-quantity-native` counts. The permitted values of a
   parameter are the options `catia:permitted_values`, `catia:minimum`,
-  `catia:maximum`, `catia:minimum_excluded`, and `catia:maximum_excluded`, and
-  `history.parameter-domains-native` counts these parameters.
+  `catia:maximum`, `catia:minimum_excluded`, `catia:maximum_excluded`, and
+  `catia:range` (for a `Range` whose length is not four), and
+  `history.parameter-domains-native` counts these parameters. A finite
+  `Tolerance` pair `[lower, upper]` with `lower < upper` on a quantity parameter
+  transfers as neutral `Tolerance::Deviations` in canonical units; any other
+  nonempty `Tolerance` stays native under `catia:tolerance` and
+  `history.parameter-tolerance-native` counts these parameters.
 - An active rule or law transfers as a parameter program, and each output that
   only it drives is assigned by that program. The program holds neutral
   statements where every construct has a neutral form and every output is a
