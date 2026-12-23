@@ -2161,6 +2161,7 @@ fn collect_body_appearances(
                     out.owner_assumed.push(given.clone());
                 }
             }
+            let names_body = set.iter().any(|(entity, _)| *entity == frame.entity_id);
             out.set.extend(set);
             out.own
                 .extend(own_appearances(&record, nodes, frame.entity_id));
@@ -2172,6 +2173,7 @@ fn collect_body_appearances(
             };
             out.stored.push(frame.entity_id);
             let unnamed = *version < crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION
+                && !names_body
                 && names_no_other_body(&record, &stream_nodes.every, frame.entity_id);
             let given = match library {
                 APPEARANCE_LIBRARY_ID if unnamed => &mut unnamed_set,

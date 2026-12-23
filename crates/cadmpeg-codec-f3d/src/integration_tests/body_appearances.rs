@@ -161,7 +161,6 @@ fn a_body_record_without_a_browser_node_states_the_appearance_of_its_body() {
             (15, (bound(), 0, 0)),
             (17, (bound(), 0, 1)),
             (18, (bound(), 0, 0)),
-            (19, (Vec::new(), 1, 0)),
             (20, (Vec::new(), 1, 0)),
         ] {
             for guid in [false, true] {
@@ -174,6 +173,37 @@ fn a_body_record_without_a_browser_node_states_the_appearance_of_its_body() {
                 assert_eq!(unnamed_body(stated), expected, "{library} {version} {guid}");
             }
         }
+    }
+}
+
+#[test]
+fn a_current_body_record_without_a_guid_stays_unread() {
+    for library in LIBRARIES {
+        let stated = UnnamedBody {
+            library,
+            version: 19,
+            guid: false,
+            ..UNNAMED
+        };
+        assert_eq!(unnamed_body(stated), (Vec::new(), 1, 0), "{library}");
+    }
+}
+
+/// The body map adds nothing to a record that names its body, so the two
+/// records are overrides of one rank.
+#[test]
+fn a_record_that_names_its_body_is_no_fallback_for_a_second_record() {
+    let stated = UnnamedBody {
+        nodes: &[(1, 985)],
+        other: Some((OTHER_VISUAL, true)),
+        ..UNNAMED
+    };
+    let result = decode(f3d_with_unnamed_body(&synthetic_geometry_smbh(), stated));
+    for (code, charged) in [
+        ("appearance.body-override-superseded", 1),
+        ("appearance.body-override-precedence-assumed", 0),
+    ] {
+        assert_eq!(count_losses(&result, code), charged, "{code}");
     }
 }
 
