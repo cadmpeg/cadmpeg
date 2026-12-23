@@ -25,7 +25,6 @@ use crate::records::xref::XrefReference;
 
 const POSE_TRANSLATION_MM: f64 = 1.0e-4;
 const POSE_ROTATION: f64 = 1.0e-7;
-const ZERO_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
 /// Derive `Occurrence.transform` for unplaced identity members of active Fusion
 /// rigid groups from the group's agreed frame and each member's stored locator.
@@ -34,8 +33,10 @@ const ZERO_GUID: &str = "00000000-0000-0000-0000-000000000000";
 /// `operation_pose`, `XrefReference.transform`, `protected`, or an already
 /// non-identity `Occurrence.transform`) take precedence and act as anchors.
 ///
-/// A connector without an occurrence is an anchor at the pose of the component
-/// that owns the group ([`component_pose`]).
+/// A connector on the origin of the component that owns the group is an anchor
+/// at the pose of that component ([`origin_placement`]). Where several
+/// occurrences place the component, the connector of `joints` keeps the
+/// occurrence.
 ///
 /// Where the anchors disagree, the members that share a frame carry along each
 /// member outside it ([`majority_targets`]).
@@ -43,7 +44,7 @@ pub(crate) fn state_member_poses(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     ir: &mut CadIr,
-    joints: &[ScopeJoint],
+    joints: &mut [ScopeJoint],
     protected: &BTreeSet<OccurrenceId>,
     instance_scopes: &BTreeMap<OccurrenceId, String>,
     losses: &mut Vec<LossNote>,
@@ -68,18 +69,19 @@ pub(crate) fn state_member_poses(
         .iter()
         .filter_map(|scope| Some((scope.id.as_str(), scope.product_owner.as_ref()?)))
         .collect::<HashMap<_, _>>();
-    let active_scopes = scopes
+    // Whether each group is active, by scope id.
+    let groups = scopes
         .iter()
-        .filter(|scope| {
-            rigid_as_built_scope(scope)
-                && !scope
-                    .tail_flags
-                    .as_ref()
-                    .is_some_and(|flags| flags.suppressed() || flags.rolled_back || flags.no_result)
+        .filter(|scope| rigid_as_built_scope(scope))
+        .map(|scope| {
+            let inactive = scope
+                .tail_flags
+                .as_ref()
+                .is_some_and(|flags| flags.suppressed() || flags.rolled_back || flags.no_result);
+            (scope.id.as_str(), !inactive)
         })
-        .map(|scope| scope.id.as_str())
-        .collect::<BTreeSet<_>>();
-    if active_scopes.is_empty() {
+        .collect::<BTreeMap<_, _>>();
+    if groups.is_empty() {
         return Ok(0);
     }
 
@@ -92,8 +94,8 @@ pub(crate) fn state_member_poses(
     );
     let primary = first_by_scope(joints);
     let mut by_scope: BTreeMap<&str, Vec<&ScopeJoint>> = BTreeMap::new();
-    for joint in joints {
-        if active_scopes.contains(joint.scope.as_str()) {
+    for joint in &*joints {
+        if groups.contains_key(joint.scope.as_str()) {
             by_scope
                 .entry(joint.scope.as_str())
                 .or_default()
@@ -111,6 +113,7 @@ pub(crate) fn state_member_poses(
     let identity = Transform::identity();
     let mut candidates: BTreeMap<usize, Vec<Transform>> = BTreeMap::new();
     let mut moved: BTreeMap<usize, Vec<(&str, Transform)>> = BTreeMap::new();
+    let mut origins = BTreeMap::<String, OccurrenceId>::new();
 
     for (scope_id, scope_joints) in by_scope {
         let Some(&first) = primary.get(scope_id) else {
@@ -131,10 +134,10 @@ pub(crate) fn state_member_poses(
             .iter()
             .map(|connector| {
                 reach_occurrence(&keys, &ir.model.occurrences, &parents, &connector.operand)
-                    .filter(|_| !is_owner_root_operand(connector))
+                    .filter(|_| !connector.names_origin())
             })
             .collect::<Vec<_>>();
-        let owner_pose = match scope_owners.get(scope_id) {
+        let origin = match scope_owners.get(scope_id) {
             Some(DesignScopeOwner::Component(owner)) => {
                 let mut placements = Vec::new();
                 for occurrence in &ir.model.occurrences {
@@ -159,24 +162,26 @@ pub(crate) fn state_member_poses(
                         })?;
                     placements.push((&occurrence.id, world));
                 }
-                component_pose(&placements, &reached, &parents)
+                origin_placement(&placements, &reached, &parents)
             }
-            Some(DesignScopeOwner::Document) | None => OriginPose::Stated(identity),
+            Some(DesignScopeOwner::Document) | None => OriginPlacement::root(),
         };
-        let mut open_origin = None;
+        if connectors.iter().any(|connector| connector.names_origin()) {
+            if let Some(occurrence) = origin.occurrence {
+                if origin.assumed {
+                    charge_assumed_origin(scope_id, occurrence, origin.pose.is_some(), losses);
+                }
+                origins.insert(scope_id.to_owned(), occurrence.clone());
+            }
+        }
+        if groups.get(scope_id) != Some(&true) {
+            continue;
+        }
         let mut resolved = Vec::with_capacity(connectors.len());
         for (connector, occ_id) in connectors.iter().copied().zip(reached) {
-            if is_owner_root_operand(connector) {
-                let pose = match owner_pose {
-                    OriginPose::Stated(pose) => pose,
-                    OriginPose::AssumedIdentity => {
-                        open_origin = Some("the occurrence without a displacement is assumed");
-                        identity
-                    }
-                    OriginPose::Unplaced => {
-                        open_origin = Some("the origin gives the other members no pose");
-                        continue;
-                    }
+            if connector.names_origin() {
+                let Some(pose) = origin.pose else {
+                    continue;
                 };
                 resolved.push(ResolvedMember {
                     occ_idx: None,
@@ -224,10 +229,6 @@ pub(crate) fn state_member_poses(
                 anchor_explicit: has_explicit,
                 unplaced_identity: !has_explicit,
             });
-        }
-
-        if let Some(outcome) = open_origin {
-            charge_unplaced_origin(scope_id, outcome, losses);
         }
 
         let Some(group_frame) = agreed_group_frame(&resolved)? else {
@@ -318,6 +319,19 @@ pub(crate) fn state_member_poses(
                 "{scope_id}: {count} rigid-group member(s) store a pose outside the frame that the other members share; they are placed in the shared frame"
             )),
         );
+    }
+    for joint in joints {
+        let Some(origin) = origins.get(&joint.scope) else {
+            continue;
+        };
+        for connector in &mut joint.connectors {
+            connector.origin = connector
+                .names_origin()
+                .then(|| OperandContainer::Occurrence {
+                    occurrence: origin.clone(),
+                    occurrence_path: Vec::new(),
+                });
+        }
     }
     release_joint_placed(losses, left_identity);
     Ok(updated)
@@ -507,25 +521,47 @@ fn places_linked_design(occurrence: &Occurrence) -> bool {
         || crate::ids::member_definition_key(occurrence.prototype.as_str()).is_some()
 }
 
-/// The world pose of the origin of the component that owns a group.
-#[derive(Clone, Copy)]
-enum OriginPose {
-    Stated(Transform),
-    /// Several placements remain, and one of them has the identity pose.
-    AssumedIdentity,
-    /// Several placements remain, and none has the identity pose.
-    Unplaced,
+/// Where the origin of the component that owns a group stands.
+struct OriginPlacement<'a> {
+    /// The occurrence that places the component, where several do.
+    occurrence: Option<&'a OccurrenceId>,
+    /// Its world pose, where it gives the other members of the group a pose.
+    pose: Option<Transform>,
+    /// Whether no member of the group selects `occurrence`.
+    assumed: bool,
 }
 
-/// The world pose of the component that owns a group: that of the placement
-/// that holds the occurrences `reached` that the group connects, or of the only
-/// placement where none holds any. A component without a placement stands at the
-/// origin.
-fn component_pose(
-    placements: &[(&OccurrenceId, Transform)],
+impl OriginPlacement<'_> {
+    /// The origin of a component without an occurrence.
+    fn root() -> Self {
+        Self {
+            occurrence: None,
+            pose: Some(Transform::identity()),
+            assumed: false,
+        }
+    }
+}
+
+/// The placement of the component that owns a group, among its `placements` with
+/// their world poses: the one that holds the occurrences `reached` that the group
+/// connects. Where none or several hold them, the first placement with the
+/// identity pose is assumed, or else the first placement, which then gives the
+/// other members no pose.
+fn origin_placement<'a>(
+    placements: &[(&'a OccurrenceId, Transform)],
     reached: &[Option<OccurrenceId>],
     parents: &BTreeMap<OccurrenceId, OccurrenceId>,
-) -> OriginPose {
+) -> OriginPlacement<'a> {
+    let first = match *placements {
+        [] => return OriginPlacement::root(),
+        [(_, pose)] => {
+            return OriginPlacement {
+                pose: Some(pose),
+                ..OriginPlacement::root()
+            }
+        }
+        [(first, _), ..] => first,
+    };
     let holding = reached
         .iter()
         .flatten()
@@ -535,28 +571,36 @@ fn component_pose(
         })
         .collect::<BTreeSet<_>>();
     let held = holding.first().and_then(|&at| placements.get(at));
-    match (held, holding.len(), placements) {
-        (None, _, []) => OriginPose::Stated(Transform::identity()),
-        (None, _, [(_, pose)]) | (Some((_, pose)), 1, _) => OriginPose::Stated(*pose),
-        _ if placements.iter().any(|(_, pose)| is_identity(*pose)) => OriginPose::AssumedIdentity,
-        _ => OriginPose::Unplaced,
+    if let (Some((occurrence, pose)), 1) = (held, holding.len()) {
+        return OriginPlacement {
+            occurrence: Some(*occurrence),
+            pose: Some(*pose),
+            assumed: false,
+        };
+    }
+    let unmoved = placements.iter().find(|(_, pose)| is_identity(*pose));
+    OriginPlacement {
+        occurrence: Some(unmoved.map_or(first, |(occurrence, _)| *occurrence)),
+        pose: unmoved.map(|(_, pose)| *pose),
+        assumed: true,
     }
 }
 
-/// Charge the group of `scope_id` for the open placement of its origin, with
-/// the `outcome` for the other members, once: the group of
-/// an archive member is read again after the member is merged, and its first
-/// loss then follows the label of the member.
-fn charge_unplaced_origin(scope_id: &str, outcome: &str, losses: &mut Vec<LossNote>) {
-    let note = F3dLossCode::AssemblyRigidGroupOriginUnplaced.note(format!(
-        "Rigid group {scope_id} connects the origin of its component, which several occurrences place, and no single one of them holds other members of the group; {outcome}"
-    ));
-    if !losses
-        .iter()
-        .any(|loss| loss.code == note.code && loss.message.ends_with(&note.message))
-    {
-        losses.push(note);
-    }
+/// Charge the group of `scope_id` for the assumed `occurrence` of its origin.
+fn charge_assumed_origin(
+    scope_id: &str,
+    occurrence: &OccurrenceId,
+    posed: bool,
+    losses: &mut Vec<LossNote>,
+) {
+    let outcome = if posed {
+        "which has no displacement"
+    } else {
+        "which gives the other members no pose"
+    };
+    losses.push(F3dLossCode::AssemblyRigidGroupOriginUnplaced.note(format!(
+        "Rigid group {scope_id} connects the origin of its component, which several occurrences place, and no single one of them holds other members of the group; the origin is assumed in {occurrence}, {outcome}"
+    )));
 }
 
 struct ResolvedMember {
@@ -589,24 +633,6 @@ fn explicit_pose_native_refs<'a>(
         }
     }
     set
-}
-
-fn is_owner_root_operand(connector: &Connector) -> bool {
-    let operand = &connector.operand;
-    if operand.object != ZERO_GUID || !operand.subelements.is_empty() {
-        return false;
-    }
-    match &operand.container {
-        OperandContainer::Root => true,
-        OperandContainer::Occurrence {
-            occurrence_path, ..
-        } => {
-            connector.member_root.is_some()
-                && occurrence_path.len() == 1
-                && occurrence_path[0] == ZERO_GUID
-        }
-        OperandContainer::External { .. } => false,
-    }
 }
 
 fn reach_occurrence(

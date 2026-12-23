@@ -563,17 +563,18 @@ fn root_entities(
         .collect()
 }
 
-/// Whether the naming spaces in the stream of the scope `id` are those of one
-/// component.
-fn sole_component(native: &F3dNative, id: &str) -> bool {
+/// The component of the naming spaces in the stream of the scope `id`, where all
+/// are those of one component.
+fn sole_component(native: &F3dNative, id: &str) -> Option<u64> {
     let mut components = native
         .design_component_naming_spaces
         .iter()
         .filter(|space| native_stream(&space.id) == native_stream(id))
         .map(|space| space.component_record_index);
+    let first = components.next()?;
     components
-        .next()
-        .is_some_and(|first| components.all(|component| component == first))
+        .all(|component| component == first)
+        .then_some(first)
 }
 
 /// Whether `id` names the scope of a joint or a rigid group.
@@ -604,25 +605,26 @@ fn resolve(
         (Some(Some(component)), Some(ComponentHistoryNamespace::Component(_)) | None) => {
             Some(ComponentHistoryNamespace::Component(*component))
         }
-        (Some(None), position @ (Some(ComponentHistoryNamespace::Component(_)) | None))
-            if !sole_component(native, id) =>
-        {
-            if is_joint_scope(native, id) {
+        (Some(None), position @ (Some(ComponentHistoryNamespace::Component(_)) | None)) => {
+            if let Some(component) = sole_component(native, id) {
+                Some(ComponentHistoryNamespace::Component(component))
+            } else if is_joint_scope(native, id) {
                 losses.push(F3dLossCode::AssemblyJointOwnerUnread.note(format!(
                     "Scope {id} names no owner collection of one component; its feature leaves the component out, and a connector without an occurrence path is read in the definition of the design."
                 )));
                 return None;
-            }
-            losses.push(if position.is_some() {
-                F3dLossCode::ScopeOwnerPositionAssumed.note(format!(
-                    "Scope {id} names no owner collection of one component; its owner is assumed to be the last component stored before it."
-                ))
             } else {
-                F3dLossCode::ScopeOwnerUnresolved.note(format!(
-                    "Scope {id} names no owner collection of one component, and no component is stored before it."
-                ))
-            });
-            position
+                losses.push(if position.is_some() {
+                    F3dLossCode::ScopeOwnerPositionAssumed.note(format!(
+                        "Scope {id} names no owner collection of one component; its owner is assumed to be the last component stored before it."
+                    ))
+                } else {
+                    F3dLossCode::ScopeOwnerUnresolved.note(format!(
+                        "Scope {id} names no owner collection of one component, and no component is stored before it."
+                    ))
+                });
+                position
+            }
         }
         (_, namespace) => namespace,
     };

@@ -287,11 +287,13 @@ fn a_joint_belongs_to_the_component_of_its_owner_collection() {
 /// belongs to that component.
 #[test]
 fn a_joint_of_a_sole_component_belongs_to_it() {
-    let mut document = Document::new([(40, DesignFeatureKind::Assemble)]);
+    let mut document = Document::new([20, 40].map(|at| (at, DesignFeatureKind::Assemble)));
     document.native.design_component_naming_spaces.remove(0);
-    let id = document.scope(40).id.clone();
-    document.components.insert(id, None);
-    assert_eq!(document.owner(40), Some(1));
+    for record in [20, 40] {
+        let id = document.scope(record).id.clone();
+        document.components.insert(id, None);
+        assert_eq!(document.owner(record), Some(1));
+    }
     assert!(document.read().1.is_empty());
 }
 

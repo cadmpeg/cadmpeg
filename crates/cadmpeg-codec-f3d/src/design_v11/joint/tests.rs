@@ -12,6 +12,8 @@ use crate::records::identity::Located;
 
 mod slots;
 
+const ZERO_GUID: &str = "00000000-0000-0000-0000-000000000000";
+
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 
 fn scope(ordinal: u32) -> String {
@@ -130,6 +132,7 @@ fn connector(operand: Operand, rows: [[f64; 4]; 3]) -> Connector {
         operand,
         frame: frame(rows),
         member_root: None,
+        origin: None,
     }
 }
 

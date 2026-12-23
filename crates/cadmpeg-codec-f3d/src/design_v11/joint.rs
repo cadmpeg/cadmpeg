@@ -62,9 +62,6 @@ pub(in crate::design_v11) use geometric_relationship::GeometricInputs;
 /// Millimetres per stored centimetre of a translation lane.
 const MM_PER_CM: f64 = 10.0;
 
-/// The object key of an operand that names a document's root.
-const ZERO_GUID: &str = "00000000-0000-0000-0000-000000000000";
-
 /// What a joint's scope record states beside its joint.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Source<'a> {
@@ -205,51 +202,82 @@ impl<'a> Places<'a> {
     }
 
     /// The path from `owner` to the occurrence that a rigid-group connector
-    /// names; that to `home` where it names no occurrence, which is empty where
-    /// `home` is `owner`. In an archive member, that path goes through the
-    /// occurrence that places the member. The walk goes down through the
-    /// definition each occurrence places, so the stored keys pick the placement
-    /// of a definition that several occurrences place. `None` where a key names
-    /// no single child.
+    /// names, or to the definition `home` whose origin it names. `None` where a
+    /// key names no single child.
     fn member_path(
         &self,
         connector: &Connector,
         home: &ProductDefinitionId,
         owner: &ProductDefinitionId,
     ) -> Option<OccurrencePath> {
-        let operand = &connector.operand;
-        let (start, below) = match &operand.container {
-            OperandContainer::Root => {
-                if operand.object != ZERO_GUID || !operand.subelements.is_empty() {
-                    return None;
-                }
-                return self
-                    .placement(home, owner)
-                    .ok()
-                    .map(|path| path.unwrap_or(OccurrencePath(Vec::new())));
-            }
-            OperandContainer::Occurrence {
-                occurrence,
-                occurrence_path,
-            } => (occurrence, occurrence_path),
-            OperandContainer::External { .. } => return None,
-        };
-        let mut keys = below.iter().chain(&operand.subelements).peekable();
-        if let Some(member) = connector
-            .member_root
-            .as_ref()
-            .filter(|_| operand.object == ZERO_GUID && keys.peek().is_none())
-        {
-            let mut path = if member == owner {
-                OccurrencePath(Vec::new())
-            } else {
-                self.path(start, owner)?
-            };
-            if let Some(below) = self.placement(home, member).ok()? {
-                path.0.extend(below.0);
-            }
+        if connector.names_origin() {
+            let (Ok(path) | Err(path)) = self.origin_path(connector, home, owner);
             return Some(path);
         }
+        self.walk(
+            &connector.operand.container,
+            &connector.operand.subelements,
+            owner,
+        )
+    }
+
+    /// The path from `owner` to `home`, whose origin a rigid-group connector
+    /// names; empty where `home` is `owner`. In an archive member, the path goes
+    /// through the occurrence that places the member. `Err` holds the path to
+    /// the definition of the document where no known occurrence places `home`.
+    fn origin_path(
+        &self,
+        connector: &Connector,
+        home: &ProductDefinitionId,
+        owner: &ProductDefinitionId,
+    ) -> Result<OccurrencePath, OccurrencePath> {
+        let empty = || OccurrencePath(Vec::new());
+        if home == owner {
+            return Ok(empty());
+        }
+        let document = connector.member_root.as_ref().unwrap_or(owner);
+        let mut path = if document == owner {
+            empty()
+        } else {
+            self.walk(&connector.operand.container, &[], owner)
+                .ok_or_else(empty)?
+        };
+        if home == document {
+            return Ok(path);
+        }
+        let placed = connector
+            .origin
+            .as_ref()
+            .and_then(|origin| self.walk(origin, &[], document))
+            .or_else(|| self.placement(home, document).ok().flatten());
+        match placed {
+            Some(below) => {
+                path.0.extend(below.0);
+                Ok(path)
+            }
+            None => Err(path),
+        }
+    }
+
+    /// The path from `owner` to the occurrence that `container` and the
+    /// `subelements` below it name. The walk goes down through the definition
+    /// each occurrence places, so the stored keys pick the placement of a
+    /// definition that several occurrences place. `None` where a key names no
+    /// single child.
+    fn walk(
+        &self,
+        container: &OperandContainer,
+        subelements: &[String],
+        owner: &ProductDefinitionId,
+    ) -> Option<OccurrencePath> {
+        let OperandContainer::Occurrence {
+            occurrence: start,
+            occurrence_path,
+        } = container
+        else {
+            return None;
+        };
+        let keys = occurrence_path.iter().chain(subelements);
         let mut at = self
             .occurrences
             .iter()
@@ -392,6 +420,7 @@ pub(super) fn project(
     let mut native_ranges = Vec::new();
     let mut unread_ranges = Vec::new();
     let mut omitted = Vec::new();
+    let mut unplaced_origins = Vec::new();
     let mut assumed_ranges = Vec::new();
     let mut driven = Vec::new();
     for feature in features.iter_mut() {
@@ -456,6 +485,9 @@ pub(super) fn project(
                 continue;
             }
         };
+        if source.group && site.assumes_an_origin(joint) {
+            unplaced_origins.push(feature.id.to_string());
+        }
         if cleared {
             omitted.push(feature.id.to_string());
             feature.component = None;
@@ -539,6 +571,13 @@ pub(super) fn project(
             "{} Fusion rigid group(s) leave out the component that owns them, because it has no path to each of their members: {}",
             omitted.len(),
             omitted.join(", ")
+        )));
+    }
+    if !unplaced_origins.is_empty() {
+        losses.push(F3dLossCode::AssemblyRigidGroupOriginUnplaced.note(format!(
+            "{} Fusion rigid group(s) connect the origin of a component that no known occurrence places; the origin of the definition that holds the group is assumed: {}",
+            unplaced_origins.len(),
+            unplaced_origins.join(", ")
         )));
     }
     if !native_ranges.is_empty() {
@@ -778,7 +817,10 @@ impl<'a> Site<'_, 'a> {
         let group = self.inputs.source(joint).group;
         self.placed(joint).into_iter().all(|(_, connector)| {
             let operand = &connector.operand;
-            let member_root = connector.member_root.as_ref().filter(|_| !group);
+            let member_root = connector
+                .member_root
+                .as_ref()
+                .filter(|_| !group || connector.names_origin());
             match (&operand.container, member_root) {
                 (OperandContainer::Root, _) | (_, Some(_)) => {
                     let root = self.root(member_root);
@@ -798,6 +840,20 @@ impl<'a> Site<'_, 'a> {
                     }),
                 (OperandContainer::External { .. }, None) => true,
             }
+        })
+    }
+
+    /// Whether the rigid group of `joint` connects the origin of a component
+    /// that no known occurrence places.
+    fn assumes_an_origin(&self, joint: &ScopeJoint) -> bool {
+        self.placed(joint).into_iter().any(|(_, connector)| {
+            let home = self.root(connector.member_root.as_ref());
+            connector.names_origin()
+                && self
+                    .inputs
+                    .places
+                    .origin_path(connector, home, self.owner)
+                    .is_err()
         })
     }
 
