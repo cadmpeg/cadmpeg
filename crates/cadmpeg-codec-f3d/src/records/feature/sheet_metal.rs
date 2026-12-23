@@ -803,7 +803,7 @@ pub(crate) enum DesignHemFrame {
     /// The grammar of an `EdgeFlange` before version 7.
     Earlier,
     /// The places of an [`Self::Earlier`] frame with one result, in a frame
-    /// that closes in neither grammar.
+    /// that does not close in the grammar of its version.
     Fixed,
 }
 

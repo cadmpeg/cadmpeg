@@ -889,7 +889,7 @@ pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> Featu
     let frame = match stored.frame {
         DesignHemFrame::VersionSeven => None,
         DesignHemFrame::Earlier => Some("the scope is no version-7 record, and the operation after its form word is read in the layout of an edge flange before version 7 (DR-09A)"),
-        DesignHemFrame::Fixed => Some("the frame closes in no known grammar of a hem, and its values are read at the places of an edge flange with one result before version 7 (DR-09A)"),
+        DesignHemFrame::Fixed => Some("the frame does not close in the grammar of its version, and its values are read at the places of an edge flange with one result before version 7 (DR-09A)"),
     };
     if let Some(assumed) = frame {
         source.assume(F3dLossCode::HemEarlierFrameAssumed, assumed);

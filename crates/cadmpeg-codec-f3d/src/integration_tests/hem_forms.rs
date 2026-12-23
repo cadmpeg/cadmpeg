@@ -98,7 +98,7 @@ fn a_hem_before_version_seven_states_its_form_under_a_loss() {
 }
 
 #[test]
-fn an_earlier_hem_whose_frame_closes_in_no_grammar_keeps_its_values() {
+fn an_earlier_hem_whose_frame_does_not_close_keeps_its_values() {
     let open = Hem {
         version: 6,
         unclosed: true,

@@ -24,7 +24,7 @@ pub(crate) struct Hem {
     /// Whether the scope is registered under another type.
     pub(crate) other_type: bool,
     /// Whether the frame names its result and stores a zero separator, which
-    /// closes in no grammar.
+    /// does not close in the grammar of its version.
     pub(crate) unclosed: bool,
     pub(crate) position: u32,
     pub(crate) flipped: bool,
