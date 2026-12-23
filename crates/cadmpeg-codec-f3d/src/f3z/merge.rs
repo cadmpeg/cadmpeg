@@ -1668,7 +1668,11 @@ fn place_contained_poses_in_members_cached(
             });
             // The only chain can place its occurrence at the document root.
             let removed = reference.owned_poses.len() - current.owned_poses.len();
-            superseded += removed.saturating_sub(usize::from(at_root));
+            superseded += match removed {
+                0 => 0,
+                removed if at_root => removed - 1,
+                removed => removed,
+            };
             current
         })
         .collect::<Vec<_>>();
