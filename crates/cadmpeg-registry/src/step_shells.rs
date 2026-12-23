@@ -12,6 +12,7 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::codec::FormatId;
 use cadmpeg_ir::ids::{BodyId, RegionId, ShellId};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::topology::{Body, BodyKind, Region};
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::reason::UnavailableReason;
@@ -40,6 +41,7 @@ impl EncoderBackend for StepWriter {
     fn plan_resolved(
         &self,
         ctx: &DecodeContext<'_>,
+        token: NativeToken,
         input: EncodeInput<'_>,
         target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
@@ -49,7 +51,7 @@ impl EncoderBackend for StepWriter {
                 ..StepWriteOptions::default()
             },
         }
-        .plan_resolved(ctx, input, target)
+        .plan_resolved(ctx, token, input, target)
     }
 }
 
