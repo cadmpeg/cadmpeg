@@ -2708,9 +2708,7 @@ fn changed_boundary_count_edge_group_candidates<'a>(
 
 pub(crate) fn resolved_edge_operand(operand: &DesignEdgeOperand) -> Option<i64> {
     if !operand.recipe_program.is_empty() && operand.recipe_structure.is_none() {
-        return operand
-            .resolved_edge_slot
-            .filter(|_| operand.two_clause_edge);
+        return None;
     }
     operand
         .resolved_edge_slot
@@ -2727,7 +2725,7 @@ pub(crate) fn bind_two_clause_edge(operand: &mut DesignEdgeOperand, edge: i64) -
         return false;
     }
     operand.resolved_edge_slot = Some(edge);
-    operand.two_clause_edge = true;
+    operand.two_clause_edge_slot.0 = Some(edge);
     true
 }
 

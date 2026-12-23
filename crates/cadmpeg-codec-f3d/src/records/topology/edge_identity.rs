@@ -436,6 +436,17 @@ impl From<DesignEdgeIdentityOperand> for DesignEdgeIdentityOperandWire {
     }
 }
 
+/// A value that the decode keeps beside a record and does not store. Records
+/// that differ in it alone are equal.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct DecodeOnly<T>(pub(crate) T);
+
+impl<T> PartialEq for DecodeOnly<T> {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 /// Edge-selection operand owned by an edge-selecting parameter scope.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignEdgeOperandDraft")]
@@ -476,6 +487,8 @@ pub(crate) struct DesignEdgeOperand {
     /// of the recipe bind, for a treatment operand whose support faces select
     /// no edge. Decode-only, omitted from the wire representation.
     pub(crate) clause_edge_slots: Vec<i64>,
+    /// The edge that the two-clause tail of a `SurfaceExtend` recipe selects.
+    pub(crate) two_clause_edge_slot: DecodeOnly<Option<i64>>,
     /// Alternate two-clause structure decoded from a `SurfacePatch` or
     /// `SurfaceExtend` edge recipe program.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -553,10 +566,6 @@ pub(crate) struct DesignEdgeOperand {
     /// intersection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) resolved_edge_slot: Option<i64>,
-    /// Whether the two-clause tail of a `SurfaceExtend` recipe selects
-    /// `resolved_edge_slot`.
-    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
-    pub(crate) two_clause_edge: bool,
     /// BREP blob source holding `resolved_edge_slot` when it differs from the
     /// owning scope's bound history (for example, a cross-body direction edge
     /// on a rectangular pattern).
@@ -658,8 +667,6 @@ impl Serialize for DesignEdgeOperand {
             recipe_state_id: Option<i64>,
             #[serde(skip_serializing_if = "Option::is_none")]
             resolved_edge_slot: Option<i64>,
-            #[serde(skip_serializing_if = "crate::history_records::is_default")]
-            two_clause_edge: bool,
             #[serde(skip_serializing_if = "Option::is_none")]
             resolved_edge_source: Option<&'a str>,
             #[serde(flatten)]
@@ -707,7 +714,6 @@ impl Serialize for DesignEdgeOperand {
             recipe_selectors: &self.recipe_selectors,
             recipe_state_id: self.recipe_state_id,
             resolved_edge_slot: self.resolved_edge_slot,
-            two_clause_edge: self.two_clause_edge,
             resolved_edge_source: self.resolved_edge_source.as_deref(),
             resolved_axis: EdgeResolvedAxisWire::from_axis(self.resolved_axis.as_ref()),
             next_record_index: self.next_record_index,
@@ -757,6 +763,7 @@ impl DesignEdgeOperand {
             recipe_structure: draft.recipe_structure,
             recipe_search_exhausted: false,
             clause_edge_slots: Vec::new(),
+            two_clause_edge_slot: DecodeOnly::default(),
             surface_patch_recipe_structure: draft.surface_patch_recipe_structure,
             local_topology_references: draft.local_topology_references,
             candidate_faces: draft.candidate_faces,
@@ -779,7 +786,6 @@ impl DesignEdgeOperand {
             recipe_selectors: draft.recipe_selectors,
             recipe_state_id: draft.recipe_state_id,
             resolved_edge_slot: draft.resolved_edge_slot,
-            two_clause_edge: draft.two_clause_edge,
             resolved_edge_source: draft.resolved_edge_source,
             resolved_axis: draft.resolved_axis,
             next_record_index: draft.next_record_index,
@@ -839,7 +845,6 @@ impl DesignEdgeOperand {
             recipe_selectors: self.recipe_selectors,
             recipe_state_id: self.recipe_state_id,
             resolved_edge_slot: self.resolved_edge_slot,
-            two_clause_edge: self.two_clause_edge,
             resolved_edge_source: self.resolved_edge_source,
             resolved_axis: self.resolved_axis,
             next_record_index: self.next_record_index,
@@ -1002,10 +1007,6 @@ pub(crate) struct DesignEdgeOperandDraft {
         deserialize_with = "deserialize_resolved_edge_slot"
     )]
     pub(crate) resolved_edge_slot: Option<i64>,
-    /// Whether the two-clause tail of a `SurfaceExtend` recipe selects
-    /// `resolved_edge_slot`.
-    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
-    pub(crate) two_clause_edge: bool,
     /// BREP blob source holding `resolved_edge_slot` when it differs from the
     /// owning scope's bound history.
     #[serde(
@@ -1078,7 +1079,6 @@ impl From<DesignEdgeOperand> for DesignEdgeOperandDraft {
             recipe_selectors: value.recipe_selectors,
             recipe_state_id: value.recipe_state_id,
             resolved_edge_slot: value.resolved_edge_slot,
-            two_clause_edge: value.two_clause_edge,
             resolved_edge_source: value.resolved_edge_source,
             resolved_axis: value.resolved_axis,
             next_record_index: value.next_record_index,

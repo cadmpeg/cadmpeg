@@ -3,19 +3,111 @@
 
 use super::{recipe_edge_operand, resolved_edge_operand};
 use crate::design::edge_resolve::bind_two_clause_edge;
+use crate::design::edge_resolve::group_edges::{bind, BindInputs};
+use crate::records::feature::scope::DesignFeatureKind;
+use crate::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignGroupSelection, DesignMemberEvidence,
+};
+use crate::records::topology::edge_identity::DesignEdgeOperand;
+use crate::test_support::two_clause_edge_recipe::decoded_with_the_tail_alone;
 
 #[test]
-fn an_edge_of_the_tail_alone_reaches_the_design_layer() {
+fn an_edge_of_the_tail_alone_is_stored_and_marked() {
     let mut operand = recipe_edge_operand(10, &[], &[]);
     operand.recipe_program = vec![1];
     assert!(bind_two_clause_edge(&mut operand, 17));
     assert_eq!(operand.resolved_edge_slot, Some(17));
-    assert_eq!(resolved_edge_operand(&operand), Some(17));
+    assert_eq!(operand.two_clause_edge_slot.0, Some(17));
+    assert_eq!(resolved_edge_operand(&operand), None);
     let stored = cadmpeg_core::serde_erase::json::to_value(&operand).unwrap();
-    let loaded: crate::records::topology::edge_identity::DesignEdgeOperand =
-        cadmpeg_core::serde_erase::json::from_value(stored).unwrap();
+    let loaded: DesignEdgeOperand = cadmpeg_core::serde_erase::json::from_value(stored).unwrap();
     assert_eq!(loaded, operand);
-    assert_eq!(resolved_edge_operand(&loaded), Some(17));
+}
+
+/// The operands with the record indices 100, 101 and so on, and their group.
+/// Each entry gives the edge of the tail alone, or the edge of another rule,
+/// with its state.
+fn group_of(
+    members: &[(Option<i64>, Option<i64>, i64)],
+) -> (DesignConstructionOperandGroup, Vec<DesignEdgeOperand>) {
+    let records = decoded_with_the_tail_alone(DesignFeatureKind::SurfaceExtend);
+    let mut group = records.group;
+    let mut listed = Vec::new();
+    let mut operands = Vec::new();
+    for (record, (tail, other, state)) in (100_u32..).zip(members) {
+        let mut stored = cadmpeg_core::serde_erase::json::to_value(&records.operand).unwrap();
+        stored["record_index"] = record.into();
+        stored["recipe_record_index"] = (record + 3).into();
+        stored["next_record_index"] = (record + 4).into();
+        let mut operand: DesignEdgeOperand =
+            cadmpeg_core::serde_erase::json::from_value(stored).unwrap();
+        operand.recipe_state_id = Some(*state);
+        if let Some(edge) = other {
+            operand.recipe_program.clear();
+            operand.resolved_edge_slot = Some(*edge);
+        }
+        if let Some(edge) = tail {
+            assert!(bind_two_clause_edge(&mut operand, *edge));
+        }
+        operands.push(operand);
+        listed.push(crate::records::identity::Located {
+            value: record,
+            offset: 1026 + 11 * u64::from(record - 100),
+        });
+    }
+    group.try_set_members(listed).unwrap();
+    (group, operands)
+}
+
+fn selection_of(members: &[(Option<i64>, Option<i64>, i64)]) -> Option<DesignGroupSelection> {
+    let (group, operands) = group_of(members);
+    let mut groups = [group];
+    bind(
+        &mut groups,
+        &BindInputs {
+            scopes: &[],
+            histories: &[],
+            scope_histories: &std::collections::HashMap::new(),
+            selected: &std::collections::HashMap::new(),
+            operands: &operands,
+            identities: &[],
+            equal_radius_blend_groups: &std::collections::HashSet::new(),
+        },
+        &mut Vec::new(),
+    );
+    let [group] = groups;
+    group.selected
+}
+
+#[test]
+fn a_group_stores_the_edges_that_only_the_tail_selects() {
+    let selected = selection_of(&[(Some(17), None, 4), (None, Some(20), 4)]).unwrap();
+    assert_eq!(selected.state_id, 4);
+    assert_eq!(selected.member_slots, [Some(17), Some(20)]);
+    assert_eq!(selected.slots, [17, 20]);
+    assert!(!selected.inferred);
+    assert!(selected.member_evidence.is_empty());
+
+    let partial = selection_of(&[(Some(17), None, 4), (None, None, 4)]).unwrap();
+    assert_eq!(partial.member_slots, [Some(17), None]);
+    assert!(partial.slots.is_empty());
+    assert!(matches!(
+        partial.member_evidence[..],
+        [None, Some(DesignMemberEvidence::Unresolved(_))]
+    ));
+
+    let repeated = selection_of(&[(Some(17), None, 4), (Some(17), None, 4)]).unwrap();
+    assert_eq!(repeated.member_slots, [Some(17), Some(17)]);
+    assert_eq!(repeated.slots, [17]);
+}
+
+#[test]
+fn a_group_without_an_edge_of_the_tail_alone_or_with_two_states_stores_none() {
+    assert_eq!(selection_of(&[(None, Some(17), 4), (None, None, 4)]), None);
+    assert_eq!(
+        selection_of(&[(Some(17), None, 4), (None, Some(20), 5)]),
+        None
+    );
 }
 
 #[test]

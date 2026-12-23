@@ -10,7 +10,8 @@ use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::test_support::two_clause_edge_recipe::{
-    decoded, decoded_with, Decoded, DESIGN_REFERENCE, NAMES, TWO_FACE_PROGRAM,
+    decoded, decoded_with, decoded_with_the_tail_alone, Decoded, DESIGN_REFERENCE, NAMES,
+    TWO_FACE_PROGRAM,
 };
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use std::collections::HashMap;
@@ -156,11 +157,23 @@ fn a_two_clause_recipe_binds_its_common_edge_in_the_entering_state() {
         assert_eq!(operand.recipe_state_id, Some(1), "{kind:?}");
         assert_eq!(operand.resolved_edge_slot, Some(TARGET), "{kind:?}");
         if kind == DesignFeatureKind::SurfaceExtend {
-            assert_eq!(
-                crate::design::edge_resolve::resolved_edge_operand(&operand),
-                Some(TARGET)
-            );
+            assert_eq!(operand.two_clause_edge_slot.0, Some(TARGET));
         }
+    }
+}
+
+#[test]
+fn an_extension_binds_an_edge_that_the_standard_grammar_does_not_read() {
+    for executed in [true, false] {
+        let mut records = decoded_with_the_tail_alone(DesignFeatureKind::SurfaceExtend);
+        let references = &mut records.operand.recipe_references;
+        references[0].candidate_edges =
+            vec![EdgeId::mint(format!("f3d:brep:entity#{TARGET}")).unwrap()];
+        references[1].candidate_faces =
+            vec![FaceId::mint(format!("f3d:brep:entity#{FACE}")).unwrap()];
+        let operand = bound_records(records, executed, &topology([21, TARGET, 23, 24]));
+        assert_eq!(operand.resolved_edge_slot, Some(TARGET), "{executed}");
+        assert_eq!(operand.two_clause_edge_slot.0, Some(TARGET), "{executed}");
     }
 }
 
@@ -298,8 +311,11 @@ fn an_extension_keeps_the_standard_edge_where_the_two_rules_differ() {
         assert_eq!(standard.resolved_edge_slot, Some(TARGET), "{executed}");
         assert!(!standard.recipe_selectors.is_empty(), "{executed}");
         let mut extend = bind(&DesignFeatureKind::SurfaceExtend, true);
-        assert_eq!(extend.two_clause_edge, tail_edge == TARGET, "{executed}");
-        extend.two_clause_edge = false;
+        assert_eq!(
+            extend.two_clause_edge_slot.0,
+            (tail_edge == TARGET).then_some(TARGET),
+            "{executed}"
+        );
         extend.surface_patch_recipe_structure = None;
         assert_eq!(extend, standard, "{tail_edge} {executed}");
     }
@@ -588,9 +604,9 @@ fn an_extension_takes_a_tail_edge_only_from_a_standard_prefix_of_single_referenc
 #[test]
 fn a_second_bind_drops_an_edge_of_the_tail() {
     let mut records = decoded(DesignFeatureKind::SurfaceExtend);
-    records.operand.two_clause_edge = true;
+    records.operand.two_clause_edge_slot.0 = Some(TARGET);
     records.operand.resolved_edge_slot = Some(TARGET);
     let operand = bound_records(records, true, &topology([21, 25, 23, 24]));
     assert_eq!(operand.resolved_edge_slot, None);
-    assert!(!operand.two_clause_edge);
+    assert_eq!(operand.two_clause_edge_slot.0, None);
 }

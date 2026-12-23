@@ -109,7 +109,7 @@ where
         operand.deleted_boundary_edge_slots.clear();
         operand.transition_deleted_edge_slots.clear();
         operand.clause_edge_slots.clear();
-        operand.two_clause_edge = false;
+        operand.two_clause_edge_slot.0 = None;
         operand.updated_boundary_edge_slots.clear();
         operand.treatment_radius_candidates.clear();
         operand.changed_boundary_edge_contexts.clear();

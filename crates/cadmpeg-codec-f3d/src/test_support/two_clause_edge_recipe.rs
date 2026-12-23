@@ -82,6 +82,16 @@ pub(crate) fn decoded(kind: DesignFeatureKind) -> Decoded {
     decoded
 }
 
+/// `decoded` with a final zero word, with which the standard grammar does not
+/// read the program.
+pub(crate) fn decoded_with_the_tail_alone(kind: DesignFeatureKind) -> Decoded {
+    let names = NAMES.map(|name| (name, &[DESIGN_REFERENCE][..]));
+    let decoded = decoded_with(kind, &names, &[&PROGRAM[..], &[0]].concat());
+    assert!(decoded.operand.surface_patch_recipe_structure.is_some());
+    assert!(decoded.operand.recipe_structure.is_none());
+    decoded
+}
+
 /// `decoded` with other prefix names and another program.
 pub(crate) fn decoded_with(
     kind: DesignFeatureKind,

@@ -673,9 +673,61 @@ pub(crate) fn bind(
                     });
                 }
             }
-            _ => {}
+            _ => {
+                if let Some(selection) = two_clause_selection(group, operands, identities) {
+                    group.selected = Some(selection);
+                }
+            }
         }
     }
+}
+
+/// The edges of a group with an edge that only the two-clause tail of a recipe
+/// selects. The edges of its other members are those of the other rules, and
+/// all edges are of one history state.
+fn two_clause_selection(
+    group: &DesignConstructionOperandGroup,
+    operands: &OperandIndex<'_>,
+    identities: &IdentityIndex<'_>,
+) -> Option<DesignGroupSelection> {
+    let mut states = BTreeSet::new();
+    let mut tail_alone = false;
+    let mut inferred = false;
+    let mut member_slots = Vec::new();
+    for member in group.members() {
+        let slot = find_group_operand(group, member.value, operands).and_then(|operand| {
+            let other = resolved_edge_operand(operand);
+            let slot = other.or(operand.two_clause_edge_slot.0)?;
+            tail_alone |= other.is_none();
+            inferred |= super::side_neighbor_assumed(operand);
+            states.insert(operand.recipe_state_id);
+            Some(slot)
+        });
+        member_slots.push(slot);
+    }
+    let [Some(state_id)] = states.into_iter().collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    if !tail_alone {
+        return None;
+    }
+    let whole = member_slots.iter().all(Option::is_some);
+    let mut slots = Vec::new();
+    for slot in member_slots.iter().flatten().filter(|_| whole) {
+        if !slots.contains(slot) {
+            slots.push(*slot);
+        }
+    }
+    let member_evidence =
+        member_evidence(group, state_id, &member_slots, whole, operands, identities);
+    Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Edge,
+        state_id,
+        member_slots,
+        slots,
+        inferred,
+        member_evidence,
+    })
 }
 
 type OperandIndex<'a> = HashMap<(Option<&'a str>, u32, u32), &'a DesignEdgeOperand>;
