@@ -1209,7 +1209,8 @@ and sketch frame axes (`H_Axis`, `V_Axis`, `N_Axis`) project as `Principal`,
 `Datum` part, and `SketchFrame` picks when dependency order permits. When no
 stored state holds a native edge or face pick, the selection keeps its anchor
 and carries fallback `Witness` geometry from the referenced shape payload when
-available. An unresolved selection keeps its
+available. The witness is in the coordinates of that shape: the locations of the
+edge or the face apply to its curve or surface. An unresolved selection keeps its
 source property. A free feature
 outside a body retains the GUI visibility of its own `Shape`.
 
