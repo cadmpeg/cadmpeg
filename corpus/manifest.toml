@@ -3850,6 +3850,30 @@ sha256 = "6e8117c234a5009372f881b3f60f312b92f1779c783356e65ac7a03d298a9849"
 notes = "CC0 Fusion save. Box 30 x 20 x 10 mm placed in the UI on the root XY plane, then its DistanceX, DistanceY and DistanceZ set to 24, 36 and 12 mm; extents x -6..30, y 0..24, z 0..12 mm, 10368 mm3."
 
 [[file]]
+filename = "f3d/extrude_cut_taper_one_sided.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "c259572b7bf8ad7ec3a5e8ea79e661f885d462433f75a23f255ad4ec018dbfc3"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm block Extrude1 from z 0 to z 10, then a one-sided through-all Cut Extrude2 of an r 4 mm circle at (20, 15) on a Sketch on the top face (z 10), against the sketch normal, taper angle 5 deg. The hole has radius 4.875 mm at z 0 and 4 mm at z 10; the body is 11379.388 mm³."
+
+[[file]]
+filename = "f3d/extrude_cut_taper_two_sided.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "a60bacc4ff589a8d7cb6404f3d4fd95e9137cbe430b3ad757eeee313606e80c9"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm block Extrude1 from z 0 to z 10, then a two-sided through-all Cut Extrude2 of an r 4 mm circle at (20, 15) on a Sketch on a plane at z 5, taper angles 5 deg on side one (+Z) and -5 deg on side two (-Z). The hole has radius 3.563 mm at z 0 and 4.437 mm at z 10; the body is 11495.341 mm³."
+
+[[file]]
 filename = "f3d/extrude_sign_top_neg.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
