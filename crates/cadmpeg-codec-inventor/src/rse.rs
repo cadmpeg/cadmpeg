@@ -1204,12 +1204,7 @@ pub(crate) fn segment_stream_child(path: &str) -> Option<(SegmentStorage, &str)>
 
 /// The band of an `RSeStorage/V<n>` storage path.
 pub(crate) fn band_storage(path: &str) -> Option<StorageBand> {
-    let mut components = path.split('/');
-    let storage = components.next()?;
-    let band = components.next()?;
-    (storage.eq_ignore_ascii_case("RSeStorage") && components.next().is_none())
-        .then(|| StorageBand::parse(band))
-        .flatten()
+    direct_rse_child(path).and_then(StorageBand::parse)
 }
 
 pub(crate) fn direct_rse_child(path: &str) -> Option<&str> {

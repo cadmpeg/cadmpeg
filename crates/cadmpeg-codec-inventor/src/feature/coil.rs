@@ -178,25 +178,20 @@ pub(super) fn parse_extent(
     source: cadmpeg_core::decode::View<'_>,
     version: u8,
 ) -> Result<super::PmDcFeaturePropertyPayload, cadmpeg_core::CodecError> {
-    let mut cursor = crate::pmdc::Cursor::new(source);
-    let header = super::content_header(&mut cursor, version)?;
-    let type_value = cursor.i16("coil extent type")?;
-    let value = cursor.u16("coil extent value")?;
-    if cursor.u32("coil extent terminal")? != 0 {
-        return Err(cadmpeg_core::CodecError::malformed(
-            "Inventor Coil extent terminal is invalid",
-        ));
-    }
-    cursor.finish("coil extent")?;
-    Ok(super::property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::Enumeration {
+    super::parse_property(source, version, "coil extent", |cursor| {
+        let type_value = cursor.i16("coil extent type")?;
+        let value = cursor.u16("coil extent value")?;
+        if cursor.u32("coil extent terminal")? != 0 {
+            return Err(cadmpeg_core::CodecError::malformed(
+                "Inventor Coil extent terminal is invalid",
+            ));
+        }
+        Ok(PmDcFeaturePropertyKind::Enumeration {
             family: PmDcFeatureEnumFamily::Auxiliary,
             type_value,
             value,
-        },
-    ))
+        })
+    })
 }
 
 pub(super) fn project(
@@ -237,14 +232,10 @@ pub(super) fn project(
     let turns = source.properties.references()[8]
         .record_ordinal()
         .and_then(|ordinal| {
-            index
-                .parameters
-                .get(&(source.identity.segment_token.as_str(), ordinal))?
-                .as_ref()
-                .and_then(|p| match index.parameter_values.get(p.id().as_str())? {
-                    super::ParameterValue::Real(value) => Some(value.get()),
-                    _ => None,
-                })
+            match index.parameter_value(source.identity.segment_token.as_str(), ordinal)? {
+                super::ParameterValue::Real(value) => Some(value.get()),
+                _ => None,
+            }
         });
     let shape = shape(
         extent,

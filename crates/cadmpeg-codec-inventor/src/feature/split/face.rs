@@ -8,10 +8,9 @@ use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId};
 use super::super::operation::{Operation, SplitFaceTool};
 use crate::{
     feature::{
-        motion::BODY_SELECTION_TYPE, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
-        PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, BOOLEAN_TYPE, BOUNDARY_PATCH_TYPE,
-        FACE_COLLECTION_TYPE, FACE_ITEM_TYPE, FEATURE_TYPE, PROFILE_SELECTION_TYPE,
-        SURFACE_BODY_TYPE,
+        motion::BODY_SELECTION_TYPE, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+        PmDcFeatureReferenceFamily, BOOLEAN_TYPE, BOUNDARY_PATCH_TYPE, FACE_COLLECTION_TYPE,
+        FACE_ITEM_TYPE, FEATURE_TYPE, PROFILE_SELECTION_TYPE, SURFACE_BODY_TYPE,
     },
     pmdc::PmDcReference,
     record_identity::RecordTypeId,
@@ -50,48 +49,16 @@ pub(super) fn definition<'a>(
     {
         return None;
     }
-    let typed = |reference: PmDcReference, type_id| {
-        if !reference.qualified() {
-            return None;
-        }
-        let property = resolve(reference.index())?;
-        (property.identity.type_id == RecordTypeId::from_bytes(type_id)).then_some(property)
-    };
-    let enumeration_value =
-        |reference: PmDcReference, record_type, expected_type| match typed(reference, record_type)
-            .map(|p| &p.kind)
-        {
-            Some(PmDcFeaturePropertyKind::Enumeration {
-                family: PmDcFeatureEnumFamily::Auxiliary,
-                type_value,
-                value,
-            }) if *type_value == expected_type => Some(*value),
-            _ => None,
-        };
-    if enumeration_value(*mode, super::SPLIT_ENUM_TYPE, 3) != Some(2)
-        || !matches!(
-            typed(*control, BOOLEAN_TYPE).map(|p| &p.kind),
-            Some(PmDcFeaturePropertyKind::Boolean { name, name_value: 0, value: false })
-                if name.is_empty()
-        )
-        || !matches!(
-            typed(*side_control, super::SPLIT_BOOLEAN_TYPE).map(|p| &p.kind),
-            Some(PmDcFeaturePropertyKind::Boolean { name, name_value: 0, .. })
-                if name.is_empty()
-        )
+    let records = super::Operands(&resolve);
+    if records.enumeration(*mode, super::SPLIT_ENUM_TYPE, 3) != Some(2)
+        || records.unnamed_boolean(*control, BOOLEAN_TYPE) != Some(false)
+        || records
+            .unnamed_boolean(*side_control, super::SPLIT_BOOLEAN_TYPE)
+            .is_none()
     {
         return None;
     }
-    let references =
-        |reference: PmDcReference, type_id, expected| match &typed(reference, type_id)?.kind {
-            PmDcFeaturePropertyKind::References { family, items }
-                if *family == expected && items.marker() == 2 =>
-            {
-                Some(items.references())
-            }
-            _ => None,
-        };
-    let [target] = references(
+    let [target] = records.references(
         *inputs,
         BODY_SELECTION_TYPE,
         PmDcFeatureReferenceFamily::BodySelection,
@@ -100,12 +67,12 @@ pub(super) fn definition<'a>(
         return None;
     };
     if !matches!(
-        typed(*target, SURFACE_BODY_TYPE)?.kind,
+        records.record(*target, SURFACE_BODY_TYPE)?.kind,
         PmDcFeaturePropertyKind::SurfaceBody { .. }
     ) {
         return None;
     }
-    let [face] = references(
+    let [face] = records.references(
         *faces,
         FACE_COLLECTION_TYPE,
         PmDcFeatureReferenceFamily::FaceCollection,
@@ -114,7 +81,7 @@ pub(super) fn definition<'a>(
         return None;
     };
     let PmDcFeaturePropertyKind::FaceItem { index_references } =
-        &typed(*face, FACE_ITEM_TYPE)?.kind
+        &records.record(*face, FACE_ITEM_TYPE)?.kind
     else {
         return None;
     };
@@ -123,12 +90,12 @@ pub(super) fn definition<'a>(
     {
         return None;
     }
-    let patch_refs = references(
+    let patch_refs = records.references(
         *patches,
         BOUNDARY_PATCH_TYPE,
         PmDcFeatureReferenceFamily::BoundaryPatch,
     )?;
-    let tool = match enumeration_value(*tool_kind, super::TOOL_ENUM_TYPE, 4)? {
+    let tool = match records.enumeration(*tool_kind, super::TOOL_ENUM_TYPE, 4)? {
         super::TOOL_WORK_PLANE => {
             if !work_plane.qualified() || !patch_refs.is_empty() {
                 return None;
@@ -147,7 +114,7 @@ pub(super) fn definition<'a>(
                 if !distinct.insert(reference.index()) {
                     return None;
                 }
-                let selection = typed(*reference, PROFILE_SELECTION_TYPE)?;
+                let selection = records.record(*reference, PROFILE_SELECTION_TYPE)?;
                 let PmDcFeaturePropertyKind::ProfileSelection {
                     entity_link,
                     value: 0,

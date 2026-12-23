@@ -19,6 +19,24 @@ use std::fmt::{Display, Formatter};
 use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
 use crate::presentation::RenderingStyleExtension;
 
+/// The one state record of `arena`. The refusal calls the state `name`.
+fn single_state_record<T: serde::de::DeserializeOwned>(
+    ctx: &DecodeContext<'_>,
+    namespace: &NativeNamespace,
+    arena: &str,
+    name: &str,
+) -> Result<T, NativeConvertError> {
+    let [record] = <[_; 1]>::try_from(namespace.arena_as_for_decode::<T>(ctx, arena)?).map_err(
+        |records: Vec<_>| {
+            <serde_json::Error as serde::de::Error>::custom(format!(
+                "Inventor native data has {} {name} state records",
+                records.len()
+            ))
+        },
+    )?;
+    Ok(record)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct VersionTupleRecord {
     pub(crate) revision: u8,

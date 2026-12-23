@@ -12,7 +12,7 @@
 //! participant's body before the feature, so the operation's effect is not
 //! checked. An item that fails a gate stays in the native records.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -77,10 +77,6 @@ impl FeatureCounts {
     }
 }
 
-/// The occurrences of the model by their numeric occurrence id. An id more
-/// than one occurrence carries selects nothing.
-type OccurrenceIndex = HashMap<u32, Option<OccurrenceId>>;
-
 /// Projects the joined feature items of a document as history features of
 /// the root assembly's scope, and charges the losses of the records that
 /// stay native.
@@ -103,7 +99,7 @@ pub(crate) fn project(
     let mut features = Vec::new();
     if let Some(root) = root {
         let transferred: HashSet<OccurrenceId> = root.occurrences.iter().cloned().collect();
-        let occurrences = occurrence_index(ir);
+        let occurrences = super::occurrence_index(ir, |occurrence| occurrence.id.clone());
         for joined in &joins.joined {
             let mut participants = Vec::new();
             let mut missing = false;
@@ -241,28 +237,6 @@ fn charge_rejections(
         rejected.len(),
         examples.join("; ")
     )));
-}
-
-/// The occurrences of the model by numeric occurrence id.
-fn occurrence_index(ir: &CadIr) -> OccurrenceIndex {
-    let mut index = HashMap::new();
-    for occurrence in &ir.model.occurrences {
-        let Some(key) = occurrence
-            .id
-            .as_str()
-            .strip_prefix("inventor:assembly:instance#")
-        else {
-            continue;
-        };
-        let Ok(id) = key.parse::<u32>() else {
-            continue;
-        };
-        index
-            .entry(id)
-            .and_modify(|entry| *entry = None)
-            .or_insert_with(|| Some(occurrence.id.clone()));
-    }
-    index
 }
 
 /// Builds the history feature of one joined item: its kind's family as an

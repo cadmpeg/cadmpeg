@@ -7,6 +7,7 @@ use crate::design_v11::tests::section_features::{
 };
 use crate::feature::tests::{test_feature, test_property};
 use crate::feature::{PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
+use cadmpeg_ir::design::selection::Picks;
 
 fn selection_kind(entity: u32) -> PmDcFeaturePropertyKind {
     PmDcFeaturePropertyKind::ProfileSelection {

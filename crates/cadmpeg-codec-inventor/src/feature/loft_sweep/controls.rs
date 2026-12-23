@@ -12,6 +12,7 @@ use crate::feature::{
 };
 use crate::pmdc::{type_id_string, PmDcReference};
 
+use super::projection::zero_control;
 use super::{FACE_LOOP_PARTICIPANT_TYPE, LOFT_MODE_TYPE, SECTION_CONDITION_TYPE, SECTION_TYPE};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -209,6 +210,7 @@ fn admit<'a>(
     if !zero_control(
         property(slots[10]).ok_or(NativeReason::Slot(10))?,
         LOFT_MODE_TYPE,
+        2,
     ) {
         return Err(NativeReason::Slot(10));
     }
@@ -292,6 +294,7 @@ fn admit<'a>(
         if !zero_control(
             property(condition).ok_or(NativeReason::SectionCondition)?,
             SECTION_CONDITION_TYPE,
+            2,
         ) {
             return Err(NativeReason::SectionCondition);
         }
@@ -324,18 +327,6 @@ fn admit<'a>(
         }
     }
     Ok((admitted, op))
-}
-
-fn zero_control(property: &PmDcFeatureProperty, type_id: [u8; 16]) -> bool {
-    property.identity.type_id.as_str() == type_id_string(type_id)
-        && matches!(
-            property.kind,
-            PmDcFeaturePropertyKind::Enumeration {
-                family: PmDcFeatureEnumFamily::Auxiliary,
-                type_value: 2,
-                value: 0,
-            }
-        )
 }
 
 /// Whether the second participant of a surface-loft label is the face-loop

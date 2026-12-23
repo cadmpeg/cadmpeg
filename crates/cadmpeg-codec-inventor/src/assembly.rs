@@ -1513,16 +1513,7 @@ impl<'a> Cursor<'a> {
     }
 
     fn remaining(&mut self, field: &'static str) -> Result<View<'a>, CodecError> {
-        let view = self
-            .source
-            .child(self.source.position(), self.source.end())
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!("Inventor {field} range is invalid"))
-            })?;
-        self.source.seek(self.source.end()).ok_or_else(|| {
-            CodecError::malformed(format_args!("Inventor {field} range is invalid"))
-        })?;
-        Ok(view)
+        crate::reader::take_rest(&mut self.source, field)
     }
 }
 

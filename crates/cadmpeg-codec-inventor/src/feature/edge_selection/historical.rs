@@ -85,18 +85,9 @@ pub(in crate::feature) fn parse(
     let context = cursor.reference("edge selector context")?;
     let key = cursor.u32("edge selector key")?;
     cursor.finish("edge selector")?;
-    let mut names = ctx.alloc_filled(
-        generators.values().len(),
-        0,
-        "retain Inventor edge selector generators",
-    )?;
-    names.copy_from_slice(generators.values());
-    let mut secondary_names = ctx.alloc_filled(
-        secondary.values().len(),
-        0,
-        "retain Inventor edge selector secondary names",
-    )?;
-    secondary_names.copy_from_slice(secondary.values());
+    let names = generators.retained_values(ctx, "retain Inventor edge selector generators")?;
+    let secondary_names =
+        secondary.retained_values(ctx, "retain Inventor edge selector secondary names")?;
     Ok(Some(StoredSelector {
         source: header.source_index,
         generators: names,
@@ -126,19 +117,13 @@ pub(in crate::feature) fn links(
     type_at: impl Fn(u32) -> Option<[u8; 16]>,
     body_source_at: impl Fn(u32) -> Option<u32>,
 ) -> bool {
-    let target = |reference: PmDcReference, expected| {
-        reference.qualified() && reference.record_ordinal().and_then(&type_at) == Some(expected)
-    };
-    target(selector.body, crate::pmdc::inventor_id(0x9087_4d47))
-        && selector.body.record_ordinal().and_then(&body_source_at) == Some(selector.body_source)
-        && target(selector.item, super::super::EDGE_ITEM_TYPE)
-        && target(
-            selector.context,
-            [
-                0x42, 0x20, 0xe9, 0xcc, 0xd1, 0x11, 0xc5, 0x71, 0, 8, 0xa7, 0xba, 0x32, 0xa3, 0xdc,
-                9,
-            ],
-        )
+    crate::feature::face_selection::selector_links(
+        [selector.body, selector.item, selector.context],
+        selector.body_source,
+        super::super::EDGE_ITEM_TYPE,
+        type_at,
+        body_source_at,
+    )
 }
 
 #[derive(Clone, Debug)]
@@ -321,18 +306,9 @@ fn sources<'a>(
     property: impl Fn(PmDcReference) -> Option<&'a crate::feature::PmDcFeatureProperty>,
     skip_empty: bool,
 ) -> Option<Vec<(u32, u32)>> {
-    let PmDcFeaturePropertyKind::References {
-        family: crate::feature::PmDcFeatureReferenceFamily::EdgeCollection,
-        items,
-    } = &collection.kind
-    else {
-        return None;
-    };
-    if items.references().is_empty() {
-        return None;
-    }
+    let items = super::collection_items(&collection.kind).filter(|items| !items.is_empty())?;
     let mut sources = Vec::new();
-    for reference in items.references() {
+    for reference in items {
         let item = property(*reference)?;
         let PmDcFeaturePropertyKind::EdgeItem {
             index_references,

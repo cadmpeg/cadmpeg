@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::{PmDcUnitDimension, ReadParameter};
 use crate::design_v11::tests::section_features::{
     enumeration, family_node, list, lookup, names_sketch_entities, project_one_feature, prop_mut,
     property_at, reference, set_enum,
@@ -8,6 +9,7 @@ use crate::design_v11::tests::section_features::{
 use crate::feature::tests::{test_feature, test_property};
 use crate::feature::{PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
 use crate::pmdc::PmDcReference;
+use cadmpeg_ir::design::selection::Picks;
 
 #[test]
 fn partial_projection_keeps_options_and_other_native_families() {

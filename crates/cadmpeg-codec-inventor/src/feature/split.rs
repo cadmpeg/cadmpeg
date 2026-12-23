@@ -6,14 +6,15 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId};
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use crate::pmdc::{content_header, Cursor, PmDcReference};
+use crate::pmdc::PmDcReference;
+use crate::record_identity::RecordTypeId;
 
 use super::operation::Operation;
 use super::result::FeatureResult;
 use super::{
-    parse_enumeration, property, ClassId, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel,
-    PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload,
-    PmDcFeatureReferenceFamily, ProjectionIndex, PropertyParser,
+    parse_enumeration, parse_property, ClassId, PmDcFeature, PmDcFeatureEnumFamily,
+    PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload,
+    PmDcFeatureReferenceFamily, ProjectionIndex, PropertyParser, SURFACE_BODY_TYPE,
 };
 
 pub(crate) mod face;
@@ -51,6 +52,83 @@ pub(crate) fn property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
         TOOL_ENUM_TYPE => Some(parse_tool_enum),
         SPLIT_BOOLEAN_TYPE => Some(parse_split_boolean),
         _ => None,
+    }
+}
+
+/// The operand records of a split, read through qualified references.
+struct Operands<R>(R);
+
+impl<'a, R: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<R> {
+    /// The record a qualified `reference` names, when it has `type_id`.
+    fn record(
+        &self,
+        reference: PmDcReference,
+        type_id: [u8; 16],
+    ) -> Option<&'a PmDcFeatureProperty> {
+        if !reference.qualified() {
+            return None;
+        }
+        let property = (self.0)(reference.index())?;
+        (property.identity.type_id == RecordTypeId::from_bytes(type_id)).then_some(property)
+    }
+
+    /// The value of an auxiliary enumeration that states `expected_type`.
+    fn enumeration(
+        &self,
+        reference: PmDcReference,
+        type_id: [u8; 16],
+        expected_type: i16,
+    ) -> Option<u16> {
+        match self.record(reference, type_id)?.kind {
+            PmDcFeaturePropertyKind::Enumeration {
+                family: PmDcFeatureEnumFamily::Auxiliary,
+                type_value,
+                value,
+            } if type_value == expected_type => Some(value),
+            _ => None,
+        }
+    }
+
+    /// The value of a Boolean with no name and a zero name value.
+    fn unnamed_boolean(&self, reference: PmDcReference, type_id: [u8; 16]) -> Option<bool> {
+        match &self.record(reference, type_id)?.kind {
+            PmDcFeaturePropertyKind::Boolean {
+                name,
+                name_value: 0,
+                value,
+            } if name.is_empty() => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// The entries of a type-2 reference list of `expected` family.
+    fn references(
+        &self,
+        reference: PmDcReference,
+        type_id: [u8; 16],
+        expected: PmDcFeatureReferenceFamily,
+    ) -> Option<&'a [PmDcReference]> {
+        match &self.record(reference, type_id)?.kind {
+            PmDcFeaturePropertyKind::References { family, items }
+                if *family == expected && items.marker() == 2 =>
+            {
+                Some(items.references())
+            }
+            _ => None,
+        }
+    }
+
+    /// The id of a surface-body wrapper that names a body without a qualifier.
+    fn body(&self, reference: PmDcReference) -> Option<String> {
+        let property = self.record(reference, SURFACE_BODY_TYPE)?;
+        match property.kind {
+            PmDcFeaturePropertyKind::SurfaceBody { body }
+                if body.index() != 0 && !body.qualified() =>
+            {
+                Some(property.id())
+            }
+            _ => None,
+        }
     }
 }
 
@@ -360,38 +438,33 @@ fn parse_split_boolean(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    // Segment major versions with class-offset words store no name and no
-    // name value.
-    let name_value = if crate::pmdc::class_offsets::stores_class_offsets(version) {
-        0
-    } else {
-        let name_count = cursor.u32("split Boolean name count")?;
-        let name_value = cursor.u32("split Boolean name value")?;
-        if name_count != 0 || name_value != 0 {
-            return Err(CodecError::malformed(
-                "Inventor PmDc split Boolean requires an empty name and zero name value",
-            ));
+    parse_property(source, version, "split Boolean", |cursor| {
+        // Segment major versions with class-offset words store no name and no
+        // name value.
+        let name_value = if crate::pmdc::class_offsets::stores_class_offsets(version) {
+            0
+        } else {
+            let name_count = cursor.u32("split Boolean name count")?;
+            let name_value = cursor.u32("split Boolean name value")?;
+            if name_count != 0 || name_value != 0 {
+                return Err(CodecError::malformed(
+                    "Inventor PmDc split Boolean requires an empty name and zero name value",
+                ));
+            }
+            name_value
+        };
+        let raw = cursor.u8("split Boolean value")?;
+        if raw > 1 {
+            return Err(CodecError::malformed(format_args!(
+                "Inventor PmDc split Boolean value is {raw}"
+            )));
         }
-        name_value
-    };
-    let raw = cursor.u8("split Boolean value")?;
-    if raw > 1 {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor PmDc split Boolean value is {raw}"
-        )));
-    }
-    cursor.finish("split Boolean")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::Boolean {
+        Ok(PmDcFeaturePropertyKind::Boolean {
             name: String::new(),
             name_value,
             value: raw != 0,
-        },
-    ))
+        })
+    })
 }
 
 fn parse_split_enum(

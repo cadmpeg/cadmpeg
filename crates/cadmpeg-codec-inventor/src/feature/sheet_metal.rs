@@ -996,15 +996,7 @@ pub(crate) fn unexplained_losses(
                         continue;
                     }
                     "contour"
-                } else if class == BEND_CLASS
-                    || super::PLATE_BEND_SLOTS.iter().any(|slot| {
-                        source
-                            .properties
-                            .references()
-                            .get(*slot)
-                            .is_some_and(|reference| reference.index() != 0)
-                    })
-                {
+                } else if class == BEND_CLASS || super::is_bent_plate(source) {
                     // Counted by the attachment and bend control notes.
                     continue;
                 } else {
@@ -1030,13 +1022,10 @@ fn edge_inventory_loss(
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     let reason = inventory.edge_inputs.unavailable?;
     let selects = !inventory.sheet_metal_flanges.is_empty()
-        || inventory.features.iter().any(|source| {
-            source
-                .properties
-                .references()
-                .get(12)
-                .is_some_and(|reference| reference.index() != 0)
-        });
+        || inventory
+            .features
+            .iter()
+            .any(|source| source.slot_is_set(12));
     selects.then(|| {
         crate::loss::InventorLossCode::FeatureEdgeInventoryUnavailable.note(format!(
             "The edge-naming and stored-edge joins have no archive records: {}.",
@@ -1078,15 +1067,7 @@ pub(crate) fn native_kind_counts(
         )) else {
             continue;
         };
-        if label.class_id() == super::PLATE_CLASS_ID
-            && super::PLATE_BEND_SLOTS.iter().any(|slot| {
-                feature
-                    .properties
-                    .references()
-                    .get(*slot)
-                    .is_some_and(|reference| reference.index() != 0)
-            })
-        {
+        if label.class_id() == super::PLATE_CLASS_ID && super::is_bent_plate(feature) {
             plates += 1;
         }
         if label.class_id().0.into_inner() == BEND_CLASS_ID {
