@@ -29,6 +29,17 @@ cadmpeg_core::named_optional_field!(deserialize_targets, DesignRevolveTargets, "
 cadmpeg_core::named_optional_field!(deserialize_side_two, Located<u32>, "side_two");
 cadmpeg_core::named_optional_field!(deserialize_reference_target, u64, "reference_target");
 cadmpeg_core::named_optional_field!(deserialize_closed_flag, DesignStoredFlag, "closed_flag");
+cadmpeg_core::named_optional_field!(deserialize_merge_flag, DesignStoredFlag, "merge_flag");
+cadmpeg_core::named_optional_field!(
+    deserialize_first_condition,
+    DesignLoftEndCondition,
+    "first_condition"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_last_condition,
+    DesignLoftEndCondition,
+    "last_condition"
+);
 cadmpeg_core::named_optional_field!(deserialize_solid_flag, DesignStoredFlag, "solid_flag");
 /// Exact construction carried by a Revolve, Loft, Sweep, or Pipe scope.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -307,7 +318,71 @@ pub(crate) struct DesignLoftConstruction {
         deserialize_with = "deserialize_solid_flag"
     )]
     pub(crate) solid_flag: Option<DesignStoredFlag>,
+    /// Tangent-edge merge flag, in a prefix form with four flag bytes.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_merge_flag"
+    )]
+    pub(crate) merge_flag: Option<DesignStoredFlag>,
+    /// End condition of the first section, in a body form that states it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_first_condition"
+    )]
+    pub(crate) first_condition: Option<DesignLoftEndCondition>,
+    /// End condition of the last section, in a body form that states it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_last_condition"
+    )]
+    pub(crate) last_condition: Option<DesignLoftEndCondition>,
 }
+
+impl DesignLoftConstruction {
+    /// Whether the scope prefix has four flag bytes, in a scope that starts at
+    /// `scope`.
+    pub(crate) fn has_four_flags(&self, scope: u64) -> bool {
+        use crate::layout::{compact_loft_operation_prefix, standard_loft_operation_prefix};
+        self.operation_offset
+            .checked_sub(scope)
+            .and_then(|from| usize::try_from(from).ok())
+            .is_some_and(|from| {
+                from == compact_loft_operation_prefix::OPERATION
+                    || from == standard_loft_operation_prefix::OPERATION
+            })
+    }
+}
+
+/// Stored end condition of the first or the last section of a `Loft`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignLoftEndCondition {
+    /// Edge-alignment word, the third word of the head.
+    pub(crate) alignment: u32,
+    /// Stored condition word.
+    pub(crate) value: u32,
+    /// Byte offset of the condition word.
+    pub(crate) offset: u64,
+    /// Parameter owner of the takeoff angle.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_angle_owner"
+    )]
+    pub(crate) angle_owner: Option<u32>,
+    /// Parameter owner of the weight.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_weight_owner"
+    )]
+    pub(crate) weight_owner: Option<u32>,
+}
+cadmpeg_core::named_optional_field!(deserialize_angle_owner, u32, "angle_owner");
+cadmpeg_core::named_optional_field!(deserialize_weight_owner, u32, "weight_owner");
 
 /// A flag byte of a `Loft` or `Sweep` scope and its offset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

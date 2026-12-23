@@ -157,6 +157,44 @@ fn a_curve_piece_of_no_length_takes_no_turn_samples() {
 }
 
 #[test]
+fn a_curve_that_never_settles_stops_at_the_sample_cap() {
+    // Neighbouring samples lie far apart at every step of the bisection.
+    let scattered = |t: f64| -> Result<Point3, crate::face::Refusal> {
+        Ok(Point3::new(
+            1000.0 * (1.0e9 * t).sin(),
+            1000.0 * (7.0e8 * t).cos(),
+            0.0,
+        ))
+    };
+    let ir = cadmpeg_ir::CadIr::empty();
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let work = cadmpeg_core::decode::WorkBudget::new(1 << 20);
+    let options = crate::Options::default();
+    let sampler = Sampler {
+        index: &index,
+        work: &work,
+        admission: cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        chord: options.chord,
+        angle: options.angle,
+    };
+    let start = scattered(0.0).unwrap();
+    let end = (1.0, scattered(1.0).unwrap());
+    let (mut params, mut points) = (vec![0.0], vec![start]);
+    let mut exhausted = false;
+    sampler
+        .bisect(
+            &scattered,
+            (0.0, start),
+            end,
+            0,
+            (&mut params, &mut points, &mut exhausted),
+        )
+        .unwrap();
+    assert_eq!(params.len(), super::MAX_EDGE_SAMPLES + 1);
+    assert_eq!(points.len(), params.len());
+}
+
+#[test]
 fn a_circle_uses_the_tighter_of_turn_and_sag() {
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
     assert_eq!(super::circle_segments(1.0, TAU, 0.1, 0.3), Some(32));

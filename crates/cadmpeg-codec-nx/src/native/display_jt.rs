@@ -2352,83 +2352,110 @@ fn parse_jt9_tri_strip_lod_header(body: &[u8]) -> Option<(u64, u16, u32, u16, &[
     ))
 }
 
+/// The value count, codec, and byte length of one framed integer packet.
+type PacketFrame = (u32, u8, usize);
+
+/// The integer packets that follow each other from the start of a
+/// representation, each framed once.
+struct PacketChain<'a> {
+    representation: &'a [u8],
+    frames: Vec<PacketFrame>,
+    /// The end offset of each framed packet.
+    ends: Vec<usize>,
+    /// Whether the bytes after the last framed packet are not a packet.
+    broken: bool,
+}
+
+impl<'a> PacketChain<'a> {
+    fn new(representation: &'a [u8]) -> Self {
+        Self {
+            representation,
+            frames: Vec::new(),
+            ends: Vec::new(),
+            broken: false,
+        }
+    }
+
+    /// The end offset of packet `index`, or `None` when the chain breaks
+    /// before it.
+    fn end_of(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        work_bound: &ArithmeticWorkBound,
+        index: usize,
+    ) -> Result<Option<usize>, CodecError> {
+        while self.ends.len() <= index && !self.broken {
+            let start = self.ends.last().copied().unwrap_or(0);
+            let frame = match self.representation.get(start..) {
+                Some(bytes) => crate::jt::frame_int32_cdp2(ctx, work_bound, bytes)?,
+                None => None,
+            };
+            match frame.and_then(|frame| Some((frame, start.checked_add(frame.2)?))) {
+                Some((frame, end)) => {
+                    self.frames.push(frame);
+                    self.ends.push(end);
+                }
+                None => self.broken = true,
+            }
+        }
+        Ok(self.ends.get(index).copied())
+    }
+}
+
+/// The topology packets before the high-degree lanes.
+const PREFIX_PACKET_COUNT: usize = 21;
+/// The split-face packets after the high-degree lanes.
+const SPLIT_PACKET_COUNT: usize = 2;
+
+/// The frames of the topology packets of `representation`, whose high-degree
+/// lane count the vertex records after them prove.
+///
 /// The search frames packets past the last topology lane, where the bytes are
 /// not packets. A probe there that passes [`crate::jt::MAX_ARITHMETIC_WORK`]
 /// drops no lane, so its bound counts only when no lane count is found.
-fn jt9_topology_high_degree_lane_count(
+fn jt9_topology_packet_frames(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
     representation: &[u8],
     expected_vertex_bindings: u64,
-) -> Result<Option<usize>, CodecError> {
+) -> Result<Option<Vec<PacketFrame>>, CodecError> {
     let probe = ArithmeticWorkBound::default();
-    let lane_count = jt9_topology_high_degree_lane_search(
-        ctx,
-        &probe,
-        representation,
-        expected_vertex_bindings,
-    )?;
-    if lane_count.is_none() {
+    let mut chain = PacketChain::new(representation);
+    let lane_count =
+        jt9_topology_high_degree_lane_search(ctx, &probe, &mut chain, expected_vertex_bindings)?;
+    let Some(lane_count) = lane_count else {
         work_bound.include(&probe);
-    }
-    Ok(lane_count)
+        return Ok(None);
+    };
+    let mut frames = chain.frames;
+    frames.truncate(PREFIX_PACKET_COUNT + lane_count + SPLIT_PACKET_COUNT);
+    Ok(Some(frames))
 }
 
 fn jt9_topology_high_degree_lane_search(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
-    representation: &[u8],
+    chain: &mut PacketChain<'_>,
     expected_vertex_bindings: u64,
 ) -> Result<Option<usize>, CodecError> {
-    const PREFIX_PACKET_COUNT: usize = 21;
-    let mut prefix_end = 0usize;
-    for _ in 0..PREFIX_PACKET_COUNT {
-        let Some(bytes) = representation.get(prefix_end..) else {
-            return Ok(None);
-        };
-        let Some((_, _, byte_len)) = crate::jt::frame_int32_cdp2(ctx, work_bound, bytes)? else {
-            return Ok(None);
-        };
-        let Some(end) = prefix_end.checked_add(byte_len) else {
-            return Ok(None);
-        };
-        prefix_end = end;
-    }
+    let representation = chain.representation;
+    let Some(mut cursor) = chain.end_of(ctx, work_bound, PREFIX_PACKET_COUNT - 1)? else {
+        return Ok(None);
+    };
     let mut match_count = 0usize;
     let mut matched_lane_count = 0usize;
-    let mut cursor = prefix_end;
-    let mut lane_count = 1usize;
+    let mut lane_count = 0usize;
     while cursor < representation.len() {
-        let Some(bytes) = representation.get(cursor..) else {
+        lane_count += 1;
+        let last_lane = PREFIX_PACKET_COUNT + lane_count - 1;
+        let Some(end) = chain.end_of(ctx, work_bound, last_lane)? else {
             break;
-        };
-        let Some((_, _, byte_len)) = crate::jt::frame_int32_cdp2(ctx, work_bound, bytes)? else {
-            break;
-        };
-        let Some(end) = cursor.checked_add(byte_len) else {
-            return Ok(None);
         };
         cursor = end;
-        let mut candidate_end = cursor;
-        let mut split_packets_valid = true;
-        for _ in 0..2 {
-            let Some(bytes) = representation.get(candidate_end..) else {
-                split_packets_valid = false;
-                break;
-            };
-            let Some((_, _, byte_len)) = crate::jt::frame_int32_cdp2(ctx, work_bound, bytes)?
-            else {
-                split_packets_valid = false;
-                break;
-            };
-            let Some(end) = candidate_end.checked_add(byte_len) else {
-                return Ok(None);
-            };
-            candidate_end = end;
-        }
-        if !split_packets_valid {
+        let Some(candidate_end) = chain.end_of(ctx, work_bound, last_lane + SPLIT_PACKET_COUNT)?
+        else {
             continue;
-        }
+        };
         let Some(header_end) = candidate_end.checked_add(20) else {
             continue;
         };
@@ -2461,10 +2488,6 @@ fn jt9_topology_high_degree_lane_search(
             match_count += 1;
             matched_lane_count = lane_count;
         }
-        let Some(next_lane_count) = lane_count.checked_add(1) else {
-            return Ok(None);
-        };
-        lane_count = next_lane_count;
     }
     Ok((match_count == 1).then_some(matched_lane_count))
 }
@@ -3408,11 +3431,13 @@ pub(super) fn display_jt_topology_packet_sequences(
     work_bound: &ArithmeticWorkBound,
     container: &Container,
     elements: &[DisplayJtShapeLodElement],
+    initial_degrees: &[DisplayJtInitialFaceDegreeSymbols],
 ) -> Result<DisplayJtTopologyArrays, CodecError> {
     const TRI_STRIP_LOD_TYPE: [u8; 16] = [
         0xab, 0x10, 0xdd, 0x10, 0xc8, 0x2a, 0xd1, 0x11, 0x9b, 0x6b, 0x00, 0x80, 0xc7, 0xbb, 0x59,
         0x97,
     ];
+    let initial_degrees = first_by_key(initial_degrees, |initial| initial.element.as_str());
     let mut sequences = Vec::new();
     let mut headers = Vec::new();
     let mut coordinate_headers = Vec::new();
@@ -3434,15 +3459,12 @@ pub(super) fn display_jt_topology_packet_sequences(
             return Ok(DisplayJtTopologyArrays::default());
         };
         let mut cursor = 0usize;
-        let Some(high_degree_lane_count) = jt9_topology_high_degree_lane_count(
-            ctx,
-            work_bound,
-            representation,
-            lod_vertex_bindings,
-        )?
+        let Some(frames) =
+            jt9_topology_packet_frames(ctx, work_bound, representation, lod_vertex_bindings)?
         else {
             return Ok(DisplayJtTopologyArrays::default());
         };
+        let high_degree_lane_count = frames.len() - PREFIX_PACKET_COUNT - SPLIT_PACKET_COUNT;
         let roles = TopologyContext::ALL
             .map(TopologyPacketRole::FaceDegrees)
             .into_iter()
@@ -3463,24 +3485,23 @@ pub(super) fn display_jt_topology_packet_sequences(
                 TopologyPacketRole::SplitFaceSymbols,
                 TopologyPacketRole::SplitFacePositions,
             ]);
+        // The first packet holds the initial face degrees, whose residuals are
+        // the symbols themselves.
+        let mut first_packet = initial_degrees.get(element.id.as_str()).map(|initial| {
+            (
+                initial.degrees.clone(),
+                cadmpeg_core::decode::index_from_u32(initial.packet_byte_len),
+            )
+        });
         let mut packets = Vec::new();
-        for role in roles {
+        for (role, (value_count, codec, byte_len)) in roles.zip(frames) {
             let Some(remaining) = representation.get(cursor..) else {
                 return Ok(DisplayJtTopologyArrays::default());
             };
-            let decoded = crate::jt::decode_int32_cdp2(ctx, work_bound, remaining)?;
-            let (value_count, codec, byte_len) = if let Some((values, len)) = &decoded {
-                let Ok(count) = u32::try_from(values.len()) else {
-                    return Ok(DisplayJtTopologyArrays::default());
-                };
-                let codec = if count == 0 { 0 } else { remaining[4] };
-                (count, codec, *len)
-            } else {
-                // Unsupported symbols can still have a valid packet boundary.
-                let Some(frame) = crate::jt::frame_int32_cdp2(ctx, work_bound, remaining)? else {
-                    return Ok(DisplayJtTopologyArrays::default());
-                };
-                frame
+            // Unsupported symbols can still have a valid packet boundary.
+            let decoded = match first_packet.take() {
+                Some(decoded) => Some(decoded),
+                None => crate::jt::decode_int32_cdp2(ctx, work_bound, remaining)?,
             };
             let Some(packet_end) = cursor.checked_add(byte_len) else {
                 return Ok(DisplayJtTopologyArrays::default());

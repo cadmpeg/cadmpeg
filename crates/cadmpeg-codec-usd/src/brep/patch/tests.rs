@@ -51,3 +51,22 @@ fn a_loop_with_no_area_is_refused() {
     ];
     assert!(faces(vec![flat], true).is_err());
 }
+
+#[test]
+fn an_inner_loop_joins_the_face_that_holds_it() {
+    let loops = vec![
+        square(5.0, 6.0, true),
+        square(0.0, 1.0, true),
+        square(0.2, 0.8, false),
+        square(5.2, 5.8, false),
+    ];
+    let (faces, assumed) = faces(loops.clone(), true).unwrap();
+    assert!(!assumed);
+    assert_eq!(
+        faces,
+        [
+            vec![loops[0].clone(), loops[3].clone()],
+            vec![loops[1].clone(), loops[2].clone()],
+        ]
+    );
+}

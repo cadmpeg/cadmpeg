@@ -152,3 +152,46 @@ fn standalone_profile_with_slots(
         ),
     ])
 }
+
+/// The profile groups `groups` and a protrusion (object 10) that names
+/// `profiles` in a run (§5.3). The navigator lists the profile `listed`, when
+/// given, before the protrusion. The type table names its forms `classes`.
+pub(crate) fn protrusion_of_profiles(
+    listed: Option<u32>,
+    profiles: &[u32],
+    groups: Vec<Vec<Object>>,
+    classes: &[&str],
+) -> Vec<u8> {
+    let mut body = part_body_with_profile("JMProtrusionFunction", 72, profiles[0]);
+    for profile in &profiles[1..] {
+        body.resize(body.len() + 16, 0);
+        body.extend_from_slice(&profile.to_le_bytes());
+    }
+    let mut objects: Vec<Object> = groups.into_iter().flatten().collect();
+    objects.push(Object {
+        id: 1,
+        form: 0,
+        flags: 0,
+        body: vec![0; 8],
+    });
+    objects.push(Object {
+        id: 10,
+        form: 1,
+        flags: 0,
+        body,
+    });
+    let entries: Vec<u32> = listed.into_iter().chain([10]).collect();
+    objects.push(Object {
+        id: 5000,
+        form: 4,
+        flags: 0,
+        body: navigator_body([1, 2, 3], &entries),
+    });
+    objects.sort_by_key(|object| object.id);
+    let (cluster, map) = cluster_and_map(&objects);
+    document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMtypetable", type_table(classes, &[])),
+    ])
+}

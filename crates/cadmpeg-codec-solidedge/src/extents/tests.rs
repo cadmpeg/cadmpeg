@@ -191,6 +191,41 @@ fn side_three_states_the_total_depth_symmetrically() {
 }
 
 #[test]
+fn a_longer_legacy_dimension_gives_the_total_depth() {
+    for (length, target, repeat) in [(332, 96, 138), (296, 92, 126)] {
+        let depth = Slot::DimLegacy {
+            length,
+            target,
+            repeat,
+            value: 0.01,
+        };
+        let result = decode(crate::test_support::legacy::extent_document(
+            EXTRUDE,
+            &XY,
+            &square(),
+            Slots {
+                kind: Slot::Double(13.0),
+                side: Slot::Double(3.0),
+                third: depth,
+                angle: Slot::Empty,
+            },
+        ));
+        match extrude_of(&result).span.as_ref().unwrap() {
+            Span::Symmetric {
+                amount: Some(Dimension::Literal(amount)),
+                measure,
+                limit: None,
+            } => {
+                assert!((amount.get() - 10.0).abs() <= EPS_VALUE, "{length}");
+                assert_eq!(*measure, Some(SymmetricMeasure::Total));
+            }
+            other => panic!("expected a symmetric span, found {other:?}"),
+        }
+        assert!(codes(&result).contains(&"feature.legacy-operands-assumed".to_owned()));
+    }
+}
+
+#[test]
 fn through_all_cutout_cuts_through_all() {
     let result = extrusion(CUTOUT, 16.0, 2.0, Slot::Empty);
     let extrude = extrude_of(&result);

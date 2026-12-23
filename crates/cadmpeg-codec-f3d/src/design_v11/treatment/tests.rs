@@ -21,6 +21,8 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
+mod chamfer_sides;
+
 const EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;
 
 fn fillet_scope(stored: Value) -> DesignParameterScope {

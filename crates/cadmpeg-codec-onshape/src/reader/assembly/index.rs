@@ -319,12 +319,14 @@ pub(super) fn description(row: &Value) -> String {
         )
     };
     format!(
-        "documentId={}, elementId={}, partId={}, documentMicroversion={}, configuration={}",
+        "documentId={}, elementId={}, partId={}, documentMicroversion={}, configuration={}, documentVersion={}, microversionId={}",
         stated("documentId"),
         stated("elementId"),
         stated("partId"),
         stated("documentMicroversion"),
         stated("configuration"),
+        stated("documentVersion"),
+        stated("microversionId"),
     )
 }
 

@@ -529,6 +529,22 @@ pub(crate) struct WalkedFaceHop {
     pub(crate) fid: u32,
     pub(crate) ts: u32,
     pub(crate) own: Vec<u8>,
+    /// The hop that this one wraps, and its u32 words after it, where it wraps one.
+    pub(crate) wraps: Option<(Box<WalkedFaceHop>, Vec<u32>)>,
+}
+
+impl WalkedFaceHop {
+    /// The `FACE_ID_2001` list of the face that the hop names, with that of the hop it wraps
+    /// after its own words.
+    pub(crate) fn list(&self) -> Option<Vec<u32>> {
+        use crate::resolved_features::hops::{face_id_list, wrapper_list};
+        match &self.wraps {
+            None => face_id_list(&self.class, self.fid, self.ts, &self.own),
+            Some((inner, words)) => {
+                wrapper_list(&self.class, self.fid, self.ts, words, &inner.list()?)
+            }
+        }
+    }
 }
 
 /// One `moFaceRef_c` object read inside an archive walk.
@@ -542,6 +558,45 @@ pub(crate) struct WalkedFaceReference {
     pub(crate) marker: usize,
     /// Identity hops read inside this reference, in stream order.
     pub(crate) hops: Vec<WalkedFaceHop>,
+}
+
+/// The sources of a sweep that the walk read, by the numbers of their features.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WalkedSweep {
+    /// The name of the sweep feature.
+    pub(crate) name: String,
+    /// The feature of the cross-section.
+    pub(crate) section: Option<u32>,
+    /// The feature of the path.
+    pub(crate) path: Option<u32>,
+}
+
+/// A modeled thread (`moSweepThread_c`) that the walk read.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedThread {
+    /// The name of the thread feature.
+    pub(crate) name: String,
+    /// The size designation.
+    pub(crate) size: String,
+    /// The path of the thread-profile library file.
+    pub(crate) profile: String,
+    /// A point on the axis in metres, and the axis direction.
+    pub(crate) axis: [f64; 6],
+    /// The `FACE_ID_2001` lists of the faces of the start edge.
+    pub(crate) start: Option<Vec<Vec<u32>>>,
+    pub(crate) end: WalkedThreadEnd,
+    /// The list of the cylindrical face.
+    pub(crate) face: Option<Vec<u32>>,
+}
+
+/// What a modeled thread ends at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WalkedThreadEnd {
+    /// No reference: the dimension of the length states the end.
+    Stated,
+    /// A face, with its list.
+    Face(Option<Vec<u32>>),
+    Edge,
 }
 
 /// The place of a component in an assembly, from a `moReferenceChain_c` object.
@@ -586,6 +641,15 @@ pub(crate) struct WalkedEndSpec {
     pub(crate) end: usize,
     /// What the end stops at, where it stops at one face or vertex.
     pub(crate) target: Option<WalkedEndTarget>,
+}
+
+/// One `moFromEndSpec_c` object read inside an archive walk whose start type names a face.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WalkedStart {
+    /// Where the u32 start type stands.
+    pub(crate) kind_at: usize,
+    /// The face that the extrusion starts at.
+    pub(crate) target: WalkedEndTarget,
 }
 
 /// The target of an end spec. The identities of a `foreign` target name no feature of this part.
@@ -690,10 +754,19 @@ pub(crate) struct Reader<'b> {
     pub(crate) sketch_planes: Vec<SketchPlanePointer>,
     /// The `moCompRefPlane_c` objects read, by their tag position.
     pub(crate) plane_objects: SharedMap<HashMap<usize, PlaneObject>>,
+    /// The sweeps read, in stream order.
+    pub(crate) sweeps: Vec<WalkedSweep>,
     /// Every `moFaceRef_c` object read, in stream order.
     pub(crate) face_refs: Vec<WalkedFaceReference>,
     /// Every `moEndSpec_c` object read, in stream order.
     pub(crate) end_specs: Vec<WalkedEndSpec>,
+    /// The modeled threads read, in stream order.
+    pub(crate) threads: Vec<WalkedThread>,
+    /// The identity hops that the objects read name, in stream order, each with the position after
+    /// the pointer or the hop that names it.
+    hop_reads: Vec<(usize, WalkedFaceHop)>,
+    /// Every `moFromEndSpec_c` object read that starts at a face, in stream order.
+    pub(crate) starts: Vec<WalkedStart>,
     /// Indices into `face_refs` associated with each `moCompRefPlane_c` tag
     /// position, including targets reached via `Ptr::Ref`.
     pub(crate) plane_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
@@ -872,8 +945,12 @@ pub(crate) struct Snapshot {
     profile_bodies: usize,
     sketch_planes: usize,
     plane_objects: SharedMap<HashMap<usize, PlaneObject>>,
+    sweeps: usize,
     face_refs: usize,
     end_specs: usize,
+    threads: usize,
+    hop_reads: usize,
+    starts: usize,
     plane_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
     scoped_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
     strings: SharedMap<HashMap<usize, String>>,
@@ -935,8 +1012,12 @@ impl<'b> Reader<'b> {
             profile_bodies: Vec::new(),
             sketch_planes: Vec::new(),
             plane_objects: SharedMap::default(),
+            sweeps: Vec::new(),
             face_refs: Vec::new(),
             end_specs: Vec::new(),
+            threads: Vec::new(),
+            hop_reads: Vec::new(),
+            starts: Vec::new(),
             plane_face_refs: SharedMap::default(),
             scoped_face_refs: SharedMap::default(),
             id_reps: SharedMap::default(),
@@ -1047,8 +1128,12 @@ impl<'b> Reader<'b> {
             profile_bodies: self.profile_bodies.len(),
             sketch_planes: self.sketch_planes.len(),
             plane_objects: self.plane_objects.clone(),
+            sweeps: self.sweeps.len(),
             face_refs: self.face_refs.len(),
             end_specs: self.end_specs.len(),
+            threads: self.threads.len(),
+            hop_reads: self.hop_reads.len(),
+            starts: self.starts.len(),
             plane_face_refs: self.plane_face_refs.clone(),
             scoped_face_refs: self.scoped_face_refs.clone(),
             id_reps: self.id_reps.clone(),
@@ -1099,8 +1184,12 @@ impl<'b> Reader<'b> {
         self.profile_bodies.truncate(snapshot.profile_bodies);
         self.sketch_planes.truncate(snapshot.sketch_planes);
         self.plane_objects = snapshot.plane_objects;
+        self.sweeps.truncate(snapshot.sweeps);
         self.face_refs.truncate(snapshot.face_refs);
         self.end_specs.truncate(snapshot.end_specs);
+        self.threads.truncate(snapshot.threads);
+        self.hop_reads.truncate(snapshot.hop_reads);
+        self.starts.truncate(snapshot.starts);
         self.plane_face_refs = snapshot.plane_face_refs;
         self.scoped_face_refs = snapshot.scoped_face_refs;
         self.id_reps = snapshot.id_reps;
@@ -2028,10 +2117,57 @@ impl<'b> Reader<'b> {
             fid,
             ts,
             own,
+            wraps: None,
         };
+        self.keep_hop(hop);
+    }
+
+    /// How many hops the walk has read, and how many the open face reference holds.
+    pub(crate) fn hop_marks(&self) -> [usize; 2] {
+        let open = self.active_face_refs.last();
+        [
+            self.hop_reads.len(),
+            open.map_or(0, |(_, _, hops)| hops.len()),
+        ]
+    }
+
+    /// Keep the hop of `class` whose frame holds `ids`, which wraps the hop read since `outer`
+    /// and writes `words` after it. The wrapping hop is the entry of the reference: the hop
+    /// inside it is none.
+    pub(crate) fn note_wrapping_id_rep(
+        &mut self,
+        class: &str,
+        ids: Option<(u32, u32)>,
+        [reads, held]: [usize; 2],
+        words: &[V],
+    ) {
+        let mut inner = self.hop_reads.split_off(reads.min(self.hop_reads.len()));
+        if let Some((_, _, hops)) = self.active_face_refs.last_mut() {
+            hops.truncate(held);
+        }
+        let words = words
+            .iter()
+            .map(|word| word.as_int().and_then(|word| u32::try_from(word).ok()))
+            .collect::<Option<Vec<_>>>();
+        let wraps = match (inner.pop(), words) {
+            (Some((_, hop)), Some(words)) if inner.is_empty() => Some((Box::new(hop), words)),
+            _ => None,
+        };
+        let (fid, ts) = ids.unwrap_or_default();
+        self.keep_hop(WalkedFaceHop {
+            class: class.to_owned(),
+            fid,
+            ts,
+            own: Vec::new(),
+            wraps,
+        });
+    }
+
+    fn keep_hop(&mut self, hop: WalkedFaceHop) {
         if let Some((_, at)) = self.open.last() {
             self.id_reps.insert(*at, hop.clone());
         }
+        self.hop_reads.push((self.p, hop.clone()));
         self.push_active_face_hop(hop);
     }
 
@@ -2088,6 +2224,17 @@ impl<'b> Reader<'b> {
         }
     }
 
+    /// The `FACE_ID_2001` lists of the identity hops that the objects read from `start` on name, in
+    /// stream order, where every hop has one. A hop that an entry refers back to stands at the
+    /// place of the entry.
+    pub(crate) fn lists_from(&self, start: usize) -> Option<Vec<Vec<u32>>> {
+        let first = self.hop_reads.partition_point(|(at, _)| *at <= start);
+        self.hop_reads[first..]
+            .iter()
+            .map(|(_, hop)| hop.list())
+            .collect()
+    }
+
     pub(crate) fn begin_face_ref(&mut self, start: usize, marker: usize) {
         self.active_face_refs.push((start, marker, Vec::new()));
     }
@@ -2128,6 +2275,7 @@ impl<'b> Reader<'b> {
             return;
         };
         if let Some(hop) = self.id_reps.get(&target_at).cloned() {
+            self.hop_reads.push((self.p, hop.clone()));
             self.push_active_face_hop(hop);
         }
         if let Some(indices) = self.scoped_face_refs.get(&target_at).cloned() {

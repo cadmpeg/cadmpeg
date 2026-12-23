@@ -37,6 +37,8 @@ const PART_CLASS: &str = "CLSID_JMPart";
 const GROUP_CLASS: &str = "CLSID_JMGroup";
 /// The class of a feature-tree folder.
 const FOLDER_CLASS: &str = "CLSID_JMFeatureGroup";
+/// The class of a feature that creates a construction body.
+const CONSTRUCTION_CLASS: &str = "CLSID_JMConstruction";
 /// The class of the object that owns the part's features.
 const OWNER_CLASS: &str = "CLSID_JMPartOwner";
 
@@ -278,12 +280,93 @@ fn chain_order(cluster: &Cluster<'_>, types: &TypeTable) -> Result<Vec<u32>, &'s
         .ok_or("a part has no predecessor slot")?;
         predecessors.insert(object.id, previous);
     }
+    follow_constructions(cluster, types, &mut predecessors);
     for previous in predecessors.values_mut() {
         if let Some((&carrier, _)) = carriers.iter().find(|(_, group)| **group == *previous) {
             *previous = carrier;
         }
     }
     placed_chain(&predecessors, &carriers)
+}
+
+/// Add each construction object that a predecessor link reaches to
+/// `predecessors`. A construction object with no readable predecessor slot
+/// starts the chain (§4.2).
+fn follow_constructions(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    predecessors: &mut BTreeMap<u32, u32>,
+) {
+    let mut pending: Vec<u32> = predecessors.values().copied().collect();
+    while let Some(id) = pending.pop() {
+        if predecessors.contains_key(&id) {
+            continue;
+        }
+        let Some(object) = cluster.object(id).filter(|object| {
+            types.class_name(object.form, object.flags) == Some(CONSTRUCTION_CLASS)
+        }) else {
+            continue;
+        };
+        let previous = construction_predecessor(object.bytes).unwrap_or(0);
+        predecessors.insert(id, previous);
+        pending.push(previous);
+    }
+}
+
+/// The predecessor of a construction object: the slot after its only counted
+/// `JM` function name (§4.2).
+fn construction_predecessor(bytes: &[u8]) -> Option<u32> {
+    let mut ends = bytes
+        .windows(2)
+        .enumerate()
+        .filter(|(_, window)| *window == b"JM")
+        .filter_map(|(start, _)| {
+            let count = View::u32_le_at(bytes, start.checked_sub(4)?)?;
+            let end = start.checked_add(usize::try_from(count).ok()?)?;
+            let (terminator, name) = bytes.get(start..end)?.split_last()?;
+            (*terminator == 0 && name.iter().all(u8::is_ascii_alphanumeric)).then_some(end)
+        });
+    let end = ends.next()?;
+    if ends.next().is_some() {
+        return None;
+    }
+    View::u32_le_at(
+        bytes,
+        end.checked_add(crate::layout::feature_predecessor::PREVIOUS)?,
+    )
+}
+
+/// The assumptions of a feature order read from the predecessor chain.
+fn chain_assumption(cluster: &Cluster<'_>, types: &TypeTable, listed: &[Listed]) -> String {
+    let mut text =
+        "feature order uses the predecessor chain and unique mirror or pattern carriers".to_owned();
+    if listed
+        .iter()
+        .any(|entry| matches!(&entry.kind, Kind::Other(class) if class == CONSTRUCTION_CLASS))
+    {
+        text.push_str(
+            "; the chain passes through construction objects, whose predecessor is read after \
+             their function name; one with no readable predecessor starts the chain",
+        );
+    }
+    let placed: BTreeSet<u32> = listed.iter().map(|entry| entry.object).collect();
+    let unplaced = cluster
+        .objects()
+        .filter(|object| {
+            matches!(
+                types.class_name(object.form, object.flags),
+                Some(GROUP_CLASS | CONSTRUCTION_CLASS)
+            ) && !placed.contains(&object.id)
+        })
+        .count();
+    if unplaced > 0 {
+        let note = format!(
+            "; {unplaced} group or construction object(s) have no place in the chain and are not \
+             stated"
+        );
+        text.push_str(&note);
+    }
+    text
 }
 
 const GROUP_CARRIER_SLOTS: [usize; 3] = [106, 107, 125];
@@ -1326,9 +1409,10 @@ pub(crate) fn project<'a>(
         .objects()
         .any(|object| names_navigator(object.bytes) && entries(object.bytes).is_some())
     {
-        losses.push(SolidEdgeLossCode::FeatureChainAssumed.note(
-            "feature order uses the predecessor chain and unique mirror or pattern carriers",
-        ));
+        losses.push(
+            SolidEdgeLossCode::FeatureChainAssumed
+                .note(chain_assumption(&cluster, &types, &listed)),
+        );
     }
     if types.has_legacy_feature_storage() || holds_assumed_class(&cluster, &types, |_| true) {
         charge_legacy_operands(losses);
@@ -1469,7 +1553,8 @@ pub(crate) fn project<'a>(
             DesignEntries::Unproved => false,
         };
         if one_design_body {
-            crate::body_targets::project(&listed, ir);
+            let record = crate::body_records::sole_design_body(&cluster, &types);
+            crate::body_targets::project(&listed, record.as_ref(), ir, losses);
         }
     }
     let pending = ir
