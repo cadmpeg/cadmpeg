@@ -932,7 +932,7 @@ fn resolve_sketch_derivation_picks(
     }
     for (sketch, (count, first)) in assumed {
         losses.push(F3dLossCode::DesignSketchDerivationHistoryAssumed.note(format!(
-            "sketch {sketch}: the source of {count} derived entities, first {first}, is the match of a recipe in a B-rep history that the body of the selection record does not confirm; the match is assumed to be the picked entity"
+            "sketch {sketch}: the source of {count} derived entities, first {first}, is the match of a recipe in a B-rep history that the selection record does not settle; the match is assumed to be the picked entity"
         )));
     }
 }

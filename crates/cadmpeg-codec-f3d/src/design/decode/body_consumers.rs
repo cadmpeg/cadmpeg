@@ -167,11 +167,11 @@ fn consumed_nodes(
         crate::records::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
     });
     let mut named = Vec::new();
-    for_each_selection(root, meta, &frames, is_selection_type, |frame, selected| {
+    for_each_selection(root, meta, &frames, is_selection_type, |frame, _, names| {
         let Some(scope) = owner(bytes, frame, &consumers) else {
             return;
         };
-        for node in selected {
+        for node in names {
             if !nodes.contains(node) {
                 continue;
             }

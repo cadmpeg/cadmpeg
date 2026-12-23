@@ -730,7 +730,7 @@ pub(crate) enum F3dLossCode {
     /// that follows their derivation record.
     DesignSketchDerivationSourceNative,
     /// Derived sketch entities whose source is the match of a recipe in a
-    /// history that the body of the selection record does not confirm.
+    /// history that the selection record does not settle.
     DesignSketchDerivationHistoryAssumed,
     /// Derived sketch entities whose derivation kind has no typed mode.
     DesignSketchDerivationModeNative,
