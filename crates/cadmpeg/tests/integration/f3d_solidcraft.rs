@@ -10,6 +10,7 @@ use crate::binary_support::{cadmpeg, report_on_stdout, run_in};
 use crate::support::configuration;
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::json;
+#[cfg(feature = "step")]
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
