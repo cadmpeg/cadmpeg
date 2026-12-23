@@ -634,7 +634,7 @@ fn captured_position_record_refuses_a_prefix_or_rows_of_another_length() {
 }
 
 #[test]
-fn position_leaves_its_joints_unread_when_the_budget_refuses_them() {
+fn a_budget_that_refuses_the_joints_leaves_the_position_unread_and_the_decode_running() {
     let local = reference(801, false);
     let freedoms = vec![(None, 1, 6, 0.5); 4096];
     let joints = [(local.as_slice(), 802, 2, freedoms.as_slice())];

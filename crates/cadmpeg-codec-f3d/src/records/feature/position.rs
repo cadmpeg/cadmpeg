@@ -109,7 +109,7 @@ pub(crate) struct DesignCapturedPosition {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignCapturedPositions {
-    /// `None` when the bytes before the row count are not a joint list.
+    /// `None` when the bytes before the row count are unread.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

@@ -319,8 +319,9 @@ fn read_joint(
     })
 }
 
-/// Admit one record of a joint list and the text of its `encoded` bytes. The
-/// rows do not need the joints, so a refusal does not stop the decode.
+/// Admit one record of a joint list and the text of its `encoded` bytes. A
+/// refusal leaves the prefix unread, and with it the rows that follow a joint
+/// list, but does not stop the decode.
 fn keep<T>(ctx: &DecodeContext<'_>, encoded: usize) -> Option<()> {
     ctx.admit_optional(
         u64_from_index(std::mem::size_of::<T>() + 2 * encoded),

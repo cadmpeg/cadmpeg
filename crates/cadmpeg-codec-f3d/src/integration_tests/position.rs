@@ -109,7 +109,9 @@ fn position_reports_an_unread_record_an_unread_envelope_and_an_assumed_joint_ord
                 joint.extend(crate::test_support::position::reference(802, false));
                 joint.extend_from_slice(&2_u32.to_le_bytes());
                 bulk[prefix::JOINT_COUNT] = 1;
-                bulk.splice(prefix::ROW_COUNT..prefix::ROW_COUNT, joint);
+                // The joints follow their count.
+                let joints_at = prefix::JOINT_COUNT + 4;
+                bulk.splice(joints_at..joints_at, joint);
             },
             true,
             Some(&assumed),
