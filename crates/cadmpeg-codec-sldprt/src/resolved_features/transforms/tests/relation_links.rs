@@ -364,13 +364,7 @@ fn self_identifying_forward_link_is_not_a_relation_locus() {
     ]);
 
     assert_eq!(
-        relation_operand_loci(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            &relation,
-            &markers,
-            &loci
-        )
-        .unwrap(),
+        relation_operand_loci(&relation, &markers, &loci),
         Some(vec![
             SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#first-point").unwrap()),
             SketchLocus::Entity(SketchEntityId::mint("synthetic:test:id#second-point").unwrap()),

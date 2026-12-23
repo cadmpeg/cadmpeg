@@ -518,13 +518,26 @@ fn no_corruption_of_the_zstandard_frame_yields_wrong_output() {
     let mut checksum_bytes_accepted = Vec::new();
     let mut swept_bytes = std::collections::BTreeSet::new();
     let mut swept = 0_usize;
+    let policy = DecodePolicy::default();
+    let frame = zip_fixture::ZSTD_GOLDEN_FRAME;
+    let mut archive = zip_fixture::archive(&[RawEntry::compressed(
+        "payload.bin",
+        zip_fixture::ZSTD,
+        frame,
+        &plain,
+    )]);
+    let payload_start = archive
+        .windows(len)
+        .position(|window| window == frame)
+        .expect("fixture contains frame");
     for index in 0..len {
         for delta in deltas(index) {
             swept += 1;
             swept_bytes.insert(index);
-            let mut frame = zip_fixture::ZSTD_GOLDEN_FRAME.to_vec();
-            frame[index] ^= delta;
-            match open_one_zstd_entry(&frame, &plain) {
+            archive[payload_start + index] ^= delta;
+            let result = open_zstd_archive(&archive, &policy);
+            archive[payload_start + index] ^= delta;
+            match result {
                 Ok(bytes) if bytes == plain => {
                     accepting.insert(index);
                     if (401..=404).contains(&index) {
@@ -703,9 +716,13 @@ fn open_one_zstd_entry_with(
         frame,
         plain,
     )]);
+    open_zstd_archive(&bytes, policy)
+}
+
+fn open_zstd_archive(bytes: &[u8], policy: &DecodePolicy) -> Result<Vec<u8>, CodecError> {
     let arena = DecodeArena::new();
     let (ctx, root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, policy).expect("archive fits root policy");
+        DecodeContext::from_root_bytes(bytes, &arena, policy).expect("archive fits root policy");
     let snapshot = ArchiveSnapshot::new(&ctx, root).expect("archive snapshots");
     let entry = snapshot.entry("payload.bin").expect("Zstandard record");
     snapshot

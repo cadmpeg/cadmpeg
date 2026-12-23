@@ -78,6 +78,7 @@ pub(crate) use eval::{check_types, kind_type, unit_factor, ExpressionSite, Type}
 pub use history::query::{DependencyEdge, DependencyImpact, DesignDependencies, HistoryEntry};
 pub(crate) use history::ContainerOrder;
 pub use history::{DependencyEdgeKind, DependencyNode};
+pub use states::ExtentIndex;
 
 /// Whether a decoded parameter expression type-checks against its declared
 /// kind (§5.13). Each reference must have a known neutral kind. No cache is
