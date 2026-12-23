@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit ownership across geometric and presentation representations.
 
-use crate::{loss::StepLossCode, StepCodec};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use std::io::Cursor;
+use crate::loss::StepLossCode;
+use crate::test_support::exchange::decode_source;
 
 // Origin: CC0 make_mixed_units.py, written from scratch for Dutchman issue #1132.
 const STYLED: &str = r"ISO-10303-21;
@@ -761,7 +760,7 @@ fn presentation_preserves_mixed_body_units_and_colors() {
         STYLED.replace("MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION", "GEOMETRIC_PRESENTATION_REPRESENTATION"),
         STYLED.replace("MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(#346,#354),#8)", "(REPRESENTATION('',(#346,#354),#8) MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION())")
     ] {
-        let result = StepCodec::default().decode(&mut Cursor::new(source.as_bytes()), &DecodeOptions::default()).expect("mixed units");
+        let result = decode_source(source.as_bytes());
         assert!(!result.report().losses.iter().any(|loss| loss.code == StepLossCode::ConflictingRepresentationUnits.kind()));
         let ir = result.ir();
         for (red, green, blue) in [(0.2, 0.4, 0.8), (0.8, 0.4, 0.2)] {
@@ -806,12 +805,7 @@ fn geometric_owners_keep_unit_conflict_diagnostic() {
         "#355=SHAPE_REPRESENTATION",
     );
     for source in [source, styled_owner] {
-        let result = StepCodec::default()
-            .decode(
-                &mut Cursor::new(source.as_bytes()),
-                &DecodeOptions::default(),
-            )
-            .expect("shared geometry");
+        let result = decode_source(source.as_bytes());
         assert!(result
             .report()
             .losses
@@ -842,12 +836,7 @@ fn draughting_model_keeps_its_length_unit() {
             "#354=CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM('color',(#353),#325,#346,(#330))",
         ),
     ] {
-        let result = StepCodec::default()
-            .decode(
-                &mut Cursor::new(source.as_bytes()),
-                &DecodeOptions::default(),
-            )
-            .expect("draughting unit scope");
+        let result = decode_source(source.as_bytes());
         assert!(!result
             .report()
             .losses

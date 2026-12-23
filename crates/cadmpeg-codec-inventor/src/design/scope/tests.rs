@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::located;
+use crate::test_support::test_fixtures::push_utf16;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 
 use super::{
@@ -8,7 +10,7 @@ use super::{
     PmDcParameterTablePayload, MODEL_ROOT_TYPE, PARAMETER_TABLE_TYPE,
 };
 use crate::pmdc::PmDcReference;
-use crate::record_identity::{Located, RecordTypeId};
+use crate::record_identity::RecordTypeId;
 
 const DOCUMENT_SEGMENT: &str = "PmBRepSegment";
 const FLAT_SEGMENT: &str = "MbBrepSegment";
@@ -21,19 +23,8 @@ fn push_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
 
-fn push_utf16(bytes: &mut Vec<u8>, value: &str) {
-    let units = value.encode_utf16().collect::<Vec<_>>();
-    push_u32(
-        bytes,
-        u32::try_from(units.len()).expect("fixture string fits u32"),
-    );
-    for unit in units {
-        push_u16(bytes, unit);
-    }
-}
-
-/// A model-root payload whose parameter table is the one-based `table`.
-fn model_root_bytes(table: u32, repeat: u32, segment: &str) -> Vec<u8> {
+/// The model-root words ahead of its value list.
+fn model_root_header() -> Vec<u8> {
     let mut bytes = Vec::new();
     push_u32(&mut bytes, 0);
     push_u16(&mut bytes, 2);
@@ -44,6 +35,12 @@ fn model_root_bytes(table: u32, repeat: u32, segment: &str) -> Vec<u8> {
     push_u16(&mut bytes, 2);
     push_u16(&mut bytes, 0x3000);
     push_u32(&mut bytes, 0);
+    bytes
+}
+
+/// A model-root payload whose parameter table is the one-based `table`.
+fn model_root_bytes(table: u32, repeat: u32, segment: &str) -> Vec<u8> {
+    let mut bytes = model_root_header();
     for index in 0..15 {
         push_u32(
             &mut bytes,
@@ -61,20 +58,11 @@ fn model_root_bytes(table: u32, repeat: u32, segment: &str) -> Vec<u8> {
     bytes
 }
 
-/// A segment-major-10 model-root payload without its class-offset words: 11
-/// values with the parameter table at index 4, four identifiers, and five
-/// values.
-fn model_root_v10_bytes(table: u32, repeat: u32) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    push_u32(&mut bytes, 0);
-    push_u16(&mut bytes, 2);
-    push_u32(&mut bytes, 0x8000_0002);
-    push_u32(&mut bytes, 0x40);
-    bytes.extend_from_slice(&[0x11; 16]);
-    push_utf16(&mut bytes, "Part");
-    push_u16(&mut bytes, 2);
-    push_u16(&mut bytes, 0x3000);
-    push_u32(&mut bytes, 0);
+/// A model-root payload of segment major 10 or later without its class-offset
+/// words: 11 values with the parameter table at index 4, four identifiers, and
+/// `later_values` values. Segment major 10 stores five.
+fn identified_model_root_bytes(table: u32, repeat: u32, later_values: usize) -> Vec<u8> {
+    let mut bytes = model_root_header();
     for index in 0..11 {
         push_u32(
             &mut bytes,
@@ -88,7 +76,7 @@ fn model_root_v10_bytes(table: u32, repeat: u32) -> Vec<u8> {
     for identifier in [0x21_u8, 0x22, 0x23, 0x24] {
         bytes.extend_from_slice(&[identifier; 16]);
     }
-    for _ in 0..5 {
+    for _ in 0..later_values {
         push_u32(&mut bytes, 0);
     }
     push_utf16(&mut bytes, DOCUMENT_SEGMENT);
@@ -142,15 +130,6 @@ fn table(ordinal: u32, context: u32) -> PmDcParameterTable {
         |ctx, view| parse_parameter_table(ctx, view, 19).expect("parameter table parses"),
     );
     located(payload, PARAMETER_TABLE_TYPE, ordinal)
-}
-
-fn located<T>(payload: T, type_id: [u8; 16], ordinal: u32) -> Located<T> {
-    Located::new(
-        payload,
-        RecordTypeId::from_bytes(type_id),
-        cadmpeg_ir::identity_key!("segment"),
-        ordinal,
-    )
 }
 
 fn segments() -> Vec<BrepSegmentName> {
@@ -280,7 +259,7 @@ fn tables_take_the_scope_of_the_model_root_that_owns_them() {
 
 #[test]
 fn a_segment_major_10_model_root_stores_identifiers_among_its_values() {
-    let bytes = model_root_v10_bytes(0x8000_0004, 0x8000_0004);
+    let bytes = identified_model_root_bytes(0x8000_0004, 0x8000_0004, 5);
     let root: PmDcModelRootPayload = with_view(&bytes, |ctx, view| {
         parse_model_root(ctx, view, 10).expect("segment-major-10 model root parses")
     });
@@ -299,35 +278,7 @@ fn a_segment_major_10_model_root_stores_identifiers_among_its_values() {
 /// values with the parameter table at index 4, four identifiers, four values,
 /// and one further u32 after the terminal value.
 fn model_root_v12_bytes(table: u32, repeat: u32, trailing: u32) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    push_u32(&mut bytes, 0);
-    push_u16(&mut bytes, 2);
-    push_u32(&mut bytes, 0x8000_0002);
-    push_u32(&mut bytes, 0x40);
-    bytes.extend_from_slice(&[0x11; 16]);
-    push_utf16(&mut bytes, "Part");
-    push_u16(&mut bytes, 2);
-    push_u16(&mut bytes, 0x3000);
-    push_u32(&mut bytes, 0);
-    for index in 0..11 {
-        push_u32(
-            &mut bytes,
-            match index {
-                4 => table,
-                9 => repeat,
-                _ => 0,
-            },
-        );
-    }
-    for identifier in [0x21_u8, 0x22, 0x23, 0x24] {
-        bytes.extend_from_slice(&[identifier; 16]);
-    }
-    for _ in 0..4 {
-        push_u32(&mut bytes, 0);
-    }
-    push_utf16(&mut bytes, DOCUMENT_SEGMENT);
-    bytes.extend_from_slice(&1.0_f64.to_le_bytes());
-    push_u32(&mut bytes, 0);
+    let mut bytes = identified_model_root_bytes(table, repeat, 4);
     push_u32(&mut bytes, trailing);
     bytes
 }

@@ -1,20 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::curve::tests::expression_lines;
+use crate::curve::tests::parse_depdb_segment;
 use std::collections::BTreeMap;
 
 const ONE_COMMENT: &[u8] = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
     \xe0\x0aexpression\0\xf8\x01/*x*/\0";
-fn expression_lines(source: &[&str]) -> Vec<super::super::CurveExpressionLine> {
-    source
-        .iter()
-        .enumerate()
-        .map(|(offset, text)| super::super::CurveExpressionLine {
-            text: (*text).to_owned(),
-            offset,
-        })
-        .collect()
-}
-
 #[test]
 fn expression_assignment_parses_a_line_with_dependencies() {
     let line = expression_lines(&["a=b+c"]);
@@ -187,21 +178,17 @@ fn nested_conditional_frame_ends_with_its_parent_activation() {
 #[test]
 fn depdb_segment_four_field_tail_is_incomplete() {
     let segment = [7, 8, 4, 1, 0xf6, 0, 9, 10, 0];
-    assert!(crate::decode::with_service_context(|ctx| {
-        super::super::parse_depdb_curve_segment(ctx, &segment, 0)
-    })
-    .expect("candidate scan succeeds")
-    .is_none());
+    assert!(parse_depdb_segment(&segment, 0)
+        .expect("candidate scan succeeds")
+        .is_none());
 }
 
 #[test]
 fn depdb_segment_unique_candidates_parse_one_row() {
     let segment = [7, 8, 4, 1, 0xf6, 0, 8, 0, 9, 10, 0];
-    let row = crate::decode::with_service_context(|ctx| {
-        super::super::parse_depdb_curve_segment(ctx, &segment, 0)
-    })
-    .expect("candidate scan succeeds")
-    .expect("one prefix and one suffix");
+    let row = parse_depdb_segment(&segment, 0)
+        .expect("candidate scan succeeds")
+        .expect("one prefix and one suffix");
     assert_eq!(row.id, 7);
     assert_eq!(row.suffix.next_curve, 9);
 }
@@ -209,21 +196,17 @@ fn depdb_segment_unique_candidates_parse_one_row() {
 #[test]
 fn depdb_segment_distinct_prefixes_remain_ambiguous() {
     let segment = [7, 8, 4, 1, 0xf6, 8, 8, 4, 1, 0xf6, 0, 9, 10, 0];
-    assert!(crate::decode::with_service_context(|ctx| {
-        super::super::parse_depdb_curve_segment(ctx, &segment, 0)
-    })
-    .expect("ambiguous segment is parsed")
-    .is_none());
+    assert!(parse_depdb_segment(&segment, 0)
+        .expect("ambiguous segment is parsed")
+        .is_none());
 }
 
 #[test]
 fn depdb_six_field_segment_distinct_prefixes_remain_ambiguous() {
     let segment = [7, 8, 4, 1, 0xf6, 8, 8, 4, 1, 0xf6, 0, 8, 0, 9, 10, 0];
-    assert!(crate::decode::with_service_context(|ctx| {
-        super::super::parse_depdb_curve_segment(ctx, &segment, 0)
-    })
-    .expect("ambiguous segment is parsed")
-    .is_none());
+    assert!(parse_depdb_segment(&segment, 0)
+        .expect("ambiguous segment is parsed")
+        .is_none());
 }
 
 #[test]

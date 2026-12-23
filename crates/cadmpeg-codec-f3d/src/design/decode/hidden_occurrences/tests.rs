@@ -5,10 +5,9 @@ use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::Occurrence;
 
 use super::{apply_hidden_occurrences, decode_stream, record_contained};
-use crate::records::feature::assembly_features::{
-    DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
-};
+use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::hidden_occurrences::{DesignHiddenOccurrence, HiddenPart};
+use crate::test_support::component_occurrence;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
@@ -105,28 +104,12 @@ fn guid(text: &str) -> crate::records::mesh::DesignRelaxedGuidText {
 }
 
 fn carrier(record_index: u32) -> DesignComponentOccurrence {
-    DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
-        id: format!("{STREAM}:design-component-occurrence#{record_index}"),
-        class_tag: crate::records::references::DesignClassTag::try_from("339".to_owned()).unwrap(),
+    component_occurrence(
+        STREAM,
         record_index,
-        byte_offset: u64::from(record_index),
-        component_record_index: 159,
-        component_guid: guid("2ad641b3-9ea3-4e5f-a4da-926c3faeccae"),
-        occurrence_guid: guid("e1ac1a2e-15ee-4bb1-b9ab-1f1b3ec6ad54").into(),
-        placement: DesignComponentOccurrencePlacement::Explicit {
-            ordinal: std::num::NonZeroU32::new(1).unwrap(),
-            transform: [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ]
-            .try_into()
-            .unwrap(),
-        },
-        owner_entity: 6,
-    })
-    .unwrap()
+        159,
+        "e1ac1a2e-15ee-4bb1-b9ab-1f1b3ec6ad54",
+    )
 }
 
 fn occurrence_id(name: &str) -> OccurrenceId {
@@ -247,28 +230,7 @@ fn a_record_of_another_stream_hides_nothing() {
 }
 
 fn xref_reference(carrier_record_index: u64) -> crate::records::xref::XrefReference {
-    crate::records::xref::XrefReference {
-        id: "f3d:xref:reference#0-occurrence-0".into(),
-        ordinal: 0,
-        occurrence_ordinal: 0,
-        placement_source: Some(crate::records::xref::XrefPlacementSource {
-            frame_bytes: Vec::new().into(),
-            occurrence_guid: None,
-            stream: STREAM.into(),
-            carrier_record_index,
-            owner: None,
-        }),
-        from: "root.f3d".to_owned().try_into().unwrap(),
-        relative_path: "part.f3d".to_owned().try_into().unwrap(),
-        neutron_role: "role".to_owned().try_into().unwrap(),
-        neutron_data: String::new(),
-        transform: None,
-        current_pose: None,
-        operation_pose: None,
-        contained_poses: Vec::new(),
-        owned_poses: Vec::new(),
-        hidden_contained: Vec::new(),
-    }
+    crate::test_support::placed_xref_reference(0, STREAM, carrier_record_index)
 }
 
 #[test]

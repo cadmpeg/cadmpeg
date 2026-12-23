@@ -12,7 +12,7 @@ use crate::native::{
 };
 use crate::rse::{RecordFrameState, SegmentBulkState, SegmentMetaState};
 
-use super::{admit_native_items, hex};
+use super::{admit_native_items, lower_hex};
 
 pub(super) struct RseNativeProjection {
     pub(super) identity_issues: Vec<StructuralIssueRecord>,
@@ -69,7 +69,7 @@ pub(super) fn project(
                     version: meta.declared.version,
                     kind: segment.kind.label().to_owned(),
                     display_name: meta.display_name.clone(),
-                    segment_id: hex(&meta.segment_id),
+                    segment_id: lower_hex(&meta.segment_id),
                     header_values: meta.header_values,
                     state_words: meta.state_words,
                     created: meta.created.clone(),
@@ -84,7 +84,7 @@ pub(super) fn project(
                     table_prefix: meta.tables.prefix,
                     block_count: cadmpeg_core::decode::u64_from_index(meta.tables.blocks.len()),
                     type_count: cadmpeg_core::decode::u64_from_index(meta.tables.types.len()),
-                    terminal_id: hex(&meta.tables.terminal_id),
+                    terminal_id: lower_hex(&meta.tables.terminal_id),
                 });
                 for section in &meta.tables.sections {
                     admit_native_items(ctx, 1)?;
@@ -127,7 +127,7 @@ pub(super) fn project(
                         id: format!("inventor:rse:meta-type#{token}-{}", descriptor.index),
                         token: token.to_owned(),
                         index: descriptor.index,
-                        type_id: hex(&descriptor.id),
+                        type_id: lower_hex(&descriptor.id),
                         fields: descriptor.fields,
                     });
                 }
@@ -172,7 +172,7 @@ pub(super) fn project(
                 projection.segment_bulk.push(SegmentBulkRecord {
                     id: format!("inventor:rse:segment-bulk#{token}"),
                     token: token.to_owned(),
-                    prefix: hex(&bulk.prefix),
+                    prefix: lower_hex(&bulk.prefix),
                     form: bulk.form.value(),
                     compressed_len: cadmpeg_core::decode::u64_from_index(
                         bulk.compressed.window().len(),

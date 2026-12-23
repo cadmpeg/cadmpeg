@@ -12,7 +12,7 @@ use cadmpeg_tessellate::{Options, Tessellator};
 use serde_json::Value;
 use tempfile::TempDir;
 
-use super::measure_json;
+use super::{measure_json, measure_text};
 
 fn write_ir(dir: &Path, name: &str, ir: &CadIr) -> std::path::PathBuf {
     crate::support::fixture(dir, name, ir)
@@ -22,17 +22,6 @@ fn cube_file(dir: &TempDir) -> (CadIr, std::path::PathBuf) {
     let ir = unit_cube().expect("unit cube");
     let path = write_ir(dir.path(), "cube.cadir.json", &ir);
     (ir, path)
-}
-
-fn measure_text(args: &[&str]) -> String {
-    let output = super::cadmpeg().arg("measure").args(args).output().unwrap();
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap()
 }
 
 fn summary_counts(text: &str) -> [usize; 6] {

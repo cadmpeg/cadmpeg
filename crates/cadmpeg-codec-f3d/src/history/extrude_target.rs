@@ -298,20 +298,7 @@ fn exact_plane(topology: &AsmHistoricalTopology, slot: i64) -> Option<&AsmHistor
     if !topology.faces.contains(&slot) {
         return None;
     }
-    let mut bindings = topology
-        .face_surfaces
-        .iter()
-        .filter(|binding| binding.entity == slot);
-    let binding = bindings.next()?;
-    if bindings.next().is_some() {
-        return None;
-    }
-    let mut planes = topology
-        .surface_planes
-        .iter()
-        .filter(|plane| plane.surface == binding.carrier);
-    let plane = planes.next()?;
-    planes.next().is_none().then_some(plane)
+    super::selection::unique_face_plane(topology, slot)
 }
 
 fn select_target(

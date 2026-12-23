@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::axis::Axis;
+use crate::test_support::datum_plane_array;
+use crate::test_support::decode_section;
 
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_test_support::wire;
@@ -39,12 +41,8 @@ fn ieee8(value: f64) -> Vec<u8> {
     raw[0] = if value.is_sign_negative() { 0x2d } else { 0x46 };
     raw.to_vec()
 }
-const EPS_DATUM_RADIUS: f64 = 1.0e-12;
-
-#[test]
-fn decodes_constant_outline_coordinate_as_a_model_plane() {
-    let mut data = b"srf_array\0\xf8\x01".to_vec();
-    data.extend([4, 0x22, 1, 1, 1, 0]);
+/// The outline lanes of a plane held at Y = 0.
+fn push_outline(data: &mut Vec<u8>) {
     data.extend([0x0f; 4]);
     data.extend(ieee8(2.0));
     data.push(0x0f);
@@ -52,6 +50,21 @@ fn decodes_constant_outline_coordinate_as_a_model_plane() {
     data.extend(ieee8(-2.0));
     data.push(0x0f);
     data.extend(ieee8(-3.0));
+}
+
+/// A one-row surface array: `row` followed by the outline of `push_outline`.
+fn one_row_array(row: &[u8]) -> Vec<u8> {
+    let mut data = b"srf_array\0\xf8\x01".to_vec();
+    data.extend_from_slice(row);
+    push_outline(&mut data);
+    data
+}
+
+const EPS_DATUM_RADIUS: f64 = 1.0e-12;
+
+#[test]
+fn decodes_constant_outline_coordinate_as_a_model_plane() {
+    let data = one_row_array(&[4, 0x22, 1, 1, 1, 0]);
     assert_eq!(
         planes(&data),
         vec![DatumPlaneRecord::new(
@@ -205,28 +218,14 @@ fn positional_outline_retains_unbacked_coordinate_tokens_without_values() {
 #[test]
 fn ignores_plane_shaped_bytes_outside_a_counted_surface_array() {
     let mut data = vec![4, 0x22, 1, 1, 1, 0];
-    data.extend([0x0f; 4]);
-    data.extend(ieee8(2.0));
-    data.push(0x0f);
-    data.extend(ieee8(3.0));
-    data.extend(ieee8(-2.0));
-    data.push(0x0f);
-    data.extend(ieee8(-3.0));
+    push_outline(&mut data);
 
     assert!(planes(&data).is_empty());
 }
 
 #[test]
 fn decodes_compact_width_datum_row_identifiers() {
-    let mut data = b"srf_array\0\xf8\x01".to_vec();
-    data.extend([0x80, 0x80, 0x22, 0x81, 0x01, 1, 1, 0]);
-    data.extend([0x0f; 4]);
-    data.extend(ieee8(2.0));
-    data.push(0x0f);
-    data.extend(ieee8(3.0));
-    data.extend(ieee8(-2.0));
-    data.push(0x0f);
-    data.extend(ieee8(-3.0));
+    let data = one_row_array(&[0x80, 0x80, 0x22, 0x81, 0x01, 1, 1, 0]);
 
     let decoded = planes(&data);
     assert_eq!(decoded.len(), 1);
@@ -251,13 +250,7 @@ fn bounds_a_datum_outline_at_the_next_validated_row() {
     data.extend([4, 0x22, 1, 1, 1, 0]);
     data.extend([0x0f; 4]);
     data.extend([8, 0x22, 2, 1, 1, 0]);
-    data.extend([0x0f; 4]);
-    data.extend(ieee8(2.0));
-    data.push(0x0f);
-    data.extend(ieee8(3.0));
-    data.extend(ieee8(-2.0));
-    data.push(0x0f);
-    data.extend(ieee8(-3.0));
+    push_outline(&mut data);
 
     let decoded = planes(&data);
     assert_eq!(decoded.len(), 1);
@@ -272,13 +265,7 @@ fn bounds_a_datum_outline_at_the_end_of_its_surface_array_frame() {
     data.extend([0x0f; 4]);
     data.extend(b"srf_array\0\xf8\x01");
     data.extend([8, 0x22, 2, 1, 1, 0]);
-    data.extend([0x0f; 4]);
-    data.extend(ieee8(2.0));
-    data.push(0x0f);
-    data.extend(ieee8(3.0));
-    data.extend(ieee8(-2.0));
-    data.push(0x0f);
-    data.extend(ieee8(-3.0));
+    push_outline(&mut data);
 
     let decoded = planes(&data);
     assert_eq!(decoded.len(), 1);
@@ -288,15 +275,7 @@ fn bounds_a_datum_outline_at_the_end_of_its_surface_array_frame() {
 
 #[test]
 fn rejects_linked_plane_row_as_a_datum() {
-    let mut data = b"srf_array\0\xf8\x01".to_vec();
-    data.extend([4, 0x22, 1, 1, 1, 7]);
-    data.extend([0x0f; 4]);
-    data.extend(ieee8(2.0));
-    data.push(0x0f);
-    data.extend(ieee8(3.0));
-    data.extend(ieee8(-2.0));
-    data.push(0x0f);
-    data.extend(ieee8(-3.0));
+    let data = one_row_array(&[4, 0x22, 1, 1, 1, 7]);
 
     assert!(planes(&data).is_empty());
 }
@@ -372,18 +351,7 @@ fn named_outline_retains_unbacked_coordinate_tokens_without_values() {
 
 #[test]
 fn scan_discovers_model_space_datum_planes() {
-    let mut datum = b"srf_array\0\xf8\x01".to_vec();
-    datum.extend([4, 0x22, 1, 1, 1, 0]);
-    datum.extend([0x0f; 4]);
-    for value in [2.0_f64, 0.0, 3.0, -2.0, 0.0, -3.0] {
-        if value == 0.0 {
-            datum.push(0x0f);
-        } else {
-            let mut bytes = value.to_be_bytes();
-            bytes[0] = if value.is_sign_negative() { 0x2d } else { 0x46 };
-            datum.extend(bytes);
-        }
-    }
+    let datum = datum_plane_array(1);
     let scan = container::scan_bytes_ok(build_prt("c", &[("ActDatums", datum)]));
     assert_eq!(scan.planes.datums.len(), 1);
     assert_eq!(scan.planes.datums[0].plane().normal(), [0.0, 1.0, 0.0]);
@@ -523,12 +491,7 @@ fn decode_transfers_active_datum_cylinder_with_source_namespace() {
         0x48, 0x29, 0x00, 0x2f, 0x10, 0x00, 0x43, 0xe8, 0x00, 0x48, 0x27, 0x80, 0x2f, 0x43, 0x00,
         0x2a, 0xe8, 0x00,
     ]);
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(build_prt("c", &[("ActDatums", datum)])),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
+    let result = decode_section("ActDatums", datum);
     let surface = result
         .ir()
         .geometry
@@ -614,9 +577,7 @@ fn decode_merges_datum_geometry_and_operation_history_by_feature_id() {
         ],
     );
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     assert_eq!(result.ir().design.features.len(), 2);
     let feature = design::feature(result.ir(), 4);
     assert_eq!(
@@ -651,11 +612,7 @@ fn decode_withholds_competing_standalone_datum_planes() {
     let mut datum = b"srf_array\0\xf8\x02".to_vec();
     datum.extend(row.clone());
     datum.extend(row);
-    let data = build_prt("c", &[("ActDatums", datum)]);
-
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_section("ActDatums", datum);
     assert!(result.ir().design.features.is_empty());
     assert_eq!(
         result
@@ -672,10 +629,7 @@ fn decode_withholds_competing_standalone_datum_planes() {
 
 #[test]
 fn decode_retains_named_datum_plane_with_unresolved_placement() {
-    let data = build_prt("c", &[("MdlStatus", b"Datum Plane id 4\0".to_vec())]);
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_section("MdlStatus", b"Datum Plane id 4\0".to_vec());
     let feature = design::feature(result.ir(), 4);
 
     assert_eq!(design::datum_plane(feature), None);
@@ -746,15 +700,7 @@ fn datum_outline_constructor_requires_one_plane() {
 
 #[test]
 fn positional_plane_reads_packed_row_fields() {
-    let mut data = b"srf_array\0\xf8\x01".to_vec();
-    data.extend([0xc0, 0x4e, 0x20, 0x22, 0xc0, 0x42, 0x68, 1, 1, 0]);
-    data.extend([0x0f; 4]);
-    data.extend(ieee8(2.0));
-    data.push(0x0f);
-    data.extend(ieee8(3.0));
-    data.extend(ieee8(-2.0));
-    data.push(0x0f);
-    data.extend(ieee8(-3.0));
+    let data = one_row_array(&[0xc0, 0x4e, 0x20, 0x22, 0xc0, 0x42, 0x68, 1, 1, 0]);
     assert_eq!(
         planes(&data),
         vec![DatumPlaneRecord::new(

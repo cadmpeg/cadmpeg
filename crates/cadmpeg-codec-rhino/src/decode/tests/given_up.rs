@@ -34,6 +34,26 @@ fn decode_against(
     })
 }
 
+/// The one object record of `scan` is given up as undecoded, and its charge
+/// states `reason`.
+#[track_caller]
+fn assert_object_given_up(
+    scan: &crate::container::Scan<'_>,
+    result: &cadmpeg_ir::codec::DecodeResult,
+    reason: &str,
+) {
+    let given_up = crate::container::tests::assert_part_given_up(
+        result.ir(),
+        result.source_fidelity(),
+        &result.report().losses,
+        ("object-record", scan.objects[0].range().start),
+        Some(HOLDER),
+        HOLDER,
+        Cause::Undecoded,
+    );
+    assert!(given_up.message.contains(reason), "{}", given_up.message);
+}
+
 #[test]
 fn a_brep_draft_the_document_refuses_is_given_up() {
     let object = object_record_with_payload(
@@ -58,22 +78,7 @@ fn a_brep_draft_the_document_refuses_is_given_up() {
         });
     });
     assert_eq!(result.ir().geometry.bodies.len(), 1);
-    let given_up = crate::container::tests::assert_part_given_up(
-        result.ir(),
-        result.source_fidelity(),
-        &result.report().losses,
-        ("object-record", scan.objects[0].range().start),
-        Some(HOLDER),
-        HOLDER,
-        Cause::Undecoded,
-    );
-    assert!(
-        given_up
-            .message
-            .contains("Brep draft rejected before commit"),
-        "{}",
-        given_up.message
-    );
+    assert_object_given_up(&scan, &result, "Brep draft rejected before commit");
 }
 
 #[test]
@@ -91,21 +96,10 @@ fn a_rejected_unknown_surface_fallback_is_given_up() {
         });
     });
     assert_eq!(result.ir().geometry.surfaces.len(), 1);
-    let given_up = crate::container::tests::assert_part_given_up(
-        result.ir(),
-        result.source_fidelity(),
-        &result.report().losses,
-        ("object-record", scan.objects[0].range().start),
-        Some(HOLDER),
-        HOLDER,
-        Cause::Undecoded,
-    );
-    assert!(
-        given_up
-            .message
-            .contains("unknown surface validation rejected candidate"),
-        "{}",
-        given_up.message
+    assert_object_given_up(
+        &scan,
+        &result,
+        "unknown surface validation rejected candidate",
     );
 }
 

@@ -839,16 +839,10 @@ impl CodecBackend for FcstdCodec {
     ) -> Result<Confidence, cadmpeg_core::CodecError> {
         let prefix = prefix.window();
         if !prefix.starts_with(b"PK\x03\x04") {
-            if cadmpeg_container::ArchiveSnapshot::has_footer(prefix) {
-                match cadmpeg_container::ArchiveSnapshot::contains_matching_name(
-                    ctx,
-                    cadmpeg_core::decode::View::over_retained(prefix),
-                    |name| name == "Document.xml",
-                ) {
-                    Ok(true) => return Ok(Confidence::Medium),
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Ok(false) | Err(_) => {}
-                }
+            if cadmpeg_container::ArchiveSnapshot::footer_lists(ctx, prefix, |name| {
+                name == "Document.xml"
+            })? {
+                return Ok(Confidence::Medium);
             }
             return Ok(Confidence::No);
         }
@@ -1445,7 +1439,7 @@ impl CodecBackend for FcstdCodec {
                         entry.add_reference(owner)?;
                     }
                 }
-                native::set_arena_forked(&mut native, ctx, "entries", &archived, 1)?;
+                native.set_arena_forked(ctx, "entries", &archived, 1)?;
                 native.set_arena(ctx, "gui_documents", &gui_graph.documents)?;
                 native.set_arena(ctx, "gui_view_providers", &gui_graph.providers)?;
                 native.set_arena(ctx, "gui_properties", &gui_graph.properties)?;
@@ -1690,6 +1684,21 @@ impl EncoderBackend for FcstdCodec {
 mod golden_tests;
 #[cfg(test)]
 mod integration_tests;
+
+/// Whether `value` can name an `FCStd` object or element: a letter or `_`, then
+/// letters, digits, `_`, `-` and `.`.
+fn is_identifier(value: &str) -> bool {
+    let mut characters = value.chars();
+    characters
+        .next()
+        .is_some_and(|character| character == '_' || character.is_ascii_alphabetic())
+        && characters.all(|character| {
+            character == '_'
+                || character == '-'
+                || character == '.'
+                || character.is_ascii_alphanumeric()
+        })
+}
 
 /// A decode without stored states keeps the current geometry and drops each
 /// intermediate shape (§5.4) that no product definition lists. Parse the

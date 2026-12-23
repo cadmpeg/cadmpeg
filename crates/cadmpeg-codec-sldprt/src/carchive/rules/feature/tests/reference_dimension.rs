@@ -1,34 +1,9 @@
+use super::handle_prefix;
 use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::dimension::refdimhandle;
 use crate::carchive::rules::rule;
+use crate::test_support::carchive::declaration;
 use crate::test_support::carchive::read_object;
-
-/// A new-class declaration of `name`, whose object follows.
-fn declaration(name: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 1, 0];
-    bytes.extend_from_slice(
-        &u16::try_from(name.len())
-            .expect("name fits u16")
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(name.as_bytes());
-    bytes
-}
-
-/// The prefix of a dimension handle in a file of `version` from 13000: 42 bytes, sixteen `ff` bytes, 20 bytes, the
-/// optional version word, 14 bytes, a zero byte, i32 `-1` and six zero bytes.
-fn handle_prefix(with_version: Option<u32>) -> Vec<u8> {
-    let mut bytes = vec![0x05; 42];
-    bytes.extend([0xff; 16]);
-    bytes.extend([0; 20]);
-    if let Some(version) = with_version {
-        bytes.extend(version.to_le_bytes());
-    }
-    bytes.extend([0; 14]);
-    bytes.extend([0x00, 0xff, 0xff, 0xff, 0xff]);
-    bytes.extend([0; 6]);
-    bytes
-}
 
 /// The body of a `moRefDim2E_c` object with `zeros` zero bytes before its first f64 `1`.
 fn dimension_body(first: u32, second: u32, zeros: usize) -> Vec<u8> {

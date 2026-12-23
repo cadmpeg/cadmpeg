@@ -19,10 +19,7 @@ use cadmpeg_parasolid::xt::transfer::assembly::{
     AssemblyIssue, AssumedCause, RootReading, UnplacedCause, TRANSFERRED_FAMILIES,
 };
 
-const NAMESPACE: LossNamespace<'static> = match LossNamespace::new("xt") {
-    Ok(namespace) => namespace,
-    Err(_) => panic!("reserved codec namespace"),
-};
+const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("xt");
 
 /// A stable, machine-readable identifier for one transmit-file transfer loss.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

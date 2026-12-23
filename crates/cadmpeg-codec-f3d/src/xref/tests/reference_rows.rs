@@ -1,28 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::assembly_fixture::{redirection_row, redirection_table};
 use cadmpeg_core::json;
-use cadmpeg_core::serde_erase::json;
-use serde_json::Value;
-
-fn row(kind: &str, target: &str) -> Value {
-    json!({
-        "from": "root.f3d", "relativePath": target, "type": kind,
-        "properties": [
-            {"neutronRole": {"value": "role", "dataType": "STRING"}},
-            {"neutronData": {"value": "data", "dataType": "STRING"}}
-        ]
-    })
-}
-
-fn table(rows: Vec<Value>) -> Vec<u8> {
-    json::to_vec(&json!({
-        "name": "RedirectionsStream", "schema-version": 0,
-        "designs": [{"file-version": 1, "targetFileName": "root.f3d",
-                     "displayName": "root", "lineageUrn": "urn:l", "versionUrn": "urn:v"}],
-        "references": rows
-    }))
-    .unwrap()
-}
 
 #[test]
 fn reference_rows_preserve_types_and_source_ordinals() {
@@ -35,7 +14,12 @@ fn reference_rows_preserve_types_and_source_ordinals() {
             vec![0, 2],
         ),
     ] {
-        let bytes = table(kinds.iter().map(|kind| row(kind, "part.f3d")).collect());
+        let bytes = redirection_table(
+            &kinds
+                .iter()
+                .map(|kind| redirection_row(kind, "part.f3d"))
+                .collect::<Vec<_>>(),
+        );
         let parsed = crate::xref::parse(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &bytes,
@@ -80,7 +64,12 @@ fn unknown_reference_type_refuses_the_whole_table() {
         vec!["XREF", "UNKNOWN"],
         vec!["DERIVED", "UNKNOWN", "XREF"],
     ] {
-        let bytes = table(kinds.iter().map(|kind| row(kind, "part.f3d")).collect());
+        let bytes = redirection_table(
+            &kinds
+                .iter()
+                .map(|kind| redirection_row(kind, "part.f3d"))
+                .collect::<Vec<_>>(),
+        );
         assert!(crate::xref::parse(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &bytes
@@ -91,7 +80,7 @@ fn unknown_reference_type_refuses_the_whole_table() {
 
 #[test]
 fn malformed_derived_rows_refuse_the_table() {
-    let valid = row("DERIVED", "source.f3d");
+    let valid = redirection_row("DERIVED", "source.f3d");
     let mut cases = Vec::new();
     for field in ["from", "relativePath"] {
         let mut invalid = valid.clone();
@@ -109,7 +98,7 @@ fn malformed_derived_rows_refuse_the_table() {
         cases.push(invalid);
     }
     for invalid in cases {
-        let bytes = table(vec![row("XREF", "child.f3d"), invalid]);
+        let bytes = redirection_table(&[redirection_row("XREF", "child.f3d"), invalid]);
         assert!(crate::xref::parse(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &bytes

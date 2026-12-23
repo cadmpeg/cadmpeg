@@ -10,6 +10,7 @@
 //! a curve states no curve, as an edge on a degenerate curve does, and keeps
 //! its vertices and fins.
 
+use cadmpeg_ir::disjoint_set;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -547,15 +548,6 @@ fn split_disconnected_shells(ir: &mut CadIr, shells: &BTreeSet<ShellId>) {
     }
 }
 
-/// The union-find root of `at` in `parent`, with path halving.
-fn union_root(parent: &mut [usize], mut at: usize) -> usize {
-    while parent[at] != at {
-        parent[at] = parent[parent[at]];
-        at = parent[at];
-    }
-    at
-}
-
 /// The sets of `faces` that connect through the shared edge and vertex keys
 /// in `touches`, in the order of their first face.
 fn connected_faces(faces: &[FaceId], touches: &BTreeMap<&FaceId, Vec<String>>) -> Vec<Vec<FaceId>> {
@@ -564,13 +556,7 @@ fn connected_faces(faces: &[FaceId], touches: &BTreeMap<&FaceId, Vec<String>>) -
     for (index, face) in faces.iter().enumerate() {
         for key in touches.get(face).into_iter().flatten() {
             match owner.get(key.as_str()) {
-                Some(&other) => {
-                    let (left, right) = (
-                        union_root(&mut parent, index),
-                        union_root(&mut parent, other),
-                    );
-                    parent[left.max(right)] = left.min(right);
-                }
+                Some(&other) => disjoint_set::union_to_least(&mut parent, index, other),
                 None => {
                     owner.insert(key.as_str(), index);
                 }
@@ -579,7 +565,7 @@ fn connected_faces(faces: &[FaceId], touches: &BTreeMap<&FaceId, Vec<String>>) -
     }
     let mut components: BTreeMap<usize, Vec<FaceId>> = BTreeMap::new();
     for (index, face) in faces.iter().enumerate() {
-        let at = union_root(&mut parent, index);
+        let at = disjoint_set::root(&mut parent, index);
         components.entry(at).or_default().push(face.clone());
     }
     components.into_values().collect()

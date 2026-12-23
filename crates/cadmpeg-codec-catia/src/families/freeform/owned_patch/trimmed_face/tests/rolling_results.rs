@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::*;
 use crate::test_support::test_a5a8::a5_freeform_curve_stream;
+use crate::test_support::test_b2::append_b2_frame;
 use crate::wire::bytes::AllocationReferenceEncoding;
 use crate::wire::records::consolidated_records;
 
@@ -20,23 +21,13 @@ fn jet(radius: f64, second_rail_error: f64) -> Vec<u8> {
     }
     bytes
 }
-fn frame(bytes: &mut Vec<u8>, class: u8, payload: &[u8]) {
-    bytes.extend([
-        0xb2,
-        3,
-        class,
-        u8::try_from(payload.len()).expect("short payload"),
-        5,
-    ]);
-    bytes.extend(payload);
-}
 fn construction(bytes: &mut Vec<u8>, reference: u8, radius: f64) {
     let mut p = vec![0x85, reference, 5, 5, 5, 5, 0x11, 5];
     p.extend(radius.to_le_bytes());
     p.extend([3, 5]);
     p.extend([0; 8]);
     p.extend([1, 5]);
-    frame(bytes, 0x37, &p);
+    append_b2_frame(bytes, 0x37, &p);
 }
 fn with_carrier<T>(
     bytes: &[u8],
@@ -55,6 +46,7 @@ fn with_carrier<T>(
         },
         physical: Some,
         tensors: &BTreeMap::new(),
+        rolling: RollingSupports::default(),
     };
     let mut ir = CadIr::empty();
     let mut carriers = BTreeMap::new();
@@ -96,7 +88,7 @@ fn result_stream(bounds: [[f64; 2]; 2]) -> Vec<u8> {
     for f in bounds.into_iter().flatten() {
         p.extend(f.to_le_bytes());
     }
-    frame(&mut bytes, 0x30, &p);
+    append_b2_frame(&mut bytes, 0x30, &p);
     bytes
 }
 
@@ -231,7 +223,7 @@ fn nested_offset_stream(inner_radius: f64) -> Vec<u8> {
         for value in [0.0_f64, 1.0, 0.0, 2.0] {
             p.extend(value.to_le_bytes());
         }
-        frame(&mut bytes, 0x30, &p);
+        append_b2_frame(&mut bytes, 0x30, &p);
     }
     bytes
 }
@@ -264,4 +256,49 @@ fn nested_rolling_offsets_reject_uncorroborated_results_and_support_cycles() {
     let records = consolidated_records(&cycle);
     cycle[records[4].payload().expect("inner offset").start + 1] = 1;
     assert!(with_carrier(&cycle, 5, false, |_, _| ()).is_none());
+}
+
+#[test]
+fn rolling_support_walks_cache_shared_chains_and_cycles() {
+    let bytes = nested_offset_stream(1.25);
+    let records = consolidated_records(&bytes);
+    let source = Source {
+        bytes: &bytes,
+        records: &records,
+        resolve: |index: usize, reference: AllocationReference| {
+            (reference.encoding == AllocationReferenceEncoding::BackwardDistance)
+                .then(|| index.checked_sub(usize::try_from(reference.value).ok()?))
+                .flatten()
+        },
+        physical: Some,
+        tensors: &BTreeMap::new(),
+        rolling: RollingSupports::default(),
+    };
+    assert_eq!(source.rolling_support_radius(4, 0.25), Some(1.0));
+    assert_eq!(source.rolling_support_radius(4, -0.25), Some(0.5));
+    assert_eq!(source.corroborated_rolling_support_radius(4), Some(1.25));
+    assert_eq!(source.rolling.primary.borrow().len(), 2);
+    assert_eq!(source.rolling.corroborated.borrow().len(), 2);
+
+    let mut cycle = nested_offset_stream(1.25);
+    let cycle_records = consolidated_records(&cycle);
+    cycle[cycle_records[4].payload().expect("inner offset").start + 1] = 1;
+    let cycle_records = consolidated_records(&cycle);
+    let cyclic = Source {
+        bytes: &cycle,
+        records: &cycle_records,
+        resolve: |index: usize, reference: AllocationReference| {
+            (reference.encoding == AllocationReferenceEncoding::BackwardDistance)
+                .then(|| index.checked_sub(usize::try_from(reference.value).ok()?))
+                .flatten()
+        },
+        physical: Some,
+        tensors: &BTreeMap::new(),
+        rolling: RollingSupports::default(),
+    };
+    assert_eq!(cyclic.rolling_support_radius(4, 0.25), None);
+    assert_eq!(cyclic.rolling_support_radius(4, 0.25), None);
+    assert_eq!(cyclic.corroborated_rolling_support_radius(4), None);
+    assert_eq!(cyclic.rolling.primary.borrow().len(), 1);
+    assert_eq!(cyclic.rolling.corroborated.borrow().len(), 1);
 }

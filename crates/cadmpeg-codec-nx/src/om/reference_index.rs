@@ -223,21 +223,13 @@ impl serde::Serialize for ReferenceIndexToken {
 
 impl serde::Serialize for FeatureReferenceToken {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ReferenceIndexRef {
-            object_index: self.value(),
-            raw_object_index: (self.raw()).into(),
-        }
-        .serialize(serializer)
+        self.0.serialize(serializer)
     }
 }
 
 impl serde::Serialize for PayloadIndexToken {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ReferenceIndexRef {
-            object_index: self.value(),
-            raw_object_index: (self.raw()).into(),
-        }
-        .serialize(serializer)
+        self.0.serialize(serializer)
     }
 }
 
@@ -308,12 +300,11 @@ mod tests {
             json::to_vec(&old_wire).unwrap()
         );
         let expected = cadmpeg_core::json!({"id": id, "value": old_wire});
-        TOKEN_INTO_WIRE_COUNT.with(|count| count.set(0));
-        cadmpeg_test_support::native_serialization::assert_native_limit(
+        crate::test_support::test_wire::assert_native_limit_without_copy(
             &Record { id, value: token },
             expected,
+            &TOKEN_INTO_WIRE_COUNT,
         );
-        TOKEN_INTO_WIRE_COUNT.with(|count| assert_eq!(count.get(), 0));
     }
 
     #[test]

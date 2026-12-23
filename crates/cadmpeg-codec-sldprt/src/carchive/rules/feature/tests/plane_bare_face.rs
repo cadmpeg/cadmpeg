@@ -6,6 +6,8 @@ use crate::carchive::rules::feature::ref_plane::{
     bare_face_context_at, bare_face_end, plndata_at, CONSTRAINTPLN, REFPLN,
 };
 use crate::carchive::rules::rule;
+use crate::test_support::carchive::read_with;
+use crate::test_support::carchive::read_with_classes;
 use crate::test_support::carchive::{inline_declaration, reader_over};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
@@ -16,10 +18,7 @@ const CONTEXT: u32 = 0x72;
 
 fn with_context_class(bytes: &[u8], check: impl FnOnce(&mut Reader<'_>)) {
     let known = HashMap::from([(CONTEXT, Arc::<str>::from("moContextChainComponent_c"))]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    check(&mut Reader::new(&ctx, bytes, 0, known, 0, None));
+    read_with_classes(bytes, known, 0, None, check);
 }
 
 #[test]
@@ -50,10 +49,9 @@ fn a_plane_parallel_to_a_plane_and_tangent_to_a_cylinder_has_a_rule() {
 #[test]
 fn a_plane_parallel_to_a_plane_and_tangent_to_a_cylinder_is_plane_data() {
     let bytes = inline_declaration("moConstraintPrllPlnTanOneCylinderRefplaneData_c");
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    assert_eq!(plndata_at(&reader_over(&ctx, &bytes), 0), Ok(true));
+    read_with(&bytes, None, |reader| {
+        assert_eq!(plndata_at(reader, 0), Ok(true));
+    });
 }
 
 #[test]

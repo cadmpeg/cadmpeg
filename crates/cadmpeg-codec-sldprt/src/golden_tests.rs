@@ -11,12 +11,13 @@ use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 
-use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions, DecodeResult};
 use cadmpeg_ir::report::export::WritePath;
 use cadmpeg_measure::test_support::round_trip::{measures_agree_with, measures_decide};
-use cadmpeg_test_support::golden::{snapshot_text, snapshots_agree, Branch, Harness};
+use cadmpeg_test_support::golden::{
+    decode_snapshot, inspect_snapshot, snapshot_text, snapshots_agree, Branch, Harness,
+};
 use cadmpeg_test_support::roundtrip::{
     mutation_roundtrip, reports_carried_source, semantic_roundtrip, verbatim_replay_holds,
     ExpectedWritePath, MutationOutcome, SemanticOutcome,
@@ -39,40 +40,9 @@ fn harness() -> Harness {
 /// The branches this codec pins, in golden-directory order.
 fn branches() -> [Branch; 2] {
     [
-        Branch::named("inspect", inspect_snapshot),
-        Branch::named("decode", decode_snapshot),
+        Branch::named("inspect", |bytes| inspect_snapshot(&SldprtCodec, bytes)),
+        Branch::named("decode", |bytes| decode_snapshot(&SldprtCodec, bytes)),
     ]
-}
-
-/// Serializes one container summary. An inspect error is frozen too: refusing a
-/// container is contract-relevant behavior, so this never panics on codec
-/// output.
-fn inspect_snapshot(bytes: &[u8]) -> String {
-    let value =
-        match SldprtCodec.inspect(&mut Cursor::new(bytes.to_vec()), &InspectOptions::default()) {
-            Ok(summary) => json::to_value(&summary).expect("serialize inspect summary"),
-            Err(error) => cadmpeg_core::json!({ "inspect_error": error.to_string() }),
-        };
-    snapshot_text(&value)
-}
-
-/// Serializes one decoded document: the IR, the decode report, and source
-/// fidelity. A decode error is frozen too: refusing a document is
-/// contract-relevant behavior, so this never panics on codec output.
-fn decode_snapshot(bytes: &[u8]) -> String {
-    let value = match SldprtCodec
-        .decode(&mut Cursor::new(bytes.to_vec()), &DecodeOptions::default())
-    {
-        Ok(result) => {
-            cadmpeg_core::json!({
-                "ir": json::to_value(result.ir()).expect("serialize ir"),
-                "report": json::to_value(result.report()).expect("serialize report"),
-                "source_fidelity": cadmpeg_test_support::golden::fidelity_snapshot(result.ir(), result.source_fidelity()),
-            })
-        }
-        Err(error) => cadmpeg_core::json!({ "decode_error": error.to_string() }),
-    };
-    snapshot_text(&value)
 }
 
 /// The key of a `SolidWorks` identifier: everything after its last `#`.

@@ -7,11 +7,10 @@ use super::blend::{
     blend_surface_parameters_for_fit_with_grid_and_budget,
     blend_surface_parameters_for_fit_with_source_continuation_and_budget,
     blend_surface_parameters_from_grid_for_fit_and_budget,
-    blend_surface_parameters_from_grid_for_fit_with_source_continuation_and_budget,
     blend_surface_parameters_from_point_with_index_and_budget,
     decoded_surface_point_with_geometry_and_budget, spine_contact_pcurve_with_index,
-    BlendContactSeedCache, BlendParameterGrid, BoundaryInverseTarget, CircularBlendDefinition,
-    ContactCurveSample, SourcePcurveSample,
+    BlendContactSeedCache, BlendParameterGrid, BlendSectionDomain, BoundaryInverseTarget,
+    CircularBlendDefinition, ContactCurveSample, SourcePcurveSample,
 };
 use super::geometry_work::GeometryWorkBudget;
 use super::intersection::chart_samples::ChartSamples;
@@ -964,7 +963,7 @@ fn unseeded_nurbs_surface_parameters_with_index_and_budget(
         }
     }
     fit_nurbs_surface_parameter(
-        geometry_budget.ctx,
+        surface_id,
         nurbs,
         point,
         coarse,
@@ -2587,35 +2586,8 @@ pub(super) fn attempt_in_order_conflict_aware<'t, T: Sync, B: Sync, R: Send>(
         Option<Forked<R>>,
     ) -> Result<TakeOutcome, cadmpeg_core::CodecError>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    attempt_in_order_conflict_aware_with_cap(
-        ((ctx, workers), (8 * workers).max(32)),
-        tasks,
-        grids,
-        ahead,
-        (conflict_surfaces, is_warm),
-        speculate,
-        take,
-    )
-}
-
-pub(super) fn attempt_in_order_conflict_aware_with_cap<'t, T: Sync, B: Sync, R: Send>(
-    ((ctx, workers), launch_cap): ((&DecodeContext<'_>, usize), usize),
-    tasks: &'t [T],
-    grids: &mut BlendGrids,
-    ahead: impl Fn() -> Option<B>,
-    (conflict_surfaces, is_warm): (
-        impl Fn(&'t T) -> [Option<&'t SurfaceId>; 2],
-        impl Fn(&BlendGrids, &SurfaceId) -> bool,
-    ),
-    speculate: impl Fn(&DecodeContext<'_>, &B, &BlendGrids, &'t T) -> Option<R> + Sync,
-    take: impl FnMut(
-        &mut BlendGrids,
-        &'t T,
-        Option<Forked<R>>,
-    ) -> Result<TakeOutcome, cadmpeg_core::CodecError>,
-) -> Result<(), cadmpeg_core::CodecError> {
     attempt_in_order_conflict_aware_with_speculation(
-        ((ctx, workers), launch_cap),
+        ((ctx, workers), (8 * workers).max(32)),
         tasks,
         grids,
         ahead,
@@ -3133,10 +3105,10 @@ fn attempt_support_uv_lane(
                             } else {
                                 blend_surface_parameters_for_fit_with_grid_and_budget
                             };
-                            let solve_grid_parameters = if source_chart_available {
-                                blend_surface_parameters_from_grid_for_fit_with_source_continuation_and_budget
+                            let grid_section_domain = if source_chart_available {
+                                BlendSectionDomain::SourceContinuation
                             } else {
-                                blend_surface_parameters_from_grid_for_fit_and_budget
+                                BlendSectionDomain::Canonical
                             };
                             let mut parameters =
                             super::revolution::axis_revolution_surface_parameters_with_index_and_budget(
@@ -3284,14 +3256,16 @@ fn attempt_support_uv_lane(
                                 if let Some(grid) =
                                     grids.get(surface_id).or(uncached_grid.as_deref())
                                 {
-                                    parameters = solve_grid_parameters(
-                                        model_index,
-                                        surface_id,
-                                        *point,
-                                        solve_tolerance,
-                                        grid,
-                                        geometry_budget,
-                                    )?;
+                                    parameters =
+                                        blend_surface_parameters_from_grid_for_fit_and_budget(
+                                            model_index,
+                                            surface_id,
+                                            *point,
+                                            solve_tolerance,
+                                            grid,
+                                            grid_section_domain,
+                                            geometry_budget,
+                                        )?;
                                 }
                             }
                             parameters.map(|parameters| (parameters, true))

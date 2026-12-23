@@ -59,7 +59,9 @@ use super::thread::DesignThreadConstruction;
 use super::work_axes::DesignWorkAxisConstruction;
 use super::work_geometry::{DesignWorkPlaneConstruction, DesignWorkPointConstruction};
 use crate::layout::named_parameter_scope_tail as named_scope_tail;
-use crate::records::identity::{deserialize_absent_u64_offset, DesignEntityId, ReferenceRun};
+use crate::records::identity::{
+    deserialize_absent_u64_offset, DesignEntityId, Located, ReferenceRun,
+};
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::references::DesignClassTag;
 use crate::records::sketch_placement::SketchPlacementMatrix;
@@ -103,6 +105,8 @@ cadmpeg_core::named_optional_field!(
     bool,
     "configured_suppression"
 );
+
+cadmpeg_core::named_optional_field!(deserialize_identity_history, String, "identity_history");
 
 cadmpeg_core::named_optional_field!(
     deserialize_decal_prefix,
@@ -1280,6 +1284,18 @@ pub(crate) struct DesignParameterScope {
     /// for a feature whose own records state none and that makes no body.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) configured_suppression: Option<bool>,
+    /// The scopes that the document links to this timeline item, in stored
+    /// order. The item holds the states that they commit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) linked_scopes: Vec<u32>,
+    /// The sketch containers that a result owner of this scope lists.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) result_sketches: Vec<u32>,
+    /// The BREP blob, one of several whose histories store the state of this
+    /// scope, whose history first holds a persistent identity of the scope at
+    /// that state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) identity_history: Option<String>,
     /// The regions that each sketch profile operand selects.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) profile_regions: Vec<super::swept_selection::DesignProfileRegions>,
@@ -1432,6 +1448,16 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_configured_suppression"
     )]
     configured_suppression: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    linked_scopes: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    result_sketches: Vec<u32>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_identity_history"
+    )]
+    identity_history: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     profile_regions: Vec<super::swept_selection::DesignProfileRegions>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2014,20 +2040,16 @@ where
     D: serde::Deserializer<'de>,
 {
     let wire = WorkPlaneFrameWire::deserialize(deserializer)?;
-    let reference = match (wire.reference, wire.reference_offset) {
-        (None, None) => None,
-        (Some(work_plane_reference), Some(work_plane_reference_offset)) => {
-            Some(DesignWorkPlaneReference {
-                work_plane_reference,
-                work_plane_reference_offset,
-            })
-        }
-        _ => {
-            return Err(serde::de::Error::custom(
-                "work_plane_reference and work_plane_reference_offset must occur together",
-            ));
-        }
-    };
+    let reference = Located::from_wire(
+        wire.reference,
+        wire.reference_offset,
+        "work_plane_reference",
+    )
+    .map_err(serde::de::Error::custom)?
+    .map(|located| DesignWorkPlaneReference {
+        work_plane_reference: located.value,
+        work_plane_reference_offset: located.offset,
+    });
     match (wire.transform, wire.transform_offset) {
         (None, None)
             if reference.is_none()
@@ -2093,20 +2115,16 @@ where
     D: serde::Deserializer<'de>,
 {
     let wire = JointOriginFrameWire::deserialize(deserializer)?;
-    let reference = match (wire.reference, wire.reference_offset) {
-        (None, None) => None,
-        (Some(joint_origin_reference), Some(joint_origin_reference_offset)) => {
-            Some(DesignJointOriginReference {
-                joint_origin_reference,
-                joint_origin_reference_offset,
-            })
-        }
-        _ => {
-            return Err(serde::de::Error::custom(
-                "joint_origin_reference and joint_origin_reference_offset must occur together",
-            ));
-        }
-    };
+    let reference = Located::from_wire(
+        wire.reference,
+        wire.reference_offset,
+        "joint_origin_reference",
+    )
+    .map_err(serde::de::Error::custom)?
+    .map(|located| DesignJointOriginReference {
+        joint_origin_reference: located.value,
+        joint_origin_reference_offset: located.offset,
+    });
     match (wire.transform, wire.transform_offset) {
         (None, None) if reference.is_none() && wire.carrier.is_none() => Ok(None),
         (Some(joint_origin_transform), Some(joint_origin_transform_offset)) => {
@@ -3215,6 +3233,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let output_bodies = std::mem::take(&mut wire.output_bodies);
         let product_owner = wire.product_owner.take();
         let configured_suppression = wire.configured_suppression.take();
+        let linked_scopes = std::mem::take(&mut wire.linked_scopes);
+        let result_sketches = std::mem::take(&mut wire.result_sketches);
+        let identity_history = wire.identity_history.take();
         let profile_regions = std::mem::take(&mut wire.profile_regions);
         let group_profiles = std::mem::take(&mut wire.group_profiles);
         let mut admitted = Self::try_new(DesignParameterScopeDraft {
@@ -3430,6 +3451,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.output_bodies = output_bodies;
         admitted.product_owner = product_owner;
         admitted.configured_suppression = configured_suppression;
+        admitted.linked_scopes = linked_scopes;
+        admitted.result_sketches = result_sketches;
+        admitted.identity_history = identity_history;
         admitted.profile_regions = profile_regions;
         admitted.group_profiles = group_profiles;
         if wire.derived_base_owner.is_some_and(|owner| {
@@ -3476,6 +3500,9 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             output_bodies: scope.output_bodies,
             product_owner: scope.product_owner,
             configured_suppression: scope.configured_suppression,
+            linked_scopes: scope.linked_scopes,
+            result_sketches: scope.result_sketches,
+            identity_history: scope.identity_history,
             profile_regions: scope.profile_regions,
             group_profiles: scope.group_profiles,
             id: scope.id,
@@ -4141,6 +4168,9 @@ impl DesignParameterScope {
             output_bodies: Vec::new(),
             product_owner: None,
             configured_suppression: None,
+            linked_scopes: Vec::new(),
+            result_sketches: Vec::new(),
+            identity_history: None,
             profile_regions: Vec::new(),
             group_profiles: Vec::new(),
             payload: draft.payload,

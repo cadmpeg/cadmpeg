@@ -8,14 +8,8 @@ fn feature(key: u32) -> FeatureId {
 
 fn scan() -> ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
-    let surface = |id, feature_id| crate::surface::SurfaceRow {
-        id,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
+    let surface = |id, feature_id| {
+        crate::test_support::surface_row(id, crate::surface::SurfaceKind::Plane, feature_id, 0)
     };
     scan.surfaces.rows.extend([
         surface(7, 10),
@@ -26,13 +20,9 @@ fn scan() -> ContainerScan<'static> {
     scan.curves
         .topology_rows
         .push(crate::curve::CurveTopologyRow {
-            id: 9,
             type_byte: 8,
-            feature_id: 10,
             directions: [1, 0xf6],
-            faces: [std::num::NonZeroU32::new(7), std::num::NonZeroU32::new(8)],
-            next_edges: [9, 9],
-            offset: 0,
+            ..crate::test_support::curve_topology_row(9, 10, [7, 8])
         });
     scan
 }

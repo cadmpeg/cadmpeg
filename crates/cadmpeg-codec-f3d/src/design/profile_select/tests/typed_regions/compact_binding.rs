@@ -32,7 +32,7 @@ fn compact_members_with_missing_geometry_retain_the_selection_for_every_profile_
         };
         let scope =
             DesignParameterScope::empty("stream:scope#7", DesignScopePayload::Extrude(None), 7);
-        let mut selection = selection(10, 0, 99, true);
+        let mut selection = loop_selection(10, 0, &[99], true);
         selection.groups[0].region[0].entries[0].primary_id_offset -= 40;
         selection.identity_end_offset -= 40;
         assert!(selection.compact_references());
@@ -93,7 +93,10 @@ fn a_complete_compact_loop_can_name_the_single_sketch_profile() {
 
     let placements = [placement()];
     let sketch_id = neutral_sketch_id(&placements[0]);
-    let curves = [curve(31, 11, 0), curve(32, 12, 0)];
+    let curves = [
+        stream_sketch_curve(31, 11, 0),
+        stream_sketch_curve(32, 12, 0),
+    ];
     let entities = [(11, 1.0), (12, 2.0)].map(|(primary, radius)| {
         SketchEntity::new(
             neutral_sketch_curve_id(&sketch_id, primary, 0),
@@ -138,7 +141,7 @@ fn a_complete_compact_loop_can_name_the_single_sketch_profile() {
             DesignOperandRole::PROFILE,
         );
     let groups = [group];
-    let mut compact = selection(10, 0, 11, true);
+    let mut compact = loop_selection(10, 0, &[11], true);
     compact.groups[0].region[0].entries[0].primary_id_offset -= 40;
     compact.identity_end_offset -= 40;
     let resolve = |selections: &[DesignProfileCurveSelection]| {
