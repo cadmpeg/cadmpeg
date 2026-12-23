@@ -379,6 +379,31 @@ fn a_matched_face_owner_with_the_face_qualifier_and_a_shared_generator_is_select
     }
 }
 
+#[test]
+fn feature_and_split_tags_leave_the_face_join_unchanged() {
+    for family in [
+        "INV_NMX_FEATURE_TAG",
+        "INV_NMX_SPLIT_VERTEX_TAG",
+        "INV_NMX_SPLIT_EDGE_TAG",
+        "INV_NMX_SPLIT_FACE_TAG",
+    ] {
+        let mut tokens = common(1);
+        tokens.push(Token::Str(family.into()));
+        tokens.extend([1, 44, 1, 99, -1].map(Token::Long));
+        let tag = record(12, "ATTRIB_CUSTOM-attrib", tokens);
+        let mut bare = archive(44);
+        bare.pop();
+        bare.push(tag.clone());
+        assert_eq!(run(&bare, 44).expect("selected").owner, 1, "{family}");
+        let mut named = archive(44);
+        named.push(tag);
+        assert!(
+            !run(&named, 44).expect("selected").unshared_family,
+            "{family}"
+        );
+    }
+}
+
 /// A generated name of a second family, the blend family.
 fn blend(index: usize, owner: i64, schema: u32, generator: i64) -> Record {
     let mut tokens = common(owner);
@@ -659,6 +684,7 @@ fn selected_face(owner: i64, item: u32, surface: Surface) -> SelectedFace {
         unshared_family: false,
         form: SelectorForm::Naming,
         surface,
+        sample: None,
         state: 0,
         feature_sources: Vec::new(),
     }
@@ -1725,7 +1751,7 @@ fn a_state_two_selector_joins_a_thicken_operand_only_through_its_own_feature_tag
 }
 
 #[test]
-fn a_state_two_selector_requires_an_owned_move_face_or_thicken_operand() {
+fn a_state_two_selector_requires_one_owner_and_outside_shell_its_feature_tag() {
     let face = |state| SelectedFace {
         state,
         feature_sources: vec![4],
@@ -1739,12 +1765,18 @@ fn a_state_two_selector_requires_an_owned_move_face_or_thicken_operand() {
         Kind::ThickenOffset,
     ] {
         assert!(state_admitted(kind, &face(0), 4), "{kind:?}");
+        assert_eq!(state_admitted(kind, &face(2), 4), kind != Kind::Thread);
         assert_eq!(
-            state_admitted(kind, &face(2), 4),
-            matches!(kind, Kind::MoveFace | Kind::Thicken | Kind::ThickenOffset)
+            state_admitted(kind, &face(2), 5),
+            kind == Kind::Shell,
+            "{kind:?}"
         );
-        assert!(!state_admitted(kind, &face(2), 5), "{kind:?}");
         assert!(!state_admitted(kind, &face(-1), 4), "{kind:?}");
+        let several = SelectedFace {
+            owners: vec![5, 6],
+            ..face(2)
+        };
+        assert!(!state_admitted(kind, &several, 4), "{kind:?}");
     }
 }
 
@@ -1822,4 +1854,121 @@ fn a_modified_schema_43_move_face_requires_its_input_revision_rule() {
             .is_empty()
     );
     assert!(matches!(faces(&feature), FaceRead::Native(_)));
+}
+
+/// The history snapshot of a surface record.
+fn snapshot(surface: &Record) -> Record {
+    let mut tokens = vec![
+        Token::Ident(surface.head().into()),
+        Token::Ident("surface".into()),
+    ];
+    tokens.extend(surface.tokens.iter().cloned());
+    record(surface.index, "End-of-ASM-History-Section", tokens)
+}
+
+fn sample_of(surface: Record, reversed: bool) -> Option<InlineSurface> {
+    let mut records = archive(44);
+    records[0] = face_on(1, 3, reversed);
+    records.push(surface);
+    run(&records, 44).expect("selected").sample
+}
+
+#[test]
+fn a_plane_sample_points_along_the_face_sense() {
+    for surface in [plane(3), snapshot(&plane(3))] {
+        for (reversed, normal) in [(false, 1.0), (true, -1.0)] {
+            let Some(InlineSurface::Plane(sample)) = sample_of(surface.clone(), reversed) else {
+                panic!("plane sample");
+            };
+            assert_eq!(
+                *sample.origin().as_raw(),
+                cadmpeg_ir::math::Point3::new(0.0, 0.0, 10.0)
+            );
+            assert_eq!(sample.frame().axis().as_raw().z, normal);
+        }
+    }
+}
+
+#[test]
+fn only_an_exact_circular_cylinder_among_cones_has_a_sample() {
+    for surface in [cone(3, 0.0, 0.25), snapshot(&cone(3, 0.0, 0.25))] {
+        let Some(InlineSurface::Cylinder(sample)) = sample_of(surface, true) else {
+            panic!("cylinder sample");
+        };
+        assert_eq!(sample.radius().get(), 2.5);
+    }
+    assert_eq!(sample_of(cone(3, 0.1, 0.25), false), None);
+    assert_eq!(sample_of(cone(3, 5e-10, 0.25), false), None);
+    assert_eq!(
+        sample_of(record(3, "torus-surface", vec![Token::Ref(-1)]), false),
+        None
+    );
+}
+
+fn plane_sample() -> InlineSurface {
+    sample_of(plane(3), false).expect("plane sample")
+}
+
+#[test]
+fn only_a_shell_keeps_the_surface_sample_of_a_joined_face() {
+    let ctx = context();
+    for is_shell in [false, true] {
+        let (mut inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
+        if is_shell {
+            retarget(&mut feature, "shell", shell(inventory.properties[0].id()));
+        }
+        for face in inventory.edge_inputs.faces.values_mut() {
+            face.sample = Some(plane_sample());
+        }
+        project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
+        let FaceRead::Historical {
+            faces: selected, ..
+        } = faces(&feature)
+        else {
+            panic!("historical faces")
+        };
+        assert_eq!(selected.len(), 2);
+        assert!(selected
+            .iter()
+            .all(|face| face.sample == is_shell.then(plane_sample)));
+    }
+}
+
+#[test]
+fn a_shell_that_joins_a_state_two_face_states_the_assumption() {
+    let ctx = context();
+    // The state-2 face is a removed face, or a face with its own thickness
+    // beside an empty removed set.
+    for (state, override_only) in [(0, false), (2, false), (0, true), (2, true)] {
+        let (mut inventory, mut feature) = fixture(&ctx, [&[41], &[43]]);
+        let native = inventory.properties[0].id();
+        let mut operation = shell(native.clone());
+        if override_only {
+            let Operation::Shell {
+                removed, overrides, ..
+            } = &mut operation
+            else {
+                panic!("shell");
+            };
+            *removed = FaceRead::Empty;
+            overrides.push((
+                FaceRead::Native(native),
+                cadmpeg_ir::scalar::PositiveLength::new(3.0).expect("thickness"),
+                String::new(),
+            ));
+        }
+        retarget(&mut feature, "shell", operation);
+        for face in inventory.edge_inputs.faces.values_mut() {
+            face.state = state;
+        }
+        project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
+        let notes = assumption_losses(std::slice::from_ref(&feature), &inventory);
+        let stated = notes
+            .iter()
+            .find(|note| note.code.local_code() == "feature.shell-face-state-assumed");
+        assert_eq!(stated.is_some(), state == 2, "{state} {override_only}");
+        if let Some(note) = stated {
+            assert!(note.message.contains("1 Shell feature(s) select a face"));
+        }
+    }
 }

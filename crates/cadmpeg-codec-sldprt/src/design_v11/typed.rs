@@ -61,6 +61,9 @@ pub(super) struct Typed<'a> {
     pub(super) sketch_notes: SketchNotes,
     /// The notes of the operations stated from their records.
     pub(super) operations: Vec<LossNote>,
+    /// The operands that no record states, as the notes of `operations` name
+    /// them ([`ops::operand_note`]) before the stored states settle any.
+    pub(super) unread: Vec<(FeatureId, &'static str)>,
     /// The extrudes whose `Sketch` pick's closed regions differ from the
     /// stored profile loops, noted ([`profile_differs`]) once the stored
     /// states settle each extrude's picks.
@@ -417,6 +420,7 @@ pub(super) fn project<'a>(
         dimension_circles,
         sketch_notes,
         operations: notes,
+        unread: operations.unread_operands(),
         extrude_profiles_differ: operations.extrude_profiles_differ(),
         configured,
         active,
