@@ -565,7 +565,7 @@ Parsed by:
 Unstated regions:
 
 - `0..92` (92 B): §8.2 states no field before the seed count.
-- `100..329` (229 B): §8.2 states the mirror plane identifier at 325 + 4·c, after the seed list, and no other field.
+- `100..329` (229 B): §8.2 states the copy list identifier at 106 + 4·c and the mirror plane identifier at 325 + 4·c, after the seed list, and no other field.
 
 ## `reference_plane`
 
