@@ -6810,62 +6810,6 @@ source = "spec"
 anchor = "| 44 | `u32` count `N` of section views |"
 
 [[record]]
-name = "part_owner_bodies"
-kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/features.rs"
-section = "12.3"
-anchor = "A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `N` at"
-size = 37
-
-[[record.gap]]
-offset = 0
-size = 33
-note = "§12.3 states no field before the entry count."
-
-[[record.field]]
-name = "entry_count"
-offset = 33
-type = "u32"
-source = "spec"
-anchor = "A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `N` at"
-
-[[record]]
-name = "part_owner_body_entry"
-kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/features/unlisted.rs"
-section = "12.3"
-anchor = "offset 33 and, from offset 60, `N` entries of 16 bytes. Each entry holds a"
-size = 16
-
-[[record.field]]
-name = "feature_object"
-offset = 0
-type = "u32"
-source = "spec"
-anchor = "offset 33 and, from offset 60, `N` entries of 16 bytes. Each entry holds a"
-
-[[record.field]]
-name = "marker"
-offset = 4
-type = "bytes[4]"
-source = "spec"
-anchor = "feature object identifier, the bytes `2c 04 02 01`, the owner object"
-
-[[record.field]]
-name = "owner_object"
-offset = 8
-type = "u32"
-source = "spec"
-anchor = "feature object identifier, the bytes `2c 04 02 01`, the owner object"
-
-[[record.field]]
-name = "feature_object_repeat"
-offset = 12
-type = "u32"
-source = "spec"
-anchor = "identifier, and the feature object identifier again."
-
-[[record]]
 name = "part_owner_rollback"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/features.rs"
