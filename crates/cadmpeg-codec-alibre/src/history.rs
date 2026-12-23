@@ -135,6 +135,10 @@ pub(crate) enum Curve {
 pub(crate) struct Primitive {
     pub(crate) record: u32,
     pub(crate) curve: Curve,
+    /// The integer of the `BLOCKPRIMITIVE`, where it is also the position of
+    /// the primitive in its block, counted from 1. A lateral face record
+    /// names its sketch curve by this number (`alibre.md` §4.7).
+    pub(crate) number: Option<u32>,
 }
 
 /// A `REFERENCEPOINTUV` record that an owner primitive bounds.
@@ -785,11 +789,12 @@ impl<'a> Reader<'a> {
             constraints: Vec::new(),
         };
         let mut owner_of = BTreeMap::new();
-        for primitive in block
-            .arg(1)
-            .and_then(Value::refs)
-            .ok_or_else(|| bad("a block has no primitives"))?
-        {
+        for (position, primitive) in (1_u32..).zip(
+            block
+                .arg(1)
+                .and_then(Value::refs)
+                .ok_or_else(|| bad("a block has no primitives"))?,
+        ) {
             let primitive = self.get(
                 primitive,
                 "BLOCKPRIMITIVE",
@@ -799,7 +804,9 @@ impl<'a> Reader<'a> {
                 owner_of.insert(member, primitive.id);
             }
             let geometry = reference(primitive, 1, "a BLOCKPRIMITIVE has no geometry")?;
-            self.primitive(&mut out, primitive, geometry)?;
+            let number = (primitive.arg(3).and_then(Value::as_int) == Some(i64::from(position)))
+                .then_some(position);
+            self.primitive(&mut out, primitive, geometry, number)?;
         }
         let context = self.get(
             reference(block, 8, "a block has no constraint context")?,
@@ -949,6 +956,7 @@ impl<'a> Reader<'a> {
         sketch: &mut Sketch,
         primitive: &Instance,
         geometry: u32,
+        number: Option<u32>,
     ) -> Result<(), CodecError> {
         let geometry = self
             .part
@@ -1040,6 +1048,7 @@ impl<'a> Reader<'a> {
         sketch.primitives.push(Primitive {
             record: primitive.id,
             curve,
+            number,
         });
         for member in primitive.arg(0).and_then(Value::refs).unwrap_or_default() {
             let Some(reference) = self.part.of(member, "REFERENCEPOINTUV") else {

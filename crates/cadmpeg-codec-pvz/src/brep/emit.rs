@@ -1046,7 +1046,7 @@ impl Writer<'_, '_, '_, '_> {
         }
         for list in edge_faces.values() {
             for pair in list.windows(2) {
-                join(&mut parent, pair[0], pair[1]);
+                disjoint_set::union_to_least(&mut parent, pair[0], pair[1]);
             }
         }
         let mut shell_of_root: BTreeMap<usize, usize> = BTreeMap::new();
@@ -1143,13 +1143,6 @@ impl Writer<'_, '_, '_, '_> {
             bodies.push(id);
         }
         Ok(bodies)
-    }
-}
-
-fn join(parent: &mut [usize], a: usize, b: usize) {
-    let (a, b) = (disjoint_set::root(parent, a), disjoint_set::root(parent, b));
-    if a != b {
-        parent[a.max(b)] = a.min(b);
     }
 }
 

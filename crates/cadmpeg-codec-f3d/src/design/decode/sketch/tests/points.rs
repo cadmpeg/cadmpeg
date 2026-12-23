@@ -569,6 +569,24 @@ fn unreadable_group_keeps_point_and_curve_values_without_its_owner_join() {
     ] {
         geometry.extend_from_slice(&value.to_le_bytes());
     }
+    geometry.extend_from_slice(&[0, 0]);
+    geometry.extend_from_slice(&[0; 7]);
+    geometry.extend_from_slice(&0u32.to_le_bytes());
+    geometry.push(1);
+    geometry.extend_from_slice(&0u32.to_le_bytes());
+    geometry.push(1);
+    geometry.extend_from_slice(&[0; 12]);
+    geometry.extend_from_slice(&1.0f32.to_le_bytes());
+    geometry.extend_from_slice(&1.0f32.to_le_bytes());
+    geometry.push(0);
+    geometry.extend_from_slice(&0u32.to_le_bytes());
+    meta.types.push(crate::design::test_support::design_type(
+        crate::design::decode::sketch::SKETCH_CURVE_BASE_TYPE.0,
+        None,
+        9,
+        crate::design::decode::sketch::SKETCH_CURVE_BASE_TYPE.1,
+        Vec::new(),
+    ));
     let owner_at = bytes.len() - 11;
     bytes.splice(owner_at..owner_at, geometry);
     let group_start = usize::try_from(meta.records[2].bulk_offset).unwrap();

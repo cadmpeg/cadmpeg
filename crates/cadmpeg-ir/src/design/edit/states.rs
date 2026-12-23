@@ -38,16 +38,6 @@ macro_rules! topology_arenas {
     };
 }
 
-/// The id a record reference names.
-pub(crate) fn record_ref_id(record: &RecordRef) -> &str {
-    macro_rules! arms {
-        ($($field:ident $arm:ident),*) => {
-            match record { $(RecordRef::$arm(id) => id.as_str(),)* }
-        };
-    }
-    topology_arenas!(arms)
-}
-
 /// A reference to each record of a topology.
 pub(crate) fn record_refs(topology: &Topology) -> Vec<RecordRef> {
     let mut found = Vec::new();
@@ -950,7 +940,7 @@ pub(super) fn compose(
     let second_removed: BTreeSet<String> = second
         .removed
         .iter()
-        .map(|record| record_ref_id(record).to_owned())
+        .map(|record| record.id().to_owned())
         .collect();
     remove(&mut records, &second_removed);
     upsert(&mut records, second.records.clone());
@@ -958,7 +948,7 @@ pub(super) fn compose(
     let mut removed = Vec::new();
     let mut seen = BTreeSet::new();
     for record in first.removed.iter().chain(&second.removed) {
-        let id = record_ref_id(record);
+        let id = record.id();
         if base_ids.contains(id) && !inserted.contains(id) && seen.insert(id.to_owned()) {
             removed.push(record.clone());
         }

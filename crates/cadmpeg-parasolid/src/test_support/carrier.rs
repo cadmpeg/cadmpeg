@@ -10,6 +10,8 @@
 //! writes the `ff` first-use byte before every typed node, and the body states
 //! no terminator.
 
+use crate::test_support::parasolid::parasolid_with_body;
+
 /// The token a scope of solid bodies declares.
 pub const TOKEN_SOLID: &str = "SCH_SW_33103_11000";
 
@@ -163,18 +165,7 @@ fn typed_node_sequence(second_body_first_use: bool, region_in_ownership: bool) -
 /// Wrap `body` in the embedded carrier header.
 #[must_use]
 pub fn stream(token: &str, body: &[u8]) -> Vec<u8> {
-    let mut out = b"PS\0\0".to_vec();
-    let description_length = u16::try_from(DESCRIPTION.len())
-        .unwrap_or_else(|error| panic!("the carrier description fits u16: {error:?}"));
-    out.extend_from_slice(&description_length.to_be_bytes());
-    out.extend_from_slice(DESCRIPTION.as_bytes());
-    out.extend_from_slice(&[0, 0]);
-    let token_length = u8::try_from(token.len())
-        .unwrap_or_else(|error| panic!("the carrier token fits u8: {error:?}"));
-    out.push(token_length);
-    out.extend_from_slice(token.as_bytes());
-    out.extend_from_slice(body);
-    out
+    parasolid_with_body(DESCRIPTION, token, body)
 }
 
 /// The typed-node sequence with the emitter's region placement and a

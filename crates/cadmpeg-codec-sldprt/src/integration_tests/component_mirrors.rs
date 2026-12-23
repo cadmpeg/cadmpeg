@@ -28,13 +28,13 @@ fn decode(tree: &str, code: u16, stamps: &[u32]) -> DecodeResult {
 }
 
 fn untyped_messages(decoded: &DecodeResult) -> Vec<String> {
-    decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == SldprtLossCode::AssemblyMirrorNotTyped.kind())
-        .map(|loss| loss.message.clone())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(
+        &decoded.report().losses,
+        &SldprtLossCode::AssemblyMirrorNotTyped.kind(),
+    )
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
 }
 
 fn assert_valid(decoded: &DecodeResult) {

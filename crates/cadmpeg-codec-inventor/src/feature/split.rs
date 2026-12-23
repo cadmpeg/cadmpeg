@@ -512,7 +512,7 @@ pub(crate) mod tests {
     use crate::pmdc::PmDcReference;
     use crate::record_identity::RecordTypeId;
     use crate::test_support::split::set_slot;
-    use crate::test_support::test_fixtures::{content_at, parse};
+    use crate::test_support::test_fixtures::{parse, stamped_content};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_core::CodecError;
 
@@ -565,17 +565,8 @@ pub(crate) mod tests {
         assert!(refuses(&source, &properties));
     }
 
-    fn header(version: u8) -> Vec<u8> {
-        let stamps: &[i32] = match version {
-            15..=22 => &[],
-            23 => &[-1],
-            _ => &[-1, 7],
-        };
-        content_at(9, version, stamps)
-    }
-
     fn enumeration(version: u8, type_value: i16, value: u16) -> Vec<u8> {
-        let mut bytes = header(version);
+        let mut bytes = stamped_content(9, version, 7);
         bytes.extend_from_slice(&type_value.to_le_bytes());
         bytes.extend_from_slice(&value.to_le_bytes());
         bytes
@@ -658,7 +649,7 @@ pub(crate) mod tests {
             feature_property_parser(SPLIT_BOOLEAN_TYPE).expect("registered Boolean parser");
         for version in [15, 22, 23, 25, 28, 31] {
             for raw in 0..=u8::MAX {
-                let mut bytes = header(version);
+                let mut bytes = stamped_content(9, version, 7);
                 bytes.extend_from_slice(&0u32.to_le_bytes());
                 bytes.extend_from_slice(&0u32.to_le_bytes());
                 bytes.push(raw);
@@ -705,7 +696,7 @@ pub(crate) mod tests {
             feature_property_parser(SPLIT_BOOLEAN_TYPE).expect("registered Boolean parser");
         for version in [15, 22, 23, 25, 28, 31] {
             for (name_count, name_value) in [(1u32, 0u32), (u32::MAX, 0), (0, 1), (0, u32::MAX)] {
-                let mut bytes = header(version);
+                let mut bytes = stamped_content(9, version, 7);
                 bytes.extend_from_slice(&name_count.to_le_bytes());
                 bytes.extend_from_slice(&name_value.to_le_bytes());
                 bytes.push(1);
@@ -716,7 +707,7 @@ pub(crate) mod tests {
             }
         }
         for (name, name_value) in [("a", 0u32), ("", 1), ("a", 1)] {
-            let mut bytes = header(19);
+            let mut bytes = stamped_content(9, 19, 7);
             bytes.extend_from_slice(
                 &u32::try_from(name.len())
                     .expect("short synthetic name")
@@ -737,7 +728,7 @@ pub(crate) mod tests {
             feature_property_parser(SPLIT_BOOLEAN_TYPE).expect("registered Boolean parser");
         for version in [15, 22, 23, 25, 28, 31] {
             let mut bytes = vec![0; 7];
-            bytes.extend_from_slice(&header(version));
+            bytes.extend_from_slice(&stamped_content(9, version, 7));
             let body = bytes.len();
             bytes.extend_from_slice(&[0; 9]);
             for (offset, width, operation) in [

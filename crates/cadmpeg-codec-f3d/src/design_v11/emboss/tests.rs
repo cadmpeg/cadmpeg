@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design_v11::body::tests::{group, names, scope, Document, Stated};
+use crate::design_v11::body::tests::{group, names, noted_with, scope, Document, Stated};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -168,13 +168,6 @@ fn place(mut document: Document, record: u32) -> Document {
         },
     );
     document
-}
-
-fn noted_with(stated: &Stated, code: F3dLossCode, text: &str) -> bool {
-    stated
-        .losses
-        .iter()
-        .any(|loss| loss.code == code.kind() && loss.message.contains(text))
 }
 
 #[test]

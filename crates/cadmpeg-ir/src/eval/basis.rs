@@ -555,5 +555,43 @@ fn bspline_basis_scaled_derivative_level(
     }))
 }
 
+/// Replace the basis one degree below `DEGREE` with the derivative
+/// basis over the sliced knot window `[span - DEGREE ..= span + DEGREE + 1]`.
+/// `level` holds `DEGREE` values on entry and `DEGREE + 1` on return. `None`
+/// when a knot difference is not finite, with `level` partly replaced.
+///
+/// # Panics
+///
+/// Panics when `window` has fewer than `2 * DEGREE + 2` values or `level` has
+/// fewer than `DEGREE + 1`.
+#[inline]
+pub fn differentiate_window_const<const DEGREE: usize>(
+    window: &[f64],
+    level: &mut [f64],
+) -> Option<()> {
+    let degree_real = f64_from_index(DEGREE)?;
+    if !(window[DEGREE] - window[0]).is_finite()
+        || !(window[2 * DEGREE + 1] - window[DEGREE + 1]).is_finite()
+    {
+        return None;
+    }
+    let mut left = 0.0;
+    for local in 0..DEGREE {
+        let denominator = window[DEGREE + 1 + local] - window[local + 1];
+        if !denominator.is_finite() {
+            return None;
+        }
+        let right = if denominator == 0.0 {
+            0.0
+        } else {
+            degree_real * level[local] / denominator
+        };
+        level[local] = left - right;
+        left = right;
+    }
+    level[DEGREE] = left;
+    Some(())
+}
+
 #[cfg(test)]
 mod tests;

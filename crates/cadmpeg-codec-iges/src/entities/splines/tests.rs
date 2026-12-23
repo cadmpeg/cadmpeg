@@ -4,11 +4,9 @@ use crate::test_support::{
     assert_valid_model, code_count, decode, first_nurbs_curve, first_nurbs_surface, nurbs_curve_at,
     nurbs_surface_at, reports_text,
 };
-use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::Point3;
 
@@ -19,7 +17,6 @@ use crate::test_support::test_curves_and_surfaces::{
     parametric_spline_curve_file_with_parameters_and_resolution, parametric_spline_surface_file,
 };
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-use crate::IgesCodec;
 
 fn type_112_parameters(
     continuity: i64,
@@ -238,15 +235,10 @@ fn decode_uses_global_resolution_for_spline_position_continuity() {
                 terminal_x, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
             ],
         );
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(parametric_spline_curve_file_with_parameters_and_resolution(
-                    parameters.as_bytes(),
-                    resolution,
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(parametric_spline_curve_file_with_parameters_and_resolution(
+            parameters.as_bytes(),
+            resolution,
+        ));
 
         assert_eq!(result.ir().geometry.curves.len(), usize::from(decoded));
         assert_eq!(
@@ -352,14 +344,9 @@ fn decode_keeps_type_112_curve_when_redundant_terminal_block_disagrees() {
         &[[0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]],
         [99.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
     );
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(parametric_spline_curve_file_with_parameters(
-                parameters.as_bytes(),
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(parametric_spline_curve_file_with_parameters(
+        parameters.as_bytes(),
+    ));
 
     assert_eq!(result.ir().geometry.curves.len(), 1);
     assert!(result.report().losses.iter().any(|loss| {
@@ -373,14 +360,9 @@ fn decode_keeps_type_112_curve_when_redundant_terminal_block_disagrees() {
 #[test]
 fn decode_rejects_a_degenerate_type_112_segment() {
     let parameters = type_112_parameters(0, &[0.0, 1.0], &[[0.0; 12]], [0.0; 12]);
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(parametric_spline_curve_file_with_parameters(
-                parameters.as_bytes(),
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(parametric_spline_curve_file_with_parameters(
+        parameters.as_bytes(),
+    ));
 
     assert!(result.ir().geometry.curves.is_empty());
     assert_eq!(
@@ -399,14 +381,9 @@ fn coefficient_curve_survives_missing_terminal_and_invalid_claims() {
     let coefficients = "0,1,0,0,0,0,0,0,0,0,1,0";
     for header in ["3,1,3", "2,2,2", "bad,,1", "1E999,7,2"] {
         let parameters = format!("112,{header},1,0,1,{coefficients};");
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(parametric_spline_curve_file_with_parameters(
-                    parameters.as_bytes(),
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(parametric_spline_curve_file_with_parameters(
+            parameters.as_bytes(),
+        ));
         assert_eq!(result.ir().geometry.curves.len(), 1, "{header}");
         let Some(SolvedCurveGeometry::Nurbs(curve)) =
             result.ir().geometry.curves[0].geometry.solved()

@@ -6,6 +6,22 @@ use cadmpeg_core::serde_erase::json;
 pub(crate) mod brep_text;
 pub(crate) mod test_archive;
 
+/// The `.FCStd` fixtures of the `FreeCAD` corpus, in path order.
+pub(crate) fn corpus_fixtures() -> Vec<std::path::PathBuf> {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/freecad_fcstd/fixtures");
+    let mut paths: Vec<_> = std::fs::read_dir(&fixtures)
+        .expect("FreeCAD corpus fixtures")
+        .map(|entry| entry.expect("fixture entry").path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "FCStd")
+        })
+        .collect();
+    paths.sort();
+    paths
+}
+
 /// Whether `feature` is the design feature of the object named `name`.
 pub(crate) fn of_object(feature: &cadmpeg_ir::design::feature::Feature, name: &str) -> bool {
     feature

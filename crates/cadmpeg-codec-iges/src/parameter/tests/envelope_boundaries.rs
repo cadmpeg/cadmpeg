@@ -154,13 +154,13 @@ fn assert_card_framing_recovered(bytes: Vec<u8>, case: &dyn std::fmt::Display) {
 #[test]
 fn a_back_pointer_naming_no_other_entry_defers_to_the_declared_range() {
     for pointer in ["       2", "       0", "      99", "     abc"] {
-        let mut bytes = owned_test_file(&[OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "POINT".into(),
-            status: "00010000",
-            parameters: "116,1,2,3,0;".into(),
-        }]);
+        let mut bytes = owned_test_file(&[OwnedTestEntity::new(
+            116,
+            0,
+            "POINT",
+            "00010000",
+            "116,1,2,3,0;",
+        )]);
         let marker = bytes
             .windows(8)
             .position(|window| window == b"P      1")
@@ -174,13 +174,13 @@ fn a_back_pointer_naming_no_other_entry_defers_to_the_declared_range() {
 
 #[test]
 fn a_parameter_card_count_disagreement_recovers_from_the_card_census() {
-    let entity = OwnedTestEntity {
-        entity_type: 116,
-        form: 0,
-        label: "POINT".into(),
-        status: "00010000",
-        parameters: format!("116,1,2,3,0;{}", "comment".repeat(12)),
-    };
+    let entity = OwnedTestEntity::new(
+        116,
+        0,
+        "POINT",
+        "00010000",
+        format!("116,1,2,3,0;{}", "comment".repeat(12)),
+    );
     let canonical = owned_test_file(&[entity]);
 
     for declared in [1, 3] {
@@ -200,20 +200,8 @@ fn a_parameter_card_count_disagreement_recovers_from_the_card_census() {
 #[test]
 fn a_back_pointer_naming_another_entry_quarantines_both_records() {
     let mut bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "FIRST".into(),
-            status: "00010000",
-            parameters: "116,1,2,3,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "SECOND".into(),
-            status: "00010000",
-            parameters: "116,4,5,6,0;".into(),
-        },
+        OwnedTestEntity::new(116, 0, "FIRST", "00010000", "116,1,2,3,0;"),
+        OwnedTestEntity::new(116, 0, "SECOND", "00010000", "116,4,5,6,0;"),
     ]);
     let marker = bytes
         .windows(8)
@@ -249,13 +237,9 @@ fn a_back_pointer_naming_another_entry_quarantines_both_records() {
 fn parameter_card_count_includes_comment_card_payload() {
     let comment = "comment".repeat(12);
     let parameters = format!("116,1,2,3,0;{comment}");
-    let result = decode(owned_test_file(&[OwnedTestEntity {
-        entity_type: 116,
-        form: 0,
-        label: "POINT".into(),
-        status: "00010000",
-        parameters,
-    }]));
+    let result = decode(owned_test_file(&[OwnedTestEntity::new(
+        116, 0, "POINT", "00010000", parameters,
+    )]));
 
     let entity = &result.ir().native.namespace_any("iges").unwrap().arenas()["entities"][0];
     let fields = entity.fields().unwrap();

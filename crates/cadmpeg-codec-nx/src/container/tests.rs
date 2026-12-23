@@ -25,8 +25,7 @@ use crate::NxCodec;
 
 #[test]
 fn ug_part_segment_index_uses_row_one_self_boundary() {
-    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", segment_index_payload())]);
-    let container = container::scan_bytes(file).unwrap();
+    let container = crate::test_support::test_prt::ug_part_container(segment_index_payload());
     let (_, index) = container.segment_index().expect("segment index");
     assert_eq!(index.rows().count() * 12 + index.padding.len(), 28);
     assert_eq!(index.rows().count(), 2);
@@ -220,8 +219,8 @@ fn container_reuses_materialized_indexed_sections_for_borrowed_input() {
 #[test]
 fn container_reuses_borrowed_offset_store_block_index() {
     let section = offset_only_indexed_om_section_with_index_values();
-    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", section)]);
-    let container = container::scan_bytes(file.as_slice()).unwrap();
+    let file = crate::test_support::test_prt::ug_part_prt(section);
+    let container = crate::container::scan_bytes(file.as_slice()).unwrap();
     let _ = container.indexed_om_sections();
     let first = container
         .cached_offset_data_block_bytes()

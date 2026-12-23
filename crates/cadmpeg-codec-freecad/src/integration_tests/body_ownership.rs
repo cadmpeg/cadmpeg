@@ -222,13 +222,10 @@ fn bodies_without_links_own_their_history() {
 }
 
 fn component_losses(decoded: &DecodeResult) -> Vec<&str> {
-    decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "design.component-unstated")
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_local(
+        &decoded.report().losses,
+        "design.component-unstated",
+    )
 }
 
 fn assert_component_loss(decoded: &DecodeResult, sketch: &str, action: &str, bodies: &[&str]) {

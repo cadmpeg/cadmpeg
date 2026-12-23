@@ -4,6 +4,7 @@
 pub(crate) mod appearance;
 pub(crate) mod box_brep;
 pub(crate) mod curve_bounded;
+pub(crate) mod cylinder_on_spline;
 pub(crate) mod exchange;
 pub(crate) mod revolved_wedge;
 pub(crate) mod two_cubes;
@@ -89,11 +90,32 @@ pub(crate) fn retains_record(ir: &cadmpeg_ir::CadIr, id: &str) -> bool {
         .any(|record| record.id.as_str() == id)
 }
 
+/// Whether the decode keeps a STEP record numbered `number`, of any entity, as
+/// unknown.
+#[track_caller]
+pub(crate) fn retains_record_number(ir: &cadmpeg_ir::CadIr, number: u64) -> bool {
+    let suffix = format!("#{number}");
+    ir.native_unknowns("step")
+        .expect("STEP unknown arena")
+        .iter()
+        .any(|record| record.id.as_str().ends_with(&suffix))
+}
+
 /// Fail unless the neutral model validates.
 #[track_caller]
 pub(crate) fn assert_valid(ir: &cadmpeg_ir::CadIr) {
     let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
+}
+
+/// Fail if neutral validation finds the carrier `id` unreachable.
+#[track_caller]
+pub(crate) fn assert_carrier_reachable(ir: &cadmpeg_ir::CadIr, id: &str) {
+    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
+    assert!(!validation.findings.iter().any(|finding| {
+        finding.check == cadmpeg_ir::report::check::Check::CarrierReachability
+            && finding.entity.as_deref() == Some(id)
+    }));
 }
 
 /// Fail unless the decode keeps each STEP record of `ids` as unknown.
@@ -160,4 +182,37 @@ pub(crate) fn has_loss(
                 .iter()
                 .all(|fragment| loss.message.contains(fragment))
     })
+}
+
+/// The reflection in the plane x = 0 followed by the move by (`tx`, `ty`, `tz`).
+pub(crate) fn mirror_x_with_translation(
+    tx: f64,
+    ty: f64,
+    tz: f64,
+) -> cadmpeg_ir::transform::Transform {
+    cadmpeg_ir::transform::Transform::affine([
+        [-1.0, 0.0, 0.0, tx],
+        [0.0, 1.0, 0.0, ty],
+        [0.0, 0.0, 1.0, tz],
+    ])
+    .expect("finite mirror")
+}
+
+/// The root definition `id`, stored in the root file, that places
+/// `occurrences`.
+pub(crate) fn root_definition(
+    id: &str,
+    occurrences: &[&str],
+) -> cadmpeg_ir::products::ProductDefinition {
+    let mut definition = cadmpeg_ir::products::ProductDefinition::root(
+        cadmpeg_ir::ids::ProductDefinitionId::mint(id).expect("identity grammar"),
+        cadmpeg_ir::products::ExternalDocument::default(),
+    );
+    definition.occurrences = occurrences
+        .iter()
+        .map(|occurrence| {
+            cadmpeg_ir::ids::OccurrenceId::mint(*occurrence).expect("identity grammar")
+        })
+        .collect();
+    definition
 }

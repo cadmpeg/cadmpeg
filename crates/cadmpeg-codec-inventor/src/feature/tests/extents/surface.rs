@@ -152,6 +152,22 @@ fn through_all_surface_extrusion_is_a_new_sheet_with_a_selected_profile() {
     assert!(matches!(profile, ProfileRead::Selection { .. }));
 }
 
+/// The one side of `feature` ends on the plane of the face that property 21
+/// stores.
+#[track_caller]
+fn assert_ends_at_stored_face(feature: &Operation) {
+    let Extent::One(side) = extrude_definition(feature).0 else {
+        panic!("to-face surface extrusion is one-sided");
+    };
+    assert_to_plane(
+        &side.termination,
+        [0.0, 0.0, 40.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        &plane_surface(21).id(),
+    );
+}
+
 #[test]
 fn to_face_surface_extrusion_ends_at_the_stored_face_plane() {
     let feature = surface_extrusion(
@@ -164,16 +180,7 @@ fn to_face_surface_extrusion_ends_at_the_stored_face_plane() {
         ],
     )
     .expect("to-face surface");
-    let Extent::One(side) = extrude_definition(&feature).0 else {
-        panic!("to-face surface extrusion is one-sided");
-    };
-    assert_to_plane(
-        &side.termination,
-        [0.0, 0.0, 40.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-        &plane_surface(21).id(),
-    );
+    assert_ends_at_stored_face(&feature);
 }
 
 /// A surface extrusion fixture whose feature record stores `slot_count`
@@ -251,16 +258,7 @@ fn to_face_surface_extrusion_projects_in_the_31_slot_form() {
         31,
     )
     .expect("to-face surface extrusion in the 31-slot form");
-    let Extent::One(side) = extrude_definition(&feature).0 else {
-        panic!("to-face surface extrusion is one-sided");
-    };
-    assert_to_plane(
-        &side.termination,
-        [0.0, 0.0, 40.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-        &plane_surface(21).id(),
-    );
+    assert_ends_at_stored_face(&feature);
 }
 
 #[test]
@@ -290,21 +288,7 @@ fn to_plane_surface_extrusion_takes_its_travel_from_the_plane() {
 
 /// A plane face perpendicular to the +z travel direction at `z` centimetres.
 fn plane_face_at(ordinal: u32, z: f64) -> PmDcFeatureProperty {
-    let mut surface = test_property(
-        ordinal,
-        PmDcFeaturePropertyKind::PlaneSurface {
-            references: [reference(0); 3],
-            extension: None,
-            state: 1,
-            surface_form: PLANE_SURFACE_FORM,
-            value: 0,
-            origin: reals([0.0, 0.0, z]),
-            u_axis: reals([1.0, 0.0, 0.0]),
-            v_axis: reals([0.0, 1.0, 0.0]),
-        },
-    );
-    surface.edit(|payload| payload.save_version_major = 19);
-    surface
+    plane_surface_with(ordinal, None, z)
 }
 
 /// A plane face tilted about the x axis, with unit normal (0, -0.8, 0.6),

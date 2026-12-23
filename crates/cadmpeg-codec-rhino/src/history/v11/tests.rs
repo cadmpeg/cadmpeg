@@ -14,9 +14,8 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::report::check::Check;
-use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::design::design_errors;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::super::{
@@ -142,16 +141,6 @@ fn bodies_of(ir: &CadIr, object: Uuid) -> Vec<BodyId> {
         .iter()
         .filter(|body| body.id.as_str().contains(&key))
         .map(|body| body.id.clone())
-        .collect()
-}
-
-fn design_errors(ir: &CadIr) -> Vec<String> {
-    cadmpeg_ir::validate::validate_neutral(ir)
-        .expect("validation")
-        .findings
-        .into_iter()
-        .filter(|finding| finding.check == Check::Design && finding.severity == Severity::Error)
-        .map(|finding| finding.message)
         .collect()
 }
 

@@ -7,7 +7,7 @@ use std::io::Cursor;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
-use crate::test_support::design_facts::{rows, wire};
+use crate::test_support::design_facts::{rows, sole_operation, wire};
 use crate::test_support::sheet_metal_fixture::{
     f3d_with_controlled_edge_flange, f3d_with_edge_flange, f3d_with_unfold,
 };
@@ -28,28 +28,14 @@ fn sheet(bytes: &[u8]) -> (Value, Value, Vec<String>) {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the generated design");
     let ir = wire(result.ir());
-    let mut operations = rows(&ir["design"]["features"])
-        .iter()
-        .map(|feature| &feature["definition"]["operation"])
-        .filter(|operation| operation["kind"] == "sheet_metal");
-    let operation = operations
-        .next()
-        .unwrap_or_else(|| {
-            panic!(
-                "a sheet-metal feature: {} {:#?}",
-                ir["design"]["features"],
-                result.report().losses
-            )
-        })
-        .clone();
-    assert!(operations.next().is_none(), "one sheet-metal feature");
+    let operation = sole_operation(&ir, "sheet_metal", &result.report().losses).clone();
     let codes = result
         .report()
         .losses
         .iter()
         .map(|loss| loss.code.to_string())
         .collect();
-    (ir, operation["value"].clone(), codes)
+    (ir, operation, codes)
 }
 
 fn charged(codes: &[String], detail: &str) -> bool {

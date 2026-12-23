@@ -2555,8 +2555,8 @@ mod tests {
     };
     use cadmpeg_ir::design::selection::Picks;
 
-    #[test]
-    fn start_face_resolution_keeps_the_preceding_witness_and_native_name() {
+    /// An Extrude whose preceding history state holds the face in slot 7.
+    fn face_extrude_after_state_4() -> DesignParameterScope {
         let mut stored = scope(DesignScopePayload::Extrude(Some(
             DesignExtrudeScope::default(),
         )));
@@ -2576,6 +2576,56 @@ mod tests {
                 plain_edge: false,
             }],
         )];
+        stored
+    }
+
+    fn start_face_group() -> DesignConstructionOperandGroup {
+        let mut start = group(1, 120, &[121], DesignOperandRole::FACES);
+        start.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
+            encoding: DesignExtrudeFaceEncoding::Faces,
+            usage: DesignExtrudeFaceRole::Start,
+        };
+        start
+    }
+
+    /// Calls `run` with a root-definition scope of `document` whose features are `ids`.
+    fn with_read(document: &Document, ids: &BTreeSet<FeatureId>, run: impl FnOnce(&Read<'_>)) {
+        let root = crate::tree::file_root_id();
+        let definitions = BTreeMap::from([(String::new(), root.clone())]);
+        let spanned = BTreeSet::from([root.clone()]);
+        let places = crate::design_v11::joint::Places::new(
+            &[],
+            &[],
+            crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
+        );
+        let index = Index::new(
+            &document.records,
+            &document.ir.model.assets,
+            None,
+            (
+                &document.ir.geometry.bodies,
+                &document.ir.geometry.subds,
+                &document.ir.geometry.procedural_surfaces,
+            ),
+            &document.ir.design.features,
+        );
+        run(&Read::new(
+            &index,
+            &document.sketches,
+            ids,
+            Scope {
+                definition: &root,
+                spanned: &spanned,
+                definitions: &definitions,
+                places: &places,
+                inserted: None,
+            },
+        ));
+    }
+
+    #[test]
+    fn start_face_resolution_keeps_the_preceding_witness_and_native_name() {
+        let stored = face_extrude_after_state_4();
         let mut missing = stored.clone();
         missing.input_states.clear();
         let mut plate = scope_at(DesignScopePayload::Extrude(None), 421);
@@ -2592,139 +2642,57 @@ mod tests {
             .records
             .design_face_operands
             .push(face_operand(121, 7));
-        let mut start = group(1, 120, &[121], DesignOperandRole::FACES);
-        start.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
-            encoding: DesignExtrudeFaceEncoding::Faces,
-            usage: DesignExtrudeFaceRole::Start,
-        };
-        let root = crate::tree::file_root_id();
-        let definitions = BTreeMap::from([(String::new(), root.clone())]);
-        let spanned = BTreeSet::from([root.clone()]);
-        let places = crate::design_v11::joint::Places::new(
-            &[],
-            &[],
-            crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
-        );
-        let ids = BTreeSet::from([plate_feature.clone()]);
-        let index = Index::new(
-            &document.records,
-            &document.ir.model.assets,
-            None,
-            (
-                &document.ir.geometry.bodies,
-                &document.ir.geometry.subds,
-                &document.ir.geometry.procedural_surfaces,
-            ),
-            &document.ir.design.features,
-        );
-        let read = Read::new(
-            &index,
-            &document.sketches,
-            &ids,
-            Scope {
-                definition: &root,
-                spanned: &spanned,
-                definitions: &definitions,
-                places: &places,
-                inserted: None,
+        let mut start = start_face_group();
+        with_read(
+            &document,
+            &BTreeSet::from([plate_feature.clone()]),
+            |read| {
+                let scope = &document.records.design_parameter_scopes[0];
+                for usage in [
+                    DesignExtrudeFaceRole::Start,
+                    DesignExtrudeFaceRole::Termination,
+                ] {
+                    start.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
+                        encoding: DesignExtrudeFaceEncoding::Faces,
+                        usage,
+                    };
+                    let selection: cadmpeg_ir::design::selection::SetSelection =
+                        read.group_selection(scope, &start).unwrap();
+                    assert_eq!(
+                        selection.at,
+                        Anchor::Pinned(Position::After(Member::Feature(plate_feature.clone())))
+                    );
+                    let Picks::Named(members) = selection.picks else {
+                        panic!("expected named picks")
+                    };
+                    let pick = &members.as_slice()[0];
+                    assert!(pick.resolved.is_none());
+                    assert_eq!(pick.witness, Some(Witness::default()));
+                    assert!(pick.native.is_some());
+                }
             },
         );
-        let scope = &document.records.design_parameter_scopes[0];
-        for usage in [
-            DesignExtrudeFaceRole::Start,
-            DesignExtrudeFaceRole::Termination,
-        ] {
-            start.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
-                encoding: DesignExtrudeFaceEncoding::Faces,
-                usage,
-            };
-            let selection: cadmpeg_ir::design::selection::SetSelection =
-                read.group_selection(scope, &start).unwrap();
-            assert_eq!(
-                selection.at,
-                Anchor::Pinned(Position::After(Member::Feature(plate_feature.clone())))
-            );
-            let Picks::Named(members) = selection.picks else {
-                panic!("expected named picks")
-            };
-            let pick = &members.as_slice()[0];
-            assert!(pick.resolved.is_none());
-            assert_eq!(pick.witness, Some(Witness::default()));
-            assert!(pick.native.is_some());
-        }
     }
 
     #[test]
     fn start_face_without_a_stored_preceding_state_keeps_the_entering_anchor() {
-        let mut stored = scope(DesignScopePayload::Extrude(Some(
-            DesignExtrudeScope::default(),
-        )));
-        stored
-            .try_edit(|draft| {
-                draft.previous_history_state_id = Some(4);
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
-        stored.input_states = vec![state(
-            4,
-            vec![DesignInputEntity {
-                entity: DesignGroupEntity::Face,
-                slot: 7,
-                witness: Witness::default(),
-                reversed: false,
-                plain_edge: false,
-            }],
-        )];
+        let stored = face_extrude_after_state_4();
         let mut document = Document::new([stored]);
         document
             .records
             .design_face_operands
             .push(face_operand(121, 7));
-        let mut start = group(1, 120, &[121], DesignOperandRole::FACES);
-        start.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
-            encoding: DesignExtrudeFaceEncoding::Faces,
-            usage: DesignExtrudeFaceRole::Start,
-        };
-        let root = crate::tree::file_root_id();
-        let definitions = BTreeMap::from([(String::new(), root.clone())]);
-        let spanned = BTreeSet::from([root.clone()]);
-        let places = crate::design_v11::joint::Places::new(
-            &[],
-            &[],
-            crate::design::assembly::operand_keys::OperandKeys::new(&[], &[], &[]),
-        );
-        let index = Index::new(
-            &document.records,
-            &document.ir.model.assets,
-            None,
-            (
-                &document.ir.geometry.bodies,
-                &document.ir.geometry.subds,
-                &document.ir.geometry.procedural_surfaces,
-            ),
-            &document.ir.design.features,
-        );
-        let none = BTreeSet::new();
-        let read = Read::new(
-            &index,
-            &document.sketches,
-            &none,
-            Scope {
-                definition: &root,
-                spanned: &spanned,
-                definitions: &definitions,
-                places: &places,
-                inserted: None,
-            },
-        );
-        let scope = &document.records.design_parameter_scopes[0];
-        let selection: cadmpeg_ir::design::selection::SetSelection =
-            read.group_selection(scope, &start).unwrap();
-        let Picks::Named(members) = selection.picks else {
-            panic!("expected named picks")
-        };
-        assert!(members.as_slice()[0].resolved.is_none());
-        assert_eq!(selection.at, Anchor::Input);
+        let start = start_face_group();
+        with_read(&document, &BTreeSet::new(), |read| {
+            let scope = &document.records.design_parameter_scopes[0];
+            let selection: cadmpeg_ir::design::selection::SetSelection =
+                read.group_selection(scope, &start).unwrap();
+            let Picks::Named(members) = selection.picks else {
+                panic!("expected named picks")
+            };
+            assert!(members.as_slice()[0].resolved.is_none());
+            assert_eq!(selection.at, Anchor::Input);
+        });
     }
 
     #[test]

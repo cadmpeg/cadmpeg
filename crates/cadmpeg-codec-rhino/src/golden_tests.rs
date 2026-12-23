@@ -7,6 +7,7 @@
 //! `inspect` pins the container summary; `decode` pins the IR, losses, and
 //! source fidelity. Shared harness: [`cadmpeg_test_support::golden`].
 
+use cadmpeg_test_support::roundtrip::describe_byte_difference;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use std::collections::BTreeSet;
@@ -112,7 +113,7 @@ fn check_encode_branch(fixtures: &[(String, Vec<u8>)], update: bool) -> Vec<Stri
                         Ok(expected) => failures.push(format!(
                             "fixture `{name}` target {target}: written archive differs from {}: {}",
                             archive.display(),
-                            first_byte_difference(&expected, &written)
+                            describe_byte_difference("golden", &expected, &written)
                         )),
                         Err(error) => failures.push(format!(
                             "fixture `{name}` target {target}: cannot read {} ({error}); regenerate with `{REGENERATE}`",
@@ -168,29 +169,6 @@ fn remove_golden(path: &Path) {
     if path.exists() {
         std::fs::remove_file(path)
             .unwrap_or_else(|error| panic!("remove {}: {error}", path.display()));
-    }
-}
-
-/// Locates the first differing byte, or the length disagreement when one side is
-/// a prefix of the other.
-fn first_byte_difference(expected: &[u8], actual: &[u8]) -> String {
-    match expected
-        .iter()
-        .zip(actual)
-        .position(|(left, right)| left != right)
-    {
-        Some(offset) => format!(
-            "first difference at offset {offset}: golden 0x{:02x}, written 0x{:02x} (lengths {} and {})",
-            expected[offset],
-            actual[offset],
-            expected.len(),
-            actual.len()
-        ),
-        None => format!(
-            "one side is a prefix of the other (lengths {} and {})",
-            expected.len(),
-            actual.len()
-        ),
     }
 }
 

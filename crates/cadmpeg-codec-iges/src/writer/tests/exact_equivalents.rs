@@ -596,15 +596,13 @@ fn a_solid_under_a_reflecting_non_uniform_map_reads_back_outward() {
 
 /// A file of one independent Type 104 hyperbola.
 fn hyperbola_file() -> Vec<u8> {
-    owned_test_file(&[OwnedTestEntity {
-        entity_type: 104,
-        form: 2,
-        label: "HYPERBOL".into(),
-        status: "00000000",
-        parameters:
-            "104,0.25,0,-0.1111111111111111,0,0,-1,0,2,0,3.086161269630487,3.525603580931404;"
-                .into(),
-    }])
+    owned_test_file(&[OwnedTestEntity::new(
+        104,
+        2,
+        "HYPERBOL",
+        "00000000",
+        "104,0.25,0,-0.1111111111111111,0,0,-1,0,2,0,3.086161269630487,3.525603580931404;",
+    )])
 }
 
 /// The solved carrier and the parameter interval of each edge of `ir`.

@@ -18,13 +18,9 @@ use crate::IgesCodec;
 const PARAMETER_COUNT_FIELD: usize = 3;
 
 fn point_file(parameters: &str) -> Vec<u8> {
-    owned_test_file(&[OwnedTestEntity {
-        entity_type: 116,
-        form: 0,
-        label: "POINT".into(),
-        status: "00000000",
-        parameters: parameters.into(),
-    }])
+    owned_test_file(&[OwnedTestEntity::new(
+        116, 0, "POINT", "00000000", parameters,
+    )])
 }
 
 fn parameter_card_offset(bytes: &[u8]) -> usize {
@@ -155,20 +151,8 @@ fn a_first_token_disagreeing_with_the_entity_type_quarantines_the_parameter_data
 #[test]
 fn a_non_null_entity_declaring_zero_cards_gets_a_zero_card_quarantine_record() {
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "POINT".into(),
-            status: "00000000",
-            parameters: "116,1,2,3,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "EMPTY".into(),
-            status: "00000000",
-            parameters: String::new(),
-        },
+        OwnedTestEntity::new(116, 0, "POINT", "00000000", "116,1,2,3,0;"),
+        OwnedTestEntity::new(116, 0, "EMPTY", "00000000", String::new()),
     ]);
 
     let result = decode(bytes);
@@ -270,20 +254,8 @@ fn every_token_defect_names_its_own_failure() {
 #[test]
 fn an_entity_owning_no_card_under_either_rule_is_quarantined() {
     let mut bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "POINT".into(),
-            status: "00000000",
-            parameters: "116,1,2,3,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "ORPHAN".into(),
-            status: "00000000",
-            parameters: "116,4,5,6,0;".into(),
-        },
+        OwnedTestEntity::new(116, 0, "POINT", "00000000", "116,1,2,3,0;"),
+        OwnedTestEntity::new(116, 0, "ORPHAN", "00000000", "116,4,5,6,0;"),
     ]);
     let directory = bytes
         .chunks_exact(81)
@@ -341,20 +313,8 @@ fn a_record_with_no_delimiter_quarantines_the_parameter_data() {
 #[test]
 fn two_declared_ranges_claiming_one_card_quarantine_both_records() {
     let mut bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "FIRST".into(),
-            status: "00000000",
-            parameters: "116,1,2,3,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "SECOND".into(),
-            status: "00000000",
-            parameters: "116,4,5,6,0;".into(),
-        },
+        OwnedTestEntity::new(116, 0, "FIRST", "00000000", "116,1,2,3,0;"),
+        OwnedTestEntity::new(116, 0, "SECOND", "00000000", "116,4,5,6,0;"),
     ]);
     let start_field = bytes
         .chunks_exact(81)

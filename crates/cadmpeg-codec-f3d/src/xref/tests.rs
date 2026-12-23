@@ -1350,24 +1350,8 @@ fn tagged_placement_tail_requires_the_modern_serializer_magic() {
 /// An assembly archive whose design segment holds `placement`, tagged `256`, as
 /// the typed placement record of `part.f3d` under `role`.
 fn paired_design_archive(role: &str, mut placement: Vec<u8>) -> Vec<u8> {
-    let properties =
-        br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
     placement[4..7].copy_from_slice(b"256");
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file("Properties.dat", stored).unwrap();
-    zip.write_all(
-        &(u32::try_from(properties.len()).expect("fixture value fits u32")).to_le_bytes(),
-    )
-    .unwrap();
-    zip.write_all(properties).unwrap();
-    zip.start_file("RedirectionsStream.dat", stored).unwrap();
-    zip.write_all(redirections_json("root.f3d", &[("part.f3d", role)]).as_bytes())
-        .unwrap();
-    zip.start_file("FusionAssetName[Active]/Design1/MetaStream.dat", stored)
-        .unwrap();
-    zip.write_all(&design_metastream_with_records(
+    let meta = design_metastream_with_records(
         &[(
             super::OCCURRENCE_PLACEMENT_TYPE_GUID,
             "",
@@ -1376,12 +1360,8 @@ fn paired_design_archive(role: &str, mut placement: Vec<u8>) -> Vec<u8> {
             &[10],
         )],
         &[(10, 0)],
-    ))
-    .unwrap();
-    zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
-        .unwrap();
-    zip.write_all(&placement).unwrap();
-    zip.finish().unwrap().into_inner()
+    );
+    document_with_streams(role, &meta, &placement)
 }
 
 #[test]

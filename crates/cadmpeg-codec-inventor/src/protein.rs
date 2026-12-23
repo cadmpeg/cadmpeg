@@ -324,16 +324,7 @@ mod tests {
     #[test]
     fn malformed_protein_remains_an_inventory_state() {
         let mut bytes = crate::test_support::test_fixtures::fixture_with_ufrx(&[0; 4]);
-        let entry_start = 512 + 3 * 128;
-        let name = "Protein";
-        bytes[entry_start..entry_start + 64].fill(0);
-        for (index, unit) in name.encode_utf16().enumerate() {
-            let offset = entry_start + index * 2;
-            bytes[offset..offset + 2].copy_from_slice(&unit.to_le_bytes());
-        }
-        let name_len =
-            u16::try_from((name.encode_utf16().count() + 1) * 2).expect("fixture value fits u16");
-        bytes[entry_start + 64..entry_start + 66].copy_from_slice(&name_len.to_le_bytes());
+        crate::test_support::test_fixtures::rename_root_stream(&mut bytes, "Protein");
         let arena = DecodeArena::new();
         let (setup, root) =
             DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
@@ -358,7 +349,7 @@ mod tests {
             );
             assert!(matches!(parse_stream(ctx, root), Ok(ParsedProtein::Empty)));
         });
-        let zip = zip_entries(&[("Schemas/ExampleSchema.xml", b"synthetic")]);
+        let zip = zip_fixture::stored_archive(&[("Schemas/ExampleSchema.xml", b"synthetic")]);
         let mut bytes = (u32::try_from(zip.len()).expect("fixture value fits u32"))
             .to_le_bytes()
             .to_vec();
@@ -409,7 +400,7 @@ mod tests {
     /// A Protein stream: the length of a ZIP package of `entries`, then the
     /// package.
     fn package_stream(entries: &[(&str, &[u8])]) -> Vec<u8> {
-        length_prefixed(&zip_entries(entries))
+        length_prefixed(&zip_fixture::stored_archive(entries))
     }
 
     /// A Protein stream that holds the ZIP package `zip`.
@@ -564,14 +555,5 @@ mod tests {
         let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default())
             .expect("synthetic Protein stream fits policy");
         test(&ctx, root);
-    }
-
-    fn zip_entries(entries: &[(&str, &[u8])]) -> Vec<u8> {
-        zip_fixture::archive(
-            &entries
-                .iter()
-                .map(|(name, bytes)| zip_fixture::RawEntry::stored(name, bytes))
-                .collect::<Vec<_>>(),
-        )
     }
 }

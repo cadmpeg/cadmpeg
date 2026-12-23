@@ -867,13 +867,7 @@ fn decode_at(
 
 /// The `decode/depth.not-delivered` losses of `result`.
 fn depth_losses(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<&str> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == "decode/depth.not-delivered")
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged(&result.report().losses, "decode/depth.not-delivered")
 }
 
 /// A decode at geometry depth leaves out the joints, which are design
@@ -1676,12 +1670,7 @@ const MESH_RIG: &str = "#usda 1.0\ndef Xform \"Rig\"\n{\n    def Mesh \"Base\" (
 
 /// The `export:value.unwritable` notes of `report`.
 fn unwritable(report: &cadmpeg_ir::report::export::ExportReport) -> Vec<&str> {
-    report
-        .losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == "export/value.unwritable")
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged(&report.losses, "export/value.unwritable")
 }
 
 /// A joint whose body prim is left out for a point past the binary32 range

@@ -742,22 +742,11 @@ fn coverage_losses(ir: &CadIr, coverage: ArenaCoverage) -> Vec<crate::report::lo
 
 fn design_parameter(key: &str) -> crate::design::parameter::DesignParameter {
     crate::design::parameter::DesignParameter {
-        id: crate::design::ids::ParameterId::mint(format!("test:design:parameter#{key}")).unwrap(),
-        scope: crate::ids::ProductDefinitionId::mint("test:model:definition#1").unwrap(),
-        owner: None,
-        position: None,
-        name: None,
-        kind: None,
-        unit: None,
         definition: crate::design::parameter::ParameterDefinition::Unset,
-        value: None,
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: std::collections::BTreeMap::new(),
-        source_settings: std::collections::BTreeMap::new(),
-        native_ref: None,
+        ..crate::test_support::driven_parameter(
+            crate::design::ids::ParameterId::mint(format!("test:design:parameter#{key}")).unwrap(),
+            crate::ids::ProductDefinitionId::mint("test:model:definition#1").unwrap(),
+        )
     }
 }
 

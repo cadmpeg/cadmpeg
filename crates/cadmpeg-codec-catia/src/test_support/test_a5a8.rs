@@ -231,13 +231,17 @@ pub(crate) fn a5_pcurve_stream_with_count(count: u32) -> Vec<u8> {
     record
 }
 
-pub(crate) fn a6_pcurve_stream() -> Vec<u8> {
-    let narrow = a5_pcurve_stream();
-    let mut wide = vec![0xa6, 0x03, 0x20];
+/// The `0xa6` form of an `0xa5` record, of record code `code`.
+fn widened(narrow: &[u8], code: u8) -> Vec<u8> {
+    let mut wide = vec![0xa6, 0x03, code];
     wide.extend_from_slice(&narrow[3..7]);
     wide.extend_from_slice(&[0x05, 0x00]);
     wide.extend_from_slice(&narrow[8..]);
     wide
+}
+
+pub(crate) fn a6_pcurve_stream() -> Vec<u8> {
+    widened(&a5_pcurve_stream(), 0x20)
 }
 
 pub(crate) fn a5_pcurve_stream_with_uv(u: [f64; 2], v: [f64; 2]) -> Vec<u8> {
@@ -326,12 +330,7 @@ pub(crate) fn a5_surface_stream() -> Vec<u8> {
 }
 
 pub(crate) fn a6_surface_stream() -> Vec<u8> {
-    let narrow = a5_surface_stream();
-    let mut wide = vec![0xa6, 0x03, 0x34];
-    wide.extend_from_slice(&narrow[3..7]);
-    wide.extend_from_slice(&[0x05, 0x00]);
-    wide.extend_from_slice(&narrow[8..]);
-    wide
+    widened(&a5_surface_stream(), 0x34)
 }
 
 pub(super) fn a5_surface_stream_with_poles(poles: [[f64; 3]; 4]) -> Vec<u8> {
@@ -487,12 +486,7 @@ pub(crate) fn a5_freeform_curve_stream_with_count(count: u32) -> Vec<u8> {
 }
 
 pub(crate) fn a6_freeform_curve_stream() -> Vec<u8> {
-    let narrow = a5_freeform_curve_stream();
-    let mut wide = vec![0xa6, 0x03, 0x32];
-    wide.extend_from_slice(&narrow[3..7]);
-    wide.extend_from_slice(&[0x05, 0x00]);
-    wide.extend_from_slice(&narrow[8..]);
-    wide
+    widened(&a5_freeform_curve_stream(), 0x32)
 }
 
 pub(crate) fn a5_guide_curve_stream() -> Vec<u8> {

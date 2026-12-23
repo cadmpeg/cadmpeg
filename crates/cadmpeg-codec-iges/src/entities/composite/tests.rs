@@ -11,13 +11,9 @@ use crate::test_support::{
     GLOBAL_V4_0, GLOBAL_V5_0,
 };
 
-use std::io::Cursor;
-
 use cadmpeg_core::decode::DecodeArena;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::decode::DecodePolicy;
-use cadmpeg_ir::codec::Codec;
-use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -40,7 +36,6 @@ use crate::test_support::test_owned::owned_test_file;
 use crate::test_support::test_owned::owned_test_file_with_global;
 use crate::test_support::test_owned::owned_test_file_with_global_and_directory_fields;
 use crate::test_support::test_owned::OwnedTestEntity;
-use crate::IgesCodec;
 
 #[test]
 fn composite_degradation_reasons_render_at_the_admitted_loss_boundary() {
@@ -355,35 +350,18 @@ fn decode_rejects_a_zero_v4_composite_line_font() {
 #[test]
 fn decode_rejects_a_single_v4_composite_constituent() {
     const GLOBAL_V4: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file_with_global_and_directory_fields(
-                &[
-                    OwnedTestEntity {
-                        entity_type: 110,
-                        form: 0,
-                        label: "CHILD".into(),
-                        status: "00010000",
-                        parameters: "110,0,0,0,1,0,0;".into(),
-                    },
-                    OwnedTestEntity {
-                        entity_type: 102,
-                        form: 0,
-                        label: "COMPOSIT".into(),
-                        status: "00000000",
-                        parameters: "102,1,1;".into(),
-                    },
-                ],
-                GLOBAL_V4,
-                &[],
-                &[(1, 1), (3, 1)],
-                &[],
-                &[],
-                &[],
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file_with_global_and_directory_fields(
+        &[
+            OwnedTestEntity::new(110, 0, "CHILD", "00010000", "110,0,0,0,1,0,0;"),
+            OwnedTestEntity::new(102, 0, "COMPOSIT", "00000000", "102,1,1;"),
+        ],
+        GLOBAL_V4,
+        &[],
+        &[(1, 1), (3, 1)],
+        &[],
+        &[],
+        &[],
+    ));
 
     assert!(result.ir().geometry.procedural_curves.is_empty());
     assert_eq!(
@@ -400,41 +378,12 @@ fn decode_rejects_a_single_v4_composite_constituent() {
 #[test]
 fn degraded_composite_transitions_describe_the_next_joint() {
     let entities = [
-        OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "FIRST".into(),
-            status: "00010000",
-            parameters: "110,0,0,0,1,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "SECOND".into(),
-            status: "00010000",
-            parameters: "110,1,0,0,1,1,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "THIRD".into(),
-            status: "00010000",
-            parameters: "110,2,1,0,0,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 102,
-            form: 0,
-            label: "COMPOSIT".into(),
-            status: "00000000",
-            parameters: "102,3,1,3,5;".into(),
-        },
+        OwnedTestEntity::new(110, 0, "FIRST", "00010000", "110,0,0,0,1,0,0;"),
+        OwnedTestEntity::new(110, 0, "SECOND", "00010000", "110,1,0,0,1,1,0;"),
+        OwnedTestEntity::new(110, 0, "THIRD", "00010000", "110,2,1,0,0,0,0;"),
+        OwnedTestEntity::new(102, 0, "COMPOSIT", "00000000", "102,3,1,3,5;"),
     ];
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&entities)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(owned_test_file(&entities));
     let transitions = decoded
         .ir()
         .geometry

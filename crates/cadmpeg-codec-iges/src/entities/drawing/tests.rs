@@ -216,42 +216,19 @@ fn decode_drawing_directory_case(
     } else {
         (EMPTY, EMPTY, EMPTY, EMPTY)
     };
-    IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file_with_global_and_directory_fields(
-                &[
-                    OwnedTestEntity {
-                        entity_type: 410,
-                        form: 0,
-                        label: "VIEW".into(),
-                        status: "00020200",
-                        parameters: "410,1,1,0,0,0,0,0,0;".into(),
-                    },
-                    OwnedTestEntity {
-                        entity_type: 116,
-                        form: 0,
-                        label: "NOTELOC".into(),
-                        status: "00010100",
-                        parameters: "116,5,6,0,0;".into(),
-                    },
-                    OwnedTestEntity {
-                        entity_type: 404,
-                        form: 0,
-                        label: "DRAWING".into(),
-                        status: drawing_status,
-                        parameters: "404,1,1,10,20,1,3;".into(),
-                    },
-                ],
-                global,
-                fields.0,
-                fields.1,
-                EMPTY,
-                fields.2,
-                fields.3,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap()
+    decode(owned_test_file_with_global_and_directory_fields(
+        &[
+            OwnedTestEntity::new(410, 0, "VIEW", "00020200", "410,1,1,0,0,0,0,0,0;"),
+            OwnedTestEntity::new(116, 0, "NOTELOC", "00010100", "116,5,6,0,0;"),
+            OwnedTestEntity::new(404, 0, "DRAWING", drawing_status, "404,1,1,10,20,1,3;"),
+        ],
+        global,
+        fields.0,
+        fields.1,
+        EMPTY,
+        fields.2,
+        fields.3,
+    ))
 }
 
 #[test]
@@ -299,30 +276,13 @@ fn decode_view_visibility_use_flag_follows_v4_and_v5_rules() {
     const GLOBAL_V4: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
     const GLOBAL_V5_0: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
     let decode = |global: &[u8], status: &'static str| {
-        IgesCodec
-            .decode(
-                &mut Cursor::new(owned_test_file_with_global(
-                    &[
-                        OwnedTestEntity {
-                            entity_type: 410,
-                            form: 0,
-                            label: "VIEW".into(),
-                            status: "00000100",
-                            parameters: "410,1,1,0,0,0,0,0,0,1,3,0;".into(),
-                        },
-                        OwnedTestEntity {
-                            entity_type: 402,
-                            form: 3,
-                            label: "VISIBLE".into(),
-                            status,
-                            parameters: "402,1,0,1;".into(),
-                        },
-                    ],
-                    global,
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap()
+        decode(owned_test_file_with_global(
+            &[
+                OwnedTestEntity::new(410, 0, "VIEW", "00000100", "410,1,1,0,0,0,0,0,0,1,3,0;"),
+                OwnedTestEntity::new(402, 3, "VISIBLE", status, "402,1,0,1;"),
+            ],
+            global,
+        ))
     };
 
     let v4 = decode(GLOBAL_V4, "00000200");
@@ -353,75 +313,46 @@ fn decode_quarantines_presentation_entities_with_invalid_directory_contracts() {
     let cases = [
         (
             "drawing",
-            vec![OwnedTestEntity {
-                entity_type: 404,
-                form: 1,
-                label: "DRAWING".into(),
-                status: "00000000",
-                parameters: "404,1,1,0,0,0;".into(),
-            }],
+            vec![OwnedTestEntity::new(
+                404,
+                1,
+                "DRAWING",
+                "00000000",
+                "404,1,1,0,0,0;",
+            )],
             "directory_entry:D1",
         ),
         (
             "view",
-            vec![OwnedTestEntity {
-                entity_type: 410,
-                form: 0,
-                label: "VIEW".into(),
-                status: "00000000",
-                parameters: "410,1,1,0,0,0,0,0,0;".into(),
-            }],
+            vec![OwnedTestEntity::new(
+                410,
+                0,
+                "VIEW",
+                "00000000",
+                "410,1,1,0,0,0,0,0,0;",
+            )],
             "directory_entry:D1",
         ),
         (
             "segmented visibility",
             vec![
-                OwnedTestEntity {
-                    entity_type: 410,
-                    form: 0,
-                    label: "VIEW".into(),
-                    status: "00000100",
-                    parameters: "410,1,1,0,0,0,0,0,0;".into(),
-                },
-                OwnedTestEntity {
-                    entity_type: 402,
-                    form: 19,
-                    label: "SEGMENTS".into(),
-                    status: "00010000",
-                    parameters: "402,1,1,0.5,0,,,1;".into(),
-                },
+                OwnedTestEntity::new(410, 0, "VIEW", "00000100", "410,1,1,0,0,0,0,0,0;"),
+                OwnedTestEntity::new(402, 19, "SEGMENTS", "00010000", "402,1,1,0.5,0,,,1;"),
             ],
             "directory_entry:D3",
         ),
         (
             "view visibility",
             vec![
-                OwnedTestEntity {
-                    entity_type: 410,
-                    form: 0,
-                    label: "VIEW".into(),
-                    status: "00000100",
-                    parameters: "410,1,1,0,0,0,0,0,0,1,3,0;".into(),
-                },
-                OwnedTestEntity {
-                    entity_type: 402,
-                    form: 3,
-                    label: "VISIBLE".into(),
-                    status: "00010000",
-                    parameters: "402,1,0,1;".into(),
-                },
+                OwnedTestEntity::new(410, 0, "VIEW", "00000100", "410,1,1,0,0,0,0,0,0,1,3,0;"),
+                OwnedTestEntity::new(402, 3, "VISIBLE", "00010000", "402,1,0,1;"),
             ],
             "directory_entry:D3",
         ),
     ];
 
     for (kind, entities, expected_tag) in cases {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(owned_test_file(&entities)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(owned_test_file(&entities));
         let losses = result
             .report()
             .losses
@@ -605,12 +536,7 @@ fn decode_rejects_out_of_table_segmented_display_flag() {
 
 #[test]
 fn decode_applies_defaults_and_accepts_zero_text_box_dimensions() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(defaulted_text_and_view_fields_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(defaulted_text_and_view_fields_file());
     assert!(
         result.report().losses.iter().all(|loss| {
             loss.code == IgesLossCode::ViewScaleUnitAssumed.kind()
@@ -656,24 +582,10 @@ fn decode_types_view_visibility_and_display_overrides() {
 fn decode_view_visibility_defaults_omitted_entity_count_and_color() {
     for (form, parameters) in [(3, "402,1,,1;"), (4, "402,1,,1,1,0,,1;")] {
         let bytes = owned_test_file(&[
-            OwnedTestEntity {
-                entity_type: 410,
-                form: 0,
-                label: "VIEW".into(),
-                status: "00000100",
-                parameters: "410,1,1,0,0,0,0,0,0,1,3,0;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 402,
-                form,
-                label: "VISIBLE".into(),
-                status: "00000100",
-                parameters: parameters.into(),
-            },
+            OwnedTestEntity::new(410, 0, "VIEW", "00000100", "410,1,1,0,0,0,0,0,0,1,3,0;"),
+            OwnedTestEntity::new(402, form, "VISIBLE", "00000100", parameters),
         ]);
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(bytes);
         let visibility =
             &result.ir().native.namespace_any("iges").unwrap().arenas()["view_visibility"];
         let fields = visibility[0].fields().unwrap();
@@ -705,30 +617,13 @@ fn decode_view_visibility_entity_count_requirement_follows_dialect() {
     const GLOBAL_V4: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
     const GLOBAL_V5_0: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
     let decode = |global: &[u8], visible_parameters: &str| {
-        IgesCodec
-            .decode(
-                &mut Cursor::new(owned_test_file_with_global(
-                    &[
-                        OwnedTestEntity {
-                            entity_type: 410,
-                            form: 0,
-                            label: "VIEW".into(),
-                            status: "00000100",
-                            parameters: "410,1,1,0,0,0,0,0,0,1,3,0;".into(),
-                        },
-                        OwnedTestEntity {
-                            entity_type: 402,
-                            form: 3,
-                            label: "VISIBLE".into(),
-                            status: "00000100",
-                            parameters: visible_parameters.into(),
-                        },
-                    ],
-                    global,
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap()
+        decode(owned_test_file_with_global(
+            &[
+                OwnedTestEntity::new(410, 0, "VIEW", "00000100", "410,1,1,0,0,0,0,0,0,1,3,0;"),
+                OwnedTestEntity::new(402, 3, "VISIBLE", "00000100", visible_parameters),
+            ],
+            global,
+        ))
     };
 
     let v4 = decode(GLOBAL_V4, "402,1,,1;");
@@ -917,12 +812,9 @@ fn view_of(drawing: &Drawing) -> &View {
 
 /// The messages of the losses of `result` with the code `code`.
 fn messages(result: &DecodeResult, code: IgesLossCode) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.clone())
+    cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.kind())
+        .into_iter()
+        .map(str::to_owned)
         .collect()
 }
 
@@ -1165,20 +1057,11 @@ fn a_model_whose_entity_budget_has_no_room_for_its_drawings_decodes_without_them
 
 #[test]
 fn a_view_that_drawings_of_different_units_place_states_no_scale() {
-    let property = |form, parameters: &str| OwnedTestEntity {
-        entity_type: 406,
-        form,
-        label: "PROPERTY".into(),
-        status: "00010000",
-        parameters: parameters.into(),
+    let property = |form, parameters: &str| {
+        OwnedTestEntity::new(406, form, "PROPERTY", "00010000", parameters)
     };
-    let drawing = |parameters: &str| OwnedTestEntity {
-        entity_type: 404,
-        form: 0,
-        label: "DRAWING".into(),
-        status: "00000100",
-        parameters: parameters.into(),
-    };
+    let drawing =
+        |parameters: &str| OwnedTestEntity::new(404, 0, "DRAWING", "00000100", parameters);
     let result = decode(owned_test_file(&[
         placed_view(),
         property(17, "406,2,1,2HIN;"),
@@ -1304,13 +1187,7 @@ fn a_units_property_that_does_not_read_states_no_placement() {
 fn an_omitted_form_1_angle_is_no_rotation() {
     let result = decode(owned_test_file(&[
         placed_view(),
-        OwnedTestEntity {
-            entity_type: 404,
-            form: 1,
-            label: "DRAWING".into(),
-            status: "00000100",
-            parameters: "404,1,1,10,20,,0;".into(),
-        },
+        OwnedTestEntity::new(404, 1, "DRAWING", "00000100", "404,1,1,10,20,,0;"),
     ]));
     let sheet = sheet_of(drawing_record(&result, "iges:model:drawing#D3"));
     assert_eq!(

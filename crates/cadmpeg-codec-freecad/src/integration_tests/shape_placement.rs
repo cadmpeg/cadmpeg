@@ -18,13 +18,13 @@ const EPS_COORDINATE: f64 = 1.0e-9;
 
 /// An object's placement, written both as its `Placement` property and as the
 /// root location of its stored shape, which carries the same frame.
-struct Frame {
-    position: [f64; 3],
-    quarter_turn: bool,
+pub(super) struct Frame {
+    pub(super) position: [f64; 3],
+    pub(super) quarter_turn: bool,
 }
 
 impl Frame {
-    fn property(&self, name: &str) -> String {
+    pub(super) fn property(&self, name: &str) -> String {
         let [x, y, z] = self.position;
         let qz = usize::from(self.quarter_turn);
         format!(
@@ -39,7 +39,7 @@ impl Frame {
     }
 }
 
-fn located_vertex(frame: &Frame, local: [f64; 3]) -> String {
+pub(super) fn located_vertex(frame: &Frame, local: [f64; 3]) -> String {
     let [x, y, z] = local;
     format!(
         "CASCADE Topology V1, (c) Matra-Datavision\nLocations 1\n1\n{}Curve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 1\nVe 0.001 {x} {y} {z} 0 0 1001000 *\n+1 1",
@@ -47,7 +47,7 @@ fn located_vertex(frame: &Frame, local: [f64; 3]) -> String {
     )
 }
 
-fn shape(object: &str) -> String {
+pub(super) fn shape(object: &str) -> String {
     format!(
         r#"<Property name="Shape" type="Part::PropertyPartShape"><Part file="{object}.Shape.brp"/></Property>"#
     )
@@ -57,9 +57,9 @@ fn decode(objects: &[(&str, &str, Vec<String>)], payloads: &[(String, String)]) 
     decode_result(objects, payloads).ir().clone()
 }
 
-fn decode_result(
+pub(super) fn decode_result(
     objects: &[(&str, &str, Vec<String>)],
-    payloads: &[(String, String)],
+    payloads: &[(impl AsRef<str>, impl AsRef<[u8]>)],
 ) -> cadmpeg_ir::DecodeResult {
     let mut declarations = String::new();
     let mut data = String::new();
@@ -82,7 +82,7 @@ fn decode_result(
     entries.extend(
         payloads
             .iter()
-            .map(|(name, brep)| (name.as_str(), brep.as_bytes())),
+            .map(|(name, brep)| (name.as_ref(), brep.as_ref())),
     );
     FcstdCodec
         .decode(
@@ -95,7 +95,7 @@ fn decode_result(
 /// Every world position of each payload's vertex: the placement of each
 /// instance that shows its body, walking occurrences from the root
 /// definitions, then the body transform, then the stored point.
-fn world_vertices(ir: &CadIr) -> HashMap<String, Vec<[f64; 3]>> {
+pub(super) fn world_vertices(ir: &CadIr) -> HashMap<String, Vec<[f64; 3]>> {
     let definitions = ir
         .model
         .product_definitions
@@ -169,7 +169,11 @@ fn world_vertices(ir: &CadIr) -> HashMap<String, Vec<[f64; 3]>> {
     world
 }
 
-fn assert_world(world: &HashMap<String, Vec<[f64; 3]>>, payload: &str, expected: &[[f64; 3]]) {
+pub(super) fn assert_world(
+    world: &HashMap<String, Vec<[f64; 3]>>,
+    payload: &str,
+    expected: &[[f64; 3]],
+) {
     let actual = &world[payload];
     let mut expected = expected.to_vec();
     expected.sort_by(|a, b| a.partial_cmp(b).expect("finite"));

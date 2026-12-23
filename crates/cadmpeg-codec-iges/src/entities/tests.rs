@@ -70,13 +70,13 @@ fn invalid_entity_parameters_report_projection_losses() {
         (212, 0, "212,0;", "text count"),
     ];
     for (entity_type, form, parameters, reason) in cases {
-        let bytes = owned_test_file(&[OwnedTestEntity {
+        let bytes = owned_test_file(&[OwnedTestEntity::new(
             entity_type,
             form,
-            label: "INVALID".into(),
-            status: "00000000",
-            parameters: parameters.into(),
-        }]);
+            "INVALID",
+            "00000000",
+            parameters,
+        )]);
         let result = crate::IgesCodec
             .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
             .unwrap();

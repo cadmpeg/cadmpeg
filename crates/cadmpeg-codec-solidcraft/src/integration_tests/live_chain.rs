@@ -6,6 +6,7 @@
 //! stated method that is not that replay is refused.
 
 use cadmpeg_test_support::solidcraft::feature;
+use cadmpeg_test_support::solidcraft::rectangle;
 use std::io::Cursor;
 use std::process::Command;
 
@@ -136,39 +137,12 @@ fn origin(name: &str) -> Value {
     json!({"type": "origin", "name": name})
 }
 
-fn rectangle(id: u64, name: &str, plane: Value, corners: [[f64; 2]; 4]) -> Value {
-    let mut feature = json!({
-        "id": id,
-        "name": name,
-        "suppressed": false,
-        "type": "sketch",
-        "sketch": {
-            "points": [
-                {"id": "origin", "pos": [0.0, 0.0]},
-                {"id": "p1", "pos": corners[0]},
-                {"id": "p2", "pos": corners[1]},
-                {"id": "p3", "pos": corners[2]},
-                {"id": "p4", "pos": corners[3]}
-            ],
-            "curves": [
-                {"id": "c1", "type": "line", "a": 1, "b": 2},
-                {"id": "c2", "type": "line", "a": 2, "b": 3},
-                {"id": "c3", "type": "line", "a": 3, "b": 4},
-                {"id": "c4", "type": "line", "a": 4, "b": 1}
-            ],
-            "constraints": []
-        }
-    });
-    feature["plane"] = plane;
-    feature
-}
-
 fn plate(width: f64, depth: f64, height: &str) -> Vec<Value> {
     vec![
         rectangle(
             1,
             "SketchBase",
-            origin("XY"),
+            &origin("XY"),
             [[0.0, 0.0], [width, 0.0], [width, depth], [0.0, depth]],
         ),
         json!({
@@ -203,7 +177,7 @@ fn split_face_chain_keeps_live_parameters_and_the_face_role() {
             rectangle(
                 1,
                 "Sketch1",
-                origin("XY"),
+                &origin("XY"),
                 [[0.0, 0.0], [40.0, 0.0], [40.0, 30.0], [0.0, 30.0]],
             ),
             json!({
@@ -224,7 +198,7 @@ fn split_face_chain_keeps_live_parameters_and_the_face_role() {
             rectangle(
                 5,
                 "Sketch2",
-                json!({
+                &json!({
                     "type": "face",
                     "plane": {
                         "origin": [20.0, 25.0, 10.0],
@@ -269,7 +243,7 @@ fn split_face_chain_keeps_live_parameters_and_the_face_role() {
             rectangle(
                 8,
                 "Sketch3",
-                origin("XY"),
+                &origin("XY"),
                 [[100.0, 0.0], [108.0, 0.0], [108.0, 8.0], [100.0, 8.0]],
             ),
             json!({
@@ -542,7 +516,7 @@ fn cut_pattern(name: &str, extent: &Value) -> Value {
     features.push(rectangle(
         3,
         "SketchCut",
-        origin("XY"),
+        &origin("XY"),
         [[10.0, 10.0], [18.0, 10.0], [18.0, 18.0], [10.0, 18.0]],
     ));
     features.push(json!({
@@ -592,7 +566,7 @@ fn stepped_blind_cut() -> Value {
         rectangle(
             1,
             "SketchBase",
-            origin("XY"),
+            &origin("XY"),
             [[0.0, 0.0], [80.0, 0.0], [80.0, 40.0], [0.0, 40.0]],
         ),
         json!({
@@ -603,7 +577,7 @@ fn stepped_blind_cut() -> Value {
         rectangle(
             3,
             "SketchPad",
-            origin("XY"),
+            &origin("XY"),
             [[0.0, 0.0], [40.0, 0.0], [40.0, 40.0], [0.0, 40.0]],
         ),
         json!({
@@ -615,7 +589,7 @@ fn stepped_blind_cut() -> Value {
         rectangle(
             5,
             "SketchCut",
-            json!({"type": "offset", "base": {"type": "origin", "name": "XY"}, "distance": "20 mm"}),
+            &json!({"type": "offset", "base": {"type": "origin", "name": "XY"}, "distance": "20 mm"}),
             [[6.0, 16.0], [14.0, 16.0], [14.0, 24.0], [6.0, 24.0]],
         ),
         json!({

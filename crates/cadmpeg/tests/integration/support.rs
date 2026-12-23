@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fixture builders shared by the CLI test groups.
 
+use std::collections::BTreeSet;
 use std::fs;
 #[cfg(feature = "fcstd")]
 use std::io::Write;
 
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::examples::unit_cube;
+use cadmpeg_ir::ids::ProductDefinitionId;
 
 /// The path of a committed corpus file, from its path below `corpus/`.
 #[cfg(any(
@@ -39,23 +43,32 @@ pub(crate) fn invalid_cube() -> cadmpeg_ir::CadIr {
     ir
 }
 
+/// A configuration of `scope` named `name` that overrides nothing.
+pub(crate) fn configuration(
+    id: ConfigurationId,
+    scope: &ProductDefinitionId,
+    name: &str,
+) -> DesignConfiguration {
+    DesignConfiguration {
+        id,
+        scope: scope.clone(),
+        name: NonBlankString::new(name.to_owned()),
+        position: None,
+        parent: None,
+        comment: None,
+        overrides: Overrides::default(),
+        active_arrangements: BTreeSet::new(),
+        materials: Vec::new(),
+        unstated: None,
+        native_ref: None,
+    }
+}
+
 /// A feature with a name and an operation and no other stated property.
 pub(crate) fn bare_feature(id: FeatureId, name: &str, operation: FeatureOperation) -> Feature {
     Feature {
-        id,
         name: Some(name.to_owned()),
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
+        ..cadmpeg_test_support::design::bare_feature(id, operation)
     }
 }
 

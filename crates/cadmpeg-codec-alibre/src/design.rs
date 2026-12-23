@@ -74,7 +74,7 @@ fn invalid(what: &str) -> CodecError {
     CodecError::malformed(format_args!("STEP_DATA feature model: {what}"))
 }
 
-fn mint<I: TryFrom<String, Error = cadmpeg_ir::ids::IdentityError>>(
+pub(crate) fn mint<I: TryFrom<String, Error = cadmpeg_ir::ids::IdentityError>>(
     kind: &str,
     record: impl std::fmt::Display,
 ) -> Result<I, CodecError> {

@@ -6,13 +6,7 @@ use crate::test_support::test_owned::{
 };
 
 fn native_entity(entity_type: i64, form: i64, parameters: &str) -> OwnedTestEntity {
-    OwnedTestEntity {
-        entity_type,
-        form,
-        label: "NATIVE".into(),
-        status: "00000000",
-        parameters: parameters.into(),
-    }
+    OwnedTestEntity::new(entity_type, form, "NATIVE", "00000000", parameters)
 }
 
 fn assert_native_arena(bytes: &[u8], arena: &str) {

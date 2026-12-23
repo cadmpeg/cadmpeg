@@ -83,22 +83,7 @@ impl CatiaNative {
     /// Decode CATIA-native records directly from a synthesized record source.
     #[must_use]
     pub(crate) fn decode(bytes: &[u8]) -> Self {
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            bytes,
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .expect("test source fits the service profile");
-        let sources = [vec![crate::wire::records::SourceExtent::whole(bytes)]];
-        Self::decode_with_record_sources(
-            &ctx,
-            bytes,
-            &sources,
-            &crate::families::consolidated::records::EdgeBlockCache::default(),
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-        .expect("decode the records")
+        Self::decode_with_record_ranges(bytes, std::slice::from_ref(&(0..bytes.len())))
     }
 
     /// Load the typed CATIA namespace from generic native arenas.

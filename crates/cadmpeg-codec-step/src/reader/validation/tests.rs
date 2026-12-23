@@ -14,7 +14,7 @@ use cadmpeg_ir::CadIr;
 
 use crate::test_support::exchange::{decode_inline, decode_inline_with_options, decode_source};
 use crate::test_support::validated_part::{part, validation_property, Item, PartBody};
-use crate::test_support::{assert_valid, reports_loss};
+use crate::test_support::{assert_valid, reports_loss, retains_record_number};
 use crate::StepCodec;
 
 const CUBE: PartBody = PartBody::Solid {
@@ -129,15 +129,9 @@ fn direct_area_and_volume_unit_subtypes_scale_validation_measures() {
         [DeclaredQuantity::Volume { value: scalar(0.0) }]
     );
     assert!(!reports_loss(result.report(), "unit scale did not resolve"));
-    let unknowns = result
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown records");
     for id in [44, 53, 55, 56] {
         assert!(
-            !unknowns
-                .iter()
-                .any(|record| record.id.as_str().ends_with(&format!("#{id}"))),
+            !retains_record_number(result.ir(), id),
             "validation unit carrier #{id} was not typed"
         );
     }

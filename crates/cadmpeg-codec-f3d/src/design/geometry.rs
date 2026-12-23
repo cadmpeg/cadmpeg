@@ -17,6 +17,7 @@ use crate::records::{
 use cadmpeg_core::decode::AtomicWorkPool;
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::{Point2, Point3};
@@ -464,6 +465,18 @@ impl ProfileGeometryWork {
             .borrow_mut()
             .clone_from(&self.shared_arrangements.borrow());
         work
+    }
+
+    /// Note for the open selection each search that `other`, a tracker with a
+    /// budget of its own, skipped at a work cap.
+    pub(super) fn note_skips_of(&self, other: &Self) {
+        for (flag, skipped) in [
+            (&self.arrangement_skipped, &other.arrangement_skipped),
+            (&self.crossing_run_skipped, &other.crossing_run_skipped),
+            (&self.densification_skipped, &other.densification_skipped),
+        ] {
+            flag.set(flag.get() || skipped.get());
+        }
     }
 
     pub(crate) fn with_arrangement_work(limit: usize) -> Self {
@@ -2204,6 +2217,7 @@ pub(super) fn arrangement_regions_matching_member_rings(
         MemberRings {
             uses: rings,
             counted: None,
+            every_ring_counted: false,
             later: &HashSet::new(),
         },
         unnamed,
@@ -2245,9 +2259,42 @@ pub(super) fn arrangement_regions_matching_counted_rings(
         MemberRings {
             uses: &uses,
             counted: Some(rings),
+            every_ring_counted: false,
             later,
         },
         unnamed,
+        tolerance,
+        work,
+        ctx,
+    )
+}
+
+/// The regions that counted member rings select in the arrangement of `own`,
+/// the curves of the rings themselves. Every member names its piece of the
+/// partition of its ring.
+pub(super) fn arrangement_regions_of_own_rings(
+    sketch: &crate::design::sketches::Sketch,
+    own: &[crate::design::sketches::SketchEntity],
+    rings: &CountedMemberRings,
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<MemberRingRegions>, CodecError> {
+    let uses = rings
+        .iter()
+        .map(|ring| ring.iter().map(|(use_, _)| use_.clone()).collect())
+        .collect::<Vec<Vec<_>>>();
+    let none = HashSet::new();
+    member_ring_regions(
+        sketch,
+        own,
+        MemberRings {
+            uses: &uses,
+            counted: Some(rings),
+            every_ring_counted: true,
+            later: &none,
+        },
+        &none,
         tolerance,
         work,
         ctx,
@@ -2597,6 +2644,7 @@ pub(super) fn arrangement_regions_matching_counted_named_rings(
         MemberRings {
             uses: &uses,
             counted: Some(rings),
+            every_ring_counted: false,
             later: &HashSet::new(),
         },
         &HashSet::new(),
@@ -2621,6 +2669,7 @@ fn member_ring_regions(
     MemberRings {
         uses: rings,
         counted,
+        every_ring_counted,
         later,
     }: MemberRings<'_>,
     unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
@@ -2662,6 +2711,7 @@ fn member_ring_regions(
     let rings = MemberRings {
         uses: rings,
         counted,
+        every_ring_counted,
         later,
     };
     if let Some(selected) = match_member_rings(
@@ -2769,6 +2819,7 @@ fn match_member_rings(
     MemberRings {
         uses: rings,
         counted,
+        every_ring_counted,
         later,
     }: MemberRings<'_>,
     unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
@@ -2871,7 +2922,10 @@ fn match_member_rings(
                 if !ring_matched {
                     continue;
                 }
-                if *joined || (counted.is_some() && ring.shared_fragments() != 0) {
+                if *joined
+                    || every_ring_counted
+                    || (counted.is_some() && ring.shared_fragments() != 0)
+                {
                     let program = geometric!(counted.and_then(|counted| counted.get(ring_index)));
                     let mut holds = counted_incidence::ring_holds(
                         ring, program, entities, tolerance, work, ctx,
@@ -2979,6 +3033,9 @@ type CountedMemberRings = [Vec<(crate::design::sketches::SketchEntityUse, [u32; 
 struct MemberRings<'a> {
     uses: &'a [Vec<crate::design::sketches::SketchEntityUse>],
     counted: Option<&'a CountedMemberRings>,
+    /// Whether each ring must hold the counted pieces of its members, also a
+    /// ring that matches a face ring by its curves alone.
+    every_ring_counted: bool,
     later: &'a HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
 }
 
@@ -8680,7 +8737,7 @@ pub(super) fn closed_sketch_profiles<'a>(
                 let adjacent = (adjacent_u, adjacent_v);
                 for candidate in endpoint_cells.get(&adjacent).into_iter().flatten() {
                     if sketch_endpoints_close(point, endpoints[*candidate], linear_tolerance) {
-                        union_endpoint_nodes(&mut parents, endpoint, *candidate);
+                        disjoint_set::union(&mut parents, endpoint, *candidate);
                     }
                 }
             }
@@ -8690,8 +8747,8 @@ pub(super) fn closed_sketch_profiles<'a>(
     let mut edge_nodes = Vec::new();
     for edge in 0..edges.len() {
         let nodes = [
-            endpoint_root(&mut parents, edge * 2),
-            endpoint_root(&mut parents, edge * 2 + 1),
+            disjoint_set::root(&mut parents, edge * 2),
+            disjoint_set::root(&mut parents, edge * 2 + 1),
         ];
         edge_nodes.push(nodes);
     }
@@ -9471,21 +9528,6 @@ pub(super) fn sketch_entity_endpoints(
 
 fn sketch_endpoints_close(first: Point2, second: Point2, tolerance: f64) -> bool {
     (first.u - second.u).hypot(first.v - second.v) <= tolerance
-}
-
-fn endpoint_root(parents: &mut [usize], node: usize) -> usize {
-    if parents[node] != node {
-        parents[node] = endpoint_root(parents, parents[node]);
-    }
-    parents[node]
-}
-
-fn union_endpoint_nodes(parents: &mut [usize], first: usize, second: usize) {
-    let first = endpoint_root(parents, first);
-    let second = endpoint_root(parents, second);
-    if first != second {
-        parents[second] = first;
-    }
 }
 
 #[cfg(test)]

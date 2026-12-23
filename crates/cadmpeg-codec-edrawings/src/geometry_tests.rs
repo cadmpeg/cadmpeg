@@ -447,13 +447,13 @@ fn a_pinned_decode_refuses_a_shell_that_does_not_decode() {
 
 /// The messages of the `record.unreadable` charges of `result`.
 fn charges(result: &DecodeResult) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
-        .map(|loss| loss.message.clone())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(
+        &result.report().losses,
+        &cadmpeg_ir::unknown::part::record_unreadable_kind(),
+    )
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
 }
 
 #[test]

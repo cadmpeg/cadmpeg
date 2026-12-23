@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::located;
+use crate::test_support::test_fixtures::push_utf16;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 
 use super::{
@@ -20,17 +21,6 @@ fn push_u16(bytes: &mut Vec<u8>, value: u16) {
 
 fn push_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
-}
-
-fn push_utf16(bytes: &mut Vec<u8>, value: &str) {
-    let units = value.encode_utf16().collect::<Vec<_>>();
-    push_u32(
-        bytes,
-        u32::try_from(units.len()).expect("fixture string fits u32"),
-    );
-    for unit in units {
-        push_u16(bytes, unit);
-    }
 }
 
 /// The model-root words ahead of its value list.

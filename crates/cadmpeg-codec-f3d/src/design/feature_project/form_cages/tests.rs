@@ -14,6 +14,7 @@ use super::{
     form_class_328_envelope, form_typed_serializers, FormCageSerializers, FormRecordTypes,
 };
 use crate::design::feature_project::form_cages::construction::*;
+use crate::metastream::IndexedRecordOffsets;
 
 mod empty_form;
 mod final_boundaries;
@@ -810,6 +811,21 @@ fn push_marked(out: &mut Vec<u8>, record_index: u32) {
     out.extend_from_slice(&[0, 0]);
 }
 
+/// The reference runs of the form body record `body`.
+fn body_reference_runs(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    body: u32,
+) -> Vec<[Option<super::FormReference>; 4]> {
+    crate::design::test_support::with_test_decode_context(|ctx| {
+        form_body_references(ctx, bytes, records, body)
+    })
+    .unwrap()
+    .into_iter()
+    .map(|run| run.references)
+    .collect()
+}
+
 fn expected_local_run(
     values: [Option<u64>; 4],
     inline: Option<&str>,
@@ -980,13 +996,7 @@ fn form_body_record_reference_run_follows_its_first_material_envelope() {
         let bytes = form_body_frame(1300, prefix, [1200, 23, 1297, 1301], None);
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
         assert_eq!(
-            crate::design::test_support::with_test_decode_context(|ctx| form_body_references(
-                ctx, &bytes, &records, 1300
-            ))
-            .unwrap()
-            .into_iter()
-            .map(|run| run.references)
-            .collect::<Vec<_>>(),
+            body_reference_runs(&bytes, &records, 1300),
             vec![expected_local_run(
                 [Some(1200), Some(23), Some(1297), Some(1301)],
                 None
@@ -1006,13 +1016,7 @@ fn form_body_record_preserves_both_reference_run_alternatives() {
     );
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
     assert_eq!(
-        crate::design::test_support::with_test_decode_context(|ctx| form_body_references(
-            ctx, &bytes, &records, 1300
-        ))
-        .unwrap()
-        .into_iter()
-        .map(|run| run.references)
-        .collect::<Vec<_>>(),
+        body_reference_runs(&bytes, &records, 1300),
         vec![expected_local_run([Some(1200), Some(23), Some(1297), Some(1301)], None); 2]
     );
 }
@@ -1447,13 +1451,7 @@ fn form_body_envelopes_accept_empty_library_labels_and_inline_typed_references()
         bytes.extend_from_slice(&indexed_frame(b"258", 300, 15));
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
         assert_eq!(
-            crate::design::test_support::with_test_decode_context(|ctx| form_body_references(
-                ctx, &bytes, &records, 300
-            ))
-            .unwrap()
-            .into_iter()
-            .map(|run| run.references)
-            .collect::<Vec<_>>(),
+            body_reference_runs(&bytes, &records, 300),
             vec![expected_local_run(
                 [Some(201), Some(22), Some(296), Some(301)],
                 Some("00000000-0000-4000-8000-000000000002")

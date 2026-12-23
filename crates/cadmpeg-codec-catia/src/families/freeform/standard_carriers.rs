@@ -4270,7 +4270,7 @@ fn source_carrier_tag(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::test_b2::b2_frame;
+    use crate::test_support::test_b2::{b2_frame, uv_line_payload};
     use crate::wire::bytes::AllocationReferenceEncoding;
     use cadmpeg_ir::geometry::analytic::CylinderSurface;
 
@@ -5233,14 +5233,6 @@ mod tests {
         mismatched_frame[8 + header_offset + 2] = 0x11;
         let mismatched_records = crate::wire::records::consolidated_records(&mismatched_frame);
         assert!(super::collect_compact_jets(&mismatched_frame, &mismatched_records).is_empty());
-    }
-
-    fn uv_line_payload(support_ref: u8) -> Vec<u8> {
-        let mut out = vec![support_ref, 0x00, 0x00];
-        for v in [0.0_f64, 0.0, 1.0, 0.0, 0.0, 1.0] {
-            out.extend_from_slice(&v.to_le_bytes());
-        }
-        out
     }
 
     #[test]

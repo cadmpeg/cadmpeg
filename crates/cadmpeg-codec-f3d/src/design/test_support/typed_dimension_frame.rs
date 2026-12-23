@@ -318,7 +318,12 @@ impl Frame {
     ) -> Vec<DesignDimensionAnnotationFrame> {
         let (bytes, owner_offset) = self.stream();
         let dimension = parameter(owner_offset, self.kind);
-        let owners = [owner(owner_offset, dimension.record_index)];
+        let owners = [owner(
+            OWNER,
+            owner_offset,
+            dimension.record_index,
+            COMPANION,
+        )];
         let companions = [self.holder()];
         let points = [point(FIRST), point(SECOND)];
         let parameters = [dimension];
@@ -353,7 +358,12 @@ impl Frame {
     pub(crate) fn losses(&self) -> Vec<cadmpeg_ir::report::loss::LossKind> {
         let (bytes, owner_offset) = self.stream();
         let dimension = parameter(owner_offset, self.kind);
-        let owners = [owner(owner_offset, dimension.record_index)];
+        let owners = [owner(
+            OWNER,
+            owner_offset,
+            dimension.record_index,
+            COMPANION,
+        )];
         let companions = [self.holder()];
         let points = [point(FIRST), point(SECOND)];
         let parameters = [dimension];
@@ -391,7 +401,12 @@ impl Frame {
         let (_, owner_offset) = self.stream();
         let dimension = parameter(owner_offset, self.kind);
         crate::native::F3dNative {
-            design_parameter_owners: vec![owner(owner_offset, dimension.record_index)],
+            design_parameter_owners: vec![owner(
+                OWNER,
+                owner_offset,
+                dimension.record_index,
+                COMPANION,
+            )],
             design_parameters: vec![dimension],
             design_parameter_companions: vec![self.holder()],
             sketch_points: vec![point(FIRST), point(SECOND)],
@@ -421,13 +436,18 @@ pub(crate) fn parameter(owner_offset: u64, kind: Kind) -> DesignParameter {
     .expect("located parameter")
 }
 
-pub(crate) fn owner(owner_offset: u64, parameter_record_index: u32) -> DesignParameterOwner {
+pub(crate) fn owner(
+    record_index: u32,
+    owner_offset: u64,
+    parameter_record_index: u32,
+    companion_record_index: u32,
+) -> DesignParameterOwner {
     DesignParameterOwner::from_parts(DesignParameterOwnerWire {
         id: crate::ids::native_design_parameter_owner_id(STREAM, owner_offset),
         byte_offset: owner_offset,
         frame_length: 104,
         class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
-        record_index: OWNER,
+        record_index,
         scope_record_index: 9,
         local_ordinal: 0,
         evaluated_value: cadmpeg_ir::scalar::FiniteReal::try_from(0.1).unwrap(),
@@ -435,7 +455,7 @@ pub(crate) fn owner(owner_offset: u64, parameter_record_index: u32) -> DesignPar
         parameter_record_index,
         owned_ordinal: 0,
         variant: Some(0),
-        companion_record_index: COMPANION,
+        companion_record_index,
     })
     .unwrap()
 }

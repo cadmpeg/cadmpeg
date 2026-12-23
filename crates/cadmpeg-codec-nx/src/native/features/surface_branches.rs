@@ -236,12 +236,7 @@ mod tests {
             &[(&[0xff; 4], "SKIN", BRANCH_PAYLOAD.to_vec())],
             &store,
         );
-        let file = crate::test_support::test_prt::prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            part,
-        )]);
-        let container =
-            crate::container::scan_bytes(file).expect("composed surface branch container");
+        let container = crate::test_support::test_prt::ug_part_container(part);
         let decode = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
             super::feature_surface_construction_branches(ctx, &container)
         };

@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::annotation;
 use crate::loss::StepLossCode;
 use crate::test_support::assert_valid;
 use crate::test_support::exchange::decode_inline;
 use crate::test_support::exchange::{decode_source, written_step};
+use crate::test_support::retains_record_number;
 use crate::test_support::validated_part::{part, PartBody};
 use crate::StepSchema;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::DecodeResult;
-use cadmpeg_ir::pmi::{DatumTargetForm, Movable, PmiAnnotation, PmiDefinition};
+use cadmpeg_ir::pmi::{DatumTargetForm, Movable, PmiDefinition};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::transform::Transform;
 
@@ -60,14 +62,6 @@ fn target(description: &str, items: &str) -> String {
     )
 }
 
-fn annotation(result: &DecodeResult, id: u64) -> &PmiAnnotation {
-    let id = format!("step:presentation:pmi#{id}");
-    let mut annotations = result.ir().model.pmi.iter();
-    annotations
-        .find(|annotation| annotation.id.as_str() == id)
-        .expect("annotation")
-}
-
 fn placed(result: &DecodeResult) -> (Option<Transform>, Option<Movable>) {
     match &annotation(result, 1061).definition {
         PmiDefinition::DatumTarget {
@@ -82,14 +76,6 @@ fn unread(result: &DecodeResult) -> Vec<&str> {
     let losses = result.report().losses.iter();
     let unread = losses.filter(|loss| loss.code == code);
     unread.map(|loss| loss.message.as_str()).collect()
-}
-
-fn opaque(result: &DecodeResult, id: u64) -> bool {
-    let records = result.ir().native_unknowns("step").expect("unknowns");
-    let suffix = format!("#{id}");
-    records
-        .iter()
-        .any(|record| record.id.as_str().ends_with(&suffix))
 }
 
 #[test]
@@ -142,7 +128,7 @@ fn a_placed_datum_target_states_its_datum_form_placement_and_movement() {
         assert!(annotation(&result, 1060).targets.is_empty());
         assert_eq!(unread(&result), [""; 0]);
         for id in [1013, 1063, 1064, 1065] {
-            assert!(!opaque(&result, id), "#{id}");
+            assert!(!retains_record_number(result.ir(), id), "#{id}");
         }
     }
 }
@@ -187,7 +173,7 @@ fn coordinates_are_stated_in_the_one_definition_of_the_target() {
             assert!(unread.iter().any(|why| why.contains(item)), "{item}");
         }
         assert_eq!(unread.len(), 2);
-        assert!(opaque(&result, 1063));
+        assert!(retains_record_number(result.ir(), 1063));
     }
 }
 

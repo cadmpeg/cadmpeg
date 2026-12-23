@@ -24,6 +24,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Coedge, Sense};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{Codec, DecodeOptions};
+use cadmpeg_test_support::assembly::translation;
 use std::io::Cursor;
 
 const EPS_RANGE_PAD: f64 = 1.0e-11;
@@ -34,11 +35,6 @@ fn admitted_range(values: [f64; 2]) -> [FiniteReal; 2] {
 
 fn raw_range(values: [FiniteReal; 2]) -> [f64; 2] {
     values.map(FiniteReal::get)
-}
-
-fn translation(x: f64, y: f64, z: f64) -> Transform {
-    Transform::affine([[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]])
-        .expect("translation is affine")
 }
 
 fn test_indexed_polygon(
@@ -610,9 +606,7 @@ Fa
 1101000
 +2 0 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    let result = decode_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)])
         .expect("exact pcurve location selection");
     let pcurve_id = &result.ir().geometry.coedges[0].pcurves[0].pcurve;
     let pcurve = result
@@ -686,9 +680,7 @@ Co
 +2 2 +2 3 *
 
 +1 1";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    let result = decode_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)])
         .expect("nearby location transfer");
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.edges.len(), 2);
@@ -961,15 +953,13 @@ Co 1001000 +2 0 *
     for _ in 0..3 {
         shape_appearance.extend_from_slice(&0_u32.to_le_bytes());
     }
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("GuiDocument.xml", gui),
         ("ShapeAppearance", &shape_appearance),
         ("Shape.brp", brep),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("connected topology");
+    ])
+    .expect("connected topology");
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(result.ir().geometry.faces.len(), 1);
     assert_eq!(result.ir().geometry.loops.len(), 1);
@@ -1246,9 +1236,7 @@ Sh 1001000 +4 0 *
 So 1001000 +3 0 *
 Co 1001000 +2 0 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    let result = decode_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)])
         .expect("cylindrical seam");
     assert_eq!(result.ir().geometry.edges.len(), 1);
     assert_eq!(result.ir().geometry.coedges.len(), 2);
@@ -1441,9 +1429,7 @@ Ve 0.001 0 0 0 0 0 1001000 *
 Ve 0.001 1 0 0 0 0 1001000 *
 Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 +3 0 -2 0 *
 +1 0 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    let result = decode_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)])
         .expect("repeated roots");
 
     assert_eq!(result.ir().geometry.bodies.len(), 2);
@@ -1485,9 +1471,7 @@ Triangulations 0
 TShapes 1
 Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Axis.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    let result = decode_entries(&[("Document.xml", document.as_bytes()), ("Axis.brp", brep)])
         .expect("unbounded datum axis");
     assert!(result.ir().geometry.bodies.is_empty());
     assert_eq!(result.ir().geometry.curves.len(), 1);
@@ -1528,9 +1512,7 @@ Sh 1001000 +4 2 *
 So 1001000 +3 0 *
 Co 1001000 +2 1 +2 3 *
 +1 0 *";
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    let result = decode_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)])
         .expect("located topology");
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(

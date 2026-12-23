@@ -980,6 +980,58 @@ fn a_document_with_no_timeline_item_and_no_sketch_holds_its_construction_feature
 }
 
 #[test]
+fn spatial_point_without_construction_flag_charges_no_loss_and_surface_charges_loss() {
+    let mut model = model();
+    model.planar.clear();
+    let sketch = SpatialSketchId::mint(SPATIAL).unwrap();
+    model.spatial = vec![SpatialSketch {
+        id: sketch.clone(),
+        name: Some("Path".to_owned()),
+        visible: None,
+        profiles: Vec::new(),
+        native_ref: None,
+    }];
+    let point = SpatialSketchEntity::new(
+        SpatialSketchEntityId::mint("f3d:model:spatial-sketch-entity#20:pt").unwrap(),
+        sketch.clone(),
+        SpatialSketchGeometry::point(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+    );
+    let surface_geometry = cadmpeg_ir::geometry::nurbs::BsplineSurface::new(
+        1,
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+            vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+        ],
+    )
+    .unwrap();
+    let surface = SpatialSketchEntity::new(
+        SpatialSketchEntityId::mint("f3d:model:spatial-sketch-entity#20:surf").unwrap(),
+        sketch,
+        SpatialSketchGeometry::NurbsSurface {
+            surface: surface_geometry,
+        },
+    );
+    model.spatial_entities = vec![point, surface];
+    let (decoded, losses) = restated(&model, &super::Incidence::default());
+    assert_eq!(decoded.spatial_entities.len(), 2);
+    assert_eq!(decoded.spatial_entities[0].construction, Some(false));
+    assert_eq!(decoded.spatial_entities[1].construction, Some(false));
+    assert!(!names(
+        &losses,
+        F3dLossCode::SketchSpatialConstructionAssumed,
+        decoded.spatial_entities[0].id.as_str()
+    ));
+    assert!(names(
+        &losses,
+        F3dLossCode::SketchSpatialConstructionAssumed,
+        decoded.spatial_entities[1].id.as_str()
+    ));
+}
+
+#[test]
 fn decoded_construction_keeps_false_distinct_from_absent() {
     let incidence = super::Incidence {
         construction: std::collections::HashMap::from([

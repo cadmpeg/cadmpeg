@@ -10,6 +10,7 @@ use crate::loss::StepLossCode;
 use crate::test_support::assert_valid;
 use crate::test_support::exchange::decode_inline;
 use crate::test_support::has_loss;
+use crate::test_support::retains_record;
 
 /// Millimetre and degree contexts of the sheet, the view, and the model.
 const UNITS: &str = "#900=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
@@ -33,24 +34,12 @@ fn definition(drawing: &Drawing) -> serde_json::Value {
     json::to_value(&drawing.definition).expect("definition")
 }
 
-fn retained(result: &DecodeResult, id: &str) -> bool {
-    result
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena")
-        .iter()
-        .any(|record| record.id.as_str() == id)
-}
-
 /// The messages of the losses that name what a drawing does not state.
 fn unstated(result: &DecodeResult) -> Vec<&str> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == StepLossCode::DrawingFactUnstated.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(
+        &result.report().losses,
+        &StepLossCode::DrawingFactUnstated.kind(),
+    )
 }
 
 #[test]
@@ -157,8 +146,11 @@ fn a_sheet_places_its_views_from_the_lower_left_corner() {
     // The sheet is in no set, and states its revision.
     assert_eq!(sheet["revision"], "A");
     assert_eq!(unstated(&result), Vec::<&str>::new());
-    assert!(!retained(&result, "step:data:mapped_item#12"));
-    assert!(!retained(&result, "step:data:presentation_size#4"));
+    assert!(!retains_record(result.ir(), "step:data:mapped_item#12"));
+    assert!(!retains_record(
+        result.ir(),
+        "step:data:presentation_size#4"
+    ));
     assert_valid(result.ir());
 }
 
@@ -205,7 +197,7 @@ fn a_position_is_from_the_corner_of_the_assigned_size() {
         unstated(&result),
         ["STEP drawing #20 DRAWING_SHEET_REVISION does not state size #5, position of item #12"]
     );
-    assert!(retained(&result, "step:data:mapped_item#12"));
+    assert!(retains_record(result.ir(), "step:data:mapped_item#12"));
     // With no size the sheet's own origin is the corner.
     let (_, sheet) = placed_view("(1.,0.)", "");
     assert_eq!(
@@ -221,7 +213,7 @@ fn a_size_of_a_view_is_named() {
         unstated(&result),
         ["STEP drawing #10 PRESENTATION_VIEW does not state size #5"]
     );
-    assert!(retained(&result, "step:data:presentation_size#5"));
+    assert!(retains_record(result.ir(), "step:data:presentation_size#5"));
 }
 
 #[test]
@@ -252,7 +244,7 @@ fn what_a_sheet_does_not_state_is_retained_and_named() {
         "step:data:drawing_sheet_revision#9",
         "step:data:drawing_sheet_revision_usage#12",
     ] {
-        assert!(retained(&result, id), "{id}");
+        assert!(retains_record(result.ir(), id), "{id}");
     }
     assert_eq!(drawing(&result, "Sheet").unstated, Some(Unstated::Members));
     assert_eq!(
@@ -346,7 +338,7 @@ fn a_camera_states_the_projection_of_its_view() {
         })
     );
     for id in ["step:data:camera_image#17", "step:data:view_volume#6"] {
-        assert!(retained(&result, id), "{id}");
+        assert!(retains_record(result.ir(), id), "{id}");
     }
     assert_valid(result.ir());
 }
@@ -648,7 +640,7 @@ fn a_view_draws_segments_circles_and_arcs() {
         }})
     );
     assert_eq!(unstated(&result), Vec::<&str>::new());
-    assert!(!retained(&result, "step:data:polyline#16"));
+    assert!(!retains_record(result.ir(), "step:data:polyline#16"));
     assert_valid(result.ir());
 }
 
@@ -716,7 +708,7 @@ fn a_view_draws_ellipses_and_complete_nurbs_curves() {
         unstated(&result),
         ["STEP drawing #18 PRESENTATION_VIEW does not state curve #17"]
     );
-    assert!(retained(&result, "step:data:trimmed_curve#16"));
+    assert!(retains_record(result.ir(), "step:data:trimmed_curve#16"));
     assert_valid(result.ir());
 }
 
@@ -736,7 +728,7 @@ fn a_draughting_model_and_its_callouts_are_no_drawings() {
         "step:data:draughting_model#2",
         "step:data:draughting_model_item_association#5",
     ] {
-        assert!(retained(&result, id), "{id}");
+        assert!(retains_record(result.ir(), id), "{id}");
     }
     assert_valid(result.ir());
 }
@@ -832,7 +824,7 @@ fn a_relationship_lists_a_view_with_no_position() {
         );
         let record = "step:data:representation_relationship#3";
         assert_eq!(
-            retained(&result, record),
+            retains_record(result.ir(), record),
             states_more,
             "{name} {description}"
         );
@@ -859,8 +851,8 @@ fn a_relationship_does_not_list_a_mapped_view_again() {
         panic!("{items:?}")
     };
     assert_eq!(view["position"], cadmpeg_core::json!([0.0, 0.0]));
-    assert!(!retained(
-        &result,
+    assert!(!retains_record(
+        result.ir(),
         "step:data:representation_relationship#9"
     ));
     assert_valid(result.ir());
@@ -900,7 +892,10 @@ fn a_view_draws_the_one_curve_of_a_set() {
             "kind": "line", "start": [0.0, 0.0], "end": [1.0, 1.0]
         }}])
     );
-    assert!(!retained(&result, "step:data:geometric_curve_set#4"));
+    assert!(!retains_record(
+        result.ir(),
+        "step:data:geometric_curve_set#4"
+    ));
     assert_eq!(
         unstated(&result),
         ["STEP drawing #10 PRESENTATION_VIEW does not state curve #9"]

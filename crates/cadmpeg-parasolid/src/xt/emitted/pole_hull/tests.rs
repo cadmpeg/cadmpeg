@@ -3,8 +3,9 @@
 
 use super::{curve_span_box, SurfaceBoxes};
 use crate::test_support::wavy::wavy_curve;
+use crate::test_support::wavy::wavy_surface;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::math::Point3;
 
 const TOLERANCE: f64 = 1.0e-3;
@@ -12,28 +13,6 @@ const SAMPLES: u32 = 40;
 
 fn index_f64(index: usize) -> f64 {
     cadmpeg_core::convert::f64_from_index(index).expect("small index is exact")
-}
-
-/// A cubic surface over a 6 by 6 grid with three knot spans per axis.
-fn wavy_surface(weights: Option<Vec<Vec<f64>>>) -> NurbsSurface {
-    let knots = || vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0, 3.0, 3.0];
-    let rows = (0..6)
-        .map(|u| {
-            (0..6)
-                .map(|v| {
-                    let (u, v) = (index_f64(u), index_f64(v));
-                    Point3::new(3.1 * u, 2.7 * v, 2.2 * (0.9 * u).sin() * (0.7 * v).cos())
-                })
-                .collect()
-        })
-        .collect();
-    NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(3, knots(), false),
-        NurbsSurfaceAxis::new(3, knots(), false),
-        NurbsSurfaceLanes::new(rows, weights),
-        false,
-    )
-    .expect("valid test NURBS surface")
 }
 
 fn positive_weights() -> Vec<Vec<f64>> {

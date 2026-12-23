@@ -22,9 +22,12 @@ use std::io::Write;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::{report::export::WritePath, CadIr, SourceFidelity};
 
+pub(crate) use cadmpeg_test_support::bytes::push_lp_utf16 as lp_utf16;
+
 use crate::F3dCodec;
 
 pub(crate) mod act_links;
+pub(crate) mod appended_records;
 pub(crate) mod archive_session;
 pub(crate) mod canvas;
 pub(crate) mod configuration_table;
@@ -38,11 +41,13 @@ pub(crate) mod mesh_design_fixture;
 pub(crate) mod mesh_feature;
 pub(crate) mod operand_records;
 pub(crate) mod origin_types;
+pub(crate) mod own_path_fixture;
 pub(crate) mod parameter_machinery;
 pub(crate) mod path_carrier;
 pub(crate) mod procedural_support;
 pub(crate) mod producers;
 pub(crate) mod record_archive;
+pub(crate) mod region_selection;
 pub(crate) mod reverse_normal;
 pub(crate) mod sheet_metal_fixture;
 pub(crate) mod sheet_metal_rule;
@@ -72,6 +77,30 @@ pub(crate) fn placed_xref_reference(
         from: "root.f3d".to_owned().try_into().unwrap(),
         relative_path: "part.f3d".to_owned().try_into().unwrap(),
         neutron_role: "role".to_owned().try_into().unwrap(),
+        neutron_data: String::new(),
+        transform: None,
+        current_pose: None,
+        operation_pose: None,
+        contained_poses: Vec::new(),
+        owned_poses: Vec::new(),
+        hidden_contained: Vec::new(),
+    }
+}
+
+/// External reference `ordinal` from `root.f3d` with no placement or pose.
+pub(crate) fn unplaced_xref_reference(
+    ordinal: u32,
+    relative_path: &str,
+    neutron_role: &str,
+) -> crate::records::xref::XrefReference {
+    crate::records::xref::XrefReference {
+        id: format!("f3d:xref:reference#{ordinal}"),
+        ordinal,
+        occurrence_ordinal: 0,
+        placement_source: None,
+        from: "root.f3d".to_owned().try_into().unwrap(),
+        relative_path: relative_path.to_owned().try_into().unwrap(),
+        neutron_role: neutron_role.to_owned().try_into().unwrap(),
         neutron_data: String::new(),
         transform: None,
         current_pose: None,
@@ -375,12 +404,6 @@ pub(crate) fn lp_ascii(out: &mut Vec<u8>, value: &str) {
     out.extend_from_slice(value.as_bytes());
 }
 
-/// Write a length-prefixed UTF-16 string: a little-endian `u32` code-unit count
-/// then the little-endian units.
-pub(crate) fn lp_utf16(out: &mut Vec<u8>, value: &str) {
-    cadmpeg_test_support::bytes::push_lp_utf16(out, value);
-}
-
 /// Write a same-document reference to a `u64` target: the presence byte, the
 /// target, then the two zero bytes that close the reference.
 pub(crate) fn push_reference_u64(out: &mut Vec<u8>, target: u64) {
@@ -659,6 +682,7 @@ pub(crate) mod occurrence_appearance_fixture;
 pub(crate) mod protein_fixture;
 
 pub(crate) mod empty_attribute_occurrences;
+pub(crate) mod fillet_set_fixture;
 pub(crate) mod ruled_surface_fixture;
 pub(crate) mod scope_stream;
 pub(crate) mod streams_fixture;
@@ -698,6 +722,7 @@ pub(crate) mod work_plane;
 
 pub(crate) mod component_body_fixture;
 pub(crate) mod component_design;
+pub(crate) mod roster_design;
 
 pub(crate) mod round_trip;
 pub(crate) mod scan_counts;

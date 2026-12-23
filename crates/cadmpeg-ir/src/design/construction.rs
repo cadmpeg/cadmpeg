@@ -580,6 +580,18 @@ pub struct FrameValue {
 }
 
 impl FrameValue {
+    /// Whether the frame is at the origin with the model axes.
+    #[must_use]
+    pub fn is_identity(&self) -> bool {
+        let origin = self.origin.get();
+        origin.x == 0.0
+            && origin.y == 0.0
+            && origin.z == 0.0
+            && self.x_axis == UnitVector3::X_AXIS
+            && self.y_axis == UnitVector3::Y_AXIS
+            && self.z_axis == UnitVector3::Z_AXIS
+    }
+
     /// The frame of an affine transform: its translation and its columns, or
     /// `None` where a column has no unit direction.
     #[must_use]

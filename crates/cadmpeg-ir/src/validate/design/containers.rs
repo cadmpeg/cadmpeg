@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use super::records::{DesignRecords, MemberKey};
-use crate::design::container::{Container, Folder, Rollback};
+use crate::design::container::{Container, Rollback};
 use crate::report::check::Finding;
 
 pub(super) fn check_containers(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
@@ -200,7 +200,7 @@ fn check_order(container: &Container, findings: &mut Vec<Finding>) {
     }
     for (at, first) in folders.iter().enumerate() {
         for second in &folders[at + 1..] {
-            if overlap_without_nesting(first, second) {
+            if first.crosses(second) {
                 super::error(
                     findings,
                     id,
@@ -216,13 +216,6 @@ fn check_order(container: &Container, findings: &mut Vec<Finding>) {
             }
         }
     }
-}
-
-fn overlap_without_nesting(first: &Folder, second: &Folder) -> bool {
-    let overlap = first.first <= second.last && second.first <= first.last;
-    let first_holds = first.first <= second.first && second.last <= first.last;
-    let second_holds = second.first <= first.first && first.last <= second.last;
-    overlap && !first_holds && !second_holds
 }
 
 #[cfg(test)]

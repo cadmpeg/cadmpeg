@@ -538,20 +538,8 @@ fn parameter_space_carriers_are_not_exported_as_unowned_model_curves() {
 fn unowned_parameter_curve_is_withheld_on_the_free_geometry_path() {
     use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
     let file = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "PCURVE".into(),
-            status: "00010500",
-            parameters: "110,0,0,0,1,1,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "POINT".into(),
-            status: "00000000",
-            parameters: "116,2,3,4,0;".into(),
-        },
+        OwnedTestEntity::new(110, 0, "PCURVE", "00010500", "110,0,0,0,1,1,0;"),
+        OwnedTestEntity::new(116, 0, "POINT", "00000000", "116,2,3,4,0;"),
     ]);
     let decoded = decode(file);
     let generated = crate::writer::tests::synthesize(decoded.ir(), IgesVersion::V5_3).unwrap();

@@ -193,13 +193,13 @@ const RESTATED_GLOBAL: &[u8] = b"1H,,1H;,6Hwidget,5Hw.igs,3Hsys,3H9.9,32,38,6,30
 
 fn point_file(global: &[u8]) -> Vec<u8> {
     owned_test_file_with_global_and_directory_fields(
-        &[OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "POINT".into(),
-            status: "00000000",
-            parameters: "116,1,2,3,0;".into(),
-        }],
+        &[OwnedTestEntity::new(
+            116,
+            0,
+            "POINT",
+            "00000000",
+            "116,1,2,3,0;",
+        )],
         global,
         &[],
         &[],
@@ -452,12 +452,8 @@ fn a_global_field_the_output_version_lacks_is_charged() {
 
 /// A one-face open shell whose loop edge uses carry parameter curves.
 fn shell_with_parameter_curves() -> Vec<u8> {
-    let entity = |entity_type, form, status, parameters: &str| OwnedTestEntity {
-        entity_type,
-        form,
-        label: String::new(),
-        status,
-        parameters: parameters.into(),
+    let entity = |entity_type, form, status, parameters: &str| {
+        OwnedTestEntity::new(entity_type, form, String::new(), status, parameters)
     };
     let pcurve = |[x0, y0, x1, y1]: [u8; 4]| {
         entity(

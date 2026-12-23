@@ -3,17 +3,17 @@
 use cadmpeg_test_support::solidcraft;
 #[cfg(feature = "step")]
 use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 
-use crate::binary_support::cadmpeg;
+use crate::binary_support::{cadmpeg, report_on_stdout, run_in};
+use crate::support::configuration;
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides, ParameterOverride};
+use cadmpeg_ir::design::configuration::ParameterOverride;
 use cadmpeg_ir::design::construction::{
     ConstructionInput, InputReference, InputRole, Relation, Subject,
 };
@@ -297,26 +297,6 @@ fn configuration_id(key: &str) -> ConfigurationId {
         .unwrap_or_else(|error| panic!("configuration {key}: {error:?}"))
 }
 
-fn configuration(
-    id: ConfigurationId,
-    scope: &cadmpeg_ir::ids::ProductDefinitionId,
-    name: &str,
-) -> DesignConfiguration {
-    DesignConfiguration {
-        id,
-        scope: scope.clone(),
-        name: NonBlankString::new(name.to_owned()),
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        unstated: None,
-        native_ref: None,
-    }
-}
-
 fn millimeters(value: f64) -> Expression {
     Expression::Neutral(Neutral(Node::Number {
         value: NonNegativeReal::new(value).unwrap_or_else(|| panic!("{value} is not a length")),
@@ -594,10 +574,6 @@ fn stdout_text(asserted: &assert_cmd::assert::Assert) -> String {
     String::from_utf8(asserted.get_output().stdout.clone()).unwrap()
 }
 
-fn json_stdout(asserted: &assert_cmd::assert::Assert) -> serde_json::Value {
-    cadmpeg_core::serde_erase::json::from_slice(&asserted.get_output().stdout).unwrap()
-}
-
 fn table(stdout: &str) -> (Vec<&str>, Vec<Vec<&str>>) {
     let mut lines = stdout.lines().filter(|line| !line.is_empty());
     let header = lines
@@ -624,7 +600,7 @@ fn row_named<'a>(header: &[&str], rows: &'a [Vec<&'a str>], name: &str) -> &'a [
 }
 
 fn query(dir: &Path, args: &[&str]) -> String {
-    stdout_text(&cadmpeg().current_dir(dir).args(args).assert().success())
+    stdout_text(&run_in(dir, args).success())
 }
 
 fn entry<'a>(entries: &'a serde_json::Value, field: &str, id: &str) -> &'a serde_json::Value {
@@ -649,9 +625,9 @@ fn assert_cached(value: &serde_json::Value, expected: f64) {
 #[cfg(any(feature = "step", feature = "usd"))]
 fn refuse_parameter_edit(output: &str) {
     let (dir, _) = write_bytes("source.f3d", &fixture());
-    let asserted = cadmpeg()
-        .current_dir(dir.path())
-        .args([
+    let asserted = run_in(
+        dir.path(),
+        &[
             "edit",
             "source.f3d",
             "--set",
@@ -660,11 +636,11 @@ fn refuse_parameter_edit(output: &str) {
             output,
             "--report",
             "-",
-        ])
-        .assert()
-        .code(1);
+        ],
+    )
+    .code(1);
     assert_eq!(
-        json_stdout(&asserted)["refusal"]["code"],
+        report_on_stdout(&asserted)["refusal"]["code"],
         "edit_requires_history"
     );
     assert!(!dir.path().join(output).exists());
@@ -714,9 +690,9 @@ fn query_dependents_reports_the_driven_depth_and_features() {
 #[test]
 fn convert_dry_run_reports_every_feature_editable() {
     let (dir, _) = write_bytes("source.f3d", &fixture());
-    let asserted = cadmpeg()
-        .current_dir(dir.path())
-        .args([
+    let asserted = run_in(
+        dir.path(),
+        &[
             "convert",
             "source.f3d",
             "--to",
@@ -726,9 +702,9 @@ fn convert_dry_run_reports_every_feature_editable() {
             "--dry-run",
             "--report",
             "-",
-        ])
-        .assert()
-        .success();
+        ],
+    )
+    .success();
     assert!(dir.path().read_dir().unwrap().all(|entry| {
         entry
             .unwrap()
@@ -796,9 +772,9 @@ fn set_width_30mm(
     [width_id, depth_id]: [&str; 2],
     feature_ids: &[String],
 ) {
-    let asserted = cadmpeg()
-        .current_dir(dir)
-        .args([
+    let asserted = run_in(
+        dir,
+        &[
             "edit",
             source,
             "--set",
@@ -807,10 +783,10 @@ fn set_width_30mm(
             "edited.sc",
             "--report",
             "-",
-        ])
-        .assert()
-        .success();
-    let value = json_stdout(&asserted);
+        ],
+    )
+    .success();
+    let value = report_on_stdout(&asserted);
     assert_eq!(value["command"], "edit");
     assert_eq!(value["status"], "ok");
     let applied = entry(&value["edit"]["applied_edits"], "parameter", width_id);
@@ -877,9 +853,9 @@ fn edit_set_writes_the_recomputed_solidcraft_parameters() {
 fn edit_config_writes_the_wide_override() {
     let (dir, _) = write_ir("multi_config.cadir.json", &multi_config_ir());
     let output = dir.path().join("switched.sc");
-    let asserted = cadmpeg()
-        .current_dir(dir.path())
-        .args([
+    let asserted = run_in(
+        dir.path(),
+        &[
             "edit",
             "multi_config.cadir.json",
             "--config",
@@ -888,10 +864,10 @@ fn edit_config_writes_the_wide_override() {
             "switched.sc",
             "--report",
             "-",
-        ])
-        .assert()
-        .success();
-    let value = json_stdout(&asserted);
+        ],
+    )
+    .success();
+    let value = report_on_stdout(&asserted);
     assert_eq!(value["command"], "edit");
     assert_eq!(value["status"], "ok");
     assert!(output.is_file());
@@ -912,9 +888,9 @@ fn convert_dry_run_reports_a_partial_freeze_boundary() {
     ];
     severed.sort();
     let (dir, _) = write_ir("freeze.cadir.json", &ir);
-    let asserted = cadmpeg()
-        .current_dir(dir.path())
-        .args([
+    let asserted = run_in(
+        dir.path(),
+        &[
             "convert",
             "freeze.cadir.json",
             "--to",
@@ -924,16 +900,16 @@ fn convert_dry_run_reports_a_partial_freeze_boundary() {
             "--dry-run",
             "--report",
             "-",
-        ])
-        .assert()
-        .success();
+        ],
+    )
+    .success();
     let lowering = cadmpeg()
         .current_dir(dir.path())
         .args(["query", "lowering", "-", "--json"])
         .write_stdin(asserted.get_output().stdout.clone())
         .assert()
         .success();
-    let value = json_stdout(&lowering);
+    let value = report_on_stdout(&lowering);
     assert_eq!(value["command"], "query");
     assert_eq!(value["status"], "ok");
     assert_eq!(value["view"], "lowering");
@@ -964,9 +940,9 @@ fn convert_dry_run_reports_a_partial_freeze_boundary() {
 fn edit_config_refuses_a_stale_geometry_only_import() {
     let (dir, _) = write_ir("stale_geom_only.cadir.json", &stale_geometry_ir());
     let output = dir.path().join("out.sc");
-    let asserted = cadmpeg()
-        .current_dir(dir.path())
-        .args([
+    let asserted = run_in(
+        dir.path(),
+        &[
             "edit",
             "stale_geom_only.cadir.json",
             "--config",
@@ -975,13 +951,13 @@ fn edit_config_refuses_a_stale_geometry_only_import() {
             "out.sc",
             "--report",
             "-",
-        ])
-        .assert()
-        .code(1);
+        ],
+    )
+    .code(1);
     let stderr = String::from_utf8_lossy(&asserted.get_output().stderr);
     assert!(stderr.contains("export:evaluation.stale"), "{stderr}");
     assert_eq!(
-        json_stdout(&asserted)["refusal"]["code"],
+        report_on_stdout(&asserted)["refusal"]["code"],
         "strict_export_rejected"
     );
     assert!(!output.exists());
@@ -1045,9 +1021,9 @@ fn rectangle_container() -> Vec<u8> {
 #[test]
 fn edit_set_rewrites_a_solidcraft_file() {
     let (dir, _) = write_bytes("source.f3d", &fixture());
-    cadmpeg()
-        .current_dir(dir.path())
-        .args([
+    run_in(
+        dir.path(),
+        &[
             "convert",
             "source.f3d",
             "--to",
@@ -1055,9 +1031,9 @@ fn edit_set_rewrites_a_solidcraft_file() {
             "-o",
             "part.sc",
             "--force",
-        ])
-        .assert()
-        .success();
+        ],
+    )
+    .success();
     let part = dir.path().join("part.sc");
     let cached = inject_cache(&std::fs::read(&part).unwrap());
     std::fs::write(&part, &cached).unwrap();
@@ -1130,21 +1106,21 @@ fn json_design(path: &Path) -> serde_json::Value {
 /// Converts `source` in `dir` to `solidcraft:json-v87` as `plain.sc`, and
 /// edits it with `set` to the same target as `edited.sc`.
 fn convert_and_edit(dir: &Path, source: &str, set: &str) {
-    cadmpeg()
-        .current_dir(dir)
-        .args([
+    run_in(
+        dir,
+        &[
             "convert",
             source,
             "--to",
             "solidcraft:json-v87",
             "-o",
             "plain.sc",
-        ])
-        .assert()
-        .success();
-    cadmpeg()
-        .current_dir(dir)
-        .args([
+        ],
+    )
+    .success();
+    run_in(
+        dir,
+        &[
             "edit",
             source,
             "--set",
@@ -1153,9 +1129,9 @@ fn convert_and_edit(dir: &Path, source: &str, set: &str) {
             "solidcraft:json-v87",
             "-o",
             "edited.sc",
-        ])
-        .assert()
-        .success();
+        ],
+    )
+    .success();
 }
 
 /// Extrude3 joins its profile into the bodies of Extrude2 and Extrude1, and
@@ -1271,11 +1247,7 @@ fn a_same_format_write_reports_each_feature_editable() {
             "patched.json",
         ),
     ] {
-        cadmpeg()
-            .current_dir(dir.path())
-            .args(&args)
-            .assert()
-            .success();
+        run_in(dir.path(), &args).success();
         let lowering = query(dir.path(), &["query", "lowering", report]);
         let (header, rows) = table(&lowering);
         let row = rows
@@ -1294,9 +1266,9 @@ fn edit_of_an_overridden_parameter_is_refused() {
     let mut ir = multi_config_ir();
     ir.design.scopes[0].active_configuration = Some(configuration_id("wide"));
     let (dir, _) = write_ir("wide.cadir.json", &ir);
-    let asserted = cadmpeg()
-        .current_dir(dir.path())
-        .args([
+    let asserted = run_in(
+        dir.path(),
+        &[
             "edit",
             "wide.cadir.json",
             "--set",
@@ -1307,14 +1279,17 @@ fn edit_of_an_overridden_parameter_is_refused() {
             "edited.sc",
             "--report",
             "-",
-        ])
-        .assert()
-        .code(1);
+        ],
+    )
+    .code(1);
     let stderr = String::from_utf8_lossy(&asserted.get_output().stderr);
     assert!(
         stderr.contains("w is overridden by the active configuration Wide"),
         "{stderr}"
     );
-    assert_eq!(json_stdout(&asserted)["refusal"]["code"], "edit_rejected");
+    assert_eq!(
+        report_on_stdout(&asserted)["refusal"]["code"],
+        "edit_rejected"
+    );
     assert!(!dir.path().join("edited.sc").exists());
 }

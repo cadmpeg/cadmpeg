@@ -640,7 +640,7 @@ fn face_offset_plate() -> Value {
     selection.picks = Picks::Named(Members::new(picks).unwrap());
     push_plane(
         &mut ir,
-        constructed_plane(
+        construction(
             vec![input],
             Some(plane_value(
                 [1.0, 2.0, 14.0],
@@ -749,7 +749,7 @@ fn a_coincident_face_datum_stays_refused() {
     design::push_extrusion(&mut ir, "Extrude1", "Sketch1", Boolean::NewBody, 10.0);
     push_plane(
         &mut ir,
-        constructed_plane(
+        construction(
             vec![plane_input(
                 Relation::Coincident,
                 PickTarget::Entity(TopoName::Generated {
@@ -881,7 +881,7 @@ fn face_offset_datum_in_non_root_component_is_refused() {
     selection.picks = Picks::Named(Members::new(picks).unwrap());
     push_plane(
         &mut ir,
-        constructed_plane(
+        construction(
             vec![input],
             Some(plane_value(
                 [1.0, 2.0, 14.0],

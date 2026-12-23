@@ -53,7 +53,7 @@ fn placing(prototype: ProductDefinitionId, key: &str, transform: [[f64; 4]; 3]) 
 }
 
 /// Adds `occurrence` after the occurrences the definition `owner` owns.
-fn place(ir: &mut CadIr, owner: &ProductDefinitionId, occurrence: Occurrence) {
+pub(super) fn place(ir: &mut CadIr, owner: &ProductDefinitionId, occurrence: Occurrence) {
     ir.model
         .product_definitions
         .iter_mut()

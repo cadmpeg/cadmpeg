@@ -43,18 +43,12 @@ fn assert_decodes_the_tetrahedron(result: &cadmpeg_test_support::EditableDecodeR
 /// Asserts that the one untransferred-mesh loss of `result` names `source`.
 #[track_caller]
 fn assert_one_mesh_body_loss(result: &cadmpeg_test_support::EditableDecodeResult, source: &str) {
-    let mesh_losses = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "geometry.mesh-body-not-transferred")
-        .collect::<Vec<_>>();
-    assert_eq!(mesh_losses.len(), 1);
-    assert!(
-        mesh_losses[0].message.contains(source),
-        "{}",
-        mesh_losses[0].message
+    let mesh_losses = cadmpeg_test_support::losses::charged_local(
+        &result.report().losses,
+        "geometry.mesh-body-not-transferred",
     );
+    assert_eq!(mesh_losses.len(), 1);
+    assert!(mesh_losses[0].contains(source), "{}", mesh_losses[0]);
 }
 
 #[test]

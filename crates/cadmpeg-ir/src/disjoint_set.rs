@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Root lookup in a disjoint-set forest stored as parent indices.
+//! Root lookup and joins in a disjoint-set forest stored as parent indices.
 
 /// The root of `node`, halving each path it walks.
 pub fn root(parents: &mut [usize], mut node: usize) -> usize {
@@ -23,4 +23,18 @@ pub fn compressed_root(parents: &mut [usize], node: usize) -> usize {
         current = next;
     }
     root
+}
+
+/// Joins the set of `joined` under the root of `kept`.
+pub fn union(parents: &mut [usize], kept: usize, joined: usize) {
+    let kept = root(parents, kept);
+    let joined = root(parents, joined);
+    parents[joined] = kept;
+}
+
+/// Joins the sets of `first` and `second` under the smaller of their roots.
+pub fn union_to_least(parents: &mut [usize], first: usize, second: usize) {
+    let first = root(parents, first);
+    let second = root(parents, second);
+    parents[first.max(second)] = first.min(second);
 }

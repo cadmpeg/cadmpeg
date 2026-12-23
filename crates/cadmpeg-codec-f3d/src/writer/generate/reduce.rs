@@ -2436,11 +2436,7 @@ fn split_disconnected_shells(
                 }
                 for incidence in incidences {
                     let owner = *first.entry(incidence).or_insert(local);
-                    let (a, b) = (
-                        disjoint_set::root(&mut parents, owner),
-                        disjoint_set::root(&mut parents, local),
-                    );
-                    parents[a.max(b)] = a.min(b);
+                    disjoint_set::union_to_least(&mut parents, owner, local);
                 }
             }
         }

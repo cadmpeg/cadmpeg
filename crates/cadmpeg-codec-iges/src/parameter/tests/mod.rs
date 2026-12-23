@@ -52,13 +52,13 @@ fn parameter_integer_number_refuses_inexact_f64() {
 }
 
 fn parameter_owner(field: [u8; 8]) -> Option<u32> {
-    let mut bytes = owned_test_file(&[OwnedTestEntity {
-        entity_type: 116,
-        form: 0,
-        label: "POINT".into(),
-        status: "00010000",
-        parameters: "116,1,2,3,0;".into(),
-    }]);
+    let mut bytes = owned_test_file(&[OwnedTestEntity::new(
+        116,
+        0,
+        "POINT",
+        "00010000",
+        "116,1,2,3,0;",
+    )]);
     let marker = bytes
         .windows(8)
         .position(|window| window == b"P      1")
@@ -184,8 +184,23 @@ fn analyzed_boundaries(
         directory,
         crate::global::GlobalTable::V5Later,
     );
+    let primary_end = entity_primary_end(record, directory);
+    assert_candidate_counts(&analysis, record, directory, primary_end, count);
+    analysis
+}
+
+/// Asserts that `analysis` of `record`, whose primary fields end at
+/// `primary_end`, has `count` candidates and that all of them are valid.
+#[track_caller]
+fn assert_candidate_counts(
+    analysis: &TrailingPointerAnalysis,
+    record: &ParameterRecord,
+    directory: &BTreeMap<u32, &DirectoryEntry>,
+    primary_end: Option<usize>,
+    count: usize,
+) {
     assert_eq!(
-        analysis.candidate_count(record, entity_primary_end(record, directory)),
+        analysis.candidate_count(record, primary_end),
         count,
         "{}",
         boundary_case(record, directory)
@@ -196,7 +211,6 @@ fn analyzed_boundaries(
         "{}",
         boundary_case(record, directory)
     );
-    analysis
 }
 
 /// Asserts that `record` has no trailing pointer group boundary.
@@ -273,6 +287,22 @@ fn reports_ambiguous_boundary(result: &cadmpeg_ir::codec::DecodeResult) -> bool 
         .losses
         .iter()
         .any(|loss| loss.code == crate::loss::IgesLossCode::ParameterBoundaryAmbiguous.kind())
+}
+
+/// Asserts that the decode reported no ambiguous parameter boundary and that the
+/// one association link of the native entity `id` is `association`.
+#[track_caller]
+fn assert_unambiguous_association(
+    result: &cadmpeg_ir::codec::DecodeResult,
+    id: &str,
+    association: &str,
+) {
+    assert!(!reports_ambiguous_boundary(result));
+    assert_eq!(
+        association_links(result, id),
+        cadmpeg_core::json!([association]),
+        "{id}"
+    );
 }
 
 pub(super) fn directory_target_with_form(

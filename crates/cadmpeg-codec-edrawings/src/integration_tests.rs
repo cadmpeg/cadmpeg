@@ -2,6 +2,7 @@
 //! Codec-wide inspect and decode contracts over synthetic packages.
 
 use cadmpeg_test_support::losses::loss_kinds;
+use cadmpeg_test_support::zip_fixture::stored_archive;
 use std::io::Cursor;
 
 use cadmpeg_core::container::ContainerRole;
@@ -13,7 +14,7 @@ use cadmpeg_ir::ContainerSummary;
 
 use crate::loss::EdrawingsLossCode;
 use crate::test_support::{
-    assembly_package, emodel, emodel_with, package_of, part_package, zip_of, zlib_stored,
+    assembly_package, emodel, emodel_with, package_of, part_package, zlib_stored,
 };
 use crate::EdrawingsCodec;
 
@@ -228,7 +229,7 @@ fn an_expansion_past_the_session_cap_is_a_resource_refusal() {
 
 #[test]
 fn hostile_packages_are_errors_and_never_panics() {
-    let not_edrawings = zip_of(&[("readme.txt", b"text")]);
+    let not_edrawings = stored_archive(&[("readme.txt", b"text")]);
     assert!(matches!(
         decode(&not_edrawings),
         Err(CodecError::WrongFormat(_))

@@ -2259,9 +2259,7 @@ fn release_delta(
     let pruned = prune(delta, &all_gone);
     for record in &plan.removed {
         delta.removed.push(record.clone());
-        state
-            .dropped
-            .insert(crate::design::edit::states::record_ref_id(record).to_owned());
+        state.dropped.insert(record.id().to_owned());
     }
     delta
         .names

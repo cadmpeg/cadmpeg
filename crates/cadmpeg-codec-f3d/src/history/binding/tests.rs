@@ -304,18 +304,20 @@ fn neighbour_partner_change() {
     });
 }
 
+fn replace_carrier_11(b: &mut BTreeMap<i64, Record>) -> Slots {
+    b.get_mut(&11).unwrap().tokens = vec![
+        Token::Ref(-1),
+        Token::Position([1.0, 2.0, 3.0]),
+        Token::Vector3([0.0, 0.0, 1.0]),
+        Token::Vector3([1.0, 0.0, 0.0]),
+    ]
+    .into();
+    Slots::from([11])
+}
+
 #[test]
 fn carrier_update() {
-    incremental_change(|b| {
-        b.get_mut(&11).unwrap().tokens = vec![
-            Token::Ref(-1),
-            Token::Position([1.0, 2.0, 3.0]),
-            Token::Vector3([0.0, 0.0, 1.0]),
-            Token::Vector3([1.0, 0.0, 0.0]),
-        ]
-        .into();
-        Slots::from([11])
-    });
+    incremental_change(replace_carrier_11);
 }
 
 #[test]
@@ -413,16 +415,7 @@ fn hole_wall_change_decodes_only_its_loop() {
 
 #[test]
 fn split_face_surface_change() {
-    holed_change(|b| {
-        b.get_mut(&11).unwrap().tokens = vec![
-            Token::Ref(-1),
-            Token::Position([1.0, 2.0, 3.0]),
-            Token::Vector3([0.0, 0.0, 1.0]),
-            Token::Vector3([1.0, 0.0, 0.0]),
-        ]
-        .into();
-        Slots::from([11])
-    });
+    holed_change(replace_carrier_11);
 }
 
 #[test]

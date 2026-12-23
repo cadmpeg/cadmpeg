@@ -110,25 +110,8 @@ fn decode_acis_binary(
     header: &BinaryHeader,
 ) -> Result<Decoded, CodecError> {
     let frame = |start| {
-        let limit = acis_header::solved_record_limit_with_header(bytes, header);
-        let framed = sab::frame_for_header(
-            ctx,
-            bytes,
-            start,
-            limit.unwrap_or(bytes.len()),
-            cadmpeg_asm::kernel_header::RefWidth::Four,
-            &header.metadata,
-            limit.is_none(),
-        );
-        let mut records = framed.map_err(|failure| {
-            failure.into_codec_error(ctx, |error| {
-                CodecError::malformed(format_args!("ACIS SAB framing failed: {error}"))
-            })
-        })?;
-        let extensions =
-            !sab::normalize_extended_base(&mut records, header.metadata.save_format_version)
-                .is_empty();
-        Ok((records, extensions))
+        let (records, removed) = acis_header::frame_records(ctx, bytes, start, header)?;
+        Ok((records, !removed.is_empty()))
     };
     decode_binary(
         ctx,

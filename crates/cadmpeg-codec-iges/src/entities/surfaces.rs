@@ -2,7 +2,8 @@
 //! Analytic and free-form surface projection.
 
 use super::composite::{
-    bounded_parameter_range_for_curve, curve_carrier_id, curve_carrier_sequence, CompositeIndex,
+    bounded_nurbs_for_curve, bounded_parameter_range_for_curve, curve_carrier_id,
+    curve_carrier_sequence, CompositeIndex,
 };
 use super::geometry::{
     declared_unit_vector, entry_transform, source_object, unit_vector, DeclaredInterval,
@@ -201,15 +202,6 @@ fn similarity_orientation(transform: cadmpeg_ir::transform::Transform) -> Option
         squared_scale.sqrt() * squared_scale * EPS_SURFACES_SIMILARITY_ORIENTATION_E10;
     (determinant.is_finite() && determinant.abs() > determinant_tolerance)
         .then(|| determinant.signum())
-}
-
-fn bounded_nurbs(
-    ir: &CadIr,
-    curve_id: &CurveId,
-    ctx: &DecodeContext<'_>,
-    index: &CompositeIndex,
-) -> Result<Option<(NurbsCurve, [f64; 2])>, super::composite::CompositeCurveError> {
-    super::composite::bounded_nurbs_for_curve(ir, curve_id, ctx, Some(index))
 }
 
 fn constant_speed_curve(geometry: &CurveGeometry) -> bool {
@@ -2075,11 +2067,11 @@ pub(super) fn project(
         };
         let rails = (
             match first_curve {
-                Some(curve) => bounded_nurbs(ir, &curve.id, ctx, &composite_index),
+                Some(curve) => bounded_nurbs_for_curve(ir, &curve.id, ctx, Some(&composite_index)),
                 None => Ok(None),
             },
             match second_curve {
-                Some(curve) => bounded_nurbs(ir, &curve.id, ctx, &composite_index),
+                Some(curve) => bounded_nurbs_for_curve(ir, &curve.id, ctx, Some(&composite_index)),
                 None => Ok(None),
             },
         );
@@ -2300,19 +2292,20 @@ pub(super) fn project(
             );
             continue;
         };
-        let directrix_carrier = match bounded_nurbs(ir, &directrix_id, ctx, &composite_index) {
-            Ok(carrier) => carrier,
-            Err(error) => {
-                let error = error.non_resource()?;
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!("the directrix states no NURBS carrier: {error}"),
-                );
-                continue;
-            }
-        };
+        let directrix_carrier =
+            match bounded_nurbs_for_curve(ir, &directrix_id, ctx, Some(&composite_index)) {
+                Ok(carrier) => carrier,
+                Err(error) => {
+                    let error = error.non_resource()?;
+                    super::push_geometry_loss(
+                        &mut losses,
+                        entry,
+                        Cause::Undecoded,
+                        format_args!("the directrix states no NURBS carrier: {error}"),
+                    );
+                    continue;
+                }
+            };
         let Some((directrix, cached_interval)) = directrix_carrier else {
             let Some((directrix_geometry, carrier_interval)) = bounded_evaluable_curve(
                 ir,
@@ -2803,19 +2796,20 @@ pub(super) fn project(
             );
             continue;
         };
-        let generatrix_carrier = match bounded_nurbs(ir, &generatrix_id, ctx, &composite_index) {
-            Ok(carrier) => carrier,
-            Err(error) => {
-                let error = error.non_resource()?;
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!("the generatrix states no NURBS carrier: {error}"),
-                );
-                continue;
-            }
-        };
+        let generatrix_carrier =
+            match bounded_nurbs_for_curve(ir, &generatrix_id, ctx, Some(&composite_index)) {
+                Ok(carrier) => carrier,
+                Err(error) => {
+                    let error = error.non_resource()?;
+                    super::push_geometry_loss(
+                        &mut losses,
+                        entry,
+                        Cause::Undecoded,
+                        format_args!("the generatrix states no NURBS carrier: {error}"),
+                    );
+                    continue;
+                }
+            };
         let Some((generatrix, cached_interval)) = generatrix_carrier else {
             let Some((directrix_geometry, carrier_interval)) = bounded_evaluable_curve(
                 ir,

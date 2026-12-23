@@ -3501,7 +3501,8 @@ mod tests {
         bytes
     }
 
-    fn mesh_scene_node_record(
+    /// A scene-node record up to the end of its auxiliary reference.
+    fn mesh_scene_node_head(
         class_tag: u32,
         record_index: u32,
         state_record_index: u32,
@@ -3515,6 +3516,21 @@ mod tests {
         push_reference(&mut bytes, state_record_index);
         bytes.extend_from_slice(&3u32.to_le_bytes());
         push_reference(&mut bytes, auxiliary_record_index);
+        bytes
+    }
+
+    fn mesh_scene_node_record(
+        class_tag: u32,
+        record_index: u32,
+        state_record_index: u32,
+        auxiliary_record_index: u32,
+    ) -> Vec<u8> {
+        let mut bytes = mesh_scene_node_head(
+            class_tag,
+            record_index,
+            state_record_index,
+            auxiliary_record_index,
+        );
         bytes.extend_from_slice(&[0; 24]);
         push_scene_footer(&mut bytes);
         bytes
@@ -3528,14 +3544,12 @@ mod tests {
         transform: [f64; 16],
         bounds: [f64; 6],
     ) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_indexed_header(&mut bytes, class_tag, record_index);
-        bytes.extend_from_slice(&[0; 14]);
-        bytes.extend_from_slice(&2u32.to_le_bytes());
-        bytes.extend_from_slice(&2u32.to_le_bytes());
-        push_reference(&mut bytes, state_record_index);
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        push_reference(&mut bytes, auxiliary_record_index);
+        let mut bytes = mesh_scene_node_head(
+            class_tag,
+            record_index,
+            state_record_index,
+            auxiliary_record_index,
+        );
         bytes.extend_from_slice(&[0; 25]);
         for value in transform {
             bytes.extend_from_slice(&value.to_le_bytes());

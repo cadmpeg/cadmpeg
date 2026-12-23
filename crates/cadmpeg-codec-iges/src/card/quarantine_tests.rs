@@ -23,16 +23,16 @@ fn framing_losses(report: &DecodeReport) -> usize {
 }
 
 fn point_file() -> Vec<u8> {
-    owned_test_file(&[OwnedTestEntity {
-        entity_type: 116,
-        form: 0,
-        label: "POINT".into(),
-        status: "00000000",
-        parameters: format!(
+    owned_test_file(&[OwnedTestEntity::new(
+        116,
+        0,
+        "POINT",
+        "00000000",
+        format!(
             "116,{},{},{},0;",
             COORDINATES[0], COORDINATES[1], COORDINATES[2]
         ),
-    }])
+    )])
 }
 
 fn decoded_position(result: &cadmpeg_ir::codec::DecodeResult) -> [f64; 3] {

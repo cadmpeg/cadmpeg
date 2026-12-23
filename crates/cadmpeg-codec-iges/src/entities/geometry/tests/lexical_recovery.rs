@@ -10,17 +10,15 @@ use std::io::Cursor;
 #[test]
 fn physically_dependent_point_retains_source_without_becoming_a_free_vertex() {
     let bytes = crate::test_support::test_owned::owned_test_file(&[
-        crate::test_support::test_owned::OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "SUPPORT".into(),
-            status: "00010000",
-            parameters: "116,2,3,4,0;".into(),
-        },
+        crate::test_support::test_owned::OwnedTestEntity::new(
+            116,
+            0,
+            "SUPPORT",
+            "00010000",
+            "116,2,3,4,0;",
+        ),
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert!(result.ir().geometry.vertices.is_empty());
     let source = result.ir().geometry.points[0]
@@ -81,12 +79,7 @@ fn a_pinned_decode_refuses_an_unreadable_nurbs_pole() {
 fn optional_nurbs_literals_do_not_hide_readable_poles() {
     for (claim, normal) in [("1E999", "0,0,1"), ("bad", "0,0,1"), ("0", "bad,1E999,")] {
         let parameters = format!("126,1,1,{claim},0,1,0,0,0,1,1,1,1,0,0,0,2,0,0,0,1,{normal};");
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(polynomial_nurbs_curve_file(parameters.as_bytes())),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(polynomial_nurbs_curve_file(parameters.as_bytes()));
         assert_eq!(result.ir().geometry.curves.len(), 1, "{claim}, {normal}");
         assert_eq!(
             crate::test_support::code_count(

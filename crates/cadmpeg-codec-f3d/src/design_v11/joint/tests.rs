@@ -727,6 +727,10 @@ fn the_kind_of_a_rigid_as_built_scope_selects_its_operation_and_its_loss() {
 
     for (rigid, loss) in [
         (RigidAsBuilt::Joint, None),
+        (
+            RigidAsBuilt::JointAssumed,
+            Some(F3dLossCode::AssemblyRigidJointAssumed),
+        ),
         (RigidAsBuilt::Group, None),
         (
             RigidAsBuilt::PairAssumed,
@@ -762,7 +766,7 @@ fn the_kind_of_a_rigid_as_built_scope_selects_its_operation_and_its_loss() {
             loss.into_iter().map(F3dLossCode::kind).collect::<Vec<_>>(),
             "{rigid:?}"
         );
-        if rigid == RigidAsBuilt::Joint {
+        if matches!(rigid, RigidAsBuilt::Joint | RigidAsBuilt::JointAssumed) {
             assert!(matches!(
                 &the_joint(&features[0]).kind,
                 JointKind::Motion {

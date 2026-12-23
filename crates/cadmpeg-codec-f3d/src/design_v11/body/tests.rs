@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::joint::Places;
+use super::super::parameters::OwnerPlace;
 use super::super::read::{Index, Scope};
 use super::super::records::Records;
 use super::*;
@@ -18,7 +19,7 @@ use crate::records::topology::construction::{
 use crate::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft, SelectionSerializationForm,
 };
-use crate::test_support::operand_group_frame;
+use crate::test_support::{operand_group_frame, real};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::feature::{FeatureDefinition, OperationFamily};
 use cadmpeg_ir::design::names::NativeNameValue;
@@ -46,6 +47,28 @@ mod sweep_rails;
 
 pub(in crate::design_v11) const STREAM: &str = "f3d:Design/BulkStream.dat";
 pub(in crate::design_v11) const SCOPE: u32 = 10;
+
+/// Give the last parameter of `document` the owner record `record`, which
+/// states `evaluated`.
+pub(in crate::design_v11) fn place_last_parameter(
+    mut document: Document,
+    record: u32,
+    evaluated: f64,
+) -> Document {
+    let ordinal = document.parameters.len() - 1;
+    let native = format!("{STREAM}:design-parameter#{ordinal}");
+    document.parameters[ordinal].native_ref = cadmpeg_ir::native::native_record_id(native.clone());
+    document.places.insert(
+        native,
+        OwnerPlace {
+            list: (STREAM.to_owned(), SCOPE),
+            ordinal: u32::try_from(ordinal).unwrap(),
+            owner_index: record,
+            evaluated: real(evaluated),
+        },
+    );
+    document
+}
 
 pub(in crate::design_v11) fn scope_at<P>(payload: P, record: u32) -> DesignParameterScope
 where
@@ -186,6 +209,15 @@ pub(in crate::design_v11) struct Stated {
     pub(in crate::design_v11) marked: bool,
     pub(in crate::design_v11) losses: Vec<LossNote>,
     pub(in crate::design_v11) marks: Vec<Mark>,
+}
+
+/// Whether a loss of kind `code` that `stated` charges has `text` in its
+/// message.
+pub(in crate::design_v11) fn noted_with(stated: &Stated, code: F3dLossCode, text: &str) -> bool {
+    stated
+        .losses
+        .iter()
+        .any(|loss| loss.code == code.kind() && loss.message.contains(text))
 }
 
 impl Document {

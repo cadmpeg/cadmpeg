@@ -592,6 +592,14 @@ fn stated(magnitude: Option<&cadmpeg_ir::pmi::PmiMagnitude>) -> Option<f64> {
     magnitude.map(|magnitude| magnitude.get().value.get())
 }
 
+/// The first geometric tolerance magnitude that `ir` states.
+fn first_magnitude(ir: &CadIr) -> Option<f64> {
+    ir.model.pmi.iter().find_map(|p| match &p.definition {
+        PmiDefinition::GeometricTolerance { magnitude, .. } => stated(magnitude.as_ref()),
+        _ => None,
+    })
+}
+
 #[test]
 fn transfers_length_magnitude_ordered_datums_and_source_aspect_across_encodings() {
     for (base, wide, compact_schema) in
@@ -1199,15 +1207,7 @@ fn source_closed_length_tolerances_decode_one_and_zero_control_values() {
             ..Options::default()
         }));
         assert_eq!(stats.main_tolerances, 1);
-        let magnitude = ir
-            .model
-            .pmi
-            .iter()
-            .find_map(|p| match &p.definition {
-                PmiDefinition::GeometricTolerance { magnitude, .. } => stated(magnitude.as_ref()),
-                _ => None,
-            })
-            .expect("control-valued magnitude");
+        let magnitude = first_magnitude(&ir).expect("control-valued magnitude");
         assert!((magnitude - expected).abs() < VALUE_TOLERANCE);
     }
 }
@@ -1394,15 +1394,7 @@ fn tabulated_display_preserves_the_independent_numeric_magnitude() {
     }));
     assert_eq!(stats.main_tolerances, 1);
     assert_eq!(stats.unresolved_semantics, 1);
-    let magnitude = ir
-        .model
-        .pmi
-        .iter()
-        .find_map(|p| match &p.definition {
-            PmiDefinition::GeometricTolerance { magnitude, .. } => stated(magnitude.as_ref()),
-            _ => None,
-        })
-        .expect("typed numeric magnitude");
+    let magnitude = first_magnitude(&ir).expect("typed numeric magnitude");
     assert!((magnitude - 0.127).abs() < VALUE_TOLERANCE);
 }
 

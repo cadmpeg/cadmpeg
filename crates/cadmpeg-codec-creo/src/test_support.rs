@@ -45,16 +45,38 @@ use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::analytic::SphereSurface;
 use cadmpeg_ir::geometry::analytic::TorusSurface;
+use cadmpeg_ir::geometry::Curve;
+use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::geometry::Surface;
 use cadmpeg_ir::geometry::SurfaceGeometry;
+use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
+
+/// The unranged solved circle `creo:visibgeom:curve#id` about the axis +z.
+pub(crate) fn circle_curve(id: u32, center: [f64; 3], radius: f64, reference: [f64; 3]) -> Curve {
+    Curve {
+        id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
+        parameter_range: None,
+        source_object: None,
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(center[0], center[1], center[2]),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(reference[0], reference[1], reference[2]),
+                radius,
+            )
+            .expect("valid CircleCurve fixture"),
+        )),
+    }
+}
 
 /// Assemble a minimal PSB file: the `#UGC:2` header, a TOC, then the given
 /// `(header_name, payload)` sections joined by the `#\n` terminator rule.
@@ -420,7 +442,6 @@ pub(crate) fn blank_definition(schema_id: u32, owner_feature_id: Option<u32>) ->
     }
 }
 
-/// A solver variable row whose value and guess agree.
 /// Feature 7 of `class` whose row body names `family` before `form`, with one
 /// decoded dimension for each `(owner, type, value)`.
 pub(crate) fn dimensioned_feature_scan(
@@ -805,6 +826,24 @@ pub(crate) fn unresolved_surface_parameters(
         type26_minor_radius: InlineType26MinorRadius::Absent,
         body_offset: 0,
     }
+}
+
+/// A one-row `ActDatums` surface array for a datum plane of feature `feature_id`,
+/// at the corners (2, 0, 3) and (-2, 0, -3).
+pub(crate) fn datum_plane_array(feature_id: u8) -> Vec<u8> {
+    let mut datum = b"srf_array\0\xf8\x01".to_vec();
+    datum.extend([4, 0x22, feature_id, 1, 1, 0]);
+    datum.extend([0x0f; 4]);
+    for value in [2.0_f64, 0.0, 3.0, -2.0, 0.0, -3.0] {
+        if value == 0.0 {
+            datum.push(0x0f);
+        } else {
+            let mut bytes = value.to_be_bytes();
+            bytes[0] = if value.is_sign_negative() { 0x2d } else { 0x46 };
+            datum.extend(bytes);
+        }
+    }
+    datum
 }
 
 /// The `VisibGeom` surface `id` of a neutral model.

@@ -765,6 +765,64 @@ fn base_feature_scope_decodes_class_290_261_result_body_variant() {
     assert_eq!(metadata_field, [0, 0]);
 }
 
+/// A class-444/class-263 `BaseFeature` frame of `frame_length` bytes at
+/// `prefix` that selects no body, with its scope. The caller writes the tail.
+fn zero_body_result_frame(
+    prefix: usize,
+    frame_length: usize,
+    scope_id: &str,
+) -> (Vec<u8>, DesignParameterScope) {
+    let mut bytes = vec![0u8; prefix + frame_length];
+    bytes[prefix + 20] = 1;
+    bytes[prefix + 32] = 1;
+    bytes[prefix + 33..prefix + 41].copy_from_slice(&701u64.to_le_bytes());
+    bytes[prefix + 55..prefix + 59].copy_from_slice(&36u32.to_le_bytes());
+    for (ordinal, code_unit) in "00000000-0000-0000-0000-000000000000"
+        .encode_utf16()
+        .enumerate()
+    {
+        bytes[prefix + 59 + ordinal * 2..prefix + 61 + ordinal * 2]
+            .copy_from_slice(&code_unit.to_le_bytes());
+    }
+    bytes[prefix + 134..prefix + 138].copy_from_slice(&1u32.to_le_bytes());
+    bytes[prefix + 138] = 1;
+    bytes[prefix + 139..prefix + 143].copy_from_slice(&701u32.to_le_bytes());
+    bytes[prefix + 149..prefix + 153].copy_from_slice(&17u32.to_le_bytes());
+    bytes[prefix + 153..prefix + 157].copy_from_slice(&12u32.to_le_bytes());
+    for (ordinal, code_unit) in "Base Feature".encode_utf16().enumerate() {
+        bytes[prefix + 157 + ordinal * 2..prefix + 159 + ordinal * 2]
+            .copy_from_slice(&code_unit.to_le_bytes());
+    }
+    bytes[prefix + 181..prefix + 185].copy_from_slice(&1u32.to_le_bytes());
+    let mut scope = DesignParameterScope::empty(
+        scope_id,
+        crate::records::feature::scope::DesignFeatureKind::BaseFeature,
+        73,
+    );
+    scope.class_tag =
+        crate::records::references::DesignClassTag::try_from("444".to_owned()).unwrap();
+    scope.paired_class_tag =
+        crate::records::references::DesignClassTag::try_from("263".to_owned()).unwrap();
+    scope
+        .try_edit(|draft| {
+            draft.byte_offset = u64_from_index(prefix);
+            draft.frame_length = u64_from_index(frame_length);
+            draft.kind_offset = u64_from_index(prefix + 157);
+            draft.paired_byte_offset = u64_from_index(prefix + frame_length);
+            draft.reference_count_offset = u64_from_index(prefix + 134);
+            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
+                vec![701],
+                vec![u64_from_index(prefix + 139)],
+                "reference_members",
+            )
+            .unwrap();
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    (bytes, scope)
+}
+
 #[test]
 fn base_feature_scope_decodes_class_444_263_result_body_variants() {
     let frame = |body_count| {
@@ -788,54 +846,9 @@ fn base_feature_scope_decodes_class_444_263_result_body_variants() {
         .is_none());
 
     let prefix = 17;
-    let mut zero_body = vec![0u8; prefix + 258];
-    zero_body[prefix + 20] = 1;
-    zero_body[prefix + 32] = 1;
-    zero_body[prefix + 33..prefix + 41].copy_from_slice(&701u64.to_le_bytes());
-    zero_body[prefix + 55..prefix + 59].copy_from_slice(&36u32.to_le_bytes());
-    let guid = "00000000-0000-0000-0000-000000000000";
-    let guid_utf16 = guid.encode_utf16().collect::<Vec<_>>();
-    for (ordinal, code_unit) in guid_utf16.into_iter().enumerate() {
-        zero_body[prefix + 59 + ordinal * 2..prefix + 61 + ordinal * 2]
-            .copy_from_slice(&code_unit.to_le_bytes());
-    }
-    zero_body[prefix + 134..prefix + 138].copy_from_slice(&1u32.to_le_bytes());
-    zero_body[prefix + 138] = 1;
-    zero_body[prefix + 139..prefix + 143].copy_from_slice(&701u32.to_le_bytes());
-    zero_body[prefix + 149..prefix + 153].copy_from_slice(&17u32.to_le_bytes());
-    zero_body[prefix + 153..prefix + 157].copy_from_slice(&12u32.to_le_bytes());
-    for (ordinal, code_unit) in "Base Feature".encode_utf16().enumerate() {
-        zero_body[prefix + 157 + ordinal * 2..prefix + 159 + ordinal * 2]
-            .copy_from_slice(&code_unit.to_le_bytes());
-    }
-    zero_body[prefix + 181..prefix + 185].copy_from_slice(&1u32.to_le_bytes());
+    let (mut zero_body, zero_scope) =
+        zero_body_result_frame(prefix, 258, "f3d:scope#base-feature-444-263-zero");
     zero_body[prefix + 212..prefix + 216].copy_from_slice(&2u32.to_le_bytes());
-    let mut zero_scope = DesignParameterScope::empty(
-        "f3d:scope#base-feature-444-263-zero",
-        crate::records::feature::scope::DesignFeatureKind::BaseFeature,
-        73,
-    );
-    zero_scope.class_tag =
-        crate::records::references::DesignClassTag::try_from("444".to_owned()).unwrap();
-    zero_scope.paired_class_tag =
-        crate::records::references::DesignClassTag::try_from("263".to_owned()).unwrap();
-    zero_scope
-        .try_edit(|draft| {
-            draft.byte_offset = u64_from_index(prefix);
-            draft.frame_length = 258;
-            draft.kind_offset = u64_from_index(prefix + 157);
-            draft.paired_byte_offset = u64_from_index(prefix + 258);
-            draft.reference_count_offset = u64_from_index(prefix + 134);
-            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
-                vec![701],
-                vec![u64_from_index(prefix + 139)],
-                "reference_members",
-            )
-            .unwrap();
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
     let construction = exact_base_feature_construction(&zero_body, &zero_scope)
         .unwrap()
         .expect("class-444/class-263 zero-body frame is canonical");
@@ -876,55 +889,9 @@ fn base_feature_scope_decodes_class_444_263_result_body_variants() {
 #[test]
 fn class_444_zero_body_frame_of_257_bytes_is_canonical() {
     let prefix = 17;
-    let mut zero_body = vec![0u8; prefix + 257];
-    zero_body[prefix + 20] = 1;
-    zero_body[prefix + 32] = 1;
-    zero_body[prefix + 33..prefix + 41].copy_from_slice(&701u64.to_le_bytes());
-    zero_body[prefix + 55..prefix + 59].copy_from_slice(&36u32.to_le_bytes());
-    for (ordinal, code_unit) in "00000000-0000-0000-0000-000000000000"
-        .encode_utf16()
-        .enumerate()
-    {
-        zero_body[prefix + 59 + ordinal * 2..prefix + 61 + ordinal * 2]
-            .copy_from_slice(&code_unit.to_le_bytes());
-    }
-    zero_body[prefix + 134..prefix + 138].copy_from_slice(&1u32.to_le_bytes());
-    zero_body[prefix + 138] = 1;
-    zero_body[prefix + 139..prefix + 143].copy_from_slice(&701u32.to_le_bytes());
-    zero_body[prefix + 149..prefix + 153].copy_from_slice(&17u32.to_le_bytes());
-    zero_body[prefix + 153..prefix + 157].copy_from_slice(&12u32.to_le_bytes());
-    for (ordinal, code_unit) in "Base Feature".encode_utf16().enumerate() {
-        zero_body[prefix + 157 + ordinal * 2..prefix + 159 + ordinal * 2]
-            .copy_from_slice(&code_unit.to_le_bytes());
-    }
-    zero_body[prefix + 181..prefix + 185].copy_from_slice(&1u32.to_le_bytes());
+    let (mut zero_body, zero_scope) =
+        zero_body_result_frame(prefix, 257, "f3d:scope#base-feature-444-263-zero-257");
     zero_body[prefix + 211..prefix + 215].copy_from_slice(&17u32.to_le_bytes());
-    let mut zero_scope = DesignParameterScope::empty(
-        "f3d:scope#base-feature-444-263-zero-257",
-        crate::records::feature::scope::DesignFeatureKind::BaseFeature,
-        73,
-    );
-    zero_scope.class_tag =
-        crate::records::references::DesignClassTag::try_from("444".to_owned()).unwrap();
-    zero_scope.paired_class_tag =
-        crate::records::references::DesignClassTag::try_from("263".to_owned()).unwrap();
-    zero_scope
-        .try_edit(|draft| {
-            draft.byte_offset = u64_from_index(prefix);
-            draft.frame_length = 257;
-            draft.kind_offset = u64_from_index(prefix + 157);
-            draft.paired_byte_offset = u64_from_index(prefix + 257);
-            draft.reference_count_offset = u64_from_index(prefix + 134);
-            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
-                vec![701],
-                vec![u64_from_index(prefix + 139)],
-                "reference_members",
-            )
-            .unwrap();
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
     let construction = exact_base_feature_construction(&zero_body, &zero_scope)
         .unwrap()
         .expect("257-byte class-444/class-263 zero-body frame is canonical");

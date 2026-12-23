@@ -28,6 +28,19 @@ const XY: ProfileFrame = ProfileFrame {
     x_axis: [1.0, 0.0, 0.0],
 };
 
+/// A circular pattern on one full-turn arc: three places, one third of a turn apart.
+fn three_arc_circle() -> PatternSpec<'static> {
+    PatternSpec {
+        frame: &XY,
+        seed: 0,
+        kind: 2,
+        counts: [3, 0],
+        steps: [TAU / 3.0, 0.0],
+        geometry: &[Member2d::Arc([0.0, 0.0, 0.01, 0.0, TAU])],
+        guid: true,
+    }
+}
+
 /// Decodes the assembly whose pattern lists `copies` of `references`.
 fn decode_copies(
     pattern: &PatternSpec<'_>,
@@ -222,15 +235,7 @@ fn copy_with_a_seed_index_is_left_out() {
 
 #[test]
 fn circular_pattern_keeps_its_layout_native_with_count_and_step() {
-    let pattern = PatternSpec {
-        frame: &XY,
-        seed: 0,
-        kind: 2,
-        counts: [3, 0],
-        steps: [TAU / 3.0, 0.0],
-        geometry: &[Member2d::Arc([0.0, 0.0, 0.01, 0.0, TAU])],
-        guid: true,
-    };
+    let pattern = three_arc_circle();
     let references = references(&[0.0, 0.04, 0.08]);
     let result = decode_copies(&pattern, &references, &[(1, 0, 21), (2, 0, 22)], None);
     let component = component_pattern(&result);
@@ -310,15 +315,7 @@ fn copy_list_rejects_text_that_is_not_the_identifier() {
 fn circular_copy_repeating_the_first_index_is_not_an_occurrence() {
     // A circular pattern keys its copies by the first index alone, so the copy
     // (1, 1) repeats (1, 0); its reference is stale, not a lone occurrence.
-    let pattern = PatternSpec {
-        frame: &XY,
-        seed: 0,
-        kind: 2,
-        counts: [3, 0],
-        steps: [TAU / 3.0, 0.0],
-        geometry: &[Member2d::Arc([0.0, 0.0, 0.01, 0.0, TAU])],
-        guid: true,
-    };
+    let pattern = three_arc_circle();
     let mut references = references(&[0.0, 0.04, 0.08]);
     for spec in references.iter_mut().skip(1) {
         spec.role = 0x40;
@@ -357,15 +354,7 @@ fn unreadable_copy_list_keeps_the_copy_references() {
 
 #[test]
 fn circular_copy_with_the_seed_index_is_not_an_occurrence() {
-    let pattern = PatternSpec {
-        frame: &XY,
-        seed: 0,
-        kind: 2,
-        counts: [3, 0],
-        steps: [TAU / 3.0, 0.0],
-        geometry: &[Member2d::Arc([0.0, 0.0, 0.01, 0.0, TAU])],
-        guid: true,
-    };
+    let pattern = three_arc_circle();
     let mut references = references(&[0.0, 0.04, 0.08]);
     for spec in references.iter_mut().skip(1) {
         spec.role = 0x40;

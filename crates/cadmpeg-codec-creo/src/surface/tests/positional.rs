@@ -190,11 +190,8 @@ fn split_cylinder_outline_requires_the_exact_terminal_layout() {
     assert!(split_cylinder_outline_bounds(&wrong_separator, &slots).is_none());
 }
 
-#[test]
-fn tabulated_cylinder_replay_requires_the_immediately_preceding_row() {
-    let mut payload = b"srf_array\0\xf8\x02".to_vec();
-    payload.extend_from_slice(&[7, 0x2c, 4, 0x01, 0, 8]);
-    payload.extend_from_slice(&[8, 0x22, 4, 0x01, 0, 0]);
+/// Appends the tabulated-cylinder replay row 9 and its four separated lanes.
+fn push_tabulated_cylinder_replay(payload: &mut Vec<u8>) {
     payload.extend_from_slice(&[
         9, 0x13, 0xe2, 0x01, 0x00, 0x03, 0x18, 0xe6, 0x0f, 0xe6, 0xf8, 0x04, 0xf7, 32, 0xfb, 0xe2,
         0xf7, 36,
@@ -209,6 +206,14 @@ fn tabulated_cylinder_replay_requires_the_immediately_preceding_row() {
         payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
         payload.extend_from_slice(separator);
     }
+}
+
+#[test]
+fn tabulated_cylinder_replay_requires_the_immediately_preceding_row() {
+    let mut payload = b"srf_array\0\xf8\x02".to_vec();
+    payload.extend_from_slice(&[7, 0x2c, 4, 0x01, 0, 8]);
+    payload.extend_from_slice(&[8, 0x22, 4, 0x01, 0, 0]);
+    push_tabulated_cylinder_replay(&mut payload);
 
     assert!(tabulated_cylinder_curve_replays(&payload).is_empty());
 }
@@ -226,20 +231,7 @@ fn tabulated_cylinder_replay_retains_its_complete_body() {
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
     payload.extend_from_slice(&[7, 0x2c, 4, 0x01, 0, 8]);
     let replay_offset = payload.len();
-    payload.extend_from_slice(&[
-        9, 0x13, 0xe2, 0x01, 0x00, 0x03, 0x18, 0xe6, 0x0f, 0xe6, 0xf8, 0x04, 0xf7, 32, 0xfb, 0xe2,
-        0xf7, 36,
-    ]);
-    for separator in [
-        [0x18, 0xf1, 0xf7, 32, 0xe2].as_slice(),
-        [0x18, 0xe2].as_slice(),
-        [0x18, 0xe2].as_slice(),
-        [0x18, 0xf2, 0xf7, 37, 0xf6, 0xe3].as_slice(),
-    ] {
-        payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-        payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-        payload.extend_from_slice(separator);
-    }
+    push_tabulated_cylinder_replay(&mut payload);
 
     let replays = tabulated_cylinder_curve_replays(&payload);
     let [replay] = replays.as_slice() else {

@@ -160,13 +160,14 @@ fn boundary_circles_off_the_axis_or_without_depth_are_refused() {
 }
 
 mod boundaries {
+    use crate::test_support::circle_curve;
     use crate::test_support::feature_entity_table;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::analytic::CircleCurve;
     use cadmpeg_ir::geometry::{
         Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
     };
-    use cadmpeg_ir::ids::{CurveId, FaceId, ShellId, SurfaceId};
+    use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
 
@@ -185,20 +186,7 @@ mod boundaries {
     }
 
     fn circle(id: u32, height: f64) -> Curve {
-        Curve {
-            parameter_range: None,
-            id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                CircleCurve::try_new(
-                    Point3::new(1.0, 2.0, height),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    super::RADIUS,
-                )
-                .expect("valid CircleCurve fixture"),
-            )),
-            source_object: None,
-        }
+        circle_curve(id, [1.0, 2.0, height], super::RADIUS, [1.0, 0.0, 0.0])
     }
 
     fn solid(id: u32, geometry: SolvedSurfaceGeometry, ir: &mut CadIr) {

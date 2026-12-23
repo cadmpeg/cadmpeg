@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -10,13 +10,16 @@ use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, Revolve};
-use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOption, SymmetricMeasure, Targets};
+use cadmpeg_ir::design::options::{
+    Boolean, BooleanOp, NativeOption, NativeOptions, SymmetricMeasure, Targets,
+};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{Picked, Picks};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Vector3;
 
 use crate::test_support::decode;
+use crate::test_support::design_errors;
 use crate::test_support::square;
 use crate::test_support::{
     extent_document, face_record, topology_proxy, EndLimits, Member2d, ProfileFrame, Slot, Slots,
@@ -113,18 +116,6 @@ fn is_cut(extrude: &Extrude) -> bool {
             targets: Some(Targets::Selected(selection)),
         }) if selection.picks == Picks::Unread
     )
-}
-
-fn design_errors(result: &DecodeResult) -> Vec<String> {
-    let mut ir = result.ir().clone();
-    ir.source = None;
-    cadmpeg_ir::validate::validate_neutral(&ir)
-        .expect("validation runs")
-        .findings
-        .into_iter()
-        .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
-        .map(|finding| finding.message)
-        .collect()
 }
 
 #[test]
@@ -260,14 +251,12 @@ fn through_next_protrusion_ends_at_the_next_face() {
 #[test]
 fn from_to_extent_stays_unresolved_with_its_kind() {
     let result = extrusion(EXTRUDE, 15.0, 2.0, Slot::Empty);
-    let notes: Vec<_> = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "feature.extent-unread")
-        .collect();
+    let notes = cadmpeg_test_support::losses::charged_local(
+        &result.report().losses,
+        "feature.extent-unread",
+    );
     assert_eq!(notes.len(), 1);
-    assert!(notes[0].message.contains("kind 15"), "{}", notes[0].message);
+    assert!(notes[0].contains("kind 15"), "{}", notes[0]);
 }
 
 fn between(planes: [([f64; 3], [f64; 3]); 2]) -> DecodeResult {
@@ -1260,7 +1249,9 @@ fn open_profile_side_survives_on_the_typed_extrusion() {
         Member2d::Line([0., 0.01, 0.01, 0.01]),
     ];
     for function in [CUTOUT, EXTRUDE] {
-        for (members, losses) in [(&line, 1), (&ell, 1), (&two, 2)] {
+        // Several chains are an assumption only for a protrusion (§6.2).
+        let several = usize::from(function == EXTRUDE);
+        for (members, losses) in [(&line, 0), (&ell, 0), (&two, several)] {
             for (value, token) in [(1., "left"), (2., "right")] {
                 let result = decode(crate::test_support::extent_document_with_profile_side(
                     function,
@@ -1360,7 +1351,10 @@ fn a_closed_profile_states_no_open_side_for_any_curve() {
 }
 
 fn open_side_of(result: &DecodeResult) -> Option<String> {
-    let options = &extrude_of(result).native_options;
+    side_text(&extrude_of(result).native_options)
+}
+
+fn side_text(options: &NativeOptions) -> Option<String> {
     options.values().next().map(|side| match side {
         NativeOption::Text(Dimension::Literal(side)) => side.as_str().to_owned(),
         _ => panic!("expected a text side"),
@@ -1378,8 +1372,20 @@ fn the_first_listed_member_sets_the_side_of_an_open_chain() {
     let reordered = open_cut(999, &[second, first], Slot::Double(1.));
     assert_eq!(open_side_of(&reordered).as_deref(), Some("right"));
     for result in [ordered, reordered] {
-        assert_eq!(side_losses(&result), ["feature.open-profile-side-assumed"]);
+        assert!(side_losses(&result).is_empty());
     }
+}
+
+#[test]
+fn a_first_listed_member_inside_the_chain_is_an_assumption() {
+    let members = [
+        Member2d::Line([0.01, 0., 0.01, 0.01]),
+        Member2d::Line([0., 0., 0.01, 0.]),
+        Member2d::Line([0.01, 0.01, 0.02, 0.01]),
+    ];
+    let result = open_cut(200, &members, Slot::Double(1.));
+    assert_eq!(open_side_of(&result).as_deref(), Some("right"));
+    assert_eq!(side_losses(&result), ["feature.open-profile-side-assumed"]);
 }
 
 #[test]
@@ -1396,7 +1402,7 @@ fn object_identifiers_do_not_change_the_removed_side_of_an_open_chain() {
         for (value, side) in [(1., "right"), (2., "left")] {
             let result = open_cut(200, &members, Slot::Double(value));
             assert_eq!(open_side_of(&result).as_deref(), Some(side));
-            assert_eq!(side_losses(&result), ["feature.open-profile-side-assumed"]);
+            assert!(side_losses(&result).is_empty());
         }
     }
 }
@@ -1454,7 +1460,7 @@ fn a_curve_in_an_open_chain_follows_its_stored_travel() {
     ] {
         let result = open_cut(200, &members, Slot::Double(1.));
         assert_eq!(open_side_of(&result).as_deref(), Some(side));
-        assert_eq!(side_losses(&result), ["feature.open-profile-side-assumed"]);
+        assert!(side_losses(&result).is_empty());
     }
     let unclamped = Member2d::Spline(&RISE, &UNCLAMPED);
     let result = open_cut(200, &[line, unclamped], Slot::Double(1.));
@@ -1463,17 +1469,75 @@ fn a_curve_in_an_open_chain_follows_its_stored_travel() {
 }
 
 #[test]
-fn several_open_chains_state_one_side_as_an_assumption() {
+fn an_elliptical_arc_sets_the_walk_by_its_stored_travel() {
+    // The arc starts at (10, 0) mm, where the line ends.
+    let arc = [0.01, 0.01, 0.0, -0.01, 0.5, 0.0, FRAC_PI_2];
+    for (direction, side) in [(1, "right"), (0, "left")] {
+        let members = [
+            Member2d::EllipticalArc(arc, direction),
+            Member2d::Line([0.0, 0.0, 0.01, 0.0]),
+        ];
+        let result = open_cut(200, &members, Slot::Double(1.0));
+        assert_eq!(open_side_of(&result).as_deref(), Some(side));
+    }
+}
+
+#[test]
+fn an_elliptical_arc_bounds_the_profile_side_of_the_axis() {
+    // Both ends of the arc lie on the axis, and the arc bulges to one side.
+    for (axis, sign) in [(-0.01, -1.0), (0.01, 1.0)] {
+        let arc = Member2d::EllipticalArc([0.0, 0.0, 0.0, axis, 0.5, 0.0, PI], 1);
+        let result = revolution_of(&[arc], 2.0, Slot::Double(FRAC_PI_2), [0.0; 3]);
+        assert!((sweep(revolve_of(&result)) - sign * FRAC_PI_2).abs() <= EPS_VALUE);
+    }
+}
+
+#[test]
+fn several_open_chains_of_one_cutout_profile_select_the_stored_side() {
     let chains = [
         Member2d::Line([0., 0., 0.01, 0.]),
         Member2d::Line([0., 0.02, 0.01, 0.02]),
     ];
-    let result = open_cut(200, &chains, Slot::Double(1.));
-    assert_eq!(open_side_of(&result).as_deref(), Some("left"));
-    assert_eq!(
-        side_losses(&result),
-        ["feature.open-profile-side-assumed"; 2]
-    );
+    for (value, side) in [(1., "left"), (2., "right")] {
+        let result = open_cut(200, &chains, Slot::Double(value));
+        assert_eq!(open_side_of(&result).as_deref(), Some(side));
+        assert!(side_losses(&result).is_empty());
+    }
+}
+
+#[test]
+fn several_open_profiles_of_a_cutout_select_their_left_for_both_values() {
+    let same = |x| Member2d::Line([x, 0., x, 0.01]);
+    let opposite = |x: f64| {
+        if x > 0. {
+            Member2d::Line([x, 0.01, x, 0.])
+        } else {
+            Member2d::Line([x, 0., x, 0.01])
+        }
+    };
+    let members: [fn(f64) -> Member2d; 2] = [same, opposite];
+    for member in members {
+        for (function, value, side, losses) in [
+            (CUTOUT, 1., "left", 0),
+            (CUTOUT, 2., "left", 0),
+            (EXTRUDE, 1., "left", 1),
+            (EXTRUDE, 2., "right", 1),
+        ] {
+            let result = decode(crate::test_support::multi_profile_document_of(
+                function,
+                2,
+                false,
+                None,
+                [Slot::Double(value), Slot::Dim(0.007)],
+                member,
+            ));
+            assert_eq!(open_side_of(&result).as_deref(), Some(side));
+            assert_eq!(
+                side_losses(&result),
+                vec!["feature.open-profile-side-assumed"; losses]
+            );
+        }
+    }
 }
 
 fn side_losses(result: &DecodeResult) -> Vec<String> {
@@ -1583,6 +1647,85 @@ fn legacy_dimension_prefixes_supply_revolve_angles() {
         ));
         assert!((sweep(revolve_of(&result)) - FRAC_PI_2).abs() <= EPS_VALUE);
         assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
+    }
+}
+
+fn open_revolution(function: &str, members: &[Member2d], side: Slot) -> DecodeResult {
+    decode(crate::test_support::extent_document_with_profile_side(
+        function,
+        &XZ,
+        200,
+        members,
+        Slots {
+            kind: Slot::Double(13.0),
+            side: Slot::Double(2.0),
+            third: Slot::Axis {
+                point: [0.0; 3],
+                direction: [0.0, 0.0, 1.0],
+            },
+            angle: Slot::Dim(FRAC_PI_2),
+        },
+        side,
+        &[],
+    ))
+}
+
+const REVOLVES: [&str; 2] = [REVOLVE, "JMRevolvedCutoutFunction"];
+
+#[test]
+fn an_open_revolved_profile_states_the_side_of_its_first_listed_member() {
+    // Both arcs span one quarter circle clear of the axis. The written arc
+    // runs counterclockwise, against the travel of the clockwise one.
+    let arc = Member2d::DirectedArc([0.02, 0., 0.01, FRAC_PI_2, PI], 1);
+    let clockwise = Member2d::DirectedArc([0.02, 0., 0.01, PI, FRAC_PI_2], 0);
+    // This line ends where the counterclockwise arc starts.
+    let line = Member2d::Line([0.03, 0.01, 0.02, 0.01]);
+    for function in REVOLVES {
+        for (members, [first, second]) in [
+            (bar(), ["left", "right"]),
+            (vec![arc], ["left", "right"]),
+            (vec![clockwise], ["right", "left"]),
+            // The walk goes along the line towards the arc.
+            (vec![line, arc], ["left", "right"]),
+            // The line joins the start of the arc, so the walk runs the arc
+            // backwards.
+            (vec![arc, line], ["right", "left"]),
+        ] {
+            for (value, side) in [(1.0, first), (2.0, second)] {
+                let result = open_revolution(function, &members, Slot::Double(value));
+                let stated = side_text(&revolve_of(&result).native_options);
+                assert_eq!(stated.as_deref(), Some(side));
+                assert!(side_losses(&result).is_empty());
+                assert_eq!(result.ir().design.sketch_entities.len(), members.len());
+                assert_eq!(design_errors(&result), Vec::<String>::new());
+            }
+        }
+    }
+}
+
+#[test]
+fn several_open_chains_of_a_revolved_profile_charge_the_assumption() {
+    let chains = [
+        Member2d::Line([0.01, 0., 0.01, 0.01]),
+        Member2d::Line([0.02, 0., 0.02, 0.01]),
+    ];
+    for function in REVOLVES {
+        let result = open_revolution(function, &chains, Slot::Double(1.0));
+        let stated = side_text(&revolve_of(&result).native_options);
+        assert_eq!(stated.as_deref(), Some("left"));
+        assert_eq!(side_losses(&result), ["feature.open-profile-side-assumed"]);
+    }
+}
+
+#[test]
+fn a_revolve_states_no_side_without_an_open_profile_or_a_value() {
+    for function in REVOLVES {
+        let unread = open_revolution(function, &bar(), Slot::Empty);
+        assert!(revolve_of(&unread).native_options.is_empty());
+        assert_eq!(side_losses(&unread), ["feature.open-profile-side-unread"]);
+        let closed = open_revolution(function, &square(), Slot::Double(2.0));
+        assert!(revolve_of(&closed).native_options.is_empty());
+        assert!(side_losses(&closed).is_empty());
     }
 }
 

@@ -26,13 +26,7 @@ const INCH_GLOBAL: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,64,38,
 /// An independent Type 212 note of form `form` with the status `status` and
 /// the Parameter Data `parameters`.
 fn note_entity(form: i64, status: &'static str, parameters: &str) -> OwnedTestEntity {
-    OwnedTestEntity {
-        entity_type: 212,
-        form,
-        label: "NOTE".into(),
-        status,
-        parameters: parameters.into(),
-    }
+    OwnedTestEntity::new(212, form, "NOTE", status, parameters)
 }
 
 /// A one-string Form 0 note: `HELLO` with box height `height`, font `font`,
@@ -68,12 +62,9 @@ fn presentation(annotation: &PmiAnnotation) -> &Presentation {
 
 /// The messages of the losses of `result` with the code `code`.
 fn messages(result: &DecodeResult, code: IgesLossCode) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.clone())
+    cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.kind())
+        .into_iter()
+        .map(str::to_owned)
         .collect()
 }
 
@@ -200,13 +191,7 @@ fn a_named_or_defined_font_states_its_family() {
         named.report().losses
     );
 
-    let font = |parameters: &str| OwnedTestEntity {
-        entity_type: 310,
-        form: 0,
-        label: "FONT".into(),
-        status: "00000200",
-        parameters: parameters.into(),
-    };
+    let font = |parameters: &str| OwnedTestEntity::new(310, 0, "FONT", "00000200", parameters);
     let defined = decode(owned_test_file(&[
         font("310,101,4HBASE,,10,2,65,8,0,3,,0,0,0,4,10,0,8,0,66,8,0,0;"),
         note_entity(0, "00000100", &one_string("2.5", "-1", "", 0, 0)),
@@ -667,13 +652,13 @@ fn an_entity_of_a_form_no_pass_admits_owns_no_note() {
 #[test]
 fn a_type_310_font_that_is_not_decoded_reads_its_text_as_ascii() {
     let result = decode(owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 310,
-            form: 0,
-            label: "FONT".into(),
-            status: "00000200",
-            parameters: "310,101,,18,10,2,65,8,0,3,,0,0,0,4,10,0,8,0,66,8,0,0;".into(),
-        },
+        OwnedTestEntity::new(
+            310,
+            0,
+            "FONT",
+            "00000200",
+            "310,101,,18,10,2,65,8,0,3,,0,0,0,4,10,0,8,0,66,8,0,0;",
+        ),
         note_entity(0, "00000100", &one_string("2.5", "-1", "", 0, 0)),
     ]));
     let annotation = one_note(&result);
@@ -695,13 +680,7 @@ fn a_type_310_font_that_is_not_decoded_reads_its_text_as_ascii() {
 
 #[test]
 fn a_type_310_font_that_modifies_a_symbol_font_states_no_text() {
-    let font = |parameters: &str| OwnedTestEntity {
-        entity_type: 310,
-        form: 0,
-        label: "FONT".into(),
-        status: "00000200",
-        parameters: parameters.into(),
-    };
+    let font = |parameters: &str| OwnedTestEntity::new(310, 0, "FONT", "00000200", parameters);
     let direct = decode(owned_test_file(&[
         font("310,101,4HSYMB,1001,10,2,65,8,0,3,,0,0,0,4,10,0,8,0,66,8,0,0;"),
         note_entity(0, "00000100", "212,1,1,10,2.5,-1,,0,0,0,1,2,3,1Hn;"),
@@ -750,12 +729,8 @@ fn a_kanji_null_string_states_nothing() {
 
 #[test]
 fn note_properties_state_a_name_and_charge_the_rest() {
-    let property = |form: i64, parameters: &str| OwnedTestEntity {
-        entity_type: 406,
-        form,
-        label: "PROPERTY".into(),
-        status: "00010000",
-        parameters: parameters.into(),
+    let property = |form: i64, parameters: &str| {
+        OwnedTestEntity::new(406, form, "PROPERTY", "00010000", parameters)
     };
     let result = decode(owned_test_file(&[
         note_entity(
@@ -931,20 +906,8 @@ fn a_note_whose_undecoded_owner_a_drawing_lists_lies_in_drawing_space() {
 fn a_note_that_a_decoded_drawing_lists_is_part_of_it_whatever_else_names_it() {
     let result = decode(owned_test_file(&[
         note_entity(0, "00010100", &one_string("2.5", "18", "", 0, 0)),
-        OwnedTestEntity {
-            entity_type: 208,
-            form: 0,
-            label: "FLAG".into(),
-            status: "00000100",
-            parameters: "208,0,0,0,0,1;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 404,
-            form: 0,
-            label: "DRAWING".into(),
-            status: "00000100",
-            parameters: "404,0,1,1;".into(),
-        },
+        OwnedTestEntity::new(208, 0, "FLAG", "00000100", "208,0,0,0,0,1;"),
+        OwnedTestEntity::new(404, 0, "DRAWING", "00000100", "404,0,1,1;"),
     ]));
     assert!(
         annotations(&result).is_empty(),
@@ -962,13 +925,7 @@ fn a_note_that_a_decoded_drawing_lists_is_part_of_it_whatever_else_names_it() {
 fn a_note_with_no_stated_string_charges_nothing() {
     let result = decode(owned_test_file(&[
         note_entity(0, "00000100", "212,1,0,0,2.5,1,,0,0,0,1,2,3,0H;"),
-        OwnedTestEntity {
-            entity_type: 208,
-            form: 0,
-            label: "FLAG".into(),
-            status: "00000100",
-            parameters: "208,0,0,0,0,1;".into(),
-        },
+        OwnedTestEntity::new(208, 0, "FLAG", "00000100", "208,0,0,0,0,1;"),
     ]));
     assert!(annotations(&result).is_empty());
     assert!(
@@ -980,13 +937,7 @@ fn a_note_with_no_stated_string_charges_nothing() {
 
 #[test]
 fn type_310_chains_follow_decoded_fonts_only() {
-    let font = |parameters: &str| OwnedTestEntity {
-        entity_type: 310,
-        form: 0,
-        label: "FONT".into(),
-        status: "00000200",
-        parameters: parameters.into(),
-    };
+    let font = |parameters: &str| OwnedTestEntity::new(310, 0, "FONT", "00000200", parameters);
     let unmodified = decode(owned_test_file(&[
         font("310,101,4HMINE,0,10,2,65,8,0,3,,0,0,0,4,10,0,8,0,66,8,0,0;"),
         note_entity(0, "00000100", &one_string("2.5", "-1", "", 0, 0)),

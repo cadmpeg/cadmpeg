@@ -6,9 +6,6 @@ use crate::test_support::{
     reports_text, source_tag,
 };
 use std::collections::BTreeMap;
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::global::GlobalTable;
 use crate::loss::IgesLossCode;
@@ -26,7 +23,6 @@ use crate::test_support::test_solids_and_structure::{
     explicit_vertex_loop_file_with_face_properties, leveled_line_file, leveled_line_file_on,
     line_font_definitions_file, weighted_line_file,
 };
-use crate::IgesCodec;
 
 use super::{
     general_note_font_valid_for_global_table, mirror_flag_valid, standard_color,
@@ -41,13 +37,13 @@ const GLOBAL_V5_3: &[u8] =
     b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
 
 fn text_template_entity(status: &'static str) -> OwnedTestEntity {
-    OwnedTestEntity {
-        entity_type: 312,
-        form: 0,
-        label: "TEXTTPL".into(),
+    OwnedTestEntity::new(
+        312,
+        0,
+        "TEXTTPL",
         status,
-        parameters: "312,4,2,1,1.5707963267948966,0,0,0,10,20,0;".into(),
-    }
+        "312,4,2,1,1.5707963267948966,0,0,0,10,20,0;",
+    )
 }
 
 #[test]
@@ -67,12 +63,7 @@ fn text_template_directory_rules_follow_legacy_and_later_dialects() {
         (GLOBAL_V4, GlobalTable::V4_0),
         (GLOBAL_V5_0, GlobalTable::V5_0),
     ] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(legacy_fields(global)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(legacy_fields(global));
         assert_eq!(
             result.ir().native.namespace_any("iges").unwrap().arenas()["text_templates"].len(),
             1
@@ -88,27 +79,17 @@ fn text_template_directory_rules_follow_legacy_and_later_dialects() {
         );
     }
 
-    let later = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file_with_global(
-                &[text_template_entity("00000200")],
-                GLOBAL_V5_3,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let later = decode(owned_test_file_with_global(
+        &[text_template_entity("00000200")],
+        GLOBAL_V5_3,
+    ));
     assert!(!later
         .report()
         .losses
         .iter()
         .any(|loss| loss.code == IgesLossCode::DisplayDataNotProjected.kind()));
 
-    let rejected = IgesCodec
-        .decode(
-            &mut Cursor::new(legacy_fields(GLOBAL_V5_3)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let rejected = decode(legacy_fields(GLOBAL_V5_3));
     assert!(rejected
         .report()
         .losses
@@ -116,15 +97,10 @@ fn text_template_directory_rules_follow_legacy_and_later_dialects() {
         .any(|loss| loss.code == IgesLossCode::DisplayDataNotProjected.kind()));
 
     for status in ["00010200", "00000201"] {
-        let rejected = IgesCodec
-            .decode(
-                &mut Cursor::new(owned_test_file_with_global(
-                    &[text_template_entity(status)],
-                    GLOBAL_V5_3,
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let rejected = decode(owned_test_file_with_global(
+            &[text_template_entity(status)],
+            GLOBAL_V5_3,
+        ));
         assert!(
             rejected
                 .report()
@@ -200,22 +176,11 @@ fn general_note_font_codes_follow_the_declared_dialect() {
 
 #[test]
 fn color_name_placekeeper_is_4_0_only() {
-    let entity = || OwnedTestEntity {
-        entity_type: 314,
-        form: 0,
-        label: "COLOR".into(),
-        status: "00000200",
-        parameters: "314,20,40,60,0,0;".into(),
-    };
+    let entity = || OwnedTestEntity::new(314, 0, "COLOR", "00000200", "314,20,40,60,0,0;");
     let global_v4 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
     let global_v5 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
 
-    let v4 = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file_with_global(&[entity()], global_v4)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let v4 = decode(owned_test_file_with_global(&[entity()], global_v4));
     assert!(v4
         .ir()
         .model
@@ -228,12 +193,7 @@ fn color_name_placekeeper_is_4_0_only() {
         .iter()
         .any(|loss| { loss.message.contains("optional color name is not a string") }));
 
-    let v5 = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file_with_global(&[entity()], global_v5)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let v5 = decode(owned_test_file_with_global(&[entity()], global_v5));
     assert!(!v5
         .ir()
         .model
@@ -272,28 +232,17 @@ fn color_definition_requires_definition_directory_fields() {
 
 #[test]
 fn color_definition_ignores_nonsemantic_directory_fields() {
-    let entity = || OwnedTestEntity {
-        entity_type: 314,
-        form: 0,
-        label: "COLOR".into(),
-        status: "00000200",
-        parameters: "314,20,40,60,6Hcustom;".into(),
-    };
+    let entity = || OwnedTestEntity::new(314, 0, "COLOR", "00000200", "314,20,40,60,6Hcustom;");
     for global in [GLOBAL_V4, GLOBAL_V5_0] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(owned_test_file_with_global_and_directory_fields(
-                    &[entity()],
-                    global,
-                    &[],
-                    &[(1, 1)],
-                    &[],
-                    &[(1, 1)],
-                    &[(1, 1)],
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(owned_test_file_with_global_and_directory_fields(
+            &[entity()],
+            global,
+            &[],
+            &[(1, 1)],
+            &[],
+            &[(1, 1)],
+            &[(1, 1)],
+        ));
 
         assert!(
             result
@@ -435,12 +384,7 @@ fn text_font_definition_ignores_unrelated_directory_fields() {
 
 #[test]
 fn decode_applies_standard_body_color_and_face_color_override() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(colored_explicit_vertex_loop_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(colored_explicit_vertex_loop_file());
     let body = result
         .ir()
         .geometry
@@ -498,34 +442,10 @@ fn decode_applies_standard_body_color_and_face_color_override() {
 fn decode_keeps_raw_display_pointers_when_definition_targets_do_not_resolve() {
     let bytes = owned_test_file_with_directory_fields(
         &[
-            OwnedTestEntity {
-                entity_type: 116,
-                form: 0,
-                label: "SOURCE".into(),
-                status: "00000000",
-                parameters: "116,1,2,3;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 304,
-                form: 99,
-                label: "BADFONT".into(),
-                status: "00000000",
-                parameters: "304;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 116,
-                form: 0,
-                label: "FILLER".into(),
-                status: "00000000",
-                parameters: "116,0,0,0;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 314,
-                form: 9,
-                label: "BADCOLOR".into(),
-                status: "00000000",
-                parameters: "314,0,0,0;".into(),
-            },
+            OwnedTestEntity::new(116, 0, "SOURCE", "00000000", "116,1,2,3;"),
+            OwnedTestEntity::new(304, 99, "BADFONT", "00000000", "304;"),
+            OwnedTestEntity::new(116, 0, "FILLER", "00000000", "116,0,0,0;"),
+            OwnedTestEntity::new(314, 9, "BADCOLOR", "00000000", "314,0,0,0;"),
         ],
         &[(1, -7)],
         &[(1, -3)],
@@ -533,9 +453,7 @@ fn decode_keeps_raw_display_pointers_when_definition_targets_do_not_resolve() {
         &[],
         &[],
     );
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let display = result.ir().native.namespace_any("iges").unwrap().arenas()["display_attributes"]
         .iter()
         .find(|record| record.id() == "iges:presentation:display-attributes#D1")
@@ -603,25 +521,20 @@ fn line_font_definition_applies_only_status_and_fallback_rules() {
     ];
 
     for (name, status, line_fonts) in cases {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(owned_test_file_with_directory_fields(
-                    &[OwnedTestEntity {
-                        entity_type: 304,
-                        form: 2,
-                        label: "PATTERN".into(),
-                        status,
-                        parameters: "304,2,1,2,1H3;".into(),
-                    }],
-                    &[],
-                    line_fonts,
-                    &[],
-                    &[],
-                    &[],
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(owned_test_file_with_directory_fields(
+            &[OwnedTestEntity::new(
+                304,
+                2,
+                "PATTERN",
+                status,
+                "304,2,1,2,1H3;",
+            )],
+            &[],
+            line_fonts,
+            &[],
+            &[],
+            &[],
+        ));
 
         assert!(
             result.report().losses.iter().any(|loss| {
@@ -633,25 +546,20 @@ fn line_font_definition_applies_only_status_and_fallback_rules() {
         );
     }
 
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file_with_directory_fields(
-                &[OwnedTestEntity {
-                    entity_type: 304,
-                    form: 2,
-                    label: "PATTERN".into(),
-                    status: "00000200",
-                    parameters: "304,2,1,2,1H3;".into(),
-                }],
-                &[(1, 9)],
-                &[(1, 1)],
-                &[(1, 4)],
-                &[(1, 3)],
-                &[(1, 7)],
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file_with_directory_fields(
+        &[OwnedTestEntity::new(
+            304,
+            2,
+            "PATTERN",
+            "00000200",
+            "304,2,1,2,1H3;",
+        )],
+        &[(1, 9)],
+        &[(1, 1)],
+        &[(1, 4)],
+        &[(1, 3)],
+        &[(1, 7)],
+    ));
     assert!(!result.report().losses.iter().any(|loss| {
         loss.code == IgesLossCode::DisplayDataNotProjected.kind()
             && loss.message.contains("line-font definition")
@@ -704,24 +612,19 @@ fn decode_resolves_directory_line_weight_to_millimetres() {
 
 #[test]
 fn decode_accepts_v5_relative_directory_line_weights() {
-    let entities = [OwnedTestEntity {
-        entity_type: 110,
-        form: 0,
-        label: "LINE".into(),
-        status: "00000000",
-        parameters: "110,0,0,0,1,0,0;".into(),
-    }];
+    let entities = [OwnedTestEntity::new(
+        110,
+        0,
+        "LINE",
+        "00000000",
+        "110,0,0,0,1,0,0;",
+    )];
     let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,3,0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file_with_global_and_line_weights(
-                &entities,
-                global,
-                &[(1, 3)],
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file_with_global_and_line_weights(
+        &entities,
+        global,
+        &[(1, 3)],
+    ));
 
     let display =
         &result.ir().native.namespace_any("iges").unwrap().arenas()["display_attributes"][0];
@@ -758,12 +661,7 @@ fn decode_distinguishes_absolute_and_incremental_text_templates() {
 
 #[test]
 fn decode_preserves_text_font_glyphs_and_supersession() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(text_font_definition_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(text_font_definition_file());
     let fonts = &result.ir().native.namespace_any("iges").unwrap().arenas()["text_fonts"];
     assert_eq!(fonts.len(), 2);
     let base = fonts
@@ -824,18 +722,16 @@ fn decode_preserves_text_font_glyphs_and_supersession() {
 #[test]
 fn a_free_curve_keeps_its_directory_color_in_its_native_entity() {
     let file = owned_test_file_with_colors(
-        &[OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "LINE".into(),
-            status: "00010000",
-            parameters: "110,0.,0.,0.,1.,0.,0.;".into(),
-        }],
+        &[OwnedTestEntity::new(
+            110,
+            0,
+            "LINE",
+            "00010000",
+            "110,0.,0.,0.,1.,0.,0.;",
+        )],
         &[(1, 2)],
     );
-    let result = IgesCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(file);
     let curve = result
         .ir()
         .geometry
@@ -866,55 +762,25 @@ fn a_free_curve_keeps_its_directory_color_in_its_native_entity() {
 #[test]
 fn decode_reports_conflicting_body_name_properties() {
     let entities = [
-        OwnedTestEntity {
-            entity_type: 108,
-            form: 0,
-            label: "PLANE".into(),
-            status: "00010000",
-            parameters: "108,0,0,1,0,0,0,0,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 106,
-            form: 63,
-            label: "MODEL".into(),
-            status: "00010000",
-            parameters: "106,1,5,0,0,0,1,0,1,1,0,1,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 106,
-            form: 63,
-            label: "PCURVE".into(),
-            status: "00010500",
-            parameters: "106,1,5,0,0,0,1,0,1,1,0,1,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 141,
-            form: 0,
-            label: "BOUNDARY".into(),
-            status: "00010000",
-            parameters: "141,1,3,1,1,3,1,1,5;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 143,
-            form: 0,
-            label: "BOUNDED".into(),
-            status: "00000000",
-            parameters: "143,1,1,1,7,0,2,11,13;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 406,
-            form: 15,
-            label: "NAME_A".into(),
-            status: "00010000",
-            parameters: "406,1,5HFIRST;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 406,
-            form: 15,
-            label: "NAME_B".into(),
-            status: "00010000",
-            parameters: "406,1,6HSECOND;".into(),
-        },
+        OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
+        OwnedTestEntity::new(
+            106,
+            63,
+            "MODEL",
+            "00010000",
+            "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
+        ),
+        OwnedTestEntity::new(
+            106,
+            63,
+            "PCURVE",
+            "00010500",
+            "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
+        ),
+        OwnedTestEntity::new(141, 0, "BOUNDARY", "00010000", "141,1,3,1,1,3,1,1,5;"),
+        OwnedTestEntity::new(143, 0, "BOUNDED", "00000000", "143,1,1,1,7,0,2,11,13;"),
+        OwnedTestEntity::new(406, 15, "NAME_A", "00010000", "406,1,5HFIRST;"),
+        OwnedTestEntity::new(406, 15, "NAME_B", "00010000", "406,1,6HSECOND;"),
     ];
     let decoded = decode(owned_test_file(&entities));
     let body = decoded
@@ -945,20 +811,8 @@ fn decode_reports_conflicting_body_name_properties() {
 #[test]
 fn decode_keeps_unattached_name_property_in_native_records() {
     let entities = [
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "POINT".into(),
-            status: "00000000",
-            parameters: "116,0,0,0,0,0,1,3;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 406,
-            form: 15,
-            label: "NAME".into(),
-            status: "00010000",
-            parameters: "406,1,5HPOINT;".into(),
-        },
+        OwnedTestEntity::new(116, 0, "POINT", "00000000", "116,0,0,0,0,0,1,3;"),
+        OwnedTestEntity::new(406, 15, "NAME", "00010000", "406,1,5HPOINT;"),
     ];
     let decoded = decode(owned_test_file(&entities));
     assert!(decoded
@@ -981,26 +835,16 @@ fn decode_keeps_unattached_name_property_in_native_records() {
 
 #[test]
 fn free_carriers_state_color_blank_status_label_and_level() {
-    let blanked_line = |label: &str| OwnedTestEntity {
-        entity_type: 110,
-        form: 0,
-        label: label.into(),
-        status: "01000000",
-        parameters: "110,0.,0.,0.,1.,0.,0.;".into(),
-    };
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file_with_directory_fields(
-                &[blanked_line("EDGE1"), blanked_line("EDGE2")],
-                &[(1, 2)],
-                &[],
-                &[(1, 5), (3, 7)],
-                &[],
-                &[],
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let blanked_line =
+        |label: &str| OwnedTestEntity::new(110, 0, label, "01000000", "110,0.,0.,0.,1.,0.,0.;");
+    let result = decode(owned_test_file_with_directory_fields(
+        &[blanked_line("EDGE1"), blanked_line("EDGE2")],
+        &[(1, 2)],
+        &[],
+        &[(1, 5), (3, 7)],
+        &[],
+        &[],
+    ));
     let ir = result.ir();
     let curve = |object: &str| {
         ir.geometry
@@ -1092,9 +936,7 @@ fn free_carriers_state_color_blank_status_label_and_level() {
 /// The description of each layer and the messages of the
 /// `presentation.level-function-not-projected` losses of `bytes`.
 fn level_functions(bytes: Vec<u8>) -> (Vec<(String, Option<String>)>, Vec<String>) {
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let layers = result
         .ir()
         .model
@@ -1423,12 +1265,7 @@ fn a_level_function_with_an_omitted_code_describes_its_layer() {
 /// The face name and the messages of the face-name losses of the explicit
 /// vertex-loop shell whose face has the Name properties `names`.
 fn face_name(names: &[&str]) -> (Option<String>, Vec<String>) {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_vertex_loop_file_with_face_properties(names)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(explicit_vertex_loop_file_with_face_properties(names));
     let [face] = result.ir().geometry.faces.as_slice() else {
         panic!("one face: {:#?}", result.ir().geometry.faces);
     };

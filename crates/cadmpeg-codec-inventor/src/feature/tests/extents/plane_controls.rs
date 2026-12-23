@@ -223,7 +223,7 @@ fn face_surface_reads_the_versioned_extension_form() {
         (19, Some(0), false),
         (22, None, false),
     ] {
-        let mut surface = plane_surface_with(21, extension);
+        let mut surface = plane_surface_with(21, extension, 4.0);
         surface.edit(|payload| payload.save_version_major = version);
         assert_eq!(
             extent_extrusion(

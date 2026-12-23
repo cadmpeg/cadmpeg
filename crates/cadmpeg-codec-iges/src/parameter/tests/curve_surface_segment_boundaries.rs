@@ -9,10 +9,29 @@ use super::integer_parameter_record;
 use super::reports_ambiguous_boundary;
 use super::token_parameter_record;
 use super::valid_generic_starts;
+use crate::parameter::ParameterRecord;
 use crate::parameter::TokenValue;
 use crate::test_support::decode;
 use crate::test_support::directory_target;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+
+/// ends in one association pointer: the count at token 201, the pointer at 202.
+/// ends in one association pointer at token 201.
+fn type114_record(u_segments: i64, v_segments: i64) -> ParameterRecord {
+    let mut values = vec![1_i64; 204];
+    values[0] = 114;
+    values[1] = 3;
+    values[2] = 1;
+    values[3] = u_segments;
+    values[4] = v_segments;
+    values[5] = 0;
+    values[6] = 1;
+    values[7] = 0;
+    values[8] = 1;
+    values[9] = 193;
+    values[203] = 0;
+    integer_parameter_record(3, &values)
+}
 
 #[test]
 fn type114_entity_table_boundary_uses_segment_dimensions() {
@@ -40,19 +59,7 @@ fn type114_entity_table_boundary_precedes_valid_generic_alternative() {
     let association = directory_target(1, 212);
     let surface = directory_target(3, 114);
     let directory = by_sequence([&association, &surface]);
-    let mut values = vec![1_i64; 204];
-    values[0] = 114;
-    values[1] = 3;
-    values[2] = 1;
-    values[3] = 1;
-    values[4] = 1;
-    values[5] = 0;
-    values[6] = 1;
-    values[7] = 0;
-    values[8] = 1;
-    values[9] = 193;
-    values[203] = 0;
-    let record = integer_parameter_record(3, &values);
+    let record = type114_record(1, 1);
 
     assert_sole_groups(&record, &directory, 201, &[1], &[]);
 }
@@ -63,19 +70,7 @@ fn type114_malformed_segment_dimensions_do_not_enable_generic_recovery() {
     let surface = directory_target(3, 114);
     let directory = by_sequence([&association, &surface]);
     for (u_segments, v_segments) in [(0_i64, 1_i64), (-1, 1), (1, 0)] {
-        let mut values = vec![1_i64; 204];
-        values[0] = 114;
-        values[1] = 3;
-        values[2] = 1;
-        values[3] = u_segments;
-        values[4] = v_segments;
-        values[5] = 0;
-        values[6] = 1;
-        values[7] = 0;
-        values[8] = 1;
-        values[9] = 193;
-        values[203] = 0;
-        let record = integer_parameter_record(3, &values);
+        let record = type114_record(u_segments, v_segments);
 
         assert_no_groups(&record, &directory);
     }
@@ -92,20 +87,14 @@ fn decode_uses_type114_entity_boundary_for_form7_association() {
     let parameters = format!("{};", values.join(","));
 
     let result = decode(owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 212,
-            form: 0,
-            label: "TARGET".into(),
-            status: "00010100",
-            parameters: "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 114,
-            form: 0,
-            label: "SPLSURF".into(),
-            status: "00000000",
-            parameters,
-        },
+        OwnedTestEntity::new(
+            212,
+            0,
+            "TARGET",
+            "00010100",
+            "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
+        ),
+        OwnedTestEntity::new(114, 0, "SPLSURF", "00000000", parameters),
     ]));
 
     assert!(!reports_ambiguous_boundary(&result));
@@ -185,27 +174,21 @@ fn decode_uses_type128_entity_boundary_for_form7_association() {
     ]
     .join(",");
     let result = decode(owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 212,
-            form: 0,
-            label: "TARGET1".into(),
-            status: "00010100",
-            parameters: "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 212,
-            form: 0,
-            label: "TARGET3".into(),
-            status: "00010100",
-            parameters: "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 128,
-            form: 0,
-            label: "NURBS".into(),
-            status: "00000000",
-            parameters: format!("{values};"),
-        },
+        OwnedTestEntity::new(
+            212,
+            0,
+            "TARGET1",
+            "00010100",
+            "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
+        ),
+        OwnedTestEntity::new(
+            212,
+            0,
+            "TARGET3",
+            "00010100",
+            "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
+        ),
+        OwnedTestEntity::new(128, 0, "NURBS", "00000000", format!("{values};")),
     ]));
 
     assert!(!reports_ambiguous_boundary(&result));
@@ -267,69 +250,45 @@ fn type144_malformed_inner_counts_do_not_enable_generic_recovery() {
 #[test]
 fn decode_uses_type144_entity_boundary_for_form0_association() {
     let result = decode(owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 108,
-            form: 0,
-            label: "PLANE".into(),
-            status: "00010000",
-            parameters: "108,0,0,1,0,0,0,0,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 106,
-            form: 63,
-            label: "OUTMODEL".into(),
-            status: "00010000",
-            parameters: "106,1,5,0,0,0,1,0,1,1,0,1,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 106,
-            form: 63,
-            label: "OUTPCURV".into(),
-            status: "00010500",
-            parameters: "106,1,5,0,0,0,1,0,1,1,0,1,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 142,
-            form: 0,
-            label: "OUTBOUND".into(),
-            status: "00010000",
-            parameters: "142,0,1,5,3,3;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 106,
-            form: 63,
-            label: "INMODEL".into(),
-            status: "00010000",
-            parameters: "106,1,5,0,0.25,0.25,0.75,0.25,0.75,0.75,0.25,0.75,0.25,0.25;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 106,
-            form: 63,
-            label: "INPCURV".into(),
-            status: "00010500",
-            parameters: "106,1,5,0,0.25,0.25,0.75,0.25,0.75,0.75,0.25,0.75,0.25,0.25;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 142,
-            form: 0,
-            label: "INBOUND".into(),
-            status: "00010000",
-            parameters: "142,0,1,11,9,3;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 144,
-            form: 0,
-            label: "TRIMMED".into(),
-            status: "00000000",
-            parameters: "144,1,1,1,7,13,1,17,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 212,
-            form: 0,
-            label: "TARGET1".into(),
-            status: "00010100",
-            parameters: "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;".into(),
-        },
+        OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
+        OwnedTestEntity::new(
+            106,
+            63,
+            "OUTMODEL",
+            "00010000",
+            "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
+        ),
+        OwnedTestEntity::new(
+            106,
+            63,
+            "OUTPCURV",
+            "00010500",
+            "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
+        ),
+        OwnedTestEntity::new(142, 0, "OUTBOUND", "00010000", "142,0,1,5,3,3;"),
+        OwnedTestEntity::new(
+            106,
+            63,
+            "INMODEL",
+            "00010000",
+            "106,1,5,0,0.25,0.25,0.75,0.25,0.75,0.75,0.25,0.75,0.25,0.25;",
+        ),
+        OwnedTestEntity::new(
+            106,
+            63,
+            "INPCURV",
+            "00010500",
+            "106,1,5,0,0.25,0.25,0.75,0.25,0.75,0.75,0.25,0.75,0.25,0.25;",
+        ),
+        OwnedTestEntity::new(142, 0, "INBOUND", "00010000", "142,0,1,11,9,3;"),
+        OwnedTestEntity::new(144, 0, "TRIMMED", "00000000", "144,1,1,1,7,13,1,17,0;"),
+        OwnedTestEntity::new(
+            212,
+            0,
+            "TARGET1",
+            "00010100",
+            "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
+        ),
     ]));
 
     assert!(!reports_ambiguous_boundary(&result));

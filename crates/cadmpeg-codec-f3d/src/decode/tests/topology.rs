@@ -259,9 +259,10 @@ fn decode_transfers_generated_wire_body_topology() {
     );
 }
 
-#[test]
-fn decode_transfers_isolated_vertex_wire_topology() {
-    let result = decode_full(&f3d_with_smbh(&synthetic_free_vertex_body_smbh()));
+/// The one wire body of `result` holds its one vertex, at the generated point,
+/// as a free vertex of its shell.
+#[track_caller]
+fn assert_free_vertex_wire(result: &cadmpeg_ir::codec::DecodeResult) {
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(
         result.ir().geometry.bodies[0].kind,
@@ -270,7 +271,6 @@ fn decode_transfers_isolated_vertex_wire_topology() {
     assert!(result.ir().geometry.shells[0].wire_edges().next().is_none());
     assert_eq!(result.ir().geometry.shells[0].free_vertices().count(), 1);
     assert_eq!(result.ir().geometry.vertices.len(), 1);
-    assert_eq!(result.ir().geometry.points.len(), 1);
     assert_eq!(
         result.ir().geometry.points[0].position().get(),
         cadmpeg_ir::math::Point3::new(10.0, 20.0, 30.0)
@@ -282,6 +282,13 @@ fn decode_transfers_isolated_vertex_wire_topology() {
         wire.members.free_vertex().cloned(),
         Some(result.ir().geometry.vertices[0].id.clone())
     );
+}
+
+#[test]
+fn decode_transfers_isolated_vertex_wire_topology() {
+    let result = decode_full(&f3d_with_smbh(&synthetic_free_vertex_body_smbh()));
+    assert_free_vertex_wire(&result);
+    assert_eq!(result.ir().geometry.points.len(), 1);
     let validation =
         cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
@@ -597,32 +604,9 @@ fn generated_source_less_writes_wire_body_topology() {
 fn generated_source_less_writes_isolated_vertex_wire() {
     let source_less = inward_wire(&synthetic_free_vertex_body_smbh());
     let round_trip = decode_full(&write(&source_less, "source-less free-vertex wire encode"));
-    assert_eq!(round_trip.ir().geometry.bodies.len(), 1);
-    assert_eq!(
-        round_trip.ir().geometry.bodies[0].kind,
-        cadmpeg_ir::topology::BodyKind::Wire
-    );
-    assert!(round_trip.ir().geometry.shells[0]
-        .wire_edges()
-        .next()
-        .is_none());
-    assert_eq!(
-        round_trip.ir().geometry.shells[0].free_vertices().count(),
-        1
-    );
+    assert_free_vertex_wire(&round_trip);
     assert!(round_trip.ir().geometry.edges.is_empty());
-    assert_eq!(round_trip.ir().geometry.vertices.len(), 1);
-    assert_eq!(
-        round_trip.ir().geometry.points[0].position().get(),
-        cadmpeg_ir::math::Point3::new(10.0, 20.0, 30.0)
-    );
-    assert!(f3d_native(round_trip.ir()).vertex_ownerships.is_empty());
     let wire = &f3d_native(round_trip.ir()).wire_topologies[0];
-    assert!(wire.members.edges().is_empty());
-    assert_eq!(
-        wire.members.free_vertex().cloned(),
-        Some(round_trip.ir().geometry.vertices[0].id.clone())
-    );
     assert_eq!(wire.side, cadmpeg_asm::brep::records::WireSide::In);
     assert_valid(round_trip.ir(), "free-vertex");
 }

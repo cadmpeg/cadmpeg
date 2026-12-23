@@ -2,6 +2,7 @@
 //! The feature-vocabulary rules on variations of the design fixture: the
 //! fixture's extrude takes each operation in turn.
 
+use crate::test_support::unsolved_construction;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
@@ -11,7 +12,7 @@ use super::super::fixture::{
     design_findings, id,
 };
 use crate::design::configuration::FeatureStateOverride;
-use crate::design::construction::{Construction, ConstructionKind, FrameAxis, PostStep};
+use crate::design::construction::{Construction, FrameAxis, PostStep};
 use crate::design::container::Container;
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::EvaluationStatus;
@@ -68,17 +69,6 @@ use crate::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use crate::scalar::{Angle, Fraction, Length, NonZeroReal, PositiveLength};
 use crate::transform::Transform;
 use crate::units::{FinitePoint2, UnitVector3};
-
-fn empty_construction<K: ConstructionKind>() -> Construction<K> {
-    Construction {
-        inputs: Vec::new(),
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: None,
-        resolved_in: BTreeMap::new(),
-    }
-}
 
 fn feature(key: &str) -> FeatureId {
     fixture::feature(key)
@@ -379,7 +369,7 @@ fn primitives_have_their_own_placement_and_admitted_literals() {
     assert_no_design_finding(&with(primitive(prism(3))));
     assert_finding(&with(primitive(prism(2))), "a count is at least 3");
     let mut placed = with(primitive(prism(4)));
-    placed.design.features[0].placement = Some(Box::new(empty_construction()));
+    placed.design.features[0].placement = Some(Box::new(unsolved_construction()));
     assert_finding(&placed, "states a Feature.placement");
     let literal = |value| Dimension::Literal(length(value));
     let wedge = PrimitiveShape::Wedge {
@@ -620,7 +610,7 @@ fn linear_layout(sides: Option<RunSides<Length>>, count: u32) -> LinearLayout {
         first: LinearRun {
             direction: Construction {
                 resolved: Some(UnitVector3::X_AXIS),
-                ..empty_construction()
+                ..unsolved_construction()
             },
             run: PatternRun {
                 spacing: Spacing::Pitch {
@@ -903,22 +893,28 @@ fn a_flange_states_one_width_per_edge() {
 
 // ----------------------------------------------------------------- assembly operations
 
+/// Adds occurrence `key` of `prototype`, owned by `owner`.
+fn add_occurrence(ir: &mut CadIr, key: &str, prototype: &str, owner: &str) {
+    let occurrence: OccurrenceId = id("occurrence", key);
+    ir.model.occurrences.push(Occurrence::new(
+        occurrence.clone(),
+        id("definition", prototype),
+        None,
+    ));
+    let owner = format!("test:design:definition#{owner}");
+    ir.model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.id.as_str() == owner)
+        .unwrap()
+        .occurrences
+        .push(occurrence);
+}
+
 /// Adds occurrences of the part, owned by the part.
 fn own_occurrences(ir: &mut CadIr, keys: &[&str]) {
     for key in keys {
-        let occurrence: OccurrenceId = id("occurrence", key);
-        ir.model.occurrences.push(Occurrence::new(
-            occurrence.clone(),
-            id("definition", "part"),
-            None,
-        ));
-        ir.model
-            .product_definitions
-            .iter_mut()
-            .find(|definition| definition.id.as_str() == "test:design:definition#part")
-            .unwrap()
-            .occurrences
-            .push(occurrence);
+        add_occurrence(ir, key, "part", "part");
     }
 }
 
@@ -944,7 +940,7 @@ fn a_place_set_lists_two_distinct_occurrences() {
 fn a_place_states_its_base_with_its_placement() {
     let place = Place {
         occurrence: id("occurrence", "a"),
-        placement: Some(empty_construction()),
+        placement: Some(unsolved_construction()),
         scale: None,
         base: None,
         constraints: Vec::new(),
@@ -964,14 +960,14 @@ fn a_place_scale_occurs_with_a_placement_and_in_the_placed_axes() {
     let factors =
         [2.0, 1.0, 1.0].map(|factor| Some(Dimension::Literal(NonZeroReal::new(factor).unwrap())));
     let place = |placement: bool, frame: bool| {
-        let placement = placement.then(empty_construction);
+        let placement = placement.then(unsolved_construction);
         let mut ir = with(FeatureOperation::Place(Box::new(Place {
             occurrence: id("occurrence", "a"),
             base: placement.as_ref().map(|_| PlacementBase::Parent),
             placement,
             scale: Some(ScaleFactors::PerAxis {
                 factors: factors.clone(),
-                frame: frame.then(|| Box::new(empty_construction())),
+                frame: frame.then(|| Box::new(unsolved_construction())),
             }),
             constraints: Vec::new(),
             packaged: None,
@@ -990,7 +986,7 @@ fn a_place_scale_occurs_with_a_placement_and_in_the_placed_axes() {
 }
 
 fn joint(kind: JointKind) -> FeatureOperation {
-    let frame = || JointConnector::Frame(empty_construction());
+    let frame = || JointConnector::Frame(unsolved_construction());
     FeatureOperation::Joint(Box::new(Joint {
         connectors: [frame(), frame()],
         kind,
@@ -1071,7 +1067,7 @@ fn component_instances_hold_one_occurrence_per_seed() {
     assert_finding(&ir, "lists 2 occurrences for 1 seeds");
     let mirror = MirrorComponents {
         seeds: named(vec![entity(NameKind::Body, 1)]),
-        plane: empty_construction(),
+        plane: unsolved_construction(),
         results: Vec::new(),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
@@ -1093,7 +1089,7 @@ fn a_new_component_is_created_once() {
     let mut ir = with(FeatureOperation::Combine(Box::new(creating)));
     let mirror = MirrorComponents {
         seeds: named(Vec::new()),
-        plane: empty_construction(),
+        plane: unsolved_construction(),
         results: vec![MirrorResult {
             occurrence: id("occurrence", "a"),
             orientation: None,
@@ -1377,7 +1373,7 @@ fn a_connector_placed_by_a_step_has_no_resolved_value_to_state() {
                 axis: FrameAxis::Z,
                 distance: Dimension::Literal(length(1.0)),
             }],
-            ..empty_construction()
+            ..unsolved_construction()
         })
     };
     let mut operation = joint(JointKind::Coincident { offset: None });
@@ -1520,7 +1516,7 @@ fn a_helix_start_circle_picks_a_circle_or_arc() {
         FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
             section: HelicalSection::Profile(unread()),
             helix: Helix {
-                placement: empty_construction(),
+                placement: unsolved_construction(),
                 start: Some(HelixStart::Circle(named(vec![sketch_entity_pick(key)]))),
                 shape: HelixShape::Helix {
                     law: None,
@@ -1560,7 +1556,7 @@ fn hole_points_pick_points_or_sketches() {
     assert_no_finding_containing(&ir, "HolePositions::Points");
     let mut plane = fixture::unresolved("plane", OperationFamily::Datum);
     plane.definition.operation = FeatureOperation::Datum(Box::new(Datum {
-        element: DatumElement::Plane(empty_construction()),
+        element: DatumElement::Plane(unsolved_construction()),
         link: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
@@ -1905,7 +1901,7 @@ fn a_silhouette_split_states_no_method_and_keeps_all_or_native() {
                 targets: Some(named(vec![entity(NameKind::Body, 1)])),
                 tools: SplitTool::Silhouette(Box::new(Construction {
                     resolved: Some(UnitVector3::Z_AXIS),
-                    ..empty_construction()
+                    ..unsolved_construction()
                 })),
                 method,
                 kept,

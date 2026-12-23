@@ -1457,7 +1457,7 @@ fn primitive(
     Some(FeatureOperation::Primitive(Box::new(Primitive {
         shape,
         // The identity placement is absent.
-        placement: (!make::is_identity(&frame)).then(|| make::frame(frame)),
+        placement: (!frame.is_identity()).then(|| make::frame(frame)),
         output: make::output(record, bodies),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),

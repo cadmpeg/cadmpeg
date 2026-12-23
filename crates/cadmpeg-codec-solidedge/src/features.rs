@@ -4,6 +4,7 @@
 //! and no operands.
 
 pub(crate) mod part_copy;
+pub(crate) mod part_groups;
 mod unlisted;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -205,10 +206,11 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
         return Navigator::Unread;
     }
     if let Ok(order) = chain_order(cluster, types) {
-        if let Some(listed) = listed(cluster, types, &order) {
+        let groups = part_groups::placed(cluster, types, &order);
+        if let Some(listed) = listed_chain(cluster, types, &order, &groups) {
             let last = match owner_last_feature(cluster, types) {
-                Some(0) => order.last().copied().unwrap_or(0),
-                Some(last) => last,
+                Some(0) => groups.last_feature(order.last().copied().unwrap_or(0)),
+                Some(last) => groups.last_feature(last),
                 None => 0,
             };
             return Navigator::Features {
@@ -251,6 +253,34 @@ fn owner_last_feature(cluster: &Cluster<'_>, types: &TypeTable) -> Option<u32> {
         });
     let last = stated.next()?;
     stated.next().is_none().then_some(last)
+}
+
+/// The features of a predecessor chain: a folder entry for each pattern group
+/// of `groups` immediately before its first member, and each mirror group in
+/// place of the parts that it created (§4.2).
+fn listed_chain(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    order: &[u32],
+    groups: &part_groups::Placed,
+) -> Option<Vec<Listed>> {
+    let heads: BTreeMap<u32, (u32, &Vec<u32>)> = groups
+        .folders
+        .iter()
+        .filter_map(|(&group, members)| Some((*members.first()?, (group, members))))
+        .collect();
+    let mut chain = Vec::new();
+    for entry in listed(cluster, types, &groups.replace_copies(order))? {
+        if let Some(&(group, members)) = heads.get(&entry.object) {
+            chain.push(Listed {
+                object: group,
+                kind: Kind::Folder(Some(members.clone())),
+                suppressed: None,
+            });
+        }
+        chain.push(entry);
+    }
+    Some(chain)
 }
 
 fn chain_order(cluster: &Cluster<'_>, types: &TypeTable) -> Result<Vec<u32>, &'static str> {
@@ -317,10 +347,10 @@ fn follow_constructions(
     }
 }
 
-/// The function name of a construction object and the offset after it,
-/// including the zero byte: its only counted `JM` name (§4.2).
-pub(crate) fn construction_function(bytes: &[u8]) -> Option<(String, usize)> {
-    let mut ends = bytes
+/// The counted `JM` function names of `bytes`, each without its zero byte and
+/// with the offset after it (§4.2).
+fn counted_names(bytes: &[u8]) -> impl Iterator<Item = (&[u8], usize)> {
+    bytes
         .windows(2)
         .enumerate()
         .filter(|(_, window)| *window == b"JM")
@@ -329,9 +359,15 @@ pub(crate) fn construction_function(bytes: &[u8]) -> Option<(String, usize)> {
             let end = start.checked_add(usize::try_from(count).ok()?)?;
             let (terminator, name) = bytes.get(start..end)?.split_last()?;
             (*terminator == 0 && name.iter().all(u8::is_ascii_alphanumeric)).then_some((name, end))
-        });
-    let (name, end) = ends.next()?;
-    if ends.next().is_some() {
+        })
+}
+
+/// The function name of a construction object and the offset after it,
+/// including the zero byte: its only counted `JM` name (§4.2).
+pub(crate) fn construction_function(bytes: &[u8]) -> Option<(String, usize)> {
+    let mut names = counted_names(bytes);
+    let (name, end) = names.next()?;
+    if names.next().is_some() {
         return None;
     }
     Some((String::from_utf8(name.to_vec()).ok()?, end))
@@ -360,7 +396,39 @@ fn chain_assumption(cluster: &Cluster<'_>, types: &TypeTable, listed: &[Listed])
              their function name; one with no readable predecessor starts the chain",
         );
     }
-    let placed: BTreeSet<u32> = listed.iter().map(|entry| entry.object).collect();
+    let grouped = listed
+        .iter()
+        .filter(|entry| matches!(entry.kind, Kind::Folder(_)))
+        .count();
+    if grouped > 0 {
+        let note = format!(
+            "; {grouped} pattern group(s) with no carrier list parts of the chain and are stated \
+             as folders over those parts, which keep their own operands"
+        );
+        text.push_str(&note);
+    }
+    let mut placed: BTreeSet<u32> = listed.iter().map(|entry| entry.object).collect();
+    let mirrors: Vec<Object<'_>> = listed
+        .iter()
+        .filter(|entry| entry.kind == Kind::Group)
+        .filter_map(|entry| cluster.object(entry.object))
+        .filter(|group| {
+            group_carrier(cluster, types, group).is_none()
+                && part_groups::mirror_group(group.bytes).is_some()
+        })
+        .collect();
+    if !mirrors.is_empty() {
+        let note = format!(
+            "; {} mirror group(s) with no carrier stand in place of the parts that they created",
+            mirrors.len()
+        );
+        text.push_str(&note);
+    }
+    placed.extend(
+        mirrors
+            .iter()
+            .filter_map(|group| part_groups::result_group(cluster, types, group)),
+    );
     let unplaced = cluster
         .objects()
         .filter(|object| {
@@ -989,7 +1057,7 @@ fn timeline(
             native_ref: None,
         });
     }
-    let mut folders = Vec::new();
+    let mut folders: Vec<Folder> = Vec::new();
     let mut unnamed_folder = false;
     for entry in listed {
         let Kind::Folder(members) = &entry.kind else {
@@ -1001,7 +1069,7 @@ fn timeline(
             .as_deref()
             .and_then(|members| folder_run(members, &index, name))
         {
-            Some(folder) if folders.iter().any(|stated| crosses(stated, &folder)) => {
+            Some(folder) if folders.iter().any(|stated| stated.crosses(&folder)) => {
                 losses.push(SolidEdgeLossCode::FeatureFolderUnread.note(format!(
                     "folder object {:#x} overlaps an earlier folder without nesting; it is not \
                      stated",
@@ -1095,14 +1163,6 @@ fn item_names(bytes: &[u8], wanted: &BTreeSet<u32>) -> BTreeMap<u32, String> {
         names.remove(&id);
     }
     names
-}
-
-/// Whether two folder runs share a feature and neither holds the other.
-fn crosses(first: &Folder, second: &Folder) -> bool {
-    let overlap = first.first <= second.last && second.first <= first.last;
-    let first_holds = first.first <= second.first && second.last <= first.last;
-    let second_holds = second.first <= first.first && first.last <= second.last;
-    overlap && !first_holds && !second_holds
 }
 
 /// The rollback position after the first `built` listed items: before the next

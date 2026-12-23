@@ -302,14 +302,12 @@ pub(crate) fn retains_ordered_document_level_gui_state() {
  <Camera settings="OrthographicCamera { position 1 2 3 orientation 0 0 1 0.25 }"/>
  <ClipPlane enabled="true" file="section.bin"/>
 </Document>"#;
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("GuiDocument.xml", gui),
         ("section.bin", b"section-state"),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("GUI state");
+    ])
+    .expect("GUI state");
     let namespace = result.ir().native.namespace_any("fcstd").expect("native");
     let documents = namespace
         .arena_as::<crate::native::GuiDocumentRecord>("gui_documents")

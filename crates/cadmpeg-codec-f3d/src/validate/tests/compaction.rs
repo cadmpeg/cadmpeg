@@ -329,3 +329,54 @@ fn f3z_member_retaining_standalone_only_arena_stays_compacted() {
         assert!(crate::validate::has_compacted_member(&mixed_members));
     });
 }
+
+#[test]
+fn compacted_validation_selective_load_matches_full_load_findings() {
+    let source = include_bytes!("../../../tests/golden/fixtures/design_sketch_constraints.f3d");
+    let decoded = F3dCodec
+        .decode(
+            &mut Cursor::new(source.as_slice()),
+            &DecodeOptions::default(),
+        )
+        .expect("default F3D decode");
+    let (mut ir, _, _fidelity) = decoded.into_parts();
+    let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
+    let check_equal = |ir: &cadmpeg_ir::CadIr| {
+        crate::test_support::with_decode_context(|ctx| {
+            let namespace = ir.native.own(token).expect("f3d native namespace");
+            let full = crate::native::F3dNative::load_with_options(ctx, namespace, true)
+                .expect("full load");
+            let selective = crate::native::F3dNative::load_for_compacted_validation(ctx, namespace)
+                .expect("selective load");
+            let from_full = crate::validate::validate_loaded(ctx, token, ir, &full, true)
+                .expect("validate full");
+            let from_selective = crate::validate::validate_loaded(ctx, token, ir, &selective, true)
+                .expect("validate selective");
+            assert_eq!(from_selective, from_full);
+            from_selective
+        })
+    };
+    let clean = check_equal(&ir);
+    assert!(clean
+        .iter()
+        .all(|f| f.severity != cadmpeg_ir::report::Severity::Error));
+
+    {
+        let mut native = f3d_native_mut(&mut ir);
+        let mut duplicate = native
+            .design_entity_headers
+            .first()
+            .expect("retained entity header")
+            .clone();
+        duplicate.id.push_str("-selective-dup");
+        duplicate.entity_id = crate::records::identity::DesignEntityId::from_parts(
+            "selective-dup",
+            duplicate.entity_id.suffix(),
+        );
+        native.design_entity_headers.push(duplicate);
+    }
+    let with_error = check_equal(&ir);
+    assert!(with_error
+        .iter()
+        .any(|f| f.severity == cadmpeg_ir::report::Severity::Error));
+}

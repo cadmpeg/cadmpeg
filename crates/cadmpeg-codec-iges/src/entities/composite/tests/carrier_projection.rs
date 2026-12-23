@@ -534,12 +534,7 @@ fn decode_concatenates_ordered_composite_curve_children() {
 
 #[test]
 fn composite_join_uses_global_resolution_and_reports_degradation() {
-    let within_resolution = IgesCodec
-        .decode(
-            &mut Cursor::new(composite_curve_with_join_gap(0.000_999)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let within_resolution = decode(composite_curve_with_join_gap(0.000_999));
     let within_curve = within_resolution
         .ir()
         .geometry
@@ -553,12 +548,7 @@ fn composite_join_uses_global_resolution_and_reports_degradation() {
     ));
     assert!(within_resolution.report().losses.is_empty());
 
-    let outside_resolution = IgesCodec
-        .decode(
-            &mut Cursor::new(composite_curve_with_join_gap(0.001_001)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let outside_resolution = decode(composite_curve_with_join_gap(0.001_001));
     let outside_curve = outside_resolution
         .ir()
         .geometry
@@ -582,12 +572,7 @@ fn composite_join_uses_global_resolution_and_reports_degradation() {
         cadmpeg_ir::validate_neutral(outside_resolution.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 
-    let at_or_beyond_resolution = IgesCodec
-        .decode(
-            &mut Cursor::new(composite_curve_with_join_gap(0.001_000_000_000_000_2)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let at_or_beyond_resolution = decode(composite_curve_with_join_gap(0.001_000_000_000_000_2));
     let at_or_beyond_resolution_curve = at_or_beyond_resolution
         .ir()
         .geometry
@@ -667,12 +652,7 @@ fn decode_converts_heterogeneous_composite_curve_children_to_an_exact_carrier() 
 
 #[test]
 fn decode_projects_mixed_degree_composite_pcurve() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(mixed_degree_composite_pcurve_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(mixed_degree_composite_pcurve_file());
 
     let curve = result
         .ir()
@@ -752,35 +732,14 @@ fn decode_projects_a_composite_curve_with_an_inconsistent_parametric_spline_chil
 fn decode_projects_a_large_composite_batch_without_repeated_curve_scans() {
     const COMPOSITE_COUNT: usize = 2_000;
     let mut entities = vec![
-        OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "CHILD1".into(),
-            status: "00010000",
-            parameters: "110,0,0,0,1,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "CHILD2".into(),
-            status: "00010000",
-            parameters: "110,1,0,0,2,0,0;".into(),
-        },
+        OwnedTestEntity::new(110, 0, "CHILD1", "00010000", "110,0,0,0,1,0,0;"),
+        OwnedTestEntity::new(110, 0, "CHILD2", "00010000", "110,1,0,0,2,0,0;"),
     ];
-    entities.extend((0..COMPOSITE_COUNT).map(|index| OwnedTestEntity {
-        entity_type: 102,
-        form: 0,
-        label: format!("C{index:06}"),
-        status: "00000000",
-        parameters: "102,2,1,3;".into(),
+    entities.extend((0..COMPOSITE_COUNT).map(|index| {
+        OwnedTestEntity::new(102, 0, format!("C{index:06}"), "00000000", "102,2,1,3;")
     }));
 
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&entities)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file(&entities));
 
     assert_eq!(
         result.ir().geometry.procedural_curves.len(),

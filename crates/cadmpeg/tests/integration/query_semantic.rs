@@ -25,7 +25,7 @@ use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, Parame
 use cadmpeg_ir::design::refs::{ConfigurationRef, Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::selection::{Anchor, OccurrencePath, PathStep, Picks, Selection, StepRef};
-use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::NestedOverride;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -38,6 +38,7 @@ use serde_json::Value;
 use crate::binary_support::cadmpeg;
 use crate::query_support::write;
 use crate::support::bare_feature;
+use cadmpeg_test_support::design;
 
 fn id<T>(kind: &str, key: &str) -> T
 where
@@ -139,22 +140,14 @@ fn length_parameter(
     value: f64,
 ) -> DesignParameter {
     DesignParameter {
-        id: id("parameter", key),
-        scope,
-        owner: None,
-        position: None,
-        name: Some(NonBlankString::new(name).unwrap()),
-        kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
         unit: Some(millimeters()),
-        definition: ParameterDefinition::Expression(expression),
-        value: Some(ParameterValue::Number(real(value))),
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..design::length_parameter(
+            id("parameter", key),
+            scope,
+            name,
+            ParameterDefinition::Expression(expression),
+            Some(value),
+        )
     }
 }
 
@@ -175,22 +168,13 @@ fn extrude(key: &str, name: &str) -> Feature {
 
 fn configuration(
     key: &str,
-    scope: ProductDefinitionId,
+    scope: &ProductDefinitionId,
     name: &str,
     overrides: Overrides,
 ) -> DesignConfiguration {
     DesignConfiguration {
-        id: id("configuration", key),
-        scope,
-        name: Some(NonBlankString::new(name).unwrap()),
-        position: None,
-        parent: None,
-        comment: None,
         overrides,
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        unstated: None,
-        native_ref: None,
+        ..crate::support::configuration(id("configuration", key), scope, name)
     }
 }
 
@@ -849,8 +833,8 @@ fn params_document() -> CadIr {
         length_parameter("w", bracket.clone(), "w", neutral("10[mm]", &[], &[]), 10.0),
     ];
     document.design.configurations = vec![
-        configuration("base", bracket.clone(), "Base", Overrides::default()),
-        configuration("wide", bracket.clone(), "Wide", wide),
+        configuration("base", &bracket, "Base", Overrides::default()),
+        configuration("wide", &bracket, "Wide", wide),
     ];
     document.design.scopes = vec![
         scope_of(
@@ -869,8 +853,8 @@ fn ambiguous_configs() -> CadIr {
     let mut document = CadIr::empty();
     document.model.product_definitions = vec![root_part("bracket", "Bracket")];
     document.design.configurations = vec![
-        configuration("wide", scope.clone(), "Wide", Overrides::default()),
-        configuration("wider", scope.clone(), "Wide", Overrides::default()),
+        configuration("wide", &scope, "Wide", Overrides::default()),
+        configuration("wider", &scope, "Wide", Overrides::default()),
     ];
     document.design.scopes = vec![scope_of(
         scope,
@@ -925,8 +909,8 @@ fn features_document() -> CadIr {
     )
     .unwrap()];
     document.design.configurations = vec![
-        configuration("base", scope.clone(), "Base", Overrides::default()),
-        configuration("off", scope.clone(), "Off", off),
+        configuration("base", &scope, "Base", Overrides::default()),
+        configuration("off", &scope, "Off", off),
     ];
     document.design.evaluations = vec![Evaluation {
         id: id("evaluation", "pad"),
@@ -981,8 +965,8 @@ fn history_document() -> CadIr {
     document.design.containers = vec![container];
     document.design.features = vec![extrude("f1", "First"), extrude("f2", "Second")];
     document.design.configurations = vec![
-        configuration("alt", scope.clone(), "Alt", Overrides::default()),
-        configuration("base", scope.clone(), "Base", Overrides::default()),
+        configuration("alt", &scope, "Alt", Overrides::default()),
+        configuration("base", &scope, "Base", Overrides::default()),
     ];
     let e1: EvaluationId = id("evaluation", "e1");
     document.design.evaluations = vec![
@@ -1139,8 +1123,8 @@ fn dependents_document() -> CadIr {
         length_parameter("w", scope.clone(), "w", neutral("10[mm]", &[], &[]), 10.0),
     ];
     document.design.configurations = vec![
-        configuration("alt", scope.clone(), "Alt", Overrides::default()),
-        configuration("base", scope.clone(), "Base", Overrides::default()),
+        configuration("alt", &scope, "Alt", Overrides::default()),
+        configuration("base", &scope, "Base", Overrides::default()),
     ];
     document.design.evaluations = vec![
         Evaluation {
@@ -1322,13 +1306,13 @@ fn assembly_config_overrides_a_parent_selected_subassembly_configuration() {
     );
     document.design.configurations.push(configuration(
         "arm-default",
-        arm_scope.clone(),
+        &arm_scope,
         "ArmDefault",
         Overrides::default(),
     ));
     document.design.configurations.push(configuration(
         "arm-compact",
-        arm_scope.clone(),
+        &arm_scope,
         "ArmCompact",
         arm_compact_overrides,
     ));
@@ -1510,8 +1494,8 @@ fn compact_assembly(
     document.model.product_definitions = definitions;
     document.model.occurrences = occurrences;
     document.design.configurations = vec![
-        configuration("compact", machine.clone(), "Compact", compact),
-        configuration("default", machine.clone(), "Default", Overrides::default()),
+        configuration("compact", &machine, "Compact", compact),
+        configuration("default", &machine, "Default", Overrides::default()),
     ];
     document.design.scopes = vec![scope_of(
         machine,
@@ -1679,7 +1663,7 @@ fn arrangement_suppressed_pad() -> CadIr {
     let scope: ProductDefinitionId = id("product-definition", "part");
     let pad: FeatureId = id("feature", "pad");
     let container_id: ContainerId = id("container", "timeline");
-    let mut base = configuration("base", scope.clone(), "Base", Overrides::default());
+    let mut base = configuration("base", &scope, "Base", Overrides::default());
     base.active_arrangements = BTreeSet::from([id::<ArrangementId>("arrangement", "posed")]);
     let mut overrides = Overrides::default();
     overrides.features.insert(

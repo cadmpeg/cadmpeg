@@ -5274,11 +5274,9 @@ mod object_record_identity_tests {
     fn graph_identity_work_bound_reports_its_loss() {
         const WORK_BOUND: usize = 4096;
         let tail = vec![0xa0; WORK_BOUND];
-        let file = crate::test_support::test_prt::prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
+        let container = crate::test_support::test_prt::ug_part_container(
             crate::test_support::test_om::indexed_om_section_with_expression_tail(&tail),
-        )]);
-        let container = crate::container::scan_bytes(file).expect("required invariant");
+        );
         let (_, bounded_sections) = super::object_records(&container, WORK_BOUND)
             .expect("a bounded identity graph is not a decode error");
 

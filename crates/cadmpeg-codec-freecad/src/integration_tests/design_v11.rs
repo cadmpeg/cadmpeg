@@ -1,24 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The v11 design layer of every authored fixture.
 
-use std::path::Path;
+use crate::test_support::corpus_fixtures;
+use crate::test_support::test_archive::decode_entries;
 
 use super::*;
 use cadmpeg_ir::report::check::Check;
 
 #[test]
 fn every_fixture_states_at_most_one_scope_that_passes_the_design_rules() {
-    let fixtures =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/freecad_fcstd/fixtures");
-    let mut paths: Vec<_> = std::fs::read_dir(&fixtures)
-        .expect("FreeCAD corpus fixtures")
-        .map(|entry| entry.expect("fixture entry").path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "FCStd")
-        })
-        .collect();
-    paths.sort();
+    let paths = corpus_fixtures();
     assert!(paths
         .iter()
         .any(|path| path.ends_with("design_history.FCStd")));
@@ -68,15 +59,13 @@ fn python_body_member_resolves_tip_and_unresolved_tip_keeps_body() {
 </ObjectData></Document>"#
         );
         let brep = b"CASCADE Topology V1, (c) Matra-Datavision\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 1\nVe 0.001 0 0 0 0 0 1001000 *\n+1 0 *";
-        let bytes = archive_entries(&[
+        let decoded = decode_entries(&[
             ("Document.xml", document.as_bytes()),
             ("Body.Shape.brp", brep),
             ("Pad.Shape.brp", brep),
             ("Bend.Shape.brp", brep),
-        ]);
-        let decoded = FcstdCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("synthetic Body");
+        ])
+        .expect("synthetic Body");
         let ir = decoded.ir();
         let (id, members, rollback) = ir
             .design
@@ -268,14 +257,12 @@ fn python_member_state_holds_carriers_shared_with_body() {
 <Property name="BaseFeature" type="App::PropertyLink"><Link value="A"/></Property>
 </Properties></Object>
 </ObjectData></Document>"#;
-    let bytes = archive_entries(&[
+    let decoded = decode_entries(&[
         ("Document.xml", document),
         ("Body.Shape.brp", LOCATED_BREP.as_bytes()),
         ("A.Shape.brp", LOCATED_BREP.as_bytes()),
-    ]);
-    let decoded = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    ])
+    .unwrap();
     let ir = decoded.ir();
     let evaluation = ir
         .design
@@ -324,14 +311,12 @@ fn group_member_state_holds_carriers_shared_with_body() {
 <Property name="Shape" type="Part::PropertyPartShape"><Part file="FlatPattern.Shape.brp"/></Property>
 </Properties></Object>
 </ObjectData></Document>"#;
-    let bytes = archive_entries(&[
+    let decoded = decode_entries(&[
         ("Document.xml", document),
         ("Body.Shape.brp", LOCATED_BREP.as_bytes()),
         ("FlatPattern.Shape.brp", LOCATED_BREP.as_bytes()),
-    ]);
-    let decoded = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    ])
+    .unwrap();
     let ir = decoded.ir();
     let scope = &ir.design.scopes[0];
     let current = scope

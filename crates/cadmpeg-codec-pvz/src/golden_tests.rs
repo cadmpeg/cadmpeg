@@ -5,13 +5,13 @@
 //! [`cadmpeg_test_support::golden`]. `UPDATE_GOLDEN=1` rewrites goldens only.
 
 use cadmpeg_test_support::golden::{decode_snapshot, inspect_snapshot, Branch, Harness};
+use cadmpeg_test_support::zip_fixture::stored_archive;
 
 use crate::test_support::solids::{
     cone_stream, cylinder_stream, holed_block, polyhedron_stream, PlanarCarrier,
 };
 use crate::test_support::{
-    assembly, assembly_structure, bracket_member, cube_package, exact_assembly, package,
-    solid_package,
+    assembly, assembly_structure, bracket_member, cube_package, exact_assembly, solid_package,
 };
 use crate::PvzCodec;
 
@@ -45,7 +45,7 @@ fn xml_package() -> Vec<u8> {
   <property_component_ref><property name="Source_file_name" value="top.asm"/></property_component_ref>
 </section_properties>
 </PV_FILE>"#;
-    package(&[("model.pvs", structure), ("bracket.ol", &bracket_member())])
+    stored_archive(&[("model.pvs", structure), ("bracket.ol", &bracket_member())])
 }
 
 fn inputs() -> Vec<(String, Vec<u8>)> {
@@ -62,7 +62,7 @@ fn inputs() -> Vec<(String, Vec<u8>)> {
     inputs.push(("exact_cubes".to_owned(), exact_assembly()));
     inputs.push((
         "structure_without_geometry".to_owned(),
-        package(&[("model.pvs", &assembly_structure("PV-PVS0304"))]),
+        stored_archive(&[("model.pvs", &assembly_structure("PV-PVS0304"))]),
     ));
     inputs.extend([
         (

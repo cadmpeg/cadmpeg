@@ -3,7 +3,7 @@
 use crate::test_support::decode;
 use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::Codec;
 
 use super::{
     code_count, pinned_refusal, point_file_with_field, report_code_count, resolve_global_fields,
@@ -335,9 +335,7 @@ fn a_malformed_single_precision_significance_decodes_in_salvage_and_is_refused_w
         assert_eq!(parsed.real_precision().single_significance, 17, "{value}");
         assert_eq!(parsed.real_precision().double_significance, 15, "{value}");
 
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(bytes.clone());
         assert_eq!(result.ir().geometry.points.len(), 1, "{value}");
         assert_eq!(
             report_code_count(result.report(), IgesLossCode::GlobalSemanticContextInvalid),
@@ -392,9 +390,7 @@ fn an_absent_significance_in_a_legacy_global_substitutes_without_a_floor() {
 fn a_negative_minimum_resolution_decodes_with_the_semantic_context_loss() {
     let bytes = point_file_with_field(18, "-0.001");
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert_eq!(

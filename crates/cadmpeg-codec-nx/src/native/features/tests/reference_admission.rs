@@ -49,9 +49,7 @@ fn reference_container(
         &[(&[0xff; 4], label, payload)],
         &[],
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    crate::container::scan_bytes(file).expect("synthetic feature reference container")
+    crate::test_support::test_prt::ug_part_container(part)
 }
 
 fn projected_curve_container() -> crate::container::Container<'static> {
@@ -85,9 +83,7 @@ fn point_lane_container() -> crate::container::Container<'static> {
         &[(&[0xff; 4], "POINT", payload)],
         &blocks,
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    crate::container::scan_bytes(file).expect("synthetic point scalar lane container")
+    crate::test_support::test_prt::ug_part_container(part)
 }
 
 fn swp104_container() -> crate::container::Container<'static> {
@@ -295,9 +291,7 @@ fn projected_curve_payload_container() -> crate::container::Container<'static> {
         &[(&[0xff; 4], "CPROJ", payload)],
         &store,
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    crate::container::scan_bytes(file).expect("synthetic projected curve payload container")
+    crate::test_support::test_prt::ug_part_container(part)
 }
 
 #[test]
@@ -363,9 +357,7 @@ fn draft_index_container() -> crate::container::Container<'static> {
         &[(&[0xff; 4], "DRAFT", draft_payload_bytes())],
         &store,
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    crate::container::scan_bytes(file).expect("synthetic draft index container")
+    crate::test_support::test_prt::ug_part_container(part)
 }
 
 fn thru_curve_container() -> crate::container::Container<'static> {
@@ -460,9 +452,7 @@ fn draft_resolved_lane() -> FeatureDraftConstructionIndexLane {
 
 fn draft_small_store_container() -> crate::container::Container<'static> {
     let part = crate::test_support::test_om::composed_feature_history_payload(&[], &[b"A", b"B"]);
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    crate::container::scan_bytes(file).expect("synthetic draft payload container")
+    crate::test_support::test_prt::ug_part_container(part)
 }
 
 #[test]
@@ -496,10 +486,7 @@ fn draft_graph_fixture_with_content(
     FeatureDraftConstructionGraphPayload,
 ) {
     let part = crate::test_support::test_om::composed_feature_history_payload(&[], &[bytes, b""]);
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    let container =
-        crate::container::scan_bytes(file).expect("synthetic draft graph content container");
+    let container = crate::test_support::test_prt::ug_part_container(part);
     let lane = draft_resolved_lane();
     let references = draft_graph_references();
     let mut payloads = feature_draft_construction_graph_payloads(&container, &[lane], &references)
@@ -555,9 +542,7 @@ fn draft_string_route_admits_fixture() {
 fn draft_identity_route_admits_fixture() {
     let bytes = b"\x00A\x81\x54\xf0\x38\x02\x01abc123?A\xf0\x27\xff\x02\x01def456?\x00";
     let part = crate::test_support::test_om::composed_feature_history_payload(&[], &[bytes, b""]);
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    let container = crate::container::scan_bytes(file).expect("synthetic draft identity container");
+    let container = crate::test_support::test_prt::ug_part_container(part);
     let lane = draft_resolved_lane();
     let mut payloads = feature_draft_construction_payloads(&container, &[lane])
         .expect("admitted draft construction payload");
@@ -674,9 +659,7 @@ fn skin_record_names_its_parameter_class_by_operation() {
         ],
         &[],
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    let container = crate::container::scan_bytes(file).expect("synthetic SKIN container");
+    let container = crate::test_support::test_prt::ug_part_container(part);
     let labels = feature_operation_labels(&container).expect("SKIN labels");
     let classes = feature_skin_parameter_classes(&container).expect("SKIN classes");
     assert_eq!(

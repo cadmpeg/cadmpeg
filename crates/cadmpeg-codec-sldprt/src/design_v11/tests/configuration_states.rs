@@ -93,11 +93,7 @@ fn active_configuration_update_flag_sets_current_state_status() {
 }
 
 fn not_stored(losses: &[cadmpeg_ir::report::loss::LossNote]) -> Vec<&str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code == SldprtLossCode::ConfigStateNotStored.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(losses, &SldprtLossCode::ConfigStateNotStored.kind())
 }
 
 #[test]

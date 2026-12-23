@@ -1026,6 +1026,19 @@ pub(crate) enum HistoricalFaceSurface {
 }
 
 impl HistoricalFaceSurface {
+    /// The surface as a neutral inline carrier.
+    pub(crate) fn inline(&self) -> cadmpeg_ir::geometry::InlineSurface {
+        use cadmpeg_ir::geometry::InlineSurface;
+        match self {
+            Self::Plane(value) => InlineSurface::Plane(*value),
+            Self::Cylinder(value) => InlineSurface::Cylinder(*value),
+            Self::Cone(value) => InlineSurface::Cone(*value),
+            Self::Sphere(value) => InlineSurface::Sphere(*value),
+            Self::Torus(value) => InlineSurface::Torus(*value),
+            Self::Nurbs(value) => InlineSurface::Nurbs(value.0.as_ref().clone()),
+        }
+    }
+
     /// The carrier of `geometry`, absent for a carrier that refers to other
     /// surfaces or holds no closed-form shape.
     pub(crate) fn from_solved(

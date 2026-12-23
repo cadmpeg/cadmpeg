@@ -307,30 +307,11 @@ fn torus_patch_with_a_hole(classified: bool) -> CadIr {
 
 #[test]
 fn a_torus_hole_stated_a_turn_away_around_the_tube_moves_into_the_face() {
-    for classified in [false, true] {
-        for stretch in [STRETCH, MIRROR_STRETCH] {
-            let read = read_back(torus_patch_with_a_hole(classified), stretch);
-            assert_eq!(read.geometry.faces.len(), 1);
-            assert_eq!(read.geometry.faces[0].loops.stated().count(), 2);
-            assert_boundary_in_domain(&read);
-            let (points, _) = boundary(&read);
-            for point in points.into_iter().map(|point| stretch.source(point)) {
-                let radial = point.x.hypot(point.y) - TORUS_MAJOR;
-                assert!(
-                    (radial.hypot(point.z) - TORUS_MINOR).abs() <= ON_SURFACE,
-                    "{point:?} lies off the torus"
-                );
-                let [azimuths, tubes] = PATCH;
-                assert!(
-                    (azimuths[0] - ON_SURFACE..=azimuths[1] + ON_SURFACE)
-                        .contains(&point.y.atan2(point.x))
-                        && (tubes[0] - ON_SURFACE..=tubes[1] + ON_SURFACE)
-                            .contains(&point.z.atan2(radial)),
-                    "{point:?} lies outside the patch"
-                );
-            }
-        }
-    }
+    let [azimuths, tubes] = PATCH;
+    assert_torus_face(2, torus_patch_with_a_hole, |azimuth, tube| {
+        (azimuths[0] - ON_SURFACE..=azimuths[1] + ON_SURFACE).contains(&azimuth)
+            && (tubes[0] - ON_SURFACE..=tubes[1] + ON_SURFACE).contains(&tube)
+    });
 }
 
 fn torus_sheet() -> Sheet {
@@ -428,16 +409,20 @@ fn torus_meridian_band([low, high]: [f64; 2], hole: [[f64; 2]; 2], classified: b
     sheet.faced(band_loops(lower, upper, hole, classified))
 }
 
-/// Assert that the face `band` builds, with its loops unclassified and
-/// classified, is written and read back under each stretch with its three
-/// loops in the domain of its support, and that its boundary lies on the
-/// torus where `inside` holds for the azimuth and tube angle.
-fn assert_torus_band(band: impl Fn(bool) -> CadIr, inside: impl Fn(f64, f64) -> bool) {
+/// Assert that the face `face` builds, with its loops unclassified and
+/// classified, is written and read back under each stretch with its
+/// `loop_count` loops in the domain of its support, and that its boundary lies
+/// on the torus where `inside` holds for the azimuth and tube angle.
+fn assert_torus_face(
+    loop_count: usize,
+    face: impl Fn(bool) -> CadIr,
+    inside: impl Fn(f64, f64) -> bool,
+) {
     for classified in [false, true] {
         for stretch in [STRETCH, MIRROR_STRETCH] {
-            let read = read_back(band(classified), stretch);
+            let read = read_back(face(classified), stretch);
             assert_eq!(read.geometry.faces.len(), 1);
-            assert_eq!(read.geometry.faces[0].loops.stated().count(), 3);
+            assert_eq!(read.geometry.faces[0].loops.stated().count(), loop_count);
             assert_boundary_in_domain(&read);
             let (points, _) = boundary(&read);
             for point in points.into_iter().map(|point| stretch.source(point)) {
@@ -448,7 +433,7 @@ fn assert_torus_band(band: impl Fn(bool) -> CadIr, inside: impl Fn(f64, f64) -> 
                 );
                 assert!(
                     inside(point.y.atan2(point.x), point.z.atan2(radial)),
-                    "{point:?} lies outside the band"
+                    "{point:?} lies outside the face"
                 );
             }
         }
@@ -461,7 +446,8 @@ const TUBE_BAND: [f64; 2] = [-1.5, 2.5];
 
 #[test]
 fn a_hole_near_the_upper_parallel_of_a_torus_band_stays_in_the_band() {
-    assert_torus_band(
+    assert_torus_face(
+        3,
         |classified| {
             torus_parallel_band(TUBE_BAND, [[1.0, 1.3], [1.8, 2.1]], [0.0, 0.0], classified)
         },
@@ -471,7 +457,8 @@ fn a_hole_near_the_upper_parallel_of_a_torus_band_stays_in_the_band() {
 
 #[test]
 fn a_hole_across_the_azimuth_seam_of_a_torus_band_cuts_each_parallel_there() {
-    assert_torus_band(
+    assert_torus_face(
+        3,
         |classified| {
             torus_parallel_band(TUBE_BAND, [[-0.1, 0.1], [0.5, 0.9]], [0.0, 0.0], classified)
         },
@@ -485,7 +472,8 @@ const AZIMUTH_BAND: [f64; 2] = [-1.5, 2.5];
 
 #[test]
 fn a_hole_near_the_upper_meridian_of_a_torus_band_stays_in_the_band() {
-    assert_torus_band(
+    assert_torus_face(
+        3,
         |classified| torus_meridian_band(AZIMUTH_BAND, [[1.8, 2.1], [0.5, 0.9]], classified),
         |azimuth, _| {
             (AZIMUTH_BAND[0] - ON_SURFACE..=AZIMUTH_BAND[1] + ON_SURFACE).contains(&azimuth)
@@ -497,7 +485,8 @@ fn a_hole_near_the_upper_meridian_of_a_torus_band_stays_in_the_band() {
 fn a_hole_across_the_tube_seam_of_a_torus_band_moves_into_the_band() {
     // The band runs up from `BAND_LOW` across the tube angle `π`; the hole
     // states its parameter lines one turn below its edges.
-    assert_torus_band(
+    assert_torus_face(
+        3,
         |classified| {
             torus_parallel_band(
                 [BAND_LOW, -BAND_LOW],

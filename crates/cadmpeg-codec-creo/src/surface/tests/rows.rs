@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::assert_field;
 use super::cross_section_parameter_records;
 use super::named_prototype_records;
 use super::parameter_records;
@@ -826,9 +827,10 @@ fn retains_named_spline_point_and_tangent_arrays() {
         records[0].family,
         SurfacePrototypeFamily::Spline(crate::surface::SplineLabel::Splsrf)
     );
-    assert_eq!(
-        records[0].field("i_points").map(|field| &field.value),
-        Some(&SurfaceNamedValue::ScalarArray({
+    assert_field(
+        &records[0],
+        "i_points",
+        SurfaceNamedValue::ScalarArray({
             let mut array = crate::surface::arrays::DimensionedScalars::empty(2, 2)
                 .expect("valid scalar array");
             array
@@ -840,29 +842,31 @@ fn retains_named_spline_point_and_tangent_arrays() {
                 ])
                 .expect("matching scalar extent");
             array
-        }))
+        }),
     );
-    assert_eq!(
-        records[0].field("end_u_tangts").map(|field| &field.value),
-        Some(&SurfaceNamedValue::ScalarArray({
+    assert_field(
+        &records[0],
+        "end_u_tangts",
+        SurfaceNamedValue::ScalarArray({
             let mut array = crate::surface::arrays::DimensionedScalars::empty(1, 2)
                 .expect("valid scalar array");
             array
                 .fill_tokens(vec![(Some(0.0), vec![0x0f]), (Some(1.0), vec![0xe4])])
                 .expect("matching scalar extent");
             array
-        }))
+        }),
     );
-    assert_eq!(
-        records[0].field("u_params").map(|field| &field.value),
-        Some(&SurfaceNamedValue::CountedScalarArray({
+    assert_field(
+        &records[0],
+        "u_params",
+        SurfaceNamedValue::CountedScalarArray({
             let mut array =
                 crate::surface::arrays::CountedScalars::empty(2).expect("valid scalar array");
             array
                 .fill_tokens(vec![(Some(0.0), vec![0x0f]), (Some(1.0), vec![0xe4])])
                 .expect("matching scalar extent");
             array
-        }))
+        }),
     );
 }
 
@@ -1012,9 +1016,10 @@ fn tabulated_cylinder_parameters_end_the_tangent_field() {
         records[0].field("end_tangts").map(|field| &field.value),
         Some(SurfaceNamedValue::ScalarArray(array)) if array.values().len() == 6
     ));
-    assert_eq!(
-        records[0].field("params").map(|field| &field.value),
-        Some(&SurfaceNamedValue::CountedScalarArray({
+    assert_field(
+        &records[0],
+        "params",
+        SurfaceNamedValue::CountedScalarArray({
             let mut array =
                 crate::surface::arrays::CountedScalars::empty(3).expect("valid scalar array");
             array
@@ -1025,7 +1030,7 @@ fn tabulated_cylinder_parameters_end_the_tangent_field() {
                 ])
                 .expect("matching scalar extent");
             array
-        }))
+        }),
     );
 }
 

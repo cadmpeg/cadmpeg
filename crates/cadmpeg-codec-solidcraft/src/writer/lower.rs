@@ -744,20 +744,11 @@ mod tests {
     use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor};
     use cadmpeg_ir::report::Severity;
     use cadmpeg_ir::scalar::FiniteReal;
+    use cadmpeg_test_support::solidcraft::solidcraft_text;
     use std::num::NonZeroI8;
 
     fn ir() -> CadIr {
         crate::test_support::design_ir(&crate::test_support::box_document("solidcraft/87"))
-    }
-
-    fn expression(text: &str) -> Expression {
-        Expression::Source {
-            dialect: ExpressionDialect::Native(
-                cadmpeg_core::text::NonBlankString::new("solidcraft").unwrap(),
-            ),
-            tokens: vec![ExpressionToken::Text(text.into())],
-            unplaced: Vec::new(),
-        }
     }
 
     fn opaque() -> Expression {
@@ -1075,7 +1066,7 @@ mod tests {
         overrides.parameters.insert(
             ir.design.parameters[0].id.clone(),
             ParameterOverride {
-                expression: Some(expression("30 mm")),
+                expression: Some(solidcraft_text("30 mm")),
                 value: None,
             },
         );

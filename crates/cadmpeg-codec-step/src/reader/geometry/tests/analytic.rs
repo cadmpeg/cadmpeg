@@ -20,7 +20,9 @@ use crate::ids;
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_inline;
 use crate::test_support::exchange::{decode_source, written_step};
-use crate::test_support::{assert_valid, reports_loss, retains_record};
+use crate::test_support::{
+    assert_carrier_reachable, assert_valid, reports_loss, retains_record, retains_record_number,
+};
 use crate::StepSchema;
 
 const EPS_TESSELLATED_CURVE_POINT: f64 = 1.0e-12;
@@ -567,12 +569,7 @@ fn annotation_plane_keeps_its_neutral_plane_reachable() {
             .map(|association| association.object_id.as_str()),
         Some("#71")
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(!validation.findings.iter().any(|finding| {
-        finding.check == cadmpeg_ir::report::check::Check::CarrierReachability
-            && finding.entity.as_deref() == Some("step:data:surface#70")
-    }));
+    assert_carrier_reachable(decoded.ir(), "step:data:surface#70");
 }
 
 #[test]
@@ -1025,10 +1022,5 @@ fn tessellated_curve_set_with_invalid_indices_stays_source_native() {
             .as_ref()
             .is_some_and(|source| source.object_id == "#2")
     }));
-    assert!(decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena")
-        .iter()
-        .any(|record| record.id.as_str().ends_with("#2")));
+    assert!(retains_record_number(decoded.ir(), 2));
 }

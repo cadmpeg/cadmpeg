@@ -14,7 +14,7 @@ use cadmpeg_ir::ids::{BodyId, FaceId, LoopId};
 use super::carrier::intersection::RejectionCounts;
 use super::carrier::support_uv::{LaneAttemptLog, LaneAttemptStop};
 use super::node_kind::NodeKind;
-use super::topology::FaceLoopFailure;
+use super::topology::{FaceLoopFailure, ShellRefusal};
 use super::XtKind;
 
 /// One record or carrier the shared decode left untyped.
@@ -434,6 +434,16 @@ pub enum XtProjectIssue {
         /// The child BODY identities, in list order.
         parts: Vec<u32>,
     },
+    /// A stream holds FACE records, and projection emits no face of it.
+    FacesNotEmitted {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// The number of FACE records.
+        faces: usize,
+        /// Why the stream has no SHELL to project, or `None` when it has one
+        /// and no FACE of it is admitted.
+        refusal: Option<ShellRefusal>,
+    },
 }
 
 impl XtProjectIssue {
@@ -448,7 +458,8 @@ impl XtProjectIssue {
             | Self::FaceSenseUnstated { .. }
             | Self::BodyWithheld { .. }
             | Self::BodyFieldsUnprojected { .. }
-            | Self::BodyChildPartsAssumed { .. } => None,
+            | Self::BodyChildPartsAssumed { .. }
+            | Self::FacesNotEmitted { .. } => None,
         }
     }
 }
@@ -1240,6 +1251,13 @@ impl std::fmt::Display for XtProjectIssue {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
+            Self::FacesNotEmitted { faces, refusal, .. } => {
+                write!(f, "no face is emitted for {faces} FACE record(s): ")?;
+                match refusal {
+                    Some(refusal) => write!(f, "{refusal}"),
+                    None => f.write_str("no FACE of a projected SHELL is admitted"),
+                }
+            }
         }
     }
 }

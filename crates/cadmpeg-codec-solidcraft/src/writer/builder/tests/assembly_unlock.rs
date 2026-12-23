@@ -1246,11 +1246,7 @@ fn add_root_features(ir: &mut CadIr) {
 }
 
 fn messages(losses: &[cadmpeg_ir::report::loss::LossNote], code: SolidcraftLossCode) -> Vec<&str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(losses, &code.kind())
 }
 
 #[track_caller]

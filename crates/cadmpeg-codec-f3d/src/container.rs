@@ -956,6 +956,40 @@ pub(crate) fn scan_member<'a>(
     scan_in(ctx, root, Some(&stream), ScanScope::Full, None, 1)
 }
 
+/// Read only the manifests, design streams, reference tables, and BREP kernel
+/// headers needed to classify an F3Z member.
+pub(crate) fn scan_member_metadata<'a>(
+    ctx: &DecodeContext<'a>,
+    root: View<'a>,
+    path: &str,
+) -> Result<ContainerScan<'a>, CodecError> {
+    let stream = StreamName::try_from(path.to_owned())
+        .map_err(|_| CodecError::malformed("F3Z member path is empty"))?;
+    scan_in(ctx, root, Some(&stream), ScanScope::Metadata, None, 1)
+}
+
+/// Read only the manifests, design streams, and history-bearing BREP streams
+/// needed to project an F3Z member's stored states.
+pub(crate) fn scan_member_history_breps<'a>(
+    ctx: &DecodeContext<'a>,
+    expand_arena: &'a DecodeArena,
+    root: View<'a>,
+    path: &str,
+    workers: usize,
+) -> Result<ContainerScan<'a>, CodecError> {
+    let stream = StreamName::try_from(path.to_owned())
+        .map_err(|_| CodecError::malformed("F3Z member path is empty"))?;
+    scan_in_with_arena(
+        ctx,
+        root,
+        Some(&stream),
+        ScanScope::HistoryBreps,
+        None,
+        Some(expand_arena),
+        workers,
+    )
+}
+
 /// Read only the container members needed by the configuration decoder.
 pub(crate) fn scan_configurations<'a>(
     ctx: &DecodeContext<'a>,
@@ -973,6 +1007,38 @@ enum ScanScope {
     Full,
     Write,
     Configurations,
+    Metadata,
+    HistoryBreps,
+}
+
+fn metadata_needed(role: ContainerRole, name: &str) -> bool {
+    matches!(
+        role,
+        ContainerRole::Manifest
+            | ContainerRole::Bulkstream
+            | ContainerRole::Metastream
+            | ContainerRole::Properties
+            | ContainerRole::BrepSmb
+            | ContainerRole::BrepSmbh
+            | ContainerRole::BrepText
+    ) || matches!(
+        name,
+        "ComponentReferenceData.json"
+            | REDIRECTIONS_ENTRY
+            | "Manifest.json"
+            | "DesignDescription.json"
+    )
+}
+
+fn history_needed(role: ContainerRole) -> bool {
+    matches!(
+        role,
+        ContainerRole::Manifest
+            | ContainerRole::Bulkstream
+            | ContainerRole::Metastream
+            | ContainerRole::BrepSmb
+            | ContainerRole::BrepSmbh
+    )
 }
 
 pub(crate) fn scan_for_write<'a>(
@@ -1122,6 +1188,45 @@ fn inspect_brep(buf: &[u8]) -> InspectedBrep {
     inspect_brep_with_header(buf, false)
 }
 
+fn inspect_brep_metadata(buf: &[u8]) -> InspectedBrep {
+    let kernel = if asm_header::has_asm_magic(buf) {
+        asm_header::parse(buf).map(|header| KernelFraming::Asm {
+            solved_record_limit: None,
+            header,
+        })
+    } else {
+        acis_header::parse(buf).map(KernelFraming::Acis)
+    };
+    InspectedBrep {
+        kernel,
+        sha: Sha256Digest::from_bytes([0; 32]),
+        empty_history: false,
+        history_boundary: None,
+        cached_history_header: None,
+    }
+}
+
+fn inspect_brep_history(buf: &[u8]) -> InspectedBrep {
+    let kernel = if asm_header::has_asm_magic(buf) {
+        asm_header::parse(buf).map(|header| KernelFraming::Asm {
+            solved_record_limit: asm_header::solved_record_limit_with_header(buf, &header),
+            header,
+        })
+    } else {
+        acis_header::parse(buf).map(KernelFraming::Acis)
+    };
+    let history_boundary = kernel.as_ref().and_then(KernelFraming::solved_record_limit);
+    let empty_history =
+        history_boundary.and_then(|limit| buf.get(limit..)) == Some(EMPTY_HISTORY_TAIL.as_slice());
+    InspectedBrep {
+        kernel,
+        sha: Sha256Digest::from_bytes([0; 32]),
+        empty_history,
+        history_boundary,
+        cached_history_header: None,
+    }
+}
+
 fn inspect_brep_with_header(buf: &[u8], cache_history_header: bool) -> InspectedBrep {
     let kernel = if asm_header::has_asm_magic(buf) {
         asm_header::parse(buf).map(|header| KernelFraming::Asm {
@@ -1191,7 +1296,19 @@ fn scan_in<'a, 'h: 'a>(
     root: View<'h>,
     stream: Option<&StreamName>,
     scope: ScanScope,
+    buffers: Option<&mut ProjectionBuffers<'a, 'h>>,
+    workers: usize,
+) -> Result<ContainerScan<'a>, CodecError> {
+    scan_in_with_arena(ctx, root, stream, scope, buffers, None, workers)
+}
+
+fn scan_in_with_arena<'a, 'h: 'a>(
+    ctx: &DecodeContext<'h>,
+    root: View<'h>,
+    stream: Option<&StreamName>,
+    scope: ScanScope,
     mut buffers: Option<&mut ProjectionBuffers<'a, 'h>>,
+    expand_arena: Option<&'a DecodeArena>,
     workers: usize,
 ) -> Result<ContainerScan<'a>, CodecError> {
     const WAVE_BYTES: u64 = 128 * 1024 * 1024;
@@ -1214,6 +1331,8 @@ fn scan_in<'a, 'h: 'a>(
     let mut given_up = Vec::new();
     let mut stored_ranges = BTreeMap::new();
 
+    let is_metadata = scope == ScanScope::Metadata;
+    let is_history_breps = scope == ScanScope::HistoryBreps;
     let wants_history = ctx.wants(cadmpeg_core::decode::Product::ModelingHistory)
         || ctx.wants(cadmpeg_core::decode::Product::StoredStates)
         || ctx.wants_native("f3d");
@@ -1223,13 +1342,16 @@ fn scan_in<'a, 'h: 'a>(
         && ctx.depth() == cadmpeg_core::decode::DecodeDepth::Geometry
         && !ctx.wants_native("f3d");
     let skip = |role, name: &str| {
-        lazy_breps
-            && matches!(role, ContainerRole::Preview | ContainerRole::OgsCache)
-            && scan_only(role, name)
+        (is_metadata && !metadata_needed(role, name))
+            || (is_history_breps && !history_needed(role))
+            || (lazy_breps
+                && matches!(role, ContainerRole::Preview | ContainerRole::OgsCache)
+                && scan_only(role, name))
     };
     let files = archive.entries();
     let defer_history = buffers.is_some() && !defer_members;
-    let workers = if buffers.is_some() && !defer_members {
+    let parallel_history = is_history_breps && expand_arena.is_some() && !defer_members;
+    let workers = if (buffers.is_some() || parallel_history) && !defer_members {
         workers
     } else {
         1
@@ -1271,10 +1393,24 @@ fn scan_in<'a, 'h: 'a>(
                         return Some((local.take_trace(), Payload::LazyBrep, None));
                     }
                     let view = archive.open(local, &file.name).ok()?;
-                    let cache_history_header = scope == ScanScope::Full && wants_history;
-                    let framing = is_brep_role
-                        .then(|| inspect_brep_with_header(view.window(), cache_history_header));
-                    let payload = if scan_only(role, &file.name) {
+                    let framing = is_brep_role.then(|| {
+                        if is_history_breps {
+                            inspect_brep_history(view.window())
+                        } else {
+                            let cache_history_header = scope == ScanScope::Full && wants_history;
+                            inspect_brep_with_header(view.window(), cache_history_header)
+                        }
+                    });
+                    let payload = if is_history_breps {
+                        if is_brep_role && !framing.as_ref().is_some_and(InspectedBrep::has_history)
+                        {
+                            Payload::Discard
+                        } else if file.compression == cadmpeg_container::ZipCompression::Stored {
+                            Payload::Stored(stored_payload(source_image, file).ok()?.window())
+                        } else {
+                            Payload::Expanded(view.window().into())
+                        }
+                    } else if scan_only(role, &file.name) {
                         Payload::Discard
                     } else if file.compression == cadmpeg_container::ZipCompression::Stored {
                         Payload::Stored(stored_payload(source_image, file).ok()?.window())
@@ -1330,7 +1466,9 @@ fn scan_in<'a, 'h: 'a>(
                     || std::path::Path::new(&name)
                         .extension()
                         .is_some_and(|extension| extension.eq_ignore_ascii_case("f2d")));
-            let discard = scope == ScanScope::Full && !defer_members && scan_only(role, &name);
+            let discard = (scope == ScanScope::Full && !defer_members && scan_only(role, &name))
+                || (is_metadata && !metadata_needed(role, &name))
+                || (is_history_breps && !history_needed(role));
             let checkpoint = ctx.checkpoint();
             let temporary = DecodeArena::new();
             let staged = pending.next().and_then(|fork| {
@@ -1345,8 +1483,81 @@ fn scan_in<'a, 'h: 'a>(
             let mut framing = None;
             let mut solved = None;
             let mut lazy_brep = false;
-            let opened = if let (Some((payload, facts)), Some(buffers)) =
-                (staged, buffers.as_deref_mut())
+            let mut dropped_brep = false;
+            let opened = if parallel_history {
+                if let (Some((payload, facts)), Some(target_arena)) = (staged, expand_arena) {
+                    framing = facts;
+                    let bytes = match payload {
+                        Payload::Discard => {
+                            if is_brep {
+                                dropped_brep = true;
+                            }
+                            None
+                        }
+                        Payload::Stored(bytes) => Some(bytes),
+                        Payload::Expanded(bytes) => Some(target_arena.alloc(bytes)),
+                        Payload::LazyBrep | Payload::DeferredHistory { .. } => None,
+                    };
+                    let view = bytes
+                        .map(|bytes| {
+                            checkpoint.resume(&temporary).register_slice(
+                                View::over_retained(bytes),
+                                cadmpeg_core::decode::ByteRange {
+                                    start: 0,
+                                    end: u64_from_index(bytes.len()),
+                                },
+                            )
+                        })
+                        .transpose()?;
+                    Ok(view)
+                } else {
+                    ctx.run_part(|| {
+                        if skip(role, &name) {
+                            stored_payload(source_image, file).map(|_| None)
+                        } else if is_brep {
+                            let target = expand_arena;
+                            if compression == cadmpeg_container::ZipCompression::Stored {
+                                let view = archive.open(ctx, &file.name)?;
+                                let facts = inspect_brep_history(view.window());
+                                let keep = facts.has_history();
+                                framing = Some(facts);
+                                if keep {
+                                    Ok(Some(view))
+                                } else {
+                                    dropped_brep = true;
+                                    Ok(None)
+                                }
+                            } else if let Some(target) = target {
+                                ctx.with_arena(target, |local| {
+                                    let view = archive.open(local, &file.name)?;
+                                    let facts = inspect_brep_history(view.window());
+                                    let keep = facts.has_history();
+                                    framing = Some(facts);
+                                    if keep {
+                                        Ok(Some(view))
+                                    } else {
+                                        dropped_brep = true;
+                                        Ok(None)
+                                    }
+                                })
+                            } else {
+                                let view = archive.open(ctx, &file.name)?;
+                                let facts = inspect_brep_history(view.window());
+                                let keep = facts.has_history();
+                                framing = Some(facts);
+                                if keep {
+                                    Ok(Some(view))
+                                } else {
+                                    dropped_brep = true;
+                                    Ok(None)
+                                }
+                            }
+                        } else {
+                            archive.open(ctx, &file.name).map(Some)
+                        }
+                    })?
+                }
+            } else if let (Some((payload, facts)), Some(buffers)) = (staged, buffers.as_deref_mut())
             {
                 framing = facts;
                 let bytes = match payload {
@@ -1433,6 +1644,57 @@ fn scan_in<'a, 'h: 'a>(
                             framing = Some(facts);
                             Ok(None)
                         })
+                    } else if is_metadata && is_brep {
+                        if compression == cadmpeg_container::ZipCompression::Stored {
+                            let stored = stored_payload(source_image, file)?;
+                            framing = Some(inspect_brep_metadata(stored.window()));
+                            dropped_brep = true;
+                            Ok(None)
+                        } else {
+                            ctx.with_arena(&temporary, |local| {
+                                let view = archive.open(local, &file.name)?;
+                                framing = Some(inspect_brep_metadata(view.window()));
+                                dropped_brep = true;
+                                Ok(None)
+                            })
+                        }
+                    } else if is_history_breps && is_brep {
+                        if compression == cadmpeg_container::ZipCompression::Stored {
+                            let view = archive.open(ctx, &file.name)?;
+                            let facts = inspect_brep_history(view.window());
+                            let keep = facts.has_history();
+                            framing = Some(facts);
+                            if keep {
+                                Ok(Some(view))
+                            } else {
+                                dropped_brep = true;
+                                Ok(None)
+                            }
+                        } else if let Some(target) = expand_arena {
+                            ctx.with_arena(target, |local| {
+                                let view = archive.open(local, &file.name)?;
+                                let facts = inspect_brep_history(view.window());
+                                let keep = facts.has_history();
+                                framing = Some(facts);
+                                if keep {
+                                    Ok(Some(view))
+                                } else {
+                                    dropped_brep = true;
+                                    Ok(None)
+                                }
+                            })
+                        } else {
+                            let view = archive.open(ctx, &file.name)?;
+                            let facts = inspect_brep_history(view.window());
+                            let keep = facts.has_history();
+                            framing = Some(facts);
+                            if keep {
+                                Ok(Some(view))
+                            } else {
+                                dropped_brep = true;
+                                Ok(None)
+                            }
+                        }
                     } else if deferred || discard {
                         ctx.with_arena(&temporary, |local| {
                             archive.open(local, &file.name).map(|_| None)
@@ -1502,7 +1764,7 @@ fn scan_in<'a, 'h: 'a>(
                 Ok(view) => {
                     if deferred {
                         deferred_members.insert(name.clone(), checkpoint.clone());
-                    } else if discard {
+                    } else if discard || dropped_brep {
                         scanned_names.push(name.clone());
                     }
                     view
@@ -1551,7 +1813,27 @@ fn scan_in<'a, 'h: 'a>(
                 }
                 Err(error) => return Err(error),
             };
-            if let Some(buf) = solved
+            if (is_metadata || is_history_breps) && is_brep {
+                if let Some(InspectedBrep {
+                    kernel,
+                    sha,
+                    empty_history,
+                    history_boundary,
+                    cached_history_header,
+                }) = framing.take()
+                {
+                    breps.push(BrepFacts {
+                        name: name.clone(),
+                        uncompressed_len: uncompressed_size,
+                        kernel,
+                        sha256: sha,
+                        empty_history,
+                        history_boundary,
+                        cached_history_header,
+                        lazy: false,
+                    });
+                }
+            } else if let Some(buf) = solved
                 .as_deref()
                 .or_else(|| view.filter(|_| is_brep).map(View::window))
             {

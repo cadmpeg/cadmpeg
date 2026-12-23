@@ -5,9 +5,7 @@ use crate::geometry::legacy_cache::{CacheContractError, FitTolerance, LegacyCach
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::{ExactSpline, ProceduralSurfaceDefinition};
 use crate::geometry::revision_forms::{RevisionCacheForm, RevisionSurfaceForm};
-use crate::geometry::surface_curves::{
-    CacheFirstCurveParameterization, SurfaceCurveCacheFirst, SurfaceCurveFamily, SurfaceCurveTail,
-};
+use crate::geometry::surface_curves::{SurfaceCurveCacheFirst, SurfaceCurveFamily};
 use crate::geometry::{ProceduralCurve, ProceduralSurface};
 use crate::ids::{ProceduralCurveId, ProceduralSurfaceId};
 use cadmpeg_core::serde_erase::json;
@@ -157,17 +155,7 @@ fn parameterized_curve_definition() -> ProceduralCurveDefinition {
         family: SurfaceCurveFamily::Blend {
             context: unsupported_context(),
             tail: Some(SurfaceCurveCacheFirst {
-                form: SurfaceCurveTail::try_new(
-                    7,
-                    crate::scalar::PositiveI64::new(23_100).expect("positive revision"),
-                    RevisionCacheForm::Parameterization(CacheFirstCurveParameterization {
-                        interval: [Some(0.0), Some(1.0)],
-                        closed_form: 0,
-                    }),
-                    [[None; 4]; 2],
-                    [Some(-1.0), Some(2.0)],
-                )
-                .expect("finite surface curve tail"),
+                form: super::surface_curve_family::tail(),
                 flags: true,
             }),
         },

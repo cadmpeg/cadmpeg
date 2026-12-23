@@ -6,18 +6,9 @@ use crate::feature::operation::{
     Operation,
 };
 use crate::feature::result::FeatureResult;
+use cadmpeg_asm::test_support::sab::record;
 
 mod native;
-
-pub(super) fn record(index: usize, name: &str, tokens: Vec<Token>) -> Record {
-    Record {
-        index,
-        name: name.into(),
-        tokens: tokens.into(),
-        offset: 0,
-        len: 0,
-    }
-}
 
 /// The records of an edge on a straight carrier with its two vertices.
 pub(super) fn line_edge_records() -> Vec<Record> {

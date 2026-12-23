@@ -1698,6 +1698,7 @@ fn crossing_run_matching_preserves_the_exact_arrangement_budget() {
             super::super::MemberRings {
                 uses: &rings,
                 counted: None,
+                every_ring_counted: false,
                 later: &std::collections::HashSet::new(),
             },
             &std::collections::HashSet::new(),

@@ -915,11 +915,47 @@ impl FluxFrame<'_, '_> {
         std::array::from_fn(|k| self.active[k % FLUX])
     }
 
-    fn v_breaks(&self) -> &[f64] {
-        match self.chart {
-            Chart::Nurbs(nurbs) => nurbs.v_breaks(),
-            _ => &[],
+    /// `∫ f_orient ds` over `[from, to]` of one isoline. `breaks` and `width`
+    /// are [`Chart::isoline_breaks`] of the isoline.
+    fn isoline_orientation(
+        &self,
+        eval: &Eval<'_, '_>,
+        column: &Column<'_, '_>,
+        [from, to]: [f64; 2],
+        (breaks, width): (&[f64], f64),
+    ) -> Measure<([f64; ORIENTATION_FLUX], [f64; ORIENTATION_FLUX])> {
+        if let Some((value, error)) = column
+            .affine(eval)?
+            .and_then(|a| a.orientation(from, to, self.origin))
+        {
+            return Ok((value, error));
         }
+        if self.exact_orientation {
+            if let Some(exact) =
+                polynomial_orientation_inner(column, eval, [from, to], self.origin)?
+            {
+                return Ok(exact);
+            }
+        }
+        let target = Target::inner(orientation_inner_scales(self.scale, self.reach, width));
+        if self.exact_orientation && column.is_rational_nurbs() {
+            return gk7_first_inner_orientation(
+                eval,
+                column,
+                [from, to],
+                breaks,
+                target,
+                self.origin,
+            );
+        }
+        let mut charge = |units| eval.charge(units);
+        let mut eval_panel =
+            |a: f64, b: f64| eval_gk15_orientation_panel(eval, column, a, b, self.origin);
+        let integral = integrate_panels(&mut charge, &mut eval_panel, from, to, breaks, target)?;
+        if !integral.converged {
+            return Err(not_converged());
+        }
+        Ok((integral.value, integral.error))
     }
 
     /// `∫_from^to f_orient(u, s) ds` for the 4 orientation components.
@@ -944,49 +980,7 @@ impl FluxFrame<'_, '_> {
         }
         let column =
             Column::new_with_bases_in_range(eval, self.chart, u, span_bases, Some(interval))?;
-        if let Some((value, error)) = column
-            .affine(eval)?
-            .and_then(|a| a.orientation(interval[0], interval[1], self.origin))
-        {
-            return Ok((value, error));
-        }
-        if self.exact_orientation {
-            if let Some(exact) = polynomial_orientation_inner(&column, eval, interval, self.origin)?
-            {
-                return Ok(exact);
-            }
-        }
-        let width = match self.chart {
-            Chart::Nurbs(nurbs) => nurbs.width(0),
-            _ => 1.0,
-        };
-        let target = Target::inner(orientation_inner_scales(self.scale, self.reach, width));
-        let breaks = self.v_breaks();
-        if self.exact_orientation && column.is_rational_nurbs() {
-            return gk7_first_inner_orientation(
-                eval,
-                &column,
-                interval,
-                breaks,
-                target,
-                self.origin,
-            );
-        }
-        let mut charge = |units| eval.charge(units);
-        let mut eval_panel =
-            |a: f64, b: f64| eval_gk15_orientation_panel(eval, &column, a, b, self.origin);
-        let integral = integrate_panels(
-            &mut charge,
-            &mut eval_panel,
-            interval[0],
-            interval[1],
-            breaks,
-            target,
-        )?;
-        if !integral.converged {
-            return Err(not_converged());
-        }
-        Ok((integral.value, integral.error))
+        self.isoline_orientation(eval, &column, interval, self.chart.isoline_breaks(0))
     }
 
     /// `∫_from^to f_orient(s, v) ds` along a `u`-isoline for the 4 orientation components.
@@ -999,37 +993,39 @@ impl FluxFrame<'_, '_> {
     ) -> Measure<([f64; ORIENTATION_FLUX], [f64; ORIENTATION_FLUX])> {
         let row =
             Column::across_with_bases_in_range(eval, self.chart, v, span_bases, Some([from, to]))?;
-        if let Some((value, error)) = row
-            .affine(eval)?
-            .and_then(|a| a.orientation(from, to, self.origin))
-        {
-            return Ok((value, error));
-        }
-        if self.exact_orientation {
-            if let Some(exact) = polynomial_orientation_inner(&row, eval, [from, to], self.origin)?
-            {
+        self.isoline_orientation(eval, &row, [from, to], self.chart.isoline_breaks(1))
+    }
+
+    /// `∫ f ds` over `[from, to]` of one isoline and its error estimate.
+    /// `breaks` and `width` are [`Chart::isoline_breaks`] of the isoline.
+    fn isoline_flux(
+        &self,
+        eval: &Eval<'_, '_>,
+        column: &Column<'_, '_>,
+        [from, to]: [f64; 2],
+        (breaks, width): (&[f64], f64),
+    ) -> Measure<([f64; FLUX], [f64; FLUX])> {
+        if self.active == SOLID_COMPONENTS {
+            if let Some(exact) = polynomial_inner(column, eval, [from, to], |p| {
+                let mut values = density(p, self.origin);
+                values[AREA_MOMENTS..].fill(0.0);
+                values
+            })? {
                 return Ok(exact);
             }
         }
-        let (breaks, width) = match self.chart {
-            Chart::Nurbs(nurbs) => (nurbs.u_breaks(), nurbs.width(1)),
-            _ => (&[][..], 1.0),
-        };
-        let target = Target::inner(orientation_inner_scales(self.scale, self.reach, width));
-        if self.exact_orientation && row.is_rational_nurbs() {
-            return gk7_first_inner_orientation(
-                eval,
-                &row,
-                [from, to],
-                breaks,
-                target,
-                self.origin,
-            );
-        }
         let mut charge = |units| eval.charge(units);
         let mut eval_panel =
-            |a: f64, b: f64| eval_gk15_orientation_panel(eval, &row, a, b, self.origin);
-        let integral = integrate_panels(&mut charge, &mut eval_panel, from, to, breaks, target)?;
+            |a: f64, b: f64| eval_gk15_flux_panel(eval, column, a, b, |p| density(p, self.origin));
+        let scale = scales(self.scale, self.reach);
+        let integral = integrate_panels(
+            &mut charge,
+            &mut eval_panel,
+            from,
+            to,
+            breaks,
+            Target::inner(std::array::from_fn(|k| scale[k] / width)).with_active(self.active),
+        )?;
         if !integral.converged {
             return Err(not_converged());
         }
@@ -1054,35 +1050,7 @@ impl FluxFrame<'_, '_> {
         }
         let column =
             Column::new_with_bases_in_range(eval, self.chart, u, span_bases, Some([from, to]))?;
-        if self.active == SOLID_COMPONENTS {
-            if let Some(exact) = polynomial_inner(&column, eval, [from, to], |p| {
-                let mut values = density(p, self.origin);
-                values[AREA_MOMENTS..].fill(0.0);
-                values
-            })? {
-                return Ok(exact);
-            }
-        }
-        let mut charge = |units| eval.charge(units);
-        let mut eval_panel =
-            |a: f64, b: f64| eval_gk15_flux_panel(eval, &column, a, b, |p| density(p, self.origin));
-        let scale = scales(self.scale, self.reach);
-        let width = match self.chart {
-            Chart::Nurbs(nurbs) => nurbs.width(0),
-            _ => 1.0,
-        };
-        let integral = integrate_panels(
-            &mut charge,
-            &mut eval_panel,
-            from,
-            to,
-            self.v_breaks(),
-            Target::inner(std::array::from_fn(|k| scale[k] / width)).with_active(self.active),
-        )?;
-        if !integral.converged {
-            return Err(not_converged());
-        }
-        Ok((integral.value, integral.error))
+        self.isoline_flux(eval, &column, [from, to], self.chart.isoline_breaks(0))
     }
 
     /// `∫_from^to f(s, v) ds` along a `u`-isoline and its error estimate.
@@ -1095,35 +1063,7 @@ impl FluxFrame<'_, '_> {
     ) -> Measure<([f64; FLUX], [f64; FLUX])> {
         let row =
             Column::across_with_bases_in_range(eval, self.chart, v, span_bases, Some([from, to]))?;
-        if self.active == SOLID_COMPONENTS {
-            if let Some(exact) = polynomial_inner(&row, eval, [from, to], |p| {
-                let mut values = density(p, self.origin);
-                values[AREA_MOMENTS..].fill(0.0);
-                values
-            })? {
-                return Ok(exact);
-            }
-        }
-        let mut charge = |units| eval.charge(units);
-        let mut eval_panel =
-            |a: f64, b: f64| eval_gk15_flux_panel(eval, &row, a, b, |p| density(p, self.origin));
-        let scale = scales(self.scale, self.reach);
-        let (breaks, width) = match self.chart {
-            Chart::Nurbs(nurbs) => (nurbs.u_breaks(), nurbs.width(1)),
-            _ => (&[][..], 1.0),
-        };
-        let integral = integrate_panels(
-            &mut charge,
-            &mut eval_panel,
-            from,
-            to,
-            breaks,
-            Target::inner(std::array::from_fn(|k| scale[k] / width)).with_active(self.active),
-        )?;
-        if !integral.converged {
-            return Err(not_converged());
-        }
-        Ok((integral.value, integral.error))
+        self.isoline_flux(eval, &row, [from, to], self.chart.isoline_breaks(1))
     }
 
     /// The lower `u` of the domain when the inner integrals run along `u`.
@@ -1511,6 +1451,7 @@ mod tests {
                         minor: radius,
                         sheet: None,
                         reversed,
+                        horn: false,
                     })
                 };
                 for chart in [

@@ -100,8 +100,7 @@ fn boolean_native_route_admits_fixture() {
         &[(&[0xff; 4], "SUBTRACT", SYNTHETIC_BOOLEAN_PAYLOAD.to_vec())],
         &[],
     );
-    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    let container = crate::container::scan_bytes(file).expect("Boolean native container");
+    let container = crate::test_support::test_prt::ug_part_container(part);
     let admitted = crate::native::features::feature_boolean_operations(&container)
         .expect("admitted native Boolean operations");
     assert_eq!(admitted.len(), 1);

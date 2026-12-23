@@ -293,14 +293,10 @@ fn decode_reports_unclassified_bounded_offset_store_controls() {
     }));
 }
 
-#[test]
-fn decode_synthesizes_vertex_for_closed_null_vertex_fin() {
-    let mut stream = topology_partition_stream();
-    let fin = find(&stream, &[0, 17, 0, 7]).expect("fin record");
-    put_ref(&mut stream, fin + 12, 1);
-    let result = decode_prt(prt_with_partition(&stream));
-
-    let edge = result.ir().geometry.edges.first().expect("closed edge");
+/// One closed edge on a synthesized vertex, with its one loop and coedge.
+#[track_caller]
+fn assert_synthesized_closed_edge(ir: &cadmpeg_ir::document::CadIr) {
+    let edge = ir.geometry.edges.first().expect("closed edge");
     assert_eq!(
         edge.ends.as_ref().unwrap().start,
         edge.ends.as_ref().unwrap().end
@@ -312,9 +308,19 @@ fn decode_synthesizes_vertex_for_closed_null_vertex_fin() {
         .start
         .as_str()
         .contains("closed-edge"));
-    assert_eq!(result.ir().geometry.loops.len(), 1);
-    assert_eq!(result.ir().geometry.coedges.len(), 1);
-    assert_valid_ir(result.ir());
+    assert_eq!(ir.geometry.loops.len(), 1);
+    assert_eq!(ir.geometry.coedges.len(), 1);
+    assert_valid_ir(ir);
+}
+
+#[test]
+fn decode_synthesizes_vertex_for_closed_null_vertex_fin() {
+    let mut stream = topology_partition_stream();
+    let fin = find(&stream, &[0, 17, 0, 7]).expect("fin record");
+    put_ref(&mut stream, fin + 12, 1);
+    let result = decode_prt(prt_with_partition(&stream));
+
+    assert_synthesized_closed_edge(result.ir());
 }
 
 fn decode_with_null_vertex_fin(mut stream: Vec<u8>) -> cadmpeg_ir::document::CadIr {
@@ -479,21 +485,7 @@ fn decode_aliases_partner_closed_null_vertex_fin_to_edge_start() {
 
     let result = decode_prt(prt_with_partition(&stream));
 
-    let edge = result.ir().geometry.edges.first().expect("closed edge");
-    assert_eq!(
-        edge.ends.as_ref().unwrap().start,
-        edge.ends.as_ref().unwrap().end
-    );
-    assert!(edge
-        .ends
-        .as_ref()
-        .unwrap()
-        .start
-        .as_str()
-        .contains("closed-edge"));
-    assert_eq!(result.ir().geometry.loops.len(), 1);
-    assert_eq!(result.ir().geometry.coedges.len(), 1);
-    assert_valid_ir(result.ir());
+    assert_synthesized_closed_edge(result.ir());
 }
 
 #[test]

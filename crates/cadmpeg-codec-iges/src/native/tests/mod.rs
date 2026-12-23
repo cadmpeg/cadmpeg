@@ -273,12 +273,14 @@ fn every_admitted_entity_form_routes_to_a_typed_decoder_or_native_retention_loss
             {
                 forms.extend([5001, 9999]);
             }
-            forms.into_iter().map(move |form| OwnedTestEntity {
-                entity_type,
-                form,
-                label: format!("E{entity_type}"),
-                status: "00000000",
-                parameters: format!("{entity_type};"),
+            forms.into_iter().map(move |form| {
+                OwnedTestEntity::new(
+                    entity_type,
+                    form,
+                    format!("E{entity_type}"),
+                    "00000000",
+                    format!("{entity_type};"),
+                )
             })
         })
         .collect::<Vec<_>>();
@@ -485,21 +487,21 @@ fn directory_id_serializes_identically_to_string_uri() {
 
     // Also exercise parallel NativeEntity + NativeDisplayAttributes (>= 512 entries).
     let mut entities = Vec::with_capacity(600);
-    entities.push(OwnedTestEntity {
-        entity_type: 406,
-        form: 15,
-        label: "NAME".into(),
-        status: "00010000",
-        parameters: "406,1,4HTEST;".into(),
-    });
+    entities.push(OwnedTestEntity::new(
+        406,
+        15,
+        "NAME",
+        "00010000",
+        "406,1,4HTEST;",
+    ));
     for i in 1..600 {
-        entities.push(OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: format!("P{i}"),
-            status: "00000000",
-            parameters: "116,1,2,3,0,0,1,1;".into(),
-        });
+        entities.push(OwnedTestEntity::new(
+            116,
+            0,
+            format!("P{i}"),
+            "00000000",
+            "116,1,2,3,0,0,1,1;",
+        ));
     }
     let decoded = decode(owned_test_file(&entities));
     let ns = decoded.ir().native.namespace_any("iges").unwrap();

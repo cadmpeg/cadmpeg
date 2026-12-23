@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The chain rules on profiles that pick the curves of a sketch.
 
+use crate::validate::design::fixture::{line, point2};
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -29,18 +30,7 @@ use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::{Angle, PositiveLength};
 use crate::topology::IncreasingParameterInterval;
 use crate::units::FinitePoint3;
-use crate::units::{FinitePoint2, UnitVector2, UnitVector3};
-
-fn point(u: f64, v: f64) -> FinitePoint2 {
-    FinitePoint2::new(Point2 { u, v }).unwrap()
-}
-
-fn line(start: [f64; 2], end: [f64; 2]) -> PlanarCurve {
-    PlanarCurve::Line {
-        start: point(start[0], start[1]),
-        end: point(end[0], end[1]),
-    }
-}
+use crate::units::{UnitVector2, UnitVector3};
 
 /// The square of side 10 at the sketch origin, counterclockwise from the
 /// origin.
@@ -202,7 +192,7 @@ fn a_thin_wall_side_and_corners_fit_whether_its_sketch_profile_closes() {
     assert!(ruled(&ir, lines).is_empty());
     let mut bent = square();
     bent[1] = PlanarCurve::Arc {
-        center: point(10.0, 5.0),
+        center: point2(10.0, 5.0),
         radius: PositiveLength::new(5.0).unwrap(),
         start: Angle::new(-FRAC_PI_2).unwrap(),
         end: Angle::new(FRAC_PI_2).unwrap(),
@@ -306,7 +296,7 @@ fn a_profile_chain_reads_the_ends_of_splines_and_elliptical_arcs() {
     let mut spanned = square();
     spanned[1] = spline([(10.0, 0.0), (15.0, 5.0), (10.0, 10.0)].map(|(u, v)| Point2 { u, v }));
     spanned[3] = PlanarCurve::Ellipse {
-        center: point(0.0, 5.0),
+        center: point2(0.0, 5.0),
         major: UnitVector2::new([0.0, 1.0]).unwrap(),
         radii: [5.0, 2.0].map(|radius| PositiveLength::new(radius).unwrap()),
         range: Some([0.0, PI].map(|angle| Angle::new(angle).unwrap())),

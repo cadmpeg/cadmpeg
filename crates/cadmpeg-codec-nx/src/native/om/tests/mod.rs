@@ -11,7 +11,6 @@ use crate::test_support::test_om::size_framed_om_section;
 use crate::test_support::test_prt::prt_with_arrangement_attribute;
 use crate::test_support::test_prt::prt_with_arrangements;
 use crate::test_support::test_prt::prt_with_indexed_om_section;
-use crate::test_support::test_prt::prt_with_named_payloads;
 use crate::test_support::test_prt::prt_with_size_framed_om_section;
 use crate::test_support::test_wire::assert_canonical_wire;
 use crate::test_support::test_wire::assert_rejects_edit;
@@ -93,8 +92,6 @@ mod expression_wire;
 mod native_units;
 mod state_counters;
 
-use crate::container;
-
 #[test]
 fn om_offset_store_values_precede_unique_product_anchor() {
     let mut bytes = vec![0, 0];
@@ -137,8 +134,7 @@ fn om_offset_store_values_precede_unique_product_anchor() {
 
 #[test]
 fn data_block_control_form_route_projects_fixture() {
-    let file =
-        prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", offset_only_indexed_om_section())]);
+    let file = crate::test_support::test_prt::ug_part_prt(offset_only_indexed_om_section());
     let container = crate::container::scan_bytes(file.as_slice()).expect("control form fixture");
     container.indexed_om_sections();
     let forms = crate::test_support::with_decode_context(|ctx| {
@@ -151,9 +147,8 @@ fn data_block_control_form_route_projects_fixture() {
 
 #[test]
 fn control_class_route_projects_fixture() {
-    let file =
-        prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", offset_only_indexed_om_section())]);
-    let container = crate::container::scan_bytes(file).expect("control class fixture");
+    let container =
+        crate::test_support::test_prt::ug_part_container(offset_only_indexed_om_section());
     let classes = crate::test_support::with_decode_context(|ctx| {
         super::data_block_control_class_references(ctx, &container)
     })
@@ -163,9 +158,8 @@ fn control_class_route_projects_fixture() {
 
 #[test]
 fn data_block_reference_route_resolves_unique_target() {
-    let file =
-        prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", offset_only_indexed_om_section())]);
-    let container = crate::container::scan_bytes(file).expect("data block reference fixture");
+    let container =
+        crate::test_support::test_prt::ug_part_container(offset_only_indexed_om_section());
     let record = super::ObjectRecord {
         id: "test-record".to_owned(),
         object_id: (42, 0),
@@ -233,8 +227,7 @@ fn part_color_container() -> crate::container::Container<'static> {
     let end_at = index_start + 3 * 4;
     let end = u32::try_from(section.len()).expect("test color section length");
     section[end_at..end_at + 4].copy_from_slice(&end.to_le_bytes());
-    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", section)]);
-    crate::container::scan_bytes(file).expect("part color container")
+    crate::test_support::test_prt::ug_part_container(section)
 }
 
 #[test]
@@ -249,10 +242,9 @@ fn part_color_route_projects_complete_palette() {
 #[test]
 fn data_block_control_reference_route_projects_fixture() {
     let control = [0xe0, 0, 0, 0, 1, 0xc0, 0, 0, 1];
-    let file = prt_with_named_payloads(&[(
-        "/Root/UG_PART/UG_PART",
+    let file = crate::test_support::test_prt::ug_part_prt(
         offset_only_indexed_om_section_with_control(&control),
-    )]);
+    );
     let container =
         crate::container::scan_bytes(file.as_slice()).expect("control reference fixture");
     container.indexed_om_sections();
@@ -268,9 +260,8 @@ fn data_block_control_reference_route_projects_fixture() {
 
 #[test]
 fn native_catalog_separates_offset_only_blocks_from_object_records() {
-    let file =
-        prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", offset_only_indexed_om_section())]);
-    let container = container::scan_bytes(file).expect("required invariant");
+    let container =
+        crate::test_support::test_prt::ug_part_container(offset_only_indexed_om_section());
 
     assert!(
         (super::object_records(&container, super::MAX_STABLE_GRAPH_WORK))
@@ -417,7 +408,7 @@ fn data_block_control_index_value_resolves_in_range_target() {
     let control = [0, 0, 7, 0, 0, 0, 0x20, 0x10, 0, 0];
     let at = find(&section, &control).expect("control prefix in synthetic section");
     section[at + 2..at + 6].copy_from_slice(&1u32.to_le_bytes());
-    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", section)]);
+    let file = crate::test_support::test_prt::ug_part_prt(section);
     let container =
         crate::container::scan_bytes(file.as_slice()).expect("in-range control target fixture");
     container.indexed_om_sections();
@@ -433,11 +424,9 @@ fn data_block_control_index_value_resolves_in_range_target() {
 
 #[test]
 fn native_catalog_classifies_product_anchored_control_atomically() {
-    let file = prt_with_named_payloads(&[(
-        "/Root/UG_PART/UG_PART",
+    let container = crate::test_support::test_prt::ug_part_container(
         offset_only_indexed_om_section_with_index_values(),
-    )]);
-    let container = container::scan_bytes(file).expect("required invariant");
+    );
 
     let forms = crate::test_support::with_decode_context(|ctx| {
         super::data_block_control_forms(ctx, &container)
@@ -477,8 +466,7 @@ fn offset_store_class_identities_span_ordered_registries() {
     let mut store =
         offset_only_indexed_om_section_with_control(&[0, 1, 0, 0, 0, 10, 0, 0, 0, 5, 0, 0]);
     store.extend_from_slice(&size_framed_om_section());
-    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", store)]);
-    let container = container::scan_bytes(file).expect("required invariant");
+    let container = crate::test_support::test_prt::ug_part_container(store);
 
     let classes = cadmpeg_core::decode::test_support::with_decode_context_over(
         &[0],

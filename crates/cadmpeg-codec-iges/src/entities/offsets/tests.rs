@@ -7,11 +7,9 @@ use crate::test_support::test_neutral_topology::{
 use crate::test_support::{
     assert_lossless, assert_valid_model, decode, directory_target, mentions,
 };
-use std::io::Cursor;
 
 use super::SourceParameterMap;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -27,7 +25,6 @@ use crate::test_support::test_curves_and_surfaces::{
     uniform_offset_circle_file_with_parameters, wide_control_linear_offset_line_file,
     wide_distance_linear_offset_line_file,
 };
-use crate::IgesCodec;
 use crate::{directory::DirectoryEntry, directory::SourceStatus, parameter::ParameterRecord};
 
 const EPS_OFFSET_ENDPOINT_MATCH: f64 = 1.0e-9;
@@ -263,12 +260,7 @@ fn offset_source_range_uses_the_unique_curve_endpoint_match() {
 
 #[test]
 fn decode_defaults_unused_uniform_offset_scalars_to_zero() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(uniform_offset_circle_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(uniform_offset_circle_file());
 
     let offset = result
         .ir()
@@ -589,9 +581,7 @@ fn an_offset_of_a_given_up_source_is_dropped_with_the_source() {
         b"130,1,1,0,,,0.5,,,,0,0,1,0,1.5707963267948966;",
     );
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
     let given_up = result
         .report()
@@ -622,9 +612,7 @@ fn an_offset_of_a_source_that_no_pass_projects_keeps_its_own_charge() {
         b"130,1,1,0,,,0.5,,,,0,0,1,0,1.5707963267948966;",
     );
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
     crate::test_support::assert_gives_up(result.report(), &[("entity", 3)]);
     let given_up = result

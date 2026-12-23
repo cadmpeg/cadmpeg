@@ -618,6 +618,7 @@ mod tests {
         ParameterInterval, Point, Sense, Vertex,
     };
     use cadmpeg_ir::transform::Transform;
+    use cadmpeg_test_support::assembly::translation;
 
     fn unknown_id(record: &str) -> cadmpeg_ir::ids::UnknownId {
         cadmpeg_ir::ids::UnknownId::mint(record).expect("identity grammar")
@@ -955,15 +956,6 @@ mod tests {
         assert!(carriers.parameters().is_empty());
     }
 
-    fn translated_product_transform(x: f64) -> Transform {
-        Transform::affine([
-            [1.0, 0.0, 0.0, x],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ])
-        .expect("finite source translation")
-    }
-
     fn source_occurrence(transform: Transform) -> Occurrence {
         Occurrence {
             id: cadmpeg_ir::ids::OccurrenceId::mint("creo:test:occurrence#0")
@@ -992,7 +984,7 @@ mod tests {
                     id: cadmpeg_ir::ids::BodyId::mint("creo:test:body#0")
                         .expect("identity grammar"),
                     kind: BodyKind::Solid,
-                    transform: Some(translated_product_transform(1.0)),
+                    transform: Some(translation(1.0, 0.0, 0.0)),
                     name: None,
                     color: None,
                     visible: None,
@@ -1001,13 +993,8 @@ mod tests {
             )
         }
         .expect("body admission");
-        {
-            carriers.admit_occurrence(
-                &mut ir,
-                source_occurrence(translated_product_transform(2.0)),
-            )
-        }
-        .expect("occurrence admission");
+        { carriers.admit_occurrence(&mut ir, source_occurrence(translation(2.0, 0.0, 0.0))) }
+            .expect("occurrence admission");
         assert_eq!(
             ir.geometry.bodies[0]
                 .transform
@@ -1029,10 +1016,7 @@ mod tests {
         let mut ir = CadIr::empty();
         let carriers = SourceUnitCarriers::new(PositiveReal::new(1000.0));
         let error = {
-            carriers.admit_occurrence(
-                &mut ir,
-                source_occurrence(translated_product_transform(f64::MAX)),
-            )
+            carriers.admit_occurrence(&mut ir, source_occurrence(translation(f64::MAX, 0.0, 0.0)))
         }
         .expect_err("a non-finite translation has no transform");
         assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");

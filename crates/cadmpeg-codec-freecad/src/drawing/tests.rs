@@ -87,13 +87,11 @@ pub(crate) fn recovers_techdraw_page_template_and_view_graph() {
   <Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="1"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("page.svg", b"<svg/>"),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("TechDraw");
+    ])
+    .expect("TechDraw");
     let drawings = result
         .ir()
         .native

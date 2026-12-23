@@ -9,18 +9,15 @@ use cadmpeg_ir::unknown::part::{record_unreadable_kind, Cause};
 use crate::test_support::test_fixtures::{
     acis_sphere_kernel_stream, fixture_with_ufrx, paged_instance, primary_envelope_fixture,
     primary_envelope_fixture_with_design, primary_envelope_fixture_with_drawing_tables,
-    primary_envelope_fixture_with_kernel, BaseEnvelopeRecords, EnvelopeDeclarations,
+    primary_envelope_fixture_with_kernel, rename_root_stream, BaseEnvelopeRecords,
+    EnvelopeDeclarations,
 };
 use crate::InventorCodec;
 use cadmpeg_test_support::bytes::push_lp;
 use cadmpeg_test_support::bytes::{put_u16, put_u32};
 
 fn charges(losses: &[LossNote]) -> Vec<&str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code == record_unreadable_kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(losses, &record_unreadable_kind())
 }
 
 /// A design envelope whose design metadata stream is renamed `Mde`, so that
@@ -175,20 +172,6 @@ fn named_property_set_headers_are_read_at_both_depths() {
         let losses = inspect_losses(&bytes, &InspectOptions::default());
         assert_part_loss(&losses, "part property-set ", expected, Cause::Unreadable);
     }
-}
-
-fn rename_root_stream(bytes: &mut [u8], name: &str) {
-    let entry = 512 + 3 * 128;
-    bytes[entry..entry + 64].fill(0);
-    for (index, unit) in name.encode_utf16().enumerate() {
-        put_u16(bytes, entry + index * 2, unit);
-    }
-    put_u16(
-        bytes,
-        entry + 64,
-        u16::try_from((name.encode_utf16().count() + 1) * 2)
-            .expect("fixture name fits a directory entry"),
-    );
 }
 
 fn inspect_losses(bytes: &[u8], options: &InspectOptions) -> Vec<LossNote> {
@@ -503,12 +486,7 @@ fn individual_schema_and_instance_expansion_limits_keep_other_zip_members_at_bot
     let mut package = 4092_u32.to_le_bytes().to_vec();
     package.extend_from_slice(&zip);
     let mut bytes = fixture_with_ufrx(&package);
-    let entry = 512 + 3 * 128;
-    bytes[entry..entry + 64].fill(0);
-    for (index, unit) in "Protein".encode_utf16().enumerate() {
-        bytes[entry + index * 2..entry + index * 2 + 2].copy_from_slice(&unit.to_le_bytes());
-    }
-    bytes[entry + 64..entry + 66].copy_from_slice(&16_u16.to_le_bytes());
+    rename_root_stream(&mut bytes, "Protein");
 
     for depth in [DecodeDepth::Design, DecodeDepth::Container] {
         let mut options = DecodeOptions {

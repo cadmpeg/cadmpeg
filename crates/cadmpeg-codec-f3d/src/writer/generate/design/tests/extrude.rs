@@ -4,7 +4,7 @@
 //! "Side-face walk"), decoded back and read from the archive's Design
 //! segment.
 
-use cadmpeg_test_support::design::resolved_length;
+use cadmpeg_test_support::design::{self, resolved_length};
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::construction::Construction;
@@ -26,9 +26,7 @@ use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::regions::Arrangement;
-use cadmpeg_ir::design::selection::{
-    Anchor, Members, Ordered, PickTarget, Picked, Picks, PrincipalEntity, Selection,
-};
+use cadmpeg_ir::design::selection::{Ordered, PickTarget, Picks, PrincipalEntity, Selection};
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -1017,22 +1015,7 @@ pub(super) const NESTED_MEET: &str =
 
 /// A profile that picks the whole of `sketch`.
 fn whole(sketch: &SketchId) -> Selection<Ordered> {
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(vec![Picked {
-                target: PickTarget::Sketch(sketch.clone()),
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            }])
-            .expect("one pick"),
-        ),
-        native: None,
-    }
+    design::picked(PickTarget::Sketch(sketch.clone()))
 }
 
 /// The loops of the whole of `sketch`, whose curves are also its source's.

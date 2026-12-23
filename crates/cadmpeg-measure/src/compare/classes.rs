@@ -38,13 +38,7 @@ pub(super) fn classes(sides: &[bool], measurable: &[bool], edges: &[(usize, usiz
     }
     for &(first, second) in edges {
         if measurable[first] && measurable[second] {
-            let (from, to) = (
-                disjoint_set::root(&mut parent, first),
-                disjoint_set::root(&mut parent, second),
-            );
-            if from != to {
-                parent[to.max(from)] = to.min(from);
-            }
+            disjoint_set::union_to_least(&mut parent, first, second);
         }
     }
     // Every two of `n` members are compatible where their pairs number

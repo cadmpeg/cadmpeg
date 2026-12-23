@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::topology::{Face, FaceBoundary, LoopBoundary};
 use cadmpeg_ir::CadIr;
 
@@ -21,20 +22,9 @@ struct Groups<'ir> {
 }
 
 impl<'ir> Groups<'ir> {
-    fn root(&mut self, mut node: usize) -> usize {
-        while self.parents[node] != node {
-            self.parents[node] = self.parents[self.parents[node]];
-            node = self.parents[node];
-        }
-        node
-    }
-
     fn join(&mut self, incidence: Incidence<'ir>, face: usize) {
         let first = *self.first.entry(incidence).or_insert(face);
-        let (first, current) = (self.root(first), self.root(face));
-        if first != current {
-            self.parents[current] = first;
-        }
+        disjoint_set::union(&mut self.parents, first, face);
     }
 }
 
@@ -104,10 +94,12 @@ pub(super) fn joined_groups<'a>(ir: &CadIr, faces: &[&'a Face]) -> Vec<Vec<&'a F
     let mut ordered: Vec<Vec<&'a Face>> = Vec::new();
     let mut positions = BTreeMap::new();
     for (position, face) in faces.iter().enumerate() {
-        let slot = positions.entry(groups.root(position)).or_insert_with(|| {
-            ordered.push(Vec::new());
-            ordered.len() - 1
-        });
+        let slot = positions
+            .entry(disjoint_set::root(&mut groups.parents, position))
+            .or_insert_with(|| {
+                ordered.push(Vec::new());
+                ordered.len() - 1
+            });
         ordered[*slot].push(face);
     }
     ordered

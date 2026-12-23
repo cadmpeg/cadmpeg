@@ -1077,13 +1077,6 @@ fn face_components(ir: &CadIr) -> Vec<Vec<&cadmpeg_ir::topology::Face>> {
         .map(|coedge| (coedge.id.as_str(), coedge))
         .collect::<HashMap<_, _>>();
     let mut parent = (0..geometry.faces.len()).collect::<Vec<_>>();
-    let root = |parent: &mut Vec<usize>, mut index: usize| {
-        while parent[index] != index {
-            parent[index] = parent[parent[index]];
-            index = parent[index];
-        }
-        index
-    };
     let mut first_face = HashMap::<&str, usize>::new();
     for (index, face) in geometry.faces.iter().enumerate() {
         let edges = face
@@ -1095,14 +1088,13 @@ fn face_components(ir: &CadIr) -> Vec<Vec<&cadmpeg_ir::topology::Face>> {
             .map(|coedge| coedge.edge.as_str());
         for edge in edges {
             let other = *first_face.entry(edge).or_insert(index);
-            let (left, right) = (root(&mut parent, index), root(&mut parent, other));
-            parent[left.max(right)] = left.min(right);
+            cadmpeg_ir::disjoint_set::union_to_least(&mut parent, index, other);
         }
     }
     let mut components = Vec::<Vec<&cadmpeg_ir::topology::Face>>::new();
     let mut slots = HashMap::<usize, usize>::new();
     for (index, face) in geometry.faces.iter().enumerate() {
-        let key = root(&mut parent, index);
+        let key = cadmpeg_ir::disjoint_set::root(&mut parent, index);
         let slot = *slots.entry(key).or_insert_with(|| {
             components.push(Vec::new());
             components.len() - 1

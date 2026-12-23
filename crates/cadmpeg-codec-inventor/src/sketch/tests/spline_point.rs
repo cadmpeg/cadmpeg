@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::projection;
 use super::*;
+use super::{face_placement, projection};
 
 fn spline_point_bytes(ordinal: u32, spline: u32, point: u32, mapped: bool) -> Vec<u8> {
     let mut bytes = if mapped {
@@ -151,21 +151,12 @@ fn a_spline_point_whose_operands_do_not_resolve_does_not_count() {
 
 #[test]
 fn a_face_exclusion_drops_an_off_curve_spline_point_from_the_count() {
-    use crate::sketch::{exclude_face_placed, FacePlacementPayload, FACE_PLACEMENT_TYPE};
+    use crate::sketch::exclude_face_placed;
 
     let inventory = cubic_with_spline_point(true, false);
     let mut projected = projection(&inventory);
     assert_eq!(projected.native_spline_points, 1);
-    let face = Located::new(
-        FacePlacementPayload {
-            save_version_major: 22,
-            header: inventory.sketches[0].header.clone(),
-            transform: PmDcReference::new(1, false).expect("transform reference"),
-        },
-        crate::record_identity::RecordTypeId::from_bytes(FACE_PLACEMENT_TYPE),
-        cadmpeg_ir::identity_key!("segment"),
-        30,
-    );
+    let face = face_placement(&inventory.sketches[0].header, 1, 30);
     exclude_face_placed(&mut projected, &inventory, &[face]).expect("face exclusion");
     assert!(projected.reads.constraints.is_empty());
     assert_eq!(projected.assembly_face_constraints, 1);

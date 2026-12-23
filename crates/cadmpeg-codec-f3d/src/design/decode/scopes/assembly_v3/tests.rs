@@ -8,7 +8,9 @@ use crate::test_support::optional_reference;
 
 mod extended_tails;
 mod owner_runs;
+mod separate_joint;
 mod short_closing;
+mod skipped_wrapper_index;
 
 const OTHER_GUID: &str = "11111111-1111-1111-1111-111111111111";
 const EPS_ALIGNMENT: f64 = 1e-12;
@@ -33,6 +35,22 @@ fn decode_alignment(
         alignment(ctx, bytes, &records, scope, owners, types)
     })
     .unwrap()
+}
+
+/// The joints projected from `scope` with `decoded` as its alignment.
+fn project_alignment(
+    mut scope: DesignParameterScope,
+    decoded: DesignAssemblyAlignment,
+) -> crate::design::assembly::AssemblyJointProjection {
+    if let DesignScopePayloadMut::Assemble(slot) = scope.payload_mut() {
+        *slot = Some(decoded);
+    }
+    crate::design::assembly::project_assembly_joints(
+        &[scope],
+        &[],
+        &crate::design::components::ComponentInserts::default(),
+        &[],
+    )
 }
 
 fn versioned_fixture(
@@ -753,8 +771,7 @@ fn version_five_compact_identity_at_legacy_length_remains_a_relation() {
 #[test]
 fn version_five_locator_matrix_forms_qualify_validate_and_project() {
     for (null, word) in [(true, 2), (true, 3), (false, 2), (false, 3)] {
-        let (mut bytes, mut scope, owners, mut types) =
-            versioned_fixture(5, 7, false, false, false, 0);
+        let (mut bytes, scope, owners, mut types) = versioned_fixture(5, 7, false, false, false, 0);
         append_locator_paths(&mut bytes, &mut types, Some((null, word)));
         let decoded = decode_alignment(&bytes, &scope, &owners, &types).unwrap();
         assert!(matches!(
@@ -766,15 +783,7 @@ fn version_five_locator_matrix_forms_qualify_validate_and_project() {
         assert_eq!(frames[0].reference_record_index, 10);
         assert_eq!(frames[1].reference_record_index, 20);
         assert_eq!(frames[1].transform[0][3], 3.0);
-        if let DesignScopePayloadMut::Assemble(slot) = scope.payload_mut() {
-            *slot = Some(decoded);
-        }
-        let projected = crate::design::assembly::project_assembly_joints(
-            &[scope],
-            &[],
-            &crate::design::components::ComponentInserts::default(),
-            &[],
-        );
+        let projected = project_alignment(scope, decoded);
         assert_eq!(projected.joints.len(), 1);
     }
 }
@@ -782,8 +791,7 @@ fn version_five_locator_matrix_forms_qualify_validate_and_project() {
 #[test]
 fn version_five_locator_wrong_word_and_span_project_with_assumed_operand_context() {
     for wrong_span in [false, true] {
-        let (mut bytes, mut scope, owners, mut types) =
-            versioned_fixture(5, 7, false, false, false, 0);
+        let (mut bytes, scope, owners, mut types) = versioned_fixture(5, 7, false, false, false, 0);
         let locator_at = bytes.len();
         append_locator_paths(
             &mut bytes,
@@ -799,15 +807,7 @@ fn version_five_locator_wrong_word_and_span_project_with_assumed_operand_context
             Some(DesignAssemblyAlignmentForm::Frames { .. })
         ));
         assert!(valid_alignment(&scope, &decoded, &types, &owners));
-        if let DesignScopePayloadMut::Assemble(slot) = scope.payload_mut() {
-            *slot = Some(decoded);
-        }
-        let projection = crate::design::assembly::project_assembly_joints(
-            &[scope],
-            &[],
-            &crate::design::components::ComponentInserts::default(),
-            &[],
-        );
+        let projection = project_alignment(scope, decoded);
         assert_eq!(projection.joints.len(), 1);
         assert_eq!(
             projection
@@ -859,22 +859,14 @@ fn version_four_grammar_reads_the_compact_extended_prologue_and_tail_marker() {
 
 #[test]
 fn version_four_joint_with_a_zero_tail_projects_as_assumed_active() {
-    let (mut bytes, mut scope, owners, mut types) = versioned_fixture(4, 7, false, false, false, 0);
+    let (mut bytes, scope, owners, mut types) = versioned_fixture(4, 7, false, false, false, 0);
     append_locator_paths(&mut bytes, &mut types, Some((false, 2)));
     let decoded = decode_alignment(&bytes, &scope, &owners, &types).unwrap();
     assert!(matches!(
         decoded.form,
         Some(DesignAssemblyAlignmentForm::Qualified(_))
     ));
-    if let DesignScopePayloadMut::Assemble(slot) = scope.payload_mut() {
-        *slot = Some(decoded);
-    }
-    let projected = crate::design::assembly::project_assembly_joints(
-        &[scope],
-        &[],
-        &crate::design::components::ComponentInserts::default(),
-        &[],
-    );
+    let projected = project_alignment(scope, decoded);
     assert_eq!(projected.joints.len(), 1);
     let [activation] = projected.losses.as_slice() else {
         panic!("one activation loss");

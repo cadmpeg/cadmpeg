@@ -3,14 +3,20 @@
 //! extrusions of one timeline.
 
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+use cadmpeg_ir::design::ops::sketch::{DefiningRole, EntityRole};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroI8;
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::construction::{Construction, FrameValue};
+use cadmpeg_ir::design::construction::{
+    Construction, ConstructionInput, ConstructionKind, FrameValue, InputReference, InputRole,
+    Relation, ScalarDimension, Subject,
+};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::edit::Literal;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
@@ -38,6 +44,41 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeReal, PositiveLen
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 use cadmpeg_ir::CadIr;
+
+/// The messages of the validation errors of the design checks on `ir`.
+///
+/// # Panics
+///
+/// Panics if validation does not run.
+#[track_caller]
+pub fn design_errors(ir: &CadIr) -> Vec<String> {
+    cadmpeg_ir::validate::validate_neutral(ir)
+        .expect("validation")
+        .findings
+        .into_iter()
+        .filter(|finding| {
+            finding.check == cadmpeg_ir::report::check::Check::Design
+                && finding.severity == cadmpeg_ir::report::Severity::Error
+        })
+        .map(|finding| finding.message)
+        .collect()
+}
+
+/// The length literal of `value` millimetres.
+///
+/// # Panics
+///
+/// Panics if `value` is not finite.
+#[track_caller]
+pub fn millimetres(value: f64) -> Literal {
+    Literal::Number {
+        value: FiniteReal::new(value).expect("finite"),
+        unit: Unit(vec![UnitFactor {
+            symbol: UnitSymbol::Mm,
+            power: NonZeroI8::new(1).expect("power"),
+        }]),
+    }
+}
 
 /// The feature identity `key`.
 pub fn feature_id(key: &str) -> FeatureId {
@@ -235,6 +276,30 @@ pub fn entity(sketch: &SketchId, key: &str, curve: PlanarCurve) -> SketchEntity<
     }
 }
 
+/// Appends the point `key` of `sketch` at `at`, which each `(curve, role)` in
+/// `roles` names as its defining point.
+pub fn push_defining_point(
+    ir: &mut CadIr,
+    sketch: &str,
+    key: &str,
+    at: [f64; 2],
+    roles: &[(&str, DefiningRole)],
+) {
+    let mut point_entity = entity(
+        &sketch_id(sketch),
+        key,
+        PlanarCurve::Point(point(at[0], at[1])),
+    );
+    point_entity.roles = roles
+        .iter()
+        .map(|(of, role)| EntityRole {
+            of: entity_id(of),
+            role: role.clone(),
+        })
+        .collect();
+    ir.design.sketch_entities.push(point_entity);
+}
+
 /// Append the constraint `key` of the sketch `sketch`.
 pub fn push_constraint(ir: &mut CadIr, sketch: &str, key: &str, relation: SketchRelation<Planar>) {
     ir.design.sketch_constraints.push(SketchConstraint {
@@ -384,6 +449,40 @@ pub fn picked<O: MemberOrder>(target: PickTarget) -> Selection<O> {
             .expect("one pick"),
         ),
         native: None,
+    }
+}
+
+/// A construction of `inputs` that resolves to `resolved`.
+#[must_use]
+pub fn construction<K: ConstructionKind>(
+    inputs: Vec<ConstructionInput>,
+    resolved: Option<K::Value>,
+) -> Construction<K> {
+    Construction {
+        inputs,
+        after: Vec::new(),
+        solution: None,
+        mode: None,
+        resolved,
+        resolved_in: BTreeMap::new(),
+    }
+}
+
+/// The offset construction input of `distance` whose reference is not read.
+#[must_use]
+pub fn unread_offset(distance: Dimension<Length>, reversed: Option<bool>) -> ConstructionInput {
+    ConstructionInput {
+        role: Some(InputRole {
+            subject: Subject::Whole,
+            relation: Relation::Offset,
+        }),
+        reference: Some(InputReference::Picks(Selection {
+            at: Anchor::Input,
+            picks: Picks::Unread,
+            native: None,
+        })),
+        value: Some(ScalarDimension::Length(distance)),
+        reversed,
     }
 }
 

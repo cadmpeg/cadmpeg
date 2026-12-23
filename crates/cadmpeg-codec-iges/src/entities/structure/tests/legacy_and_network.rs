@@ -199,12 +199,7 @@ fn type316_scale_is_scoped_to_the_property_owner() {
 
 #[test]
 fn decode_preserves_ordered_solid_assembly_member_placements() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(solid_assembly_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(solid_assembly_file());
     let assemblies =
         &result.ir().native.namespace_any("iges").unwrap().arenas()["solid_assemblies"];
     assert_eq!(assemblies.len(), 1);
@@ -225,31 +220,11 @@ fn decode_preserves_ordered_solid_assembly_member_placements() {
 #[test]
 fn decode_rejects_cyclic_solid_assembly_definitions() {
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 158,
-            form: 0,
-            label: "SPHERE".into(),
-            status: "00000000",
-            parameters: "158,1,0,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 184,
-            form: 0,
-            label: "ASSEMBL1".into(),
-            status: "00000200",
-            parameters: "184,2,1,5,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 184,
-            form: 0,
-            label: "ASSEMBL2".into(),
-            status: "00000200",
-            parameters: "184,2,1,3,0,0;".into(),
-        },
+        OwnedTestEntity::new(158, 0, "SPHERE", "00000000", "158,1,0,0,0;"),
+        OwnedTestEntity::new(184, 0, "ASSEMBL1", "00000200", "184,2,1,5,0,0;"),
+        OwnedTestEntity::new(184, 0, "ASSEMBL2", "00000200", "184,2,1,3,0,0;"),
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes.clone());
     assert_eq!(
         result.ir().native.namespace_any("iges").unwrap().arenas()["solid_assemblies"].len(),
         2
@@ -373,19 +348,14 @@ fn v5_preserves_label_display_links_on_subfigure_definitions() {
         (308, 408, "subfigure_definitions"),
         (320, 420, "network_definitions"),
     ] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(transformed_subfigure_definition_file(
-                    definition_type,
-                    instance_type,
-                    global_v5,
-                    0,
-                    9,
-                    0,
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(transformed_subfigure_definition_file(
+            definition_type,
+            instance_type,
+            global_v5,
+            0,
+            9,
+            0,
+        ));
         let native = result.ir().native.namespace_any("iges").unwrap();
         assert_eq!(
             native.arenas()[definition_arena][0].fields().unwrap()["label_display"],
@@ -423,19 +393,14 @@ fn rejects_wrong_subfigure_definition_pointers_in_v4_and_v5_profiles() {
             for (label_display, definition_transform, pointer_kind) in
                 [(3, 0, "label display"), (0, 3, "transformation")]
             {
-                let result = IgesCodec
-                    .decode(
-                        &mut Cursor::new(transformed_subfigure_definition_file(
-                            definition_type,
-                            instance_type,
-                            global,
-                            i64::from(version == "V4"),
-                            label_display,
-                            definition_transform,
-                        )),
-                        &DecodeOptions::default(),
-                    )
-                    .unwrap();
+                let result = decode(transformed_subfigure_definition_file(
+                    definition_type,
+                    instance_type,
+                    global,
+                    i64::from(version == "V4"),
+                    label_display,
+                    definition_transform,
+                ));
                 assert!(
                     result.report().losses.iter().any(|loss| {
                         crate::test_support::reports(loss, IgesLossCode::EntityNotProjected)
@@ -650,12 +615,7 @@ fn decode_applies_the_session_recursion_limit_to_product_occurrences() {
 
 #[test]
 fn decode_does_not_infer_roots_from_malformed_definition_members() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(malformed_occurrence_definition_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(malformed_occurrence_definition_file());
     let native = result.ir().native.namespace_any("iges").unwrap();
 
     assert_eq!(native.arenas()["subfigure_definitions"].len(), 3);
@@ -724,12 +684,7 @@ fn decode_does_not_infer_roots_from_malformed_network_definition_members() {
 
 #[test]
 fn decode_rejects_non_decreasing_subfigure_nesting_depth() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(invalid_subfigure_depth_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(invalid_subfigure_depth_file());
     assert!(result.report().losses.iter().any(|loss| {
         loss.code == cadmpeg_ir::unknown::part::Cause::Unreadable.kind()
             && loss.message.contains(
@@ -750,37 +705,14 @@ fn a_definition_whose_member_is_undecoded_is_dropped_with_it_and_not_unreadable(
     // decoder cannot evaluate it. D5 holds D3 as a member, so D5 is lost
     // with D3 and its bytes break no rule.
     let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,1,4HINCH,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file_with_global(
-                &[
-                    OwnedTestEntity {
-                        entity_type: 308,
-                        form: 0,
-                        label: "CHILD".into(),
-                        status: "00000200",
-                        parameters: "308,0,5HCHILD,0;".into(),
-                    },
-                    OwnedTestEntity {
-                        entity_type: 408,
-                        form: 0,
-                        label: "INSTANCE".into(),
-                        status: "00000000",
-                        parameters: "408,1,1.0D308,0.0,0.0,1.0;".into(),
-                    },
-                    OwnedTestEntity {
-                        entity_type: 308,
-                        form: 0,
-                        label: "PARENT".into(),
-                        status: "00000200",
-                        parameters: "308,1,6HPARENT,1,3;".into(),
-                    },
-                ],
-                global,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file_with_global(
+        &[
+            OwnedTestEntity::new(308, 0, "CHILD", "00000200", "308,0,5HCHILD,0;"),
+            OwnedTestEntity::new(408, 0, "INSTANCE", "00000000", "408,1,1.0D308,0.0,0.0,1.0;"),
+            OwnedTestEntity::new(308, 0, "PARENT", "00000200", "308,1,6HPARENT,1,3;"),
+        ],
+        global,
+    ));
     let losses = &result.report().losses;
     let given_up = losses
         .iter()
@@ -808,12 +740,7 @@ fn a_definition_whose_member_is_undecoded_is_dropped_with_it_and_not_unreadable(
 
 #[test]
 fn decode_omits_occurrences_for_rejected_structure_entities() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(invalid_top_level_occurrence_structure_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(invalid_top_level_occurrence_structure_file());
     let native = result.ir().native.namespace_any("iges").unwrap();
 
     assert_eq!(native.arenas()["subfigure_definitions"].len(), 1);
@@ -907,12 +834,7 @@ fn container_only_preserves_raw_occurrence_expansion_without_structure_admission
 
 #[test]
 fn decode_preserves_network_definition_and_anisotropic_instance() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(network_subfigure_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(network_subfigure_file());
     let native = result.ir().native.namespace_any("iges").unwrap();
     let definition = &native.arenas()["network_definitions"][0];
     assert_eq!(definition.id(), "iges:product:network-definition#D1");
@@ -1074,23 +996,13 @@ fn network_null_instance_connect_point_is_v5_only() {
     let global_v4 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
     let global_v5 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
 
-    let v4 = IgesCodec
-        .decode(
-            &mut Cursor::new(network_null_connect_point_file(global_v4)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let v4 = decode(network_null_connect_point_file(global_v4));
     assert!(v4.report().losses.iter().any(|loss| {
         loss.message
             .contains("network instance definition or count is invalid")
     }));
 
-    let v5 = IgesCodec
-        .decode(
-            &mut Cursor::new(network_null_connect_point_file(global_v5)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let v5 = decode(network_null_connect_point_file(global_v5));
     assert!(!v5.report().losses.iter().any(|loss| {
         loss.message
             .contains("network instance definition or count is invalid")
@@ -1153,13 +1065,13 @@ fn decode_preserves_owned_network_connect_points() {
 fn iges_4_0_rejects_a_post_4_0_connect_point_type_flag() {
     let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
     let bytes = owned_test_file_with_global(
-        &[OwnedTestEntity {
-            entity_type: 132,
-            form: 0,
-            label: "SIGNALPT".into(),
-            status: "00000400",
-            parameters: "132,0,0,0,0,101,1,2HP1,0,3HPIN,0,1,1,0,0,1,7,0;".into(),
-        }],
+        &[OwnedTestEntity::new(
+            132,
+            0,
+            "SIGNALPT",
+            "00000400",
+            "132,0,0,0,0,101,1,2HP1,0,3HPIN,0,1,1,0,0,1,7,0;",
+        )],
         global,
     );
 
@@ -1192,20 +1104,14 @@ fn connect_point_function_code_extension_is_v5_only() {
 #[test]
 fn invalid_network_metadata_does_not_hide_a_rejected_definition() {
     let source = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 320,
-            form: 0,
-            label: "NETDEF".into(),
-            status: "00000100",
-            parameters: "320,0,6HNETDEF,0,0,3HREF,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 420,
-            form: 0,
-            label: "NETINST".into(),
-            status: "00000000",
-            parameters: "420,1,0,0,0,1,,,,2HNI,0,-1;".into(),
-        },
+        OwnedTestEntity::new(
+            320,
+            0,
+            "NETDEF",
+            "00000100",
+            "320,0,6HNETDEF,0,0,3HREF,0,0;",
+        ),
+        OwnedTestEntity::new(420, 0, "NETINST", "00000000", "420,1,0,0,0,1,,,,2HNI,0,-1;"),
     ]);
     let result = decode(source);
     let native = result.ir().native.namespace_any("iges").unwrap();

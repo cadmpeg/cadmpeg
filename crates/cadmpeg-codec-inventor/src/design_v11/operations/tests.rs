@@ -1411,11 +1411,14 @@ fn unread_termination_keeps_the_other_side_of_a_two_sided_extrusion() {
     assert!(losses[0].message.contains("extent"));
 }
 
-#[test]
-fn body_move_applies_rotation_before_translation() {
+/// The steps of a move that turns a body by 0.5 about Z and displaces it by
+/// `translation`.
+fn rotated_move_steps(
+    translation: cadmpeg_ir::units::FiniteVector3,
+) -> Vec<body_ops::TransformStep> {
     let FeatureOperation::TransformBodies(value) = admit(&operation::Operation::MoveBody {
         bodies: body_name(SELECTION),
-        translation: vector(1.0, 0.0, 0.0),
+        translation,
         rotation: Some(operation::Turn {
             origin: point(0.0, 0.0, 0.0),
             direction: direction(0.0, 0.0, 1.0),
@@ -1425,8 +1428,14 @@ fn body_move_applies_rotation_before_translation() {
     }) else {
         panic!("move");
     };
+    value.transformation.steps.as_slice().to_vec()
+}
+
+#[test]
+fn body_move_applies_rotation_before_translation() {
+    let steps = rotated_move_steps(vector(1.0, 0.0, 0.0));
     assert!(matches!(
-        value.transformation.steps.as_slice(),
+        steps.as_slice(),
         [
             body_ops::TransformStep::Rotate { .. },
             body_ops::TransformStep::Components { .. }
@@ -1436,20 +1445,9 @@ fn body_move_applies_rotation_before_translation() {
 
 #[test]
 fn body_move_without_translation_keeps_one_rotation() {
-    let FeatureOperation::TransformBodies(value) = admit(&operation::Operation::MoveBody {
-        bodies: body_name(SELECTION),
-        translation: cadmpeg_ir::units::FiniteVector3::ZERO,
-        rotation: Some(operation::Turn {
-            origin: point(0.0, 0.0, 0.0),
-            direction: direction(0.0, 0.0, 1.0),
-            angle: cadmpeg_ir::scalar::Angle::new(0.5).expect("angle"),
-        }),
-        copies: 0,
-    }) else {
-        panic!("move");
-    };
+    let steps = rotated_move_steps(cadmpeg_ir::units::FiniteVector3::ZERO);
     assert!(matches!(
-        value.transformation.steps.as_slice(),
+        steps.as_slice(),
         [
             body_ops::TransformStep::Components { .. },
             body_ops::TransformStep::Rotate { .. }

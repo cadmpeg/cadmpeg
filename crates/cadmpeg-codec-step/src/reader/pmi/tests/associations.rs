@@ -2,17 +2,19 @@
 
 use std::num::NonZeroU32;
 
+use super::annotation;
 use crate::loss::StepLossCode;
 use crate::test_support::assert_valid;
 use crate::test_support::exchange::decode_inline;
 use crate::test_support::exchange::decode_source;
+use crate::test_support::retains_record_number;
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{LimitSide, Tolerance};
 use cadmpeg_ir::design::selection::StepRef;
 use cadmpeg_ir::pmi::{
-    AngleSelection, DimensionModifier, MeasuredAlong, PmiAnnotation, PmiDefinition, PmiDimension,
+    AngleSelection, DimensionModifier, MeasuredAlong, PmiDefinition, PmiDimension,
     PmiDimensionKind, PmiTarget, PresentationForm,
 };
 use cadmpeg_ir::report::export::ExportReport;
@@ -46,14 +48,6 @@ fn decode(records: &str) -> DecodeResult {
     result
 }
 
-fn annotation(result: &DecodeResult, id: u64) -> &PmiAnnotation {
-    let id = format!("step:presentation:pmi#{id}");
-    let mut annotations = result.ir().model.pmi.iter();
-    annotations
-        .find(|annotation| annotation.id.as_str() == id)
-        .expect("annotation")
-}
-
 fn dimension(result: &DecodeResult, id: u64) -> &PmiDimension {
     match &annotation(result, id).definition {
         PmiDefinition::Dimension(dimension) => dimension,
@@ -83,14 +77,6 @@ fn targets(result: &DecodeResult, id: u64) -> Vec<u64> {
 fn charged(result: &DecodeResult, code: StepLossCode, text: &str) -> bool {
     let mut losses = result.report().losses.iter();
     losses.any(|loss| loss.code == code.kind() && loss.message.contains(text))
-}
-
-fn opaque(result: &DecodeResult, id: u64) -> bool {
-    let records = result.ir().native_unknowns("step").expect("unknowns");
-    let suffix = format!("#{id}");
-    records
-        .iter()
-        .any(|record| record.id.as_str().ends_with(&suffix))
 }
 
 #[test]
@@ -241,7 +227,7 @@ fn qualifiers_state_the_limit_the_places_and_the_principle() {
         Some(Tolerance::SingleLimit(LimitSide::Maximum))
     );
     assert!(radius.modifiers.is_empty());
-    assert!(!opaque(&result, 52));
+    assert!(!retains_record_number(result.ir(), 52));
     let diameter = dimension(&result, 61);
     assert_eq!(diameter.tolerance, None);
     let average = DimensionModifier::Native(crate::pmi_words::native("average").expect("a name"));
@@ -258,7 +244,7 @@ fn qualifiers_state_the_limit_the_places_and_the_principle() {
             Some(NativeOption::Text(Dimension::Literal(text))) if text.as_str() == format
         ));
     }
-    assert!(!opaque(&result, 54));
+    assert!(!retains_record_number(result.ir(), 54));
 }
 
 #[test]
@@ -284,7 +270,7 @@ fn a_value_format_is_that_of_the_one_presentation_of_the_dimension() {
     assert_eq!((&format.prefix, &format.suffix), (&None, &None));
     assert!(annotation(&result, 60).source_settings.is_empty());
     // The format also states two digits before the decimal mark.
-    assert!(opaque(&result, 52));
+    assert!(retains_record_number(result.ir(), 52));
 }
 
 #[test]
@@ -372,7 +358,7 @@ fn an_aspect_identifies_its_own_items_its_members_or_what_it_is_related_to() {
     assert!(charged(&result, StepLossCode::PmiAspectUnresolved, "#52"));
     assert_eq!(targets(&result, 62), [24, 21]);
     assert_eq!(targets(&result, 63), [21]);
-    assert!(opaque(&result, 56));
+    assert!(retains_record_number(result.ir(), 56));
 }
 
 #[test]
@@ -515,7 +501,7 @@ fn deviations_hold_where_a_qualifier_restates_a_limit() {
         "#60"
     ));
     assert_eq!(count(&result, StepLossCode::PmiTypeQualifierUnread), 1);
-    assert!(!opaque(&result, 51));
+    assert!(!retains_record_number(result.ir(), 51));
 }
 
 #[test]

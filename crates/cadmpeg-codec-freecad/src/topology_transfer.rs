@@ -2155,9 +2155,7 @@ fn connected_components(
         for key in keys {
             match first_face_by_key.entry(key.as_str()) {
                 std::collections::hash_map::Entry::Occupied(first) => {
-                    let left = disjoint_set::root(&mut parent, *first.get());
-                    let right = disjoint_set::root(&mut parent, face);
-                    parent[left.max(right)] = left.min(right);
+                    disjoint_set::union_to_least(&mut parent, *first.get(), face);
                 }
                 std::collections::hash_map::Entry::Vacant(first) => {
                     first.insert(face);

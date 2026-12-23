@@ -5,6 +5,7 @@ use cadmpeg_core::serde_erase::json;
 use super::exact_work_point_construction;
 use super::POINT_DATA_TYPE_GUID;
 use crate::design::decode::scopes::parameter_scope::parse_parameter_scope;
+use crate::design::test_support::append_point_data;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::work_geometry::DesignWorkPointRule;
@@ -74,33 +75,9 @@ fn direct_work_point_stream(
     reference_type: u32,
 ) -> (Vec<u8>, DesignParameterScope, [usize; 3]) {
     let mut bytes = work_point_scope_record();
-    let point_at = bytes.len();
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"282");
-    bytes.extend_from_slice(&55u32.to_le_bytes());
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 27]);
-    let position_at = bytes.len();
-    for value in position {
-        bytes.extend_from_slice(&f64::to_le_bytes(value));
-    }
-    bytes.extend_from_slice(&reference_type.to_le_bytes());
-    for _ in 0..3 {
-        bytes.extend_from_slice(&f64::to_le_bytes(-1.0));
-    }
-    let count_at = bytes.len();
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    for target in [56u32, 57] {
-        bytes.push(1);
-        bytes.extend_from_slice(&u64::from(target).to_le_bytes());
-        bytes.extend_from_slice(&[0, 0]);
-    }
-    bytes.resize(point_at + 208, 0);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"259");
-    bytes.extend_from_slice(&55u32.to_le_bytes());
+    let offsets = append_point_data(&mut bytes, 55, position, reference_type, [56, 57]);
     let scope = parse_work_point_scope(&bytes);
-    (bytes, scope, [point_at, position_at, count_at])
+    (bytes, scope, offsets)
 }
 
 /// A `WorkPoint` scope record, its paired header, and one point-data record

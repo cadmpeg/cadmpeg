@@ -108,16 +108,6 @@ pub(super) fn frame_of(origin: V3, x: V3, z: V3) -> Option<FrameValue> {
     })
 }
 
-/// Whether `frame` is the model frame.
-pub(super) fn is_identity(frame: &FrameValue) -> bool {
-    let origin = frame.origin.get();
-    let [x, y, z] = [frame.x_axis, frame.y_axis, frame.z_axis].map(Vector3::from);
-    [origin.x, origin.y, origin.z] == [0.0; 3]
-        && x == Vector3::new(1.0, 0.0, 0.0)
-        && y == Vector3::new(0.0, 1.0, 0.0)
-        && z == Vector3::new(0.0, 0.0, 1.0)
-}
-
 pub(super) fn frame(value: FrameValue) -> Construction<kinds::Frame> {
     Construction {
         resolved: Some(value),

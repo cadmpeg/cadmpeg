@@ -623,23 +623,28 @@ fn features_selecting(operations: &Operations, ids: &HashSet<HistoricalEdgeId>) 
         .count()
 }
 
+/// The note that `note` makes of a count of features, or none where the count
+/// is zero.
+fn counted_note(
+    count: usize,
+    note: impl FnOnce(usize) -> cadmpeg_ir::report::loss::LossNote,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    match count {
+        0 => Vec::new(),
+        count => vec![note(count)],
+    }
+}
+
 /// One note counting the features that select a named edge that the state
 /// before the feature holds in several pieces.
 pub(super) fn pieces_losses(
     inventory: &crate::feature::FeatureInventory,
     operations: &Operations,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let count = features_selecting(
-        operations,
-        &joined_ids(inventory, EdgeJoin::State, |edge| edge.owners > 1),
-    );
-    if count == 0 {
-        Vec::new()
-    } else {
-        vec![crate::loss::InventorLossCode::FeatureEdgeInputStatePieces.note(format!(
-            "{count} feature(s) select a named edge that the state before the feature holds in several pieces; the selection witnesses the piece with the lowest entity index and the other pieces of the named edge are not listed."
-        ))]
-    }
+    let ids = joined_ids(inventory, EdgeJoin::State, |edge| edge.owners > 1);
+    counted_note(features_selecting(operations, &ids), |count| {
+        crate::loss::InventorLossCode::FeatureEdgeInputStatePieces.note(format!("{count} feature(s) select a named edge that the state before the feature holds in several pieces; the selection witnesses the piece with the lowest entity index and the other pieces of the named edge are not listed."))
+    })
 }
 
 /// One note counting the features that use a selected input
@@ -648,15 +653,10 @@ pub(super) fn ambiguous_owner_losses(
     inventory: &crate::feature::FeatureInventory,
     operations: &Operations,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let count = features_selecting(
-        operations,
-        &joined_ids(inventory, EdgeJoin::Record, |edge| edge.owners > 1),
-    );
-    if count == 0 {
-        Vec::new()
-    } else {
-        vec![crate::loss::InventorLossCode::FeatureEdgeOwnerIdenticalGeometry.note(format!("{count} feature(s) select an input edge with several matched owner edges that agree at the start, end, interval midpoint, and midpoint tangent; agreement at these samples is taken as the same edge, the stored body state of the edge is not proven, and the owner with the lowest record index is used."))]
-    }
+    let ids = joined_ids(inventory, EdgeJoin::Record, |edge| edge.owners > 1);
+    counted_note(features_selecting(operations, &ids), |count| {
+        crate::loss::InventorLossCode::FeatureEdgeOwnerIdenticalGeometry.note(format!("{count} feature(s) select an input edge with several matched owner edges that agree at the start, end, interval midpoint, and midpoint tangent; agreement at these samples is taken as the same edge, the stored body state of the edge is not proven, and the owner with the lowest record index is used."))
+    })
 }
 
 /// One note counting the features that select an input edge whose geometry
@@ -665,15 +665,10 @@ pub(super) fn fitted_losses(
     inventory: &crate::feature::FeatureInventory,
     operations: &Operations,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let count = features_selecting(
-        operations,
-        &joined_ids(inventory, EdgeJoin::Either, |edge| edge.fitted),
-    );
-    if count == 0 {
-        Vec::new()
-    } else {
-        vec![crate::loss::InventorLossCode::FeatureEdgeSampleFitted.note(format!("{count} feature(s) select an input edge on a procedural carrier; the interior point and tangent of its witness come from the stored spline approximation, which is within the stored fit tolerance of the carrier."))]
-    }
+    let ids = joined_ids(inventory, EdgeJoin::Either, |edge| edge.fitted);
+    counted_note(features_selecting(operations, &ids), |count| {
+        crate::loss::InventorLossCode::FeatureEdgeSampleFitted.note(format!("{count} feature(s) select an input edge on a procedural carrier; the interior point and tangent of its witness come from the stored spline approximation, which is within the stored fit tolerance of the carrier."))
+    })
 }
 
 /// One note counting the features that select an input edge through a
@@ -682,13 +677,10 @@ pub(super) fn qualifier_losses(
     inventory: &crate::feature::FeatureInventory,
     operations: &Operations,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    match features_selecting(
-        operations,
-        &joined_ids(inventory, EdgeJoin::Either, |edge| edge.qualifier_assumed),
-    ) {
-        0 => Vec::new(),
-        count => vec![crate::loss::InventorLossCode::FeatureEdgeMatchQualifierAssumed.note(format!("{count} feature(s) select an input edge through a matching attribute whose last integer is not zero; the selection assumes that the qualifier does not change the matched edge."))],
-    }
+    let ids = joined_ids(inventory, EdgeJoin::Either, |edge| edge.qualifier_assumed);
+    counted_note(features_selecting(operations, &ids), |count| {
+        crate::loss::InventorLossCode::FeatureEdgeMatchQualifierAssumed.note(format!("{count} feature(s) select an input edge through a matching attribute whose last integer is not zero; the selection assumes that the qualifier does not change the matched edge."))
+    })
 }
 
 pub(super) fn native_losses(operations: &Operations) -> Vec<cadmpeg_ir::report::loss::LossNote> {
@@ -704,11 +696,9 @@ pub(super) fn native_losses(operations: &Operations) -> Vec<cadmpeg_ir::report::
                 .any(|edges| matches!(edges, EdgeRead::Native(_)))
         })
         .count();
-    if count == 0 {
-        Vec::new()
-    } else {
-        vec![crate::loss::InventorLossCode::FeatureEdgeSelectionNative.note(format!("Retained {count} edge-treatment feature(s) with unresolved input-edge revision joins or construction controls."))]
-    }
+    counted_note(count, |count| {
+        crate::loss::InventorLossCode::FeatureEdgeSelectionNative.note(format!("Retained {count} edge-treatment feature(s) with unresolved input-edge revision joins or construction controls."))
+    })
 }
 
 #[cfg(test)]

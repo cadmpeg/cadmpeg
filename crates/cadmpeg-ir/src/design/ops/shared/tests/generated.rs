@@ -4,13 +4,15 @@
 
 use std::collections::BTreeMap;
 
-use super::fixtures::{lit, named, point};
+use super::fixtures::{lit, named, point, text};
 use crate::design::construction::{
     kinds, AxisValue, Construction, ConstructionInput, ConstructionKind, FrameAxis, FrameValue,
     InputReference, InputRole, PlaneValue, Relation, Subject,
 };
 use crate::design::names::{NameKind, TopoName};
-use crate::design::ops::shared::{PathAxisControl, PathRollControl};
+use crate::design::ops::shared::{
+    InstanceOrientation, PathAxisControl, PathReference, PathRollControl,
+};
 use crate::design::selection::{MemberOrder, PickTarget, Picked, Selection};
 use crate::units::UnitVector3;
 
@@ -68,6 +70,26 @@ pub(in crate::design::ops) fn construction<K: ConstructionKind>(
 
 pub(in crate::design::ops) fn point_construction(input: NameKind) -> Construction<kinds::Point> {
     construction(input, Some(point(1.0, 2.0, 3.0)))
+}
+
+/// Each instance orientation; `native` names the one this crate does not read.
+pub(in crate::design::ops) fn instance_orientations(native: &str) -> Vec<InstanceOrientation> {
+    vec![
+        InstanceOrientation::Fixed,
+        InstanceOrientation::Follow,
+        InstanceOrientation::Frenet,
+        InstanceOrientation::Rolled {
+            reference: PathReference::PlaneNormal,
+            reference_axis: FrameAxis::Y,
+            seed_axis: None,
+        },
+        InstanceOrientation::Rolled {
+            reference: PathReference::Direction(Box::new(direction_construction(NameKind::Face))),
+            reference_axis: FrameAxis::Z,
+            seed_axis: Some(Box::new(direction_construction(NameKind::Face))),
+        },
+        InstanceOrientation::Native(text(native)),
+    ]
 }
 
 pub(in crate::design::ops) fn direction_construction(

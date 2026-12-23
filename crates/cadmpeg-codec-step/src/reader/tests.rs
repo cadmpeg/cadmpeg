@@ -337,7 +337,7 @@ use cadmpeg_ir::ids::CurveId;
 
 use crate::test_support::exchange::decode_inline;
 use crate::test_support::exchange::decode_source;
-use crate::test_support::{assert_valid, reports_loss, retains_record};
+use crate::test_support::{assert_carrier_reachable, assert_valid, reports_loss, retains_record};
 use crate::StepCodec;
 
 #[test]
@@ -541,11 +541,7 @@ fn opaque_links_retain_fallback_carrier_targets() {
         .iter()
         .any(|link| link.as_str() == "step:data:curve#1"));
 
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(!validation.findings.iter().any(|finding| {
-        finding.check == cadmpeg_ir::report::check::Check::CarrierReachability
-            && finding.entity.as_deref() == Some("step:data:curve#1")
-    }));
+    assert_carrier_reachable(result.ir(), "step:data:curve#1");
 }
 
 #[test]

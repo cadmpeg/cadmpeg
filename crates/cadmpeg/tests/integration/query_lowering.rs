@@ -634,16 +634,10 @@ mod solidcraft_export {
     use cadmpeg_core::decode::DecodeDepth;
     use cadmpeg_core::json;
     use cadmpeg_core::serde_erase::json as json_value;
-    use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
-    use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
-    use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
-    use cadmpeg_ir::design::feature::{Driver, FeatureOperation};
     use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-    use cadmpeg_ir::design::ops::shared::{Limit, Span};
-    use cadmpeg_ir::design::options::NativeOption;
-    use cadmpeg_ir::design::parameter::ParameterDefinition;
     use cadmpeg_ir::document::CadIr;
+    use cadmpeg_test_support::solidcraft::with_outside_driver;
     use serde_json::Value;
 
     use super::{envelope, run};
@@ -693,53 +687,6 @@ mod solidcraft_export {
             .clone()
     }
 
-    fn rectangle_ir() -> CadIr {
-        let mut ir = decode(&json!({
-            "format":"solidcraft/87", "name":"Rectangle", "units":"mm",
-            "params":[
-                {"name":"w","expr":"20 mm","unit":"mm","model":false},
-                {"name":"h","expr":"10 mm","unit":"mm","model":false},
-                {"name":"d","expr":"2 * w + 5 mm","unit":"mm","model":false}
-            ],
-            "features":[
-                {"id":1,"name":"Sketch","type":"sketch", "plane":{"type":"origin","name":"XY"},
-                 "sketch":{"points":[{"id":"origin","pos":[0.0,0.0],"fixed":true},
-                     {"id":"p1","pos":[0.0,0.0]}, {"id":"p2","pos":[20.0,0.0]},
-                     {"id":"p3","pos":[20.0,10.0]}, {"id":"p4","pos":[0.0,10.0]}],
-                     "curves":[{"id":"l1","type":"line","a":1,"b":2},
-                         {"id":"l2","type":"line","a":2,"b":3},
-                         {"id":"l3","type":"line","a":3,"b":4},
-                         {"id":"l4","type":"line","a":4,"b":1}],
-                     "constraints":[{"id":"k1","type":"coincident","p":0,"q":1},
-                         {"id":"k2","type":"horizontal","l":0}, {"id":"k3","type":"vertical","l":1},
-                         {"id":"k4","type":"horizontal","l":2}, {"id":"k5","type":"vertical","l":3},
-                         {"id":"k6","type":"distance_x","p":1,"q":2,"value":20.0,"param":"w"},
-                         {"id":"k7","type":"distance_y","p":2,"q":3,"value":10.0,"param":"h"}]}},
-                {"id":2,"name":"Extrude1","type":"extrude","sketch":1,"profiles":{"type":"all"},
-                 "extent":{"distance":"d","direction":"positive"},"operation":"new_body"}
-            ]
-        }));
-        ir.source = None;
-        let depth = parameter_id(&ir, "d");
-        let FeatureOperation::Extrude(extrude) = &mut ir.design.features[1].definition.operation
-        else {
-            panic!("extrude");
-        };
-        let Some(Span::Between { end, .. }) = &mut extrude.span else {
-            panic!("span");
-        };
-        **end = Limit::Amount(Dimension::Parameter(depth));
-        ir
-    }
-
-    fn solidcraft_text(text: &str) -> Expression {
-        Expression::Source {
-            dialect: ExpressionDialect::Native(NonBlankString::new("solidcraft").unwrap()),
-            tokens: vec![ExpressionToken::Text(text.to_owned())],
-            unplaced: Vec::new(),
-        }
-    }
-
     fn dependency_cut_ir() -> CadIr {
         let source = json!({
             "format": "solidcraft/87",
@@ -748,76 +695,6 @@ mod solidcraft_export {
             "appearances": {"bodies": {}}
         });
         cadmpeg_test_support::solidcraft::dependency_cut_ir(source, decode)
-    }
-
-    fn freeze_ir() -> CadIr {
-        let mut ir = dependency_cut_ir();
-        let outside_id = FeatureId::compose(
-            &cadmpeg_ir::identity_namespace!("solidcraft", "design", "feature"),
-            cadmpeg_ir::identity_key!("outside"),
-        );
-        let mut outside = ir.design.features[0].clone();
-        outside.id = outside_id.clone();
-        outside.name = Some("Outside".to_owned());
-        outside.driven_by = None;
-        outside.placement = None;
-        outside.native_ref = None;
-        outside.suppressed = None;
-        outside.component = None;
-        outside.unstated = None;
-        if let FeatureOperation::Native {
-            native_options,
-            source_settings,
-            ..
-        } = &mut outside.definition.operation
-        {
-            native_options.clear();
-            source_settings.clear();
-        }
-        ir.design.features.push(outside);
-
-        let w_id = ParameterId::compose(
-            &cadmpeg_ir::identity_namespace!("solidcraft", "design", "parameter"),
-            cadmpeg_ir::identity_key!("w"),
-        );
-        let d_id = ParameterId::compose(
-            &cadmpeg_ir::identity_namespace!("solidcraft", "design", "parameter"),
-            cadmpeg_ir::identity_key!("d"),
-        );
-        let mut width = ir.design.parameters[0].clone();
-        width.id = w_id.clone();
-        width.name = NonBlankString::new("w");
-        width.owner = None;
-        width.definition = ParameterDefinition::Expression(solidcraft_text("20 mm"));
-        let mut depth = width.clone();
-        depth.id = d_id.clone();
-        depth.name = NonBlankString::new("d");
-        depth.definition = ParameterDefinition::Expression(Expression::Source {
-            dialect: ExpressionDialect::Native(NonBlankString::new("solidcraft").unwrap()),
-            tokens: vec![
-                ExpressionToken::Text("2 * ".to_owned()),
-                ExpressionToken::Reference(ParameterRef {
-                    target: RefTarget::Parameter(w_id),
-                    through: None,
-                }),
-                ExpressionToken::Text(" + 5 mm".to_owned()),
-            ],
-            unplaced: Vec::new(),
-        });
-        ir.design.parameters.push(width);
-        ir.design.parameters.push(depth);
-
-        let FeatureOperation::Native { native_options, .. } =
-            &mut ir.design.features[0].definition.operation
-        else {
-            panic!("base");
-        };
-        native_options.insert(
-            cadmpeg_ir::codec_name!("solidcraft:depth"),
-            NativeOption::Length(Dimension::Parameter(d_id)),
-        );
-        ir.design.features[0].driven_by = Some(Driver::Feature(outside_id));
-        ir
     }
 
     fn dry_run_report(ir: &CadIr) -> Vec<u8> {
@@ -860,7 +737,7 @@ mod solidcraft_export {
 
     #[test]
     fn convert_dry_run_reports_editable_features() {
-        let ir = rectangle_ir();
+        let ir = cadmpeg_test_support::solidcraft::rectangle_ir(decode);
         let sketch = feature_id(&ir, "Sketch");
         let extrude = feature_id(&ir, "Extrude1");
         let report = dry_run_report(&ir);
@@ -915,7 +792,7 @@ source_feature\tsource_name\tsource_operation\toutcome\ttarget_features
 
     #[test]
     fn convert_dry_run_reports_the_freeze_boundary() {
-        let ir = freeze_ir();
+        let ir = with_outside_driver(dependency_cut_ir());
         let base = feature_id(&ir, "Base");
         let sketch = feature_id(&ir, "Sketch");
         let extrude = feature_id(&ir, "Extrude");

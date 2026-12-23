@@ -4,6 +4,7 @@ use crate::feature::maps::ProfileRead;
 use crate::feature::node::Nodes;
 use crate::feature::operation::operands::{GeneratedEdge, InputEdge};
 use crate::feature::result::FeatureResult;
+use crate::feature::tests::straight_edge;
 use crate::test_support::sheet_metal::Fixture;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -758,27 +759,6 @@ fn a_repeated_generated_edge_is_refused_as_an_edge_name() {
     );
 }
 
-fn stored_edge(item: u32) -> historical::SelectedEdge {
-    let point = |x| {
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, 0.0, 0.0))
-            .expect("point")
-    };
-    historical::SelectedEdge {
-        owner: 7,
-        owners: 1,
-        item,
-        geometry: crate::feature::edge_selection::geometry::EdgeGeometry {
-            start: point(0.0),
-            end: point(2.0),
-            interior: point(1.0),
-            tangent: cadmpeg_ir::units::UnitVector3::X_AXIS,
-        },
-        faces: None,
-        qualifier_assumed: false,
-        fitted: false,
-    }
-}
-
 #[test]
 fn generated_attachment_does_not_require_a_stored_edge_sample() {
     let fixture = Fixture::new();
@@ -976,7 +956,7 @@ fn an_unnamed_attachment_edge_selects_its_stored_input_revision() {
     inventory
         .edge_inputs
         .historical
-        .insert(key.clone(), stored_edge(99));
+        .insert(key.clone(), straight_edge(99, 2.0));
     assert_eq!(
         refusal(attachment(&fixture.plate, &index, &inventory)),
         Err(PlateRefusal::EdgeName)
@@ -984,7 +964,7 @@ fn an_unnamed_attachment_edge_selects_its_stored_input_revision() {
     inventory
         .edge_inputs
         .historical
-        .insert(key.clone(), stored_edge(52));
+        .insert(key.clone(), straight_edge(52, 2.0));
     // A revision without its selector generators has no producer.
     inventory.edge_inputs.historical_generators.remove(&key);
     assert_eq!(
@@ -1005,7 +985,7 @@ fn an_unnamed_attachment_edge_selects_its_stored_input_revision() {
         [InputEdge {
             id: historical::edge_id("fixture", 61).expect("edge"),
             selector: 61,
-            sample: stored_edge(52).geometry,
+            sample: straight_edge(52, 2.0).geometry,
         }]
     );
     assert_eq!(native, "inventor:pmdc:feature-property#fixture-10");
@@ -1295,7 +1275,7 @@ fn a_seventeen_property_plate_selects_its_joined_edge_through_slot_five() {
     inventory
         .edge_inputs
         .historical
-        .insert(key, stored_edge(52));
+        .insert(key, straight_edge(52, 2.0));
     let EdgeRead::Historical { edges, native, .. } =
         refusal(attachment(&fixture.plate, &index, &inventory)).expect("historical")
     else {
@@ -1535,10 +1515,10 @@ fn several_attachment_selectors_keep_order_and_witnesses_without_resolved_identi
             .edge_inputs
             .selectors
             .push(native_attachment_selector(source, 0x8000_000a));
-        inventory
-            .edge_inputs
-            .geometry
-            .insert(("fixture".to_owned(), source), stored_edge(52).geometry);
+        inventory.edge_inputs.geometry.insert(
+            ("fixture".to_owned(), source),
+            straight_edge(52, 2.0).geometry,
+        );
     }
     let EdgeRead::Historical { edges, .. } =
         refusal(attachment(&fixture.plate, &index, &inventory)).expect("native picks")
@@ -1551,7 +1531,7 @@ fn several_attachment_selectors_keep_order_and_witnesses_without_resolved_identi
     );
     assert!(edges
         .iter()
-        .all(|edge| edge.sample == stored_edge(52).geometry));
+        .all(|edge| edge.sample == straight_edge(52, 2.0).geometry));
     inventory.edge_inputs.selectors[0] = native_attachment_selector(61, 0x8000_000b);
     assert_eq!(
         refusal(attachment(&fixture.plate, &index, &inventory)),
@@ -1575,7 +1555,7 @@ fn a_plate_and_bend_pair_does_not_require_a_corner_child_or_flange_parent() {
                 .map(|selector| InputEdge {
                     id: historical::edge_id("fixture", selector).expect("id"),
                     selector,
-                    sample: stored_edge(52).geometry,
+                    sample: straight_edge(52, 2.0).geometry,
                 })
                 .collect(),
             native: "attachment".to_owned(),

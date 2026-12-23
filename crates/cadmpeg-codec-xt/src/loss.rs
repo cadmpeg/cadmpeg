@@ -46,6 +46,8 @@ pub(crate) enum XtLossCode {
     GeometryPcurveCompletionUnresolved,
     /// Topology, wire, or coedge-local material has no neutral transfer.
     TopologyNotTransferred,
+    /// The stream holds FACE records, and no face of it is emitted.
+    TopologyFacesNotEmitted,
     /// A FIN pcurve attaches without an evaluated edge-vertex incidence.
     TopologyFinPcurveIncidenceAssumed,
     /// A FIN pcurve whose ends miss its curved edge's vertices does not attach.
@@ -180,6 +182,7 @@ impl XtLossCode {
         Self::GeometryCompletionBudgetExhausted,
         Self::GeometryPcurveCompletionUnresolved,
         Self::TopologyNotTransferred,
+        Self::TopologyFacesNotEmitted,
         Self::TopologyFinPcurveIncidenceAssumed,
         Self::TopologyFinPcurveRejected,
         Self::TopologyEdgeIntervalReanchored,
@@ -239,6 +242,7 @@ impl XtLossCode {
             Self::GeometryCompletionBudgetExhausted => "geometry.completion-budget-exhausted",
             Self::GeometryPcurveCompletionUnresolved => "geometry.pcurve-completion-unresolved",
             Self::TopologyNotTransferred => "topology.not-transferred",
+            Self::TopologyFacesNotEmitted => "topology.faces-not-emitted",
             Self::TopologyFinPcurveIncidenceAssumed => "topology.fin-pcurve-incidence-assumed",
             Self::TopologyFinPcurveRejected => "topology.fin-pcurve-rejected",
             Self::TopologyEdgeIntervalReanchored => "topology.edge-interval-reanchored",
@@ -290,6 +294,7 @@ impl XtLossCode {
     const fn severity(self) -> Severity {
         match self {
             Self::GeometryFramedWithoutCarriers => Severity::Blocking,
+            Self::TopologyFacesNotEmitted => Severity::Error,
             Self::HeaderFormatUndeclared
             | Self::HeaderMetadataNoncanonical
             | Self::GeometryFamilyNotTransferred
@@ -362,6 +367,7 @@ impl XtLossCode {
             | Self::GeometryCompletionBudgetExhausted
             | Self::GeometryPcurveCompletionUnresolved
             | Self::TopologyNotTransferred
+            | Self::TopologyFacesNotEmitted
             | Self::TopologyFinPcurveIncidenceAssumed
             | Self::TopologyFinPcurveRejected
             | Self::TopologyEdgeIntervalReanchored
@@ -551,7 +557,11 @@ pub(crate) fn assembly_loss(issue: &AssemblyIssue) -> LossNote {
 
 /// Maps one shared projection decision to the transmit-file loss vocabulary.
 pub(crate) fn project_issue_loss(issue: &XtProjectIssue) -> LossNote {
-    XtLossCode::TopologyNotTransferred.note(issue.to_string())
+    let code = match issue {
+        XtProjectIssue::FacesNotEmitted { .. } => XtLossCode::TopologyFacesNotEmitted,
+        _ => XtLossCode::TopologyNotTransferred,
+    };
+    code.note(issue.to_string())
 }
 
 /// The losses for the bounded geometry phases that stopped at their limits

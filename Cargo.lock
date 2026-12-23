@@ -719,6 +719,7 @@ version = "0.7.13"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-test-support",
 ]
 
 [[package]]

@@ -8,13 +8,13 @@ use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
 
-use super::super::states::{apply_map, reach_counted, record_ref_id, State};
+use super::super::states::{apply_map, reach_counted, State};
 use super::super::EditError;
 use super::{ResolvedState, StateResolutionError};
 use crate::design::evaluation::{StateBase, StateDelta};
 use crate::design::ids::EvaluationId;
 use crate::design::names::NameEntry;
-use crate::design::refs::{EntityRef, Position};
+use crate::design::refs::{EntityRef, Position, RecordRef};
 use crate::design::selection::OccurrencePath;
 use crate::document::Topology;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
@@ -437,7 +437,7 @@ impl WorkingState {
     fn apply(&mut self, delta: &StateDelta, stats: &mut ResolverStats) {
         stats.applied_deltas += 1;
         if !delta.removed.is_empty() {
-            let drop_ids: Vec<&str> = delta.removed.iter().map(record_ref_id).collect();
+            let drop_ids: Vec<&str> = delta.removed.iter().map(RecordRef::id).collect();
             let drop_set = (drop_ids.len() > 2).then(|| {
                 let mut set =
                     HashSet::with_capacity_and_hasher(drop_ids.len(), FastBuildHasher::default());

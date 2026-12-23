@@ -279,7 +279,7 @@ fn offsets_scope(reversed: bool) -> DesignParameterScope {
                 "reversed": reversed
             },
             "tangency_weight_owner_record_index": 30,
-            "tangent_chain": true
+            "tangent_chain": true, "curvature_continuity": false
         }]
     }))
 }
@@ -296,7 +296,7 @@ fn a_two_offset_set_states_each_offset_on_its_support_face() {
             .owners([(20, 0.2), (24, 0.3), (30, 1.0)]);
         let stated = document.stated();
         assert!(stated.complete(), "{:?}", stated.losses);
-        assert!(stated.noted(F3dLossCode::FeatureFilletOffsetSideAssumed));
+        assert!(!stated.noted(F3dLossCode::FeatureFilletOffsetSideAssumed));
         let held = fillet(&stated);
         assert_eq!(
             section(&held.sets[0]).1.size,
@@ -307,6 +307,34 @@ fn a_two_offset_set_states_each_offset_on_its_support_face() {
         );
         assert!(held.native_options.is_empty());
     }
+}
+
+#[test]
+fn a_two_offset_set_without_a_reversal_byte_is_read_as_unreversed() {
+    let scope = fillet_scope(cadmpeg_core::json!({
+        "form": "current", "rolling_ball_corner": true,
+        "sets": [{
+            "record_index": 200, "byte_offset": 0, "frame_length": 97,
+            "group_record_index": 100,
+            "law": {
+                "kind": "asymmetric",
+                "offset_one_owner_record_index": 20, "offset_two_owner_record_index": 24,
+                "reversed": false
+            }
+        }]
+    }));
+    let stated = Document::new([scope])
+        .groups([group(0, 100, &[101], EDGES)])
+        .owners([(20, 0.2), (24, 0.3)])
+        .stated();
+    assert!(stated.noted(F3dLossCode::FeatureFilletOffsetSideAssumed));
+    assert_eq!(
+        section(&fillet(&stated).sets[0]).1.size,
+        Some(FilletSize::Offsets {
+            first: Some(offset(2.0)),
+            second: Some(offset(3.0)),
+        })
+    );
 }
 
 #[test]

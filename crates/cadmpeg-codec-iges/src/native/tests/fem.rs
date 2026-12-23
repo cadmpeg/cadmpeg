@@ -10,62 +10,38 @@ const GLOBAL_V5_0: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,
 
 fn fem_entities() -> Vec<OwnedTestEntity> {
     vec![
-        OwnedTestEntity {
-            entity_type: 134,
-            form: 0,
-            label: "NODE".into(),
-            status: "00000000",
-            parameters: "134,1.0,2.0,3.0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 136,
-            form: 0,
-            label: "ELEMENT".into(),
-            status: "00000000",
-            parameters: "136,1,1,1,4HBEAM;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 212,
-            form: 0,
-            label: "CASE".into(),
-            status: "00000000",
-            parameters: "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 406,
-            form: 11,
-            label: "LOAD".into(),
-            status: "00000000",
-            parameters: "406,7,5,1,1,3,10,20;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 138,
-            form: 0,
-            label: "DISP".into(),
-            status: "00000000",
-            parameters: "138,1,5,1,1,1,0.1,0.2,0.3,0.01,0.02,0.03;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 146,
-            form: 3,
-            label: "NRESULT".into(),
-            status: "00000000",
-            parameters: "146,5,0,0.0,3,1,1,1,1.0,2.0,3.0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 148,
-            form: 3,
-            label: "ERESULT".into(),
-            status: "00000000",
-            parameters: "148,5,0,0.0,3,0,1,1,3,1,1,0,1,0,3,4.0,5.0,6.0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 418,
-            form: 0,
-            label: "CONSTRNT".into(),
-            status: "00000000",
-            parameters: "418,1,1,1,7;".into(),
-        },
+        OwnedTestEntity::new(134, 0, "NODE", "00000000", "134,1.0,2.0,3.0,0;"),
+        OwnedTestEntity::new(136, 0, "ELEMENT", "00000000", "136,1,1,1,4HBEAM;"),
+        OwnedTestEntity::new(
+            212,
+            0,
+            "CASE",
+            "00000000",
+            "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
+        ),
+        OwnedTestEntity::new(406, 11, "LOAD", "00000000", "406,7,5,1,1,3,10,20;"),
+        OwnedTestEntity::new(
+            138,
+            0,
+            "DISP",
+            "00000000",
+            "138,1,5,1,1,1,0.1,0.2,0.3,0.01,0.02,0.03;",
+        ),
+        OwnedTestEntity::new(
+            146,
+            3,
+            "NRESULT",
+            "00000000",
+            "146,5,0,0.0,3,1,1,1,1.0,2.0,3.0;",
+        ),
+        OwnedTestEntity::new(
+            148,
+            3,
+            "ERESULT",
+            "00000000",
+            "148,5,0,0.0,3,0,1,1,3,1,1,0,1,0,3,4.0,5.0,6.0;",
+        ),
+        OwnedTestEntity::new(418, 0, "CONSTRNT", "00000000", "418,1,1,1,7;"),
     ]
 }
 
@@ -83,23 +59,25 @@ fn finite_element_parameters(topology_type: i64, node_count: usize, element_type
 }
 
 fn fem_topology_entities(topologies: &[(i64, usize, &str)]) -> Vec<OwnedTestEntity> {
-    let mut entities = vec![OwnedTestEntity {
-        entity_type: 134,
-        form: 0,
-        label: "NODE".into(),
-        status: "00000000",
-        parameters: "134,1.0,2.0,3.0,0;".into(),
-    }];
+    let mut entities = vec![OwnedTestEntity::new(
+        134,
+        0,
+        "NODE",
+        "00000000",
+        "134,1.0,2.0,3.0,0;",
+    )];
     entities.extend(
-        topologies.iter().map(
-            |&(topology_type, node_count, element_type)| OwnedTestEntity {
-                entity_type: 136,
-                form: 0,
-                label: format!("E{topology_type}"),
-                status: "00000000",
-                parameters: finite_element_parameters(topology_type, node_count, element_type),
-            },
-        ),
+        topologies
+            .iter()
+            .map(|&(topology_type, node_count, element_type)| {
+                OwnedTestEntity::new(
+                    136,
+                    0,
+                    format!("E{topology_type}"),
+                    "00000000",
+                    finite_element_parameters(topology_type, node_count, element_type),
+                )
+            }),
     );
     entities
 }
@@ -253,20 +231,8 @@ fn implementor_defined_fem_topology_is_retained_in_iges_4_and_5_0() {
 fn finite_element_missing_node_keeps_its_declared_slot() {
     let bytes = owned_test_file_with_global(
         &[
-            OwnedTestEntity {
-                entity_type: 134,
-                form: 0,
-                label: "NODE".into(),
-                status: "00000000",
-                parameters: "134,1.0,2.0,3.0,0;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 136,
-                form: 0,
-                label: "OMASS".into(),
-                status: "00000000",
-                parameters: "136,34,2,1,0,5HOMASS;".into(),
-            },
+            OwnedTestEntity::new(134, 0, "NODE", "00000000", "134,1.0,2.0,3.0,0;"),
+            OwnedTestEntity::new(136, 0, "OMASS", "00000000", "136,34,2,1,0,5HOMASS;"),
         ],
         GLOBAL_V5_0,
     );
@@ -285,27 +251,9 @@ fn finite_element_missing_node_keeps_its_declared_slot() {
 fn finite_element_additional_property_group_is_retained_on_generic_entity() {
     let bytes = owned_test_file_with_global(
         &[
-            OwnedTestEntity {
-                entity_type: 134,
-                form: 0,
-                label: "NODE".into(),
-                status: "00000000",
-                parameters: "134,1.0,2.0,3.0,0;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 406,
-                form: 1,
-                label: "PROPERTY".into(),
-                status: "00000000",
-                parameters: "406,1,1;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 136,
-                form: 0,
-                label: "ELEMENT".into(),
-                status: "00000000",
-                parameters: "136,5001,1,1,4HUSER,0,1,3;".into(),
-            },
+            OwnedTestEntity::new(134, 0, "NODE", "00000000", "134,1.0,2.0,3.0,0;"),
+            OwnedTestEntity::new(406, 1, "PROPERTY", "00000000", "406,1,1;"),
+            OwnedTestEntity::new(136, 0, "ELEMENT", "00000000", "136,5001,1,1,4HUSER,0,1,3;"),
         ],
         GLOBAL_V5_0,
     );
@@ -323,13 +271,13 @@ fn finite_element_additional_property_group_is_retained_on_generic_entity() {
 #[test]
 fn incomplete_element_result_items_do_not_allocate_or_project_values() {
     let bytes = owned_test_file_with_global(
-        &[OwnedTestEntity {
-            entity_type: 148,
-            form: 3,
-            label: "ERESULT".into(),
-            status: "00000000",
-            parameters: "148,0,0,0.0,3,0,1,1,3,1,1,0,1,0,3,4.0,5.0;".into(),
-        }],
+        &[OwnedTestEntity::new(
+            148,
+            3,
+            "ERESULT",
+            "00000000",
+            "148,0,0,0.0,3,0,1,1,3,1,1,0,1,0,3,4.0,5.0;",
+        )],
         GLOBAL_V5_0,
     );
     let result = decode(bytes);

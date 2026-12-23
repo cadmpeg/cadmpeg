@@ -7,8 +7,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_protein::{
     CONTINUATION_MARKER, PAGE_SIZE, RECORD_MARKER, STREAM_HEADER_LEN, TERMINAL_MARKER,
 };
-use cadmpeg_test_support::bytes::push_lp;
-use cadmpeg_test_support::bytes::{put_u16, put_u32};
+pub(crate) use cadmpeg_test_support::bytes::push_lp_utf16 as push_utf16;
+use cadmpeg_test_support::bytes::{push_lp, put_u16, put_u32};
+use cadmpeg_test_support::compound::directory_entry;
 
 const MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 const FREE_SECTOR: u32 = 0xffff_ffff;
@@ -117,32 +118,20 @@ pub(crate) fn paged_instance(record: &[u8]) -> Vec<u8> {
     bytes
 }
 
-fn directory_entry(
-    directory: &mut [u8],
-    index: usize,
-    name: &str,
-    object_type: u8,
-    child: u32,
-    start_sector: u32,
-    size: u64,
-) {
-    let entry = &mut directory[index * 128..(index + 1) * 128];
-    let encoded = name.encode_utf16().collect::<Vec<_>>();
-    for (offset, unit) in encoded.iter().enumerate() {
-        put_u16(entry, offset * 2, *unit);
+/// Renames the fourth directory entry, the `UFRxDoc` stream of
+/// [`fixture_with_ufrx`].
+pub(crate) fn rename_root_stream(bytes: &mut [u8], name: &str) {
+    let entry = 512 + 3 * 128;
+    bytes[entry..entry + 64].fill(0);
+    for (index, unit) in name.encode_utf16().enumerate() {
+        put_u16(bytes, entry + index * 2, unit);
     }
     put_u16(
-        entry,
-        64,
-        u16::try_from((encoded.len() + 1) * 2).expect("fixture value fits u16"),
+        bytes,
+        entry + 64,
+        u16::try_from((name.encode_utf16().count() + 1) * 2)
+            .expect("fixture name fits a directory entry"),
     );
-    entry[66] = object_type;
-    entry[67] = 1;
-    put_u32(entry, 68, NO_STREAM);
-    put_u32(entry, 72, NO_STREAM);
-    put_u32(entry, 76, child);
-    put_u32(entry, 116, start_sector);
-    entry[120..128].copy_from_slice(&size.to_le_bytes());
 }
 
 fn sector_mut(file: &mut [u8], id: usize) -> &mut [u8] {
@@ -1327,18 +1316,6 @@ fn push_counted_section(bytes: &mut Vec<u8>, values: &[u32], item_size: usize) {
     );
 }
 
-/// Append a UTF-16LE string: a `u32` code-unit count, then the units.
-pub(crate) fn push_utf16(bytes: &mut Vec<u8>, value: &str) {
-    let units = value.encode_utf16().collect::<Vec<_>>();
-    push_u32(
-        bytes,
-        u32::try_from(units.len()).expect("fixture value fits u32"),
-    );
-    for unit in units {
-        push_u16(bytes, unit);
-    }
-}
-
 /// Append an eight-byte version stamp carrying `major` in its third byte.
 pub(crate) fn push_version(bytes: &mut Vec<u8>, major: u8) {
     bytes.extend_from_slice(&[1, 2, major, 4, 5, 6, 7, 8]);
@@ -1383,6 +1360,18 @@ pub(crate) fn content_at(index: u32, version: u8, stamps: &[i32]) -> Vec<u8> {
         bytes.extend_from_slice(&stamp.to_le_bytes());
     }
     bytes
+}
+
+/// [`content_at`] with the stamps of segment major `version`: none up to 22,
+/// `-1` at 23, then `-1` and `last`.
+pub(crate) fn stamped_content(index: u32, version: u8, last: i32) -> Vec<u8> {
+    let stamps = [-1, last];
+    let stored = match version {
+        15..=22 => 0,
+        23 => 1,
+        _ => 2,
+    };
+    content_at(index, version, &stamps[..stored])
 }
 
 /// Run `parser` over `bytes` in a default-policy decode context.

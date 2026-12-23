@@ -3,6 +3,8 @@
 //! depends on a box no target can state.
 
 use cadmpeg_core::json;
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
 use cadmpeg_ir::CadIr;
 use serde_json::Value;
 
@@ -16,6 +18,193 @@ pub fn feature<'a>(document: &'a Value, name: &str) -> &'a Value {
 #[track_caller]
 pub fn parameter<'a>(document: &'a Value, name: &str) -> &'a Value {
     row(document, "params", name)
+}
+
+/// The unparsed `solidcraft` expression `text`.
+///
+/// # Panics
+///
+/// Panics if the dialect name is blank.
+pub fn solidcraft_text(text: &str) -> Expression {
+    Expression::Source {
+        dialect: ExpressionDialect::Native(
+            NonBlankString::new("solidcraft").expect("a dialect name"),
+        ),
+        tokens: vec![ExpressionToken::Text(text.to_owned())],
+        unplaced: Vec::new(),
+    }
+}
+
+/// A sketched rectangle extruded to the parameter `d = 2 * w + 5 mm`, as
+/// `decode` reads its `solidcraft/87` document, without the source.
+///
+/// # Panics
+///
+/// Panics if the decoded part states no parameter `d` or no bounded extrusion.
+pub fn rectangle_ir(decode: impl FnOnce(&Value) -> CadIr) -> CadIr {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+
+    let source = json!({
+        "format":"solidcraft/87", "name":"Rectangle", "units":"mm",
+        "params":[
+            {"name":"w","expr":"20 mm","unit":"mm","model":false},
+            {"name":"h","expr":"10 mm","unit":"mm","model":false},
+            {"name":"d","expr":"2 * w + 5 mm","unit":"mm","model":false}
+        ],
+        "features":[
+            {"id":1,"name":"Sketch","type":"sketch", "plane":{"type":"origin","name":"XY"},
+             "sketch":{"points":[{"id":"origin","pos":[0.0,0.0],"fixed":true},
+                 {"id":"p1","pos":[0.0,0.0]}, {"id":"p2","pos":[20.0,0.0]},
+                 {"id":"p3","pos":[20.0,10.0]}, {"id":"p4","pos":[0.0,10.0]}],
+                 "curves":[{"id":"l1","type":"line","a":1,"b":2},
+                     {"id":"l2","type":"line","a":2,"b":3},
+                     {"id":"l3","type":"line","a":3,"b":4},
+                     {"id":"l4","type":"line","a":4,"b":1}],
+                 "constraints":[{"id":"k1","type":"coincident","p":0,"q":1},
+                     {"id":"k2","type":"horizontal","l":0}, {"id":"k3","type":"vertical","l":1},
+                     {"id":"k4","type":"horizontal","l":2}, {"id":"k5","type":"vertical","l":3},
+                     {"id":"k6","type":"distance_x","p":1,"q":2,"value":20.0,"param":"w"},
+                     {"id":"k7","type":"distance_y","p":2,"q":3,"value":10.0,"param":"h"}]}},
+            {"id":2,"name":"Extrude1","type":"extrude","sketch":1,"profiles":{"type":"all"},
+             "extent":{"distance":"d","direction":"positive"},"operation":"new_body"}
+        ]
+    });
+    let mut ir = decode(&source);
+    ir.source = None;
+    let depth = ir
+        .design
+        .parameters
+        .iter()
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "d")
+        })
+        .expect("parameter d")
+        .id
+        .clone();
+    let FeatureOperation::Extrude(extrude) = &mut ir.design.features[1].definition.operation else {
+        panic!("extrude");
+    };
+    let Some(Span::Between { end, .. }) = &mut extrude.span else {
+        panic!("span");
+    };
+    **end = Limit::Amount(Dimension::Parameter(depth));
+    ir
+}
+
+/// `ir`, a dependency-cut part, with a second base feature and the parameters
+/// `w` and `d = 2 * w + 5 mm`: the depth of the first feature follows `d`, and
+/// the added feature `Outside` drives the first.
+///
+/// # Panics
+///
+/// Panics if `ir` holds no feature or parameter, or if its first feature is not
+/// native.
+pub fn with_outside_driver(mut ir: CadIr) -> CadIr {
+    use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
+    use cadmpeg_ir::design::feature::{Driver, FeatureOperation};
+    use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::design::parameter::ParameterDefinition;
+
+    let outside_id = FeatureId::compose(
+        &cadmpeg_ir::identity_namespace!("solidcraft", "design", "feature"),
+        cadmpeg_ir::identity_key!("outside"),
+    );
+    let mut outside = ir.design.features[0].clone();
+    outside.id = outside_id.clone();
+    outside.name = Some("Outside".to_owned());
+    outside.driven_by = None;
+    outside.placement = None;
+    outside.native_ref = None;
+    outside.suppressed = None;
+    outside.component = None;
+    outside.unstated = None;
+    if let FeatureOperation::Native {
+        native_options,
+        source_settings,
+        ..
+    } = &mut outside.definition.operation
+    {
+        native_options.clear();
+        source_settings.clear();
+    }
+    ir.design.features.push(outside);
+
+    let w_id = ParameterId::compose(
+        &cadmpeg_ir::identity_namespace!("solidcraft", "design", "parameter"),
+        cadmpeg_ir::identity_key!("w"),
+    );
+    let d_id = ParameterId::compose(
+        &cadmpeg_ir::identity_namespace!("solidcraft", "design", "parameter"),
+        cadmpeg_ir::identity_key!("d"),
+    );
+    let mut width = ir.design.parameters[0].clone();
+    width.id = w_id.clone();
+    width.name = NonBlankString::new("w");
+    width.owner = None;
+    width.definition = ParameterDefinition::Expression(solidcraft_text("20 mm"));
+    let mut depth = width.clone();
+    depth.id = d_id.clone();
+    depth.name = NonBlankString::new("d");
+    depth.definition = ParameterDefinition::Expression(Expression::Source {
+        dialect: ExpressionDialect::Native(NonBlankString::new("solidcraft").unwrap()),
+        tokens: vec![
+            ExpressionToken::Text("2 * ".to_owned()),
+            ExpressionToken::Reference(ParameterRef {
+                target: RefTarget::Parameter(w_id),
+                through: None,
+            }),
+            ExpressionToken::Text(" + 5 mm".to_owned()),
+        ],
+        unplaced: Vec::new(),
+    });
+    ir.design.parameters.push(width);
+    ir.design.parameters.push(depth);
+
+    let FeatureOperation::Native { native_options, .. } =
+        &mut ir.design.features[0].definition.operation
+    else {
+        panic!("base");
+    };
+    native_options.insert(
+        cadmpeg_ir::codec_name!("solidcraft:depth"),
+        NativeOption::Length(Dimension::Parameter(d_id)),
+    );
+    ir.design.features[0].driven_by = Some(Driver::Feature(outside_id));
+    ir
+}
+
+/// A `solidcraft/87` sketch feature of the closed rectangle through `corners`.
+#[must_use]
+pub fn rectangle(id: u64, name: &str, plane: &Value, corners: [[f64; 2]; 4]) -> Value {
+    json!({
+        "id": id,
+        "name": name,
+        "suppressed": false,
+        "type": "sketch",
+        "plane": plane,
+        "sketch": {
+            "points": [
+                {"id": "origin", "pos": [0.0, 0.0]},
+                {"id": "p1", "pos": corners[0]},
+                {"id": "p2", "pos": corners[1]},
+                {"id": "p3", "pos": corners[2]},
+                {"id": "p4", "pos": corners[3]}
+            ],
+            "curves": [
+                {"id": "c1", "type": "line", "a": 1, "b": 2},
+                {"id": "c2", "type": "line", "a": 2, "b": 3},
+                {"id": "c3", "type": "line", "a": 3, "b": 4},
+                {"id": "c4", "type": "line", "a": 4, "b": 1}
+            ],
+            "constraints": []
+        }
+    })
 }
 
 #[track_caller]

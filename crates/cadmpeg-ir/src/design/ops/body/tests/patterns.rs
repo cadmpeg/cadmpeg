@@ -6,7 +6,7 @@ use cadmpeg_core::json;
 use std::collections::BTreeMap;
 
 use super::{faces, options, ordered, settings};
-use crate::design::construction::{FrameAxis, ScalarDimension};
+use crate::design::construction::ScalarDimension;
 use crate::design::expr::{Expression, ExpressionDialect, ExpressionToken, Neutral, Node};
 use crate::design::ids::ParameterId;
 use crate::design::names::InstanceIndex;
@@ -21,6 +21,7 @@ use crate::design::ops::shared::tests::fixtures::{
 use crate::design::ops::shared::tests::fixtures::{
     angle_fills, angle_sides, angle_spacings, length_fills, length_sides,
 };
+use crate::design::ops::shared::tests::generated::instance_orientations;
 use crate::design::ops::shared::tests::generated::{
     axis_construction, direction_construction, plane_construction, point_construction,
 };
@@ -151,25 +152,6 @@ fn path_references() -> Vec<PathReference> {
     vec![
         PathReference::PlaneNormal,
         PathReference::Direction(Box::new(direction_construction(NameKind::Face))),
-    ]
-}
-
-fn orientations() -> Vec<InstanceOrientation> {
-    vec![
-        InstanceOrientation::Fixed,
-        InstanceOrientation::Follow,
-        InstanceOrientation::Frenet,
-        InstanceOrientation::Rolled {
-            reference: PathReference::PlaneNormal,
-            reference_axis: FrameAxis::Y,
-            seed_axis: None,
-        },
-        InstanceOrientation::Rolled {
-            reference: PathReference::Direction(Box::new(direction_construction(NameKind::Face))),
-            reference_axis: FrameAxis::Z,
-            seed_axis: Some(Box::new(direction_construction(NameKind::Face))),
-        },
-        InstanceOrientation::Native(text("nx:pattern_orientation")),
     ]
 }
 
@@ -321,7 +303,7 @@ fn layouts() -> Vec<PatternLayout> {
         PatternLayout::Path {
             path: ordered(10),
             run: length_runs().remove(0),
-            orientation: orientations().pop(),
+            orientation: instance_orientations("nx:pattern_orientation").pop(),
         },
         PatternLayout::Path {
             path: unread(),
@@ -507,7 +489,10 @@ fn every_pattern_type_round_trips() {
     report.check("UpToFill<Length>", length_fills());
     report.check("UpToFill<Angle>", angle_fills());
     report.check("Locus", loci());
-    report.check("InstanceOrientation", orientations());
+    report.check(
+        "InstanceOrientation",
+        instance_orientations("nx:pattern_orientation"),
+    );
     report.check("PathReference", path_references());
     report.check("Increment", increments());
     report.check("DimensionRun", dimension_runs());

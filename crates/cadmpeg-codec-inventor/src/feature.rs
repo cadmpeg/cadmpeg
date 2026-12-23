@@ -6050,18 +6050,57 @@ pub(crate) mod tests {
         });
     }
 
+    /// A selected edge of item `item`, straight along X from the origin to `end`.
+    pub(in crate::feature) fn straight_edge(
+        item: u32,
+        end: f64,
+    ) -> crate::feature::edge_selection::historical::SelectedEdge {
+        let point = |x| {
+            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, 0.0, 0.0))
+                .expect("point")
+        };
+        crate::feature::edge_selection::historical::SelectedEdge {
+            owner: 7,
+            owners: 1,
+            item,
+            geometry: crate::feature::edge_selection::geometry::EdgeGeometry {
+                start: point(0.0),
+                end: point(end),
+                interior: point(end / 2.0),
+                tangent: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            },
+            faces: None,
+            qualifier_assumed: false,
+            fitted: false,
+        }
+    }
+
+    pub(crate) fn work_point(ordinal: u32, origin: [f64; 3]) -> PmDcFeatureProperty {
+        crate::record_identity::Located::new(
+            PmDcFeaturePropertyPayload {
+                save_version_major: 19,
+                header: test_header(),
+                kind: PmDcFeaturePropertyKind::WorkPoint {
+                    entity_flags: 0,
+                    values: vec![0; 3],
+                    origin: origin
+                        .map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite")),
+                    references: [reference_list(&[]), reference_list(&[])],
+                },
+            },
+            crate::record_identity::RecordTypeId::from_bytes(super::WORK_POINT_TYPE),
+            segment(),
+            ordinal,
+        )
+    }
+
     pub(crate) fn segment() -> cadmpeg_ir::ids::IdentityKey {
         cadmpeg_ir::identity_key!("generated")
     }
 
     fn utf16(value: &str) -> Vec<u8> {
-        let units = value.encode_utf16().collect::<Vec<_>>();
-        let mut bytes = (u32::try_from(units.len()).expect("fixture value fits u32"))
-            .to_le_bytes()
-            .to_vec();
-        for unit in units {
-            bytes.extend_from_slice(&unit.to_le_bytes());
-        }
+        let mut bytes = Vec::new();
+        cadmpeg_test_support::bytes::push_lp_utf16(&mut bytes, value);
         bytes
     }
 

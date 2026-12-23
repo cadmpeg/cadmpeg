@@ -58,17 +58,11 @@ fn prototype_vector_array_reads_triples() {
     array
         .fill_values(vec![Some(1.0), Some(2.0), Some(3.0)])
         .expect("complete triple");
-    let record = crate::surface::SurfacePrototypeRecord {
-        family: crate::surface::SurfacePrototypeFamily::Spline(crate::surface::SplineLabel::Splsrf),
-        parameters: vec![crate::surface::SurfaceNamedParameter {
-            name: "i_points".into(),
-            value: crate::surface::SurfaceNamedValue::ScalarArray(array),
-            body: Vec::new(),
-            offset: 0,
-            value_offset: 0,
-        }],
-        offset: 0,
-    };
+    let record = one_parameter_record(
+        crate::surface::SurfacePrototypeFamily::Spline(crate::surface::SplineLabel::Splsrf),
+        "i_points",
+        crate::surface::SurfaceNamedValue::ScalarArray(array),
+    );
     assert_eq!(
         super::prototype_vector_array(&record, "i_points"),
         Some(vec![[1.0, 2.0, 3.0]])
@@ -81,17 +75,11 @@ fn prototype_parameter_array_reads_values() {
     array
         .fill_values(vec![Some(0.0), Some(1.0)])
         .expect("complete parameters");
-    let record = crate::surface::SurfacePrototypeRecord {
-        family: crate::surface::SurfacePrototypeFamily::Spline(crate::surface::SplineLabel::Splsrf),
-        parameters: vec![crate::surface::SurfaceNamedParameter {
-            name: "u_params".into(),
-            value: crate::surface::SurfaceNamedValue::CountedScalarArray(array),
-            body: Vec::new(),
-            offset: 0,
-            value_offset: 0,
-        }],
-        offset: 0,
-    };
+    let record = one_parameter_record(
+        crate::surface::SurfacePrototypeFamily::Spline(crate::surface::SplineLabel::Splsrf),
+        "u_params",
+        crate::surface::SurfaceNamedValue::CountedScalarArray(array),
+    );
     assert_eq!(
         super::prototype_parameter_array(&record, "u_params"),
         Some(vec![0.0, 1.0])
@@ -307,21 +295,17 @@ fn first_instance_torus_radii_are_in_millimeters_at_ir_admission() {
     assert!((torus.minor_radius().get() - 6.35).abs() <= EPS_PROTOTYPE_RADIUS_MM);
 }
 
-/// A torus prototype whose 4 x 3 local system holds `values`.
-fn torus_with_local_sys(values: [f64; 12]) -> crate::surface::SurfacePrototypeRecord {
+/// A prototype whose one parameter `name` holds `value`.
+fn one_parameter_record(
+    family: crate::surface::SurfacePrototypeFamily,
+    name: &str,
+    value: crate::surface::SurfaceNamedValue,
+) -> crate::surface::SurfacePrototypeRecord {
     crate::surface::SurfacePrototypeRecord {
-        family: crate::surface::SurfacePrototypeFamily::Torus(crate::surface::TorusLabel::Torus),
+        family,
         parameters: vec![crate::surface::SurfaceNamedParameter {
-            name: "local_sys".to_string(),
-            value: crate::surface::SurfaceNamedValue::ScalarArray({
-                let mut array = crate::surface::arrays::DimensionedScalars::empty(4, 3)
-                    .expect("valid scalar array");
-                assert_eq!(
-                    array.fill_values(values.into_iter().map(Some).collect(),),
-                    None
-                );
-                array
-            }),
+            name: name.to_string(),
+            value,
             body: Vec::new(),
             offset: 0,
             value_offset: 0,
@@ -330,9 +314,33 @@ fn torus_with_local_sys(values: [f64; 12]) -> crate::surface::SurfacePrototypeRe
     }
 }
 
+/// A 4 x 3 local system that holds `values`.
+fn local_sys_value(values: Vec<Option<f64>>) -> crate::surface::SurfaceNamedValue {
+    let mut array =
+        crate::surface::arrays::DimensionedScalars::empty(4, 3).expect("valid scalar array");
+    array.fill_values(values).expect("matching scalar extent");
+    crate::surface::SurfaceNamedValue::ScalarArray(array)
+}
+
+/// A torus prototype whose 4 x 3 local system refuses `values`, one of which is
+/// not finite, and so holds no scalar.
+fn torus_with_refused_local_sys(values: [f64; 12]) -> crate::surface::SurfacePrototypeRecord {
+    let mut array =
+        crate::surface::arrays::DimensionedScalars::empty(4, 3).expect("valid scalar array");
+    assert_eq!(
+        array.fill_values(values.into_iter().map(Some).collect()),
+        None
+    );
+    one_parameter_record(
+        crate::surface::SurfacePrototypeFamily::Torus(crate::surface::TorusLabel::Torus),
+        "local_sys",
+        crate::surface::SurfaceNamedValue::ScalarArray(array),
+    )
+}
+
 #[test]
 fn prototype_local_frame_rejects_nonfinite_origin() {
-    let record = torus_with_local_sys([
+    let record = torus_with_refused_local_sys([
         1.0,
         0.0,
         0.0,
@@ -352,7 +360,7 @@ fn prototype_local_frame_rejects_nonfinite_origin() {
 
 #[test]
 fn prototype_local_frame_rejects_nonfinite_unused_support_values() {
-    let record = torus_with_local_sys([
+    let record = torus_with_refused_local_sys([
         1.0,
         0.0,
         0.0,

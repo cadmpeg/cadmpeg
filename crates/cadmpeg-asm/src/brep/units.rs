@@ -2134,13 +2134,7 @@ impl StreamUnits {
                 let Ok(local_target) = local_target else {
                     return Err(malformed("an ASM record refers into a unit it is not in"));
                 };
-                let (a, b) = (
-                    disjoint_set::root(&mut parent, local_at),
-                    disjoint_set::root(&mut parent, local_target),
-                );
-                if a != b {
-                    parent[a.max(b)] = a.min(b);
-                }
+                disjoint_set::union_to_least(&mut parent, local_at, local_target);
             }
         }
         let dangling = dangling

@@ -86,9 +86,7 @@ fn fixed_ascii_verified_versions_decode_under_their_versioned_profiles() {
         assert!(summary
             .notes
             .contains(&format!("iges_version={version_name}")));
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(bytes);
         assert_eq!(
             result.report().dialects().unwrap().primary().declared()["effective_version"],
             version_name
@@ -117,9 +115,7 @@ fn declared_versions_outside_the_verified_set_decode_with_a_dialect_loss() {
     ] {
         let bytes = point_file_with_version_flag(flag);
 
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(bytes.clone());
         let declared = &result.report().dialects().unwrap().primary().declared();
         assert_eq!(declared["effective_version"], version_name);
         assert_eq!(declared["version_flag"], flag);
@@ -180,9 +176,7 @@ fn a_verified_v4_version_with_no_maximum_line_width_names_the_line_weight_loss()
     global.push(';');
     let bytes = point_file_with_global(global.as_bytes());
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes.clone());
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert_eq!(result.report().losses.len(), 1, "{:#?}", result.report());
     assert_eq!(dialect_losses(result.report()), 0);
@@ -208,9 +202,7 @@ fn a_verified_v4_version_with_no_maximum_line_width_names_the_line_weight_loss()
 fn a_malformed_version_flag_clamps_to_the_default_and_is_refused_when_pinned() {
     let bytes = point_file_with_field(22, "1Hx");
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes.clone());
 
     let declared = &result.report().dialects().unwrap().primary().declared();
     assert_eq!(declared["effective_version"], "2.0");
@@ -441,9 +433,7 @@ fn the_5_0_double_precision_fields_are_conditional_on_parameter_syntax() {
     global.push(';');
 
     let bytes = point_file_with_global(global.as_bytes());
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert_eq!(
         report_code_count(result.report(), IgesLossCode::GlobalMetadataFieldUnusable),
@@ -465,9 +455,7 @@ fn the_5_0_double_precision_fields_are_conditional_on_parameter_syntax() {
         .expect("point Parameter Data");
     double_bytes[offset..offset + old.len()].copy_from_slice(new);
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(double_bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(double_bytes);
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert_eq!(
         report_code_count(result.report(), IgesLossCode::GlobalMetadataFieldUnusable),

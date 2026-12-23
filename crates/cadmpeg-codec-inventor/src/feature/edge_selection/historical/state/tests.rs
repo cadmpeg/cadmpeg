@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_asm::sab::{Record, Token};
 
-use super::super::super::tests::record;
 use super::*;
+use cadmpeg_asm::test_support::sab::record;
 
 /// A schema-44 `INV_NMX_MATCHED_ATTRIB` attribute of qualifier `qualifier`
 /// that names the edge record `owner` for the pair (`source`, `key`).
@@ -138,16 +138,21 @@ fn point(index: usize) -> Record {
     record(index, "point", vec![Token::Ref(-1), Token::Long(-1)])
 }
 
-#[test]
-fn the_window_holds_the_records_that_reach_from_the_edge_within_the_depth() {
-    let archive = archive(vec![
+/// Edge 20 reaches vertices 21 and 22, their points 23 and 24, and curve 30.
+fn chained_edge_archive() -> HashMap<i64, Record> {
+    archive(vec![
         edge(20, &[-1, 21, -1, 22, -1, 30]),
         vertex(21, 23),
         vertex(22, 24),
         point(23),
         point(24),
         record(30, "straight", vec![Token::Ref(-1)]),
-    ]);
+    ])
+}
+
+#[test]
+fn the_window_holds_the_records_that_reach_from_the_edge_within_the_depth() {
+    let archive = chained_edge_archive();
     let versions = BTreeMap::from([(20, 0), (21, 1), (22, 2), (23, 3), (24, 4), (30, 5)]);
     let records = window(&archive, &versions, &[20]);
     let mut slots = records.keys().copied().collect::<Vec<_>>();
@@ -157,14 +162,7 @@ fn the_window_holds_the_records_that_reach_from_the_edge_within_the_depth() {
 
 #[test]
 fn the_window_skips_records_that_the_state_does_not_hold() {
-    let archive = archive(vec![
-        edge(20, &[-1, 21, -1, 22, -1, 30]),
-        vertex(21, 23),
-        vertex(22, 24),
-        point(23),
-        point(24),
-        record(30, "straight", vec![Token::Ref(-1)]),
-    ]);
+    let archive = chained_edge_archive();
     let versions = BTreeMap::from([(20, 0), (21, 1), (23, 3), (30, 5)]);
     let records = window(&archive, &versions, &[20]);
     let mut slots = records.keys().copied().collect::<Vec<_>>();

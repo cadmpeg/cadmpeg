@@ -7,7 +7,7 @@ use super::{
 };
 use crate::native::{EntryRecord, PropertyRecord};
 use crate::test_support::test_archive::{
-    archive_entries, assert_valid_document, decode_document, GEOMETRY,
+    archive_entries, assert_valid_document, decode_document, decode_entries, GEOMETRY,
 };
 use crate::test_support::with_default_context;
 use crate::FcstdCodec;
@@ -645,7 +645,7 @@ Co 1001000 +2 0 *
     let face_colors = [1_u8, 0, 0, 0, 0, 0, 0, 255];
     let edge_colors = [2_u8, 0, 0, 0, 255, 0, 0, 255, 0, 255, 0, 255];
     let point_colors = [2_u8, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 255];
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("GuiDocument.xml", gui),
         ("DiffuseColor", &face_colors),
@@ -653,10 +653,8 @@ Co 1001000 +2 0 *
         ("PointColorArray", &point_colors),
         ("AuxShape.brp", brep),
         ("Shape.brp", brep),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("persistent element map");
+    ])
+    .expect("persistent element map");
     let namespace = result
         .ir()
         .native
