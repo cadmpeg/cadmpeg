@@ -108,7 +108,8 @@ pub(crate) enum F3dLossCode {
     /// A scope namespace has no unique neutral product definition.
     ScopeOwnerUnresolved,
     /// Scopes whose owner collection names no single component: their features
-    /// take the last component stored before them.
+    /// take the last component stored before them, or the one that owns the
+    /// bodies that they change.
     ScopeOwnerPositionAssumed,
     /// Feature kinds whose component is read from the owner collection by the
     /// rule that other kinds settle.

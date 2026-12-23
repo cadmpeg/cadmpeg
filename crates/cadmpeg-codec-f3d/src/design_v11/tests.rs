@@ -545,7 +545,7 @@ fn uncertain_item_kinds_in_a_spanned_component_keep_none_with_one_loss() {
         })
         .collect::<Vec<_>>();
     let mut losses = Vec::new();
-    let unstated = super::unstated_components(&records, &[], &ir.model.product_definitions);
+    let unstated = super::unstated_components(&records, &[], &[], &ir.model.product_definitions);
     super::settle_components(
         &mut ir,
         &[(ProductDefinitionId::mint(scope).unwrap(), ids)],
@@ -673,7 +673,8 @@ fn a_base_feature_binding_only_bodies_of_its_owner_names_the_owner() {
         record
     })
     .collect::<Vec<_>>();
-    let unstated = super::unstated_components(&records, &bindings, &ir.model.product_definitions);
+    let unstated =
+        super::unstated_components(&records, &bindings, &[], &ir.model.product_definitions);
     let mut losses = Vec::new();
     super::settle_components(
         &mut ir,

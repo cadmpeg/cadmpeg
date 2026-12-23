@@ -25,7 +25,7 @@ use crate::design::parameters::Parameter;
 use crate::design::sketches::Sketches;
 use crate::design::stored_results;
 use crate::history::face_resolution::historical_brep_source;
-use crate::history::scope_graph::{ComponentHistoryNamespace, ScopeHistoryGraph};
+use crate::history::scope_graph::{sole_component, ComponentHistoryNamespace, ScopeHistoryGraph};
 use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::{
@@ -771,20 +771,6 @@ fn root_entities(
         .collect()
 }
 
-/// The component of the naming spaces in the stream of the scope `id`, where all
-/// are those of one component.
-fn sole_component(native: &F3dNative, id: &str) -> Option<u64> {
-    let mut components = native
-        .design_component_naming_spaces
-        .iter()
-        .filter(|space| native_stream(&space.id) == native_stream(id))
-        .map(|space| space.component_record_index);
-    let first = components.next()?;
-    components
-        .all(|component| component == first)
-        .then_some(first)
-}
-
 /// Whether `id` names the scope of a joint or a rigid group.
 fn is_joint_scope(native: &F3dNative, id: &str) -> bool {
     native
@@ -814,7 +800,7 @@ fn resolve(
             Some(ComponentHistoryNamespace::Component(*component))
         }
         (Some(None), position @ (Some(ComponentHistoryNamespace::Component(_)) | None)) => {
-            if let Some(component) = sole_component(native, id) {
+            if let Some(component) = sole_component(&native.design_component_naming_spaces, id) {
                 Some(ComponentHistoryNamespace::Component(component))
             } else if is_joint_scope(native, id) {
                 losses.push(F3dLossCode::AssemblyJointOwnerUnread.note(format!(

@@ -12,6 +12,22 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::records::recipes::DesignComponentNamingSpace;
 use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 
+/// The component of `naming_spaces` in the stream of the scope `id`, where all
+/// are those of one component.
+pub(crate) fn sole_component(
+    naming_spaces: &[DesignComponentNamingSpace],
+    id: &str,
+) -> Option<u64> {
+    let mut components = naming_spaces
+        .iter()
+        .filter(|space| native_stream(&space.id) == native_stream(id))
+        .map(|space| space.component_record_index);
+    let first = components.next()?;
+    components
+        .all(|component| component == first)
+        .then_some(first)
+}
+
 /// Result of following one scope's preceding state through internal scopes.
 pub(crate) enum ScopeHistoryPredecessor<'a> {
     /// The state chain reaches no projected parameter scope.
