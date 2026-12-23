@@ -14976,8 +14976,8 @@ Parsed by:
 | 93 | 8 | `phase` | `f64` | little | spec | stores f64 zero at offset 93 |
 | 101 | 1 | `reversed` | `u8` | little | spec | a direction byte at offset 101 |
 | 102 | 5 | `zero_run` | `bytes[5]` | little | spec | five zero bytes at offset · value `[0, 0, 0, 0, 0]` |
-| 107 | 8 | `first_angle` | `f64` | little | spec | Evaluated f64 angles at offsets 107 and 115 |
-| 115 | 8 | `second_angle` | `f64` | little | spec | Evaluated f64 angles at offsets 107 and 115 |
+| 107 | 8 | `first_value` | `f64` | little | spec | Evaluated f64 values at offsets 107 and 115 |
+| 115 | 8 | `second_value` | `f64` | little | spec | Evaluated f64 values at offsets 107 and 115 |
 
 Unstated regions:
 

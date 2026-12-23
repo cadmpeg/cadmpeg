@@ -13044,10 +13044,10 @@ pub(crate) mod motion_link_rotation_relation {
     pub(crate) const ZERO_RUN: usize = 102;
     /// Stated value of `zero_run` (`bytes[5]`). Spec §Assembly operands.
     pub(crate) const ZERO_RUN_VALUE: [u8; 5] = [0x00, 0x00, 0x00, 0x00, 0x00];
-    /// Offset of `first_angle` (`f64`, little-endian). Spec §Assembly operands.
-    pub(crate) const FIRST_ANGLE: usize = 107;
-    /// Offset of `second_angle` (`f64`, little-endian). Spec §Assembly operands.
-    pub(crate) const SECOND_ANGLE: usize = 115;
+    /// Offset of `first_value` (`f64`, little-endian). Spec §Assembly operands.
+    pub(crate) const FIRST_VALUE: usize = 107;
+    /// Offset of `second_value` (`f64`, little-endian). Spec §Assembly operands.
+    pub(crate) const SECOND_VALUE: usize = 115;
 }
 
 /// Byte offsets for the `sketch_item_geometry_member_run_head` record.

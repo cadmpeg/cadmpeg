@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::records::feature::motion_link::LinkedRatio;
 use crate::records::feature::scope::DesignScopePayloadMut;
 use crate::records::identity::ReferenceRun;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
 fn motion_link_reads_and_retains_two_ordered_rotations() {
-    for (length, shift) in [(relation::LEN, 0), (SHORT_PREFIX_LEN, SHORT_PREFIX_SHIFT)] {
-        two_ordered_rotations(length, shift);
+    for (length, shift, joint_version) in [
+        (relation::LEN, 0, 5),
+        (SHORT_PREFIX_LEN, SHORT_PREFIX_SHIFT, 6),
+    ] {
+        two_ordered_rotations(length, shift, joint_version);
     }
 }
 
 /// The relation of `length` bytes whose fields from the repeated joint
 /// references on stand `shift` bytes before their offsets in the table.
-fn two_ordered_rotations(length: usize, shift: usize) {
+fn two_ordered_rotations(length: usize, shift: usize, joint_version: u32) {
     const FIRST: u32 = 20;
     const SECOND: u32 = 23;
     const RELATION: u32 = 35;
@@ -41,9 +45,9 @@ fn two_ordered_rotations(length: usize, shift: usize) {
     ] {
         bytes[offset..][..size_of::<u32>()].copy_from_slice(&value.to_le_bytes());
     }
-    bytes[relation::FIRST_ANGLE - shift..][..size_of::<f64>()]
+    bytes[relation::FIRST_VALUE - shift..][..size_of::<f64>()]
         .copy_from_slice(&0.5_f64.to_le_bytes());
-    bytes[relation::SECOND_ANGLE - shift..][..size_of::<f64>()]
+    bytes[relation::SECOND_VALUE - shift..][..size_of::<f64>()]
         .copy_from_slice(&1.25_f64.to_le_bytes());
 
     let mut scope = DesignParameterScope::empty(
@@ -63,8 +67,8 @@ fn two_ordered_rotations(length: usize, shift: usize) {
         })
         .unwrap();
     let mut types = HashMap::from([
-        (u64::from(FIRST), (JOINT_TYPE_GUID, 5)),
-        (u64::from(SECOND), (JOINT_TYPE_GUID, 5)),
+        (u64::from(FIRST), (JOINT_TYPE_GUID, joint_version)),
+        (u64::from(SECOND), (JOINT_TYPE_GUID, joint_version)),
         (u64::from(RELATION), (RELATION_TYPE, 2)),
         (u64::from(LINK), (SCOPE_TYPE, 3)),
     ]);
@@ -73,7 +77,11 @@ fn two_ordered_rotations(length: usize, shift: usize) {
     let parse = |bytes: &[u8], types: &_| read(View::over_retained(bytes), &records, &scope, types);
     let link = parse(&bytes, &types).unwrap();
     assert_eq!(link.joints, [FIRST, SECOND]);
-    assert!((link.ratio().unwrap().get() - 2.5).abs() < f64::EPSILON);
+    let turns = |link: &DesignLinkedMotions| match link.ratio() {
+        Some(LinkedRatio::Rotations(ratio)) => ratio.get(),
+        other => panic!("two rotations: {other:?}"),
+    };
+    assert!((turns(&link) - 2.5).abs() < f64::EPSILON);
     assert!(parse(&bytes[..end - 1], &types).is_none());
     for invalid_byte in [
         relation::PARENT_COUNT,
@@ -90,7 +98,33 @@ fn two_ordered_rotations(length: usize, shift: usize) {
     let direction = relation::REVERSED - shift;
     bytes[direction] = 1;
     let reversed = parse(&bytes, &types).unwrap();
-    assert!((reversed.ratio().unwrap().get() + 2.5).abs() < f64::EPSILON);
+    assert!((turns(&reversed) + 2.5).abs() < f64::EPSILON);
+    // The values are 0.5 and 1.25: radians, or centimetres of a translation.
+    for (freedoms, expected) in [
+        ([ROTATE_Z, SLIDE_Z], Some((0, -0.04))),
+        ([SLIDE_Z, ROTATE_Z], Some((1, -0.25))),
+        ([SLIDE_Z, SLIDE_Z], None),
+    ] {
+        for (offset, code) in [relation::FIRST_AXIS, relation::SECOND_AXIS]
+            .into_iter()
+            .zip(freedoms)
+        {
+            bytes[offset - shift..][..size_of::<u32>()].copy_from_slice(&code.to_le_bytes());
+        }
+        let link = parse(&bytes, &types).unwrap();
+        assert_eq!(link.freedoms, freedoms);
+        match (link.ratio(), expected) {
+            (Some(LinkedRatio::RackPinion { ratio, pinion }), Some((joint, value))) => {
+                assert_eq!(pinion, joint);
+                assert!((ratio.get() - value).abs() < 1e-12, "{ratio:?}");
+            }
+            (None, None) => {}
+            other => panic!("{freedoms:?}: {other:?}"),
+        }
+    }
+    for offset in [relation::FIRST_AXIS, relation::SECOND_AXIS] {
+        bytes[offset - shift..][..size_of::<u32>()].copy_from_slice(&ROTATE_Z.to_le_bytes());
+    }
     bytes[direction] = 2;
     assert!(parse(&bytes, &types).is_none());
     bytes[direction] = 1;
@@ -107,6 +141,6 @@ fn two_ordered_rotations(length: usize, shift: usize) {
         scope
     );
     let mut malformed = saved;
-    malformed["linked_rotations"]["joints"] = cadmpeg_core::json!([FIRST, FIRST]);
+    malformed["linked_motions"]["joints"] = cadmpeg_core::json!([FIRST, FIRST]);
     assert!(json::from_value::<DesignParameterScope>(malformed).is_err());
 }

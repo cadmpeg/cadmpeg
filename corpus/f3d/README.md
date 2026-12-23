@@ -38,12 +38,12 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 
 ### Motion links
 
-Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` is a `40 × 30 × 10 mm` box; component `B` is a `10 mm` cube with the occurrences `B:1` and `B:2`. The revolute joint `Revolute 1` connects `B:1` to `A:1`, and the revolute as-built joint `Revolute 2` connects `B:2` to `A:1`. A motion link couples `30°` of the first joint to `60°` of the second. The API read back the two joints, the two values and `isReversed`.
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Component `A` is a `40 × 30 × 10 mm` box; component `B` is a `10 mm` cube with the occurrences `B:1` and `B:2`. The revolute joint `Revolute 1` connects `B:1` to `A:1`, and an as-built joint connects `B:2` to `A:1`. A motion link couples the two joints. The API read back the two joints, the two values and `isReversed`.
 
 | File | Description |
 | --- | --- |
-| `motion_link_same_direction.f3d` | `isReversed` is false |
-| `motion_link_reversed.f3d` | `isReversed` is true |
+| `motion_link_reversed.f3d` | The as-built joint is revolute; `30°` are linked to `60°`, and `isReversed` is true |
+| `motion_link_revolute_slider.f3d` | The as-built joint is a slider; `30°` are linked to `5 mm`, and `isReversed` is false |
 
 ### Component mirror after the removal of a nested component
 

@@ -209,7 +209,7 @@ impl Serialize for DesignParameterScope {
                 emit!("direct_face_operation", DirectFaceRef::Thicken(value));
             }
             DesignScopePayload::MotionLink(Some(value)) => {
-                emit!("linked_rotations", value);
+                emit!("linked_motions", value);
             }
             DesignScopePayload::GeometricRelationship(Some(value)) => {
                 emit!("geometric_relationship", value);

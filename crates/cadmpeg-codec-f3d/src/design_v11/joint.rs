@@ -803,6 +803,18 @@ impl<'a> Site<'_, 'a> {
                 NativeOptions::new(),
                 NativeOptions::new(),
             ),
+            JointForm::RackPinion { ratio, joints } => (
+                JointKind::Coupling {
+                    coupling: Coupling::RackPinion {
+                        ratio: Some(Dimension::Literal(*ratio)),
+                        pitch_radius: None,
+                    },
+                    joints: Some(self.coupled(joints)?),
+                },
+                Unturn::None,
+                NativeOptions::new(),
+                NativeOptions::new(),
+            ),
             JointForm::Fixed { .. }
             | JointForm::Revolute { .. }
             | JointForm::Slider { .. }
@@ -1223,7 +1235,7 @@ fn offset(form: &JointForm) -> JointOffset {
         JointForm::Slider { offset } => (*offset, zero),
         JointForm::Cylindrical { angle, offset } => (*offset, *angle),
         JointForm::Ball => ([zero; 3], zero),
-        JointForm::Gears { .. } => {
+        JointForm::Gears { .. } | JointForm::RackPinion { .. } => {
             return JointOffset {
                 x: None,
                 y: None,

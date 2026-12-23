@@ -1085,6 +1085,62 @@ fn a_motion_link_couples_the_features_of_its_two_revolute_joints() {
     );
 }
 
+/// The ratio of a rack and pinion is the turn of the first joint per
+/// millimetre of travel of the second.
+#[test]
+fn a_motion_link_of_a_revolute_joint_and_a_slider_couples_their_features() {
+    let member = |name: &str, ordinal: u32, form: JointForm| {
+        joint(
+            name,
+            ordinal,
+            form,
+            [connector(on("a"), STORED), connector(on("b"), STORED)],
+        )
+    };
+    let pinion = member("pinion", 90, JointForm::Revolute { angle: finite(0.0) });
+    let rack = member(
+        "rack",
+        92,
+        JointForm::Slider {
+            offset: [finite(0.0); 3],
+        },
+    );
+    let link = member(
+        "link",
+        94,
+        JointForm::RackPinion {
+            ratio: finite(-0.2),
+            joints: [pinion.id.clone(), rack.id.clone()],
+        },
+    );
+    let mut features = [
+        unresolved("pinion", &pinion),
+        unresolved("rack", &rack),
+        unresolved("link", &link),
+    ];
+    let losses = restate(&mut features, &[pinion, rack, link], &[]);
+    assert!(losses.is_empty(), "{losses:?}");
+    let JointKind::Coupling { coupling, joints } = &the_joint(&features[2]).kind else {
+        panic!("a coupling")
+    };
+    assert_eq!(
+        coupling,
+        &Coupling::RackPinion {
+            ratio: Some(Dimension::Literal(finite(-0.2))),
+            pitch_radius: None,
+        }
+    );
+    let Picks::Named(members) = &joints.as_ref().unwrap().picks else {
+        panic!("named picks")
+    };
+    let targets = members.as_slice().iter().map(|pick| pick.target.clone());
+    assert_eq!(
+        targets.collect::<Vec<_>>(),
+        ["pinion", "rack"]
+            .map(|name| PickTarget::Feature(FeatureId::mint(feature_id(name)).unwrap()))
+    );
+}
+
 /// A coupling picks the design features of its joints (§6.7 Couplings): a
 /// coupled joint that binds no design feature leaves the coupling
 /// unresolved, and the loss names the joint by its scope record.
