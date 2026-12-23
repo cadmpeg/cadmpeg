@@ -184,10 +184,17 @@ fn a_fixed_circle_states_a_fixed_relation_of_its_entity() {
         })
         .collect::<Vec<_>>();
     assert_eq!(stated, [(entity.id(), Some(fixed.as_str()))]);
-    assert!(losses.iter().all(|loss| {
-        loss.code != F3dLossCode::SketchFixedLineAssumed.kind()
-            && loss.code != F3dLossCode::SketchFixedLineUnprojected.kind()
-    }));
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code != F3dLossCode::SketchFixedLineUnprojected.kind()));
+    let assumed = losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::SketchFixedArcAssumed.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(assumed.len(), 1, "{losses:?}");
+    assert!(assumed[0]
+        .message
+        .starts_with(&format!("1 circular sketch curve(s) in {scope} store")));
 }
 
 #[test]
@@ -196,6 +203,9 @@ fn a_fixed_circle_without_a_planar_entity_keeps_its_unprojected_loss() {
     let curves = [circle(&scope, 10, 43, true)];
     let (sketches, losses) = read_curves(&[placement(&scope)], &curves);
     assert!(sketches.constraints.is_empty());
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code != F3dLossCode::SketchFixedArcAssumed.kind()));
     let unprojected = losses
         .iter()
         .filter(|loss| loss.code == F3dLossCode::SketchFixedLineUnprojected.kind())

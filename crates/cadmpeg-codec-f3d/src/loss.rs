@@ -175,6 +175,9 @@ pub(crate) enum F3dLossCode {
     /// third pad byte after two point references, and that project to a
     /// planar sketch entity, are read as fixed lines.
     SketchFixedLineAssumed,
+    /// Circular sketch curves that store the fixed byte `1` and that project
+    /// to a planar sketch entity are read as fixed curves.
+    SketchFixedArcAssumed,
     /// Planar sketches with a scope placement frame whose translation is
     /// neither the foot of the design origin nor a `WorkPlane` origin with the
     /// same normal start their coordinates at the stored translation.
@@ -1752,6 +1755,7 @@ impl F3dLossCode {
             Self::SketchFixedPointAssumed => "sketch.fixed-point-assumed",
             Self::SketchCurveTailConstructionAssumed => "sketch.curve-tail-construction-assumed",
             Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
+            Self::SketchFixedArcAssumed => "sketch.fixed-arc-assumed",
             Self::SketchOriginAssumed => "sketch.origin-assumed",
             Self::SketchOffsetOneOperandAssumed => "sketch.offset-one-operand-assumed",
             Self::ChamferEdgeRoleAssumed => "feature.chamfer-edge-role-assumed",
@@ -2885,6 +2889,7 @@ impl F3dLossCode {
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchFixedLineAssumed
+            | Self::SketchFixedArcAssumed
             | Self::DimensionPairedFlagAssumed
             | Self::DimensionCompanionRelationAssumed
             | Self::DimensionFrameRelationAssumed
@@ -3582,6 +3587,7 @@ impl F3dLossCode {
             | Self::SketchFixedPointAssumed
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchFixedLineAssumed
+            | Self::SketchFixedArcAssumed
             | Self::DimensionPairedFlagAssumed
             | Self::DimensionCompanionRelationAssumed
             | Self::DimensionFrameRelationAssumed
