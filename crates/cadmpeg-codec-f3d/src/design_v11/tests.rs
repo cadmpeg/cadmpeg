@@ -1436,6 +1436,7 @@ fn the_active_row_is_the_base_and_other_rows_state_their_cells() {
         &BTreeSet::new(),
         &features,
         &parameters,
+        &[],
         &mut losses,
     );
     assert!(losses.is_empty(), "{losses:?}");
@@ -1526,6 +1527,7 @@ fn rows_and_cells_the_design_omits_are_named_by_one_loss_per_class() {
         &hosted,
         &features,
         &parameters,
+        &[],
         &mut losses,
     );
     assert_eq!(
@@ -1621,6 +1623,7 @@ fn configuration_properties_are_named_by_a_loss() {
         &BTreeSet::new(),
         &BTreeSet::new(),
         &[],
+        &[],
         &mut losses,
     );
     assert_eq!(projected.records.len(), 3);
@@ -1700,6 +1703,7 @@ fn part_number_and_description_cells_of_other_rows_override_the_scope_definition
         &BTreeSet::new(),
         &BTreeSet::new(),
         &[],
+        &[],
         &mut losses,
     );
     let [base, typed, blank] = projected.records.as_slice() else {
@@ -1728,9 +1732,13 @@ fn part_number_and_description_cells_of_other_rows_override_the_scope_definition
             }
         )])
     );
-    let [properties] = losses.as_slice() else {
-        panic!("one loss: {losses:?}")
+    let [properties, assumed] = losses.as_slice() else {
+        panic!("two losses: {losses:?}")
     };
+    assert_eq!(
+        assumed.code,
+        F3dLossCode::ConfigurationPartNumberNameAssumed.kind()
+    );
     assert_eq!(
         properties.code,
         F3dLossCode::ConfigurationPropertyUnprojected.kind()
@@ -1808,6 +1816,7 @@ fn an_owned_parameter_is_placed_by_its_owner_record() {
     );
 }
 
+mod active_configuration;
 mod definition_incomplete;
 pub(super) mod joint_origin_parameters;
 mod member_component;

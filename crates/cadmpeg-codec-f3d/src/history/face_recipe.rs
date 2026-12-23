@@ -37,19 +37,28 @@ pub(super) fn bind_operation_operand<'a>(
         return None;
     }
     let index = indices.get(topology, FaceRecipeIndex::new);
-    let face = if matches!(kind, DesignFeatureKind::Shell) {
-        match index.resolve_loop_program(operand, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK)) {
-            Ok(face) => face,
-            Err(BudgetExhausted) => {
-                operand.resolved_face_slots.clear();
-                return Some(crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
+    let resolved = if matches!(kind, DesignFeatureKind::Shell) {
+        index.resolve_loop_program(operand, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
+    } else {
+        let direct = index.resolve(operand);
+        if direct.is_none()
+            && matches!(kind, DesignFeatureKind::OffsetFaces)
+            && FaceRecipeIndex::counted(operand).is_some()
+        {
+            index.resolve_boundary_program(operand, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
+        } else {
+            Ok(direct)
+        }
+    };
+    let face = match resolved {
+        Ok(face) => face,
+        Err(BudgetExhausted) => {
+            operand.resolved_face_slots.clear();
+            return Some(crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
                     "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK ({MAX_FACE_RECIPE_MATCH_WORK}) while assigning counted face nodes to boundary edges; its source recipe is retained.",
                     operand.id
                 )));
-            }
         }
-    } else {
-        index.resolve(operand)
     };
     operand.resolved_face_slots = face.into_iter().collect();
     None

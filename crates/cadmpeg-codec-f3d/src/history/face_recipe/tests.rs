@@ -1169,6 +1169,65 @@ fn counted_shell_program_binds_aliased_neighbor_faces() {
 }
 
 #[test]
+fn offset_faces_assigns_aliased_nodes_to_a_complete_input_boundary() {
+    let topology = topology();
+    let mut operand = operand();
+    let neighbors = vec![crate::ids::brep_face_id(101), crate::ids::brep_face_id(102)];
+    operand.recipe_references[1].candidate_faces = neighbors.clone();
+    operand.recipe_references[2].candidate_faces = neighbors;
+    assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), None);
+    assert!(super::bind_operation_operand(
+        &mut operand,
+        &crate::records::feature::scope::DesignFeatureKind::OffsetFaces,
+        &topology,
+        &mut super::SnapshotCache::default(),
+    )
+    .is_none());
+    assert_eq!(operand.resolved_face_slots, [100]);
+}
+
+#[test]
+fn offset_faces_does_not_select_a_boundary_with_an_uncovered_edge() {
+    let topology = topology();
+    let mut operand = operand();
+    operand.recipe_nodes[1] = operand.recipe_nodes[0].clone();
+    operand.recipe_program = [0, -1, 3]
+        .into_iter()
+        .chain(
+            operand
+                .recipe_nodes
+                .iter()
+                .flat_map(|node| node.program.iter().copied()),
+        )
+        .collect();
+    assert!(super::bind_operation_operand(
+        &mut operand,
+        &crate::records::feature::scope::DesignFeatureKind::OffsetFaces,
+        &topology,
+        &mut super::SnapshotCache::default(),
+    )
+    .is_none());
+    assert!(operand.resolved_face_slots.is_empty());
+}
+
+#[test]
+fn offset_faces_keeps_multiple_complete_boundary_assignments_unresolved() {
+    let topology = topology();
+    let mut operand = operand();
+    for reference in &mut operand.recipe_references {
+        reference.candidate_faces = (100..104).map(crate::ids::brep_face_id).collect();
+    }
+    assert!(super::bind_operation_operand(
+        &mut operand,
+        &crate::records::feature::scope::DesignFeatureKind::OffsetFaces,
+        &topology,
+        &mut super::SnapshotCache::default(),
+    )
+    .is_none());
+    assert!(operand.resolved_face_slots.is_empty());
+}
+
+#[test]
 fn counted_shell_program_reports_work_exhaustion() {
     let index = FaceRecipeIndex::new(&topology());
     assert!(index
