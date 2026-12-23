@@ -92,6 +92,9 @@ cadmpeg_ir::loss_codes! {
     /// An open intersection chart end whose LIMIT is absent keeps the chart
     /// endpoint as the exact end.
     IntersectionLimitAbsentAssumed => ("intersection.limit-absent-assumed", Warning, ObjectRecordsUntransferred),
+    /// The stored senses run an edge through the seam of its closed
+    /// intersection chart, and the edge takes that arc.
+    IntersectionSeamArcAssumed => ("intersection.seam-arc-assumed", Warning, ObjectRecordsUntransferred),
     /// A trimmed curve whose stored parameters leave the knot domain of its
     /// intersection chart takes the chart between those parameters.
     IntersectionChartTrimBoundAssumed => ("intersection.chart-trim-bound-assumed", Warning, ObjectRecordsUntransferred),
@@ -511,6 +514,11 @@ pub(crate) fn xt_loss(
                 "parasolid#{stream} intersection at byte {offset} names a LIMIT record that the stream does not hold; the chart endpoint stands for the exact curve end within the chart's chordal_error."
             ))
         }
+        XtLoss::IntersectionSeamArcAssumed { stream, offset } => {
+            NxLossCode::IntersectionSeamArcAssumed.note(format!(
+                "parasolid#{stream} intersection at byte {offset} is a closed chart whose edge runs through its seam in the direction the stored senses give; the edge takes that arc."
+            ))
+        }
         XtLoss::IntersectionTerminatorChordAssumed { stream, offset } => {
             NxLossCode::IntersectionTerminatorChordAssumed.note(format!(
                 "parasolid#{stream} intersection at byte {offset} extends its chart from the terminator branch point to the terminator singularity by a chord."
@@ -689,6 +697,7 @@ mod tests {
                 "intersection.terminator-chord-assumed",
                 "intersection.chart-count-assumed",
                 "intersection.limit-absent-assumed",
+                "intersection.seam-arc-assumed",
                 "intersection.chart-trim-bound-assumed",
                 "intersection.off-edge-boundary-assumed",
                 "intersection.cache-tolerance-unverified",
@@ -890,6 +899,13 @@ mod tests {
                     offset: 40,
                 },
                 NxLossCode::IntersectionChartCountAssumed,
+            ),
+            (
+                XtLoss::IntersectionSeamArcAssumed {
+                    stream: 1,
+                    offset: 40,
+                },
+                NxLossCode::IntersectionSeamArcAssumed,
             ),
             (
                 XtLoss::CarrierMeshNotTransferred {

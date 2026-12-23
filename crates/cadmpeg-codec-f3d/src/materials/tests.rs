@@ -41,13 +41,17 @@ use super::{
 };
 
 #[test]
-fn legacy_face_selector_refuses_short_carriers_without_indexing() {
-    assert_eq!(super::legacy_face_selector_kind(Some(&[])), None);
-    assert_eq!(super::legacy_face_selector_kind(Some(&[1, 1])), None);
-    let mut carrier = [0; 12];
-    carrier[..2].copy_from_slice(&[1, 1]);
-    carrier[11] = 1;
-    assert_eq!(super::legacy_face_selector_kind(Some(&carrier)), Some(1));
+fn a_paired_envelope_accepts_any_non_null_asset_manager_reference() {
+    let mut gap = [0; 28];
+    gap[12..16].copy_from_slice(&1.0f32.to_le_bytes());
+    gap[16] = 1;
+    gap[17] = 5;
+    assert!(super::is_face_to_visual_gap(Some(&gap)));
+    gap[17] = 0;
+    assert!(!super::is_face_to_visual_gap(Some(&gap)));
+    gap[17] = 5;
+    gap[21] = 1;
+    assert!(!super::is_face_to_visual_gap(Some(&gap)));
 }
 
 pub(super) fn raw_body_map_pair(
@@ -421,18 +425,10 @@ fn definition_catalog_uses_asset_and_schema_identity() {
 }
 
 #[test]
-fn material_owner_rejects_more_than_one_pair_for_its_entity_suffix() {
+fn material_owner_with_more_than_one_pair_for_its_entity_suffix_is_unbound() {
     let body_map = [raw_body_map_pair(25, 100), raw_body_map_pair(41, 100)];
-    let Err(error) = super::unique_body_map_pair_indexed(
-        &super::index_body_map(&body_map),
-        100,
-        "material assignment",
-    ) else {
-        panic!("one Design entity must not select two map pairs")
-    };
-    assert!(error
-        .to_string()
-        .contains("matches multiple body-map pairs"));
+    let index = super::index_body_map(&body_map);
+    assert!(super::unique_body_map_pair_indexed(&index, 100).is_none());
 }
 
 #[test]
@@ -486,6 +482,7 @@ fn equal_keys_in_different_brep_namespaces_resolve_by_exact_map_pair() {
         &[assignment],
         &std::collections::HashMap::new(),
         &super::index_body_bindings(&[first, second]),
+        &mut super::BodySelections::default(),
     )
     .expect("blob-qualified material binding");
     let [binding] = projected.as_slice() else {
@@ -495,6 +492,17 @@ fn equal_keys_in_different_brep_namespaces_resolve_by_exact_map_pair() {
         binding.target,
         cadmpeg_ir::appearance::AppearanceTarget::Body(second_body).into()
     );
+}
+
+/// The appearance that `assignment` selects from `appearance` alone.
+fn selected<'a>(
+    appearance: &'a cadmpeg_ir::appearance::Appearance,
+    assignment: &crate::records::references::DesignMaterialAssignment,
+) -> Option<&'a cadmpeg_ir::appearance::Appearance> {
+    let appearances = std::slice::from_ref(appearance);
+    super::AppearanceIndex::new(appearances)
+        .assignment(appearances, assignment)
+        .appearance()
 }
 
 #[test]
@@ -532,20 +540,12 @@ fn presetless_assignment_matches_only_its_visual_guid() {
         visual_preset: None,
     };
 
-    assert!(
-        super::appearance_for_assignment(std::slice::from_ref(&appearance), &assignment)
-            .expect("valid preset-less assignment")
-            .is_none()
-    );
+    assert!(selected(&appearance, &assignment).is_none());
 
     assignment.visual_guid =
         crate::records::references::DesignVisualToken::try_from(appearance_guid.to_owned())
             .unwrap();
-    assert!(
-        super::appearance_for_assignment(std::slice::from_ref(&appearance), &assignment)
-            .expect("exact visual-token assignment")
-            .is_some()
-    );
+    assert!(selected(&appearance, &assignment).is_some());
 
     assignment.visual_guid = crate::records::references::DesignVisualToken::try_from(
         "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE".to_owned(),
@@ -556,92 +556,7 @@ fn presetless_assignment_matches_only_its_visual_guid() {
         offset: 0,
     });
     appearance.name = Some("Prism-017".into());
-    assert!(
-        super::appearance_for_assignment(std::slice::from_ref(&appearance), &assignment)
-            .expect("present preset-name fallback")
-            .is_some()
-    );
-}
-
-#[test]
-fn complete_visual_token_selects_one_revision_record() {
-    let base_token = "11111111-2222-3333-4444-555555555555";
-    let revised_token = "11111111-2222-3333-4444-555555555555_Post2015";
-    let appearance = |id: &str, token: &str| cadmpeg_ir::appearance::Appearance {
-        id: cadmpeg_ir::ids::AppearanceId::mint(id).expect("identity grammar"),
-        name: None,
-        asset_guid: Some(token.into()),
-        library_id: None,
-        visual_guid: Some(token.into()),
-        physical_token: None,
-        schema: None,
-        category: None,
-        base_color: None,
-        properties: std::collections::BTreeMap::new(),
-        textures: Vec::new(),
-    };
-    let appearances = [
-        appearance("f3d:test:appearance#base", base_token),
-        appearance("f3d:test:appearance#revised", revised_token),
-    ];
-
-    let selected = super::AppearanceIndex::new(&appearances)
-        .visual_token(
-            &appearances,
-            &crate::records::references::DesignVisualToken::try_from(revised_token.to_owned())
-                .unwrap(),
-            None,
-        )
-        .expect("unique complete visual token")
-        .expect("revised appearance exists");
-    assert_eq!(selected.id.as_str(), "f3d:test:appearance#revised");
-
-    let duplicates = [
-        appearance("f3d:test:appearance#first", revised_token),
-        appearance("f3d:test:appearance#second", revised_token),
-    ];
-    assert!(matches!(
-        super::AppearanceIndex::new(&duplicates).visual_token(
-            &duplicates,
-            &crate::records::references::DesignVisualToken::try_from(revised_token.to_owned())
-                .unwrap(),
-            None
-        ),
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
-}
-
-#[test]
-fn visual_preset_fallback_requires_one_record() {
-    let appearance = |id: &str| cadmpeg_ir::appearance::Appearance {
-        id: cadmpeg_ir::ids::AppearanceId::mint(id).expect("identity grammar"),
-        name: Some("Prism-017".into()),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
-        base_color: None,
-        properties: std::collections::BTreeMap::new(),
-        textures: Vec::new(),
-    };
-    let appearances = [
-        appearance("f3d:test:appearance#first"),
-        appearance("f3d:test:appearance#second"),
-    ];
-
-    assert!(matches!(
-        super::AppearanceIndex::new(&appearances).visual_token(
-            &appearances,
-            &crate::records::references::DesignVisualToken::try_from(
-                "11111111-2222-3333-4444-555555555555".to_owned()
-            )
-            .unwrap(),
-            Some("Prism-017"),
-        ),
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
+    assert!(selected(&appearance, &assignment).is_some());
 }
 
 #[test]
@@ -941,6 +856,8 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
             )
             .unwrap(),
             color: None,
+            owner: crate::materials::EntryOwner::Unknown,
+            common_form: true,
         }],
     )
     .expect("unique face appearance");
@@ -987,7 +904,7 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
         .push(Some(AttributeValue::String(
             "cccccccc-1111-2222-3333-dddddddddddd".into(),
         )));
-    let error = crate::decode::resolve_face_appearance_bindings(
+    let losses = crate::decode::resolve_face_appearance_bindings(
         &mut ir,
         &[crate::materials::FaceAppearanceAssignment {
             face_guid: face_guid.into(),
@@ -996,12 +913,18 @@ fn face_appearance_bindings_stay_unique_when_one_appearance_binds_many_faces() {
             )
             .unwrap(),
             color: None,
+            owner: crate::materials::EntryOwner::Unknown,
+            common_form: true,
         }],
     )
-    .expect_err("a face material attribute with two GUID operands is ambiguous");
-    assert!(error
-        .to_string()
-        .contains("exactly one lower-case face GUID"));
+    .expect("a face material attribute with two GUID operands selects none");
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}")
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::FaceAppearanceUnresolved.kind()
+    );
 }
 
 #[test]
@@ -1052,6 +975,8 @@ fn legacy_face_assignment_color_precedes_appearance_base_but_not_brep_color() {
         )
         .unwrap(),
         color: Some(assignment_color),
+        owner: crate::materials::EntryOwner::Unknown,
+        common_form: true,
     };
 
     let mut ir = make_ir();
@@ -1081,7 +1006,7 @@ fn legacy_face_assignment_color_precedes_appearance_base_but_not_brep_color() {
 }
 
 #[test]
-fn duplicate_face_assignments_reject_conflicting_colors() {
+fn duplicate_face_assignments_with_conflicting_colors_state_none() {
     use cadmpeg_ir::topology::Color;
 
     let face_guid = "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb";
@@ -1093,14 +1018,35 @@ fn duplicate_face_assignments_reject_conflicting_colors() {
         )
         .unwrap(),
         color: Some(Color::new(r, 0.25, 0.5, 1.0).expect("valid color")),
+        owner: crate::materials::EntryOwner::Unknown,
+        common_form: true,
     };
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
-    let error = crate::decode::resolve_face_appearance_bindings(
+    ir.model
+        .attributes
+        .push(cadmpeg_ir::attributes::SourceAttribute {
+            id: "test:model:attribute#0"
+                .to_owned()
+                .try_into()
+                .expect("identity grammar"),
+            target: cadmpeg_ir::attributes::AttributeTarget::Face(ir.geometry.faces[0].id.clone())
+                .into(),
+            name: "ATTRIB_CUSTOM-attrib".into(),
+            values: ["NEUTRON_Material_attrib_def", face_guid]
+                .map(|value| Some(cadmpeg_ir::attributes::AttributeValue::String(value.into())))
+                .into(),
+        });
+    ir.geometry.faces[0].color = None;
+    let losses = crate::decode::resolve_face_appearance_bindings(
         &mut ir,
         &[assignment(0.25), assignment(0.75)],
     )
-    .expect_err("one face material GUID cannot carry two neutral colors");
-    assert!(error.to_string().contains("conflicting neutral colors"));
+    .expect("the face states no colour");
+    assert_eq!(ir.geometry.faces[0].color, None);
+    let ambiguous = crate::loss::F3dLossCode::FaceAppearanceAmbiguous.kind();
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == ambiguous && loss.message.contains("different colours")));
 }
 
 mod generated_appearance;
@@ -1238,15 +1184,24 @@ fn decode_transfers_generated_custom_attribute() {
         value,
         Some(cadmpeg_ir::attributes::AttributeValue::String(text)) if text == "322"
     )));
-    assert_eq!(f3d_native(result.ir()).persistent_design_links.len(), 2);
+    assert_eq!(f3d_native(result.ir()).persistent_design_links.len(), 3);
     assert_eq!(
-        f3d_native(result.ir()).persistent_design_links[1]
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == crate::loss::F3dLossCode::BodyLinkLengthAssumed.kind())
+            .count(),
+        1
+    );
+    assert_eq!(
+        f3d_native(result.ir()).persistent_design_links[2]
             .design_id
             .as_str(),
         "322"
     );
     assert_eq!(
-        f3d_native(result.ir()).persistent_design_links[1].design_reference,
+        f3d_native(result.ir()).persistent_design_links[2].design_reference,
         7
     );
     let native = f3d_native(result.ir());
@@ -1258,7 +1213,7 @@ fn decode_transfers_generated_custom_attribute() {
             .values()
             .map(|link| link.ordinal)
             .collect::<Vec<_>>(),
-        [native.persistent_design_links[1].ordinal]
+        [native.persistent_design_links[2].ordinal]
     );
     assert!(attribute.values.iter().any(|value| matches!(
         value,

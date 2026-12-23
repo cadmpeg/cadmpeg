@@ -57,6 +57,7 @@ pub(super) enum Read {
 #[derive(Debug)]
 pub(super) struct Legacy {
     pub(super) note: LossNote,
+    pub(super) reason: String,
     pub(super) cause: Cause,
 }
 
@@ -304,8 +305,11 @@ impl<'a> Source<'a> {
     }
 
     fn symmetric_extrude(&self) -> Reading<bool> {
-        Ok(self.peek_flag("symmetric")?
-            && matches!(self.peek_tag("endBound"), Some("BLIND" | "THROUGH_ALL")))
+        Ok(features::symmetric_extrude(self.record)?
+            && matches!(
+                self.peek_tag("endBound"),
+                Some("BLIND" | "THROUGH_ALL" | "SYMMETRIC")
+            ))
     }
 
     fn peek_flag(&self, key: &'static str) -> Reading<bool> {
@@ -461,7 +465,7 @@ impl Source<'_> {
             }
             (Some("moveFace"), "translationDistance") => tag("moveFaceType") == Some("TRANSLATE"),
             (Some("moveFace"), "angle") => tag("moveFaceType") == Some("ROTATE"),
-            (Some("extrude"), "depth") => tag("endBound") == Some("BLIND"),
+            (Some("extrude"), "depth") => matches!(tag("endBound"), Some("BLIND" | "SYMMETRIC")),
             (Some("extrude"), "thickness") => tag("bodyType") == Some("THIN") && flag("midplane"),
             (Some("extrude"), "thickness1" | "thickness2") => {
                 tag("bodyType") == Some("THIN") && !flag("midplane")
@@ -477,7 +481,8 @@ impl Source<'_> {
             }
             (Some("extrude"), "draftAngle") => flag("hasDraft"),
             (Some("extrude"), "offsetDistance") => {
-                flag("hasOffset") && !matches!(tag("endBound"), Some("BLIND" | "THROUGH_ALL"))
+                flag("hasOffset")
+                    && !matches!(tag("endBound"), Some("BLIND" | "THROUGH_ALL" | "SYMMETRIC"))
             }
             (Some("extrude"), "startOffsetDistance") => {
                 flag("startOffset") && tag("startOffsetBound") == Some("BLIND")
@@ -695,7 +700,19 @@ pub(super) fn project<'a>(
             _ => false,
         };
         if let Some(legacy) = legacy.filter(|_| !restated) {
-            notes.push(legacy.note.clone());
+            if typed.is_err() || source.suppressed != Some(true) {
+                notes.push(legacy.note.clone());
+            } else if !matches!(&legacy.cause, Cause::Parameter(key) if source.usage.reports(key)) {
+                note(
+                    notes,
+                    OnshapeLossCode::DesignParameterUnprojected,
+                    name,
+                    &format!(
+                        "{}; the suppressed feature keeps its stored operation",
+                        legacy.reason
+                    ),
+                );
+            }
         }
         let projected = typed.is_ok();
         let operation = match typed {

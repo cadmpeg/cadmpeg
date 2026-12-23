@@ -116,12 +116,25 @@ pub(crate) fn f3d_with_smbh_and_manifest_version(smbh: &[u8], version: &str) -> 
     zip.finish().unwrap().into_inner()
 }
 
-/// `archive` with the payload of its member `edited` replaced by `edit` of it.
-/// The other members are copied as stored.
-pub(crate) fn with_edited_member(
+/// `archive` with `version` as the document version of its root
+/// `Manifest.dat`, which leads that record as a length-prefixed string. The
+/// other members are copied as stored.
+pub(crate) fn with_manifest_version(archive: &[u8], version: &str) -> Vec<u8> {
+    with_member(archive, "Manifest.dat", |payload| {
+        let length = usize::try_from(u32::from_le_bytes(payload[..4].try_into().unwrap())).unwrap();
+        let mut manifest = u32::try_from(version.len()).unwrap().to_le_bytes().to_vec();
+        manifest.extend_from_slice(version.as_bytes());
+        manifest.extend_from_slice(&payload[4 + length..]);
+        manifest
+    })
+}
+
+/// `archive` with the payload of the member `member` that `edit` gives for
+/// its stored payload. The other members are copied as stored.
+pub(crate) fn with_member(
     archive: &[u8],
-    edited: &str,
-    edit: impl Fn(Vec<u8>) -> Vec<u8>,
+    member: &str,
+    edit: impl Fn(&[u8]) -> Vec<u8>,
 ) -> Vec<u8> {
     use std::io::Read;
 
@@ -135,7 +148,6 @@ pub(crate) fn with_edited_member(
     let mut source = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    let mut found = false;
     for index in 0..source.len() {
         let name = source
             .by_index_raw(index)
@@ -143,12 +155,11 @@ pub(crate) fn with_edited_member(
             .name()
             .unwrap()
             .into_owned();
-        if name != edited {
+        if name != member {
             zip.raw_copy_file(source.by_index_raw(index).unwrap())
                 .unwrap();
             continue;
         }
-        found = true;
         let payload = if crate::zip_write::is_zstd_member(&mut source, index).unwrap() {
             let mut entry = source.by_index_raw(index).unwrap();
             crate::zip_write::expand_member(&session, &mut entry, &name, true).unwrap()
@@ -162,22 +173,9 @@ pub(crate) fn with_edited_member(
             payload
         };
         zip.start_file(name, stored).unwrap();
-        zip.write_all(&edit(payload)).unwrap();
+        zip.write_all(&edit(&payload)).unwrap();
     }
-    assert!(found, "the archive has no member {edited}");
     zip.finish().unwrap().into_inner()
-}
-
-/// `archive` with `version` as the document version of its root
-/// `Manifest.dat`, which leads that record as a length-prefixed string.
-pub(crate) fn with_manifest_version(archive: &[u8], version: &str) -> Vec<u8> {
-    with_edited_member(archive, "Manifest.dat", |payload| {
-        let length = usize::try_from(u32::from_le_bytes(payload[..4].try_into().unwrap())).unwrap();
-        let mut manifest = u32::try_from(version.len()).unwrap().to_le_bytes().to_vec();
-        manifest.extend_from_slice(version.as_bytes());
-        manifest.extend_from_slice(&payload[4 + length..]);
-        manifest
-    })
 }
 
 pub(crate) fn f3d_with_deflated_smbh(smbh: &[u8]) -> Vec<u8> {
@@ -705,6 +703,25 @@ pub(crate) fn f3d_with_smbh_and_instance_properties_and_design_with_metastream(
     )
 }
 
+/// A `.protein` asset with `properties` and their definition catalog.
+pub(crate) fn protein_asset(properties: &[u8]) -> Vec<u8> {
+    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let mut nested = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    nested
+        .start_file("AssetData/InstanceProperties.bin", stored)
+        .unwrap();
+    nested.write_all(properties).unwrap();
+    nested
+        .start_file("AssetData/DefinitionIteratorProperties.bin", stored)
+        .unwrap();
+    nested
+        .write_all(&generated_definition_catalog_for(
+            generated_schema_from_paged(properties),
+        ))
+        .unwrap();
+    nested.finish().unwrap().into_inner()
+}
+
 pub(super) fn f3d_with_smbh_and_instance_properties_and_design_with_metastream_and_entries(
     smbh: &[u8],
     properties: &[Vec<u8>],
@@ -715,22 +732,7 @@ pub(super) fn f3d_with_smbh_and_instance_properties_and_design_with_metastream_a
     let stored = crate::zip_write::file_options(CompressionMethod::Stored);
     let proteins = properties
         .iter()
-        .map(|properties| {
-            let mut nested = zip::ZipWriter::new(Cursor::new(Vec::new()));
-            nested
-                .start_file("AssetData/InstanceProperties.bin", stored)
-                .unwrap();
-            nested.write_all(properties).unwrap();
-            nested
-                .start_file("AssetData/DefinitionIteratorProperties.bin", stored)
-                .unwrap();
-            nested
-                .write_all(&generated_definition_catalog_for(
-                    generated_schema_from_paged(properties),
-                ))
-                .unwrap();
-            nested.finish().unwrap().into_inner()
-        })
+        .map(|properties| protein_asset(properties))
         .collect::<Vec<_>>();
 
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));

@@ -289,7 +289,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::super::reader::{
-    bad, Ptr, Reader, Res, Stop, TextSize, WalkedCharFormat, WalkedText, V,
+    bad, GlyphOutline, Ptr, Reader, Res, Stop, TextSize, WalkedCharFormat, WalkedCharacter,
+    WalkedText, V,
 };
 use super::feature::dimension::SPATIAL_DIM_HANDLE;
 use super::feature::{before_named_string, is_handle_block_version, FIRST_BLOCK_CONTAINER_VERSION};
@@ -5882,6 +5883,9 @@ pub(crate) fn compskent(r: &mut Reader<'_>) -> Res<V> {
     let id = r.u32()?;
     let stamp = r.u32()?;
     let handle = r.ptr(None)?;
+    if handle.class() == Some("sgPointHandle") {
+        r.note_sketch_point(id);
+    }
     if r.st.sk.handle_units() {
         // An entry of a dimension handle's entity list ends with a u32.
         let word = r.u32()?;
@@ -8846,9 +8850,11 @@ pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
     let pos = V::List(vec![V::from(x), V::from(y), V::from(z)]);
     reader.u32()?;
     let fmt = reader.ptr(None)?;
-    if fmt.is_null() {
-        outlines(reader)?;
-    }
+    let inline_outline = if fmt.is_null() {
+        Some(Arc::new(outlines(reader)?.1))
+    } else {
+        None
+    };
     let format_at = match &fmt {
         Ptr::Obj { .. } => reader.char_formats.last().map(|format| format.at),
         Ptr::Ref { index, .. } => reader.positions.get(index).copied(),
@@ -8862,6 +8868,13 @@ pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
             .cloned()
     });
     let mut text = WalkedText {
+        outline: inline_outline.unwrap_or_else(|| {
+            format
+                .as_ref()
+                .map(|format| format.outline.clone())
+                .unwrap_or_default()
+        }),
+        characters: Vec::new(),
         at,
         content: kind.clone(),
         position: [x, y, z],
@@ -8875,16 +8888,20 @@ pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
         return Err(bad("text character count"));
     }
     if mask != 0 {
-        for _ in 0..mask * 3 {
-            reader.f64()?;
-        }
+        let mut positions = Vec::new();
         for _ in 0..mask {
-            reader.u32()?;
+            positions.push([reader.f64()?, reader.f64()?, reader.f64()?]);
         }
-        // Per character: a unit vector at right angles to its baseline
-        // (three f64).
-        for _ in 0..mask * 3 {
-            reader.f64()?;
+        let mut loops = Vec::new();
+        for _ in 0..mask {
+            loops.push(reader.u32()?);
+        }
+        for (position, loops) in positions.into_iter().zip(loops) {
+            text.characters.push(WalkedCharacter {
+                position,
+                loops,
+                normal: [reader.f64()?, reader.f64()?, reader.f64()?],
+            });
         }
         reader.u32()?;
         reader.expect_zeros(4, "text flags 0")?;
@@ -9003,7 +9020,7 @@ pub(crate) fn charformat(r: &mut Reader<'_>) -> Res<V> {
     for _ in 0..7 {
         r.f64()?;
     }
-    let mut o = outlines(r)?;
+    let (mut o, outline) = outlines(r)?;
     o.set("font", V::Str(f.clone()));
     o.set("height", V::from(height));
     let size = if height == POINT_SIZED {
@@ -9011,7 +9028,12 @@ pub(crate) fn charformat(r: &mut Reader<'_>) -> Res<V> {
     } else {
         TextSize::CapHeight(height)
     };
-    r.char_formats.push(WalkedCharFormat { at, font: f, size });
+    r.char_formats.push(WalkedCharFormat {
+        at,
+        font: f,
+        size,
+        outline: Arc::new(outline),
+    });
     Ok(o)
 }
 
@@ -9020,7 +9042,8 @@ const POINT_SIZED: f64 = -1.0;
 
 /// `outlines`: a character format's flag and four f64, then the glyph
 /// outlines.
-fn outlines(r: &mut Reader<'_>) -> Res<V> {
+fn outlines(r: &mut Reader<'_>) -> Res<(V, GlyphOutline)> {
+    let mut outline = GlyphOutline::default();
     let flag = r.u32()?;
     if flag > CHAR_FORMAT_FLAG_MAX && r.u32()? > 1 {
         return Err(bad("char format flag"));
@@ -9034,17 +9057,21 @@ fn outlines(r: &mut Reader<'_>) -> Res<V> {
     }
     let mut s: u64 = 0;
     for _ in 0..n {
-        s += u64::from(r.u32()?);
+        let count = r.u32()?;
+        outline.loop_segment_counts.push(count);
+        s += u64::from(count);
     }
     if s > 1_000_000 {
         return Err(bad("glyph segment count"));
     }
     for _ in 0..s {
-        r.u32()?;
+        outline.segment_kinds.push(r.u32()?);
     }
     let mut p: u64 = 0;
     for _ in 0..s {
-        p += u64::from(r.u32()?);
+        let count = r.u32()?;
+        outline.segment_point_counts.push(count);
+        p += u64::from(count);
     }
     let left = i128::try_from(r.len()).map_err(|_| bad("stream length exceeds i128"))?
         - i128::try_from(r.p).map_err(|_| bad("position exceeds i128"))?;
@@ -9052,18 +9079,32 @@ fn outlines(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("glyph point count"));
     }
     let point_bytes = usize::try_from(p).map_err(|_| bad("point count exceeds address space"))?;
-    r.skip(24 * point_bytes);
-    Ok(V::map([
-        ("loops", V::from(n)),
-        (
-            "segments",
-            V::Int(i64::try_from(s).map_err(|_| bad("segment count exceeds i64"))?),
-        ),
-        (
-            "points",
-            V::Int(i64::try_from(p).map_err(|_| bad("point count exceeds i64"))?),
-        ),
-    ]))
+    for _ in 0..point_bytes {
+        outline.points.push([r.f64()?, r.f64()?, r.f64()?]);
+    }
+    Ok((
+        V::map([
+            ("loops", V::from(n)),
+            (
+                "closed_loops",
+                outline
+                    .closed_loop_count()
+                    .map(i64::try_from)
+                    .transpose()
+                    .map_err(|_| bad("closed loop count exceeds i64"))?
+                    .map_or(V::None, V::Int),
+            ),
+            (
+                "segments",
+                V::Int(i64::try_from(s).map_err(|_| bad("segment count exceeds i64"))?),
+            ),
+            (
+                "points",
+                V::Int(i64::try_from(p).map_err(|_| bad("point count exceeds i64"))?),
+            ),
+        ]),
+        outline,
+    ))
 }
 
 /// The most entries a block's entity-handle table holds.
