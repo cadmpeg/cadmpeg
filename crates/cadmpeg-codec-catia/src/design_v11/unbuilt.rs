@@ -35,7 +35,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::CadIr;
 
-use super::binding::shapes::native_options;
 use super::current;
 use super::names::held;
 use super::selections::{picked_record, unread};
@@ -361,7 +360,8 @@ impl Records {
             FeatureOperation::SheetMetal(sheet) => self.sheet(&mut sheet.kind)?,
             _ => {}
         }
-        for option in native_options(operation)
+        for option in operation
+            .native_options_mut()
             .into_iter()
             .flat_map(|options| options.values_mut())
         {

@@ -8,9 +8,7 @@ use super::picks::{self, Class};
 use super::{body, error, Site};
 use crate::design::construction::FrameAxis;
 use crate::design::container::Container;
-use crate::design::feature::{
-    boolean_field, BooleanField, Driver, Feature, FeatureOperation, OperationFamily,
-};
+use crate::design::feature::{BooleanField, Driver, Feature, FeatureOperation, OperationFamily};
 use crate::design::ops::assembly::{
     AssemblyContext, ComponentPattern, ContextEffect, MirrorComponents, Namer, Place, PlaceSet,
     PlacementBase, RigidGroup,
@@ -766,10 +764,7 @@ pub(super) fn check_assembly_feature(
             crate::rule!("design.definition-states-assembly-states-body-operand", "a definition that states assembly states a body operand of its own, {operand}; assembly.participants states what the feature changes"),
         );
     }
-    if matches!(
-        boolean_field(operation),
-        BooleanField::Stated(Boolean::NewBody)
-    ) {
+    if matches!(operation.boolean(), BooleanField::Stated(Boolean::NewBody)) {
         error(
             findings,
             site.entity,
@@ -979,7 +974,7 @@ fn excluded_operation(operation: &FeatureOperation) -> Option<&'static str> {
 /// requires `None` in an assembly feature.
 fn stated_body_operand(operation: &FeatureOperation) -> Option<&'static str> {
     if matches!(
-        boolean_field(operation),
+        operation.boolean(),
         BooleanField::Stated(Boolean::Apply {
             targets: Some(_),
             ..
