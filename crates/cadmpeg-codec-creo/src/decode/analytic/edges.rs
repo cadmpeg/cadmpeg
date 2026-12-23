@@ -833,7 +833,6 @@ pub(in crate::decode) fn orient_periodic_conic_edge_carrier(
 /// that contains `interior`, a point stored on the arc. The returned interval
 /// increases from one endpoint toward the other; [`orient_periodic_conic_edge_carrier`]
 /// orients it from `points[0]`.
-#[cfg(test)]
 pub(in crate::decode) fn periodic_conic_edge_parameter_range_containing(
     geometry: &CurveGeometry,
     points: [[f64; 3]; 2],

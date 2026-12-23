@@ -29,7 +29,8 @@ use super::super::surfaces::intersections::carrier_intersection_curve;
 use super::carriers::{placed_carriers, surface_carrier};
 use super::edges::{
     nurbs_control_extent, nurbs_intrinsic_parameter_range, orient_periodic_conic_edge_carrier,
-    periodic_conic_edge_parameter_range, point_pair_alignments,
+    periodic_conic_edge_parameter_range, periodic_conic_edge_parameter_range_containing,
+    point_pair_alignments,
 };
 use super::equations::{CarrierEquation, PlaneEquation};
 use super::planes::point_on_carrier;
@@ -2873,8 +2874,12 @@ pub(in crate::decode) fn sampled_pcurve_periodic_conic_parameter_range(
     let Some(interior) = interior else {
         return Ok(None);
     };
-    let Some(candidate) = periodic_conic_edge_parameter_range(ctx, geometry, points, interior)?
-    else {
+    let Some(candidate) = periodic_conic_edge_parameter_range_containing(
+        geometry,
+        points,
+        interior,
+        EPS_STORED_SAMPLE,
+    ) else {
         return Ok(None);
     };
     orient_periodic_conic_edge_carrier(ctx, geometry, candidate, points)

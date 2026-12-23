@@ -3565,7 +3565,12 @@ pub(in super::super) fn transfer_native_brep(
                         });
                     }
                     model_curve_counts.insert(row.id, 1);
-                    proved_cylinder_intersections.insert(row.id);
+                    if matches!(
+                        witness,
+                        "paired_cylinder_intersection" | "bounded_cylinder_intersection"
+                    ) {
+                        proved_cylinder_intersections.insert(row.id);
+                    }
                     continue;
                 }
             }
@@ -4758,19 +4763,21 @@ pub(in super::super) fn transfer_native_brep(
                                 "paired_cylinder_intersection_pcurve",
                             ))
                         })();
-                        if sampled_chart_is_available
-                            && polar.as_ref().is_some_and(|(geometry, _, _, _)| {
-                                matches!(
-                                    geometry,
-                                    PcurveGeometry::PolarNurbs { nurbs }
-                                        if nurbs.poles().into_iter().any(|pole| {
-                                            let radial = pole.radial.get();
-                                            let scale = radial.u.abs().max(radial.v.abs()).max(1.0);
-                                            radial.v
-                                                < -POLAR_NEGATIVE_RADIAL_LIMIT * scale
-                                        })
-                                )
-                            })
+                        if polar.is_none()
+                            || (sampled_chart_is_available
+                                && polar.as_ref().is_some_and(|(geometry, _, _, _)| {
+                                    matches!(
+                                        geometry,
+                                        PcurveGeometry::PolarNurbs { nurbs }
+                                            if nurbs.poles().into_iter().any(|pole| {
+                                                let radial = pole.radial.get();
+                                                let scale =
+                                                    radial.u.abs().max(radial.v.abs()).max(1.0);
+                                                radial.v
+                                                    < -POLAR_NEGATIVE_RADIAL_LIMIT * scale
+                                            })
+                                    )
+                                }))
                         {
                             pcurve_geometry
                         } else {
