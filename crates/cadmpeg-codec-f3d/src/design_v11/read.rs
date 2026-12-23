@@ -1685,6 +1685,32 @@ impl<'a> Read<'a> {
         self.sketch_entity(&curve.id)
     }
 
+    /// The start and the end, in model space, of the planar sketch line that
+    /// `target` names.
+    pub(super) fn sketch_line(&self, target: &PickTarget) -> Option<[cadmpeg_ir::math::Point3; 2]> {
+        let PickTarget::SketchEntity(id) = target else {
+            return None;
+        };
+        let curves = self.planar_curves(&[id])?;
+        let [PlanarCurve::Line { start, end }] = curves.as_slice() else {
+            return None;
+        };
+        let entity = self
+            .planar_entities
+            .iter()
+            .find(|entity| &entity.id == id)?;
+        let frame = self.sketch_planes.get(&entity.sketch)?.as_ref()?;
+        let (x, y) = (Vector3::from(frame.x_axis), Vector3::from(frame.y_axis));
+        Some([start, end].map(|point| {
+            let point = point.get();
+            frame
+                .origin
+                .get()
+                .translated(x, point.u)
+                .translated(y, point.v)
+        }))
+    }
+
     /// The free and derived planar curves of the sketch entities `ids`, in
     /// order, or `None` when an entity is absent or is another kind of entity.
     pub(super) fn planar_curves(&self, ids: &[&SketchEntityId]) -> Option<Vec<&'a PlanarCurve>> {
