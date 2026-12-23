@@ -537,3 +537,51 @@ fn each_position_record_without_a_scope_has_one_loss() {
         assert!(loss.message.contains(&format!("record {record} of stream")));
     }
 }
+
+#[test]
+fn version_four_position_reads_the_path_of_a_typed_version_two_locator() {
+    use super::super::assembly_operand_paths::WIDE_PATH_LOCATOR_TYPE_GUID;
+    use crate::layout::assembly_wide_operand_path_identity_locator as plain;
+
+    let record = |version| Record {
+        version,
+        flag: false,
+        typed: true,
+        joints: &[],
+        rows: &[(0, 700, None)],
+    };
+    for (version, locator, reads) in [(4, 2, true), (4, 3, false), (5, 2, false)] {
+        let (mut bytes, _) = record(version).bytes();
+        let mut types = std::collections::HashMap::from([(500, (TYPE_GUID, version))]);
+        let at = bytes.len();
+        append_locator(&mut bytes, &mut types, 500);
+        let path = bytes.split_off(at + plain::LEN);
+        bytes.truncate(at);
+        crate::test_support::indexed_header(&mut bytes, *b"259", 700);
+        bytes.extend_from_slice(&[0; 10]);
+        bytes.extend(reference(900, true));
+        bytes.push(1);
+        bytes.extend(reference(500, true));
+        bytes.extend(reference(702, true));
+        bytes.extend_from_slice(&2_u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 2]);
+        // The wrapper ends with its path reference; one header follows it.
+        let end = path.len() - indexed_design_record_header::LEN;
+        bytes.extend_from_slice(&path[..end - 11]);
+        bytes.extend(reference(701, true));
+        bytes.extend_from_slice(&path[end..]);
+        types.insert(700, (WIDE_PATH_LOCATOR_TYPE_GUID, locator));
+        let positions = read(&bytes, &admit(&bytes).unwrap(), &types).unwrap();
+        assert_eq!(
+            positions.rows[0].path_index,
+            reads.then_some(0),
+            "{version} {locator}"
+        );
+        if reads {
+            assert_eq!(
+                positions.paths[0].occurrence_guids()[0].value.as_str(),
+                OCCURRENCE_KEY
+            );
+        }
+    }
+}

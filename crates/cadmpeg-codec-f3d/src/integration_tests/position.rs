@@ -3,8 +3,16 @@ use crate::test_support::{lp_ascii, push_reference_u64};
 use cadmpeg_ir::transform::Transform;
 use std::io::{Cursor, Read, Write};
 
-#[test]
-fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
+const MATRIX: [[f64; 4]; 4] = [
+    [1.0, 0.0, 0.0, 2.0],
+    [0.0, 1.0, 0.0, -3.0],
+    [0.0, 0.0, 1.0, 4.0],
+    [0.0, 0.0, 0.0, 1.0],
+];
+
+/// A design with one captured Position of two rows. `framed` keeps the count
+/// of its reference table, without which the record has no scope.
+fn position_member(framed: bool) -> Vec<u8> {
     const PLACEMENT: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
     const POSITION: &str = "8EE00B00-76BB-49AB-8C25-E837FEC5BDA5";
     const LOCATOR: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
@@ -12,13 +20,11 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
     const TIMELINE: &str = "2F4C1849-1A5A-4F6C-A086-8DD445CBF94B";
     const TIMELINE_BASE: &str = "98542EB9-A4F2-4137-A808-DBB5B3CD6159";
     const OTHER: &str = "00000000-0000-4000-8000-000000000002";
-    let matrix = [
-        [1.0, 0.0, 0.0, 2.0],
-        [0.0, 1.0, 0.0, -3.0],
-        [0.0, 0.0, 1.0, 4.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
-    let (mut bulk, _, mut types) = crate::test_support::position::fixture(&[Some(matrix), None]);
+    let (mut bulk, scope, mut types) =
+        crate::test_support::position::fixture(&[Some(MATRIX), None]);
+    if !framed {
+        bulk[usize::try_from(scope.reference_count_offset()).unwrap()] = 0;
+    }
     let locator_at = bulk.len();
     crate::test_support::position::append_locator_path(
         &mut bulk,
@@ -80,7 +86,32 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
             .unwrap();
         zip.write_all(&bytes).unwrap();
     }
-    let position_member = zip.finish().unwrap().into_inner();
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn position_record_without_a_scope_reports_its_unread_rows() {
+    let unparsed = crate::loss::F3dLossCode::PositionEnvelopeUnparsed.kind();
+    for (framed, count) in [(true, 0), (false, 1)] {
+        let decoded = super::decode(position_member(framed));
+        let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
+        assert_eq!(
+            native
+                .design_parameter_scopes
+                .iter()
+                .any(|scope| scope.record_index == 500),
+            framed
+        );
+        let losses = decoded.report().losses.iter();
+        assert_eq!(losses.filter(|loss| loss.code == unparsed).count(), count);
+        super::assert_valid(&decoded);
+    }
+}
+
+#[test]
+fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
+    let role = crate::test_support::assembly_fixture::XREF_ROLE;
+    let position_member = position_member(true);
     let decoded = super::decode(position_member.clone());
     let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
     let scope = native
@@ -106,7 +137,23 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
         panic!("one timeline member");
     };
     assert_eq!(member["value"], feature["id"]);
-    assert_eq!(operation(feature, "native")["kind"], "f3d:Position");
+    let stated = operation(feature, "native");
+    assert_eq!(stated["kind"], "f3d:Position");
+    let [selector, coefficients] = rows(&stated["native_options"]["f3d:row:0"]["value"]) else {
+        panic!("a selector and a matrix: {stated}");
+    };
+    assert_eq!(selector["value"]["value"], 700);
+    assert_eq!(
+        rows(&coefficients["value"])
+            .iter()
+            .map(|value| value["value"]["value"].as_f64().unwrap())
+            .collect::<Vec<_>>(),
+        MATRIX.concat()
+    );
+    assert_eq!(
+        rows(&stated["native_options"]["f3d:row:1"]["value"]).len(),
+        1
+    );
     let scope_rows = &rows(&wire["native"]["f3d"]["design_parameter_scopes"])
         .iter()
         .find(|row| row["id"] == scope.id.as_str())
@@ -117,7 +164,7 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
     assert_eq!(placed["target"]["value"], 700);
     assert_eq!(
         placed["matrix"]["value"],
-        cadmpeg_core::json!(matrix.concat())
+        cadmpeg_core::json!(MATRIX.concat())
     );
     assert_eq!(identity["target"]["value"], 703);
     assert!(identity["matrix"].is_null());

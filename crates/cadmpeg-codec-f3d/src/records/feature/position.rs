@@ -195,7 +195,6 @@ impl DesignCapturedPositions {
     }
 }
 
-rewrite_native_record!(DesignCapturedFreedom, []; {leading_word, leading_value, reference, reference_word, code, value, trailing_byte});
-rewrite_native_record!(DesignCapturedJoint, []; {references, selector, freedoms});
+rewrite_native_scalar!(DesignCapturedJoint);
 rewrite_native_record!(DesignCapturedPosition, []; {flag, target, matrix, path_index, occurrence});
 rewrite_native_record!(DesignCapturedPositions, []; {prefix_flag, joints, rows, paths});
