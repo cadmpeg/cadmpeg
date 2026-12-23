@@ -112,7 +112,11 @@ pub(super) fn read(
         let Some(ordinal) = ordinal else {
             return;
         };
-        if failure.is_some() {
+        if failure.is_some() || bounded {
+            return;
+        }
+        if !work.charge_by(work_units(plates.len())) {
+            bounded = true;
             return;
         }
         let candidates = plates
