@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The placement of a sphere record whose one face is bounded by one circle.
+//! The placement of a sphere record whose face is bounded by circles.
 //!
 //! A sphere's frame states its parameters, not its points. A loop on a circle
-//! whose axis is not the frame's axis closes in parameter space without going
-//! round it, and a consumer that takes such a loop as the rim of the face's
-//! domain reads the small cap where the face is the rest of the sphere. A
-//! frame on the circle's axis puts the loop round the sphere, where its
-//! direction states the side.
+//! closes in parameter space without going round the sphere when the frame's
+//! axis passes outside the circle's cap, and a consumer that takes such a loop
+//! as the rim of the face's domain can read the cap where the face is the rest
+//! of the sphere. A frame on a circle's axis puts that loop round the sphere,
+//! where its direction states the side. One such loop is enough.
+//!
+//! A face with a loop that is not one circle keeps the stored frame, as does
+//! a torus.
 
 use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::ids::{LoopId, SurfaceId};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::Face;
 
 use super::face_emit::ModelTables;
@@ -20,8 +24,8 @@ use super::{FastMap, FastSet};
 /// The spheres to write in another frame, by surface.
 ///
 /// A sphere is turned only where no record depends on its stored parameters:
-/// it has one face, it supports no construction, and the face's loop states
-/// no parameter-space curve.
+/// it has one face, it supports no construction, and no loop of the face
+/// states a parameter-space curve.
 pub(super) fn turned_spheres<'a>(tables: &ModelTables<'a>) -> FastMap<&'a str, SphereSurface> {
     // `None` marks a surface that more than one face uses.
     let mut faces: FastMap<&'a str, Option<&'a Face>> = FastMap::default();
@@ -55,8 +59,8 @@ pub(super) fn turned_spheres<'a>(tables: &ModelTables<'a>) -> FastMap<&'a str, S
         .collect()
 }
 
-/// The sphere of `face` in the frame of its one bounding circle, when that
-/// circle's axis differs from the sphere's.
+/// The sphere of `face` in the frame of its first bounding circle, when each
+/// loop is a circle and none of them shares the sphere's axis.
 fn turned(tables: &ModelTables<'_>, face: &Face) -> Option<SphereSurface> {
     let SolvedSurfaceGeometry::Sphere(sphere) = tables
         .surfaces
@@ -70,10 +74,35 @@ fn turned(tables: &ModelTables<'_>, face: &Face) -> Option<SphereSurface> {
     if sphere.radius().get() < 0.0 {
         return None;
     }
-    let mut loops = face.loops.boundary()?.iter();
-    let (Some(bound), None) = (loops.next(), loops.next()) else {
-        return None;
-    };
+    let mut first: Option<&CircleCurve> = None;
+    for bound in face.loops.boundary()?.iter() {
+        let rim = latitude_rim(tables, sphere.center().get(), bound)?;
+        let across = rim
+            .frame()
+            .axis()
+            .as_raw()
+            .cross(*sphere.frame().axis().as_raw())
+            .norm();
+        if across <= PARALLEL_SINE {
+            return None;
+        }
+        first.get_or_insert(rim);
+    }
+    Some(SphereSurface::new(
+        sphere.center(),
+        *first?.frame(),
+        sphere.radius(),
+    ))
+}
+
+/// The one circle that the loop `bound` runs on, when its axis passes through
+/// `center`, so that it is a circle of latitude of a sphere about `center`,
+/// and no coedge of the loop states a parameter-space curve.
+fn latitude_rim<'t>(
+    tables: &'t ModelTables<'_>,
+    center: Point3,
+    bound: &LoopId,
+) -> Option<&'t CircleCurve> {
     let linear = tables.ir.tolerances.linear.get();
     let mut rim: Option<&CircleCurve> = None;
     for coedge in tables.loops.get(bound.as_str())?.coedges() {
@@ -97,13 +126,8 @@ fn turned(tables: &ModelTables<'_>, face: &Face) -> Option<SphereSurface> {
         }
     }
     let rim = rim?;
-    let axis = *rim.frame().axis().as_raw();
-    let offset = rim.center().get().vector_from(sphere.center().get());
-    let turns = axis.cross(*sphere.frame().axis().as_raw()).norm() > PARALLEL_SINE;
-    // Only a circle about an axis through the centre of the sphere lies on it
-    // as a circle of latitude.
-    (turns && offset.cross(axis).norm() <= linear)
-        .then(|| SphereSurface::new(sphere.center(), *rim.frame(), sphere.radius()))
+    let offset = rim.center().get().vector_from(center);
+    (offset.cross(*rim.frame().axis().as_raw()).norm() <= linear).then_some(rim)
 }
 
 /// The largest sine of the angle between two axes taken as one.
