@@ -4,7 +4,8 @@
 use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{sole_operation, wire};
 
-/// The Split Face of `bytes` projects its curve along the normal of its Sketch.
+/// The Split Face of `bytes` projects its curve along the normal of its Sketch,
+/// and no loss calls the cut assumed.
 fn assert_projected_along_sketch_normal(bytes: &'static [u8]) {
     let result = super::corpus_decode(bytes);
     let losses = &result.report().losses;
@@ -15,9 +16,12 @@ fn assert_projected_along_sketch_normal(bytes: &'static [u8]) {
     assert_eq!(method["value"]["kind"], "sketch_normal", "{split}");
     let tools = &split["mode"]["tools"]["tools"]["picks"]["value"];
     assert_eq!(tools[0]["target"]["kind"], "sketch_entity", "{split}");
-    assert!(!losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureSplitToolFaceUnresolved.kind()));
+    for code in [
+        F3dLossCode::FeatureSplitToolFaceUnresolved,
+        F3dLossCode::FeatureSplitSketchNormalAssumed,
+    ] {
+        assert!(!losses.iter().any(|loss| loss.code == code.kind()));
+    }
 }
 
 #[test]

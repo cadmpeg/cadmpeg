@@ -1180,11 +1180,14 @@ fn unresolved_split_tool(picks: &[Picked]) -> Option<String> {
 }
 
 /// Withdraw `feature.split-tool-face-unresolved` notes whose Split geometry
-/// tool picks now carry resolved entities or witnesses after state resolution.
+/// tool picks now carry resolved entities or witnesses after state resolution,
+/// and `feature.split-sketch-normal-assumed` notes of Split Faces whose Sketch
+/// curves have a settled cut.
 pub(crate) fn restate_split_tool_faces(
     design: &cadmpeg_ir::document::Design,
     losses: &mut Vec<LossNote>,
 ) {
+    restate_sketch_curve_cuts(design, losses);
     let code = F3dLossCode::FeatureSplitToolFaceUnresolved.kind();
     if !losses.iter().any(|loss| loss.code == code) {
         return;
@@ -1230,9 +1233,125 @@ pub(crate) fn restate_split_tool_faces(
     });
 }
 
+/// Largest distance, in millimetres, between the plane of a Sketch and that of
+/// a face that its curves divide.
+const EPS_CURVE_ON_FACE_MM: f64 = 1.0e-6;
+
+/// Largest sine of the angle between the normals of these planes.
+const EPS_CURVE_ON_FACE_SINE: f64 = 1.0e-9;
+
+/// Withdraw the assumed Sketch normal of each Split Face whose tools are full
+/// circles or ellipses, or curves in the plane of the target faces.
+fn restate_sketch_curve_cuts(design: &cadmpeg_ir::document::Design, losses: &mut Vec<LossNote>) {
+    let code = F3dLossCode::FeatureSplitSketchNormalAssumed.kind();
+    losses.retain(|loss| {
+        loss.code != code
+            || !design.features.iter().any(|feature| {
+                loss.message
+                    .starts_with(&format!("feature {}: tool group ", feature.id))
+                    && has_settled_sketch_cut(design, feature)
+            })
+    });
+}
+
+fn has_settled_sketch_cut(design: &cadmpeg_ir::document::Design, feature: &Feature) -> bool {
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane};
+    use cadmpeg_ir::design::selection::PickTarget;
+    use cadmpeg_ir::math::Vector3;
+    let FeatureOperation::Split(split) = &feature.definition.operation else {
+        return false;
+    };
+    let SplitMode::ByTools {
+        targets,
+        tools: SplitTool::Geometry { tools, .. },
+        ..
+    } = &split.mode
+    else {
+        return false;
+    };
+    let Picks::Named(tools) = &tools.picks else {
+        return false;
+    };
+    let faces = targets.as_ref().and_then(planar_faces);
+    let is_settled = |tool: &Picked| {
+        let PickTarget::SketchEntity(id) = &tool.target else {
+            return None;
+        };
+        let entity = design
+            .sketch_entities
+            .iter()
+            .find(|entity| entity.id == *id)?;
+        let curve = match &entity.definition {
+            EntityDefinition::Free(curve) => curve,
+            EntityDefinition::Defined { solved, .. } => solved.as_ref()?,
+        };
+        match curve {
+            PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. } => {
+                return Some(true);
+            }
+            PlanarCurve::Spatial(_) => return None,
+            _ => {}
+        }
+        let sketch = design
+            .sketches
+            .iter()
+            .find(|sketch| sketch.id == entity.sketch)?;
+        let owner = design
+            .features
+            .iter()
+            .find(|owner| owner.id == sketch.owner)?;
+        // Frames of two components have no common space here.
+        let has_common_space = tool.context.is_none()
+            && owner.component == feature.component
+            && (feature.component.is_some()
+                || design
+                    .features
+                    .iter()
+                    .all(|other| other.component.is_none()));
+        let SketchPlane::Placed(placement) = &sketch.plane else {
+            return None;
+        };
+        let frame = placement.resolved.as_ref()?;
+        let (origin, normal) = (frame.origin.get(), Vector3::from(frame.z_axis));
+        Some(
+            has_common_space
+                && faces.as_ref()?.iter().all(|(point, axis)| {
+                    normal.cross(*axis).norm() <= EPS_CURVE_ON_FACE_SINE
+                        && point.vector_from(origin).dot(normal).abs() <= EPS_CURVE_ON_FACE_MM
+                }),
+        )
+    };
+    tools
+        .as_slice()
+        .iter()
+        .all(|tool| is_settled(tool) == Some(true))
+}
+
+/// A point and the normal of each face of `targets`, all planar and picked
+/// without a context.
+fn planar_faces(
+    targets: &SetSelection,
+) -> Option<Vec<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)>> {
+    use cadmpeg_ir::geometry::InlineSurface;
+    let Picks::Named(targets) = &targets.picks else {
+        return None;
+    };
+    targets
+        .as_slice()
+        .iter()
+        .map(|pick| match &pick.witness.as_ref()?.surface {
+            Some(InlineSurface::Plane(plane)) if pick.context.is_none() => {
+                Some((plane.origin().get(), (*plane.frame().axis()).into()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// The projection of a tool group whose members all select Sketch curves: a
 /// split cuts with the surface that a curve sweeps along its Sketch normal. For
-/// a split of bodies this is an assumption (DR-1075).
+/// a split of bodies this is an assumption (DR-1075), and for a split of faces
+/// by other than full circles, full ellipses, and curves on the face (DR-4065G).
 fn sketch_split_method(picks: &[Picked]) -> Option<SplitMethod> {
     use cadmpeg_ir::design::selection::PickTarget;
     (!picks.is_empty()
@@ -1366,6 +1485,15 @@ fn split_face(source: &mut Source<'_>) -> Option<FeatureOperation> {
     ) {
         DesignSplitFaceMethod::Unresolved => (None, None),
         DesignSplitFaceMethod::SurfaceIntersection { extend } => {
+            if let Some(tool) = tool.filter(|_| curves) {
+                source.assume(
+                    F3dLossCode::FeatureSplitSketchNormalAssumed,
+                    format_args!(
+                        "tool group {}: the surface intersection cuts with the surface that each Sketch curve sweeps along its Sketch normal (DR-4065G)",
+                        tool.record_index
+                    ),
+                );
+            }
             let method = sketch_method.unwrap_or(SplitMethod::Intersect);
             (Some(extend), Some(method))
         }

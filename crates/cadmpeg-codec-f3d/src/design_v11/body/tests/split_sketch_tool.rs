@@ -160,11 +160,12 @@ fn a_surface_intersection_cuts_with_the_sweep_of_a_sketch_curve_along_its_sketch
     let normal = SplitMethod::Project(Box::new(ProjectionDirection::SketchNormal));
     assert_eq!(method, normal);
     assert!(!stated.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
-    assert!(!stated.noted(F3dLossCode::FeatureSplitSketchNormalAssumed));
+    assert!(stated.noted(F3dLossCode::FeatureSplitSketchNormalAssumed));
 
     let (stated, method) = face_split(1, 1, None);
     let closest = SplitMethod::Project(Box::new(ProjectionDirection::SurfaceNormal));
     assert_eq!(method, closest);
+    assert!(!stated.noted(F3dLossCode::FeatureSplitSketchNormalAssumed));
     assert!(!stated.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
 }
 

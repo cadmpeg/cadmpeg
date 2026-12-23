@@ -1540,6 +1540,16 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 **Note.** The operand takes the slot on which the operands with its recipe identity agree, and reports `history.body-recipe-history-inferred` with the histories of these operands.
 
+### DR-4065G. `SplitFace` surface intersection with other Sketch curves
+
+**Question.** Which surface does a `SplitFace` scope with the surface-intersection method cut with when its tool is a Sketch curve that is no full circle or ellipse and does not lie in a Sketch plane that is the plane of the target face?
+
+**Known.** `f3d.md` §3.1 "A `SplitFace` scope stores its u32 ordered-reference count" gives the cut of a full circle or ellipse, which is the sweep along its own Sketch normal, and the cut of a curve in the plane of the target face. The most likely reading uses the same sweep for another curve. A line that lies on the target face in a Sketch whose plane is not parallel to that face sweeps a surface in the plane of the face, and this surface does not divide the face.
+
+**Need.** Saves of `SplitFace` with the surface-intersection method, without tool extension, and with the resulting faces: a line and an arc on a Sketch plane that is offset from the target face and inclined to it, a line on the target face in a Sketch whose plane is perpendicular to that face, and a projected or included curve that does not lie in its Sketch plane.
+
+**Note.** The decoder states the projection along the Sketch normal and reports `feature.split-sketch-normal-assumed`.
+
 ### DR-4065H. `CoilPrimitive` placement selection identity
 
 **Question.** Which record confirms that a `CoilPrimitive` placement selection's sole persistent identity names a registered origin plane rather than a construction plane or planar face?
