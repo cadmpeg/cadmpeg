@@ -212,7 +212,7 @@ fn an_anchor_beside_an_unclosed_group_is_the_neutral_plane_only_with_a_read_prol
         assert_eq!(draft.pull.as_ref().unwrap().resolved.is_some(), read);
         assert_eq!(stated.lost("the neutral plane"), !read);
         assert_eq!(
-            stated.lost("the construction groups at the records {120}"),
+            stated.lost("each construction group that does not close, at the records {120}"),
             unclosed
         );
     }

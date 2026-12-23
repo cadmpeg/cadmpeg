@@ -68,7 +68,7 @@ fn sweep(
         )
     });
     let stated = Document::new([scope]).groups(groups).stated();
-    assert!(stated.lost("the construction groups at the records {90}"));
+    assert!(stated.lost("each construction group that does not close, at the records {90}"));
     let FeatureOperation::Sweep(sweep) = stated.operation else {
         panic!("expected a sweep")
     };
