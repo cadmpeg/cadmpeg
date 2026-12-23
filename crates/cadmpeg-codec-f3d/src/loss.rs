@@ -436,9 +436,11 @@ pub(crate) enum F3dLossCode {
     FeatureShellRemovedFaceUnresolved,
     /// A datum element input names no unique entity of its entering state.
     FeatureDatumElementUnresolved,
-    /// A datum reference selects the sole entity of its decoded topology recipe.
+    /// A datum reference selects the sole entity of its decoded topology recipe,
+    /// or, for an input of a midway plane, its several faces in one plane.
     FeatureDatumRecipeAssumed,
-    /// A simple datum face recipe selects its sole referenced candidate.
+    /// A simple datum face recipe selects its sole referenced candidate, or, for
+    /// an input of a midway plane, its referenced candidates in one plane.
     FeatureDatumReferencedFaceAssumed,
     /// Ordering one owner scope's Design parameters exceeded its local work cap.
     ParameterOrderBudgetExceeded,

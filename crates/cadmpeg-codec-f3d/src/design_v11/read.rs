@@ -282,7 +282,7 @@ pub(super) struct Read<'a> {
     pub(super) unordered_sketches: BTreeSet<SketchId>,
     pub(super) unordered_profile_entities: BTreeSet<SketchEntityId>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
-    planar_entities: &'a [SketchEntity<Planar>],
+    planar_entities: HashMap<&'a SketchEntityId, &'a SketchEntity<Planar>>,
     sketch_planes: HashMap<&'a SketchId, Option<FrameValue>>,
     spatial_entities_by_id: HashMap<&'a SpatialSketchEntityId, &'a SketchEntity<Spatial>>,
     sketches: BTreeSet<&'a SketchId>,
@@ -752,7 +752,12 @@ impl<'a> Read<'a> {
             unordered_sketches: BTreeSet::new(),
             unordered_profile_entities: BTreeSet::new(),
             sketch_entities: unique(planar.chain(spatial)),
-            planar_entities: &sketches.entities,
+            planar_entities: sketches
+                .entities
+                .iter()
+                .rev()
+                .map(|entity| (&entity.id, entity))
+                .collect(),
             sketch_planes: sketches
                 .records
                 .iter()
@@ -1707,10 +1712,7 @@ impl<'a> Read<'a> {
         let PickTarget::SketchEntity(id) = target else {
             return None;
         };
-        let entity = self
-            .planar_entities
-            .iter()
-            .find(|entity| entity.id == *id)?;
+        let entity = self.planar_entities.get(id)?;
         let curve = match &entity.definition {
             EntityDefinition::Free(curve) => curve,
             EntityDefinition::Defined { solved, .. } => solved.as_ref()?,
@@ -1739,10 +1741,7 @@ impl<'a> Read<'a> {
     pub(super) fn planar_curves(&self, ids: &[&SketchEntityId]) -> Option<Vec<&'a PlanarCurve>> {
         ids.iter()
             .map(|id| {
-                let entity = self
-                    .planar_entities
-                    .iter()
-                    .find(|entity| entity.id == **id)?;
+                let entity = self.planar_entities.get(*id)?;
                 match &entity.definition {
                     EntityDefinition::Free(curve) => Some(curve),
                     EntityDefinition::Defined { form, solved } => {
@@ -1863,10 +1862,7 @@ impl<'a> Read<'a> {
         };
         match &pick.target {
             PickTarget::SketchEntity(entity_id) => {
-                let entity = self
-                    .planar_entities
-                    .iter()
-                    .find(|entity| &entity.id == entity_id)?;
+                let entity = self.planar_entities.get(entity_id)?;
                 let curve = match &entity.definition {
                     EntityDefinition::Free(curve) => Some(curve),
                     EntityDefinition::Defined { solved, .. } => solved.as_ref(),

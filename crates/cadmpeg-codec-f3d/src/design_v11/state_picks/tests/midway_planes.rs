@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use cadmpeg_ir::design::construction::kinds::Plane;
+use cadmpeg_ir::design::construction::{Construction, InputReference};
+use cadmpeg_ir::design::ops::datum::DatumElement;
+use cadmpeg_ir::design::selection::{Members, Ordered, Picked};
 use cadmpeg_ir::geometry::{
     analytic::PlaneSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{ShellId, SurfaceId};
+use cadmpeg_ir::ids::{ShellId, SurfaceId, VertexId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
 
@@ -25,7 +29,7 @@ fn unchecked(
     picks: (&[i64], &[i64]),
     solved: ([f64; 3], [f64; 3]),
 ) -> (bool, usize) {
-    let losses = losses(relation, faces, picks, solved, false, 1);
+    let losses = losses(relation, faces, picks, solved, [false; 2], 1);
     let kept = count(&losses, F3dLossCode::WorkPlaneInputRolesUnchecked);
     assert!((1..=2).contains(&kept), "the loss of another plane stays");
     (
@@ -40,15 +44,52 @@ fn count(losses: &[LossNote], code: F3dLossCode) -> usize {
 }
 
 /// The losses of `copies` equal planes, each with the unchecked roles before
-/// the walk, and of one other plane. With `candidates`, the recipes of the
-/// picks select no face and refer to the faces of the slots.
+/// the walk, and of one other plane. Where `candidates` holds for a pick, its
+/// recipe selects no face and refers to the faces of the slots.
 fn losses(
+    relation: &str,
+    faces: &[StoredFace],
+    picks: (&[i64], &[i64]),
+    solved: ([f64; 3], [f64; 3]),
+    candidates: [bool; 2],
+    copies: usize,
+) -> Vec<LossNote> {
+    edited_losses(
+        relation,
+        faces,
+        picks,
+        solved,
+        candidates,
+        copies,
+        &Edits::default(),
+    )
+}
+
+/// Changes to the input of the walk.
+struct Edits<'a> {
+    plane: &'a dyn Fn(&mut Construction<Plane>),
+    records: &'a dyn Fn(&mut Records),
+    ir: &'a dyn Fn(&mut CadIr),
+}
+
+impl Default for Edits<'_> {
+    fn default() -> Self {
+        Self {
+            plane: &|_| {},
+            records: &|_| {},
+            ir: &|_| {},
+        }
+    }
+}
+
+fn edited_losses(
     relation: &str,
     faces: &[StoredFace],
     (first, second): (&[i64], &[i64]),
     (origin, normal): ([f64; 3], [f64; 3]),
-    candidates: bool,
+    candidates: [bool; 2],
     copies: usize,
+    edits: &Edits<'_>,
 ) -> Vec<LossNote> {
     let base = feature(
         "f3d:model:feature#base",
@@ -64,7 +105,7 @@ fn losses(
         })
     };
     let point = |[x, y, z]: [f64; 3]| cadmpeg_core::json!({"x": x, "y": y, "z": z});
-    let operation: FeatureOperation = json::from_value(cadmpeg_core::json!({
+    let mut operation: FeatureOperation = json::from_value(cadmpeg_core::json!({
         "kind": "datum", "value": {
             "element": {"kind": "plane", "value": {
                 "inputs": [{
@@ -83,6 +124,13 @@ fn losses(
         }
     }))
     .unwrap();
+    let FeatureOperation::Datum(datum) = &mut operation else {
+        unreachable!()
+    };
+    let DatumElement::Plane(plane) = &mut datum.element else {
+        unreachable!()
+    };
+    (edits.plane)(plane);
     let planes = (0..copies)
         .map(|copy| {
             let id = format!("f3d:model:feature#datum-{copy}");
@@ -140,7 +188,10 @@ fn losses(
     let (mut ir, definition) = base_ir(features, Some((&base_id, topology)));
     let mut records = Records::default();
     records.design_parameter_scopes.push(scope);
-    for (record, ordinal, slots) in [(101, 0, first), (102, 1, second)] {
+    for (record, ordinal, slots, candidates) in [
+        (101, 0, first, candidates[0]),
+        (102, 1, second, candidates[1]),
+    ] {
         let selected = if candidates {
             Vec::new()
         } else {
@@ -156,6 +207,8 @@ fn losses(
         }
         records.design_face_operands.push(operand);
     }
+    (edits.records)(&mut records);
+    (edits.ir)(&mut ir);
     resolve(
         &mut ir,
         &records,
@@ -232,22 +285,172 @@ fn referenced_candidates_prove_the_roles_with_an_assumption() {
         (9, Some(([10.0, 0.0, 0.0], X))),
         (10, Some(([10.0, 0.0, 70.0], X))),
     ];
-    let proven = |first: &[i64], second: &[i64], at: f64| {
-        let losses = losses(
-            "midway",
-            &faces,
-            (first, second),
-            ([at, 0.0, 0.0], X),
-            true,
-            1,
-        );
+    let proven = |picks: (&[i64], &[i64]), candidates: [bool; 2], at: f64| {
+        let losses = losses("midway", &faces, picks, ([at, 0.0, 0.0], X), candidates, 1);
+        let notes = |code: F3dLossCode| {
+            ["first input", "second input"].map(|input| {
+                losses
+                    .iter()
+                    .any(|loss| loss.code == code.kind() && loss.message.contains(input))
+            })
+        };
         (
             count(&losses, F3dLossCode::WorkPlaneInputRolesUnchecked) == 1,
-            count(&losses, F3dLossCode::FeatureDatumReferencedFaceAssumed),
+            notes(F3dLossCode::FeatureDatumReferencedFaceAssumed),
+            notes(F3dLossCode::FeatureDatumRecipeAssumed),
         )
     };
-    assert_eq!(proven(&[7, 8, absent], &[9, 10], 5.0), (true, 1));
-    assert_eq!(proven(&[7, 8, absent], &[9, 10], 5.1), (false, 0));
+    let none = [false; 2];
+    let pair: (&[i64], &[i64]) = (&[7, 8, absent], &[9, 10]);
+    assert_eq!(proven(pair, [true; 2], 5.0), (true, [true; 2], none));
+    assert_eq!(proven(pair, [true; 2], 5.1), (false, none, none));
+    let selected: (&[i64], &[i64]) = (&[7, 8], &[9, 10]);
+    assert_eq!(proven(selected, [false; 2], 5.0), (true, none, [true; 2]));
+    assert_eq!(
+        proven(selected, [false, true], 5.0),
+        (true, [false, true], [true, false])
+    );
+    assert_eq!(
+        proven((&[7], &[9, 10]), [false, true], 5.0),
+        (true, [false, true], none)
+    );
+}
+
+/// The input state of the picks stores the faces 7 and 8, and the solved plane
+/// lies midway between them.
+fn proven_with(edits: &Edits<'_>) -> bool {
+    let faces = [
+        (7, Some(([0.0, 0.0, 0.0], X))),
+        (8, Some(([10.0, 0.0, 0.0], X))),
+    ];
+    let losses = edited_losses(
+        "midway",
+        &faces,
+        (&[7], &[8]),
+        ([5.0, 0.0, 0.0], X),
+        [false; 2],
+        1,
+        edits,
+    );
+    count(&losses, F3dLossCode::WorkPlaneInputRolesUnchecked) == 1
+}
+
+fn picks(plane: &mut Construction<Plane>) -> &mut Picks<Ordered> {
+    let Some(InputReference::Picks(selection)) = &mut plane.inputs[0].reference else {
+        unreachable!()
+    };
+    &mut selection.picks
+}
+
+fn replace_picks(plane: &mut Construction<Plane>, edit: &dyn Fn(&mut Vec<Picked>)) {
+    let held = picks(plane);
+    let Picks::Named(members) = &*held else {
+        unreachable!()
+    };
+    let mut members = members.as_slice().to_vec();
+    edit(&mut members);
+    *held = Picks::Named(Members::new(members).unwrap());
+}
+
+#[test]
+fn a_plane_without_two_plain_picks_and_a_solved_frame_keeps_unchecked_roles() {
+    let plane = |edit: &dyn Fn(&mut Construction<Plane>)| {
+        proven_with(&Edits {
+            plane: edit,
+            ..Edits::default()
+        })
+    };
+    assert!(plane(&|_| {}));
+    assert!(!plane(&|plane| plane.resolved = None));
+    assert!(!plane(&|plane| replace_picks(plane, &|picks| {
+        picks.pop();
+    })));
+    assert!(!plane(&|plane| replace_picks(plane, &|picks| {
+        picks.push(
+            json::from_value(cadmpeg_core::json!({
+                "target": {"kind": "native", "value": {}},
+                "native": {"codec": "f3d", "value": {"kind": "integers", "value": [103]}}
+            }))
+            .unwrap(),
+        );
+    })));
+    assert!(!plane(&|plane| *picks(plane) = Picks::Unread));
+    for resolved in [
+        EntityRef::Edge(EdgeId::mint("f3d:brep:entity#1").unwrap()),
+        EntityRef::Vertex(VertexId::mint("f3d:brep:entity#1").unwrap()),
+        EntityRef::Body(BodyId::mint("f3d:brep:entity#1").unwrap()),
+    ] {
+        assert!(
+            !plane(&|plane| replace_picks(plane, &|picks| {
+                picks[0].resolved = Some(vec![resolved.clone()]);
+            })),
+            "{resolved:?}"
+        );
+    }
+}
+
+/// The evaluation of the input state, with its faces moved by `x` along X, as
+/// the state after the second feature.
+fn later_state(ir: &mut CadIr, x: f64) {
+    let mut later = ir.design.evaluations[0].clone();
+    let after = ir.design.features[1].id.clone();
+    later.id = EvaluationId::mint("f3d:eval:evaluation#after-2").unwrap();
+    later.of = Evaluated::State(Position::After(Member::Feature(after)));
+    for surface in &mut later.content.as_mut().unwrap().delta.records.surfaces {
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry else {
+            unreachable!()
+        };
+        let at = plane.origin().get();
+        surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(at.x + x, at.y, at.z),
+                Vector3::new(1.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+            )
+            .unwrap(),
+        ));
+    }
+    ir.design.evaluations.push(later);
+}
+
+#[test]
+fn a_face_that_another_state_stores_on_another_plane_proves_nothing() {
+    for (moved, proven) in [(0.0, true), (3.0, false)] {
+        assert_eq!(
+            proven_with(&Edits {
+                ir: &|ir| later_state(ir, moved),
+                ..Edits::default()
+            }),
+            proven,
+            "{moved}"
+        );
+    }
+    assert!(!proven_with(&Edits {
+        ir: &|ir| {
+            later_state(ir, 0.0);
+            let records = &mut ir.design.evaluations[1]
+                .content
+                .as_mut()
+                .unwrap()
+                .delta
+                .records;
+            let other = records.surfaces[1].id.clone();
+            records.faces[0].surface = other;
+        },
+        ..Edits::default()
+    }));
+}
+
+#[test]
+fn a_record_with_an_operand_of_another_kind_without_a_slot_proves_nothing() {
+    assert!(!proven_with(&Edits {
+        records: &|records| {
+            records
+                .design_body_recipe_operands
+                .push(body_recipe(101, 0, None));
+        },
+        ..Edits::default()
+    }));
 }
 
 #[test]
@@ -263,7 +466,7 @@ fn each_of_many_planes_loses_its_unchecked_roles() {
             &faces,
             (&[7], &[8]),
             ([at, 0.0, 0.0], X),
-            false,
+            [false; 2],
             PLANES,
         );
         assert_eq!(
@@ -300,7 +503,13 @@ fn a_record_with_another_operand_or_conflicting_faces_has_no_sole_faces() {
         }),
         Some((vec![9], false))
     );
-    let refused: [&dyn Fn(&mut OperandSlots<'_>); 7] = [
+    let refused: [&dyn Fn(&mut OperandSlots<'_>); 9] = [
+        &|slots| {
+            slots.other_operands.insert(key);
+        },
+        &|slots| {
+            slots.faces.insert(key, Some((vec![7], true)));
+        },
         &|slots| {
             slots.edges.insert(key, Some((vec![1], false)));
         },

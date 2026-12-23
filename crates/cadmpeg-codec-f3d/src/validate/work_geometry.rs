@@ -123,7 +123,7 @@ pub(super) fn valid_work_point_construction(
 }
 
 /// Whether the inputs of a `WorkPlane` frame are members of its reference
-/// table in table order and of the one form that its placement `refType`
+/// table in table order and of a form that its placement `refType`
 /// reads: for `refType` 3 and 13 sketch-curve selections, whose container
 /// identity starts 16 bytes before the next record; for `refType` 2 and 3
 /// entity selections, each registered as an input selection, with its

@@ -29,7 +29,7 @@ fn compact_angle_planes_turn_about_their_sketch_lines(decoded: &DecodeResult) {
     use cadmpeg_ir::design::construction::{InputReference, Relation};
     use cadmpeg_ir::design::ops::datum::DatumElement;
     use cadmpeg_ir::geometry::InlineSurface;
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::math::Vector3;
 
     let mut references = Vec::new();
     for feature in &decoded.ir().design.features {
@@ -71,14 +71,18 @@ fn compact_angle_planes_turn_about_their_sketch_lines(decoded: &DecodeResult) {
         };
         references.push(*surface.frame().axis());
     }
-    assert_eq!(
-        references,
-        [
-            UnitVector3::Z_AXIS,
-            UnitVector3::Z_AXIS,
-            UnitVector3::Y_AXIS
-        ]
-    );
+    let expected = [
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(0.0, 1.0, 0.0),
+    ];
+    assert_eq!(references.len(), expected.len());
+    for (reference, expected) in references.into_iter().zip(expected) {
+        assert!(
+            (Vector3::from(reference) - expected).norm() < 1e-9,
+            "{reference:?}"
+        );
+    }
     assert!(!decoded.report().losses.iter().any(|loss| {
         loss.code == crate::loss::F3dLossCode::WorkPlaneInputRolesUnchecked.kind()
             && loss.message.contains("refType 3")

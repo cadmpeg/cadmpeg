@@ -406,21 +406,55 @@ fn a_compact_angle_plane_without_a_sketch_line_is_not_checked() {
 }
 
 #[test]
-fn an_oblique_line_at_a_nonzero_angle_states_its_parent_with_an_assumption() {
+fn a_line_in_another_direction_at_a_nonzero_angle_states_its_parent_with_an_assumption() {
     let half = 0.5_f64.sqrt();
     let (sin30, cos30) = (0.5, 0.75_f64.sqrt());
-    let (axis, parent, unchecked) = read_back(compact_plane(
-        [half, 0.0, half],
-        [half, 0.0, -half],
-        30.0_f64.to_radians(),
-        ([-half * cos30, -sin30, half * cos30], START),
-        line(),
-        CURVE,
-    ));
-    assert!(matches!(axis, PickTarget::SketchEntity(_)));
-    assert!(parent.is_some());
-    let note = unchecked.expect("an assumed turn");
-    assert!(note.contains("open item DR-12"), "{note}");
+    for (along, sketch_y, normal, reference) in [
+        (
+            [half, 0.0, half],
+            [half, 0.0, -half],
+            [-half * cos30, -sin30, half * cos30],
+            [-half, 0.0, half],
+        ),
+        (
+            [-1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, sin30, cos30],
+            [0.0, 0.0, 1.0],
+        ),
+    ] {
+        let (axis, parent, unchecked) = read_back(compact_plane(
+            along,
+            sketch_y,
+            30.0_f64.to_radians(),
+            (normal, START),
+            line(),
+            CURVE,
+        ));
+        assert!(matches!(axis, PickTarget::SketchEntity(_)));
+        let (_, measured) = parent.expect("a parent");
+        assert!((measured - vector(reference)).norm() < 1e-9, "{measured:?}");
+        let note = unchecked.expect("an assumed turn");
+        assert!(note.contains("open item DR-12"), "{note}");
+    }
+}
+
+#[test]
+fn the_turn_is_specified_for_the_positive_axis_directions_and_the_zero_angle() {
+    for axis in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
+        let line = vector(axis);
+        for (line, angle, specified) in [
+            (line, 1.0, true),
+            (line.scale(-1.0), 1.0, false),
+            (line.scale(-1.0), 0.0, true),
+        ] {
+            assert_eq!(
+                super::super::line_turn_specified(line, angle, 1e-3),
+                specified,
+                "{line:?} {angle}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -456,4 +490,24 @@ fn a_defined_line_is_read_from_its_solved_value() {
     ));
     assert!(parent.is_some());
     assert!(unchecked.is_none(), "{unchecked:?}");
+}
+
+#[test]
+fn the_plane_that_the_angle_is_measured_from_is_marked_inferred() {
+    let witness = "value.element.value.inputs.1.reference.value.picks.value.0.witness";
+    for (normal, marked) in [([0.0, 0.0, 1.0], true), ([0.0, 1.0, 0.0], false)] {
+        let stated = compact_plane(
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            0.0,
+            (normal, START),
+            line(),
+            CURVE,
+        );
+        assert_eq!(
+            stated.marks.iter().any(|mark| mark.field.ends_with(witness)
+                && mark.exactness == cadmpeg_ir::Exactness::Inferred),
+            marked
+        );
+    }
 }

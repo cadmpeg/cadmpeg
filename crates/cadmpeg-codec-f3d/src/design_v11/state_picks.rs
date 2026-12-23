@@ -45,6 +45,7 @@ use cadmpeg_ir::design::selection::{
     SelectionRule, UnresolvedPick, UnresolvedPickReason, Witness,
 };
 use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{
     InlineCurve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
@@ -782,7 +783,7 @@ fn resolve_inner(
             assumed_datum: std::cell::Cell::new(false),
             assumed_datum_face: std::cell::Cell::new(false),
             offset_parent: OffsetParentState::Unchanged,
-            midway: MidwayState::Unproven,
+            midway: None,
             linear_tolerance,
             angular_tolerance,
             changed: false,
@@ -857,14 +858,25 @@ fn resolve_inner(
                 feature.id
             )));
         }
-        if walker.midway != MidwayState::Unproven {
+        if let Some(bases) = walker.midway {
             proven_midway.push(feature.id.clone());
-        }
-        if walker.midway == MidwayState::ProvenByCandidates {
-            losses.push(F3dLossCode::FeatureDatumReferencedFaceAssumed.note(format!(
-                "feature {}: the plane is midway between the referenced face candidates of its simple datum face recipes that the input state holds; the recipes are assumed to select these faces",
-                feature.id
-            )));
+            for (input, basis) in ["first", "second"].into_iter().zip(bases) {
+                match basis {
+                    FaceBasis::Selected => {}
+                    FaceBasis::Several => {
+                        losses.push(F3dLossCode::FeatureDatumRecipeAssumed.note(format!(
+                            "feature {}: the recipe of the {input} input of the midway plane names several faces, which lie in one plane; the input is assumed to be that plane",
+                            feature.id
+                        )));
+                    }
+                    FaceBasis::Candidates => {
+                        losses.push(F3dLossCode::FeatureDatumReferencedFaceAssumed.note(format!(
+                            "feature {}: the simple datum face recipe of the {input} input of the midway plane selects no face; it is assumed to select its referenced face candidates that the input state holds, which lie in one plane",
+                            feature.id
+                        )));
+                    }
+                }
+            }
         }
         if walker.changed {
             let groups = groups_by_scope
@@ -1675,6 +1687,9 @@ struct OperandSlots<'a> {
     face_operands: HashMap<OperandKey<'a>, Option<&'a [i64]>>,
     /// Every vertex-recipe operand record.
     vertex_operands: HashSet<OperandKey<'a>>,
+    /// Every edge, entity-selection, or vertex operand record, and every body
+    /// operand record that does not name only a face.
+    other_operands: HashSet<OperandKey<'a>>,
     /// Resolved sketch derivation recipe or body sources keyed by `(stream, sketch_ref, member_record)`.
     sketch_derivations: HashMap<OperandKey<'a>, DerivationSlot<'a>>,
     /// Multi-history candidate sketch derivation sources and any single-level
@@ -2135,6 +2150,61 @@ impl<'a> OperandSlots<'a> {
             })
             .collect();
 
+        let edge_keys = records.design_edge_operands.iter().map(|operand| {
+            (
+                &operand.id,
+                operand.scope_record_index,
+                operand.record_index(),
+            )
+        });
+        let edge_identity_keys = records.design_edge_identity_operands.iter().map(|operand| {
+            (
+                &operand.id,
+                operand.scope_record_index,
+                operand.record_index(),
+            )
+        });
+        let entity_keys = records
+            .design_entity_selection_operands
+            .iter()
+            .map(|operand| {
+                (
+                    &operand.id,
+                    operand.scope_record_index,
+                    operand.record_index(),
+                )
+            });
+        let vertex_keys = records
+            .design_edge_treatment_vertex_operands
+            .iter()
+            .map(|operand| {
+                (
+                    &operand.id,
+                    operand.scope_record_index,
+                    operand.recipe.record_index(),
+                )
+            });
+        let body_keys = records
+            .design_body_recipe_operands
+            .iter()
+            .filter(|operand| {
+                operand.resolved_body_slot.is_some() || operand.resolved_face_slot.is_none()
+            })
+            .map(|operand| {
+                (
+                    &operand.id,
+                    operand.scope_record_index,
+                    operand.record_index(),
+                )
+            });
+        let other_operands = edge_keys
+            .chain(edge_identity_keys)
+            .chain(entity_keys)
+            .chain(vertex_keys)
+            .chain(body_keys)
+            .filter_map(|(id, scope, record)| Some((native_stream(id)?, scope, record)))
+            .collect();
+
         let changed_reference_candidates =
             unique(records.design_edge_operands.iter().filter_map(|operand| {
                 Some((
@@ -2162,6 +2232,7 @@ impl<'a> OperandSlots<'a> {
             member_unresolved,
             face_operands,
             vertex_operands,
+            other_operands,
             sketch_derivations: records
                 .sketch_derivations
                 .iter()
@@ -2260,12 +2331,13 @@ impl<'a> OperandSlots<'a> {
         found
     }
 
-    /// The face slots of a record that has only face operands, and whether they
-    /// are the referenced candidates of a recipe that selects no face. `None`
-    /// where the record has an edge, a vertex, or a body operand, or its face
-    /// operands conflict.
+    /// The face slots that the one face operand of a record names, and whether
+    /// they are the referenced candidates of a recipe that selects no face.
+    /// `None` where the record also has an operand of another kind, its face
+    /// operands conflict, or its faces are inferred.
     fn sole_faces(&self, key: OperandKey<'_>) -> Option<(Vec<i64>, bool)> {
-        if self.edges.contains_key(&key)
+        if self.other_operands.contains(&key)
+            || self.edges.contains_key(&key)
             || self.vertices.contains_key(&key)
             || self.faces.get(&key).is_some_and(Option::is_none)
             || self
@@ -2275,8 +2347,8 @@ impl<'a> OperandSlots<'a> {
         {
             return None;
         }
-        if let Some((_, slots, _)) = self.resolve(key, ExpectedKind::Face) {
-            return Some((slots, false));
+        if let Some((_, slots, inferred)) = self.resolve(key, ExpectedKind::Face) {
+            return (!inferred).then_some((slots, false));
         }
         Some((self.datum_face_candidates.get(&key)?.clone()?, true))
     }
@@ -2968,6 +3040,11 @@ enum BaseTopoLayer<'a> {
 struct TopoIndex<'a> {
     base: BaseTopoLayer<'a>,
     overlay: OverlayTopoLayer,
+    /// Every plane, or `None` for another geometry, of each surface that two
+    /// states store differently.
+    restated_planes: FastMap<String, Vec<Option<PlaneSurface>>>,
+    /// Every surface of each face that two states store on different surfaces.
+    restated_surfaces: FastMap<String, Vec<SurfaceId>>,
 }
 
 impl<'a> TopoIndex<'a> {
@@ -2979,11 +3056,93 @@ impl<'a> TopoIndex<'a> {
         Self {
             base,
             overlay: OverlayTopoLayer::default(),
+            restated_planes: FastMap::default(),
+            restated_surfaces: FastMap::default(),
         }
     }
 
     fn record_topology(&mut self, topology: &Topology) {
+        for surface in &topology.surfaces {
+            let id = surface.id.as_str();
+            let Some(held) = self.surface_plane(id) else {
+                continue;
+            };
+            let plane = surface.geometry.solved().and_then(solved_plane);
+            if held != plane {
+                self.restated_planes
+                    .entry(id.to_owned())
+                    .or_default()
+                    .extend([held, plane]);
+            }
+        }
+        for face in &topology.faces {
+            let Some(held) = self
+                .face_surface(face.id.as_str())
+                .filter(|held| **held != face.surface)
+                .cloned()
+            else {
+                continue;
+            };
+            self.restated_surfaces
+                .entry(face.id.as_str().to_owned())
+                .or_default()
+                .extend([held, face.surface.clone()]);
+        }
         self.overlay.record_topology(topology);
+    }
+
+    /// The plane of the stored surface `surface`, or an inner `None` where it
+    /// has another geometry.
+    fn surface_plane(&self, surface: &str) -> Option<Option<PlaneSurface>> {
+        if let Some(inline) = self.overlay.surfaces.get(surface) {
+            return Some(match inline {
+                InlineSurface::Plane(plane) => Some(*plane),
+                _ => None,
+            });
+        }
+        match &self.base {
+            BaseTopoLayer::Borrowed(b) => b.surfaces.get(surface).map(|(s, _)| solved_plane(s)),
+            BaseTopoLayer::Shared(s) => s.surfaces.get(surface).map(|(s, _)| solved_plane(s)),
+        }
+    }
+
+    fn face_surface(&self, face: &str) -> Option<&SurfaceId> {
+        if let Some(topo) = self.overlay.faces.get(face) {
+            return Some(&topo.surface);
+        }
+        match &self.base {
+            BaseTopoLayer::Borrowed(b) => b.faces.get(face).map(|face| &face.surface),
+            BaseTopoLayer::Shared(s) => s.faces.get(face).map(|face| &face.surface),
+        }
+    }
+
+    /// The origin and unit normal of the plane of `face` in every state that
+    /// stores the face or its surface. `None` where one of them is no plane.
+    fn face_planes(
+        &self,
+        face: &FaceId,
+    ) -> Option<Vec<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)>> {
+        let surfaces = match self.restated_surfaces.get(face.as_str()) {
+            Some(surfaces) => surfaces.iter().collect(),
+            None => vec![self.face_surface(face.as_str())?],
+        };
+        let mut planes = Vec::new();
+        for surface in surfaces {
+            match self.restated_planes.get(surface.as_str()) {
+                Some(restated) => planes.extend(restated.iter().copied()),
+                None => planes.push(self.surface_plane(surface.as_str())?),
+            }
+        }
+        planes
+            .into_iter()
+            .map(|plane| {
+                let plane = plane?;
+                Some((
+                    plane.origin().get(),
+                    cadmpeg_ir::math::Vector3::from(*plane.frame().axis()),
+                ))
+            })
+            .collect()
     }
 
     fn point_pos(&self, point: &str) -> Option<FinitePoint3> {
@@ -4460,15 +4619,16 @@ enum OffsetParentState {
     Resolved,
 }
 
-/// Whether the solved frame of the plane of the feature lies midway between its
-/// two inputs.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum MidwayState {
-    Unproven,
-    Proven,
-    /// Proven by several referenced face candidates of a recipe that selects no
-    /// face.
-    ProvenByCandidates,
+/// What makes the faces that prove one input of a midway plane the faces of
+/// that input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FaceBasis {
+    /// The pick resolves to them, or its recipe names one.
+    Selected,
+    /// The recipe names several faces, which lie in one plane.
+    Several,
+    /// The recipe selects no face; they are its referenced candidates.
+    Candidates,
 }
 
 struct FeatureWalker<'a, 'b> {
@@ -4497,7 +4657,7 @@ struct FeatureWalker<'a, 'b> {
     assumed_datum: std::cell::Cell<bool>,
     assumed_datum_face: std::cell::Cell<bool>,
     offset_parent: OffsetParentState,
-    midway: MidwayState,
+    midway: Option<[FaceBasis; 2]>,
     linear_tolerance: f64,
     angular_tolerance: f64,
     changed: bool,
@@ -5547,44 +5707,37 @@ impl FeatureWalker<'_, '_> {
         true
     }
 
-    /// Whether the solved frame of `plane` lies midway between its two inputs:
-    /// the faces that each pick of its one `Midway` input selects in the input
-    /// state lie in one plane, the planes of the two picks differ, and each is
-    /// the mirror image of the other in the solved plane, within the document
-    /// tolerances.
+    /// What proves each of the two inputs of `plane`, where its solved frame
+    /// lies midway between them: the faces that each pick of its one `Midway`
+    /// input selects in the input state lie in one plane, the planes of the two
+    /// picks differ, and each is the mirror image of the other in the solved
+    /// plane, within the document tolerances.
     fn midway(
         &self,
         plane: &Construction<cadmpeg_ir::design::construction::kinds::Plane>,
-    ) -> MidwayState {
+    ) -> Option<[FaceBasis; 2]> {
         use cadmpeg_ir::design::construction::{InputReference, Relation, Subject};
         use cadmpeg_ir::math::Vector3;
 
         let (Some(solved), [input]) = (&plane.resolved, plane.inputs.as_slice()) else {
-            return MidwayState::Unproven;
+            return None;
         };
-        if input
-            .role
-            .as_ref()
-            .is_none_or(|role| role.subject != Subject::Whole || role.relation != Relation::Midway)
-        {
-            return MidwayState::Unproven;
+        let role = input.role.as_ref()?;
+        if role.subject != Subject::Whole || role.relation != Relation::Midway {
+            return None;
         }
         let Some(InputReference::Picks(selection)) = &input.reference else {
-            return MidwayState::Unproven;
+            return None;
         };
         let Picks::Named(members) = &selection.picks else {
-            return MidwayState::Unproven;
+            return None;
         };
         let [first, second] = members.as_slice() else {
-            return MidwayState::Unproven;
+            return None;
         };
         let stored = self.states.anchored_states(self.feature, &selection.at);
-        let (Some((first, first_candidates)), Some((second, second_candidates))) = (
-            self.selected_plane(&stored, first),
-            self.selected_plane(&stored, second),
-        ) else {
-            return MidwayState::Unproven;
-        };
+        let (first, first_basis) = self.selected_plane(&stored, first)?;
+        let (second, second_basis) = self.selected_plane(&stored, second)?;
         let (origin, normal) = (solved.origin.get(), Vector3::from(solved.normal));
         let to_first = Vector3::new(
             first.0.x - origin.x,
@@ -5595,13 +5748,8 @@ impl FeatureWalker<'_, '_> {
             first.0.translated(normal, -2.0 * to_first.dot(normal)),
             first.1 - normal.scale(2.0 * first.1.dot(normal)),
         );
-        if self.same_plane(first, second) || !self.same_plane(mirrored, second) {
-            MidwayState::Unproven
-        } else if first_candidates || second_candidates {
-            MidwayState::ProvenByCandidates
-        } else {
-            MidwayState::Proven
-        }
+        (!self.same_plane(first, second) && self.same_plane(mirrored, second))
+            .then_some([first_basis, second_basis])
     }
 
     /// Whether two planes, each a point and a unit normal, are one plane
@@ -5622,19 +5770,21 @@ impl FeatureWalker<'_, '_> {
     }
 
     /// The one plane, as a point and a unit normal, that holds every face
-    /// which `pick` selects in the states `stored`, and whether these faces are
-    /// the candidates of a recipe that selects no face. A candidate that no
-    /// state holds is not counted. `None` where a selected slot names no face
-    /// or more than one face of a state, a face is not planar, the face
-    /// operands of the record conflict, or the record of the pick also has an
-    /// edge, a vertex, or a body operand.
+    /// which `pick` selects in the states `stored`, and what makes them the
+    /// faces of the pick. A candidate that no state holds is not counted.
+    /// `None` where a selected slot names no face or more than one face of a
+    /// state, a face is not planar in every state that stores it, or
+    /// `OperandSlots::sole_faces` refuses the record of the pick.
     fn selected_plane(
         &self,
         stored: &[&LiveState],
         pick: &Picked,
-    ) -> Option<((cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3), bool)> {
+    ) -> Option<(
+        (cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3),
+        FaceBasis,
+    )> {
         let mut faces = Vec::new();
-        let mut candidates = false;
+        let mut basis = FaceBasis::Selected;
         if let Some(resolved) = &pick.resolved {
             for entity in resolved {
                 let EntityRef::Face(face) = entity else {
@@ -5651,21 +5801,23 @@ impl FeatureWalker<'_, '_> {
                 self.scope_record_index,
                 integer_native_record(pick)?,
             );
-            let (slots, from_candidates) = self.slots.sole_faces(key)?;
-            candidates = from_candidates;
+            let (slots, candidates) = self.slots.sole_faces(key)?;
+            if candidates {
+                basis = FaceBasis::Candidates;
+            } else if slots.len() > 1 {
+                basis = FaceBasis::Several;
+            }
             for slot in slots {
-                if self.states.slot_entities(
-                    stored,
-                    self.prefix,
-                    self.brep_source,
-                    EntityKind::Face,
-                    slot,
-                ) == 0
+                if candidates
+                    && self.states.slot_entities(
+                        stored,
+                        self.prefix,
+                        self.brep_source,
+                        EntityKind::Face,
+                        slot,
+                    ) == 0
                 {
-                    if candidates {
-                        continue;
-                    }
-                    return None;
+                    continue;
                 }
                 let EntityRef::Face(face) = self.states.match_slot(
                     stored,
@@ -5680,16 +5832,14 @@ impl FeatureWalker<'_, '_> {
                 faces.push(face);
             }
         }
-        let (first, rest) = faces.split_first()?;
-        let plane = self.states.topo.face_oriented_plane(first)?;
+        let mut planes = Vec::new();
+        for face in &faces {
+            planes.extend(self.states.topo.face_planes(face)?);
+        }
+        let (&plane, rest) = planes.split_first()?;
         rest.iter()
-            .all(|face| {
-                self.states
-                    .topo
-                    .face_oriented_plane(face)
-                    .is_some_and(|other| self.same_plane(plane, other))
-            })
-            .then_some((plane, candidates))
+            .all(|&other| self.same_plane(plane, other))
+            .then_some((plane, basis))
     }
 
     fn construction<K: ConstructionKind>(
@@ -7097,6 +7247,13 @@ fn solved_curve_to_inline(curve: &SolvedCurveGeometry) -> Option<InlineCurve> {
         SolvedCurveGeometry::Degenerate(_)
         | SolvedCurveGeometry::Composite { .. }
         | SolvedCurveGeometry::Unknown { .. } => None,
+    }
+}
+
+fn solved_plane(surface: &SolvedSurfaceGeometry) -> Option<PlaneSurface> {
+    match surface {
+        SolvedSurfaceGeometry::Plane(plane) => Some(*plane),
+        _ => None,
     }
 }
 
