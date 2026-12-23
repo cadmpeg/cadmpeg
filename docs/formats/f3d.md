@@ -3602,7 +3602,36 @@ The type table can also register the types below with a nonempty entity-ID run. 
 | `BFB592FE-03DD-4DAA-A4AC-14D02ABB672A` | `5662F619-2281-4AD9-93DC-1FCFDA1062E7` | 0 | `Fusion` |
 | `CAEC057F-5A9D-4FBE-B0E2-1C97BF6567FF` | `804A1AC8-DCA8-4204-AED5-1E64BE8B7CAB` | 0 | `Scene` |
 
-**Feature item tail.** The tail of a timeline item's parameter scope starts after the LP-UTF16 feature-family name and ends at the paired header. Every `Sketch` and `Extrude` item of a stream whose MetaStream serializer magic is `1234` stores the 78-byte tail. The same items of a plain-reference stream with any other serializer magic, after which the MetaStream header stores one further u32, store the 77-byte tail. The 196-byte tail is the typed-reference parameter-scope tail of §3.1 and stores each reference as a 51-byte typed reference. Each later offset moves by `2L` after a custom label of `L` code units.
+**Feature scope base block.** The type of a feature scope has `A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB` in its chain of base types. The bases of that type include `E8BDB9D4-2E39-405C-B05E-E2206AD3F125` and `A0A15D26-1F3B-4120-A3F1-9CDDA189AB74`. The type table of the stream has one row for each of the three, with add-in name `Fusion`. The members of these base types end the primary record of the scope. Their versions select the fields of this block; the frame length, the scope class and the serializer magic do not.
+
+| Field, in stored order | Type | Stored |
+|---|---|---|
+| occurrence key | LP-UTF16 GUID | always |
+| zero bytes | 1 × u8, or 3 × u8 | one for `A2052F46` version 1, three for versions 3 and 4 |
+| ordered reference count, then the ordered references | u32, references | always |
+| current history-state identity, `0xffffffff` for null | u32 | always |
+| feature-family name; an item without a family name stores the code-unit count `0` | LP-UTF16 | always |
+| family ordinal | u32 | always |
+| `0` | u32 | always |
+| custom label, empty for none | LP-UTF16 | always |
+| associated reference count, then the associated references | u32, references | always |
+| state bytes | 3 × u8 | always |
+| tracked-results table | reference | always |
+| nullable reference to a record of type `074F9459-89C2-4B7D-8AB4-DCE67AE944FE`, version 1 | reference | `A2052F46` version 4 |
+| preceding history-state identity, `0xffffffff` for null | u32 | always |
+| evaluation epoch | u32 | always |
+| evaluation duration | f64 | always |
+| second evaluation epoch | u32 | `E8BDB9D4` version 3 |
+| item-tail companion | reference | always |
+| `1` | u8 | `A0A15D26` version 2 |
+| no-result flag, rolled-back flag | 2 × u8 | always |
+| record-timestamp table | reference | always |
+| nullable reference to a timeline item; it names the scope itself when the associated reference count is not `0` | reference | always |
+| `0` | u8 | always |
+
+The version sets are `A2052F46` 1 with `E8BDB9D4` 2 or 3 and `A0A15D26` 1; `A2052F46` 3 or 4 with `E8BDB9D4` 3 and `A0A15D26` 1; and `A2052F46` 4 with `E8BDB9D4` 3 and `A0A15D26` 2. A null reference is one zero byte. A reference that is not null is `01`, the u64 record index and two zero bytes, or the inline-typed form with the type GUID of the record before the two zero bytes. No version of these base types selects the inline-typed form; each reference states its own form. A scope of `A2052F46` version 4 stores no inline-typed reference in this block.
+
+**Feature item tail.** The tail of a timeline item's parameter scope starts after the LP-UTF16 feature-family name and ends at the paired header. It is the end of the feature scope base block. With an empty label, no associated references and both nullable references null, it is 78 bytes for `A2052F46` version 4 with `A0A15D26` version 2, and 77 bytes for `A2052F46` version 4 with `A0A15D26` version 1. The 196-byte tail is the typed-reference parameter-scope tail of §3.1 and stores each reference as a 51-byte typed reference. Each later offset moves by `2L` after a custom label of `L` code units.
 
 | Field | Type | 78-byte tail | 77-byte tail | 196-byte tail |
 |---|---|---|---|---|
