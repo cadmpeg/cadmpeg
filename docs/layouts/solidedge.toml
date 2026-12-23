@@ -7854,6 +7854,132 @@ size = 64
 note = "The bytes after the count are not read."
 
 [[record]]
+name = "reference_engine"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/embedded.rs"
+section = "9.17"
+anchor = "`CLSID_JReferenceEngine` object of the assembly names it:"
+size = 12
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "§9.17 states no field before `site` at these bytes."
+
+[[record.field]]
+name = "site"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` identifier of the `CLSID_JSite` object of the embedded document |"
+
+[[record]]
+name = "weld_part_tail"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/embedded.rs"
+section = "9.17"
+anchor = "The external reference is at this offset after the name:"
+size = 44
+
+[[record.gap]]
+offset = 0
+size = 40
+note = "§9.17 states no field before `reference` at these bytes."
+
+[[record.field]]
+name = "reference"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "| 40 | `u32` identifier of the `CLSID_JExtRefObject` object |"
+
+[[record]]
+name = "external_reference"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/embedded.rs"
+section = "9.17"
+anchor = "A `CLSID_JExtRefObject` object that such a part names stores:"
+size = 160
+
+[[record.gap]]
+offset = 0
+size = 20
+note = "§9.17 states no field before `node` at these bytes."
+
+[[record.field]]
+name = "node"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "| 20 | `u32` identifier of the `CLSID_JInterPartNode` object of the assembly |"
+
+[[record.gap]]
+offset = 24
+size = 32
+note = "§9.17 states no field before `rotation` at these bytes."
+
+[[record.field]]
+name = "rotation"
+offset = 56
+type = "f64[9]"
+source = "spec"
+anchor = "| 56 | nine `f64`: the rotation of the occurrence, row-major |"
+
+[[record.field]]
+name = "translation"
+offset = 128
+type = "f64[3]"
+source = "spec"
+anchor = "| 128 | three `f64`: the translation of the occurrence, in metres |"
+
+[[record.field]]
+name = "unit"
+offset = 152
+type = "f64"
+value = 1.0
+source = "spec"
+anchor = "| 152 | `f64` `1` |"
+
+[[record]]
+name = "inter_part_node"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/embedded.rs"
+section = "9.17"
+anchor = "The rotation and translation have the convention of §9.2."
+size = 72
+
+[[record.gap]]
+offset = 0
+size = 20
+note = "§9.17 states no field before `occurrence` at these bytes."
+
+[[record.field]]
+name = "occurrence"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "| 20 | `u32` identifier of the `CLSID_JAsmReference` object |"
+
+[[record.field]]
+name = "reference"
+offset = 24
+type = "u32"
+source = "spec"
+anchor = "| 24 | `u32` identifier of the `CLSID_JExtRefObject` object of the embedded document |"
+
+[[record.gap]]
+offset = 28
+size = 40
+note = "§9.17 states no field before `occurrence_repeat` at these bytes."
+
+[[record.field]]
+name = "occurrence_repeat"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "| 68 | `u32` identifier of the `CLSID_JAsmReference` object again |"
+
+[[record]]
 name = "spline_edge"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/proxy.rs"

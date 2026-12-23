@@ -357,6 +357,14 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Need.** Save one feature with one closed profile, then with two disconnected closed profiles. Save separate copies with only the depth changed and with only one profile changed. Save one sketch with two loops. Save two nested profiles, two profiles whose chains close only together, and two profiles that cross. Reopen each save, compare the profile references and shifted parameter slots, and compare the native and STEP regions to establish the combination and loop rules.
 
+### DR-1286. Result of an assembly feature
+
+**Question.** Which bodies does an occurrence show after an assembly feature operates on it?
+
+**Known.** Section 9.17 states the embedded document, its body copies and the links from a copy to its occurrence. Each copy has a cutout feature after it in the embedded document. A saved copy can have the same vertices as the body of the referenced document. The decoder reads the copy as the body that the occurrence shows and charges `assembly.instance-body-assumed`. It does not read the assembly feature, its participants or its saved status.
+
+**Need.** Save an assembly of two occurrences with one cutout through both parts, then a copy with the cutout suppressed and a copy with only one part selected. Save each again after one part file changes. Export each save, and compare the exported solids with the primary partition of the embedded document, its delta stream and the status fields of the assembly feature.
+
 ### DR-3806. Reference-plane parent constraints
 
 **Question.** Which constraints does the reference-plane construction selector apply to its parents?
