@@ -39,7 +39,7 @@ use crate::resolved_features::datums::Datums;
 use crate::resolved_features::extrusion_start::StartCondition;
 use crate::resolved_features::terminations::StartOffset;
 use crate::resolved_features::terminations::{
-    EndSpec, FaceCondition, FaceReference, SecondDirection, Termination, WalkedFace,
+    EndSpec, FaceCondition, FaceReference, SecondDirection, SecondEnd, Termination, WalkedFace,
 };
 
 const EPS_VALUE: f64 = 1.0e-12;
@@ -499,6 +499,46 @@ fn a_face_start_takes_its_face_as_the_origin() {
     let unread = start(None);
     assert_eq!(unread.extrude.origin, None);
     assert!(unread.unread("where an extrude starts"));
+}
+
+/// A blind second direction with no dimension ends on the start plane, also
+/// where the first direction takes the one dimension of the feature.
+#[test]
+fn a_blind_second_direction_without_a_dimension_ends_on_the_start_plane() {
+    let two = |first: Termination, dimensions: &[(&'static str, &str)]| {
+        boss(dimensions, None, |objects, record| {
+            objects.end_specs.insert(
+                record.to_owned(),
+                EndSpec {
+                    outside: false,
+                    start: Some(StartCondition::ProfilePlane),
+                    termination: Some(first),
+                    reversed: Some(false),
+                    travel: None,
+                    start_offset: None,
+                    start_face: None,
+                    start_entity: None,
+                    second: Some(SecondEnd::Read(Termination::Blind { depth_m: None })),
+                },
+            );
+        })
+    };
+    let next = two(Termination::ThroughNext, &[]);
+    assert_eq!(ends(&next), (&Limit::AtOrigin, &Limit::Next));
+    assert!(next.noted(SldprtLossCode::DesignExtrudeSecondDepthAssumed));
+
+    let sized = two(Termination::Blind { depth_m: None }, &[("D1", "10")]);
+    assert!(matches!(ends(&sized), (Limit::AtOrigin, end) if sized.holds(end, "D1")));
+    assert!(sized.noted(SldprtLossCode::DesignExtrudeSecondDepthAssumed));
+
+    let both = two(
+        Termination::Blind { depth_m: None },
+        &[("D1", "10"), ("D2", "4")],
+    );
+    assert!(
+        matches!(ends(&both), (start, end) if both.holds(start, "D2") && both.holds(end, "D1"))
+    );
+    assert!(!both.noted(SldprtLossCode::DesignExtrudeSecondDepthAssumed));
 }
 
 #[test]

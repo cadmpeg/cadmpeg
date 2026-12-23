@@ -889,7 +889,7 @@ impl Reader<'_> {
                     );
                     let start = self.end(second, 1, !sized, native_options);
                     let blind = matches!(second, Termination::Blind { depth_m: None });
-                    if start.is_none() && blind && !sized {
+                    if start.is_none() && blind {
                         self.out.extrudes.second_depth.push(self.feature.id.clone());
                         self.inferred("definition.operation.value.span");
                         Some(Limit::AtOrigin)
