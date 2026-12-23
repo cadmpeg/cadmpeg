@@ -262,11 +262,7 @@ mod tests {
             &[(&[0xff; 4], "THRU_CURVE", branch)],
             &[],
         );
-        let file = crate::test_support::test_prt::prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            payload,
-        )]);
-        crate::container::scan_bytes(file).expect("synthetic THRU_CURVE branch group container")
+        crate::test_support::test_prt::ug_part_container(payload)
     }
 
     #[test]

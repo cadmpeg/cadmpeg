@@ -620,25 +620,15 @@ mod tests {
         }
     }
     fn object(
-        _id: &str,
+        id: &str,
         name: &str,
         parent: Option<&str>,
-        mut payload: ObjectPayload,
+        payload: ObjectPayload,
         offset: usize,
     ) -> ObjectRecord {
-        if let ObjectPayload::Array { elements, .. } = &mut payload {
-            for element in elements {
-                *element = crate::legacy::object_node_id(fixture_offset(element));
-            }
-        }
         ObjectRecord {
-            name: name.to_string(),
-            attribute_id: 0,
-            scope_offset: 0,
-            parent: parent.map(fixture_offset),
-            depth: 0,
-            payload,
             offset,
+            ..crate::test_support::object(id, name, parent, payload)
         }
     }
 

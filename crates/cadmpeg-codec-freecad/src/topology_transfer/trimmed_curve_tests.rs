@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Placed edges on trimmed curves, and on trims of trimmed curves.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::{Codec, DecodeOptions};
-
-use crate::test_support::test_archive::{archive_entries, assert_valid_document};
-use crate::FcstdCodec;
+use crate::test_support::test_archive::{assert_valid_document, decode_entries};
 
 /// Reads one edge on `curve` over `range`, in a shape with a location, and
 /// checks that its carrier meets both of its stored vertices.
@@ -39,13 +34,11 @@ Wi 1001000 +3 0 *
 Co 1001000 +2 1 *
 +1 0 *"
     );
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("Shape.brp", brep.as_bytes()),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("placed trimmed curve");
+    ])
+    .expect("placed trimmed curve");
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.edges.len(), 1);
     let edge = &geometry.edges[0];

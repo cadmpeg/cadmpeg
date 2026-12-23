@@ -370,16 +370,21 @@ fn compressed_created_plane_query_retains_stored_sketch_attachment() {
     );
 }
 
-fn matrix_bundle(matrix: &Value) -> Vec<u8> {
+/// The offset bundle with `response` as its stored sketch response.
+fn sketch_response_bundle(response: &[u8]) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new_append(Cursor::new(offset_bundle(false, "OFFSET"))).unwrap();
     zip.start_file(
         "partstudios/studio/sketches.json",
         zip::write::SimpleFileOptions::default(),
     )
     .unwrap();
-    let response = json!({"sketches":[{"featureId":"Base sketch", "sketchMatrix":matrix}]});
-    zip.write_all(&json::to_vec(&response).unwrap()).unwrap();
+    zip.write_all(response).unwrap();
     zip.finish().unwrap().into_inner()
+}
+
+fn matrix_bundle(matrix: &Value) -> Vec<u8> {
+    let response = json!({"sketches":[{"featureId":"Base sketch", "sketchMatrix":matrix}]});
+    sketch_response_bundle(&json::to_vec(&response).unwrap())
 }
 
 #[test]
@@ -536,15 +541,7 @@ fn unreadable_and_stale_sketch_responses_are_given_up_and_duplicates_kept() {
             true,
         ),
     ] {
-        let mut zip =
-            zip::ZipWriter::new_append(Cursor::new(offset_bundle(false, "OFFSET"))).unwrap();
-        zip.start_file(
-            "partstudios/studio/sketches.json",
-            zip::write::SimpleFileOptions::default(),
-        )
-        .unwrap();
-        zip.write_all(&data).unwrap();
-        let bytes = zip.finish().unwrap().into_inner();
+        let bytes = sketch_response_bundle(&data);
         let (model, report) = read(&bytes).unwrap();
         assert_eq!(design_kinds(&model), ["datum", "sketch", "extrude"]);
         let decoded = crate::test_support::review::decode(&bytes);
@@ -648,16 +645,10 @@ fn malformed_stored_matrices_keep_the_support_frame_with_named_assumption() {
             "wrong-id" => row["featureId"] = json!("another-sketch"),
             _ => {}
         }
-        let mut zip =
-            zip::ZipWriter::new_append(Cursor::new(offset_bundle(false, "OFFSET"))).unwrap();
-        zip.start_file(
-            "partstudios/studio/sketches.json",
-            zip::write::SimpleFileOptions::default(),
-        )
+        let (model, report) = read(&sketch_response_bundle(
+            &json::to_vec(&json!({"sketches":[row]})).unwrap(),
+        ))
         .unwrap();
-        zip.write_all(&json::to_vec(&json!({"sketches":[row]})).unwrap())
-            .unwrap();
-        let (model, report) = read(&zip.finish().unwrap().into_inner()).unwrap();
         assert_support_frame_kept(&model, case);
         assert!(
             has_loss(
@@ -686,19 +677,12 @@ fn absent_sketch_response_keeps_the_support_frame_with_named_assumption() {
 
 #[test]
 fn sketch_response_microversion_must_match_the_bundle() {
-    let mut zip = zip::ZipWriter::new_append(Cursor::new(offset_bundle(false, "OFFSET"))).unwrap();
-    zip.start_file(
-        "partstudios/studio/sketches.json",
-        zip::write::SimpleFileOptions::default(),
-    )
-    .unwrap();
     let matrix = [
         0.0, -1.0, 0.0, 0.002, 1.0, 0.0, 0.0, 0.003, 0.0, 0.0, 1.0, 0.007, 0.0, 0.0, 0.0, 1.0,
     ];
     let response = json!({"sourceMicroversion":"another-microversion",
         "sketches":[{"featureId":"Base sketch","sketchMatrix":matrix}]});
-    zip.write_all(&json::to_vec(&response).unwrap()).unwrap();
-    let (model, report) = read(&zip.finish().unwrap().into_inner()).unwrap();
+    let (model, report) = read(&sketch_response_bundle(&json::to_vec(&response).unwrap())).unwrap();
     assert_support_frame_kept(&model, "wrong-microversion");
     // cadmpeg reports a stale member as unreadable and retains its bytes.
     assert!(has_loss(
@@ -711,15 +695,8 @@ fn sketch_response_microversion_must_match_the_bundle() {
 
 #[test]
 fn sketch_response_row_count_is_bounded() {
-    let mut zip = zip::ZipWriter::new_append(Cursor::new(offset_bundle(false, "OFFSET"))).unwrap();
-    zip.start_file(
-        "partstudios/studio/sketches.json",
-        zip::write::SimpleFileOptions::default(),
-    )
-    .unwrap();
     let response = json!({"sketches":vec![json!({}); crate::reader::ROWS + 1]});
-    zip.write_all(&json::to_vec(&response).unwrap()).unwrap();
-    let (model, report) = read(&zip.finish().unwrap().into_inner()).unwrap();
+    let (model, report) = read(&sketch_response_bundle(&json::to_vec(&response).unwrap())).unwrap();
     assert_support_frame_kept(&model, "row-limit");
     assert!(has_loss(
         &report,

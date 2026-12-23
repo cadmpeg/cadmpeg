@@ -755,10 +755,10 @@ fn enum_property(ordinal: u32, family: PmDcFeatureEnumFamily, value: u16) -> PmD
 }
 
 fn plane_surface(ordinal: u32) -> PmDcFeatureProperty {
-    plane_surface_with(ordinal, None)
+    plane_surface_with(ordinal, None, 4.0)
 }
 
-fn plane_surface_with(ordinal: u32, extension: Option<u32>) -> PmDcFeatureProperty {
+fn plane_surface_with(ordinal: u32, extension: Option<u32>, z: f64) -> PmDcFeatureProperty {
     let mut surface = test_property(
         ordinal,
         PmDcFeaturePropertyKind::PlaneSurface {
@@ -767,7 +767,7 @@ fn plane_surface_with(ordinal: u32, extension: Option<u32>) -> PmDcFeatureProper
             state: 1,
             surface_form: PLANE_SURFACE_FORM,
             value: 0,
-            origin: reals([0.0, 0.0, 4.0]),
+            origin: reals([0.0, 0.0, z]),
             u_axis: reals([1.0, 0.0, 0.0]),
             v_axis: reals([0.0, 1.0, 0.0]),
         },
@@ -1591,7 +1591,7 @@ fn face_target_requires_a_zero_surface_extension() {
             &[(13, 20), (18, 21)],
             vec![
                 test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
-                plane_surface_with(21, extension),
+                plane_surface_with(21, extension, 4.0),
             ],
         )
     };

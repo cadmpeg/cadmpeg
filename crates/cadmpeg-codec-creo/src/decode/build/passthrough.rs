@@ -372,10 +372,11 @@ pub(super) fn emit_legacy_arenas(
 
 #[cfg(test)]
 mod tests {
-    use super::preserve_passthrough_sections;
+    use super::{
+        preserve_passthrough_sections, ArenaClass, BTreeSet, ContainerScan, UnknownRecord,
+    };
 
-    #[test]
-    fn passthrough_section_becomes_unknown_record() {
+    fn scan_with_visibgeom_section() -> ContainerScan<'static> {
         let mut scan = crate::test_support::empty_container_scan();
         scan.framing.data = vec![0u8; 48].into();
         scan.framing.sections.push(
@@ -383,10 +384,20 @@ mod tests {
                 .expect("section extent")
                 .section,
         );
-        let records = crate::decode::with_service_context(|ctx| {
-            preserve_passthrough_sections(ctx, &scan, &mut cadmpeg_ir::AnnotationBuilder::new())
+        scan
+    }
+
+    fn preserved(scan: &ContainerScan<'_>) -> Vec<(UnknownRecord, BTreeSet<ArenaClass>)> {
+        crate::decode::with_service_context(|ctx| {
+            preserve_passthrough_sections(ctx, scan, &mut cadmpeg_ir::AnnotationBuilder::new())
         })
-        .expect("preserve the passthrough sections");
+        .expect("preserve the passthrough sections")
+    }
+
+    #[test]
+    fn passthrough_section_becomes_unknown_record() {
+        let scan = scan_with_visibgeom_section();
+        let records = preserved(&scan);
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].0.id().as_str(), "creo:VisibGeom:section#0");
         assert_eq!(
@@ -397,13 +408,7 @@ mod tests {
 
     #[test]
     fn a_section_that_would_not_expand_can_hold_model_or_design_content() {
-        let mut scan = crate::test_support::empty_container_scan();
-        scan.framing.data = vec![0u8; 48].into();
-        scan.framing.sections.push(
-            crate::container::Section::scan("ND:0:VisibGeom:0".to_owned(), 0, 48, None, &[0u8; 48])
-                .expect("section extent")
-                .section,
-        );
+        let mut scan = scan_with_visibgeom_section();
         scan.framing
             .expansion_losses
             .push(crate::container::SectionExpansionLoss {
@@ -411,10 +416,7 @@ mod tests {
                 message: "truncated compressed payload".to_owned(),
                 cause: cadmpeg_ir::unknown::part::Cause::Unreadable,
             });
-        let records = crate::decode::with_service_context(|ctx| {
-            preserve_passthrough_sections(ctx, &scan, &mut cadmpeg_ir::AnnotationBuilder::new())
-        })
-        .expect("preserve the passthrough sections");
+        let records = preserved(&scan);
         assert_eq!(records.len(), 1);
         assert_eq!(
             records[0].1,

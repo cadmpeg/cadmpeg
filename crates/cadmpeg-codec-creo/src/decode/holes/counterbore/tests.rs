@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::circle_curve;
 use crate::test_support::curve_topology_row;
 use crate::test_support::dimension_table;
 use crate::test_support::feature_entity_table;
@@ -9,10 +10,7 @@ use crate::test_support::z_outline_plane;
 use crate::test_support::{cylinder_geometry, model_surface, plane_geometry};
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-};
-use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 
 /// The one circular boundary of a source cylinder, or `None` for none or several.
@@ -57,20 +55,7 @@ fn boundary_scan() -> crate::container::ContainerScan<'static> {
 }
 
 fn boundary_circle() -> cadmpeg_ir::geometry::Curve {
-    cadmpeg_ir::geometry::Curve {
-        parameter_range: None,
-        id: CurveId::mint("creo:visibgeom:curve#11".to_string()).expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-            )
-            .expect("valid CircleCurve fixture"),
-        )),
-        source_object: None,
-    }
+    circle_curve(11, [0.0, 0.0, 0.0], 1.0, [1.0, 0.0, 0.0])
 }
 
 fn model_plane(origin: [f64; 3]) -> cadmpeg_ir::geometry::Surface {
@@ -471,18 +456,7 @@ fn second_boundary_scan() -> crate::container::ContainerScan<'static> {
 }
 
 fn second_boundary_circle() -> cadmpeg_ir::geometry::Curve {
-    let mut curve = boundary_circle();
-    curve.id = CurveId::mint("creo:visibgeom:curve#12".to_string()).expect("identity grammar");
-    curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 2.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .expect("valid CircleCurve fixture"),
-    ));
-    curve
+    circle_curve(12, [0.0, 0.0, 2.0], 1.0, [1.0, 0.0, 0.0])
 }
 
 #[test]
@@ -566,21 +540,6 @@ fn end_circles_refuse_other_circle_counts() {
     assert!(super::counterbore_end_circles(&[], &[], 1.0).is_none());
 }
 
-fn circle_curve(id: u32, center: [f64; 3], radius: f64) -> cadmpeg_ir::geometry::Curve {
-    let mut curve = boundary_circle();
-    curve.id = CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar");
-    curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(center[0], center[1], center[2]),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            radius,
-        )
-        .expect("valid CircleCurve fixture"),
-    ));
-    curve
-}
-
 fn plane_row(id: u32) -> crate::surface::SurfaceRow {
     surface_row(id, crate::surface::SurfaceKind::Plane, 0, 0)
 }
@@ -607,9 +566,10 @@ fn two_edges_on_one_plane_with_different_centers_give_no_circles() {
         .topology_rows
         .push(curve_topology_row(13, 42, [2, 1]));
     let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.geometry
-        .curves
-        .extend([boundary_circle(), circle_curve(13, [0.5, 0.0, 0.0], 1.0)]);
+    ir.geometry.curves.extend([
+        boundary_circle(),
+        circle_curve(13, [0.5, 0.0, 0.0], 1.0, [1.0, 0.0, 0.0]),
+    ]);
     assert_eq!(circles_of(&scan, &ir, &[2], 1.0), None);
 }
 
@@ -620,9 +580,10 @@ fn two_edges_on_one_plane_with_one_center_give_one_circle() {
         .topology_rows
         .push(curve_topology_row(13, 42, [2, 1]));
     let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.geometry
-        .curves
-        .extend([boundary_circle(), circle_curve(13, [0.0, 0.0, 0.0], 1.0)]);
+    ir.geometry.curves.extend([
+        boundary_circle(),
+        circle_curve(13, [0.0, 0.0, 0.0], 1.0, [1.0, 0.0, 0.0]),
+    ]);
     assert_eq!(
         circles_of(&scan, &ir, &[2], 1.0),
         Some(vec![(1, Point3::new(0.0, 0.0, 0.0), [0.0, 0.0, 1.0])])
@@ -655,7 +616,7 @@ fn two_patch_scan(
             .push(curve_topology_row(id, 42, [4, *plane]));
         ir.geometry
             .curves
-            .push(circle_curve(id, [0.0, 0.0, height], 1.0));
+            .push(circle_curve(id, [0.0, 0.0, height], 1.0, [1.0, 0.0, 0.0]));
     }
     (scan, ir)
 }
@@ -714,9 +675,12 @@ fn two_circle_counterbore() -> (
             scan.curves
                 .topology_rows
                 .push(curve_topology_row(edge, 42, [cylinder, plane]));
-            ir.geometry
-                .curves
-                .push(circle_curve(edge, [0.0, 0.0, height], radius));
+            ir.geometry.curves.push(circle_curve(
+                edge,
+                [0.0, 0.0, height],
+                radius,
+                [1.0, 0.0, 0.0],
+            ));
             edge += 1;
         }
     }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::super::assert_field;
 use super::super::{named_prototype_records, named_surface_value};
 use super::sequential_named_local_system_slots;
 use crate::scalar;
@@ -114,9 +115,10 @@ fn named_local_system_decodes_terminal_zero_slot() {
     let payload = b"srf_prim_ptr(cylinder)\0\xe0\x02local_sys\0\xf9\x04\x03\x18\xe5\x0f\x0f\x0f\xe4\x0f\x0f\x0f\x2f\x2e\0\x18\xe0\x01radius\0\xe4";
     let records = named_prototype_records(payload, &mut crate::lane_refusal::LaneRefusals::new());
 
-    assert_eq!(
-        records[0].field("local_sys").map(|field| &field.value),
-        Some(&SurfaceNamedValue::ScalarArray({
+    assert_field(
+        &records[0],
+        "local_sys",
+        SurfaceNamedValue::ScalarArray({
             let mut array = crate::surface::arrays::DimensionedScalars::empty(4, 3)
                 .expect("valid scalar array");
             array
@@ -136,7 +138,7 @@ fn named_local_system_decodes_terminal_zero_slot() {
                 ])
                 .expect("matching scalar extent");
             array
-        }))
+        }),
     );
 }
 
@@ -236,11 +238,12 @@ fn named_local_system_rejects_an_unknown_byte_before_complete_slots() {
         \xe0\x01radius\0\xe4";
     let records = named_prototype_records(payload, &mut crate::lane_refusal::LaneRefusals::new());
 
-    assert_eq!(
-        records[0].field("local_sys").map(|field| &field.value),
-        Some(&SurfaceNamedValue::Opaque(
-            b"\xf9\x04\x03\xfb\x18\xe5\x0f\x0f\x0f\xe4\x0f\x0f\x0f\x2f\x2e\0\x18".to_vec()
-        ))
+    assert_field(
+        &records[0],
+        "local_sys",
+        SurfaceNamedValue::Opaque(
+            b"\xf9\x04\x03\xfb\x18\xe5\x0f\x0f\x0f\xe4\x0f\x0f\x0f\x2f\x2e\0\x18".to_vec(),
+        ),
     );
 }
 

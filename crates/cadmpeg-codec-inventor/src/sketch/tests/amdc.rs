@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The assembly's own sketch records of its `AmDc` design segment.
 
-use super::closed_square_inventory;
+use super::{closed_square_inventory, face_placement};
 use crate::container::InventorContainer;
-use crate::pmdc::PmDcReference;
 use crate::record_identity::Located;
 use crate::sketch::projection::{parse_link, TYPE as LINK_TYPE};
 use crate::sketch::{
-    exclude_face_placed, inventory, parse_face_placement, project, FacePlacementPayload,
-    PmDcSketchEntityKind, SketchInventory, FACE_PLACEMENT_TYPE, SKETCH_TYPE,
+    exclude_face_placed, inventory, parse_face_placement, project, PmDcSketchEntityKind,
+    SketchInventory, SKETCH_TYPE,
 };
 use crate::test_support::test_fixtures::{
     acis_sphere_kernel_stream, content, parse, primary_envelope_fixture_with_amdc_design_version,
@@ -89,19 +88,7 @@ fn a_face_placed_assembly_sketch_stays_native_with_its_members() {
     let mut projected = project(&ctx, &inventory, &[]).expect("sketch projection");
     assert_eq!(projected.reads.sketches.len(), 1);
     assert_eq!(projected.reads.entities.len(), 8);
-    let face = |transform_index: u32| {
-        Located::new(
-            FacePlacementPayload {
-                save_version_major: 22,
-                header: sketch.header.clone(),
-                transform: PmDcReference::new(transform_index, false)
-                    .expect("test reference index fits 31 bits"),
-            },
-            crate::record_identity::RecordTypeId::from_bytes(FACE_PLACEMENT_TYPE),
-            cadmpeg_ir::identity_key!("segment"),
-            11,
-        )
-    };
+    let face = |transform_index| face_placement(&sketch.header, transform_index, 11);
     // A face placement that names no sketch's transform excludes nothing.
     exclude_face_placed(&mut projected, &inventory, &[face(99)]).expect("face exclusion");
     assert_eq!(projected.reads.sketches.len(), 1);
@@ -146,19 +133,7 @@ fn a_face_placed_sketchs_projection_link_stays_native_with_the_sketch() {
         .expect("projection context");
     let mut projected = project(&ctx, &inventory, &[]).expect("sketch projection");
     assert_eq!(projected.unresolved_projection_sources, 1);
-    let face = |transform_index: u32| {
-        Located::new(
-            FacePlacementPayload {
-                save_version_major: 22,
-                header: sketch.header.clone(),
-                transform: PmDcReference::new(transform_index, false)
-                    .expect("test reference index fits 31 bits"),
-            },
-            crate::record_identity::RecordTypeId::from_bytes(FACE_PLACEMENT_TYPE),
-            cadmpeg_ir::identity_key!("segment"),
-            11,
-        )
-    };
+    let face = |transform_index| face_placement(&sketch.header, transform_index, 11);
     exclude_face_placed(&mut projected, &inventory, &[face(1)]).expect("face exclusion");
     assert_eq!(projected.unresolved_projection_sources, 0);
     assert_eq!(projected.assembly_face_sketches, 1);

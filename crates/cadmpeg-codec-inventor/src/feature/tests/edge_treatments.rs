@@ -15,18 +15,9 @@ use crate::feature::{
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectedSketches, CHAMFER_CLASS_ID,
     CORNER_CHAMFER_CLASS_ID,
 };
-use crate::pmdc::PmDcU32List;
+use crate::test_support::split::index_list;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::scalar::{Angle, Length};
-
-fn index_list(values: &[u32]) -> PmDcU32List {
-    PmDcU32List::new(
-        2,
-        (!values.is_empty()).then_some(crate::pmdc::PmDcListMetadata::U32([1, 0])),
-        values.to_vec(),
-    )
-    .expect("index list")
-}
 
 fn chamfer_properties(form: u16) -> Vec<PmDcFeatureProperty> {
     vec![

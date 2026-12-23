@@ -10,28 +10,7 @@ use crate::feature::definitions::{
     DefinitionIdentity, FeatureDefinition, FeatureTrimBucket, FeatureTrimEntityTable,
     FeatureTrimVertexTable,
 };
-
-fn definition() -> FeatureDefinition {
-    FeatureDefinition {
-        identity: DefinitionIdentity::Parsed {
-            schema_id: None,
-            owner_feature_id: None,
-        },
-        body: Vec::new(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: None,
-        segments: None,
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
-        dimensions: None,
-        relations: None,
-        saved_section: None,
-        offset: 0,
-    }
-}
+use crate::test_support::blank_definition;
 
 #[test]
 fn sketch_constraint_identity_and_native_ref_name_the_sketch() {
@@ -62,7 +41,7 @@ fn section_owner_feature_identity_names_the_feature() {
 #[test]
 fn model_sketch_identity_uses_the_unique_definition_offset() {
     let mut scan = crate::test_support::empty_container_scan();
-    let mut source = definition();
+    let mut source = blank_definition(0, None);
     source.offset = 9;
     scan.features.definitions.push(source);
     let id = { model_sketch_id(&scan, &scan.features.definitions[0]) }
@@ -73,7 +52,7 @@ fn model_sketch_identity_uses_the_unique_definition_offset() {
 #[test]
 fn native_sketch_identity_uses_the_unique_definition_offset() {
     let mut scan = crate::test_support::empty_container_scan();
-    let mut source = definition();
+    let mut source = blank_definition(0, None);
     source.offset = 9;
     scan.features.definitions.push(source);
     assert_eq!(
@@ -85,7 +64,7 @@ fn native_sketch_identity_uses_the_unique_definition_offset() {
 #[test]
 fn owning_definition_lookup_keeps_unique_owner_rule() {
     let mut scan = crate::test_support::empty_container_scan();
-    let mut owned = definition();
+    let mut owned = blank_definition(0, None);
     owned.identity = DefinitionIdentity::Parsed {
         schema_id: std::num::NonZeroU32::new(17),
         owner_feature_id: Some(40),
@@ -133,7 +112,7 @@ fn trim_vertices(buckets: Vec<FeatureTrimBucket>) -> FeatureTrimVertexTable {
 
 #[test]
 fn sketch_headers_keep_source_offset_order_and_bucket_values() {
-    let mut definition = definition();
+    let mut definition = blank_definition(0, None);
     definition.trim_entities = Some(trim_entities(vec![bucket()]));
     definition.trim_vertices = Some(trim_vertices(vec![bucket()]));
     let headers = sketch_table_headers(&definition).expect("two headers fit the service limits");
@@ -160,7 +139,7 @@ fn a_definition_without_an_identifier_is_named_by_its_bound_owner_or_its_offset(
         scan.features.definitions.push(FeatureDefinition {
             identity,
             offset: 9,
-            ..definition()
+            ..blank_definition(0, None)
         });
         let source = &scan.features.definitions[0];
         [

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face rings of decoded exact shapes run in traversal order.
 
+use crate::test_support::corpus_fixtures;
 use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::topology::{LoopBoundary, Sense};
 use cadmpeg_ir::CadIr;
 use std::collections::HashMap;
-
-use std::path::Path;
 
 /// Rings whose coedges, with their senses applied, do not each end at the
 /// vertex where the next one starts.
@@ -54,17 +53,7 @@ fn discontinuous_rings(ir: &CadIr) -> Vec<String> {
 
 #[test]
 fn every_corpus_face_ring_runs_in_traversal_order() {
-    let fixtures =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/freecad_fcstd/fixtures");
-    let mut paths: Vec<_> = std::fs::read_dir(&fixtures)
-        .expect("FreeCAD corpus fixtures")
-        .map(|entry| entry.expect("fixture entry").path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "FCStd")
-        })
-        .collect();
-    paths.sort();
+    let paths = corpus_fixtures();
     assert!(paths
         .iter()
         .any(|path| path.ends_with("geometry_topology.FCStd")));

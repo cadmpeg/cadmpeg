@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::tests::polyline_geometry;
 use super::{
     ProfileEntity, ProfileValidationWork, ValidatedProfile, PROFILE_VALIDATION_WORK_FLOOR,
 };
@@ -7,23 +8,8 @@ use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 
 fn polygon_curve(points: &[[f64; 2]]) -> ProfileEntity {
-    let mut knots = vec![0.0, 0.0];
-    for index in 1..points.len() - 1 {
-        knots.push(cadmpeg_core::convert::f64_from_index(index).expect("index"));
-    }
-    knots.push(cadmpeg_core::convert::f64_from_index(points.len() - 1).expect("index"));
-    let last = *knots.last().expect("knots");
-    knots.push(last);
-    let curve = PcurveNurbs::from_lanes(
-        1,
-        knots,
-        points.iter().map(|p| Point2::new(p[0], p[1])).collect(),
-        None,
-        false,
-    )
-    .expect("curve");
     crate::decode::with_service_context(|ctx| {
-        ProfileEntity::new(ctx, SectionGeometry::Nurbs { curve }, false)
+        ProfileEntity::new(ctx, polyline_geometry(points), false)
     })
     .expect("admission")
     .expect("finite endpoints")

@@ -4814,6 +4814,7 @@ pub(crate) mod tests {
         COINCIDENT_TYPE, DIRECTION_TYPE, HORIZONTAL_TYPE, LINE_TYPE, MIDPOINT_TYPE, POINT_TYPE,
         SKETCH_TYPE, TRANSFORM_TYPE,
     };
+    use super::{FacePlacementPayload, PmDcContentHeader, FACE_PLACEMENT_TYPE};
     use crate::pmdc::{PmDcReference, PmDcReferenceList};
     use crate::record_identity::Located;
     use crate::rse::SegmentKind;
@@ -6755,6 +6756,25 @@ pub(crate) mod tests {
     fn add_relation(inventory: &mut SketchInventory) {
         inventory.constraints.push(hinted_relation(0));
         text_member::list_member(inventory, 11);
+    }
+
+    /// The face placement record `ordinal` that names transform `transform_index`.
+    fn face_placement(
+        header: &PmDcContentHeader,
+        transform_index: u32,
+        ordinal: u32,
+    ) -> Located<FacePlacementPayload> {
+        Located::new(
+            FacePlacementPayload {
+                save_version_major: 22,
+                header: header.clone(),
+                transform: PmDcReference::new(transform_index, false)
+                    .expect("test reference index fits 31 bits"),
+            },
+            crate::record_identity::RecordTypeId::from_bytes(FACE_PLACEMENT_TYPE),
+            cadmpeg_ir::identity_key!("segment"),
+            ordinal,
+        )
     }
 
     mod amdc;

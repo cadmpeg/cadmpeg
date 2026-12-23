@@ -117,6 +117,22 @@ pub(crate) fn paged_instance(record: &[u8]) -> Vec<u8> {
     bytes
 }
 
+/// Renames the fourth directory entry, the `UFRxDoc` stream of
+/// [`fixture_with_ufrx`].
+pub(crate) fn rename_root_stream(bytes: &mut [u8], name: &str) {
+    let entry = 512 + 3 * 128;
+    bytes[entry..entry + 64].fill(0);
+    for (index, unit) in name.encode_utf16().enumerate() {
+        put_u16(bytes, entry + index * 2, unit);
+    }
+    put_u16(
+        bytes,
+        entry + 64,
+        u16::try_from((name.encode_utf16().count() + 1) * 2)
+            .expect("fixture name fits a directory entry"),
+    );
+}
+
 fn directory_entry(
     directory: &mut [u8],
     index: usize,
@@ -1383,6 +1399,18 @@ pub(crate) fn content_at(index: u32, version: u8, stamps: &[i32]) -> Vec<u8> {
         bytes.extend_from_slice(&stamp.to_le_bytes());
     }
     bytes
+}
+
+/// [`content_at`] with the stamps of segment major `version`: none up to 22,
+/// `-1` at 23, then `-1` and `last`.
+pub(crate) fn stamped_content(index: u32, version: u8, last: i32) -> Vec<u8> {
+    let stamps = [-1, last];
+    let stored = match version {
+        15..=22 => 0,
+        23 => 1,
+        _ => 2,
+    };
+    content_at(index, version, &stamps[..stored])
 }
 
 /// Run `parser` over `bytes` in a default-policy decode context.

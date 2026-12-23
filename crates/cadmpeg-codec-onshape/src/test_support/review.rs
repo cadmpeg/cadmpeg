@@ -8,6 +8,18 @@ use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
 
 pub(crate) fn members(bytes: &[u8], edit: impl FnOnce(&mut BTreeMap<String, Vec<u8>>)) -> Vec<u8> {
+    members_with(
+        bytes,
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+        edit,
+    )
+}
+/// The bundle `bytes` with its members edited and written with `options`.
+pub(crate) fn members_with(
+    bytes: &[u8],
+    options: zip::write::SimpleFileOptions,
+    edit: impl FnOnce(&mut BTreeMap<String, Vec<u8>>),
+) -> Vec<u8> {
     let mut source = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
     let mut members = BTreeMap::new();
     for index in 0..source.len() {
@@ -19,13 +31,7 @@ pub(crate) fn members(bytes: &[u8], edit: impl FnOnce(&mut BTreeMap<String, Vec<
     edit(&mut members);
     let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, bytes) in members {
-        output
-            .start_file(
-                name,
-                zip::write::SimpleFileOptions::default()
-                    .compression_method(zip::CompressionMethod::Stored),
-            )
-            .unwrap();
+        output.start_file(name, options).unwrap();
         output.write_all(&bytes).unwrap();
     }
     output.finish().unwrap().into_inner()

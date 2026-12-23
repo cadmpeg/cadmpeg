@@ -801,19 +801,11 @@ fn planar_offset_cache_fit_is_certified_over_the_control_net() {
         else {
             panic!("unexpected branch");
         };
-        candidate
-            .try_map_control_points(|index, pole| {
-                let mut pole = pole.get();
-                if index == 2 {
-                    pole.z += 0.000_5;
-                }
-                cadmpeg_ir::units::FinitePoint3::new(pole).ok_or_else(|| {
-                    cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                        "control_points contains a non-finite point".into(),
-                    )
-                })
-            })
-            .unwrap();
+        move_poles(candidate, |index, pole| {
+            if index == 2 {
+                pole.z += 0.000_5;
+            }
+        });
 
         let fit = certified_offset_cache_fit(
             geometry_ctx,
@@ -1177,19 +1169,11 @@ fn curved_offset_cache_fit_rejects_an_uncertified_fold() {
         let replacement = (0..3)
             .map(|v| surface.control_grid()[1][v])
             .collect::<Vec<_>>();
-        surface
-            .try_map_control_points(|index, pole| {
-                let mut pole = pole.get();
-                if let Some(source) = index.checked_sub(6).and_then(|v| replacement.get(v)) {
-                    pole = source.get();
-                }
-                cadmpeg_ir::units::FinitePoint3::new(pole).ok_or_else(|| {
-                    cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                        "control_points contains a non-finite point".into(),
-                    )
-                })
-            })
-            .unwrap();
+        move_poles(surface, |index, pole| {
+            if let Some(source) = index.checked_sub(6).and_then(|v| replacement.get(v)) {
+                *pole = source.get();
+            }
+        });
         assert!(certified_offset_cache_fit(
             geometry_ctx,
             &support,
@@ -1209,19 +1193,11 @@ fn curved_offset_cache_fit_accepts_a_regular_turning_control_net() {
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) = &mut support else {
             panic!("unexpected branch");
         };
-        surface
-            .try_map_control_points(|index, pole| {
-                let mut pole = pole.get();
-                if (6..9).contains(&index) {
-                    pole.x = 0.0;
-                }
-                cadmpeg_ir::units::FinitePoint3::new(pole).ok_or_else(|| {
-                    cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                        "control_points contains a non-finite point".into(),
-                    )
-                })
-            })
-            .unwrap();
+        move_poles(surface, |index, pole| {
+            if (6..9).contains(&index) {
+                pole.x = 0.0;
+            }
+        });
         assert_eq!(
             certified_offset_cache_fit(
                 geometry_ctx,
@@ -1279,6 +1255,21 @@ fn offset_cache_subdivision_uses_the_remaining_divisible_axis() {
         true
     ));
     assert_eq!(rectangles, vec![[u0, u1, 0.0, 0.5], [u0, u1, 0.5, 1.0]]);
+}
+
+/// Replace every control point of `surface` with the result of `edit`.
+fn move_poles(surface: &mut NurbsSurface, edit: impl Fn(usize, &mut Point3)) {
+    surface
+        .try_map_control_points(|index, pole| {
+            let mut pole = pole.get();
+            edit(index, &mut pole);
+            cadmpeg_ir::units::FinitePoint3::new(pole).ok_or_else(|| {
+                cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
+                    "control_points contains a non-finite point".into(),
+                )
+            })
+        })
+        .unwrap();
 }
 
 /// Give a 3x3 control net positive weights that vary along both axes.
@@ -1347,19 +1338,11 @@ fn rational_offset_cache_bounds_are_translation_invariant() {
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) = &mut support else {
             panic!("unexpected branch");
         };
-        surface
-            .try_map_control_points(|_, point| {
-                let mut point = point.get();
-                point.x += 1.0e12;
-                point.y -= 2.0e12;
-                point.z += 3.0e12;
-                cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
-                    cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                        "control_points contains a non-finite point".into(),
-                    )
-                })
-            })
-            .unwrap();
+        move_poles(surface, |_, point| {
+            point.x += 1.0e12;
+            point.y -= 2.0e12;
+            point.z += 3.0e12;
+        });
         apply_axis_weights(surface);
 
         let bound = certified_offset_cache_fit(
@@ -1772,19 +1755,11 @@ fn boundary_coincidence_is_certified_between_uniform_samples() {
         else {
             panic!("unexpected branch")
         };
-        second
-            .try_map_control_points(|index, pole| {
-                let mut pole = pole.get();
-                if index == 1 {
-                    pole.z = 1.0;
-                }
-                cadmpeg_ir::units::FinitePoint3::new(pole).ok_or_else(|| {
-                    cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                        "control_points contains a non-finite point".into(),
-                    )
-                })
-            })
-            .unwrap();
+        move_poles(second, |index, pole| {
+            if index == 1 {
+                pole.z = 1.0;
+            }
+        });
         assert!(!coincident_pcurve_pair(
             geometry_ctx,
             &ir,

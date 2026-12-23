@@ -15,7 +15,7 @@ use cadmpeg_ir::design::ops::sketch::SketchRelation;
 
 /// Projects the closed square with the relation listed by the sketch,
 /// against no projected parameters.
-fn project_square_with(relation: PmDcSketchConstraint) -> SketchProjection {
+pub(super) fn project_square_with(relation: PmDcSketchConstraint) -> SketchProjection {
     let (mut inventory, sketch) = closed_square_inventory();
     inventory.constraints.push(relation);
     let (marker, metadata, mut references) = sketch.entities.clone().into_parts();

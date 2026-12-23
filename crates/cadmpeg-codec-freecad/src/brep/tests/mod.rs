@@ -23,7 +23,7 @@ use super::{
     TextTShape, TextTShapeGeometry, TextTShapeWire, TextTShapes,
 };
 use crate::native::{EntryRecord, PropertyRecord};
-use crate::test_support::test_archive::archive_entries;
+use crate::test_support::test_archive::{archive_entries, decode_entries};
 use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
@@ -1192,9 +1192,7 @@ pub(crate) fn transfers_binary_exact_curve_and_surface_carriers() {
     );
 
     brep[face_use_orientation] = 1;
-    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.bin", &brep)]);
-    let reversed = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    let reversed = decode_entries(&[("Document.xml", document.as_bytes()), ("Shape.bin", &brep)])
         .expect("reversed binary face use");
     assert_eq!(
         reversed.ir().geometry.faces[0].sense,

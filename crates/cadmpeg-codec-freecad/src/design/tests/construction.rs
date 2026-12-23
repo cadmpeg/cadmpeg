@@ -4,7 +4,7 @@
 use crate::test_support::assert_native_feature_losses as assert_losses;
 use crate::test_support::feature_of;
 use crate::test_support::test_archive::{
-    archive, archive_entries, assert_valid_document, decode_document,
+    archive, archive_entries, assert_valid_document, decode_document, decode_entries,
 };
 use crate::{test_support::non_placement_losses, FcstdCodec};
 use cadmpeg_ir::{Codec, DecodeOptions};
@@ -1452,16 +1452,14 @@ Surfaces 0
 Triangulations 0
 TShapes 0
 *";
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("Loft.Shape.brp", brep),
         ("Chamfer.Shape.brp", brep),
         ("Fusion.Shape.brp", brep),
         ("Fillet.Shape.brp", brep),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("cached operations");
+    ])
+    .expect("cached operations");
     for name in ["Loft", "Chamfer", "Fusion", "Fillet"] {
         let feature = result
             .ir()

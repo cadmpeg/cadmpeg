@@ -139,10 +139,10 @@ fn body(key: &str) -> Body {
     }
 }
 
-#[test]
-fn segment_backed_input_without_operations_uses_expression_scope() {
+/// A model of `bodies` whose native namespace binds segment stream 1 to a body.
+fn ir_with_bound_segment(bodies: Vec<Body>) -> CadIr {
     let mut ir = CadIr::empty();
-    ir.geometry.bodies = vec![body("1")];
+    ir.geometry.bodies = bodies;
     crate::test_support::with_decode_context(|ctx| {
         ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("nx")).set_arena(ctx, "segment_body_bindings", &[json!({
             "id": "nx:segment-body-bindings:binding#1", "stream_link": "nx:segment-stream-links:link#1", "stream_ordinal": 0,
@@ -150,6 +150,12 @@ fn segment_backed_input_without_operations_uses_expression_scope() {
             "stream_role": 19, "source_offset": 0
         })]).unwrap();
     });
+    ir
+}
+
+#[test]
+fn segment_backed_input_without_operations_uses_expression_scope() {
+    let mut ir = ir_with_bound_segment(vec![body("1")]);
     install_expressions(&mut ir, &[("1", "p1", "2", None)]);
     project_history(&mut ir, &History::default());
     assert_eq!(ir.design.scopes.len(), 1);
@@ -163,15 +169,7 @@ fn segment_backed_input_without_operations_uses_expression_scope() {
 
 #[test]
 fn a_body_named_by_an_operation_is_not_unproduced() {
-    let mut ir = CadIr::empty();
-    ir.geometry.bodies = vec![body("1"), body("2")];
-    crate::test_support::with_decode_context(|ctx| {
-        ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("nx")).set_arena(ctx, "segment_body_bindings", &[json!({
-            "id": "nx:segment-body-bindings:binding#1", "stream_link": "nx:segment-stream-links:link#1", "stream_ordinal": 0,
-            "stream_kind": "partition", "body_object_index": 1, "body_alias_object_index": 2,
-            "stream_role": 19, "source_offset": 0
-        })]).unwrap();
-    });
+    let mut ir = ir_with_bound_segment(vec![body("1"), body("2")]);
     let mut operation = native("one", "BODY");
     operation.outputs.push(body("1").id);
     project_history(&mut ir, &history(vec![operation]));

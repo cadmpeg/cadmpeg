@@ -265,6 +265,19 @@ fn a_feature_without_a_profile_is_unread() {
     unread(&decode(helix_document(&XY, &[], &HelixSpec::default())));
 }
 
+/// The stored angle of the decoded helix taper.
+#[track_caller]
+fn angle_taper(result: &DecodeResult) -> f64 {
+    let HelixShape::Helix {
+        taper: Some(cadmpeg_ir::design::ops::swept::HelixTaper::Angle(Dimension::Literal(angle))),
+        ..
+    } = &sweep_of(result).helix.shape
+    else {
+        panic!("expected angle taper")
+    };
+    angle.get()
+}
+
 #[test]
 fn taper_angle_sign_sets_radius_direction() {
     for angle in [-0.24, -0.12, 0.12, 0.24] {
@@ -272,15 +285,8 @@ fn taper_angle_sign_sets_radius_direction() {
             taper_angle: angle,
             ..HelixSpec::default()
         });
-        let HelixShape::Helix {
-            taper:
-                Some(cadmpeg_ir::design::ops::swept::HelixTaper::Angle(Dimension::Literal(value))),
-            ..
-        } = &sweep_of(&result).helix.shape
-        else {
-            panic!("expected angle taper")
-        };
-        assert!((value.get() + angle).abs() <= EPS_VALUE);
+        let value = angle_taper(&result);
+        assert!((value + angle).abs() <= EPS_VALUE);
     }
 }
 
@@ -543,15 +549,8 @@ fn angle_taper_side_sets_the_radius_direction() {
             taper_side: side,
             ..HelixSpec::default()
         });
-        let HelixShape::Helix {
-            taper:
-                Some(cadmpeg_ir::design::ops::swept::HelixTaper::Angle(Dimension::Literal(angle))),
-            ..
-        } = &sweep_of(&result).helix.shape
-        else {
-            panic!("angle taper")
-        };
-        assert!((angle.get() - sign * 0.12).abs() <= EPS_VALUE);
+        let angle = angle_taper(&result);
+        assert!((angle - sign * 0.12).abs() <= EPS_VALUE);
         assert!(!codes(&result).contains(&"feature.helix-taper-side-assumed".to_owned()));
     }
 }

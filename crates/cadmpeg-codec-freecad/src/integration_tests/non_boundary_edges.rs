@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Non-boundary edge uses retain geometry and leave face bounds continuous.
 
-use std::io::Cursor;
-
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::topology::{BodyKind, LoopBoundary, Sense};
-use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::DecodeResult;
 
 use crate::loss::FreecadLossCode;
-use crate::test_support::test_archive::{archive_entries, assert_valid_document};
-use crate::FcstdCodec;
+use crate::test_support::test_archive::{assert_valid_document, decode_entries};
 
 const CYLINDER: &str = "CASCADE Topology V1, (c) Matra-Datavision
 Locations 2
@@ -62,13 +59,11 @@ fn decode(brep: &str) -> DecodeResult {
 <ObjectData Count="1"><Object name="Cylinder"><Properties Count="1">
 <Property name="Shape" type="Part::PropertyPartShape"><Part file="Cylinder.brp"/></Property>
 </Properties></Object></ObjectData></Document>"#;
-    let bytes = archive_entries(&[
+    decode_entries(&[
         ("Document.xml", document),
         ("Cylinder.brp", brep.as_bytes()),
-    ]);
-    FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("cylinder with additional edge topology")
+    ])
+    .expect("cylinder with additional edge topology")
 }
 
 fn assert_closed_cylinder(brep: &str) {

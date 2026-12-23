@@ -4,7 +4,7 @@ use super::super::{
     profile_strictly_contains, ExtrusionProfile, ProfileEntity, ProfileValidationWork,
     ValidatedProfile, EPS_GEOMETRY_AGREEMENT, PROFILE_VALIDATION_WORK_FLOOR,
 };
-use super::{PcurveNurbs, Point2, SectionGeometry};
+use super::{polyline_geometry, Point2, SectionGeometry};
 use crate::lane_refusal::LaneRefusals;
 use cadmpeg_core::decode::DecodeContext;
 
@@ -140,21 +140,7 @@ fn arc(ctx: &DecodeContext<'_>, center: [f64; 2], radius: f64, angles: [f64; 2])
 }
 
 fn polyline_nurbs(ctx: &DecodeContext<'_>, points: &[[f64; 2]]) -> ProfileEntity {
-    let mut knots = vec![0.0, 0.0];
-    for index in 1..points.len() - 1 {
-        knots.push(cadmpeg_core::convert::f64_from_index(index).expect("index"));
-    }
-    let last = cadmpeg_core::convert::f64_from_index(points.len() - 1).expect("index");
-    knots.extend([last, last]);
-    let curve = PcurveNurbs::from_lanes(
-        1,
-        knots,
-        points.iter().map(|p| Point2::new(p[0], p[1])).collect(),
-        None,
-        false,
-    )
-    .expect("curve");
-    entity(ctx, SectionGeometry::Nurbs { curve })
+    entity(ctx, polyline_geometry(points))
 }
 
 fn polygon(ctx: &DecodeContext<'_>, points: &[[f64; 2]]) -> ExtrusionProfile {

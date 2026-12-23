@@ -10,7 +10,7 @@ use crate::geometry::surface_curves::{
 };
 use cadmpeg_core::serde_erase::json;
 
-fn tail() -> SurfaceCurveTail {
+pub(super) fn tail() -> SurfaceCurveTail {
     SurfaceCurveTail::try_new(
         7,
         crate::scalar::PositiveI64::new(23_100).expect("positive revision"),

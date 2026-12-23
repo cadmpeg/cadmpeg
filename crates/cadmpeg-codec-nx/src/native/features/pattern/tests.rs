@@ -30,9 +30,7 @@ fn pattern_construction_route_admits_one_payload() {
         )],
         &store,
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    let container = crate::container::scan_bytes(file).expect("pattern construction container");
+    let container = crate::test_support::test_prt::ug_part_container(part);
     let references =
         super::feature_pattern_references(&container).expect("pattern construction references");
     assert_eq!(references.len(), 9);
@@ -63,9 +61,7 @@ fn pattern_reference_route_admits_nine_references() {
         )],
         &[],
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    let container = crate::container::scan_bytes(file).expect("pattern reference container");
+    let container = crate::test_support::test_prt::ug_part_container(part);
     let admitted = crate::native::features::pattern::feature_pattern_references(&container)
         .expect("admitted pattern references");
     assert_eq!(admitted.len(), 9);
@@ -82,9 +78,7 @@ fn assert_pattern_output_lane_admits<T>(
         &[(&[0xff; 4], label, payload.to_vec())],
         &[],
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    let container = crate::container::scan_bytes(file).expect("pattern output lane container");
+    let container = crate::test_support::test_prt::ug_part_container(part);
     let admitted = route(&container).expect("admitted pattern output lane");
     assert_eq!(admitted.len(), 1);
 }
@@ -139,9 +133,7 @@ fn assert_pattern_content_admits(bytes: &[u8], route: PatternContentRoute) {
         &[(&[0xff; 4], "Pattern Feature", Vec::new())],
         &store,
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    let container = crate::container::scan_bytes(file).expect("pattern construction container");
+    let container = crate::test_support::test_prt::ug_part_container(part);
     let payload = crate::test_support::with_decode_context(|_| {
         let blocks = crate::native::features::offset_data_block_bytes(&container)?;
         let id = blocks

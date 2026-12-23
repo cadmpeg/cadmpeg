@@ -3,7 +3,6 @@
 //! picks, fillet overflow controls, directed trimmed line/circle/arc regions,
 //! and captured variable tables with Variable Studio references.
 #![allow(clippy::indexing_slicing, clippy::panic)]
-use std::io::{Cursor, Write};
 
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
@@ -18,25 +17,9 @@ use crate::test_support::{fixture, review};
 
 fn edit_members(
     bytes: &[u8],
-    mut edit: impl FnMut(&mut std::collections::BTreeMap<String, Vec<u8>>),
+    edit: impl FnMut(&mut std::collections::BTreeMap<String, Vec<u8>>),
 ) -> Vec<u8> {
-    let mut map = std::collections::BTreeMap::new();
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
-    for i in 0..archive.len() {
-        let mut member = archive.by_index(i).unwrap();
-        let name = member.name().unwrap().into_owned();
-        let mut buf = Vec::new();
-        std::io::Read::read_to_end(&mut member, &mut buf).unwrap();
-        map.insert(name, buf);
-    }
-    edit(&mut map);
-    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    for (name, content) in map {
-        out.start_file(name, zip::write::SimpleFileOptions::default())
-            .unwrap();
-        out.write_all(&content).unwrap();
-    }
-    out.finish().unwrap().into_inner()
+    review::members_with(bytes, zip::write::SimpleFileOptions::default(), edit)
 }
 
 #[test]

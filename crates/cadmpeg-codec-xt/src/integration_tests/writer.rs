@@ -63,20 +63,10 @@ fn vertex_positions(ir: &CadIr) -> Vec<[f64; 3]> {
 /// The placement rows of every occurrence, by depth and position among the
 /// occurrences of the definition that owns it.
 fn placements(ir: &CadIr) -> Vec<(usize, usize, [[f64; 4]; 3])> {
-    let mut rows: Vec<_> = ir
-        .model
-        .occurrences
-        .iter()
-        .map(|occurrence| {
-            (
-                depth(ir, &occurrence.id),
-                owner(ir, &occurrence.id).1,
-                rows_of(occurrence),
-            )
-        })
-        .collect();
-    rows.sort_by(|left, right| left.partial_cmp(right).unwrap());
-    rows
+    occurrence_tree(ir)
+        .into_iter()
+        .map(|(depth, position, rows, _)| (depth, position, rows))
+        .collect()
 }
 
 /// The placement rows of one occurrence; the identity where it states none.

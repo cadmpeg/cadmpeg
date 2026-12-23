@@ -1,11 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared IR fixture builders for `#[cfg(test)]` suites.
 
+use crate::design::dimension::ParameterRef;
+use crate::design::expr::{Neutral, Node, UnaryOp};
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use crate::design::ids::FeatureId;
+use crate::design::ids::{FeatureId, ParameterId};
+use crate::design::parameter::{DesignParameter, ParameterDefinition};
+use crate::document::Topology;
 use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use crate::ids::UnknownId;
+use crate::ids::{ProductDefinitionId, UnknownId};
+use crate::pmi::{FitZone, LimitsAndFits};
 use crate::process::technology::Technology;
+use crate::report::check::{Check, Finding};
+use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::CodecError;
 
 /// Replace the surface of the cube's first face with an unknown surface,
 /// optionally linking a preserved record, and return the face id and its
@@ -23,6 +32,76 @@ pub(crate) fn make_first_face_surface_unknown(
         }
     }
     surface_id
+}
+
+/// `topology` with the first `from` in each identity replaced by `to`.
+pub(crate) fn renamed_topology(topology: Topology, from: &str, to: &str) -> Topology {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+    let mut map = IdentityMap::new(|id: &str| Ok(id.replacen(from, to, 1)));
+    let renamed = topology.rewrite_identities(&ctx, &mut map).unwrap();
+    map.finish().unwrap();
+    ctx.finish_session().unwrap();
+    renamed
+}
+
+/// A parameter that states only its identity and its scope.
+pub(crate) fn unset_parameter(id: &str, scope: &str) -> DesignParameter {
+    DesignParameter {
+        id: ParameterId::mint(id).unwrap(),
+        scope: ProductDefinitionId::mint(scope).unwrap(),
+        owner: None,
+        position: None,
+        name: None,
+        kind: None,
+        unit: None,
+        definition: ParameterDefinition::Unset,
+        value: None,
+        display: None,
+        tolerance: None,
+        decimals: None,
+        comment: None,
+        native_options: std::collections::BTreeMap::new(),
+        source_settings: std::collections::BTreeMap::new(),
+        native_ref: None,
+    }
+}
+
+/// `depth` negations of a true literal.
+pub(crate) fn negations(depth: usize) -> Neutral<ParameterRef> {
+    Neutral(
+        (1..depth).fold(Node::Boolean(true), |operand, _| Node::Unary {
+            op: UnaryOp::Not,
+            operand: Box::new(operand),
+        }),
+    )
+}
+
+/// The limits-and-fits designation of grade 7 in `zone`, of no stated standard.
+pub(crate) fn designation(form_variance: &str, zone: FitZone) -> LimitsAndFits {
+    LimitsAndFits {
+        form_variance: cadmpeg_core::text::NonBlankString::new(form_variance).unwrap(),
+        zone,
+        grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
+        source: None,
+    }
+}
+
+/// The `check` findings that a decode under `policy` reports for `ir`.
+pub(crate) fn findings_under(
+    ir: &crate::CadIr,
+    policy: &DecodePolicy,
+    check: Check,
+) -> Result<Vec<Finding>, CodecError> {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy).unwrap();
+    let report = crate::validate::validate_neutral_for_decode(&ctx, ir);
+    ctx.finish_session().unwrap();
+    Ok(report?
+        .findings
+        .into_iter()
+        .filter(|finding| finding.check == check)
+        .collect())
 }
 
 /// A technology that states nothing.

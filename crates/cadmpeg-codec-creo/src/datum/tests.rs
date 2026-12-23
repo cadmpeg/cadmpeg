@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::axis::Axis;
+use crate::test_support::datum_plane_array;
 use crate::test_support::decode_section;
 
 use cadmpeg_ir::scalar::PositiveLength;
@@ -350,18 +351,7 @@ fn named_outline_retains_unbacked_coordinate_tokens_without_values() {
 
 #[test]
 fn scan_discovers_model_space_datum_planes() {
-    let mut datum = b"srf_array\0\xf8\x01".to_vec();
-    datum.extend([4, 0x22, 1, 1, 1, 0]);
-    datum.extend([0x0f; 4]);
-    for value in [2.0_f64, 0.0, 3.0, -2.0, 0.0, -3.0] {
-        if value == 0.0 {
-            datum.push(0x0f);
-        } else {
-            let mut bytes = value.to_be_bytes();
-            bytes[0] = if value.is_sign_negative() { 0x2d } else { 0x46 };
-            datum.extend(bytes);
-        }
-    }
+    let datum = datum_plane_array(1);
     let scan = container::scan_bytes_ok(build_prt("c", &[("ActDatums", datum)]));
     assert_eq!(scan.planes.datums.len(), 1);
     assert_eq!(scan.planes.datums[0].plane().normal(), [0.0, 1.0, 0.0]);

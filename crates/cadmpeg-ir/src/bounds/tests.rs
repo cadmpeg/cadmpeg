@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::negations;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::json;
@@ -11,7 +12,7 @@ use super::{
     MAX_DOCUMENT_DEPTH,
 };
 use crate::design::dimension::ParameterRef;
-use crate::design::expr::{Neutral, Node, UnaryOp};
+use crate::design::expr::Neutral;
 
 /// `depth` arrays, each holding the next.
 fn nest(depth: usize) -> Value {
@@ -132,16 +133,6 @@ struct Design {
 struct Parameter {
     id: &'static str,
     expression: Neutral<ParameterRef>,
-}
-
-/// `depth - 1` negations of `true`: a tree `depth` levels deep.
-fn negations(depth: usize) -> Neutral<ParameterRef> {
-    Neutral(
-        (1..depth).fold(Node::Boolean(true), |operand, _| Node::Unary {
-            op: UnaryOp::Not,
-            operand: Box::new(operand),
-        }),
-    )
 }
 
 /// An expression writes as text, so the measure charges a tree past its

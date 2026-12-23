@@ -895,15 +895,20 @@ mod tests {
             Some([0., 0.])
         );
     }
-    #[test]
-    fn numerical_0922b_section_unique_crossing() {
-        let arc = SectionGeometry::arc(
+    /// The upper half circle of radius 0.001 about the origin.
+    fn half_circle_arc() -> SectionGeometry {
+        SectionGeometry::arc(
             Point2::new(0., 0.),
             cadmpeg_ir::scalar::Length::new(0.001).expect("positive radius"),
             cadmpeg_ir::scalar::Angle::new(0.).expect("finite start angle"),
             cadmpeg_ir::scalar::Angle::new(std::f64::consts::PI).expect("finite end angle"),
         )
-        .expect("valid arc");
+        .expect("valid arc")
+    }
+
+    #[test]
+    fn numerical_0922b_section_unique_crossing() {
+        let arc = half_circle_arc();
         for x in [-1., -1e4, -1e8] {
             let line =
                 SectionGeometry::line(Point2::new(x, 0.), Point2::new(0., 0.)).expect("valid line");
@@ -917,13 +922,7 @@ mod tests {
     fn numerical_audit_line_arc_clips_rounded_endpoint_roots() {
         use crate::decode::section::SectionGeometry;
         use cadmpeg_ir::math::Point2;
-        let arc = SectionGeometry::arc(
-            Point2::new(0., 0.),
-            cadmpeg_ir::scalar::Length::new(0.001).expect("positive radius"),
-            cadmpeg_ir::scalar::Angle::new(0.).expect("finite angle"),
-            cadmpeg_ir::scalar::Angle::new(std::f64::consts::PI).expect("finite angle"),
-        )
-        .expect("valid sketch geometry");
+        let arc = half_circle_arc();
         for start in [-1., -1e20] {
             let line = SectionGeometry::line(Point2::new(start, 0.), Point2::new(0., 0.))
                 .expect("valid sketch geometry");

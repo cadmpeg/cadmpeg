@@ -24,6 +24,19 @@ fn with_decode_ctx<T>(
     .expect("run the surface fixture")
 }
 
+#[track_caller]
+fn assert_field(
+    record: &super::SurfacePrototypeRecord,
+    name: &str,
+    expected: super::SurfaceNamedValue,
+) {
+    assert_eq!(
+        record.field(name).map(|field| field.value.clone()),
+        Some(expected),
+        "{name}"
+    );
+}
+
 fn named_prototype_records(
     payload: &[u8],
     refusals: &mut crate::lane_refusal::LaneRefusals,

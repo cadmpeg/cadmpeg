@@ -17,6 +17,25 @@ fn line_entity(id: &SketchEntityId, end: [f64; 2]) -> SectionEntity {
     )
 }
 
+/// A degree-1 NURBS section curve through `points`, with one unit span per side.
+pub(super) fn polyline_geometry(points: &[[f64; 2]]) -> SectionGeometry {
+    let mut knots = vec![0.0, 0.0];
+    for index in 1..points.len() - 1 {
+        knots.push(cadmpeg_core::convert::f64_from_index(index).expect("index"));
+    }
+    let last = cadmpeg_core::convert::f64_from_index(points.len() - 1).expect("index");
+    knots.extend([last, last]);
+    let curve = PcurveNurbs::from_lanes(
+        1,
+        knots,
+        points.iter().map(|p| Point2::new(p[0], p[1])).collect(),
+        None,
+        false,
+    )
+    .expect("curve");
+    SectionGeometry::Nurbs { curve }
+}
+
 fn linear_profile_curve() -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
     cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
         1,

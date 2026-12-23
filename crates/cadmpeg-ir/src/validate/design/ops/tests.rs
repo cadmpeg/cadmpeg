@@ -903,22 +903,28 @@ fn a_flange_states_one_width_per_edge() {
 
 // ----------------------------------------------------------------- assembly operations
 
+/// Adds occurrence `key` of `prototype`, owned by `owner`.
+fn add_occurrence(ir: &mut CadIr, key: &str, prototype: &str, owner: &str) {
+    let occurrence: OccurrenceId = id("occurrence", key);
+    ir.model.occurrences.push(Occurrence::new(
+        occurrence.clone(),
+        id("definition", prototype),
+        None,
+    ));
+    let owner = format!("test:design:definition#{owner}");
+    ir.model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.id.as_str() == owner)
+        .unwrap()
+        .occurrences
+        .push(occurrence);
+}
+
 /// Adds occurrences of the part, owned by the part.
 fn own_occurrences(ir: &mut CadIr, keys: &[&str]) {
     for key in keys {
-        let occurrence: OccurrenceId = id("occurrence", key);
-        ir.model.occurrences.push(Occurrence::new(
-            occurrence.clone(),
-            id("definition", "part"),
-            None,
-        ));
-        ir.model
-            .product_definitions
-            .iter_mut()
-            .find(|definition| definition.id.as_str() == "test:design:definition#part")
-            .unwrap()
-            .occurrences
-            .push(occurrence);
+        add_occurrence(ir, key, "part", "part");
     }
 }
 

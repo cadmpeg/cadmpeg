@@ -109,14 +109,19 @@ pub(crate) fn boolean(value: bool) -> PmDcFeaturePropertyKind {
     }
 }
 
+/// A version-2 index list of `values`.
+pub(crate) fn index_list(values: &[u32]) -> PmDcU32List {
+    PmDcU32List::new(
+        2,
+        (!values.is_empty()).then_some(PmDcListMetadata::U32([1, 0])),
+        values.to_vec(),
+    )
+    .expect("index list")
+}
+
 pub(crate) fn face_item(values: &[u32]) -> PmDcFeaturePropertyKind {
     PmDcFeaturePropertyKind::FaceItem {
-        index_references: PmDcU32List::new(
-            2,
-            (!values.is_empty()).then_some(PmDcListMetadata::U32([1, 0])),
-            values.to_vec(),
-        )
-        .expect("index list"),
+        index_references: index_list(values),
     }
 }
 

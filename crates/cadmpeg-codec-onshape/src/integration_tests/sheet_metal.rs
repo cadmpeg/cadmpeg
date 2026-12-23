@@ -13,6 +13,15 @@ fn selection(key: &str) -> Value {
     json!({"parameterId":key,"queries":[{"deterministicIds":["upright"]}]})
 }
 
+/// Sets `member` of the parameter rows named `id`.
+fn set_parameter(rows: &mut [Value], id: &str, member: &str, value: &Value) {
+    for row in rows {
+        if row["parameterId"] == id {
+            row[member] = value.clone();
+        }
+    }
+}
+
 fn flange() -> Vec<Value> {
     vec![
         selection("edges"),
@@ -110,11 +119,7 @@ fn repeated_sheet_metal_parameters_keep_the_unresolved_code() {
 #[test]
 fn reversed_flange_encodes_the_angle_once() {
     let mut rows = flange();
-    for row in &mut rows {
-        if row["parameterId"] == "oppositeDirection" {
-            row["value"] = json!(true);
-        }
-    }
+    set_parameter(&mut rows, "oppositeDirection", "value", &json!(true));
     let result = review::decode(&bundle("sheetMetalFlange", rows));
     let operation = review::design_operation(result.ir(), "Corner round");
     assert_eq!(
@@ -127,11 +132,7 @@ fn reversed_flange_encodes_the_angle_once() {
 fn flange_alignment_names_the_face_that_stays_on_the_edge() {
     for (alignment, position) in [("OUTER", "material_inside"), ("INNER", "material_outside")] {
         let mut rows = flange();
-        for row in &mut rows {
-            if row["parameterId"] == "flangeAlignment" {
-                row["value"] = json!(alignment);
-            }
-        }
+        set_parameter(&mut rows, "flangeAlignment", "value", &json!(alignment));
         let result = review::decode(&bundle("sheetMetalFlange", rows));
         let operation = review::design_operation(result.ir(), "Corner round");
         assert_eq!(operation["value"]["kind"]["value"]["position"], position);
@@ -156,11 +157,7 @@ fn placement_losses(result: &cadmpeg_ir::codec::DecodeResult, reading: &str) -> 
 fn only_a_right_angle_flange_states_its_height_datum() {
     for (angle, datum) in [("90 deg", json!("outer_sharp")), ("60 deg", Value::Null)] {
         let mut rows = flange();
-        for row in &mut rows {
-            if row["parameterId"] == "bendAngle" {
-                row["expression"] = json!(angle);
-            }
-        }
+        set_parameter(&mut rows, "bendAngle", "expression", &json!(angle));
         let result = review::decode(&bundle("sheetMetalFlange", rows));
         let operation = review::design_operation(result.ir(), "Corner round");
         assert_eq!(operation["value"]["kind"]["value"]["height_datum"], datum);
@@ -395,12 +392,6 @@ fn corner_break(blend: &str) -> Vec<Value> {
     rows
 }
 
-fn set(rows: &mut [Value], key: &str, value: &Value) {
-    for row in rows.iter_mut().filter(|row| row["parameterId"] == key) {
-        row["value"] = value.clone();
-    }
-}
-
 fn refused(kind: &str, rows: Vec<Value>, label: &str) {
     let result = review::decode(&bundle(kind, rows));
     assert_ne!(
@@ -458,7 +449,7 @@ fn corner_break_forms_without_an_ir_shape_refuse() {
         ("allowEdgeOverflow", json!(true)),
     ] {
         let mut rows = corner_break("FILLET");
-        set(&mut rows, key, &value);
+        set_parameter(&mut rows, key, "value", &value);
         cases.push((key, rows));
     }
     for (key, value) in [
@@ -467,11 +458,11 @@ fn corner_break_forms_without_an_ir_shape_refuse() {
         ("chamferMethod", json!("APEX_RANGE")),
     ] {
         let mut rows = corner_break("CHAMFER");
-        set(&mut rows, key, &value);
+        set_parameter(&mut rows, key, "value", &value);
         cases.push((key, rows));
     }
     let mut unknown = corner_break("FILLET");
-    set(&mut unknown, "blendType", &json!("OTHER"));
+    set_parameter(&mut unknown, "blendType", "value", &json!("OTHER"));
     cases.push(("blendType", unknown));
     for (label, rows) in cases {
         refused("sheetMetalCornerBreak", rows, label);
@@ -507,7 +498,7 @@ fn unfold_all_states_every_bend_about_the_held_face() {
 #[test]
 fn unfold_without_all_bends_or_held_face_refuses() {
     let mut selected = unfold();
-    set(&mut selected, "unfoldAll", &json!(false));
+    set_parameter(&mut selected, "unfoldAll", "value", &json!(false));
     refused("sheetMetalUnfold", selected, "unfoldAll false");
     let mut absent = unfold();
     absent.retain(|row| row["parameterId"] != "unfoldAll");
@@ -549,11 +540,7 @@ fn flange_refusals_name_the_unresolved_control() {
         ("isPartialFlange", json!(true)),
     ] {
         let mut rows = flange();
-        for row in &mut rows {
-            if row["parameterId"] == key {
-                row["value"] = value.clone();
-            }
-        }
+        set_parameter(&mut rows, key, "value", &value);
         let result = review::decode(&bundle("sheetMetalFlange", rows));
         assert!(result.report().losses.iter().any(|loss| {
             loss.code.to_string() == "onshape/sheet-metal.form-native" && loss.message.contains(key)

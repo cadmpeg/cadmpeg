@@ -11,7 +11,7 @@ use crate::product::{
 };
 use crate::test_support::native_arena;
 use crate::test_support::test_archive::{
-    archive, archive_entries, assert_valid_document, decode_document,
+    archive, archive_entries, assert_valid_document, decode_document, decode_entries,
 };
 use crate::FcstdCodec;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
@@ -134,14 +134,12 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
     for value in [1.0_f64, 1.0, 1.0, 2.0, 2.0, 2.0] {
         scales.extend_from_slice(&value.to_le_bytes());
     }
-    let bytes = archive_entries(&[
+    let result = decode_entries(&[
         ("Document.xml", document.as_bytes()),
         ("PlacementList", &placements),
         ("ScaleList", &scales),
-    ]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("product structure");
+    ])
+    .expect("product structure");
     let nodes = result
         .ir()
         .native

@@ -12,6 +12,7 @@
 //! apple at `v = asin(c/r)`, on the circle of radius `R + √(r² − c²)` for
 //! `|c| < h`.
 
+use super::parallel;
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::ids::{EdgeId, SurfaceId, VertexId};
@@ -89,19 +90,6 @@ fn lemon_volume_above(c: f64) -> f64 {
     PI * ((MINOR * MINOR + MAJOR * MAJOR) * (h - c)
         - (h.powi(3) - c.powi(3)) / 3.0
         - 2.0 * MAJOR * (half_chord_integral(h) - half_chord_integral(c)))
-}
-
-/// The circle of the plane `z = c` with `radius`, counterclockwise about
-/// `+z`, through a new vertex on `+x`.
-fn parallel(builder: &mut Builder, c: f64, radius: f64) -> EdgeId {
-    let vertex = builder.vertex([radius, 0.0, c]);
-    builder.circle(
-        [0.0, 0.0, c],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-        radius,
-        &vertex,
-    )
 }
 
 /// The lemon's circle at `z = c`.

@@ -21,6 +21,11 @@ use std::collections::BTreeMap;
 mod literals;
 mod plane_support;
 
+/// Reads the stateful scalar run that starts `bytes`, with no previous value.
+fn stateful_run(bytes: &[u8], kind: super::StatefulScalarKind) -> Option<(f64, usize, usize)> {
+    super::decode_stateful_scalar_run(bytes, 0, None, &ScalarCache::default(), kind)
+}
+
 const NORMAL_X_PLANE_SUPPORT_PREFIXES: [[u8; 8]; 4] = [
     [0x18, 0xe4, 0x0f, 0xe4, 0x18, 0xe5, 0x0f, 0x18],
     [0x18, 0xe4, 0x10, 0xe4, 0x18, 0xe5, 0x0f, 0x18],
@@ -346,14 +351,8 @@ fn two_chart_coordinates_use_their_bounded_lane_extensions() {
 
     let (first_value, first_end) =
         decode_two_chart_first_coordinate(&first, 0, &cache).expect("first coordinate");
-    let (second_value, repeat, second_end) = super::decode_stateful_scalar_run(
-        &second,
-        0,
-        None,
-        &cache,
-        super::StatefulScalarKind::Pcurve,
-    )
-    .expect("second coordinate");
+    let (second_value, repeat, second_end) =
+        stateful_run(&second, super::StatefulScalarKind::Pcurve).expect("second coordinate");
     assert_eq!(repeat, 1);
     assert_eq!(first_end, first.len());
     assert_eq!(second_end, second.len());
@@ -744,17 +743,10 @@ fn compact_x_plane_support_preserves_parameter_and_normal_signs() {
     );
 }
 
-#[test]
-fn inline_non_plane_explicit_frames_expand_the_four_slot_fill() {
-    let body = [
-        0xe4, 0x0f, 0x0f, 0x0f, 0xe4, 0x18, 0xe5, 0x0f, 0x2f, 0x00, 0x00, 0x2f, 0x00, 0x00, 0x2f,
-        0x10, 0x00,
-    ];
-    let expected = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 4.0];
-    let cache = ScalarCache::default();
-
+#[track_caller]
+fn assert_inline_explicit_frame(body: &[u8], expected: [f64; 12]) {
     assert!(crate::decode::with_service_context(|ctx| {
-        decode_inline_non_plane_local_system_prefix(ctx, &body, &cache)
+        decode_inline_non_plane_local_system_prefix(ctx, body, &ScalarCache::default())
     })
     .expect("decode the inline non-plane local system prefix")
     .into_iter()
@@ -766,24 +758,25 @@ fn inline_non_plane_explicit_frames_expand_the_four_slot_fill() {
 }
 
 #[test]
+fn inline_non_plane_explicit_frames_expand_the_four_slot_fill() {
+    let body = [
+        0xe4, 0x0f, 0x0f, 0x0f, 0xe4, 0x18, 0xe5, 0x0f, 0x2f, 0x00, 0x00, 0x2f, 0x00, 0x00, 0x2f,
+        0x10, 0x00,
+    ];
+    let expected = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 4.0];
+
+    assert_inline_explicit_frame(&body, expected);
+}
+
+#[test]
 fn inline_non_plane_explicit_frames_accept_the_reflected_four_slot_fill() {
     let body = [
         0xe4, 0x0f, 0x0f, 0x0f, 0xe4, 0x18, 0xe5, 0x10, 0x2f, 0x00, 0x00, 0x2f, 0x00, 0x00, 0x2f,
         0x10, 0x00,
     ];
     let expected = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0, 2.0, 2.0, 4.0];
-    let cache = ScalarCache::default();
 
-    assert!(crate::decode::with_service_context(|ctx| {
-        decode_inline_non_plane_local_system_prefix(ctx, &body, &cache)
-    })
-    .expect("decode the inline non-plane local system prefix")
-    .into_iter()
-    .any(|prefix| matches!(
-        prefix,
-        InlineNonPlaneLocalSystemPrefix::Explicit(frame)
-            if frame.cursor == body.len() && frame.values == expected
-    )));
+    assert_inline_explicit_frame(&body, expected);
 }
 
 #[test]
@@ -1598,7 +1591,6 @@ fn sweep_rotation_counted_repeat_crosses_the_origin_boundary() {
 
 #[test]
 fn compact_rotation_cylinder_scalars_keep_constant_low_bytes_and_tiny_signs() {
-    let cache = ScalarCache::default();
     for (body, expected) in [
         (vec![0x11], std::f64::consts::PI),
         (vec![0x13], std::f64::consts::TAU),
@@ -1614,25 +1606,12 @@ fn compact_rotation_cylinder_scalars_keep_constant_low_bytes_and_tiny_signs() {
         (vec![0x34, 0xa0, 0], -2.0_f64.powi(-53)),
     ] {
         assert_eq!(
-            super::decode_stateful_scalar_run(
-                &body,
-                0,
-                None,
-                &cache,
-                super::StatefulScalarKind::Pcurve,
-            ),
+            stateful_run(&body, super::StatefulScalarKind::Pcurve),
             Some((expected, 1, body.len()))
         );
     }
     for body in [vec![0x00, 0x0e], vec![0x00, 0xff, 0], vec![0x1b, 0xa0]] {
-        assert!(super::decode_stateful_scalar_run(
-            &body,
-            0,
-            None,
-            &cache,
-            super::StatefulScalarKind::Pcurve,
-        )
-        .is_none());
+        assert!(stateful_run(&body, super::StatefulScalarKind::Pcurve).is_none());
     }
 }
 
@@ -1722,7 +1701,7 @@ fn two_chart_second_coordinate_forms_keep_the_explicit_ieee_tail() {
 
 #[test]
 fn pcurve_chart_coordinates_read_negative_eight_byte_and_low_dict_forms() {
-    use super::{decode_stateful_scalar_run, pcurve_chart_coordinate, StatefulScalarKind};
+    use super::{pcurve_chart_coordinate, StatefulScalarKind};
 
     let tail7 = [0xfd, 0xa0, 0x19, 0x1e, 0xf4, 0x0b, 0x5f];
     let tail6 = [0xb9, 0x1f, 0x3b, 0xbb, 0xa1, 0x41];
@@ -1736,14 +1715,8 @@ fn pcurve_chart_coordinates_read_negative_eight_byte_and_low_dict_forms() {
     }
     assert!(pcurve_chart_coordinate(&[0x5b, 0, 0, 0, 0, 0, 0], 0).is_none());
     assert!(pcurve_chart_coordinate(&body[..7], 0).is_none());
-    let (value, _, _) = decode_stateful_scalar_run(
-        &body,
-        0,
-        None,
-        &ScalarCache::default(),
-        StatefulScalarKind::Pcurve,
-    )
-    .expect("first-coordinate lane");
+    let (value, _, _) =
+        stateful_run(&body, StatefulScalarKind::Pcurve).expect("first-coordinate lane");
     assert_eq!(value.to_bits(), 0x3ffd_a019_1ef4_0b5f);
 }
 
@@ -1834,23 +1807,16 @@ fn surface_row_frame_lanes_decode_near_zero_tokens_and_preceding_zeros() {
 
 #[test]
 fn cylinder_rotation_reads_tiny_surface_literals_and_pcurve_constants() {
-    let cache = ScalarCache::default();
-    let (value, repeat, end) = crate::scalar::decode_stateful_scalar_run(
+    let (value, repeat, end) = stateful_run(
         &[0x39, 0x08, 0x00],
-        0,
-        None,
-        &cache,
         crate::scalar::StatefulScalarKind::CylinderRotation,
     )
     .expect("cylinder rotation tiny literal");
     assert_eq!((repeat, end), (1, 3));
     assert!(value.is_finite() && value < 0.0);
 
-    let (value, repeat, end) = crate::scalar::decode_stateful_scalar_run(
+    let (value, repeat, end) = stateful_run(
         &[0x02, 0x11, 0xbd, 0xe6, 0x08],
-        0,
-        None,
-        &cache,
         crate::scalar::StatefulScalarKind::Pcurve,
     )
     .expect("pcurve constant replacement");
@@ -1860,11 +1826,8 @@ fn cylinder_rotation_reads_tiny_surface_literals_and_pcurve_constants() {
         f64::from_be_bytes([0x40, 0x09, 0x21, 0xfb, 0x54, 0xbd, 0xe6, 0x08]).to_bits()
     );
 
-    let (value, repeat, end) = crate::scalar::decode_stateful_scalar_run(
+    let (value, repeat, end) = stateful_run(
         &[0x41, 0xcf, 0x65, 0x3d, 0x46, 0x90, 0xbc, 0x40],
-        0,
-        None,
-        &cache,
         crate::scalar::StatefulScalarKind::CylinderRotation,
     )
     .expect("cylinder rotation negative 41 literal");
@@ -1886,14 +1849,11 @@ fn lattice_form_three_consumes_four_bytes() {
 #[test]
 fn plane_and_rotation_scalars_keep_the_signed_fixed_form_before_the_dict_lane() {
     let bytes = [0x58, 0xb9, 0x1f, 0x3b, 0xbb, 0xa1, 0x41];
-    let cache = ScalarCache::default();
     for kind in [
         crate::scalar::StatefulScalarKind::Plane,
         crate::scalar::StatefulScalarKind::CylinderRotation,
     ] {
-        let (value, repeat, end) =
-            crate::scalar::decode_stateful_scalar_run(&bytes, 0, None, &cache, kind)
-                .expect("signed fixed scalar");
+        let (value, repeat, end) = stateful_run(&bytes, kind).expect("signed fixed scalar");
         assert_eq!(
             (value.to_bits(), repeat, end),
             (0x3fb9_1f3b_bba1_4100, 1, 7)
@@ -1904,15 +1864,8 @@ fn plane_and_rotation_scalars_keep_the_signed_fixed_form_before_the_dict_lane() 
 #[test]
 fn plane_stateful_scalar_reads_seven_tail_fixed_width_form() {
     let bytes = [0xec, 0x3b, 0x02, 0x68, 0xcf, 0x90, 0x02, 0x80];
-    let cache = ScalarCache::default();
-    let (value, repeat, end) = crate::scalar::decode_stateful_scalar_run(
-        &bytes,
-        0,
-        None,
-        &cache,
-        crate::scalar::StatefulScalarKind::Plane,
-    )
-    .expect("seven-tail fixed scalar");
+    let (value, repeat, end) = stateful_run(&bytes, crate::scalar::StatefulScalarKind::Plane)
+        .expect("seven-tail fixed scalar");
     assert_eq!(
         (value.to_bits(), repeat, end),
         (0x3b02_68cf_9002_8000, 1, 8)
@@ -1923,14 +1876,8 @@ fn plane_stateful_scalar_reads_seven_tail_fixed_width_form() {
 fn two_chart_scalar_streams_read_section_full_width_scalar() {
     let bytes = [0xed, 0xb9, 0xf4, 0, 0, 0, 0, 0, 0x14];
     let cache = ScalarCache::default();
-    let legacy = crate::scalar::decode_stateful_scalar_run(
-        &bytes,
-        0,
-        None,
-        &cache,
-        crate::scalar::StatefulScalarKind::LegacyTwoChart,
-    )
-    .expect("legacy two-chart full-width scalar");
+    let legacy = stateful_run(&bytes, crate::scalar::StatefulScalarKind::LegacyTwoChart)
+        .expect("legacy two-chart full-width scalar");
     assert_eq!(
         (legacy.0.to_bits(), legacy.1, legacy.2),
         (0xb9f4_0000_0000_0014, 1, 9)
@@ -1942,29 +1889,19 @@ fn two_chart_scalar_streams_read_section_full_width_scalar() {
         (0xb9f4_0000_0000_0014, 1, 9)
     );
     let nan = [0xed, 0x7f, 0xf8, 0, 0, 0, 0, 0, 0];
-    assert!(crate::scalar::decode_stateful_scalar_run(
-        &nan,
-        0,
-        None,
-        &cache,
-        crate::scalar::StatefulScalarKind::LegacyTwoChart,
-    )
-    .is_none());
+    assert!(stateful_run(&nan, crate::scalar::StatefulScalarKind::LegacyTwoChart).is_none());
     assert!(crate::scalar::sweep::run(&nan, 0, None, &cache).is_none());
 }
 
 #[test]
 fn legacy_two_chart_scalar_streams_read_four_byte_literal() {
     let bytes = [0xea, 0x3a, 0xb0, 0x00];
-    let cache = ScalarCache::default();
     for kind in [
         crate::scalar::StatefulScalarKind::Pcurve,
         crate::scalar::StatefulScalarKind::LegacyTwoChart,
         crate::scalar::StatefulScalarKind::RevolutionEndpoint,
     ] {
-        let (value, repeat, end) =
-            crate::scalar::decode_stateful_scalar_run(&bytes, 0, None, &cache, kind)
-                .expect("four-byte scalar");
+        let (value, repeat, end) = stateful_run(&bytes, kind).expect("four-byte scalar");
         assert_eq!(
             (value.to_bits(), repeat, end),
             (0x3ab0_0000_0000_0000, 1, 4)

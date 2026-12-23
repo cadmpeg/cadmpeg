@@ -2,13 +2,18 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_core::scan::{ManualClock, ScanLimits, StopReason};
 
-#[test]
-fn scan_registry_unrecognized_input_keeps_census_unstarted() {
-    let scan = crate::scan_design(
-        View::over_retained(b"unrecognized source"),
+/// The scan of `source` under the default limits and an unadvanced clock.
+fn scan_with_defaults(source: &[u8]) -> cadmpeg_core::scan::DesignScan {
+    crate::scan_design(
+        View::over_retained(source),
         ScanLimits::default(),
         &ManualClock::default(),
-    );
+    )
+}
+
+#[test]
+fn scan_registry_unrecognized_input_keeps_census_unstarted() {
+    let scan = scan_with_defaults(b"unrecognized source");
     assert_eq!(scan.stop_reason, Some(StopReason::Unrecognized));
     assert!(scan.census.is_none());
     assert_eq!(scan.bytes_read, 19);
@@ -69,11 +74,7 @@ fn scan_design_as_cancellation_precedes_unsupported() {
 #[test]
 fn scan_registry_unsupported_reader_does_not_decode() {
     let bytes = b"ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA; deliberately unreadable geometry";
-    let scan = crate::scan_design(
-        View::over_retained(bytes),
-        ScanLimits::default(),
-        &ManualClock::default(),
-    );
+    let scan = scan_with_defaults(bytes);
     assert_eq!(scan.format.as_deref(), Some("step"));
     assert!(matches!(scan.stop_reason, Some(StopReason::Unsupported(_))));
     assert!(scan.census.is_none());
@@ -83,11 +84,7 @@ fn scan_registry_unsupported_reader_does_not_decode() {
 #[test]
 fn scan_registry_compound_without_a_scan_reader_is_unsupported() {
     let bytes = cadmpeg_test_support::compound::compound_fixture();
-    let scan = crate::scan_design(
-        View::over_retained(&bytes),
-        ScanLimits::default(),
-        &ManualClock::default(),
-    );
+    let scan = scan_with_defaults(&bytes);
     assert!(matches!(scan.stop_reason, Some(StopReason::Unsupported(_))));
     assert!(scan.census.is_none());
     assert!(scan.bytes_read < u64::try_from(bytes.len()).expect("fixture length"));
@@ -95,11 +92,7 @@ fn scan_registry_compound_without_a_scan_reader_is_unsupported() {
 
 #[test]
 fn scan_registry_neutral_reader_is_unsupported() {
-    let scan = crate::scan_design(
-        View::over_retained(b"{}"),
-        ScanLimits::default(),
-        &ManualClock::default(),
-    );
+    let scan = scan_with_defaults(b"{}");
     assert_eq!(scan.format.as_deref(), Some("cadir"));
     assert!(matches!(scan.stop_reason, Some(StopReason::Unsupported(_))));
     assert!(scan.census.is_none());

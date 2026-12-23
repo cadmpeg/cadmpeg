@@ -8,7 +8,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::dressup::ShellFeature;
 use cadmpeg_ir::design::ops::dressup::{
-    CenterSource, Chamfer, ChamferSize, Fillet, FilletSet, FilletSize, Hole, HoleHead,
+    CenterSource, Chamfer, ChamferSet, ChamferSize, Fillet, FilletSet, FilletSize, Hole, HoleHead,
     HolePositions, HoleShape, StationAt, ThreadLength,
 };
 use cadmpeg_ir::design::ops::shared::Limit;
@@ -623,30 +623,29 @@ fn equal_distance_chamfer() {
     assert!(codes(&result).contains(&"feature.selection-unread".to_owned()));
 }
 
-#[test]
-fn two_distance_chamfer() {
-    let result = chamfer_with(43.0, Slot::Dim(0.003), Slot::Dim(0.005));
-    let set = &chamfer(&result).sets[0];
-    assert_eq!(set.reference.as_ref().unwrap().picks, Picks::Unread);
+#[track_caller]
+fn assert_two_distances(set: &ChamferSet, first_mm: f64, second_mm: f64) {
     match set.size.as_ref().unwrap() {
         ChamferSize::Distances { first, second } => {
-            assert!(near(mm(first.as_ref()), 3.0));
-            assert!(near(mm(second.as_ref()), 5.0));
+            assert!(near(mm(first.as_ref()), first_mm));
+            assert!(near(mm(second.as_ref()), second_mm));
         }
         other => panic!("expected two distances, found {other:?}"),
     }
 }
 
 #[test]
+fn two_distance_chamfer() {
+    let result = chamfer_with(43.0, Slot::Dim(0.003), Slot::Dim(0.005));
+    let set = &chamfer(&result).sets[0];
+    assert_eq!(set.reference.as_ref().unwrap().picks, Picks::Unread);
+    assert_two_distances(set, 3.0, 5.0);
+}
+
+#[test]
 fn two_distance_chamfer_keeps_slot_order_when_values_exchange() {
     let result = chamfer_with(43.0, Slot::Dim(0.005), Slot::Dim(0.003));
-    match chamfer(&result).sets[0].size.as_ref().unwrap() {
-        ChamferSize::Distances { first, second } => {
-            assert!(near(mm(first.as_ref()), 5.0));
-            assert!(near(mm(second.as_ref()), 3.0));
-        }
-        other => panic!("expected two distances, found {other:?}"),
-    }
+    assert_two_distances(&chamfer(&result).sets[0], 5.0, 3.0);
 }
 
 #[test]

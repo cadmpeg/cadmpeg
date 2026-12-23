@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::test_fixtures::rename_root_stream;
 use cadmpeg_core::decode::ResourceDimension;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_core::serde_erase::json;
@@ -1199,15 +1200,7 @@ fn property_section_in_an_unread_code_page_is_undecoded() {
     set.extend_from_slice(&u32::try_from(value.len()).expect("fits").to_le_bytes());
     set.extend_from_slice(value);
     let mut bytes = fixture_with_ufrx(&set);
-    let entry_start = 512 + 3 * 128;
-    let name = "ZProperty";
-    bytes[entry_start..entry_start + 64].fill(0);
-    for (index, unit) in name.encode_utf16().enumerate() {
-        let offset = entry_start + index * 2;
-        bytes[offset..offset + 2].copy_from_slice(&unit.to_le_bytes());
-    }
-    let name_len = u16::try_from((name.encode_utf16().count() + 1) * 2).expect("fits");
-    bytes[entry_start + 64..entry_start + 66].copy_from_slice(&name_len.to_le_bytes());
+    rename_root_stream(&mut bytes, "ZProperty");
     let decoded = InventorCodec
         .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
         .expect("a default decode admits the property set");

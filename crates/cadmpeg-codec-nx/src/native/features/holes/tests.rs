@@ -80,9 +80,7 @@ fn symbolic_thread_container() -> crate::container::Container<'static> {
         &[(&[0xff; 4], "SYMBOLIC_THREAD", payload)],
         &[],
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    crate::container::scan_bytes(file).expect("symbolic thread container")
+    crate::test_support::test_prt::ug_part_container(part)
 }
 
 #[test]
@@ -392,9 +390,7 @@ fn repeated_scalar_lane_container() -> crate::container::Container<'static> {
         &[(&[0xff; 4], "SIMPLE HOLE", payload)],
         &[],
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    crate::container::scan_bytes(file).expect("repeated scalar lane container")
+    crate::test_support::test_prt::ug_part_container(part)
 }
 
 fn repeated_scalar_block_reference_container() -> crate::container::Container<'static> {
@@ -421,9 +417,7 @@ fn repeated_scalar_block_reference_container() -> crate::container::Container<'s
         &[(&[3, 0xff, 0xff, 0xff], "SIMPLE HOLE", payload)],
         &store,
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    crate::container::scan_bytes(file).expect("repeated scalar block reference container")
+    crate::test_support::test_prt::ug_part_container(part)
 }
 
 fn hole_package_lane_container() -> crate::container::Container<'static> {
@@ -436,9 +430,7 @@ fn hole_package_lane_container() -> crate::container::Container<'static> {
         &[(&[0xff; 4], "HOLE PACKAGE", payload)],
         &store,
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    crate::container::scan_bytes(file).expect("hole package lane container")
+    crate::test_support::test_prt::ug_part_container(part)
 }
 
 #[test]

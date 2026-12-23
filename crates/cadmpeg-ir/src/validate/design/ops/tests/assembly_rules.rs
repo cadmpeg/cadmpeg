@@ -6,8 +6,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    assert_no_finding_containing, combine, empty_construction, entity, feature, hole, in_context,
-    joint, named, own_occurrences, participant, pick, split_by_tools, unread, with,
+    add_occurrence, assert_no_finding_containing, combine, empty_construction, entity, feature,
+    hole, in_context, joint, named, own_occurrences, participant, pick, split_by_tools, unread,
+    with,
 };
 use crate::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use crate::design::feature::{Driver, FeatureOperation, OperationFamily};
@@ -25,8 +26,7 @@ use crate::design::selection::{
     OccurrencePath, PathStep, PickContext, PickTarget, Picked, StepRef,
 };
 use crate::document::CadIr;
-use crate::ids::OccurrenceId;
-use crate::products::{Occurrence, ProductDefinition, Storage};
+use crate::products::{ProductDefinition, Storage};
 use crate::validate::design::fixture::{self, assert_finding, id};
 
 /// Adds definition `key`, embedded, with no scope of its own.
@@ -35,24 +35,6 @@ fn add_definition(ir: &mut CadIr, key: &str) {
         id("definition", key),
         Storage::Embedded,
     ));
-}
-
-/// Adds occurrence `key` of `prototype`, owned by `owner`.
-fn add_occurrence(ir: &mut CadIr, key: &str, prototype: &str, owner: &str) {
-    let occurrence: OccurrenceId = id("occurrence", key);
-    ir.model.occurrences.push(Occurrence::new(
-        occurrence.clone(),
-        id("definition", prototype),
-        None,
-    ));
-    let owner = format!("test:design:definition#{owner}");
-    ir.model
-        .product_definitions
-        .iter_mut()
-        .find(|definition| definition.id.as_str() == owner)
-        .unwrap()
-        .occurrences
-        .push(occurrence);
 }
 
 fn place(key: &str, base: PlacementBase) -> FeatureOperation {

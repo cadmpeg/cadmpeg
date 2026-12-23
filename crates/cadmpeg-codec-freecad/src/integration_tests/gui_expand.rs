@@ -2,11 +2,10 @@
 //! Saved GUI state remains in native records.
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use std::io::{Cursor, Read};
 
 use crate::native::{GuiDocumentRecord, GuiPropertyRecord, GuiViewProviderRecord};
-use crate::test_support::test_archive::archive_entries;
+use crate::test_support::test_archive::decode_entries;
 use crate::FcstdCodec;
 
 const EPS_COLOR_COMPONENT: f64 = 1.0e-6;
@@ -16,15 +15,13 @@ fn invalid_width_does_not_discard_other_provider_appearance() {
     let document = br#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="Part::Feature" name="A"/><Object type="Part::Feature" name="B"/></Objects><ObjectData Count="2"><Object name="A"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="A.brp"/></Property></Properties></Object><Object name="B"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="B.brp"/></Property></Properties></Object></ObjectData></Document>"#;
     let gui = br#"<Document SchemaVersion="1"><ViewProviderData Count="2"><ViewProvider name="A"><Properties Count="1"><Property name="LineWidth" type="App::PropertyFloatConstraint"><Float value="-1"/></Property></Properties></ViewProvider><ViewProvider name="B"><Properties Count="2"><Property name="ShapeColor" type="App::PropertyColor"><PropertyColor value="3424269311"/></Property><Property name="Visibility" type="App::PropertyBool"><Bool value="false"/></Property></Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#;
     let brep = b"CASCADE Topology V1, (c) Matra-Datavision\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 1\nVe 0.001 0 0 0 0 0 1001000 *\n+1 0 *";
-    let bytes = archive_entries(&[
+    let decoded = decode_entries(&[
         ("Document.xml", document),
         ("GuiDocument.xml", gui),
         ("A.brp", brep),
         ("B.brp", brep),
-    ]);
-    let decoded = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("document decodes");
+    ])
+    .expect("document decodes");
     let body = decoded
         .ir()
         .geometry
@@ -49,9 +46,7 @@ fn saved_gui_state_does_not_report_a_step_presentation_loss() {
 
     let document = br#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="App::DocumentObjectGroup" name="A"/></Objects><ObjectData Count="1"><Object name="A"><Properties Count="0"/></Object></ObjectData></Document>"#;
     let gui = br#"<Document SchemaVersion="1"><ViewProviderData Count="1"><ViewProvider name="A" expanded="1"><Properties Count="0"/></ViewProvider></ViewProviderData><Expand count="1"><Expand name="A"/></Expand><Camera settings="OrthographicCamera { position 1 2 3 }"/></Document>"#;
-    let bytes = archive_entries(&[("Document.xml", document), ("GuiDocument.xml", gui)]);
-    let decoded = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    let decoded = decode_entries(&[("Document.xml", document), ("GuiDocument.xml", gui)])
         .expect("document decodes");
     let plan = cadmpeg_codec_step::StepCodec::default()
         .plan(EncodeInput::new(decoded.ir(), None))
@@ -67,9 +62,7 @@ fn saved_gui_state_does_not_report_a_step_presentation_loss() {
 fn camera_provider_properties_and_both_expansion_carriers_are_retained() {
     let document = br#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="App::DocumentObjectGroup" name="Body"/></Objects><ObjectData Count="1"><Object name="Body"><Properties Count="0"/></Object></ObjectData></Document>"#;
     let gui = br#"<Document SchemaVersion="1"><ViewProviderData Count="1"><ViewProvider name="Body" expanded="0"><Properties Count="5"><Property name="DisplayMode" type="App::PropertyEnumeration"><Integer value="3"/></Property><Property name="SelectionStyle" type="App::PropertyEnumeration"><Integer value="1"/></Property><Property name="LineWidth" type="App::PropertyFloatConstraint"><Float value="3.5"/></Property><Property name="PointSize" type="App::PropertyFloatConstraint"><Float value="4.5"/></Property><Property name="Visibility" type="App::PropertyBool"><Bool value="false"/></Property></Properties></ViewProvider></ViewProviderData><Expand count="1"><Expand name="Body"/></Expand><Camera settings="OrthographicCamera { position 1 2 3 }"/></Document>"#;
-    let bytes = archive_entries(&[("Document.xml", document), ("GuiDocument.xml", gui)]);
-    let result = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    let result = decode_entries(&[("Document.xml", document), ("GuiDocument.xml", gui)])
         .expect("GUI document decodes");
     let native = result.ir().native.namespace_any("fcstd").expect("native");
     let documents = native
@@ -122,9 +115,7 @@ fn camera_provider_properties_and_both_expansion_carriers_are_retained() {
 fn gui_document_bytes_survive_cadir_round_trip() {
     let document = br#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#;
     let gui = b"<?xml version=\"1.0\"?>\n<Document SchemaVersion=\"1\"><ViewProviderData Count=\"0\"/><Expand/><Camera settings=\"OrthographicCamera { position 1 2 3 }\"/></Document>\n";
-    let bytes = archive_entries(&[("Document.xml", document), ("GuiDocument.xml", gui)]);
-    let decoded = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    let decoded = decode_entries(&[("Document.xml", document), ("GuiDocument.xml", gui)])
         .expect("decode archive");
     let json = cadmpeg_core::serde_erase::json::to_string(decoded.ir()).expect("serialize CADIR");
     let (ir, report, fidelity) =

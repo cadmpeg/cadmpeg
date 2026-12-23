@@ -1,15 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A slit face alone in an inner shell leaves the exported solid closed.
 
-use std::io::Cursor;
-
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::topology::BodyKind;
-use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::loss::FreecadLossCode;
-use crate::test_support::test_archive::{archive_entries, assert_valid_document};
-use crate::FcstdCodec;
+use crate::test_support::test_archive::{assert_valid_document, decode_entries};
 
 /// A cylinder of radius 2 and height 4, and a reversed inner shell of one
 /// face on a trimmed cylinder of radius 1. The wire of that face runs one
@@ -66,9 +62,7 @@ fn a_slit_face_alone_in_an_inner_shell_leaves_the_step_solid_closed() {
 <ObjectData Count="1"><Object name="Shape"><Properties Count="1">
 <Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property>
 </Properties></Object></ObjectData></Document>"#;
-    let bytes = archive_entries(&[("Document.xml", document), ("Shape.brp", SLIT.as_bytes())]);
-    let decoded = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+    let decoded = decode_entries(&[("Document.xml", document), ("Shape.brp", SLIT.as_bytes())])
         .expect("cylinder with a slit face in an inner shell");
     let ir = decoded.ir();
     assert_valid_document(ir);

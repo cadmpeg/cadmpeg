@@ -240,39 +240,33 @@ pub(in crate::feature) fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::feature::edge_selection::geometry::EdgeGeometry;
-    use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::FinitePoint3;
-    use cadmpeg_ir::units::UnitVector3;
-
-    fn edge(end: f64) -> SelectedEdge {
-        let point = |x| FinitePoint3::new(Point3::new(x, 0.0, 0.0)).expect("point");
-        SelectedEdge {
-            owner: 7,
-            owners: 1,
-            item: 3,
-            geometry: EdgeGeometry {
-                start: point(0.0),
-                end: point(end),
-                interior: point(end / 2.0),
-                tangent: UnitVector3::X_AXIS,
-            },
-            faces: None,
-            qualifier_assumed: false,
-            fitted: false,
-        }
-    }
+    use crate::feature::tests::straight_edge;
 
     #[test]
     fn plates_that_resolve_one_source_to_different_geometry_leave_it_ambiguous() {
         let mut resolved = HashMap::new();
         let mut ambiguous = HashSet::new();
         let key = ("fixture".to_owned(), 61);
-        keep(&mut resolved, &mut ambiguous, key.clone(), edge(2.0));
-        keep(&mut resolved, &mut ambiguous, key.clone(), edge(2.0));
+        keep(
+            &mut resolved,
+            &mut ambiguous,
+            key.clone(),
+            straight_edge(3, 2.0),
+        );
+        keep(
+            &mut resolved,
+            &mut ambiguous,
+            key.clone(),
+            straight_edge(3, 2.0),
+        );
         assert!(ambiguous.is_empty());
         assert_eq!(resolved.len(), 1);
-        keep(&mut resolved, &mut ambiguous, key.clone(), edge(3.0));
+        keep(
+            &mut resolved,
+            &mut ambiguous,
+            key.clone(),
+            straight_edge(3, 3.0),
+        );
         assert!(ambiguous.contains(&key));
     }
 }

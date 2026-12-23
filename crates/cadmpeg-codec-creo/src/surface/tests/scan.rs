@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::assert_field;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use crate::test_support::assert_unknown_visible_surface;
@@ -624,90 +625,97 @@ fn scan_decodes_named_surface_prototype_parameter_wrappers() {
         prototype.family,
         crate::surface::SurfacePrototypeFamily::Cylinder
     );
-    assert_eq!(
-        prototype.field("local_sys").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::ScalarArray({
+    assert_field(
+        prototype,
+        "local_sys",
+        crate::surface::SurfaceNamedValue::ScalarArray({
             let mut array = crate::surface::arrays::DimensionedScalars::empty(4, 3)
                 .expect("valid scalar array");
             array
                 .fill_values(vec![Some(1.0); 12])
                 .expect("matching scalar extent");
             array
-        }))
+        }),
     );
-    assert_eq!(
-        prototype.field("radius").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::ScalarSequence(vec![
-            1.0
-        ]))
+    assert_field(
+        prototype,
+        "radius",
+        crate::surface::SurfaceNamedValue::ScalarSequence(vec![1.0]),
     );
-    assert_eq!(
-        prototype.field("parent_feats").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::CompactIntArray(vec![
-            7, 8
-        ]))
+    assert_field(
+        prototype,
+        "parent_feats",
+        crate::surface::SurfaceNamedValue::CompactIntArray(vec![7, 8]),
     );
-    assert_eq!(
-        prototype.field("i_pnts").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::ContiguousEntityReferences(vec![128, 129, 130]))
+    assert_field(
+        prototype,
+        "i_pnts",
+        crate::surface::SurfaceNamedValue::ContiguousEntityReferences(vec![128, 129, 130]),
     );
-    assert_eq!(
-        prototype.field("id").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::CompactInt(15))
+    assert_field(
+        prototype,
+        "id",
+        crate::surface::SurfaceNamedValue::CompactInt(15),
     );
-    assert_eq!(
-        prototype.field("degree").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::CompactInt(3))
+    assert_field(
+        prototype,
+        "degree",
+        crate::surface::SurfaceNamedValue::CompactInt(3),
     );
-    assert_eq!(
-        prototype.field("params").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::CompactIntArray(vec![
-            0, 0, 1, 1
-        ]))
+    assert_field(
+        prototype,
+        "params",
+        crate::surface::SurfaceNamedValue::CompactIntArray(vec![0, 0, 1, 1]),
     );
-    assert_eq!(
-        prototype.field("flip").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::CompactInt(1))
+    assert_field(
+        prototype,
+        "flip",
+        crate::surface::SurfaceNamedValue::CompactInt(1),
     );
-    assert_eq!(
-        prototype.field("dum_array").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::Opaque(vec![
-            0xf8, 0x03, 0x01, 0x02, 0x03, 0x04
-        ]))
+    assert_field(
+        prototype,
+        "dum_array",
+        crate::surface::SurfaceNamedValue::Opaque(vec![0xf8, 0x03, 0x01, 0x02, 0x03, 0x04]),
     );
-    assert_eq!(
-        prototype.field("tan_spline").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::Empty)
+    assert_field(
+        prototype,
+        "tan_spline",
+        crate::surface::SurfaceNamedValue::Empty,
     );
-    assert_eq!(
-        prototype
-            .field("frst_cntr_crv_hdr_ptr")
-            .map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::CompactInt(47))
+    assert_field(
+        prototype,
+        "frst_cntr_crv_hdr_ptr",
+        crate::surface::SurfaceNamedValue::CompactInt(47),
     );
-    assert_eq!(
-        prototype.field("trv").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::CompactInt(0))
+    assert_field(
+        prototype,
+        "trv",
+        crate::surface::SurfaceNamedValue::CompactInt(0),
     );
-    assert_eq!(
-        prototype.field("frst_cntr_ptr").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::CompactInt(48))
+    assert_field(
+        prototype,
+        "frst_cntr_ptr",
+        crate::surface::SurfaceNamedValue::CompactInt(48),
     );
-    assert_eq!(
-        prototype.field("envlp").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::Opaque(vec![0xf7, 0x03]))
+    assert_field(
+        prototype,
+        "envlp",
+        crate::surface::SurfaceNamedValue::Opaque(vec![0xf7, 0x03]),
     );
-    assert_eq!(
-        prototype.field("outline").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::Opaque(vec![0xf7, 0x04]))
+    assert_field(
+        prototype,
+        "outline",
+        crate::surface::SurfaceNamedValue::Opaque(vec![0xf7, 0x04]),
     );
-    assert_eq!(
-        prototype.field("next_cntr_ptr").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::CompactInt(49))
+    assert_field(
+        prototype,
+        "next_cntr_ptr",
+        crate::surface::SurfaceNamedValue::CompactInt(49),
     );
-    assert_eq!(
-        prototype.field("srf_flip_dat").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::Opaque(vec![0xf7, 0x05]))
+    assert_field(
+        prototype,
+        "srf_flip_dat",
+        crate::surface::SurfaceNamedValue::Opaque(vec![0xf7, 0x05]),
     );
     let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     let native =
@@ -886,47 +894,41 @@ fn surface_prototype_field_rejects_duplicate_names() {
     assert!(prototype.field("radius").is_none());
 }
 
-#[test]
-fn scan_decodes_cone_half_angle_in_its_positive_dict_lane() {
+fn cone_prototype_with_half_angle(half_angle: &[u8]) -> crate::surface::SurfacePrototypeRecord {
     let mut payload = visibgeom_payload(0, 0);
     payload.extend_from_slice(b"srf_prim_ptr(cone)\0");
-    payload.extend_from_slice(b"\xe0\x01half_angle\0\x74\x21\xfb\x54\x44\x2d\x23");
+    payload.extend_from_slice(b"\xe0\x01half_angle\0");
+    payload.extend_from_slice(half_angle);
     payload.extend_from_slice(b"\xe0\x00parent_feats\0\xf8\x01\x04");
-    let scan = scan_visibgeom(payload);
-
-    let prototype = scan
+    scan_visibgeom(payload)
         .surfaces
         .prototype_records
-        .iter()
+        .into_iter()
         .find(|record| record.family == crate::surface::SurfacePrototypeFamily::Cone)
-        .expect("cone prototype");
-    assert_eq!(
-        prototype.field("half_angle").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::ScalarSequence(vec![
-            f64::from_be_bytes([0x3f, 0xe9, 0x21, 0xfb, 0x54, 0x44, 0x2d, 0x23]),
-        ]))
+        .expect("cone prototype")
+}
+
+#[test]
+fn scan_decodes_cone_half_angle_in_its_positive_dict_lane() {
+    let prototype = cone_prototype_with_half_angle(b"\x74\x21\xfb\x54\x44\x2d\x23");
+
+    assert_field(
+        &prototype,
+        "half_angle",
+        crate::surface::SurfaceNamedValue::ScalarSequence(vec![f64::from_be_bytes([
+            0x3f, 0xe9, 0x21, 0xfb, 0x54, 0x44, 0x2d, 0x23,
+        ])]),
     );
 }
 
 #[test]
 fn scan_keeps_out_of_range_cone_half_angle_opaque() {
-    let mut payload = visibgeom_payload(0, 0);
-    payload.extend_from_slice(b"srf_prim_ptr(cone)\0");
-    payload.extend_from_slice(b"\xe0\x01half_angle\0\x8b\0\0\0\0\0\0");
-    payload.extend_from_slice(b"\xe0\x00parent_feats\0\xf8\x01\x04");
-    let scan = scan_visibgeom(payload);
+    let prototype = cone_prototype_with_half_angle(b"\x8b\0\0\0\0\0\0");
 
-    let prototype = scan
-        .surfaces
-        .prototype_records
-        .iter()
-        .find(|record| record.family == crate::surface::SurfacePrototypeFamily::Cone)
-        .expect("cone prototype");
-    assert_eq!(
-        prototype.field("half_angle").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::Opaque(vec![
-            0x8b, 0, 0, 0, 0, 0, 0,
-        ]))
+    assert_field(
+        &prototype,
+        "half_angle",
+        crate::surface::SurfaceNamedValue::Opaque(vec![0x8b, 0, 0, 0, 0, 0, 0]),
     );
 }
 
@@ -1083,10 +1085,9 @@ fn parent_feature_array_keeps_three_byte_ids_and_excludes_its_trailer() {
         b"srf_prim_ptr(plane)\0\xe0\0parent_feats\0\xf8\x02\xbf\xff\xc0\x40\0\xf7\x10\x01\xe1";
     let records =
         super::named_prototype_records(payload, &mut crate::lane_refusal::LaneRefusals::new());
-    assert_eq!(
-        records[0].field("parent_feats").map(|field| &field.value),
-        Some(&super::super::SurfaceNamedValue::CompactIntArray(vec![
-            16383, 16384
-        ]))
+    assert_field(
+        &records[0],
+        "parent_feats",
+        super::super::SurfaceNamedValue::CompactIntArray(vec![16383, 16384]),
     );
 }

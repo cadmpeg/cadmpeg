@@ -1074,16 +1074,7 @@ mod tests {
     #[test]
     fn malformed_property_set_remains_an_inventory_entry() {
         let mut bytes = crate::test_support::test_fixtures::fixture_with_ufrx(&[0xfe, 0xff]);
-        let entry_start = 512 + 3 * 128;
-        let name = "ZProperty";
-        bytes[entry_start..entry_start + 64].fill(0);
-        for (index, unit) in name.encode_utf16().enumerate() {
-            let offset = entry_start + index * 2;
-            bytes[offset..offset + 2].copy_from_slice(&unit.to_le_bytes());
-        }
-        let name_len =
-            u16::try_from((name.encode_utf16().count() + 1) * 2).expect("fixture value fits u16");
-        bytes[entry_start + 64..entry_start + 66].copy_from_slice(&name_len.to_le_bytes());
+        crate::test_support::test_fixtures::rename_root_stream(&mut bytes, "ZProperty");
         let arena = DecodeArena::new();
         let (setup, root) =
             DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())

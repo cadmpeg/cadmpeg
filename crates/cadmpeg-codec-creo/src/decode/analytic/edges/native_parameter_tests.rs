@@ -104,9 +104,9 @@ fn periodic_range(
         .expect("find the periodic conic edge parameter range")
 }
 
-#[test]
-fn preserves_unit_line_parameterization_and_orders_the_interval() {
-    let line = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+/// The line through (1, 2, 3) along +x.
+fn unit_x_line() -> CurveGeometry {
+    CurveGeometry::Solved(SolvedCurveGeometry::Line(
         cadmpeg_ir::geometry::analytic::LineCurve::try_new(
             Point3::new(1.0, 2.0, 3.0),
             Vector3::new(2.0, 0.0, 0.0)
@@ -114,7 +114,12 @@ fn preserves_unit_line_parameterization_and_orders_the_interval() {
                 .expect("nonzero fixture direction"),
         )
         .expect("valid LineCurve fixture"),
-    ));
+    ))
+}
+
+#[test]
+fn preserves_unit_line_parameterization_and_orders_the_interval() {
+    let line = unit_x_line();
     assert_eq!(
         exact_line_edge_parameter_range(&line, [[7.0, 2.0, 3.0], [-3.0, 2.0, 3.0]]),
         Some([-4.0, 6.0])
@@ -123,15 +128,7 @@ fn preserves_unit_line_parameterization_and_orders_the_interval() {
 
 #[test]
 fn withholds_parameters_for_points_off_the_line() {
-    let line = CurveGeometry::Solved(SolvedCurveGeometry::Line(
-        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(2.0, 0.0, 0.0)
-                .unit()
-                .expect("nonzero fixture direction"),
-        )
-        .expect("valid LineCurve fixture"),
-    ));
+    let line = unit_x_line();
     assert_eq!(
         exact_line_edge_parameter_range(&line, [[7.0, 2.0, 3.0], [-3.0, 2.1, 3.0]]),
         None

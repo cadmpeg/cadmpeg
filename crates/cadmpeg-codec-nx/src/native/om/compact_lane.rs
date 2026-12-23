@@ -137,7 +137,6 @@ mod tests {
     use crate::container;
     use crate::test_support::test_om::offset_only_indexed_om_section;
     use crate::test_support::test_prt::prt_with_indexed_section_tail;
-    use crate::test_support::test_prt::prt_with_named_payloads;
 
     use cadmpeg_core::CodecError;
 
@@ -187,8 +186,7 @@ mod tests {
         store[end_at..end_at + 4].copy_from_slice(
             &(u32::try_from(end + lane.len()).expect("fixture value fits u32")).to_le_bytes(),
         );
-        let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", store)]);
-        let container = container::scan_bytes(file).expect("required invariant");
+        let container = crate::test_support::test_prt::ug_part_container(store);
 
         let lanes =
             crate::native::om::compact_lane::data_block_abr_reference_lanes(&container).unwrap();

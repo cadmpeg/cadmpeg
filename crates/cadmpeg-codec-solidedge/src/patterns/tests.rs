@@ -116,6 +116,20 @@ fn length_run(run: &PatternRun<cadmpeg_ir::scalar::Length>) -> (u32, f64) {
     }
 }
 
+#[track_caller]
+fn assert_angle_pitch(run: &PatternRun<cadmpeg_ir::scalar::Angle>, count: u32, pitch: f64) {
+    match &run.spacing {
+        Spacing::Pitch {
+            count: Some(Dimension::Literal(stored)),
+            pitch: Some(Dimension::Literal(step)),
+        } => {
+            assert_eq!(*stored, count);
+            assert!(near(step.get(), pitch));
+        }
+        other => panic!("expected a literal pitch, found {other:?}"),
+    }
+}
+
 fn direction(
     construction: &cadmpeg_ir::design::construction::Construction<
         cadmpeg_ir::design::construction::kinds::Direction,
@@ -216,16 +230,7 @@ fn circular_full_turn_has_no_sense_note() {
         [direction.x, direction.y, direction.z],
         [0.0, 0.0, 1.0]
     ));
-    match &angular.spacing {
-        Spacing::Pitch {
-            count: Some(Dimension::Literal(count)),
-            pitch: Some(Dimension::Literal(step)),
-        } => {
-            assert_eq!(*count, 6);
-            assert!(near(step.get(), FRAC_PI_3));
-        }
-        other => panic!("expected a literal pitch, found {other:?}"),
-    }
+    assert_angle_pitch(angular, 6, FRAC_PI_3);
     assert!(!codes(&result).contains(&"feature.pattern-sense-unread".to_owned()));
 }
 
@@ -243,16 +248,7 @@ fn circular_partial_turn_has_no_sense_note() {
         [direction.x, direction.y, direction.z],
         [0.0, 0.0, 1.0]
     ));
-    match &angular.spacing {
-        Spacing::Pitch {
-            count: Some(Dimension::Literal(count)),
-            pitch: Some(Dimension::Literal(step)),
-        } => {
-            assert_eq!(*count, 3);
-            assert!(near(step.get(), FRAC_PI_6));
-        }
-        other => panic!("expected a literal pitch, found {other:?}"),
-    }
+    assert_angle_pitch(angular, 3, FRAC_PI_6);
     assert!(!codes(&result).contains(&"feature.pattern-sense-unread".to_owned()));
 }
 

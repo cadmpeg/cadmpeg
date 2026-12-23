@@ -340,6 +340,15 @@ fn tessellation_errors(ir: &mut crate::document::CadIr) -> Vec<String> {
         .collect()
 }
 
+#[track_caller]
+fn assert_tessellation_error(ir: &mut crate::document::CadIr, fragment: &str) {
+    let errors = tessellation_errors(ir);
+    assert!(
+        errors.iter().any(|message| message.contains(fragment)),
+        "{errors:?}"
+    );
+}
+
 #[test]
 fn a_triangle_group_names_a_face_of_the_tessellation_body() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
@@ -354,13 +363,7 @@ fn a_triangle_group_face_needs_a_tessellation_body() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     let face = ir.geometry.faces[0].id.clone();
     ir.model.tessellations.push(face_grouped(&ir, face, false));
-    let errors = tessellation_errors(&mut ir);
-    assert!(
-        errors
-            .iter()
-            .any(|message| message.contains("triangle group face and no tessellation body")),
-        "{errors:?}"
-    );
+    assert_tessellation_error(&mut ir, "triangle group face and no tessellation body");
 }
 
 #[test]
@@ -368,13 +371,7 @@ fn a_triangle_group_face_is_a_face_of_the_tessellation_body() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     let face = crate::ids::FaceId::mint("synthetic:test:face#elsewhere").expect("valid identity");
     ir.model.tessellations.push(face_grouped(&ir, face, true));
-    let errors = tessellation_errors(&mut ir);
-    assert!(
-        errors
-            .iter()
-            .any(|message| message.contains("triangle group face outside the tessellation body")),
-        "{errors:?}"
-    );
+    assert_tessellation_error(&mut ir, "triangle group face outside the tessellation body");
 }
 
 #[test]
@@ -384,12 +381,9 @@ fn a_triangle_group_face_is_one_of_the_tessellation_faces() {
     let listed = ir.geometry.faces[1].id.clone();
     let mesh = listing(face_grouped(&ir, grouped, true), vec![listed]);
     ir.model.tessellations.push(mesh);
-    let errors = tessellation_errors(&mut ir);
-    assert!(
-        errors
-            .iter()
-            .any(|message| message.contains("triangle group face outside the tessellation faces")),
-        "{errors:?}"
+    assert_tessellation_error(
+        &mut ir,
+        "triangle group face outside the tessellation faces",
     );
 }
 

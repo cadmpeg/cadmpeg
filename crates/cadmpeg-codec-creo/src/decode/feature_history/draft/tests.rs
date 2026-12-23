@@ -205,15 +205,13 @@ fn placed_plane() -> crate::surface::OutlinePlane {
     }
 }
 
-#[test]
-fn unbounded_plane_uses_its_placed_carrier_without_model_surface() {
-    let mut scan = unbounded_plane_scan();
-    scan.planes.positional_frames.push(placed_plane());
-
+/// The unbounded plane of feature 5 is the datum at y = 1 that faces +y.
+#[track_caller]
+fn assert_unbounded_plane_datum(scan: &crate::container::ContainerScan<'_>, ir: &CadIr) {
     assert_eq!(
         unbounded_feature_plane_operation(
-            &scan,
-            &CadIr::empty(),
+            scan,
+            ir,
             &crate::decode::source_carriers::SourceUnitCarriers::default(),
             5
         )
@@ -227,25 +225,20 @@ fn unbounded_plane_uses_its_placed_carrier_without_model_surface() {
 }
 
 #[test]
+fn unbounded_plane_uses_its_placed_carrier_without_model_surface() {
+    let mut scan = unbounded_plane_scan();
+    scan.planes.positional_frames.push(placed_plane());
+
+    assert_unbounded_plane_datum(&scan, &CadIr::empty());
+}
+
+#[test]
 fn unbounded_plane_uses_its_model_carrier_without_placed_surface() {
     let scan = unbounded_plane_scan();
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.push(plane_surface(1.0));
 
-    assert_eq!(
-        unbounded_feature_plane_operation(
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            5
-        )
-        .expect("unbounded plane admitted"),
-        Some(Operation::DatumPlane(PlaneFrame::new(
-            Point3::new(0.0, 1.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0)
-        )))
-    );
+    assert_unbounded_plane_datum(&scan, &ir);
 }
 
 #[test]

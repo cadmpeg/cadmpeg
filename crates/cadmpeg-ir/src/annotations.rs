@@ -1327,14 +1327,9 @@ mod tests {
 
 #[cfg(test)]
 mod builder_storage_tests {
-    use super::{AnnotationBuilder, Exactness, StreamHandle};
-    #[test]
-    fn annotation_builder_transaction_leaves_the_original_unchanged() {
-        let stream = StreamHandle::new(crate::stream_name!("test"));
-        let mut original = AnnotationBuilder::new();
-        original.note("test:model:point#prior", &stream, 0, Some("prior"));
-        let mut candidate = original.copy_transaction();
-        candidate
+    use super::{AnnotationBuilder, AnnotationStorage, Exactness, StreamHandle};
+    fn annotate_candidate<Storage: AnnotationStorage>(builder: &mut AnnotationBuilder<Storage>) {
+        builder
             .annotate(
                 "test:model:point#candidate",
                 "candidate stream",
@@ -1343,6 +1338,15 @@ mod builder_storage_tests {
                 Exactness::Derived,
             )
             .unwrap();
+    }
+
+    #[test]
+    fn annotation_builder_transaction_leaves_the_original_unchanged() {
+        let stream = StreamHandle::new(crate::stream_name!("test"));
+        let mut original = AnnotationBuilder::new();
+        original.note("test:model:point#prior", &stream, 0, Some("prior"));
+        let mut candidate = original.copy_transaction();
+        annotate_candidate(&mut candidate);
         candidate
             .derived("test:model:point#candidate", "position")
             .unwrap();
@@ -1360,25 +1364,9 @@ mod builder_storage_tests {
         let mut original = AnnotationBuilder::new();
         original.note("test:model:point#prior", &stream, 0, Some("prior"));
         let mut candidate = original.copy_transaction();
-        candidate
-            .annotate(
-                "test:model:point#candidate",
-                "candidate stream",
-                7,
-                "candidate tag",
-                Exactness::Derived,
-            )
-            .unwrap();
+        annotate_candidate(&mut candidate);
         let mut expected = original.clone();
-        expected
-            .annotate(
-                "test:model:point#candidate",
-                "candidate stream",
-                7,
-                "candidate tag",
-                Exactness::Derived,
-            )
-            .unwrap();
+        annotate_candidate(&mut expected);
         assert_eq!(candidate.into_retained().build(), expected.build());
         ctx.finish_session().unwrap();
     }

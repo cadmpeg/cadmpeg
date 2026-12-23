@@ -9,12 +9,12 @@ use crate::design::scope::{BrepSegmentName, BrepSegmentRole, PmDcModelRoot, PmDc
 use crate::design::DesignInventory;
 use crate::feature::tests::{
     label_payload, reference, reference_list, segment, test_feature, test_header, work_axis,
+    work_point,
 };
 use crate::feature::{
-    ClassId, FeatureInventory, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeaturePropertyPayload, PmDcFeatureTerminator, PmDcFeatureTerminatorPayload,
-    FEATURE_LABEL_TYPE, FEATURE_TYPE, ORIGIN_FOLDER_TYPE, USER_COORDINATE_SYSTEM_TYPE,
-    WORK_POINT_TYPE,
+    ClassId, FeatureInventory, PmDcFeatureLabel, PmDcFeaturePropertyKind, PmDcFeatureTerminator,
+    PmDcFeatureTerminatorPayload, FEATURE_LABEL_TYPE, FEATURE_TYPE, ORIGIN_FOLDER_TYPE,
+    USER_COORDINATE_SYSTEM_TYPE,
 };
 use crate::record_identity::{Located, RecordIdentity, RecordTypeId};
 
@@ -578,28 +578,6 @@ fn solid_split_binds_its_plane_to_the_placed_work_plane_feature() {
     }
 }
 
-fn finite(values: [f64; 3]) -> [cadmpeg_ir::scalar::FiniteReal; 3] {
-    values.map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite"))
-}
-
-fn work_point_property(ordinal: u32, origin: [f64; 3]) -> PmDcFeatureProperty {
-    Located::new(
-        PmDcFeaturePropertyPayload {
-            save_version_major: 19,
-            header: test_header(),
-            kind: PmDcFeaturePropertyKind::WorkPoint {
-                entity_flags: 0,
-                values: vec![0; 3],
-                origin: finite(origin),
-                references: [reference_list(&[]), reference_list(&[])],
-            },
-        },
-        RecordTypeId::from_bytes(WORK_POINT_TYPE),
-        token(),
-        ordinal,
-    )
-}
-
 fn folder_identity(ordinal: u32, type_id: [u8; 16]) -> RecordIdentity {
     RecordIdentity {
         segment_token: token(),
@@ -644,9 +622,9 @@ fn work_geometry_inventory() -> (FeatureInventory, Vec<crate::sketch::PmDcSketch
         work_axis(64, [0.0, 0.0, 0.0], [2.0, 0.0, 0.0]),
         work_axis(65, [0.0, 0.0, 0.0], [0.0, 2.0, 0.0]),
         work_axis(66, [0.0, 0.0, 0.0], [0.0, 0.0, 2.0]),
-        work_point_property(51, [1.0, 2.0, 3.0]),
-        work_point_property(53, [0.0; 3]),
-        work_point_property(67, [1.0; 3]),
+        work_point(51, [1.0, 2.0, 3.0]),
+        work_point(53, [0.0; 3]),
+        work_point(67, [1.0; 3]),
     ];
     inventory.origin_folders = vec![folder_identity(41, ORIGIN_FOLDER_TYPE)];
     inventory.user_coordinate_systems = vec![folder_identity(60, USER_COORDINATE_SYSTEM_TYPE)];

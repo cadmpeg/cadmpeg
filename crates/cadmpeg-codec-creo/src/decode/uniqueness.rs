@@ -275,18 +275,11 @@ mod tests {
 
     fn parameter_record(surface_id: u32, offset: usize) -> crate::surface::SurfaceParameterRecord {
         crate::surface::SurfaceParameterRecord {
-            surface_id,
-            body: Vec::new(),
-            scalar_tokens: Vec::new(),
-            opaque_spans: Vec::new(),
-            scalar_frames: Vec::new(),
-            carrier: crate::surface::SurfaceParameterCarrier::Unresolved(
-                crate::surface::SurfaceKind::Plane,
-            ),
-            boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
             offset,
-            type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
-            body_offset: 0,
+            ..crate::test_support::unresolved_surface_parameters(
+                surface_id,
+                crate::surface::SurfaceKind::Plane,
+            )
         }
     }
 

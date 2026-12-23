@@ -21,7 +21,8 @@ use crate::design::ops::shared::tests::fixtures::{
 };
 use crate::design::ops::shared::tests::generated::{
     axis_construction, direction_construction, face_selection as selection, frame_construction,
-    path_axis_controls, path_roll_controls, plane_construction, point_construction,
+    instance_orientations, path_axis_controls, path_roll_controls, plane_construction,
+    point_construction,
 };
 use crate::design::ops::shared::{
     Alignment, AxisLimits, Bounds, ChainLayout, ChainLink, ChainLinks, Coupling, DimensionRun,
@@ -181,25 +182,6 @@ fn path_references() -> Vec<PathReference> {
     vec![
         PathReference::PlaneNormal,
         PathReference::Direction(Box::new(direction_construction(NameKind::Face))),
-    ]
-}
-
-fn instance_orientations() -> Vec<InstanceOrientation> {
-    vec![
-        InstanceOrientation::Fixed,
-        InstanceOrientation::Follow,
-        InstanceOrientation::Frenet,
-        InstanceOrientation::Rolled {
-            reference: PathReference::PlaneNormal,
-            reference_axis: FrameAxis::Y,
-            seed_axis: None,
-        },
-        InstanceOrientation::Rolled {
-            reference: PathReference::Direction(Box::new(direction_construction(NameKind::Face))),
-            reference_axis: FrameAxis::Z,
-            seed_axis: Some(Box::new(direction_construction(NameKind::Face))),
-        },
-        InstanceOrientation::Native(text("nx:orientation_3")),
     ]
 }
 
@@ -1033,7 +1015,10 @@ fn every_shared_layout_type_round_trips() {
     report.check("Spacing<Angle>", spacings(angle(0.2)));
     report.check("UpToFill<Length>", up_to_fills(length(2.0)));
     report.check("Locus", loci());
-    report.check("InstanceOrientation", instance_orientations());
+    report.check(
+        "InstanceOrientation",
+        instance_orientations("nx:orientation_3"),
+    );
     report.check("PathReference", path_references());
     report.check("Increment", increments());
     report.check("DimensionRun", dimension_runs());
@@ -1071,7 +1056,11 @@ fn every_variant_is_sampled() {
     report.variants("Spacing", &spacings(length(1.0)), 7);
     report.variants("UpToFill", &up_to_fills(length(1.0)), 2);
     report.variants("Locus", &loci(), 2);
-    report.variants("InstanceOrientation", &instance_orientations(), 5);
+    report.variants(
+        "InstanceOrientation",
+        &instance_orientations("nx:orientation_3"),
+        5,
+    );
     report.variants("PathReference", &path_references(), 2);
     assert!(report.failures.is_empty(), "{:#?}", report.failures);
 }

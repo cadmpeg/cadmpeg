@@ -1190,21 +1190,26 @@ fn split_default_plane_intersects_faces_and_checks_body_targets() {
     }
 }
 
+/// A face split by the standard plane `plane` with the stored side choices.
+fn keep_side_split(plane: &str, both: bool, front: bool) -> Vec<u8> {
+    let tool = json!({"parameterId":"tool","queries":[{
+        "btType":"BTMIndividualQuery-138",
+        "queryString":format!("query=dummyQuery(id+\"{plane}.planeOp\",EntityType.FACE);"),
+        "deterministicIds":["construction-face"]
+    }]});
+    review::edit(&input_face_split("body", &tool), |path, value| {
+        if path.ends_with("/features.json") {
+            let parameters = value["features"][2]["parameters"].as_array_mut().unwrap();
+            parameters.push(json!({"parameterId":"keepBothSides","value":both}));
+            parameters.push(json!({"parameterId":"keepFront","value":front}));
+        }
+    })
+}
+
 #[test]
 fn split_plane_part_keeps_both_or_one_side() {
     for (both, front) in [(true, false), (false, false), (false, true)] {
-        let tool = json!({"parameterId":"tool","queries":[{
-            "btType":"BTMIndividualQuery-138",
-            "queryString":"query=dummyQuery(id+\"Top.planeOp\",EntityType.FACE);",
-            "deterministicIds":["construction-face"]
-        }]});
-        let bytes = review::edit(&input_face_split("body", &tool), |path, value| {
-            if path.ends_with("/features.json") {
-                let parameters = value["features"][2]["parameters"].as_array_mut().unwrap();
-                parameters.push(json!({"parameterId":"keepBothSides","value":both}));
-                parameters.push(json!({"parameterId":"keepFront","value":front}));
-            }
-        });
+        let bytes = keep_side_split("Top", both, front);
         let result = review::decode(&bytes);
         let op = review::design_operation(result.ir(), "Corner round");
         assert_eq!(op["kind"], "split");
@@ -1246,18 +1251,7 @@ fn split_plane_face_intersects_with_stored_projection_controls() {
 fn split_front_plane_keeps_the_side_of_the_stored_front_normal() {
     for (plane, opposite) in [("Top", false), ("Front", true), ("Right", false)] {
         for front in [false, true] {
-            let tool = json!({"parameterId":"tool","queries":[{
-                "btType":"BTMIndividualQuery-138",
-                "queryString":format!("query=dummyQuery(id+\"{plane}.planeOp\",EntityType.FACE);"),
-                "deterministicIds":["construction-face"]
-            }]});
-            let bytes = review::edit(&input_face_split("body", &tool), |path, value| {
-                if path.ends_with("/features.json") {
-                    let parameters = value["features"][2]["parameters"].as_array_mut().unwrap();
-                    parameters.push(json!({"parameterId":"keepBothSides","value":false}));
-                    parameters.push(json!({"parameterId":"keepFront","value":front}));
-                }
-            });
+            let bytes = keep_side_split(plane, false, front);
             let result = review::decode(&bytes);
             let mode = &review::design_operation(result.ir(), "Corner round")["value"]["mode"];
             assert_eq!(mode["tools"]["kind"], "plane");

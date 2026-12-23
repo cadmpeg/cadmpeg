@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::test_support::{fixture, review};
 use cadmpeg_core::json;
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::body::TransformStep;
+use cadmpeg_ir::design::ops::body::{MoveFaces, TransformStep};
 
 fn bundle(mode: &str, output: &str, limit: &str, reverse: bool) -> Vec<u8> {
     review::edit(&fixture("plate-fillet"), |path, value| {
@@ -49,10 +50,8 @@ fn face_offset_moves_along_signed_normal() {
     }
 }
 
-#[test]
-fn face_translation_uses_direction_and_blind_distance() {
-    let result = review::decode(&bundle("TRANSLATE", "MOVE", "BLIND", true));
-    let moved = result
+fn moved_faces(result: &DecodeResult) -> &MoveFaces {
+    result
         .ir()
         .design
         .features
@@ -61,7 +60,13 @@ fn face_translation_uses_direction_and_blind_distance() {
             FeatureOperation::MoveFaces(m) => Some(m),
             _ => None,
         })
-        .unwrap();
+        .unwrap()
+}
+
+#[test]
+fn face_translation_uses_direction_and_blind_distance() {
+    let result = review::decode(&bundle("TRANSLATE", "MOVE", "BLIND", true));
+    let moved = moved_faces(&result);
     let TransformStep::Translate {
         direction,
         distance: Some(Dimension::Literal(distance)),
@@ -77,16 +82,7 @@ fn face_translation_uses_direction_and_blind_distance() {
 #[test]
 fn face_rotation_uses_axis_and_signed_angle() {
     let result = review::decode(&bundle("ROTATE", "MOVE", "BLIND", true));
-    let moved = result
-        .ir()
-        .design
-        .features
-        .iter()
-        .find_map(|f| match &f.definition.operation {
-            FeatureOperation::MoveFaces(m) => Some(m),
-            _ => None,
-        })
-        .unwrap();
+    let moved = moved_faces(&result);
     let TransformStep::Rotate {
         axis,
         angle: Some(Dimension::Literal(angle)),

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::designation;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
@@ -108,15 +109,6 @@ fn deviations(lower: f64, upper: f64) -> Deviations {
     Deviations {
         lower: real(lower),
         upper: real(upper),
-    }
-}
-
-fn designation(form_variance: &str, zone: FitZone) -> LimitsAndFits {
-    LimitsAndFits {
-        form_variance: cadmpeg_core::text::NonBlankString::new(form_variance).unwrap(),
-        zone,
-        grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
-        source: None,
     }
 }
 

@@ -6,7 +6,9 @@
 use super::super::target::retained_baseline;
 use crate::native::{PropertyRecord, ValueRecord};
 use crate::test_support::native_arena;
-use crate::test_support::test_archive::{archive_entries, entry_payloads, CORE_DESIGN_PRODUCT};
+use crate::test_support::test_archive::{
+    archive_entries, decode_entries, entry_payloads, CORE_DESIGN_PRODUCT,
+};
 use crate::writer::{entry_order, serialize_property, serialize_value};
 use crate::FcstdCodec;
 use cadmpeg_core::serde_erase::json;
@@ -892,16 +894,14 @@ fn retaining_writes_preserve_physical_restoration_order_after_cadir_finalization
         let xml = format!(
             r#"<Document SchemaVersion="{schema}" FileVersion="1"><Properties Count="1"><Property name="Label" type="App::PropertyString"><String value="original"/></Property></Properties><{objects_tag} Count="0"/><{data_tag} Count="0"/></Document>"#
         );
-        let source = archive_entries(&[
+        let decoded = decode_entries(&[
             ("Document.xml", xml.as_bytes()),
             ("ZFirst.brp", b"first"),
             ("ASecond.brp", b"second"),
             ("GuiDocument.xml", br#"<Document SchemaVersion="1"><ViewProviderData Count="0"/><Camera settings=""/></Document>"#),
             ("ZGui.bin", b"gui"),
             ("AOpaque.bin", b"opaque"),
-        ]);
-        let decoded = FcstdCodec
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        ])
             .expect("required invariant");
         for edit in [false, true] {
             let mut ir = decoded.ir().clone();

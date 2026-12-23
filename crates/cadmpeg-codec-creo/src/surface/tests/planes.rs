@@ -2,6 +2,7 @@
 
 mod scalar_slots;
 
+use super::assert_field;
 use super::named_prototype_records;
 use super::named_surface_value;
 use super::parameter_records;
@@ -62,26 +63,43 @@ use crate::surface::outline_planes;
 fn plane_envelopes(payload: &[u8]) -> Vec<PlaneEnvelopeRecord> {
     super::with_decode_ctx(payload, |ctx| crate::surface::plane_envelopes(ctx, payload))
 }
+/// The envelopes of one compound-closed plane row that holds `body`.
+fn envelopes_of_plane_row(body: &[u8]) -> Vec<PlaneEnvelopeRecord> {
+    let mut payload = vec![7, 0x22, 4, 0x01, 0, 0];
+    payload.extend_from_slice(body);
+    payload.push(psb::token::COMPOUND_CLOSE);
+    plane_envelopes(&payload)
+}
+
+fn envelope_record(
+    envelope: PlaneEnvelope,
+    corner_coordinate_equal: [Option<bool>; 3],
+) -> PlaneEnvelopeRecord {
+    PlaneEnvelopeRecord {
+        surface_id: 42,
+        body: Vec::new(),
+        envelope,
+        corner_coordinate_equal,
+        scalar_tokens: Vec::new(),
+        row_offset: 10,
+        offset: 20,
+    }
+}
 use crate::surface::positional_frame_planes;
 use crate::surface::sequential_named_local_system_slots;
 
 #[test]
 fn derives_one_held_coordinate_outline_plane() {
-    let records = [PlaneEnvelopeRecord {
-        surface_id: 42,
-        body: Vec::new(),
-        envelope: PlaneEnvelope::Standard {
+    let records = [envelope_record(
+        PlaneEnvelope::Standard {
             bounds_2d: [[Some(0.0), Some(1.0)], [Some(0.0), Some(1.0)]],
             corners_3d: [
                 [Some(3.0), Some(-2.0), Some(4.0)],
                 [Some(3.0), Some(5.0), Some(9.0)],
             ],
         },
-        corner_coordinate_equal: [Some(true), Some(false), Some(false)],
-        scalar_tokens: Vec::new(),
-        row_offset: 10,
-        offset: 20,
-    }];
+        [Some(true), Some(false), Some(false)],
+    )];
     assert_eq!(
         outline_planes(&records),
         vec![OutlinePlane {
@@ -676,11 +694,7 @@ fn plane_envelope_scalar_tokens_take_precedence_over_compound_close_bytes() {
         32, 107, 133, 30, 184, 81, 235, 70, 47, 201, 160, 13, 107, 10, 126, 142, 71, 174, 20, 122,
         225, 72, 47, 32, 0, 24, 142, 71, 174, 20, 122, 225, 72,
     ];
-    let mut payload = vec![7, 0x22, 4, 0x01, 0, 0];
-    payload.extend_from_slice(&body);
-    payload.push(psb::token::COMPOUND_CLOSE);
-
-    let envelopes = plane_envelopes(&payload);
+    let envelopes = envelopes_of_plane_row(&body);
     assert_eq!(envelopes.len(), 1);
     assert_eq!(envelopes[0].body, body);
     assert_eq!(
@@ -694,11 +708,7 @@ fn plane_envelope_positive_dict_scalar_owns_an_e3_tail() {
     let body = [
         0x0f, 0xe4, 0x0d, 0x0f, 0x0f, 0x0f, 0xe4, 0x0d, 0x0f, 0x99, 1, 2, 3, 4, 5, 6,
     ];
-    let mut payload = vec![7, 0x22, 4, 0x01, 0, 0];
-    payload.extend_from_slice(&body);
-    payload.push(psb::token::COMPOUND_CLOSE);
-
-    let envelopes = plane_envelopes(&payload);
+    let envelopes = envelopes_of_plane_row(&body);
     assert_eq!(envelopes.len(), 1);
     assert_eq!(envelopes[0].body, body);
     assert_eq!(envelopes[0].scalar_tokens.len(), 10);
@@ -710,11 +720,7 @@ fn plane_envelope_positive_dict_literals_are_not_limited_to_the_final_slot() {
     let body = [
         0x0f, 0xe4, 0x99, 1, 2, 3, 4, 5, 6, 0x0d, 0x0f, 0x0f, 0xe4, 0x0d, 0x0f, 0x0d,
     ];
-    let mut payload = vec![7, 0x22, 4, 0x01, 0, 0];
-    payload.extend_from_slice(&body);
-    payload.push(psb::token::COMPOUND_CLOSE);
-
-    let envelopes = plane_envelopes(&payload);
+    let envelopes = envelopes_of_plane_row(&body);
     assert_eq!(envelopes.len(), 1);
     assert_eq!(envelopes[0].scalar_tokens[2], [0x99, 1, 2, 3, 4, 5, 6]);
 }
@@ -724,11 +730,7 @@ fn compact_plane_envelope_positive_dict_scalar_owns_an_e3_tail() {
     let body = [
         0x0e, 0x0f, 0xe4, 0x0d, 0x0f, 0x0f, 0x0f, 0xe4, 0x0f, 0x99, 1, 2, 3, 4, 5, 6,
     ];
-    let mut payload = vec![7, 0x22, 4, 0x01, 0, 0];
-    payload.extend_from_slice(&body);
-    payload.push(psb::token::COMPOUND_CLOSE);
-
-    let envelopes = plane_envelopes(&payload);
+    let envelopes = envelopes_of_plane_row(&body);
     assert_eq!(envelopes.len(), 1);
     assert_eq!(envelopes[0].body, body);
     assert_eq!(envelopes[0].scalar_tokens.len(), 9);
@@ -783,42 +785,32 @@ fn named_plane_outline_rejects_bytes_between_the_wrapper_and_slots() {
 
 #[test]
 fn derives_plane_with_unresolved_distinct_corner_coordinates() {
-    let records = [PlaneEnvelopeRecord {
-        surface_id: 42,
-        body: Vec::new(),
-        envelope: PlaneEnvelope::Standard {
+    let records = [envelope_record(
+        PlaneEnvelope::Standard {
             bounds_2d: [[None; 2]; 2],
             corners_3d: [
                 [Some(-3.0), Some(-4.0), None],
                 [Some(5.0), Some(-4.0), None],
             ],
         },
-        corner_coordinate_equal: [Some(false), Some(true), Some(false)],
-        scalar_tokens: Vec::new(),
-        row_offset: 10,
-        offset: 20,
-    }];
+        [Some(false), Some(true), Some(false)],
+    )];
     assert_eq!(outline_planes(&records)[0].origin, [0.0, -4.0, 0.0]);
     assert_eq!(outline_planes(&records)[0].normal(), [0.0, 1.0, 0.0]);
 }
 
 #[test]
 fn support_frame_selects_held_axis_with_unresolved_other_coordinate() {
-    let records = [PlaneEnvelopeRecord {
-        surface_id: 42,
-        body: Vec::new(),
-        envelope: PlaneEnvelope::Standard {
+    let records = [envelope_record(
+        PlaneEnvelope::Standard {
             bounds_2d: [[None; 2]; 2],
             corners_3d: [
                 [Some(-3.0), Some(-4.0), Some(7.0)],
                 [Some(5.0), Some(-4.0), None],
             ],
         },
-        corner_coordinate_equal: [Some(false), Some(true), None],
-        scalar_tokens: Vec::new(),
-        row_offset: 10,
-        offset: 20,
-    }];
+        [Some(false), Some(true), None],
+    )];
     let frames = [PlaneLocalSystem {
         surface_id: 42,
         body: Vec::new(),
@@ -856,16 +848,6 @@ fn support_frame_selects_held_axis_with_unresolved_other_coordinate() {
 #[test]
 fn support_frame_maps_shortened_terminal_outline_coordinate() {
     let records = [PlaneEnvelopeRecord {
-        surface_id: 42,
-        body: Vec::new(),
-        envelope: PlaneEnvelope::Standard {
-            bounds_2d: [[None; 2]; 2],
-            corners_3d: [
-                [Some(-3.0), Some(-4.0), Some(7.0)],
-                [Some(-4.0), None, None],
-            ],
-        },
-        corner_coordinate_equal: [Some(false), None, None],
         scalar_tokens: vec![
             vec![1].into(),
             vec![2].into(),
@@ -878,8 +860,16 @@ fn support_frame_maps_shortened_terminal_outline_coordinate() {
             Vec::new().into(),
             Vec::new().into(),
         ],
-        row_offset: 10,
-        offset: 20,
+        ..envelope_record(
+            PlaneEnvelope::Standard {
+                bounds_2d: [[None; 2]; 2],
+                corners_3d: [
+                    [Some(-3.0), Some(-4.0), Some(7.0)],
+                    [Some(-4.0), None, None],
+                ],
+            },
+            [Some(false), None, None],
+        )
     }];
     let frames = [PlaneLocalSystem {
         surface_id: 42,
@@ -1261,9 +1251,10 @@ fn fillet_vectors_use_the_signed_coordinate_dict_lane() {
 
     let records = named_prototype_records(&payload, &mut crate::lane_refusal::LaneRefusals::new());
 
-    assert_eq!(
-        records[0].field("i_pnts").map(|field| &field.value),
-        Some(&SurfaceNamedValue::ScalarArray({
+    assert_field(
+        &records[0],
+        "i_pnts",
+        SurfaceNamedValue::ScalarArray({
             let mut array = crate::surface::arrays::DimensionedScalars::empty(1, 3)
                 .expect("valid scalar array");
             array
@@ -1279,7 +1270,7 @@ fn fillet_vectors_use_the_signed_coordinate_dict_lane() {
                 ])
                 .expect("matching scalar extent");
             array
-        }))
+        }),
     );
 }
 
@@ -1360,13 +1351,15 @@ fn named_torus_radii_decode_compact_positive_quarters() {
         \xe0\x01radius2\0\x0d\xf1\xf7\x0e\xe3";
     let records = named_prototype_records(payload, &mut crate::lane_refusal::LaneRefusals::new());
 
-    assert_eq!(
-        records[0].field("radius1").map(|field| &field.value),
-        Some(&SurfaceNamedValue::ScalarSequence(vec![0.5]))
+    assert_field(
+        &records[0],
+        "radius1",
+        SurfaceNamedValue::ScalarSequence(vec![0.5]),
     );
-    assert_eq!(
-        records[0].field("radius2").map(|field| &field.value),
-        Some(&SurfaceNamedValue::ScalarSequence(vec![0.25]))
+    assert_field(
+        &records[0],
+        "radius2",
+        SurfaceNamedValue::ScalarSequence(vec![0.25]),
     );
 }
 
@@ -1381,9 +1374,10 @@ fn named_prototype_radius_decodes_positive_eight_byte_form() {
 
     let records = named_prototype_records(&payload, &mut crate::lane_refusal::LaneRefusals::new());
 
-    assert_eq!(
-        records[0].field("radius").map(|field| &field.value),
-        Some(&SurfaceNamedValue::ScalarSequence(vec![value]))
+    assert_field(
+        &records[0],
+        "radius",
+        SurfaceNamedValue::ScalarSequence(vec![value]),
     );
 }
 
@@ -1405,9 +1399,10 @@ fn named_prototype_radius_decodes_positive_dict_form() {
 
     let records = named_prototype_records(&payload, &mut crate::lane_refusal::LaneRefusals::new());
 
-    assert_eq!(
-        records[0].field("radius").map(|field| &field.value),
-        Some(&SurfaceNamedValue::ScalarSequence(vec![value]))
+    assert_field(
+        &records[0],
+        "radius",
+        SurfaceNamedValue::ScalarSequence(vec![value]),
     );
 }
 
@@ -1418,9 +1413,10 @@ fn named_prototype_radius_decodes_unit_literal() {
 
     let records = named_prototype_records(&payload, &mut crate::lane_refusal::LaneRefusals::new());
 
-    assert_eq!(
-        records[0].field("radius").map(|field| &field.value),
-        Some(&SurfaceNamedValue::ScalarSequence(vec![1.0]))
+    assert_field(
+        &records[0],
+        "radius",
+        SurfaceNamedValue::ScalarSequence(vec![1.0]),
     );
 }
 
@@ -1431,11 +1427,10 @@ fn named_prototype_radius_decodes_below_one_literal() {
 
     let records = named_prototype_records(&payload, &mut crate::lane_refusal::LaneRefusals::new());
 
-    assert_eq!(
-        records[0].field("radius").map(|field| &field.value),
-        Some(&SurfaceNamedValue::ScalarSequence(vec![f64::from_bits(
-            0x3fef_ffff_ffff_ffff
-        )]))
+    assert_field(
+        &records[0],
+        "radius",
+        SurfaceNamedValue::ScalarSequence(vec![f64::from_bits(0x3fef_ffff_ffff_ffff)]),
     );
 }
 
@@ -1510,13 +1505,15 @@ fn fillet_parameter_bounds_use_the_named_positive_dict_lane() {
 
     let records = named_prototype_records(&payload, &mut crate::lane_refusal::LaneRefusals::new());
 
-    assert_eq!(
-        records[0].field("par_v_0").map(|field| &field.value),
-        Some(&SurfaceNamedValue::ScalarSequence(vec![0.0]))
+    assert_field(
+        &records[0],
+        "par_v_0",
+        SurfaceNamedValue::ScalarSequence(vec![0.0]),
     );
-    assert_eq!(
-        records[0].field("par_v_1").map(|field| &field.value),
-        Some(&SurfaceNamedValue::ScalarSequence(vec![upper]))
+    assert_field(
+        &records[0],
+        "par_v_1",
+        SurfaceNamedValue::ScalarSequence(vec![upper]),
     );
 }
 
@@ -1526,9 +1523,10 @@ fn fillet_parameter_bounds_do_not_use_the_radius_only_28_form() {
         \xe0\x01par_v_1\0\x28\x01\x02\x03\x04\x05\x06\x07";
     let records = named_prototype_records(payload, &mut crate::lane_refusal::LaneRefusals::new());
 
-    assert_eq!(
-        records[0].field("par_v_1").map(|field| &field.value),
-        Some(&SurfaceNamedValue::Opaque(vec![0x28, 1, 2, 3, 4, 5, 6, 7]))
+    assert_field(
+        &records[0],
+        "par_v_1",
+        SurfaceNamedValue::Opaque(vec![0x28, 1, 2, 3, 4, 5, 6, 7]),
     );
 }
 
@@ -1542,28 +1540,15 @@ fn spline_metadata_decodes_wrapped_compact_values() {
         \xe0\x01tan_spline\0";
     let records = named_prototype_records(payload, &mut crate::lane_refusal::LaneRefusals::new());
 
-    assert_eq!(
-        records[0].field("flip").map(|field| &field.value),
-        Some(&SurfaceNamedValue::CompactInt(1))
+    assert_field(&records[0], "flip", SurfaceNamedValue::CompactInt(1));
+    assert_field(&records[0], "offset_type", SurfaceNamedValue::CompactInt(0));
+    assert_field(&records[0], "tan_spline", SurfaceNamedValue::Empty);
+    assert_field(
+        &records[0],
+        "frst_cntr_crv_hdr_ptr",
+        SurfaceNamedValue::CompactInt(47),
     );
-    assert_eq!(
-        records[0].field("offset_type").map(|field| &field.value),
-        Some(&SurfaceNamedValue::CompactInt(0))
-    );
-    assert_eq!(
-        records[0].field("tan_spline").map(|field| &field.value),
-        Some(&SurfaceNamedValue::Empty)
-    );
-    assert_eq!(
-        records[0]
-            .field("frst_cntr_crv_hdr_ptr")
-            .map(|field| &field.value),
-        Some(&SurfaceNamedValue::CompactInt(47))
-    );
-    assert_eq!(
-        records[0].field("trv").map(|field| &field.value),
-        Some(&SurfaceNamedValue::CompactInt(1))
-    );
+    assert_field(&records[0], "trv", SurfaceNamedValue::CompactInt(1));
 }
 
 #[test]
@@ -1597,9 +1582,10 @@ fn parent_feature_array_accepts_its_exact_reference_trailer() {
         \xf8\x02\x07\x08\xf7\x03\x09\xe1\xf6\xf6";
     let records = named_prototype_records(payload, &mut crate::lane_refusal::LaneRefusals::new());
 
-    assert_eq!(
-        records[0].field("parent_feats").map(|field| &field.value),
-        Some(&SurfaceNamedValue::CompactIntArray(vec![7, 8]))
+    assert_field(
+        &records[0],
+        "parent_feats",
+        SurfaceNamedValue::CompactIntArray(vec![7, 8]),
     );
 }
 
@@ -1800,21 +1786,16 @@ fn a_counted_parameter_body_admits_three_slots_per_remaining_byte() {
 
 #[test]
 fn withholds_ambiguous_outline_plane() {
-    let records = [PlaneEnvelopeRecord {
-        surface_id: 42,
-        body: Vec::new(),
-        envelope: PlaneEnvelope::Compact {
+    let records = [envelope_record(
+        PlaneEnvelope::Compact {
             prefix: [None; 3],
             corners_3d: [
                 [Some(3.0), Some(2.0), Some(4.0)],
                 [Some(3.0), Some(2.0), Some(9.0)],
             ],
         },
-        corner_coordinate_equal: [Some(true), Some(true), Some(false)],
-        scalar_tokens: Vec::new(),
-        row_offset: 10,
-        offset: 20,
-    }];
+        [Some(true), Some(true), Some(false)],
+    )];
     assert!(outline_planes(&records).is_empty());
 }
 

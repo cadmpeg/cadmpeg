@@ -1,48 +1,36 @@
+use super::{local_sys_value, one_parameter_record};
 use crate::decode::surfaces::prototypes::prototype_local_frame;
-use crate::surface::{
-    SurfaceNamedParameter, SurfaceNamedValue, SurfacePrototypeFamily, SurfacePrototypeRecord,
-};
+use crate::surface::{SurfaceNamedValue, SurfacePrototypeFamily, SurfacePrototypeRecord};
 
+/// A torus prototype whose 4 x 3 local system holds `values`.
 fn record(values: [f64; 12]) -> SurfacePrototypeRecord {
-    SurfacePrototypeRecord {
-        family: SurfacePrototypeFamily::Torus(crate::surface::TorusLabel::Torus),
-        parameters: vec![SurfaceNamedParameter {
-            name: "local_sys".to_string(),
-            value: SurfaceNamedValue::ScalarArray({
-                let mut array = crate::surface::arrays::DimensionedScalars::empty(4, 3)
-                    .expect("valid scalar array");
-                array
-                    .fill_values(values.into_iter().map(Some).collect())
-                    .expect("matching scalar extent");
-                array
-            }),
-            body: Vec::new(),
-            offset: 0,
-            value_offset: 0,
-        }],
-        offset: 0,
-    }
+    one_parameter_record(
+        SurfacePrototypeFamily::Torus(crate::surface::TorusLabel::Torus),
+        "local_sys",
+        local_sys_value(values.into_iter().map(Some).collect()),
+    )
 }
 
 fn tabulated_cylinder_record(values: Vec<Option<f64>>) -> SurfacePrototypeRecord {
-    SurfacePrototypeRecord {
-        family: SurfacePrototypeFamily::Extrusion(
-            crate::surface::ExtrusionLabel::TabulatedCylinder,
-        ),
-        parameters: vec![SurfaceNamedParameter {
-            name: "local_sys".to_string(),
-            value: SurfaceNamedValue::ScalarArray({
-                let mut array = crate::surface::arrays::DimensionedScalars::empty(4, 3)
-                    .expect("valid scalar array");
-                array.fill_values(values).expect("matching scalar extent");
-                array
-            }),
-            body: Vec::new(),
-            offset: 0,
-            value_offset: 0,
-        }],
-        offset: 0,
-    }
+    one_parameter_record(
+        SurfacePrototypeFamily::Extrusion(crate::surface::ExtrusionLabel::TabulatedCylinder),
+        "local_sys",
+        local_sys_value(values),
+    )
+}
+
+#[track_caller]
+fn assert_analytic_frame(
+    record: &SurfacePrototypeRecord,
+    expected: ([f64; 3], [f64; 3], [f64; 3]),
+) {
+    let mut losses = Vec::new();
+    let frame = crate::decode::with_service_context(|ctx| {
+        super::super::prototype_analytic_local_frame(ctx, record, 7, &mut losses)
+    })
+    .expect("bounded prototype frame");
+    assert_eq!(frame, Some(expected));
+    assert!(losses.is_empty());
 }
 
 #[test]
@@ -133,16 +121,10 @@ fn compact_cylinder_matrix_columns_override_generic_support_slot_guesses() {
     cylinder.parameters[0].body = vec![
         0xf9, 4, 3, 0x18, 0x10, 0x18, 0x0f, 0x18, 0xe6, 0x0f, 0x2f, 0, 0, 0x2f, 8, 0, 0x2f, 0x10, 0,
     ];
-    let mut losses = Vec::new();
-    let frame = crate::decode::with_service_context(|ctx| {
-        super::super::prototype_analytic_local_frame(ctx, &cylinder, 7, &mut losses)
-    })
-    .expect("bounded cylinder matrix");
-    assert_eq!(
-        frame,
-        Some(([2.0, 3.0, 4.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]))
+    assert_analytic_frame(
+        &cylinder,
+        ([2.0, 3.0, 4.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
     );
-    assert!(losses.is_empty());
 }
 
 #[test]
@@ -152,14 +134,5 @@ fn torus_general_rotation_matrix_uses_column_frame() {
     torus.parameters[0].body = vec![
         0xf9, 4, 3, 0x0f, 0x18, 0xe4, 0x18, 0x18, 0x10, 0x18, 0x0f, 0x18, 0x18, 0x18, 0x18,
     ];
-    let mut losses = Vec::new();
-    let frame = crate::decode::with_service_context(|ctx| {
-        super::super::prototype_analytic_local_frame(ctx, &torus, 7, &mut losses)
-    })
-    .expect("bounded torus matrix");
-    assert_eq!(
-        frame,
-        Some(([0.0, 0.0, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]))
-    );
-    assert!(losses.is_empty());
+    assert_analytic_frame(&torus, ([0.0, 0.0, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]));
 }
