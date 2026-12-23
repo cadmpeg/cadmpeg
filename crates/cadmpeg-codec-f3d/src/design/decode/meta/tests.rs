@@ -1448,6 +1448,7 @@ fn component_origins_pairs_strictly_interleaved_complete_runs() {
         context_uuid_offset: 0,
         name: None,
         name_offset: None,
+        body_context: None,
     };
 
     let mut types = origin_design_types(meta, 40);

@@ -2129,7 +2129,7 @@ pub fn complete_blend_surface_caches(
             &level,
             &mut issues,
         )?;
-        for (position, surface, construction, cache, fit_tolerance) in caches {
+        for (members, surface, construction, cache, fit_tolerance) in caches {
             let id = &brep.surfaces[surface].id;
             if charted.contains(id) {
                 recharted.insert(id.clone());
@@ -2147,7 +2147,11 @@ pub fn complete_blend_surface_caches(
             {
                 *slot = Some(cache);
             }
-            solved.push((position, fit_tolerance));
+            solved.extend(
+                members
+                    .into_iter()
+                    .map(|position| (position, fit_tolerance)),
+            );
         }
     }
     issues.sort_by_key(|(position, _)| *position);
@@ -2164,11 +2168,11 @@ pub fn complete_blend_surface_caches(
     })
 }
 
-/// A cache that [`solve_blend_faces`] solves: the position of its face, the
-/// position of its surface, its construction, the cache and its fit
-/// tolerance.
+/// A cache that [`solve_blend_faces`] solves: the positions of the faces on
+/// its surface, the position of that surface, its construction, the cache and
+/// its fit tolerance.
 type SolvedBlendCache = (
-    usize,
+    Vec<usize>,
     usize,
     cadmpeg_ir::ids::ProceduralSurfaceId,
     cadmpeg_ir::geometry::SolvedSurfaceGeometry,
@@ -2433,9 +2437,9 @@ impl<'a> BlendStaticContext<'a> {
     }
 }
 
-/// Solve the cache of each blend face at `positions` in `faces`, and
-/// push what the solve states about each face, with its position, to
-/// `issues`.
+/// Solve the cache of each blend surface that the faces at `positions` in
+/// `faces` lie on, over the boundary of all those faces, and push what the
+/// solve states about each face, with its position, to `issues`.
 ///
 /// # Errors
 ///
@@ -2498,7 +2502,6 @@ where
                           construction: &cadmpeg_ir::ids::ProceduralSurfaceId,
                           face: &cadmpeg_ir::topology::Face|
      -> Option<()> {
-        key.clear();
         index.face_blend_inputs(
             key,
             construction,
@@ -2554,12 +2557,36 @@ where
         }
         Some(())
     };
+    let group_key = |group: &[usize]| -> Option<CompactInputKey> {
+        let mut key = CompactInputKey::default();
+        key.add([cadmpeg_core::decode::u64_from_index(group.len())].into_iter())?;
+        for &position in group {
+            let (_, construction, face, ..) = target_face(position)?;
+            build_face_key(&mut key, construction, face)?;
+        }
+        Some(key)
+    };
+    // Faces can share one blend surface. Its one cache has to cover all of
+    // them, so the solve is per surface.
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut group_of_surface = HashMap::default();
+    for &position in positions {
+        let Some((surface, ..)) = target_face(position) else {
+            continue;
+        };
+        let group = *group_of_surface.entry(surface).or_insert_with(|| {
+            groups.push(Vec::new());
+            groups.len() - 1
+        });
+        groups[group].push(position);
+    }
     let solve = |ctx: &DecodeContext<'_>,
-                 position: usize,
+                 group: &[usize],
                  pre_key: Option<Option<CompactInputKey>>| {
-        let Some((surface, construction, face, blend, signed_radius)) = target_face(position)
+        let Some((surface, construction, _, blend, signed_radius)) =
+            group.first().and_then(|&position| target_face(position))
         else {
-            return Ok::<_, CodecError>((None, None));
+            return Ok::<_, CodecError>((None, Vec::new()));
         };
         let rolling = RollingSides {
             ctx,
@@ -2570,63 +2597,83 @@ where
             let sweep_patches = static_ctx.sweep_patches(faces, surfaces, procedural_surfaces);
             let surface_edges = static_ctx.surface_edges(faces);
             let radius = signed_radius.abs().magnitude().get();
-            let unsolved = |why| BlendCacheIssue::Unsolved {
-                face: face.id.clone(),
-                radius,
-                why,
+            let unsolved = |why: BlendUnsolved| {
+                group
+                    .iter()
+                    .enumerate()
+                    .map(|(member, &position)| {
+                        let issue = BlendCacheIssue::Unsolved {
+                            face: faces[position].id.clone(),
+                            radius,
+                            why: why.clone(),
+                        };
+                        (member, issue)
+                    })
+                    .collect::<Vec<_>>()
             };
             let Some(spine) = index.spines.get(construction) else {
-                return Ok((None, Some(unsolved(BlendUnsolved::NoSpine))));
+                return Ok((None, unsolved(BlendUnsolved::NoSpine)));
             };
             let spine: &CurveGeometry = spine;
             let mut vertices = Vec::new();
             let mut boundary = Vec::new();
-            let mut edge_allowance = BLEND_VERTEX_MISS_FLOOR_MM;
-            // The points the kept cache must cover: the face vertices and the
-            // samples of the edges that state their own span.
-            let mut covered = Vec::new();
-            for loop_id in face.loops.stated() {
-                let Some(lp) = loops.get(loop_id) else {
-                    continue;
-                };
-                let cadmpeg_ir::topology::LoopBoundary::Ring(ring) = &lp.boundary else {
-                    continue;
-                };
-                for coedge in ring.coedges() {
-                    let Some(edge) = coedges.get(coedge).and_then(|c| edges.get(&c.edge)) else {
+            let mut edges_of_faces = HashSet::default();
+            // For each face, the points the kept cache must cover, which are
+            // its vertices and the samples of the edges that state their own
+            // span, and the miss that its edges' tolerances allow.
+            let mut face_points = Vec::with_capacity(group.len());
+            for &position in group {
+                let mut own_vertices = Vec::new();
+                let mut own_covered = Vec::new();
+                let mut edge_allowance = BLEND_VERTEX_MISS_FLOOR_MM;
+                for loop_id in faces[position].loops.stated() {
+                    let Some(lp) = loops.get(loop_id) else {
                         continue;
                     };
-                    if let Some(tolerance) = edge.tolerance {
-                        edge_allowance = edge_allowance.max(tolerance.get());
-                    }
-                    for vertex in edge.vertices() {
-                        if let Some(point) = vertex_points.get(vertex) {
-                            vertices.push(*point);
+                    let cadmpeg_ir::topology::LoopBoundary::Ring(ring) = &lp.boundary else {
+                        continue;
+                    };
+                    for coedge in ring.coedges() {
+                        let Some(edge) = coedges.get(coedge).and_then(|c| edges.get(&c.edge))
+                        else {
+                            continue;
+                        };
+                        if let Some(tolerance) = edge.tolerance {
+                            edge_allowance = edge_allowance.max(tolerance.get());
+                        }
+                        for vertex in edge.vertices() {
+                            if let Some(point) = vertex_points.get(vertex) {
+                                own_vertices.push(*point);
+                            }
+                        }
+                        if let Some(curve) = edge.curve().and_then(|curve| curves.get(curve)) {
+                            let ends = edge
+                                .start()
+                                .and_then(|vertex| vertex_points.get(vertex))
+                                .zip(edge.end().and_then(|vertex| vertex_points.get(vertex)))
+                                .map(|(start, end)| [*start, *end]);
+                            let range =
+                                edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
+                            super::super::blend_surface::sample_edge(
+                                ctx,
+                                curve,
+                                range,
+                                ends,
+                                &mut boundary,
+                                &mut own_covered,
+                            )?;
                         }
                     }
-                    if let Some(curve) = edge.curve().and_then(|curve| curves.get(curve)) {
-                        let ends = edge
-                            .start()
-                            .and_then(|vertex| vertex_points.get(vertex))
-                            .zip(edge.end().and_then(|vertex| vertex_points.get(vertex)))
-                            .map(|(start, end)| [*start, *end]);
-                        let range = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
-                        super::super::blend_surface::sample_edge(
-                            ctx,
-                            curve,
-                            range,
-                            ends,
-                            &mut boundary,
-                            &mut covered,
-                        )?;
-                    }
                 }
+                edges_of_faces.extend(static_ctx.face_edges(&faces[position]));
+                vertices.extend_from_slice(&own_vertices);
+                own_covered.extend_from_slice(&own_vertices);
+                face_points.push((own_vertices, own_covered, edge_allowance));
             }
-            let edges_of_face = static_ctx.face_edges(face);
             let adjacent = |member: &cadmpeg_ir::ids::SurfaceId| {
                 surface_edges
                     .get(member)
-                    .is_some_and(|edges| !edges.is_disjoint(&edges_of_face))
+                    .is_some_and(|edges| !edges.is_disjoint(&edges_of_faces))
             };
             let solved_support = |surface: &cadmpeg_ir::ids::SurfaceId| {
                 surface_positions
@@ -2793,8 +2840,10 @@ where
                                 fit_tolerance: fit.fit_tolerance,
                             };
                             if on_nurbs {
-                                let mut points = covered.clone();
-                                points.extend_from_slice(&vertices);
+                                let points: Vec<_> = face_points
+                                    .iter()
+                                    .flat_map(|(_, covered, _)| covered.iter().copied())
+                                    .collect();
                                 let miss = ReplaySolves::vertex_miss(
                                     solves, ctx, &cache, fit_spine, &points,
                                 )?;
@@ -2847,99 +2896,100 @@ where
                             Some(miss) => {
                                 return Ok((
                                     None,
-                                    Some(unsolved(BlendUnsolved::Missed {
+                                    unsolved(BlendUnsolved::Missed {
                                         miss,
                                         allowed: branch,
-                                    })),
+                                    }),
                                 ));
                             }
                             None => {
-                                return Ok((None, Some(unsolved(BlendUnsolved::VerticesOffSpine))));
+                                return Ok((None, unsolved(BlendUnsolved::VerticesOffSpine)));
                             }
                         }
                     }
-                    None => return Ok((None, Some(unsolved(sections)))),
+                    None => return Ok((None, unsolved(sections))),
                 }
             };
-            let allowed = branch.min(edge_allowance + fitted).min(1.0e-4);
-            covered.extend_from_slice(&vertices);
-            let issue = if ReplaySolves::covers(solves, ctx, &cache, spine, &covered, allowed)?
-                == Some(false)
+            let mut issues = Vec::new();
+            for (member, (own_vertices, covered, edge_allowance)) in face_points.iter().enumerate()
             {
-                let vertex = ReplaySolves::vertex_miss(solves, ctx, &cache, spine, &vertices)?
+                let allowed = branch.min(edge_allowance + fitted).min(1.0e-4);
+                if ReplaySolves::covers(solves, ctx, &cache, spine, covered, allowed)?
+                    != Some(false)
+                {
+                    continue;
+                }
+                let vertex = ReplaySolves::vertex_miss(solves, ctx, &cache, spine, own_vertices)?
                     .unwrap_or(0.0);
                 let edge =
-                    ReplaySolves::vertex_miss(solves, ctx, &cache, spine, &covered)?.unwrap_or(0.0);
-                Some(BlendCacheIssue::Approximate {
-                    face: face.id.clone(),
+                    ReplaySolves::vertex_miss(solves, ctx, &cache, spine, covered)?.unwrap_or(0.0);
+                let issue = BlendCacheIssue::Approximate {
+                    face: faces[group[member]].id.clone(),
                     radius,
                     miss: vertex.max(edge),
                     at_vertex: vertex >= edge,
                     allowed,
-                })
-            } else {
-                None
-            };
-            Ok((Some(cache), issue))
+                };
+                issues.push((member, issue));
+            }
+            Ok((Some(cache), issues))
         };
         let _worker_digest_scope = SurfaceDigestScope::for_surfaces(surfaces);
         let fit = if let Some(solves) = solves {
             let key = match pre_key {
                 Some(key) => key,
-                None => {
-                    let mut key = CompactInputKey::default();
-                    build_face_key(&mut key, construction, face).map(|()| key)
-                }
+                None => group_key(group),
             };
             solves.face_shared(ctx, key, run)?
         } else {
             std::sync::Arc::new(run()?)
         };
-        let (cache, issue) = &*fit;
-        let issue = issue.clone().map(|mut issue| {
-            match &mut issue {
-                BlendCacheIssue::Approximate { face: id, .. }
-                | BlendCacheIssue::Unsolved { face: id, .. } => {
-                    *id = face.id.clone();
+        let (cache, issues) = &*fit;
+        // A solve reused from an earlier state names that state's faces.
+        let issues = issues
+            .iter()
+            .filter_map(|(member, issue)| {
+                let position = *group.get(*member)?;
+                let mut issue = issue.clone();
+                match &mut issue {
+                    BlendCacheIssue::Approximate { face: id, .. }
+                    | BlendCacheIssue::Unsolved { face: id, .. } => {
+                        *id = faces[position].id.clone();
+                    }
                 }
-            }
-            issue
-        });
+                Some((position, issue))
+            })
+            .collect::<Vec<_>>();
         Ok((
             cache.as_ref().map(|cache| {
                 (
-                    position,
+                    group.to_vec(),
                     surface,
                     (*construction).clone(),
                     SolvedSurfaceGeometry::Nurbs(cache.surface.clone()),
                     cache.fit_tolerance,
                 )
             }),
-            issue,
+            issues,
         ))
     };
     let _digest_scope = SurfaceDigestScope::for_surfaces(surfaces);
     let mut caches = Vec::new();
     let outcomes = if solves.is_some() {
-        let keyed: Vec<_> = positions
+        let keyed: Vec<_> = groups
             .iter()
-            .map(|&pos| {
-                if let Some((_, construction, face, ..)) = target_face(pos) {
-                    let mut key = CompactInputKey::default();
-                    let key = build_face_key(&mut key, construction, face).map(|()| key);
-                    (pos, Some(key))
-                } else {
-                    (pos, None)
-                }
-            })
+            .enumerate()
+            .map(|(index, group)| (index, Some(group_key(group))))
             .collect();
-        ordered_fits(ctx, solves, &keyed, |ctx, &(pos, key)| solve(ctx, pos, key))?
+        ordered_fits(ctx, solves, &keyed, |ctx, &(index, key)| {
+            solve(ctx, &groups[index], key)
+        })?
     } else {
-        ordered_fits(ctx, solves, positions, |ctx, &pos| solve(ctx, pos, None))?
+        ordered_fits(ctx, solves, &groups, |ctx, group| solve(ctx, group, None))?
     };
-    for (position, (cache, issue)) in positions.iter().zip(outcomes) {
+    for (cache, face_issues) in outcomes {
         caches.extend(cache);
-        issues.extend(issue.map(|issue| (*position, issue)));
+        issues.extend(face_issues);
     }
     Ok(caches)
 }
@@ -5039,7 +5089,7 @@ mod tests {
         warm_state
             .face(&warm_ctx, Some(key_of(1)), || {
                 warm_ctx.charge_entities(1, "face-1")?;
-                Ok((None, None))
+                Ok((None, Vec::new()))
             })
             .unwrap();
 
@@ -5112,7 +5162,7 @@ mod tests {
                     _ => "face-2",
                 };
                 ctx.charge_entities(1, op)?;
-                Ok((None, None))
+                Ok((None, Vec::new()))
             })
         }) else {
             panic!("expected resource limit refusal");

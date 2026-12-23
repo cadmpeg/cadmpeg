@@ -2557,6 +2557,7 @@ mod tests {
                 context_uuid_offset: byte_offset + 12,
                 name: Some("Feet".to_owned()),
                 name_offset: Some(byte_offset + 88),
+                body_context: None,
             }
         };
         let later = space(400, OCCURRENCE);

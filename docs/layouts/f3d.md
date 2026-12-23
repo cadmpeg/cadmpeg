@@ -17160,7 +17160,7 @@ Parsed by:
 
 Spec §1.4 · layout: byte offsets · size: 218 B
 
-Offsets start after the complete property-presence block.
+Offsets start after the complete property-presence block, or after the one-byte ordinal prefix when the frame stores one.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/xref.rs`

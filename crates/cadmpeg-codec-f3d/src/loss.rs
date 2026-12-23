@@ -232,7 +232,8 @@ pub(crate) enum F3dLossCode {
     LocalOccurrenceOwnerCycle,
     /// Repeated local instance trees exceed the decode limits.
     LocalOccurrenceExpansionLimit,
-    /// A component feature names no unique expanded occurrence.
+    /// A component feature, or a `Combine` tool of another component than its
+    /// target, names no unique expanded occurrence.
     FeatureOccurrencePathUnresolved,
     /// A sketch collection owner does not bind one component definition.
     SketchOwnerUnresolved,
@@ -904,7 +905,9 @@ pub(crate) enum F3dLossCode {
     /// A body-recipe operand takes an assumed history: the unique one whose BREP
     /// holds every candidate face of the operand, where several histories hold
     /// its state pair; or that of the operands with the same recipe, where no
-    /// one history has the state pair of the scope and the operand.
+    /// one history has the state pair of the scope and the operand. A `Combine`
+    /// tool is assumed to be a body of the history of its target, where the
+    /// component of one of the two is unknown.
     HistoricalBodyRecipeHistoryInferred,
     /// A `Fillet` edge is the best-ranked deleted one of several geometric candidates.
     HistoricalFilletEdgeAmbiguous,
@@ -1379,6 +1382,8 @@ pub(crate) enum F3dLossCode {
     XrefPlacementUndecoded,
     XrefPlacementLeadingNullDiscriminatorAssumed,
     XrefPlacementLeadingTargetDiffersAssumed,
+    /// A compact legacy placement with the ordinal prefix `1` is read like one with `0`.
+    XrefPlacementOrdinalPrefixOneAssumed,
     /// A compact legacy carrier states only the insertion frame, which is taken as its pose.
     XrefPlacementPoseUnstated,
     /// An external reference has no admitted occurrence placement.
@@ -2586,6 +2591,9 @@ impl F3dLossCode {
             Self::XrefPlacementLeadingTargetDiffersAssumed => {
                 "xref.placement-leading-target-differs-assumed"
             }
+            Self::XrefPlacementOrdinalPrefixOneAssumed => {
+                "xref.placement-ordinal-prefix-one-assumed"
+            }
             Self::XrefPlacementUndecoded => "xref.placement-undecoded",
             Self::XrefPlacementPoseUnstated => "xref.placement-pose-unstated",
             Self::XrefOccurrenceUnplaced => "xref.occurrence-unplaced",
@@ -3414,6 +3422,7 @@ impl F3dLossCode {
             | Self::XrefArchiveIdentityDisagrees
             | Self::XrefPlacementLeadingNullDiscriminatorAssumed
             | Self::XrefPlacementLeadingTargetDiffersAssumed
+            | Self::XrefPlacementOrdinalPrefixOneAssumed
             | Self::XrefPlacementUndecoded
             | Self::XrefPlacementPoseUnstated
             | Self::XrefOccurrenceUnplaced
@@ -3665,6 +3674,7 @@ impl F3dLossCode {
             | Self::XrefMemberUndecoded
             | Self::XrefPlacementLeadingNullDiscriminatorAssumed
             | Self::XrefPlacementLeadingTargetDiffersAssumed
+            | Self::XrefPlacementOrdinalPrefixOneAssumed
             | Self::XrefPlacementUndecoded
             | Self::XrefPlacementPoseUnstated
             | Self::XrefOccurrenceUnplaced
@@ -5008,6 +5018,7 @@ mod tests {
                 "xref.placement-undecoded",
                 "xref.placement-leading-null-discriminator-assumed",
                 "xref.placement-leading-target-differs-assumed",
+                "xref.placement-ordinal-prefix-one-assumed",
                 "xref.placement-pose-unstated",
                 "xref.occurrence-unplaced",
                 "xref.placement-identity-assumed",

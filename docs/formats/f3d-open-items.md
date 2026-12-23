@@ -1206,14 +1206,6 @@ The version-5 `Assemble` tail stores a reference or a null slot after its first 
 
 **Need.** A Sketch, a new-body `Extrude`, and a join `Extrude` of its body, saved, then a second join `Extrude` of the same body added and saved: the entries and the owner entry of records `G + 1` and `M + 1` of each join compared with the records of the scopes that the clauses of its whole-body member name.
 
-### DR-1051. Context GUID of the whole-body member
-
-**Question.** Which GUID does the whole-body member of a join or cut store as its context GUID?
-
-**Known.** `f3d.md` §3.1 "**Whole-body member.**" gives the LP-UTF16 asset GUID and the LP-UTF16 context GUID of the member, each of 36 code units; in `whole_body_member_single_clause` their length words stand at offsets 52 and 128. The asset GUID is the asset GUID of the profile selection. The context GUID of a persistent selection identity of the start record or of the profile selection is the third LP-UTF16 GUID of the component aggregate (type `E03784ED-5E19-4E14-B9F2-3B07017018CD`) ("**Persistent selection identities.**"). The decoder frames the member and keeps neither GUID.
-
-**Need.** A Sketch, a new-body `Extrude`, and a join `Extrude` of its body in the root component, and the same three features in a child component: the context GUID of the join's whole-body member compared with the GUIDs of the component aggregate and with the context GUID of the join's persistent selection identities.
-
 ### DR-1052. GUID and tokens of the body entry of a join
 
 **Question.** Which GUID does the body entry of a join store, and which side keys of the join's tracked-results table do its tokens list?
@@ -1418,15 +1410,15 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 ### DR-888. Nonzero one-byte ordinal prefix of an attributed local occurrence
 
-**Question.** What does a one-byte ordinal prefix with value `1` state in an attributed local component occurrence, in place of value `0`?
+**Question.** What does a one-byte ordinal prefix with value `1` state in an attributed local component occurrence or a compact legacy external placement, in place of value `0`?
 
-**Known.** `f3d.md` §3.1 "A version-two attributed local occurrence also permits a one-byte zero ordinal prefix." defines both prefix values and the shared frame layout. A class-`416` carrier in an inserted document stores prefix byte `1` and u32 ordinal `1`, followed by the carrier GUID and the occurrence key. The rest of its frame has the zero-prefix layout: a null identity reference, the repeated component reference, identity flag `1`, nine zero bytes, and the root owner entity. The carrier instances a body-owning component definition that no other carrier instances.
+**Known.** `f3d.md` §3.1 "A version-two attributed local occurrence also permits a one-byte zero ordinal prefix." defines both prefix values and the shared frame layout. `f3d.md` §1.4 "A compact legacy external placement can store a one-byte ordinal prefix" gives the prefix of an external placement. A class-`416` carrier in an inserted document stores prefix byte `1` and u32 ordinal `1`, followed by the carrier GUID and the occurrence key. The rest of its frame has the zero-prefix layout: a null identity reference, the repeated component reference, identity flag `1`, nine zero bytes, and the root owner entity. The carrier instances a body-owning component definition that no other carrier instances.
 
 **Need.** Saves that change only this prefix byte while the occurrence and its placement stay fixed, or a writer-side definition of the byte.
 
 **Conflict.** None.
 
-**Note.** Each carrier GUID, occurrence key, owner entity, and component reference of the frame resolves. The prefix value is the single field outside the zero-prefix value set.
+**Note.** Each carrier GUID, occurrence key, owner entity, and component reference of the frame resolves. The prefix value is the single field outside the zero-prefix value set. The decoder reads an external placement with value `1` by the rules of value `0` and reports `xref.placement-ordinal-prefix-one-assumed`.
 
 ### DR-911. Fields of a sketch-driven Extrude without an established rule
 
@@ -1630,15 +1622,27 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 ## 2. External references
 
-### DR-1077. Closing bytes of a legacy typed occurrence placement
+### DR-1077. Record that closes as a legacy typed and as a compact legacy external placement
 
-**Question.** Do the closing bytes `00 01 04 00 00 00 00 00 00 00 00 00` of a legacy typed occurrence placement name a local owner record, and is the record the legacy typed placement or the compact legacy external placement?
+**Question.** Is a record that closes under both the legacy typed envelope and the compact legacy external envelope the legacy typed placement or the compact legacy external placement?
 
-**Known.** `f3d.md` §1.4 "A legacy typed occurrence placement uses" gives the typed envelope and its closing bytes `u8 0`, `u8 1`, `u8 4`, `u8[9] zero`. These bytes have the form of a zero byte and an eleven-byte untyped local reference to record `4`. `f3d.md` §1.4 "A compact legacy external placement uses" closes with a zero byte and an untyped local owner reference with a nonzero target. With root-component targets, the typed fields `u32 1`, `u8 0`, `u32 1` after the path discriminator have the form of the compact present-empty property block and a member ordinal of `1`. Both grammars then close the same record, at 403 bytes for identity and 531 bytes for a matrix. Record `4` of the Design stream can be a component naming space of type `904F885E-D859-4755-A7EF-6EBED8732FAD`.
+**Known.** `f3d.md` §1.4 "A legacy typed occurrence placement uses" gives the typed envelope and its closing bytes `u8 0`, `u8 1`, `u8 4`, `u8[9] zero`. These bytes have the form of a zero byte and an eleven-byte untyped local reference to record `4`. `f3d.md` §1.4 "A compact legacy external placement uses" closes with a zero byte and an untyped local owner reference with a nonzero target. With root-component targets, the typed fields `u32 1`, `u8 0`, `u32 1` after the path discriminator have the form of the compact present-empty property block and a member ordinal of `1`. Both grammars then close the same record, at 403 bytes for identity and 531 bytes for a matrix. Record `4` of the Design stream is then the occurrence-owner record, type `904F885E-D859-4755-A7EF-6EBED8732FAD`, of the component that holds the placement.
 
-**Need.** A legacy typed placement whose Design stream holds a record of another type at index `4`, or a legacy placement whose closing reference has a target other than `4`.
+**Need.** A record that closes under both envelopes and whose current pose differs between the two readings.
 
 **Note.** The decoder reads a record that closes both grammars as the legacy typed placement, with no owner and no source occurrence key.
+
+### DR-4515. Object reference of the prelude of a legacy external placement
+
+**Question.** What does the cross-segment object reference that begins the object prelude of a compact legacy external placement name, and what does the flag `1` after the property names state?
+
+**Known.** `f3d.md` §1.4 "After the present-empty property block, a placement with an ordinal prefix can store an object prelude" gives the frame. The object prelude of an attributed local component occurrence (§3.1) stores a zero byte at both places. The reference has a nonzero target and its segment index.
+
+**Need.** The record that the reference names in its segment, for saves of one inserted design with and without the object properties.
+
+**Conflict.** None.
+
+**Note.** The decoder keeps the complete frame native and reports `xref.placement-metadata-native`. The placement members after the prelude decode by the rules of a frame without it.
 
 ### DR-111. Component-path poses of nested occurrences
 
@@ -4669,13 +4673,25 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Question.** Which occurrence of its component supplies the body that a cross-component `Combine` tool names?
 
-**Known.** The browser node of a tool names the body entity suffix and the creating scope. The history-only body-map pair of that suffix names the BREP blob and body selector. The operand-list body-selection record stores an occurrence list before the body-node list.
+**Known.** The browser node of a tool names the body entity suffix and the creating scope. The history-only body-map pair of that suffix names the BREP blob and body selector. The operand-list body-selection record stores an occurrence list before the body-node list. The context GUID of a body-selection record names the component definition that holds the body (`f3d.md` §3.1 "**Body context.**"). It is the same GUID for each occurrence of that component. A tool that this GUID binds selects a body slot in the `.smbh` stream of the component, and the slot is the same for each occurrence.
 
 **Need.** A design that places one component more than once and combines the body of one placement, with the occurrence-list entries of the tool decoded against the component instance records.
 
 **Conflict.** None.
 
-**Note.** A generated tool identifies its generating feature and body-map pair only.
+**Note.** A generated tool identifies its generating feature and body-map pair only. A tool that its context GUID binds identifies its body slot and BREP stream only. When the design places the component of the tool several times, `feature.occurrence-path-unresolved` reports the occurrence.
+
+### DR-4332. Combine tool whose context GUID names no known component
+
+**Question.** Which component holds the body of a `Combine` tool when its context GUID differs from that of the target and one of the two GUIDs names no known component?
+
+**Known.** The context GUID of a body-selection record of a `Combine` is the body context of the component that holds the body (`f3d.md` §3.1 "**Body context.**"). A component definition that stores several such references gives no body context. A body-selection record of a `CopyPasteBodies` scope can store a context GUID that no component definition stores.
+
+**Need.** A `Combine` with a tool of another component whose context GUID no component definition stores as its body context.
+
+**Conflict.** Two different context GUIDs indicate two components, and the tool is read as a body of the component of the target.
+
+**Note.** A tool that keeps a body slot of the target's history by this reading reports `history.body-recipe-history-inferred`.
 
 ### DR-564. Reference-framed EdgeFlange width and boundary programs
 

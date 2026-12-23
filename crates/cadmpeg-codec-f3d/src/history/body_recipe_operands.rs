@@ -9,7 +9,7 @@ use super::body_closures::{bodies_touching, stable_ref};
 use super::body_index::CompleteBodyIndex;
 use super::face_boundaries::face_changes_across_state_chain;
 use super::face_resolution::{active_brep_face_matches_source, historical_brep_source};
-use super::{projection_was_finalized, selection};
+use super::{finalized_documents, projection_was_finalized, selection};
 use crate::history_records::fast_map::FastMap;
 use crate::history_records::states::{
     effective_scope_previous_history_state_id, unique_history_state_pair,
@@ -20,16 +20,20 @@ use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+/// Bind each body operand to a body of the state before its feature. Each
+/// loss comes with the position of its operand.
 pub(crate) fn bind_body_recipe_operand_history_candidates(
     operands: &mut [crate::records::topology::body_recipe::DesignBodyRecipeOperand],
     recipes: &[crate::records::recipes::ConstructionRecipe],
     scopes: &[crate::records::feature::scope::DesignParameterScope],
     mut histories: BindingHistories<'_>,
-) -> Result<Vec<LossNote>, cadmpeg_core::CodecError> {
+) -> Result<Vec<(usize, LossNote)>, cadmpeg_core::CodecError> {
     let mut losses = Vec::new();
     if projection_was_finalized(histories.get()) {
         return Ok(losses);
     }
+    let finalized = finalized_documents(histories.get());
+    let is_finalized = |id: &str| finalized.contains(crate::ids::document_prefix(id));
     let scopes_by_key = build_scope_index(scopes);
     let mut recipes_by_id =
         FastMap::<_, Option<&crate::records::recipes::ConstructionRecipe>>::default();
@@ -40,6 +44,9 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             .or_insert(Some(recipe));
     }
     for operand in operands.iter_mut() {
+        if is_finalized(&operand.id) {
+            continue;
+        }
         for reference in operand.reference_bindings_mut() {
             reference.preceding_candidate_faces.clear();
             reference.preceding_body_slots.clear();
@@ -60,6 +67,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             chunks[ci]
                 .iter()
                 .enumerate()
+                .filter(|(_, operand)| !is_finalized(&operand.id))
                 .filter_map(|(offset, operand)| {
                     let (history, state, previous) =
                         body_recipe_operand_state_indexes(operand, &scopes_by_key, hist_slice)?;
@@ -74,6 +82,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
         operands
             .iter()
             .enumerate()
+            .filter(|(_, operand)| !is_finalized(&operand.id))
             .filter_map(|(position, operand)| {
                 let (history, state, previous) =
                     body_recipe_operand_state_indexes(operand, &scopes_by_key, histories.get())?;
@@ -285,7 +294,10 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
     }
     let mut jobs = Vec::new();
     for (position, operand) in operands.iter_mut().enumerate() {
-        if operand.resolved_body_slot.is_some() || refused.contains(&position) {
+        if operand.resolved_body_slot.is_some()
+            || refused.contains(&position)
+            || is_finalized(&operand.id)
+        {
             continue;
         }
         let Some(identity) = identity(operand)? else {
@@ -315,10 +327,11 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
                 .map(|history| history.id.as_str())
                 .collect::<Vec<_>>()
                 .join(", ");
-            losses.push(F3dLossCode::HistoricalBodyRecipeHistoryInferred.note(format!(
+            let loss = F3dLossCode::HistoricalBodyRecipeHistoryInferred.note(format!(
                 "body-recipe operand {} of scope {}: the scope and the operand select no state pair of one history; the operand is assumed to select body slot {body_slot} of {sources}, which the operands with the same recipe select",
                 operand.id, operand.scope_record_index
-            )));
+            ));
+            losses.push((position, loss));
         }
     }
     let face_batches = visit_histories_with_topology(
@@ -353,16 +366,20 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             }
         }
     }
-    for operand in length_assumed
-        .into_iter()
-        .filter_map(|position| operands.get(position))
-    {
-        losses.push(F3dLossCode::BodyLinkLengthAssumed.note(format!(
-            "body operand {}: a body group that states a length other than the length of its Design id is assumed to link that Design entity; this link decides the body of the operand",
-            operand.id
-        )));
+    for position in length_assumed {
+        if let Some(operand) = operands.get(position) {
+            losses.push((position, body_link_length_assumed(&operand.id)));
+        }
     }
     Ok(losses)
+}
+
+/// The loss of a body operand whose body a link decides whose group states
+/// another length than that of its Design id.
+pub(super) fn body_link_length_assumed(operand: &str) -> LossNote {
+    F3dLossCode::BodyLinkLengthAssumed.note(format!(
+        "body operand {operand}: a body group that states a length other than the length of its Design id is assumed to link that Design entity; this link decides the body of the operand"
+    ))
 }
 
 /// The body slot of the operands with one recipe identity.

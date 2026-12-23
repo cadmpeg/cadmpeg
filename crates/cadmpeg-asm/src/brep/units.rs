@@ -2189,7 +2189,7 @@ impl StreamUnits {
                 .chunks(members.len().div_ceil(2 * workers))
                 .collect::<Vec<_>>();
             for fork in ctx.fork_each(workers, &chunks, |local, chunk| {
-                let carriers = super::carriers::StreamCarriers::new(table);
+                let carriers = super::carriers::StreamCarriers::reach_only(table);
                 chunk
                     .iter()
                     .map(|(_, positions)| {

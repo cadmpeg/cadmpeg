@@ -2755,7 +2755,7 @@ fn try_bind_parallel(
     env: &ParallelBindEnv<'_>,
     planned: Planned<'_>,
 ) -> Option<Statistics> {
-    const WAVE_RECORD_BUDGET: usize = 600_000;
+    const WAVE_RECORD_BUDGET: usize = 200_000;
     let ParallelBindEnv {
         archive,
         bytes,

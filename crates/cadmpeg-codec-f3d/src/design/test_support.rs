@@ -766,6 +766,7 @@ pub(crate) fn component_naming_space(
         context_uuid_offset: 0,
         name: None,
         name_offset: None,
+        body_context: None,
     }
 }
 

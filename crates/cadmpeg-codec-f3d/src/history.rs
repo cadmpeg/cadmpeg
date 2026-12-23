@@ -26,9 +26,7 @@ use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::nurbs::reader::take_tagged_int;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
-#[cfg(test)]
-use std::collections::BTreeMap;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub(crate) mod binding_histories;
 pub(crate) mod body_closures;
@@ -64,6 +62,7 @@ pub(crate) mod body_producers;
 pub(crate) mod body_recipe_operands;
 mod cache;
 pub(crate) mod chamfer_blends;
+pub(crate) mod combine_tools;
 mod compact;
 pub(crate) mod compact_lineage;
 mod edge_bounded_face;
@@ -952,11 +951,29 @@ pub(crate) fn discard_projection_caches(histories: &mut [AsmHistory]) {
 }
 
 pub(crate) fn projection_was_finalized(histories: &[AsmHistory]) -> bool {
-    !histories.is_empty()
-        && histories.iter().all(|history| {
-            history.topology_scope == crate::history_records::AsmTopologyScope::Retained
-                && !history.states().is_empty()
-        })
+    !histories.is_empty() && histories.iter().all(released_projection_rows)
+}
+
+fn released_projection_rows(history: &AsmHistory) -> bool {
+    history.topology_scope == crate::history_records::AsmTopologyScope::Retained
+        && !history.states().is_empty()
+}
+
+/// The prefixes of the documents whose histories have all released their
+/// projection rows. The records of a merged archive hold several documents,
+/// and a document without a B-rep keeps its rows.
+fn finalized_documents(histories: &[AsmHistory]) -> BTreeSet<String> {
+    let mut documents = BTreeMap::new();
+    for history in histories {
+        *documents
+            .entry(crate::ids::document_prefix(&history.id))
+            .or_insert(true) &= released_projection_rows(history);
+    }
+    documents
+        .into_iter()
+        .filter(|(_, finalized)| *finalized)
+        .map(|(document, _)| document.to_owned())
+        .collect()
 }
 
 #[cfg(test)]
