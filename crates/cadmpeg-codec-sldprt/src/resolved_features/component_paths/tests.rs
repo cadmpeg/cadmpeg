@@ -6,6 +6,7 @@ use crate::records::{
     Feature, FeatureHistory, FeatureInputComponentPathEntry, FeatureInputLane, FeatureInputName,
     FeatureSource, ObjectId,
 };
+use crate::resolved_features::feature_sources::FeatureIndex;
 use std::collections::BTreeMap;
 
 fn feature(source: u32) -> Feature {
@@ -43,13 +44,14 @@ fn component(source: u32) -> FeatureInputComponentPathEntry {
 #[test]
 fn component_indexes_resolve_referenced_sources() {
     let features = (1..=3).map(feature).collect::<Vec<_>>();
+    let index = FeatureIndex::new(&features);
     let components = [component(2)];
     assert_eq!(
-        component_path_features(&components, &features),
+        component_path_features(&components, &index),
         ["synthetic:feature#2"]
     );
     assert_eq!(
-        component_path_terminal_feature(&components, &features),
+        component_path_terminal_feature(&components, &index),
         Some("synthetic:feature#2".into())
     );
 }
@@ -59,12 +61,10 @@ fn component_indexes_preserve_ambiguous_source_identity() {
     let mut second = feature(500);
     second.id = "synthetic:feature#duplicate".into();
     let features = [feature(500), second];
+    let index = FeatureIndex::new(&features);
     let components = [component(500)];
-    assert!(component_path_features(&components, &features).is_empty());
-    assert_eq!(
-        component_path_terminal_feature(&components, &features),
-        None
-    );
+    assert!(component_path_features(&components, &index).is_empty());
+    assert_eq!(component_path_terminal_feature(&components, &index), None);
 }
 
 #[test]
@@ -140,6 +140,17 @@ fn block_instance_host_requires_a_owned_serialized_sequence() {
         cadmpeg_core::nonblank_literal!("BlockDefinition"),
         "23".into(),
     );
+    // The profile lists its definitions, so any feature can follow the sequence.
+    history.features[3].input_class = Some("moTrimRefSurface_c".into());
+    let hosts = sketch_block_hosts(std::slice::from_ref(&history), std::slice::from_ref(&lane));
+    assert_eq!(
+        hosts.get("synthetic:feature#25"),
+        Some(&"synthetic:feature#20")
+    );
+    // Without the list, an extrusion ends the sequence.
+    let listed = std::mem::take(&mut history.features[0].properties);
+    assert!(sketch_block_hosts(&[history.clone()], std::slice::from_ref(&lane)).is_empty());
+    history.features[0].properties = listed;
     history.features[2].input_class = Some("moRefPlane_c".into());
     assert!(sketch_block_hosts(&[history], &[lane]).is_empty());
 }

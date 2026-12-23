@@ -460,12 +460,11 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
     )?;
     let edge_vertices =
         crate::topology::edge_vertex_pairs(&scan.topology.half_edge_vertex_incidence);
+    let joined_topology_rows: Vec<_> = scan.curves.joined_topology_rows().cloned().collect();
     let mut shared_carrier_lines = std::collections::BTreeMap::new();
     {
         let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
-        for row in
-            crate::identity::uniquely_identified_rows(&scan.curves.topology_rows, |row| row.id)
-        {
+        for row in crate::identity::uniquely_identified_rows(&joined_topology_rows, |row| row.id) {
             let [Some(first_face), Some(second_face)] = row.faces else {
                 continue;
             };
@@ -518,7 +517,7 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
         }
     }
     let mut curve_ids = model_curve_ids(ir);
-    for row in crate::identity::uniquely_identified_rows(&scan.curves.topology_rows, |row| row.id) {
+    for row in crate::identity::uniquely_identified_rows(&joined_topology_rows, |row| row.id) {
         let [Some(first_face), Some(second_face)] = row.faces else {
             continue;
         };
@@ -536,8 +535,8 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
             ];
             Some(points)
         })();
-        let curve_id =
-            crate::identity::compose_checked::<CurveId>(&crate::identity::VISIBGEOM_CURVE, row.id)?;
+        let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
+        let curve_id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
         let allow_unresolved_endpoint_witness = endpoint_evidence
             .get(&row.id)
             .is_some_and(|evidence| !evidence.complete)
@@ -568,7 +567,7 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
         annotate(
             annotations,
             &id,
-            "VisibGeom",
+            section_name,
             cadmpeg_core::decode::u64_from_index(row.offset),
             tag,
             Exactness::Derived,
@@ -585,7 +584,7 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
                     geometry_role: None,
                     format: cadmpeg_ir::codec_id!("creo"),
                     object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                        "VisibGeom:{}",
+                        "{section_name}:{}",
                         row.id
                     ))
                     .ok_or_else(|| {
@@ -687,8 +686,9 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
         shared_extrusion_generator_count: 0,
     };
     let surface_positions = ModelSurfacePositions::new(&ir.geometry.surfaces);
+    let joined_topology_rows: Vec<_> = scan.curves.joined_topology_rows().cloned().collect();
     let mut curve_ids = model_curve_ids(ir);
-    for row in crate::identity::uniquely_identified_rows(&scan.curves.topology_rows, |row| row.id) {
+    for row in crate::identity::uniquely_identified_rows(&joined_topology_rows, |row| row.id) {
         let [Some(first_face), Some(second_face)] = row.faces else {
             continue;
         };
@@ -763,15 +763,15 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
             note_refused_boundary_lanes(row.id, refusal, losses);
             continue;
         };
-        let id =
-            crate::identity::compose_checked::<CurveId>(&crate::identity::VISIBGEOM_CURVE, row.id)?;
+        let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
+        let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
         if !curve_ids.insert(id.clone()) {
             continue;
         }
         annotate(
             annotations,
             &id,
-            "VisibGeom",
+            section_name,
             cadmpeg_core::decode::u64_from_index(row.offset),
             match kind {
                 NurbsBoundaryKind::ExtrusionPlane => "extrusion_plane_nurbs_boundary",
@@ -794,7 +794,7 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
                     geometry_role: None,
                     format: cadmpeg_ir::codec_id!("creo"),
                     object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                        "VisibGeom:{}",
+                        "{section_name}:{}",
                         row.id
                     ))
                     .ok_or_else(|| {

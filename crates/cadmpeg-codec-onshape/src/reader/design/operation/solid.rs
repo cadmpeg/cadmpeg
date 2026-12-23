@@ -170,24 +170,22 @@ pub(super) fn mirror(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
             ))
         }
     };
+    let selected = mirror_plane_picks(source, context)?;
+    let resolved = mirror_plane(source, context).ok();
     let plane = Construction {
         inputs: vec![ConstructionInput {
             role: Some(InputRole {
                 subject: Subject::Whole,
                 relation: Relation::Coincident,
             }),
-            reference: Some(InputReference::Picks(picks::selected_in(
-                source,
-                "mirrorPlane",
-                context.state(source).as_deref(),
-            )?)),
+            reference: Some(InputReference::Picks(selected)),
             value: None,
             reversed: None,
         }],
         after: Vec::new(),
         solution: None,
         mode: None,
-        resolved: None,
+        resolved,
         resolved_in: BTreeMap::new(),
     };
     Ok(FeatureOperation::Pattern(Box::new(Pattern {
@@ -200,6 +198,142 @@ pub(super) fn mirror(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })))
+}
+
+fn mirror_plane_picks(
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+) -> Reading<cadmpeg_ir::design::selection::OrderedSelection> {
+    let queries = features::queries(source.record, "mirrorPlane")?;
+    if queries.iter().all(|query| {
+        query["deterministicIds"]
+            .as_array()
+            .is_some_and(|ids| !ids.is_empty())
+    }) {
+        return picks::selected_in(source, "mirrorPlane", context.state(source).as_deref());
+    }
+    let [query] = features::queries(source.record, "mirrorPlane")? else {
+        return Err(Refusal::form("mirrorPlane needs one query"));
+    };
+    let resolved = crate::reader::query::resolved(query).unwrap_or_else(|_| query.clone());
+    let native = query["featureId"]
+        .as_str()
+        .or_else(|| resolved["operationId"][0].as_str())
+        .or_else(|| query["queryString"].as_str())
+        .filter(|reference| !reference.trim().is_empty())
+        .ok_or_else(|| Refusal::form("mirrorPlane has no source reference"))?;
+    source.usage.account(&["mirrorPlane"]);
+    let feature_native = native.strip_suffix(".planeOp").unwrap_or(native);
+    let feature_id = crate::reader::id("feature", feature_native);
+    let picked = if context
+        .sources
+        .features
+        .iter()
+        .any(|candidate| candidate.id == feature_id)
+    {
+        picks::pick(cadmpeg_ir::design::selection::PickTarget::Feature(
+            cadmpeg_ir::design::ids::FeatureId::mint(feature_id)
+                .map_err(|_| "invalid mirror plane feature")?,
+        ))
+    } else {
+        picks::native(native, None)?
+    };
+    Ok(picks::selection(vec![picked])?)
+}
+
+fn mirror_plane(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<super::PlaneValue> {
+    let queries = features::queries(source.record, "mirrorPlane")?;
+    let normalized = queries
+        .iter()
+        .map(|query| {
+            let mut query = query.clone();
+            let expression = query["queryString"]
+                .as_str()
+                .unwrap_or_default()
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect::<String>();
+            let expression = expression
+                .trim_end_matches(';')
+                .strip_prefix("query=")
+                .unwrap_or(expression.trim_end_matches(';'));
+            for name in ["Top", "Front", "Right"] {
+                if expression == format!("qCreatedBy(makeId(\"{name}\"),EntityType.FACE)") {
+                    query = cadmpeg_core::json!({"featureId":name});
+                    break;
+                }
+            }
+            query
+        })
+        .collect::<Vec<_>>();
+    let proxy =
+        cadmpeg_core::json!({"parameters":[{"parameterId":"sketchPlane","queries":normalized}]});
+    let frame = crate::reader::sketch::frame(
+        &proxy,
+        &|id| {
+            let mut frame = context
+                .topology
+                .load(source.ordinal, source.record)?
+                .face_frame(id)?;
+            let normal = crate::reader::topology::vector(&frame["normal"], 1.0)?;
+            let seed = if normal[0].abs() < 0.9 {
+                [1.0, 0.0, 0.0]
+            } else {
+                [0.0, 1.0, 0.0]
+            };
+            let dot = normal
+                .into_iter()
+                .zip(seed)
+                .map(|(a, b)| a * b)
+                .sum::<f64>();
+            let axis =
+                crate::reader::topology::unit(std::array::from_fn(|i| seed[i] - dot * normal[i]))?;
+            frame["u_axis"] = crate::reader::topology::point(axis);
+            Ok(frame)
+        },
+        &|id| {
+            let plane = context
+                .sources
+                .features
+                .iter()
+                .find(|candidate| {
+                    candidate.id == crate::reader::id("feature", id)
+                        && candidate.ordinal < source.ordinal
+                        && candidate.suppressed != Some(true)
+                })
+                .ok_or("the mirror datum is not an earlier active plane")?;
+            match &plane.read {
+                super::Read::Plane(plane) => Ok(plane.support.offset(plane.distance.get()).json()),
+                _ => Err("the mirror datum has no mapped plane".into()),
+            }
+        },
+    )
+    .map_err(|reason| {
+        let kinds = queries
+            .iter()
+            .map(|query| {
+                crate::reader::query::resolved(query)
+                    .ok()
+                    .and_then(|q| q["queryType"].as_str().map(str::to_owned))
+                    .or_else(|| query["queryType"].as_str().map(str::to_owned))
+                    .unwrap_or_else(|| "unknown".to_owned())
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        Refusal::form(format!("mirrorPlane query kind {kinds}: {reason}"))
+    })?;
+    let frame = crate::reader::sketch::SketchFrame::from_json(&frame)?;
+    let axis = |v: [f64; 3]| {
+        cadmpeg_ir::units::FiniteVector3::new(v.into())
+            .and_then(cadmpeg_ir::units::UnitVector3::normalized_nonzero)
+            .ok_or("the mirror plane frame is degenerate")
+    };
+    Ok(super::PlaneValue {
+        origin: cadmpeg_ir::units::FinitePoint3::new(frame.origin.into())
+            .ok_or("the mirror plane origin is not finite")?,
+        normal: axis(frame.normal)?,
+        x_axis: axis(frame.u_axis)?,
+    })
 }
 
 pub(super) fn thicken(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {

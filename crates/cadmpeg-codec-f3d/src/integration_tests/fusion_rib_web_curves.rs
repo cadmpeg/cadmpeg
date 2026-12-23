@@ -39,14 +39,14 @@ fn assert_wall(ir: &Value, wall: &Value, mm: f64, lines: usize) {
     let thickness = scalar(ir, &wall["thickness"]["value"]);
     assert!((thickness - mm).abs() < 1e-9, "{thickness} mm");
     assert_eq!(wall["extent"]["kind"], "next", "{wall}");
-    assert_eq!(wall["boolean"]["value"]["op"], "join", "{wall}");
+    assert_eq!(wall["boolean"]["op"]["kind"], "join", "{wall}");
 }
 
 #[test]
 fn a_rib_of_two_connected_lines_states_both_curves() {
     let (ir, wall) = wall(RIB, "Rib1");
     assert_wall(&ir, &wall, 4.0, 2);
-    assert_eq!(wall["growth"], "in_plane", "{wall}");
+    assert_eq!(wall["growth"]["kind"], "in_plane", "{wall}");
     assert_eq!(wall["flipped"]["value"], true, "{wall}");
 }
 
@@ -54,7 +54,7 @@ fn a_rib_of_two_connected_lines_states_both_curves() {
 fn a_web_of_two_chains_states_the_curves_of_both() {
     let (ir, wall) = wall(WEB, "Web1");
     assert_wall(&ir, &wall, 2.0, 4);
-    assert_eq!(wall["growth"], "normal", "{wall}");
+    assert_eq!(wall["growth"]["kind"], "normal", "{wall}");
     assert_eq!(wall["flipped"]["value"], false, "{wall}");
     assert_eq!(wall["extend_profile"]["value"], true, "{wall}");
 }

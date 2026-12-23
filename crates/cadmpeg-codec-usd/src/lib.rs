@@ -105,7 +105,12 @@ impl CodecBackend for UsdCodec {
         inspect::inspect(ctx, root)
     }
 
-    fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+    fn decode_impl(
+        &self,
+        ctx: &DecodeContext<'_>,
+        _token: cadmpeg_ir::native::NativeToken,
+        root: View<'_>,
+    ) -> Result<Decoded, CodecError> {
         let mut decoded = decode::decode(ctx, root)?;
         decoded.ir.state_root_definition(
             ctx,
@@ -134,6 +139,7 @@ impl EncoderBackend for UsdCodec {
     fn plan_resolved(
         &self,
         ctx: &DecodeContext<'_>,
+        _token: cadmpeg_ir::native::NativeToken,
         input: EncodeInput<'_>,
         target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
@@ -143,7 +149,9 @@ impl EncoderBackend for UsdCodec {
         let binary = target
             .synthesized_row()
             .is_some_and(|(_, entry)| entry.id == dialect::registry_ids::USD_USDC_0_8_0);
-        let (mut body, members, stored) = writer::plan(ctx, input, &target, packaged, binary)?;
+        let spool = (!packaged && !binary).then_some(input.spool).flatten();
+        let (mut body, members, stored) =
+            writer::plan(ctx, input, &target, packaged, binary, spool)?;
         if binary {
             let (bytes, left_out) = crate_layer(ctx, &body.bytes, stored)?;
             body.bytes = bytes;

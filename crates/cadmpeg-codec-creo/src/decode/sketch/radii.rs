@@ -14,6 +14,7 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use super::super::feature_history::dimensions::{
     feature_dimension_table_complete, feature_relation_table_complete,
 };
+#[cfg(test)]
 use super::coordinates::resolved_section_coordinates;
 use super::equations_coordinate::{
     section_equation_function_six_distance_values, section_equation_radius_dimensions,
@@ -51,6 +52,7 @@ fn link_radii(adjacency: &mut BTreeMap<u32, BTreeSet<u32>>, first: u32, second: 
     }
 }
 
+#[cfg(test)]
 pub(in crate::decode) fn resolved_section_radii(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     definition: &crate::feature::definitions::FeatureDefinition,

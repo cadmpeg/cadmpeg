@@ -10,32 +10,74 @@ const FRAME: [[f64; 4]; 4] = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
+/// The stored layout of an extended cylinder fixture.
+#[derive(Clone, Copy)]
+struct Form {
+    length: usize,
+    prefixed: bool,
+    compact: bool,
+    /// Zero bytes between the matrix and the counted reference.
+    after_matrix: usize,
+    /// Zero bytes between the counted reference and the GUID.
+    before_guid: usize,
+    member_count: usize,
+    /// The cylinder members open the ordered table.
+    run_first: bool,
+    /// Ordered-table ordinals named by the counted run after the counted
+    /// reference.
+    outside: &'static [usize],
+}
+
+const MEMBERS: [u32; 8] = [20, 21, 22, 23, 24, 25, 26, 27];
+
 fn frame(length: usize, member_count: usize) -> (Vec<u8>, DesignParameterScope) {
     let prefixed = matches!(length, 356 | 506);
-    let compact = length == 356;
-    let shift = if prefixed { 4 } else { 0 };
+    let (after_matrix, before_guid) = match length {
+        506 => (8, 0),
+        507 => (12, 0),
+        _ => (0, 8),
+    };
+    form_frame(Form {
+        length,
+        prefixed,
+        compact: length == 356,
+        after_matrix,
+        before_guid,
+        member_count,
+        run_first: false,
+        outside: &[],
+    })
+}
+
+fn form_frame(form: Form) -> (Vec<u8>, DesignParameterScope) {
+    let shift = if form.prefixed { 4 } else { 0 };
     let start = 9;
-    let mut bytes = vec![0; start + length];
+    let mut bytes = vec![0; start + form.length];
     let window = &mut bytes[start..];
     window[..4].copy_from_slice(&3u32.to_le_bytes());
     window[4..7].copy_from_slice(b"321");
     window[7..11].copy_from_slice(&8u32.to_le_bytes());
     window[21 + shift] = 1;
-    if prefixed {
+    if form.prefixed {
         window[20] = 1;
     }
     window[22 + shift] = 2;
-    let members = [20u32, 21, 22, 23, 24, 25, 26];
+    let members = &MEMBERS[..form.member_count];
+    let run = if form.run_first {
+        0
+    } else {
+        form.member_count - 5
+    };
     window[26 + shift..28 + shift].copy_from_slice(&[1, 1]);
-    window[28 + shift..32 + shift].copy_from_slice(&members[member_count - 1].to_le_bytes());
+    window[28 + shift..32 + shift].copy_from_slice(&members[run + 4].to_le_bytes());
     for (offset, target) in [38, 49, 60]
         .into_iter()
-        .zip(members[..member_count - 1].iter().rev())
+        .zip(members[run + 1..run + 4].iter().rev())
     {
         window[offset + shift] = 1;
         window[offset + shift + 1..offset + shift + 5].copy_from_slice(&target.to_le_bytes());
     }
-    let (count, guid) = if compact {
+    let (count, guid) = if form.compact {
         window[75] = 1;
         (76, 99)
     } else {
@@ -45,18 +87,27 @@ fn frame(length: usize, member_count: usize) -> (Vec<u8>, DesignParameterScope) 
         {
             slot.copy_from_slice(&value.to_le_bytes());
         }
-        (
-            if matches!(length, 506 | 507) {
-                212
-            } else {
-                200
-            },
-            if length == 507 { 227 } else { 223 + shift },
-        )
+        let count = 200 + shift + form.after_matrix;
+        let outside = if form.outside.is_empty() {
+            0
+        } else {
+            4 + 11 * form.outside.len()
+        };
+        (count, count + 15 + outside + form.before_guid)
     };
     window[count] = 1;
     window[count + 4] = 1;
     window[count + 5..count + 9].copy_from_slice(&35u32.to_le_bytes());
+    if !form.outside.is_empty() {
+        let at = count + 15;
+        window[at..at + 4]
+            .copy_from_slice(&u32::try_from(form.outside.len()).unwrap().to_le_bytes());
+        for (slot, ordinal) in form.outside.iter().enumerate() {
+            let offset = at + 4 + 11 * slot;
+            window[offset] = 1;
+            window[offset + 1..offset + 5].copy_from_slice(&members[*ordinal].to_le_bytes());
+        }
+    }
     window[guid] = 36;
     for (slot, code_unit) in window[guid + 4..guid + 76]
         .chunks_exact_mut(2)
@@ -65,7 +116,7 @@ fn frame(length: usize, member_count: usize) -> (Vec<u8>, DesignParameterScope) 
         slot.copy_from_slice(&code_unit.to_le_bytes());
     }
     let reference_count_offset = guid + 79;
-    window[reference_count_offset] = u8::try_from(member_count).unwrap();
+    window[reference_count_offset] = u8::try_from(form.member_count).unwrap();
     let mut scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:scope#8",
         DesignFeatureKind::CylinderPrimitive,
@@ -74,10 +125,10 @@ fn frame(length: usize, member_count: usize) -> (Vec<u8>, DesignParameterScope) 
     scope
         .try_edit(|draft| {
             draft.byte_offset = u64::try_from(start).unwrap();
-            draft.paired_byte_offset = u64::try_from(start + length).unwrap();
-            draft.frame_length = u64::try_from(length).unwrap();
+            draft.paired_byte_offset = u64::try_from(start + form.length).unwrap();
+            draft.frame_length = u64::try_from(form.length).unwrap();
             draft.reference_count_offset = u64::try_from(start + reference_count_offset).unwrap();
-            draft.reference_members = ReferenceRun::unlocated(members[..member_count].to_vec());
+            draft.reference_members = ReferenceRun::unlocated(members.to_vec());
             draft.layout_fixture_references();
             draft.layout_fixture_tail();
         })
@@ -200,4 +251,66 @@ fn extended_cylinder_rejects_corrupt_framing_and_nonrigid_matrix() {
             "{offset}"
         );
     }
+}
+
+fn form(prefixed: bool, after_matrix: usize, before_guid: usize, member_count: usize) -> Form {
+    Form {
+        length: 600,
+        prefixed,
+        compact: false,
+        after_matrix,
+        before_guid,
+        member_count,
+        run_first: false,
+        outside: &[],
+    }
+}
+
+#[test]
+fn extended_cylinder_finds_the_counted_reference_after_the_matrix_zero_run() {
+    for (form, operation_offset) in [
+        (form(true, 12, 0, 7), 35),
+        (form(true, 4, 8, 5), 35),
+        (form(true, 0, 8, 5), 35),
+        (form(false, 8, 0, 7), 31),
+        (form(false, 12, 0, 7), 31),
+    ] {
+        let (bytes, scope) = form_frame(form);
+        let prologue = read_extended_prologue(&bytes, &scope, 9).unwrap();
+        assert_eq!(prologue.operation, DesignExtrudeOperation::Cut);
+        assert_eq!(prologue.operation_offset, operation_offset);
+        assert_eq!(
+            prologue.construction.placement_record_index,
+            MEMBERS[form.member_count - 4]
+        );
+        assert_eq!(prologue.construction.reference.value, 35);
+        assert_eq!(
+            prologue.construction.local_frame.unwrap().value.rows(),
+            FRAME
+        );
+    }
+}
+
+#[test]
+fn extended_cylinder_members_open_or_close_the_ordered_table() {
+    let (bytes, scope) = form_frame(Form {
+        run_first: true,
+        ..form(true, 12, 0, 7)
+    });
+    let prologue = read_extended_prologue(&bytes, &scope, 9).unwrap();
+    assert_eq!(prologue.construction.placement_record_index, 21);
+
+    let (bytes, scope) = form_frame(Form {
+        outside: &[0],
+        ..form(false, 8, 0, 8)
+    });
+    let prologue = read_extended_prologue(&bytes, &scope, 9).unwrap();
+    assert_eq!(prologue.construction.placement_record_index, 24);
+    assert_eq!(prologue.construction.reference.value, 35);
+
+    let (bytes, scope) = form_frame(Form {
+        outside: &[4],
+        ..form(false, 8, 0, 8)
+    });
+    assert!(read_extended_prologue(&bytes, &scope, 9).is_none());
 }

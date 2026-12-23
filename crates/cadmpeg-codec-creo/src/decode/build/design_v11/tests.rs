@@ -722,6 +722,31 @@ fn a_chamfer_distance_read_from_its_only_dimension_row_is_charged_by_feature() {
 }
 
 #[test]
+fn a_hole_direction_read_from_the_axis_sign_is_charged_by_feature() {
+    use crate::decode::operation::{Hole, HoleForm};
+    let hole = |direction_from_axis| {
+        Operation::Hole(Hole {
+            entry: None,
+            placements: Vec::new(),
+            direction_from_axis,
+            form: HoleForm::Simple,
+            diameter: None,
+            depth: None,
+            flat_bottom: true,
+        })
+    };
+    let kind = crate::loss::CreoLossCode::FeatureHoleDirectionAssumed.kind();
+    let (_, none) = project_model(vec![record(50, hole(false))], Vec::new());
+    assert!(none.iter().all(|loss| loss.code != kind));
+    let (ir, losses) = project_model(vec![record(50, hole(true))], Vec::new());
+    let charged: Vec<_> = losses.iter().filter(|loss| loss.code == kind).collect();
+    assert_eq!(charged.len(), 1);
+    assert!(charged[0]
+        .message
+        .contains(ir.design.features[0].id.as_str()));
+}
+
+#[test]
 fn a_shell_states_its_inferred_side_and_its_unread_selection_apart() {
     use crate::decode::operation::Operand;
     use cadmpeg_ir::design::options::WallSide;
@@ -730,6 +755,7 @@ fn a_shell_states_its_inferred_side_and_its_unread_selection_apart() {
     let definition = crate::loss::CreoLossCode::FeatureShellDefinitionIncomplete.kind();
     let shell = |removed, thickness, side| Operation::Shell {
         removed,
+        removed_from_reference: false,
         thickness,
         side,
     };
@@ -765,4 +791,104 @@ fn a_shell_states_its_inferred_side_and_its_unread_selection_apart() {
         assert_eq!(found.len(), 1);
         assert!(found[0].message.contains(ir.design.features[0].id.as_str()));
     }
+}
+
+#[test]
+fn a_shell_states_a_removed_face_read_from_its_entity_table_reference() {
+    use crate::decode::operation::Faces;
+    let assumed = crate::loss::CreoLossCode::FeatureShellRemovedFaceAssumed.kind();
+    let definition = crate::loss::CreoLossCode::FeatureShellDefinitionIncomplete.kind();
+    for removed_from_reference in [false, true] {
+        let shell = Operation::Shell {
+            removed: Faces::generated(vec![(feature_id(50), 9)], "removed faces".to_owned()),
+            removed_from_reference,
+            thickness: cadmpeg_ir::scalar::PositiveLength::new(2.0),
+            side: Some(cadmpeg_ir::design::options::WallSide::Inside),
+        };
+        let (ir, losses) = project_model(vec![record(50, unread()), record(53, shell)], Vec::new());
+        let found: Vec<_> = losses.iter().filter(|loss| loss.code == assumed).collect();
+        assert_eq!(found.len(), usize::from(removed_from_reference));
+        for loss in found {
+            assert!(loss.message.contains(ir.design.features[1].id.as_str()));
+        }
+        assert!(losses.iter().all(|loss| loss.code != definition));
+    }
+}
+
+#[test]
+fn finished_body_proves_only_unique_surface_producers_active() {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.surfaces.rows = crate::surface::rows(&[7, 0x22, 4, 1, 0, 0, 0xe3, 9, 0x22, 6, 1, 0, 0]);
+    scan.surfaces.nonvisible_rows = crate::surface::rows(&[8, 0x22, 5, 1, 0, 0]);
+    let records = [
+        record(4, unread()),
+        record(5, unread()),
+        record(6, unread()),
+    ];
+    let timeline = records.iter().collect::<Vec<_>>();
+    let names = names::Names::new(&scan, records.iter().map(|r| &r.id));
+    let (mut ir, definition) = part(&["1"]);
+    ir.geometry.regions.push(cadmpeg_ir::topology::Region::new(
+        "creo:visibgeom:region#1".try_into().expect("region"),
+        ir.geometry.bodies.first().expect("body").id.clone(),
+        vec!["creo:visibgeom:shell#1".try_into().expect("shell")],
+    ));
+    ir.geometry.shells.push(cadmpeg_ir::topology::Shell::new(
+        "creo:visibgeom:shell#1".try_into().expect("shell"),
+        "creo:visibgeom:region#1".try_into().expect("region"),
+    ));
+    ir.geometry.faces = [7, 8]
+        .into_iter()
+        .map(|id| {
+            json::from_value(cadmpeg_core::json!({
+                "id": format!("creo:visibgeom:face#{id}"),
+                "shell": "creo:visibgeom:shell#1",
+                "surface": format!("creo:visibgeom:surface#{id}"),
+                "sense": "forward",
+                "loops": {"kind": "unspecified", "loops": []}
+            }))
+            .expect("face")
+        })
+        .collect();
+    let bodies = ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|b| b.id.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        active_features(&ir, &bodies, &timeline, &names),
+        BTreeSet::from([feature_id(4)])
+    );
+    assert!(active_features(&ir, &[], &timeline, &names).is_empty());
+    let shell = ir.geometry.shells.pop().expect("shell");
+    assert!(active_features(&ir, &bodies, &timeline, &names).is_empty());
+    ir.geometry.shells.push(shell);
+    let region = ir.geometry.regions.pop().expect("region");
+    assert!(active_features(&ir, &bodies, &timeline, &names).is_empty());
+    ir.geometry.regions.push(region);
+    let body = ir.geometry.bodies.pop().expect("body");
+    assert!(active_features(&ir, &bodies, &timeline, &names).is_empty());
+    ir.geometry.bodies.push(body);
+    let carriers = feature_carriers(records.to_vec());
+    crate::decode::with_service_context(|ctx| {
+        project(ctx, &scan, &carriers, &mut ir, &definition, &mut Vec::new())
+    })
+    .expect("projection");
+    assert_eq!(
+        ir.design
+            .features
+            .iter()
+            .map(|f| f.suppressed.clone())
+            .collect::<Vec<_>>(),
+        [
+            Some(cadmpeg_ir::design::dimension::Dimension::Literal(false)),
+            None,
+            None
+        ]
+    );
+    let repeated = [&records[0], &records[0]];
+    assert!(active_features(&ir, &bodies, &repeated, &names).is_empty());
+    ir.geometry.faces.clear();
+    assert!(active_features(&ir, &bodies, &timeline, &names).is_empty());
 }

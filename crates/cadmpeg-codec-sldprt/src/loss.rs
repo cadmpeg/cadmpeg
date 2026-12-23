@@ -278,8 +278,15 @@ pub(crate) enum SldprtLossCode {
     FeatureImportedHeadLayoutAssumed,
     FeatureImportedTailUnread,
     FeatureImportedOptionsUnread,
+    /// A reference surface whose type token is not the imported-surface token is read as an
+    /// imported surface.
+    FeatureImportedSurfaceAssumed,
     /// A mirrored part's source part, configuration, mirror plane and placement are unread.
     FeatureMirroredPartLinkUnread,
+    /// A saved body's source part, configuration and placement are unread.
+    FeatureSavedBodyLinkUnread,
+    /// An inserted part's source part, configuration and placement are unread.
+    FeatureInsertedPartLinkUnread,
     /// Imported base-body readings disagree between lanes or histories, or the feature already holds a value.
     FeatureImportedHeadLaneDisagreement,
     /// The attribute feature has no complete design operation.
@@ -412,9 +419,9 @@ pub(crate) enum SldprtLossCode {
     FeatureLoftSectionOrderAssumed,
     /// A sweep or loft names a sketch through a component source record at
     /// child prefix +41, a loft reads a section tail or a guide tail of eight
-    /// zero bytes or the component-reference tail, or a loft reads a section or
-    /// a guide through the header-word source placement at prefix +85. No
-    /// stored surface confirms these forms.
+    /// zero bytes or the component-reference tail, or a sweep reads its section,
+    /// or a loft a section or a guide, through the header-word source placement
+    /// at prefix +85. No stored surface confirms these forms.
     FeatureComponentSourceFormAssumed,
     /// A chamfer of two distances whose dimension names give no order takes
     /// their record order as the first and the second distance.
@@ -476,6 +483,12 @@ pub(crate) enum SldprtLossCode {
     FeatureBodyPathAmbiguous,
     /// Face or procedural construction references an untyped support surface.
     GeometryFaceSupportSurfaceUntyped,
+    /// The faces on a spindle torus do not select one sheet, so the surface
+    /// carries no sheet selection.
+    SurfaceTorusSheetUnresolved,
+    /// The boundary of the faces on a spindle torus lies outside its tolerance
+    /// of both sheets; the nearer sheet is assumed.
+    SurfaceTorusSheetAssumed,
     /// A rolling-ball blend face has no solved cache; it keeps its construction.
     GeometryBlendCacheUnsolved,
     /// Edge references an untyped support curve carried opaque.
@@ -910,6 +923,9 @@ pub(crate) enum SldprtLossCode {
     DesignExtrudeDraftSenseUnread,
     /// Extrude face offsets whose sense is not established (open item DI-130).
     DesignExtrudeOffsetSenseUnread,
+    /// Extrudes of two directions whose second direction is blind and has no
+    /// dimension, read as ending on the start plane.
+    DesignExtrudeSecondDepthAssumed,
     /// Extrudes whose depth dimension stores a first-direction travel that
     /// states the side opposite to their reversal flag.
     DesignExtrudeReversalTravelDiffers,
@@ -934,6 +950,14 @@ pub(crate) enum SldprtLossCode {
     DesignExtrudeProfileUnresolved,
     /// Operands that a feature picks by a native name alone.
     DesignOperandNative,
+    /// Operands of another document of the assembly, whose geometry the part backs up with the
+    /// reference.
+    DesignInContextCopyUnread,
+    /// Dimensions of a `Config-N` stream whose sketch follows from the order of the object numbers.
+    DesignParameterOwnerAssumed,
+    /// References to another document that read the configuration name of their chain as the
+    /// configuration of the assembly.
+    DesignInContextConfigurationAssumed,
     /// A fillet that names no `D1` among its dimensions states its radius in
     /// its one dimension that is not the conic ratio.
     DesignFilletRadiusFromRemaining,
@@ -1115,6 +1139,9 @@ pub(crate) enum SldprtLossCode {
     /// u-axis of their angular frame; offset planes on them can store
     /// another u-axis for it (open item DI-82).
     DesignDatumPlaneAxisAngled,
+    /// Offset reference planes whose support is the face that their object
+    /// names, where the solid holds no face of that list to confirm it.
+    DesignDatumSupportAssumed,
     /// Fillet or chamfer edges selected by generated identity that carry no
     /// source curve or midpoint geometry.
     DesignBlendEdgeGeometryUnavailable,
@@ -1221,7 +1248,10 @@ impl SldprtLossCode {
             Self::FeatureImportedHeadLayoutAssumed => "feature.imported-head-layout-assumed",
             Self::FeatureImportedTailUnread => "feature.imported-tail-unread",
             Self::FeatureImportedOptionsUnread => "feature.imported-options-unread",
+            Self::FeatureImportedSurfaceAssumed => "feature.imported-surface-assumed",
             Self::FeatureMirroredPartLinkUnread => "feature.mirrored-part-link-unread",
+            Self::FeatureSavedBodyLinkUnread => "feature.saved-body-link-unread",
+            Self::FeatureInsertedPartLinkUnread => "feature.inserted-part-link-unread",
             Self::FeatureImportedHeadLaneDisagreement => "feature.imported-head-lane-disagreement",
             Self::FeatureAttributeNativeRetained => "feature.attribute-native-retained",
             Self::FeatureSketchPictureNativeRetained => "feature.sketch-picture-native-retained",
@@ -1296,6 +1326,8 @@ impl SldprtLossCode {
             Self::FeatureEdgeTerminalUnresolved => "feature.edge-terminal-unresolved",
             Self::FeatureBodyPathAmbiguous => "feature.body-path-ambiguous",
             Self::GeometryFaceSupportSurfaceUntyped => "geometry.face-support-surface-untyped",
+            Self::SurfaceTorusSheetUnresolved => "surface.torus-sheet-unresolved",
+            Self::SurfaceTorusSheetAssumed => "surface.torus-sheet-assumed",
             Self::GeometryBlendCacheUnsolved => "geometry.blend-cache-unsolved",
             Self::GeometryEdgeSupportCurveUntyped => "geometry.edge-support-curve-untyped",
             Self::GeometryChartSeamCrossingAssumed => "geometry.chart-seam-crossing-assumed",
@@ -1486,6 +1518,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeProfileDiffers => "design.extrude-profile-differs",
             Self::DesignExtrudeDraftSenseUnread => "design.extrude-draft-sense-unread",
             Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
+            Self::DesignExtrudeSecondDepthAssumed => "design.extrude-second-depth-assumed",
             Self::DesignExtrudeReversalTravelDiffers => "design.extrude-reversal-travel-differs",
             Self::DesignExtrudeTerminationUnread => "design.extrude-termination-unread",
             Self::DesignOperandUnread => "design.operand-unread",
@@ -1497,6 +1530,9 @@ impl SldprtLossCode {
 
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
+            Self::DesignInContextCopyUnread => "design.in-context-copy-unread",
+            Self::DesignParameterOwnerAssumed => "design.parameter-owner-assumed",
+            Self::DesignInContextConfigurationAssumed => "design.in-context-configuration-assumed",
             Self::DesignFilletRadiusFromRemaining => "design.fillet-radius-from-remaining",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignHoleStartLeastFace => "design.hole-start-least-face",
@@ -1523,6 +1559,7 @@ impl SldprtLossCode {
             Self::DesignRevolveSenseAssumed => "design.revolve-sense-assumed",
             Self::DesignDatumPlaneAxisConstructed => "design.datum-plane-axis-constructed",
             Self::DesignDatumPlaneAxisAngled => "design.datum-plane-axis-angled",
+            Self::DesignDatumSupportAssumed => "design.datum-support-assumed",
             Self::DesignBlendEdgeGeometryUnavailable => "design.blend-edge-geometry-unavailable",
             Self::DesignSketchDimensionCircle => "design.sketch-dimension-circle",
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
@@ -1674,7 +1711,10 @@ impl SldprtLossCode {
             | Self::FeatureImportedHeadLayoutAssumed
             | Self::FeatureImportedTailUnread
             | Self::FeatureImportedOptionsUnread
+            | Self::FeatureImportedSurfaceAssumed
             | Self::FeatureMirroredPartLinkUnread
+            | Self::FeatureSavedBodyLinkUnread
+            | Self::FeatureInsertedPartLinkUnread
             | Self::FeatureImportedHeadLaneDisagreement
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
@@ -1741,6 +1781,8 @@ impl SldprtLossCode {
             | Self::FeatureEdgeTerminalUnresolved
             | Self::FeatureBodyPathAmbiguous
             | Self::GeometryFaceSupportSurfaceUntyped
+            | Self::SurfaceTorusSheetUnresolved
+            | Self::SurfaceTorusSheetAssumed
             | Self::GeometryBlendCacheUnsolved
             | Self::GeometryEdgeSupportCurveUntyped
             | Self::GeometryChartSeamCrossingAssumed
@@ -1843,6 +1885,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileDiffers
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
+            | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
             | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
@@ -1853,6 +1896,9 @@ impl SldprtLossCode {
             | Self::DesignPatternSpacingNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
+            | Self::DesignInContextCopyUnread
+            | Self::DesignParameterOwnerAssumed
+            | Self::DesignInContextConfigurationAssumed
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -1895,6 +1941,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
+            | Self::DesignDatumSupportAssumed
             | Self::DesignBlendEdgeGeometryUnavailable
             | Self::AssemblyFlexiblePlacementsNotTransferred => Severity::Warning,
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
@@ -2059,6 +2106,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileDiffers
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
+            | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
             | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
@@ -2069,6 +2117,9 @@ impl SldprtLossCode {
             | Self::DesignPatternSpacingNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
+            | Self::DesignInContextCopyUnread
+            | Self::DesignParameterOwnerAssumed
+            | Self::DesignInContextConfigurationAssumed
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -2111,6 +2162,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
+            | Self::DesignDatumSupportAssumed
             | Self::DesignBlendEdgeGeometryUnavailable
             | Self::TopologyFaceSenseInvalid => LossTaxonomy::DecodeDiagnostic,
             Self::TopologyBodyHierarchyDerived | Self::TopologyFinLinkUnpairedAssumed => {
@@ -2129,9 +2181,12 @@ impl SldprtLossCode {
             Self::GeometryCarrierApproximated | Self::GeometryIntersectionTerminatorAbsent => {
                 LossTaxonomy::ProceduralReduced
             }
-            Self::GeometryBlendCacheUnsolved => LossTaxonomy::DecodeDiagnostic,
+            Self::GeometryBlendCacheUnsolved | Self::SurfaceTorusSheetAssumed => {
+                LossTaxonomy::DecodeDiagnostic
+            }
             Self::TopologyGraphNotTransferred => LossTaxonomy::TopologyNotTransferred,
             Self::GeometryFaceSupportSurfaceUntyped
+            | Self::SurfaceTorusSheetUnresolved
             | Self::GeometryEdgeSupportCurveUntyped
             | Self::GeometryChartSeamCrossingAssumed
             | Self::GeometryTolerantEdgeCurveUnread
@@ -2241,7 +2296,10 @@ impl SldprtLossCode {
             | Self::FeatureImportedHeadLayoutAssumed
             | Self::FeatureImportedTailUnread
             | Self::FeatureImportedOptionsUnread
+            | Self::FeatureImportedSurfaceAssumed
             | Self::FeatureMirroredPartLinkUnread
+            | Self::FeatureSavedBodyLinkUnread
+            | Self::FeatureInsertedPartLinkUnread
             | Self::FeatureImportedHeadLaneDisagreement
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
@@ -2557,7 +2615,10 @@ mod tests {
                 "feature.imported-head-layout-assumed",
                 "feature.imported-tail-unread",
                 "feature.imported-options-unread",
+                "feature.imported-surface-assumed",
                 "feature.mirrored-part-link-unread",
+                "feature.saved-body-link-unread",
+                "feature.inserted-part-link-unread",
                 "feature.imported-head-lane-disagreement",
                 "feature.attribute-native-retained",
                 "feature.sketch-picture-native-retained",
@@ -2626,6 +2687,8 @@ mod tests {
                 "feature.edge-terminal-unresolved",
                 "feature.body-path-ambiguous",
                 "geometry.face-support-surface-untyped",
+                "surface.torus-sheet-unresolved",
+                "surface.torus-sheet-assumed",
                 "geometry.blend-cache-unsolved",
                 "geometry.edge-support-curve-untyped",
                 "geometry.chart-seam-crossing-assumed",
@@ -2784,6 +2847,7 @@ mod tests {
                 "design.extrude-profile-differs",
                 "design.extrude-draft-sense-unread",
                 "design.extrude-offset-sense-unread",
+                "design.extrude-second-depth-assumed",
                 "design.extrude-reversal-travel-differs",
                 "design.extrude-termination-unread",
                 "design.operand-unread",
@@ -2794,6 +2858,9 @@ mod tests {
                 "design.pattern-spacing-native",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
+                "design.in-context-copy-unread",
+                "design.parameter-owner-assumed",
+                "design.in-context-configuration-assumed",
                 "design.fillet-radius-from-remaining",
                 "design.hole-start-assumed",
                 "design.hole-start-least-face",
@@ -2836,6 +2903,7 @@ mod tests {
                 "design.revolve-sense-assumed",
                 "design.datum-plane-axis-constructed",
                 "design.datum-plane-axis-angled",
+                "design.datum-support-assumed",
                 "design.blend-edge-geometry-unavailable",
             ]
         );

@@ -536,6 +536,10 @@ pub(super) fn validate_mesh_features(ctx: &Ctx, findings: &mut Vec<Finding>) {
         }
         valid &= resources_valid;
 
+        valid &= feature
+            .unjoined_bodies()
+            .iter()
+            .all(|body| body_records.insert((stream, body.record_index)));
         for body in feature.all_bodies() {
             let owner_key = (stream, body.owner_record.record_index());
             let owner_consistent = body_owner_records
@@ -560,10 +564,11 @@ pub(super) fn validate_mesh_features(ctx: &Ctx, findings: &mut Vec<Finding>) {
                 && guid_consistent
                 && wrapper_records.insert((stream, body.wrapper_record.record_index()))
                 && state_records.insert((stream, body.scene_state.record().record_index()))
-                && node_records.insert((stream, body.scene_node.record_index()))
-                && auxiliary_records.insert((stream, body.scene_auxiliary_record.record_index()))
-                && owner_consistent
-                && body.scene_node.frame_length() == 133;
+                && body.scene_link.as_ref().is_none_or(|link| {
+                    node_records.insert((stream, link.node.record_index()))
+                        && auxiliary_records.insert((stream, link.auxiliary_record.record_index()))
+                })
+                && owner_consistent;
             let projection_valid = if body_valid {
                 match body.tessellation_id.as_deref() {
                     Some(id) => tessellation_ids.contains(id) && projected_tessellations.insert(id),
@@ -580,6 +585,41 @@ pub(super) fn validate_mesh_features(ctx: &Ctx, findings: &mut Vec<Finding>) {
                 Check::NativeLinks,
                 "Fusion Design mesh feature has an invalid frame or object graph",
                 Some(feature.id.clone()),
+            );
+        }
+    }
+}
+
+/// Validate that each mesh of a Design stream has one `Mesh` scope of its
+/// stream and one tessellation.
+pub(super) fn validate_inline_meshes(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
+    let tessellations = ctx
+        .ir
+        .model
+        .tessellations
+        .iter()
+        .map(|tessellation| tessellation.id.as_str())
+        .collect::<HashSet<_>>();
+    let mut scopes = HashSet::new();
+    let mut records = HashSet::new();
+    let mut projected = HashSet::new();
+    for mesh in &ctx.native.design_inline_meshes {
+        let stream = design_stream(&mesh.id);
+        let scope = (stream, mesh.scope_record_index);
+        let valid = ctx
+            .scopes_by_index
+            .get(&scope)
+            .is_some_and(|scope| scope.stores_inline_mesh())
+            && scopes.insert(scope)
+            && records.insert((stream, mesh.record_index))
+            && tessellations.contains(mesh.tessellation_id.as_str())
+            && projected.insert(mesh.tessellation_id.as_str());
+        if !valid {
+            push_constant_finding(
+                findings,
+                Check::NativeLinks,
+                "Fusion Design mesh record has an invalid scope or tessellation",
+                Some(mesh.id.clone()),
             );
         }
     }

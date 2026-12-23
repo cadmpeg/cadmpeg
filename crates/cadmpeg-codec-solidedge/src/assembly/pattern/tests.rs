@@ -14,8 +14,8 @@ use cadmpeg_ir::design::selection::{PickContext, PickTarget, Picks, StepRef};
 use super::super::occurrence_id;
 use crate::features::feature_id;
 use crate::test_support::{
-    assembly_pattern_document, AssemblyPatternSpec, Member2d, OccurrenceSpec, PatternSpec,
-    ProfileFrame, PATTERN_OBJECT, PATTERN_SITE,
+    assembly_pattern_document, assembly_pattern_document_named, AssemblyPatternSpec, Member2d,
+    OccurrenceSpec, PatternSpec, ProfileFrame, PATTERN_OBJECT, PATTERN_SITE,
 };
 use crate::SolidEdgeCodec;
 
@@ -439,4 +439,29 @@ fn patterns_state_a_container_apart_from_the_part_timeline() {
     let id = design.containers[0].id();
     assert_ne!(*id, crate::features::container_id());
     assert_eq!(design.scopes[0].roots, std::slice::from_ref(id));
+}
+
+#[test]
+fn a_pattern_layout_of_an_older_class_reports_its_assumed_layout() {
+    let pattern = linear_spec([3, 1]);
+    let references = references(&[0.0, 0.04, 0.08]);
+    let spec = AssemblyPatternSpec {
+        pattern: &pattern,
+        references: &references,
+        copies: &[(1, 0, 21), (2, 0, 22)],
+        layout: None,
+    };
+    let older = decode(assembly_pattern_document_named(&spec, |name| match name {
+        "CLSID_JPattern2d" => "Rectangular Pattern Object",
+        "CLSID_JProfile" => "Profile Object",
+        other => other,
+    }));
+    assert_eq!(count(&older, "assembly.pattern-unread"), 0);
+    assert!(matches!(
+        component_pattern(&older).layout,
+        PatternLayout::Linear(_)
+    ));
+    assert_eq!(count(&older, "feature.legacy-operands-assumed"), 1);
+    let current = decode(assembly_pattern_document(&spec));
+    assert_eq!(count(&current, "feature.legacy-operands-assumed"), 0);
 }

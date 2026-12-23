@@ -450,6 +450,8 @@ Reference identifiers use a narrower grammar in `crv_array` suffixes, DEPDB suff
 
 `srf_array` row fields use the compact integers of the first table, and a `c0..df` head starts the packed tier of §3.
 
+In `crv_array` positional row headers and topology suffixes, the curve and generator identifiers and the face, successor-edge, and reference-geometry fields also accept the packed tier `c0..df XX YY` for values at least `0x4000`; a packed value below `0x4000` is not a canonical identifier.
+
 Curve-row linkage links (§4.1) have a separate link lane. In addition to the two compact-integer tiers above, a `<compact-link>` accepts the packed `c0..df XX YY` form (3 bytes, value `((head - 0xc0) << 16) | (XX << 8) | YY`), the extended `ea XX YY ZZ` form (4 bytes), and the extended `eb XX YY ZZ WW` form (5 bytes). These extended forms are valid only in that linkage lane and are not generic compact integers. The linkage check uses only the extent of each link; the value bytes of the `ea` and `eb` forms are opaque linkage identifiers (GS-39). A linkage `<count>` after `f8` is a compact integer from the first table.
 
 In `segtab`, `order_table`, and `ent_tab`, bytes `c0..ff` are single-byte null sentinels. `f6` does not begin a two-byte compact integer in those lanes.
@@ -550,7 +552,7 @@ Each record grammar defines the DICT lane for its scalar slots. A decoder must n
 
 #### World-coordinate tokens
 
-World-coordinate tokens normally occupy eight bytes. Their final seven bytes hold the IEEE mantissa and low exponent. In the positional-outline/world lane, `46` denotes a positive token and `2d` denotes a negative token; `2d` consumes the complete eight-byte token in that lane. A field-specific compact world lane stores a negative coordinate as `2d <tail6>`, reconstructed as `C0 <tail6> 00`. The enclosing field frame distinguishes the seven-byte and eight-byte forms; the surface family does not.
+World-coordinate tokens normally occupy eight bytes. Their final seven bytes hold the IEEE mantissa and low exponent. In the chart bounds, outline corners and local-system origin of positional plane and cylinder rows, `2d <tail7>` reconstructs `40 <tail7>` and `46 <tail7>` reconstructs `c0 <tail7>`, the same signs as in `crv_array` pcurve bodies (§4.1). A field-specific compact world lane stores a negative coordinate as `2d <tail6>`, reconstructed as `C0 <tail6> 00`. The enclosing field frame distinguishes the seven-byte and eight-byte forms; the surface family does not.
 
 #### Constants and cache references
 
@@ -628,7 +630,8 @@ An identified DEPDB layout does not grant a physical section this namespace.
 The `geom_id`, `feat_id`, and `next_geom_ptr` fields of positional and
 named-record rows also use the packed tier
 `c0..df XX YY = ((head-c0)<<16) | (XX<<8) | YY`, which stores values of at
-least `0x4000`.
+least `0x4000`. The `topol_ref_data` owner `list_id` also accepts the packed
+tier for values at least `0x4000`.
 
 A counted surface-array frame ends at the next `srf_array`, `crv_array`,
 `lo_array`, or `qlt_array` label. Header-shaped bytes outside that frame do not
@@ -761,7 +764,8 @@ A decoder must not infer the kind of a row without a materialized parameter row 
 In a named analytic surface-radius field, prefix `28` stores a positive
 eight-byte scalar: `3f` is the implicit first IEEE-754 byte and the seven bytes
 after the prefix are bytes one through seven. Prefix `2d` stores the positive
-full-width form with implicit first IEEE-754 byte `40`. Prefix `0f` stores
+full-width form with implicit first IEEE-754 byte `40`. Prefix `04` stores the
+largest double below one, `3fef ffff ffff ffff`. Prefix `0f` stores
 `1.0`. A lattice prefix `19..4a` that no generic named-scalar form assigns
 stores the frame-slot lattice scalar of §9.1, in the same forms the inline
 radius suffix reads.
@@ -886,12 +890,14 @@ lane and leaves the local system unresolved.
 A plane, cylinder, cone, or torus prototype can store a complete signed
 axis-permutation matrix inside its bounded `local_sys f9 04 03` field.
 This body uses the compact rotation production in §3.4. The following named
-field bounds the frame. A cylinder prototype also admits a complete general
+field bounds the frame. A cylinder or torus prototype also admits a complete general
 orthonormal rotation matrix in the pcurve and cylinder-rotation scalar stream.
 Its first nine slots are row-major direction values, its final three slots
 are the origin, and the columns are the radial reference, transverse direction,
 and signed axis. The complete field has twelve finite slots and an optional
-terminal `e1` null marker. Its unique positive `radius` completes the carrier.
+terminal `e1` null marker. Its unique positive `radius` completes a cylinder
+carrier; its unique nonnegative `radius1` and positive `radius2` complete a
+torus or sphere carrier.
 
 Within a sequential support-triple named prototype `local_sys`, `e7 <count>` advances over `count`
 inherited scalar slots. The count is a positive compact integer, must not cross
@@ -1193,9 +1199,9 @@ coordinates; each group must be complete.
 
 In the bounded cylinder-rotation stream, `19 <tail7>` reconstructs IEEE-754
 bytes `3c <tail7>`, `32 <tail7>` reconstructs `bc <tail7>`, and
-`41 <tail7>` reconstructs `bf <tail7>`. Each literal
-occupies one finite scalar slot and supplies the value used by following
-repeats. A bounded named cylinder placement pairs either literal with its
+`41 <tail7>` reconstructs `bf <tail7>`. A bare `0d` literal is positive one
+quarter. Each literal occupies one finite scalar slot and supplies the value
+used by following repeats. A bounded named cylinder placement pairs either literal with its
 complete ten-slot envelope. The inline rotation matrix and origin slots use the
 same literals; positional envelope scalars keep the signed first-coordinate
 lane, where `41 <tail7>` is positive. A named ten-slot envelope ends at its following
@@ -1240,7 +1246,10 @@ A named or inline cylinder whose rotation matrix uses `19` or `32` tokens is
 read by two productions: the coordinate-axis production above and the
 complete-rotation production, which admits a rotation whose columns are
 exactly orthogonal and whose axis may tilt by a sub-unit amount, provided the
-angular parameter interval and the corners agree with the carrier. A frame
+angular parameter interval and the corners agree with the carrier. The stored
+extent interval lies inside the carrier coordinate extrema within scaled
+`1e-4` tolerance; a coordinate parallel to the carrier axis has stored
+endpoints equal to the carrier endpoints within scaled `1e-9` tolerance. A frame
 either production admits is admitted, and the complete-rotation frame wins
 when both do. A frame neither admits is refused, and each production that
 recognized the body records its own loss. An inline body that the
@@ -1656,7 +1665,11 @@ An explicit frame consumes the first five direction coordinates, then
 `[0, 0, 0, -1]`. In both forms the final three slots are the model-space
 origin. The standalone `18 e5` image expands to `[0, 1, 0]`. The remaining
 explicit slots use the scalar lanes already defined for tabulated-cylinder
-coordinates and positional surface rows.
+coordinates and positional surface rows. An inline non-plane local-system
+prefix also admits the complete compact rotation image of §3.4 when its first
+nine direction slots consume the complete image with at least one repeat and
+form a right-handed signed basis; its columns supply the reference direction,
+transverse direction, and axis, and the compact origin production follows.
 
 The three-coordinate origin operand after a compact image has the repeat
 semantics of the compact plane origin in §3.4. `e4`, `e5`, and `e6` repeat the
@@ -2064,14 +2077,22 @@ body end. The control payload does not occupy a coordinate slot.
 
 A placement-complete positional type-26 row begins with an envelope ending in
 `e3`, followed by a twelve-slot local system and two terminal radius slots.
-Every local-system slot uses the first-coordinate lane before the positional row
-lane, with `41 <tail7>` reconstructing `bf <tail7>`. Slots 0 through 2 and 6
-through 8 are equal-scale orthogonal support directions; their normalized cross
-product is the frame axis. The origin is the surface center. The two terminal
-radius slots use the type-26 radius-slot lane (`0d` for `0.25`). Nonnegative
-`radius1` and positive `radius2` define a torus when `radius1 > 0`, and a sphere
-of radius `radius2` when `radius1 = 0`. The local system and both radius slots
-consume the remainder of the bounded body.
+Slots 0 through 8 are a row-major 3x3 rotation matrix. Columns zero, one, and
+two are the reference direction, transverse direction, and signed axis of a
+right-handed orthonormal frame; the axis equals the cross product of the first
+two columns. Slots 9 through 11 are the model-space surface center. In the
+twelve slots, `18` is zero, `0e` is positive one half, `0f` is positive one,
+`10` is negative one, and `e4` through `e6` repeat the preceding scalar one,
+two, or three additional times. `41 <tail7>` reconstructs `bf <tail7>`. Other
+slot tokens use the first-coordinate lane before the positional row lane. The
+two terminal radius slots use the type-26 radius-slot lane (`0d` for `0.25`).
+Nonnegative `radius1` and positive `radius2` define a torus when `radius1 > 0`,
+and a sphere of radius `radius2` when `radius1 = 0`. The local system and both
+radius slots consume the remainder of the bounded body. A local system in the
+general orthonormal rotation-matrix production of §3.3 also completes this
+row: its columns supply the reference direction and signed axis, its final
+three slots supply the center, and the two terminal radius slots follow the
+same grammar.
 
 A bounded type-24 rotation carrier starts with ten stateful scalars:
 `u0, v0, u1, v1, x0, y0, z0, x1, y1, z1`. The first four scalars are
@@ -2098,8 +2119,9 @@ control-only inline images use their support-frame productions.
 
 With frame columns `U`, `V`, and `N`, origin `O`, and radius `r`, the chart
 is `O + r * (U * cos(u) + V * sin(u)) + N * v`. Each stored extent interval
-lies inside the coordinate extrema of this chart over the stored limits.
-A coordinate parallel to `N` has the same stored and computed endpoints.
+lies inside the coordinate extrema of this chart over the stored limits within
+scaled `1e-4` tolerance. A coordinate parallel to `N` has stored endpoints
+equal to the computed endpoints within scaled `1e-9` tolerance.
 The axial span supplies the carrier length. The source frame, radius,
 parameter limits, and extent witnesses form one complete carrier.
 
@@ -2287,7 +2309,11 @@ the `u = 0` boundary; `ctr_spline` defines `C(v)`, the locus of arc centers;
 and `tan_spline` defines `T(v)`, the unit tangents along the fillet axis.
 With `R(v) = P(v) - C(v)`, the carrier equation is
 `S(u,v) = C(v) + R(v)*cos(u) + (T(v) cross R(v))*sin(u)`.
-A straight-edge fillet uses a cylinder carrier.
+A straight-edge fillet uses a cylinder carrier. The emitted NURBS carrier uses
+the native angle chart: the sweep interval is split into exact rational
+quadratic arc spans on a native angle step, and the shared station parameters
+are mapped by `(v - par_v_0)/(par_v_1 - par_v_0)` so the `v` domain is `[0, 1]`
+and agrees with native fillet pcurve samples.
 
 The direct `fillet_srf` form has the three spline fields and `par_v_0` and
 `par_v_1`. In a positional type-41 (`0x29`) row, the 10-scalar envelope and its
@@ -2301,7 +2327,9 @@ or per-point tangent vectors (`3*2` for `tan_cond` in `{0, 3}`, or `3*n` for
 `tan_cond == 4`), optional `0xf7 <ref>` / `0xf8 <n>`, and `n` shared station
 parameters. Scalar tokens inside `fillet_srf` streams use the full `0x00..=0xdf`,
 `0xe4..=0xe7` repeat-run, and `0xea`/`0xec`/`0xed`/`0xee` encoding with
-DICT prefix `0xa4` mapped to IEEE high bytes `0xbfc0`.
+DICT prefix `0xa4` mapped to IEEE high bytes `0xbfc0`. The grouped lattice
+prefixes `0x19..=0x4a` use the five forms of §9.1, including form 3 as
+`lead x y z 00 00 00 00`.
 A complete placed carrier requires all three evaluable splines,
 their parameter domain, and a unique instance chart. The axis tangent has
 unit length and is perpendicular to the radius vector over the domain.
@@ -2356,28 +2384,33 @@ also admits the literal production; this includes four initial `0f` bytes.
 When the stateful envelope conflicts with an available local frame, a literal
 envelope that agrees with that frame supplies the coordinates. A bare `04`
 literal in either production is `3f ef ff ff ff ff ff ff`, the largest double
-below one. For an
+below one. In every slot of either production, `2d <tail7>` is `40 <tail7>` and
+`46 <tail7>` is `c0 <tail7>`. For an
 axis-aligned frame, both corner coordinates on its normal axis equal the
 frame origin coordinate. For an inclined frame, the four mapped UV corners
 have the stored XYZ bounding-box extrema. An envelope without a complete
-frame can establish one held-coordinate plane from its corner relations.
+frame can establish one held-coordinate plane from its corner relations. An
+oblique standard envelope whose following local system carries an angular
+rotation that reproduces those extrema also proves the envelope close. A
+held-coordinate envelope in the nonvisible `NovisGeom` namespace transfers
+under its `NovisGeom` surface identity when no visible row owns the identifier,
+with the neutral positive basis reference direction as its chart.
 The selected values and tokens supply native records and carrier placement.
 
-In the stateful production, `18` is zero, `0f` is positive one, `10` is negative one, and
-`0e` within the scalar stream is positive one half. `e4`, `e5`, and `e6` repeat
+In the stateful production, `18` is zero, `0f` is positive one, `10` is negative one,
+`0d` is positive one quarter, and `0e` within the scalar stream is positive one half. `e4`, `e5`, and `e6` repeat
 the preceding scalar one, two, and three times. The first scalar is a literal.
 Every literal replaces the preceding value. Repeats carry across domain-bound
 and corner-coordinate boundaries but cannot exceed the complete declared
 extent. Explicit scalars use the signed first-coordinate lane, including
 positive `2d`, negative `46`, and the positive DICT exponent lattice at every
-slot. When that lane does not consume the ten slots, the angular-stream scalar
-production of §4.1.1 supplies them, including constant-replacement heads and
-counted `e7` repeats. The leading-compact and structural-prefix terminal nine-slot frames retain the
+slot. The fixed-width `ec <tail7>` form reconstructs the eight-byte image
+`<tail7> 00` in this lane. The ten-slot angular-stream scalar production of §4.1.1 is read
+first when it consumes the complete envelope, including constant-replacement
+heads and counted `e7` repeats; otherwise the stateful production supplies the
+ten slots. The leading-compact and structural-prefix terminal nine-slot frames retain the
 surface-row literal grammar and its compact positive-half literal. Their
-structural prefixes are not scalar values. In the two corner triples of the
-structural-prefix terminal frame, the eight-byte world-coordinate forms take
-their signed first-coordinate lane values: `2d <tail7>` is `40 <tail7>` and
-`46 <tail7>` is `c0 <tail7>`.
+structural prefixes are not scalar values.
 
 `local_sys` has twelve scalar slots. Plane rows use the following storage forms.
 Specialized support-frame bodies expand their direction values into three
@@ -2407,7 +2440,9 @@ columns. Slots nine through eleven are the parameter-chart origin. Origin
 scalars use the signed first-coordinate lane at all three positions, including
 positive `2d`, negative `46`, and the positive DICT exponent lattice.
 The repeat tokens keep their repeat meaning in the origin slots; `18` is an
-explicit zero there.
+explicit zero there. The fixed-width `ec <tail7>` origin literal reconstructs
+the eight-byte IEEE-754 image `<tail7> 00`. Origin slots also read the
+stateful plane lane's constant-replacement heads `00..02`.
 
 The surface-row frame lane and the stateful plane scalar lane share these
 tiny-magnitude literals. A three-byte form `<prefix> XX YY` reconstructs a
@@ -2427,7 +2462,12 @@ double from `(byte0, XX, fill...)`.
 In the surface-row frame lane, `37 <tail7>` reconstructs `3c <tail7>`, and
 `36 <tail6>` reconstructs `bc <tail6> 00`. In the stateful plane lane,
 `3c <tail7>` reconstructs `be <tail7>`. `00 04 <low>` reconstructs
-`3f ef ff ff ff ff ff <low>`, as in the angular stream (§4.1.1).
+`3f ef ff ff ff ff ff <low>`, as in the angular stream (§4.1.1). The
+stateful plane lane also reads constant-replacement heads `00..02`: selectors
+`04` (largest double below one), `0c` (0.1), `0e` (0.5), `0f` (1.0), `10`
+(-1.0), and `18` (0.0) replace the low one, two, or three IEEE-754 bytes with
+the following bytes. The structural triples `00 0c 98` and `00 0c 9a` retain
+their structural roles.
 
 An angular-stream plane rotation stores nine row-major direction slots and
 three origin slots through the angular stream defined in §4.1.1. In the nine
@@ -2730,6 +2770,25 @@ Duplicate surface or curve identities, a line set with no distinct pair,
 collinear vertices, or conflicting boundary evidence leave the carrier
 unresolved.
 
+A topology face identifier absent from the surface rows, or whose visible
+surface row has unresolved geometry, takes a model-space cylinder carrier when
+its uniquely identified boundary carriers contain at least two coaxial
+equal-radius circles with distinct axial centers and at least one boundary line
+parallel to that axis at the same radius. Every circle center lies on the common
+axis, every circle and line has the common radius, and the line boundary
+carriers agree on the frame. A visible surface row with a solved carrier is not
+replaced. A boundary line with a complete pcurve endpoint pair on that face
+fixes the axis sign, reference direction, and axial origin: the pair has one
+constant `u` and distinct `v` values, the endpoint order follows the solved edge
+endpoints and the topology direction flags (`01 f6` preserves the side-0
+start/end order; `f6 01` reverses it), and the radial direction at the first
+endpoint equals the reference direction rotated by `u` about the axis. When the
+surface row is absent, the face orientation follows the signed area of the
+boundary loop in the unwrapped cylinder chart; a positive area is reversed and
+a negative area is forward. When the surface row exists, its stored orientation
+is kept. Missing circles, conflicting axes, radii, or chart witnesses leave the
+carrier unresolved.
+
 A `crv_array` edge whose two face references resolve to nonparallel placed
 planes has the exact model-space carrier given by their intersection line. Its
 direction is the normalized cross product of the plane normals; its origin is
@@ -2775,9 +2834,14 @@ the selected arc; its cylindrical pcurves are polar projections.
 
 Any other pair of placed cylinders with nonparallel axes can meet on a sampled
 carrier selected from a complete two-chart path. The axes must satisfy
-`1 - (axis1 . axis2)^2 > 1e-12`. Both charts must map every sample to the same
-point, and the samples must have strictly monotone angles about the
-smaller-radius cylinder's axis with positive step greater than `1e-10` in one
+`1 - (axis1 . axis2)^2 > 1e-12`. Both charts must map every interior sample to
+the same point. At the first and last samples, when the two chart images differ,
+one chart image must agree with a solved edge endpoint and that solved edge
+endpoint is the sample's model point. The angle parameter is taken about the
+smaller-radius cylinder's axis; when the radii are equal within `1e-9` scaled
+by the larger radius, the other cylinder's axis is tried when the first axis
+does not satisfy the sample conditions. The samples must have strictly monotone
+angles about the selected axis with positive step greater than `1e-10` in one
 consistent direction. Evaluating the cylinder equation of the other cylinder
 at each angle gives two axial roots; exactly one root branch must match every
 sample within `4e-9` scaled by the largest model coordinate, and the sample
@@ -2790,6 +2854,47 @@ both cylinders within `1e-10` scaled by the midpoint coordinates. Both
 cylindrical polar pcurves must project successfully; a pole on the negative
 radial seam is kept when the arc's poles stay on one sign side. A refused pair
 or sample path leaves the edge carrier unresolved.
+
+A placed circular cone and a placed cylinder with parallel axes can meet on a
+sampled carrier selected from a complete two-chart path. The cone must have
+ratio one and both axes must be parallel within `1e-9`. Both charts must map
+every sample to the same point within `1e-5` relative to the largest
+coordinate. The samples must have strictly monotone angles about the cylinder
+axis with positive step greater than `1e-10` in one consistent direction.
+Exactly one sign branch of
+`radius + axial * tan(half_angle) = ±distance_to_cone_axis` must match every
+sample within the same stored-sample tolerance, and the sample order must
+match the solved edge endpoints in one order. The carrier is a clamped cubic
+B-spline interpolating that branch at 129, 257, or 513 uniform cylinder-angle
+stations, with endpoint tangents scaled by the angle span. The first station
+count is accepted when every stored sample agrees with the spline within the
+scaled model tolerance and every interval midpoint lies on the cylinder and
+the cone within `1e-10` scaled by the midpoint coordinates. Both polar surface
+pcurves must project successfully; a refused pair or sample path leaves the
+edge carrier unresolved.
+
+A placed NURBS or analytic face pair with a complete two-chart path selects a
+sampled carrier when both charts map every stored sample to one point within
+`1e-5` relative tolerance, the first and last samples match the solved edge
+endpoints in one order, and one face parameter is strictly monotone through
+the samples. The carrier parameter is that monotone parameter. The other face
+parameter solves the residual equation of its surface at each station: a
+plane uses signed distance along its normal, a right circular cylinder uses
+radial distance minus radius, and a circular cone uses radial distance minus
+the absolute radius plus axial height times the half-angle tangent. A secant
+and Newton solve finds the root. A tangent contact whose first derivative is
+at most `1e-3` scaled uses a local quadratic vertex solve. The bound of a
+NURBS face is its complete knot interval; the bound of an analytic face
+extends the sample coordinate range by the larger of `0.25` and half of
+either sample span. The
+carrier is a clamped cubic B-spline at the first station count in
+`{32, 64, 128, 256}` that satisfies all stored samples within `1e-7` relative
+tolerance, matches the solved intersection at every interval midpoint within
+`1e-7` relative tolerance, and keeps every midpoint residual within `1e-6`
+scaled tolerance. Endpoint tangents use the five-point fourth-order
+difference. When both faces are analytic, the monotone parameter of either face
+is tried. A refused pair, sample path, or station count leaves the
+edge carrier unresolved.
 
 The two cylinder parameter envelopes also select an elliptic arc when each
 angular interval spans less than half a turn, both solved edge endpoints lie
@@ -2964,8 +3069,11 @@ The raw `type_byte` does not by itself identify a curve family.
 
 The parameter body is the byte range after the two direction flags and before
 the six-reference suffix. `F0`, `F1`, `E0`, and `E1` use the canonical
-reference-identifier lane. `R0` and `R1` replay the named prototype fields
-`ref_geom[0]` and `ref_geom[1]` through the generic compact-integer lane. The
+reference-identifier lane, extended with the packed `c0..df XX YY` tier for
+values at least `0x4000`; the positional row header uses the same three-tier
+lane for `crv_id` and `feat_id`. `R0` and `R1` replay the named prototype fields
+`ref_geom[0]` and `ref_geom[1]` through the generic compact-integer lane, which
+likewise accepts the packed tier for values at least `0x4000`. The
 common `R0 = R1 = 0` form is the exact tail `00 00 e3`; nonzero reference
 geometry values replace the corresponding zero compact integer. These fields
 are references, not curve parameters.
@@ -2981,7 +3089,8 @@ final row can then carry `e1 e0 00` or `e1 f5 05 f6 e0 00` before the next
 namespace boundary. Array-item linkage does not extend the parameter body.
 
 A suffix candidate is a sequence of four canonical topology reference
-identifiers followed by two generic compact reference-geometry values that
+identifiers (with the packed tier for values at least `0x4000`) followed by two
+generic compact reference-geometry values that
 reaches `e3`. A unique candidate is valid
 without namespace qualification. When multiple candidates exist, retain only
 candidates whose `F0` and `F1` are zero or identify rows in the enclosing
@@ -3127,6 +3236,14 @@ when their surface owners are not admitted. A materialized identifier that
 matches only a reference's low byte does not change that boundary. Multiple
 complete counted-body suffix readings leave the boundary unresolved.
 
+A compact reference of two bytes can also give a second suffix start at its low
+byte. When the materialized face identifiers do not select one start, a row of
+raw type `00`, `01`, `06`, or `08` takes the one competing start whose preceding
+body is one complete eight-slot endpoint scalar frame. Its nonzero faces exist,
+and each other start is at the low byte of its two-byte first reference.
+Otherwise, and when no start or more than one start has such a body, the
+boundary is unresolved.
+
 For raw curve type `08`, a complete named `crv_pnt_arr f9 <rows> 04`
 matrix or a complete `fc <rows>` matrix declares a four-column extent.
 Its replay scope consists of the physical `crv_array`, nonzero `feat_id`,
@@ -3141,20 +3258,26 @@ preference that matches only the low byte of a reference. Matrix extent and
 parameter-class identity do not assign numeric signs or chart coordinates.
 
 Each chart sample at one index describes the same spatial point. All sample
-indices belong to the stored curve.
+indices belong to the stored curve. For two-chart paths, chart agreement,
+endpoint evidence, and vertex-domain agreement use a `1e-5` relative
+tolerance on the largest coordinate to accommodate stored sample rounding.
 
 The pcurve and cylinder-rotation scalar streams define `11` as positive pi
-and `13` as positive two pi. The pcurve and two-chart scalar streams also read
-the nine-byte section full-width scalar `ed <tail8>` as a big-endian binary64
-value; the opener is not part of the IEEE word and a non-finite value is
-refused. The three-byte form `00 K B`, with
+and `13` as positive two pi. The pcurve, two-chart, and cylinder-rotation
+scalar streams also read the nine-byte section full-width scalar `ed <tail8>`
+as a big-endian binary64 value; the opener is not part of the IEEE word and a
+non-finite value is refused. The three-byte form `00 K B`, with
 `K` in `0e`, `0f`, `10`, `11`, `12`, or `13`, replaces the low IEEE-754 byte
 of the corresponding constant with `B`. Those constants are positive one
 half, positive one, negative one, positive pi, positive pi/2, and positive
 two pi. The three-byte scalar `1b X Y` reconstructs IEEE-754 bytes
 `3c X Y 00 00 00 00 00`; `34 X Y` reconstructs
-`bc X Y 00 00 00 00 00`. These forms occupy one scalar slot and replace
-the preceding value used by subsequent repeats. Cylinder-rotation repeats
+`bc X Y 00 00 00 00 00`. A bare `04` token is the largest double below one
+in the angular, legacy two-chart, revolution-endpoint, and pcurve streams. A
+bare `0d` token is positive one quarter in the stateful plane and
+cylinder-rotation streams.
+These forms occupy one scalar slot and replace the preceding value used by
+subsequent repeats. Cylinder-rotation repeats
 use `e4`, `e5`, and `e6`; pcurve streams also admit the counted `e7` form.
 
 The scalar stream uses the direct eight-slot pcurve literals and bounded
@@ -3175,7 +3298,7 @@ that in the legacy two-chart production a second-coordinate
 `3f c2 <tail6>`, or `3f ca <tail6>`. Seven-byte DICT prefixes `4b..df` except
 `a4` use the DICT table of §2.3 in these scalar streams; a legacy two-chart production's
 `53 <tail6>` in the first chart's first coordinate reconstructs
-`3f c5 <tail6>`. In these bodies and in the legacy and
+`3f c5 <tail6>`. In the angular stream, these bodies, and the legacy and
 angular two-chart productions, `41 <tail7>` gives `bf <tail7>`, and
 `58 <tail6>`, `59 <tail6>`, and `5a <tail6>` give `3f cc <tail6>`,
 `3f cd <tail6>`, and `3f cf <tail6>` in every chart-coordinate slot.
@@ -3183,8 +3306,11 @@ A repeat carries across chart and sample boundaries but cannot exceed
 `4 * count` slots. In the legacy two-chart production, either chart's first
 coordinate slot defines `32 <tail7>`
 as an additional eight-byte negative sub-unit scalar that reconstructs
-IEEE-754 bytes `bc <tail7>`, as in the angular stream. The `fc 05` circle production is separate and
-does not declare five sample rows. The chart pair
+IEEE-754 bytes `bc <tail7>`, as in the angular stream. An `fc 05` body whose
+byte after the `fc 05` prefix is `46` or `2d` begins the `fc 05` cap-circle
+point production and does not declare five sample rows. An `fc 05` body whose
+byte after the prefix is another scalar token is a counted five-sample
+two-chart body. The chart pair
 for a spline face is the interpolation surface's `(u, v)` pair. A plane uses
 its stored affine `(u, v)` frame. An extrusion uses profile parameter followed
 by sweep coordinate. Other surface families use their stored surface chart.
@@ -3199,7 +3325,8 @@ Its tiny forms reconstruct IEEE-754 bytes as follows: `19 <tail7>` gives `3c
 `3c B C 00 00 00 00 00`. The seven-byte form `1d <tail6>` gives
 `3c <tail6> 00`; the eight-byte form `1e <tail7>` gives `3d <tail7>`. The
 four-byte form `ea B0 B1 B2` gives `B0 B1 B2 00 00 00 00 00`, as in the frame-slot
-lane (§9.1). Each occupies one scalar slot. The form `00 <literal> <low>`
+lane (§9.1). The legacy two-chart and pcurve stateful streams also read this
+four-byte form. Each occupies one scalar slot. The form `00 <literal> <low>`
 replaces the literal's low IEEE byte with `low`; the literal is an angle or one
 of `04`, `0e`, `0f`, `10`, and `18`. For this replacement, `04` has IEEE image
 `3f ef ff ff ff ff ff ff`. The replacement supplies the value used by following
@@ -3284,7 +3411,12 @@ different path that has a complete carrier proof. Every carrier-proven path
 for one curve must agree on the ordered model-space endpoint pair. A path that
 conflicts with an already solved endpoint vertex is not evidence. When the
 incident carriers do not provide a unique supported join, retain the complete
-face paths and require their mapped endpoint pairs to agree.
+face paths and require their mapped endpoint pairs to agree. Positional
+endpoint paths and analytic vertex-domain intersections agree at the stored
+positional sample precision of `1e-7` relative. In the analytic vertex solver,
+the fixed-point candidate, endpoint-ambiguity, and analytic-candidate dedupe
+gates keep the strict `1e-9` relative comparison, while the fixed-endpoint
+conflict gate uses `1e-7` relative.
 
 ### 4.2 `fc` curve bodies
 
@@ -3311,7 +3443,7 @@ production from supplying endpoints.
 | Subtype | Body family                             |
 | ------- | --------------------------------------- |
 | `fc 02` | Short pcurve-style endpoint record      |
-| `fc 05` | Cap-circle arc record family            |
+| `fc 05` | Cap-circle point record or counted five-sample body |
 | `fc 13` | Four-role parameter and coordinate path |
 
 The complete short `fc 02` endpoint body has the form
@@ -3440,7 +3572,22 @@ interior point is the reflection of the proved edge's arc midpoint through the
 common center. The unbounded edge's increasing parameter range in its own
 oriented carrier is fixed by that interior point and its traversal endpoints.
 
-Build the B-rep half-edge graph from the `crv_array` suffixes. A single-loop face has an outer boundary by topology. A two-edge loop is admissible only when its distinct edge carriers have typed non-linear geometry, complete native pcurve endpoint paths or proved planar-cap parameter paths close in traversal order, and the resulting boundary is otherwise ordered by the same face rules. For multiple two-edge circular loops on a plane, complete circle carriers with a common center and distinct radii provide the outer-to-inner order. Two-edge line-only loops and ambiguous circular loop sets remain native. Multi-loop faces otherwise require parameter-space containment to distinguish outer from inner loops. When no placed surface chart is available, complete solved boundary vertices must prove one common plane before the same containment rule is applied. Native body components follow connected components of nonzero face references. In a legacy ASCII layout, a component is eligible for neutral admission when it contains at least one face whose visible surface carrier, boundary loops, edge carriers, and solved vertices all pass the admission gates. Only those eligible faces and edges enter the neutral body; references in the same component that do not pass the gates remain native. A component with no eligible visible face remains native. Neutral shells follow connected components of admitted face topology through shared edges or vertices.
+On a plane, a two-edge loop of one bounded circle arc and one line chord is a
+circular segment. The circle carrier has its center on the plane, an axis
+parallel to the plane normal, and a parameter range span strictly between zero
+and a full turn. The line carrier lies in the plane and contains both solved
+endpoints. Solved boundary vertices lie on the plane, close in traversal order,
+and match the projected circle range endpoints and line carrier. Native pcurve
+endpoint paths, when present, agree with those endpoints. Sampling the arc
+gives an inscribed polygon inside the segment; tangent lines at the arc samples
+with the chord give a circumscribed polygon outside the segment. Containment of
+a loop inside this segment uses the inscribed polygon. Containment of this
+segment inside another loop uses the circumscribed polygon. A disjoint segment
+loop is an outer region of its planar face.
+
+Build the B-rep half-edge graph from the `crv_array` suffixes. A single-loop face has an outer boundary by topology. A two-edge loop is admissible only when its distinct edge carriers have typed non-linear geometry (circle, ellipse, parabola, hyperbola, or solved NURBS), or one bounded circle arc and one line chord meeting the planar circular-segment conditions, its boundary closes in traversal order from complete native pcurve endpoint paths, proved planar-cap parameter paths, or solved boundary vertices with analytic carrier geometry, and the resulting boundary is otherwise ordered by the same face rules. For multiple two-edge circular loops on a plane, complete circle carriers with a common center and distinct radii provide the outer-to-inner order. Two-edge line-only loops, unbounded circle-line loops, and ambiguous circular loop sets remain native. Multi-loop faces otherwise require parameter-space containment to distinguish outer from inner loops. When a face loop's start-vertex polygon is degenerate, complete two-chart sample paths supply the chart polygons for the same containment test. When no placed surface chart is available, complete solved boundary vertices must prove one common plane before the same containment rule is applied. A complete two-chart sample path over any solved surface pair supplies a cubic NURBS intersection curve and both chart pcurves when the chart images agree at `2e-5` relative to the larger chart or model coordinate scale and the chart-mapped NURBS paths agree with the 3D curve at `1e-4`. A polar cylinder pcurve that crosses the negative chart branch uses the complete sampled chart pcurve instead. A periodic conic edge whose stored two-chart sample path contains an interior point selects the directed arc that contains that point; the carrier reverses its parameter when that arc starts at the end vertex. A face whose loop polygons are simple and pairwise disjoint, with no containment between them, splits into one region per loop. For a planar face a curved loop edge follows its stored two-chart samples; a line or an edge without samples uses its solved vertex chord. For a solved analytic surface without native pcurve paths or stored two-chart paths, each loop edge samples its solved curve carrier at 24 uniform parameter stations (a line uses its endpoints), maps each station to the surface chart at `1e-6` relative to the surface image, keeps each successive periodic-U station on the branch nearest the previous one, and uses the resulting polygons for the same containment and pairwise-disjoint region rules; a station off the surface or a non-simple polygon leaves the face native. Native body components follow connected components of nonzero face references. In a legacy ASCII layout, a component is eligible for neutral admission when it contains at least one face whose visible surface carrier, boundary loops, edge carriers, and solved vertices all pass the admission gates. Only those eligible faces and edges enter the neutral body; references in the same component that do not pass the gates remain native. A component with no eligible visible face remains native. Neutral shells follow connected components of admitted face topology through shared edges or vertices.
+
+A non-visible curve row joins the visible topology graph only when a same-face successor walk from a visible row side reaches a closed cycle that uses it. When a stored successor is absent, the non-visible curve's stored parameter endpoints in that face chart can supply the unique next row incident to the exit endpoint. Its curve, edge, and loop identities use the `NovisGeom` namespace, and it belongs to the component whose visible faces it closes.
 
 A positive `Geomlists.n_bodies` states expected body cardinality. A null
 `first_quilt_ptr` distinguishes the absence of a quilt root; a face-adjacency
@@ -3458,25 +3605,44 @@ leaves that membership unresolved; a count or the first component does not
 supply it.
 
 Within an independently owned material group, neutral shells follow admitted
-face connectivity through shared edges or vertices. Solved edges not used by
+face connectivity through shared edges or vertices. A connected admitted-face
+shell whose faces all lack a visible surface row, so that every face is an
+active-datum or non-visible carrier, is a non-body carrier shell: its faces and
+loop-only curves remain native and its face identifiers are reported as
+`topology.non-body-component`. Its retained curve rows do not open or extend
+the closed material shell. Solved edges not used by
 an admitted face loop remain wire topology. Components without admitted faces
 or solved edges remain Native. Body cardinality and the independently proved
-grouping must agree before neutral body/region ownership is assigned.
+grouping must agree before neutral body/region ownership is assigned. A
+component is solid when every curve used by its admitted face loops has both
+native half-edge faces in the same component; a side outside every closed loop
+still names its face in the source row.
 
 In an ND layout, faces whose surface rows have a null owner are outside material
 body boundaries. The remaining surface-row owners give the body grouping when
 the selected count does not equal the admitted component count or a component
 has no admitted face or solved edge. A component is owned by a body when each
-of its admitted faces that is not an active-datum surface has one visible row
-and every such row names that body; active-datum faces have no visible row and
-do not constrain the owner. A component whose admitted faces name only quilt or
-null owners remains native and its admitted face identifiers are reported as
-unowned. A component is unowned when none of its faces has a visible row; it is
-not a body, and its references remain native. A component that mixes body-owned
-and non-body-owned visible rows, or whose admitted face misses a visible row,
-leaves body ownership unresolved. Owned components that name one body form that
-body. The grouping requires at least one owning body, no more owning bodies
-than the selected count, and an admitted face or solved edge in each body.
+of its admitted faces that is not an active-datum or non-visible-carrier
+surface has one visible row
+and every such row names that body; active-datum faces and faces carried only
+by a non-visible surface row have no visible row and
+do not constrain the owner. Such a carrier face remains in the body only when
+its admitted loops connect it through a shared loop edge or vertex to a
+body-owned face. A carrier face in no such loop-connected component remains
+native, its exclusive loop curves stay out of the body, and its admitted face
+identifier is reported as `topology.non-body-component`. A component whose faces
+name a quilt or only non-visible or active-datum rows is a non-body component:
+it remains native and its admitted face identifiers are reported as
+`topology.non-body-component`.
+A component is unowned when none of its faces has a visible row and it is not a
+non-body component; it is not a body, its references remain native, and its
+admitted face identifiers are reported as `topology.unowned-component`. A
+component whose admitted faces name only null owners remains native and is
+reported as unowned. A component that mixes body-owned and non-body-owned
+visible rows, or whose admitted face misses a visible row, leaves body ownership
+unresolved. Owned components that name one body form that body. The grouping
+requires at least one owning body, no more owning bodies than the selected
+count, and an admitted face or solved edge in each body.
 
 ND layouts share `var_arr`, `segtab`, `order_table`, `ent_tab`, and `vert_tab`, joined by `ext_id`.
 
@@ -4307,9 +4473,12 @@ chart, endpoint geometry, and face-surface sense are separate bindings.
 
 A native planar face can have multiple disjoint outer cycles. An outer cycle
 can contain lines and circular arcs, including arcs whose stored interval
-exceeds a half-turn. Each inner cycle lies inside one outer cycle. A planar face
-region has one outer boundary and zero or more inner boundaries. A planar face with one closed loop, and a
-non-planar face admitted under the one-loop rule, has one outer boundary.
+exceeds a half-turn. Each inner cycle lies inside one outer cycle. Disjoint
+outer cycles have disjoint axis-aligned bounds. A circular arc contributes
+bounds over its stored interval, including the circle's axis extrema that lie
+inside that interval. A planar face
+region has one outer boundary and zero or more inner boundaries. A face with
+one closed loop has one outer boundary.
 
 A generated-table identifier that occurs as a `crv_array` face side binds
 that face-reference identity and its edge uses. An unresolved surface row
@@ -4445,6 +4614,13 @@ of two lines contains both endpoints. Coaxial-surface and
 surface-of-revolution reductions require `ratio = 1`.
 
 ## 6. Features and datums
+
+A surface row's `feat_id` identifies its generating feature. A current body
+face on that surface proves that the feature is active. The join requires a
+unique visible surface row, a unique feature identity, and a face whose shell
+and region belong to the current body. Retained surface rows and non-visible
+geometry supply no active-state proof. A feature without this proof has an
+unstated suppression state; later features can consume all its faces.
 
 `MdlStatus` creation-event rows retain feature identities. In `typed_data(MTTyped_CreateData).created_features`, `feat_id` owns `icon_name` and `ft_type`; `prev_feat_id` is a preceding feature identity. These fields do not identify an input body. Display text that names an operation does not change its feature identifier into a body identifier. Generated surface ownership binds result geometry to a feature and does not select the material body changed by that feature.
 
@@ -4960,6 +5136,12 @@ When both identifiers materialize as plane surfaces owned by the feature,
 complete, distinct, parallel equations make the class-204 plane the
 section-plane equation; the class-203 plane is the opposite sweep cap.
 
+A blind extent read from this cap pair is measured from the section plane when
+the section normal and the travel follow one model axis, the class-204 cap's
+stored envelope is constant along that axis, and its station equals the station
+of the `gsec3d` section origin. Otherwise the pair states direction and extent
+and leaves the start unstated.
+
 A material creation recipe and its stored feature class must agree: `prot`
 requires class 917, and `cut` requires class 916. A present current modeling
 row must agree with that material class. An incompatible creation recipe does
@@ -5030,7 +5212,16 @@ midpoints. Both cylinder uses share this carrier. Layouts with additional
 entries do not use this simple-hole rule. The midpoint of the entry square is
 the neutral hole position, twice the square half-span is its diameter, and the
 four-entry form is a simple cylindrical hole.
-The termination plane is the flat blind bottom of that simple hole.
+The termination plane is the flat blind bottom of that simple hole. The vector from the entry
+plane to the termination plane states the drilling sense. Design projection
+states one resolved direction when every placement has a drilling direction
+and all normalized directions agree. The direction of a compact simple hole is
+assumed, as stated with its table below. An unoriented axis or conflicting
+directions leave the common direction unread. The native bore-axis option
+retains each placement. Position and direction constructions retain unread
+inputs until the defining references are read. A hole with unread construction
+inputs or an unread target remains partial. The target is selected at input
+and unread until a record names its body.
 
 In the paired-replay form of a class-911 table-class-29 generated table, an
 adjacent class-204 and class-203 pair opens a replay run of the contiguous
@@ -5341,7 +5532,10 @@ states. In both forms, the ordered table identifiers equal the entry
 identifiers. This structure establishes the simple cylindrical form
 independently of whether the cylinder parameters are evaluable. A complete
 positional cylinder frame supplies the stored hole-axis position, axis, blind
-length, and diameter. The table does not identify a placement face.
+length, and diameter. The table does not identify a placement face, and no
+record read so far ties the stored axis sign to the drilling sense. The design
+projection states the stored axis as the drilling direction and records
+`feature.hole-direction-assumed`.
 
 A class-917 circular section sweep uses the same four-entry order: first cap
 plane, second cap plane, first cylinder use, and second cylinder use. The cap
@@ -5961,6 +6155,15 @@ unresolved identifiers retain the native selection. A missing, repeated,
 non-positive, or unread wall dimension leaves thickness unread.
 
 A shell class-210 result surface can link directly to its preceding surface.
+A related-form class-214 entry of the shell's table with a non-surface entity
+can name a surface that no class-210 entry links. For a feature that stores no
+affected-geometry array, that surface is read as the removed face; this reading
+is an assumption (DE-45). The entry selects the face when the table
+holds one such entry and at least one class-210 link, every link resolves to a
+preceding surface, and the named surface is the only result surface without a
+link among the producers of the named and the linked surfaces. Otherwise the selection is unread (DE-45). The `geoms_affected` identifiers take
+precedence.
+
 When every such link joins unique planar surfaces with opposite face senses,
 the carrier frame and stored face sense define each preceding outward
 normal. The signed separation along these outward normals gives the wall
@@ -7524,6 +7727,7 @@ leading byte is `L + (p - b) div 5` and the form is `(p - b) mod 5`:
 |    0 | `t1 .. t7`             | `lead t1 .. t7`             |
 |    1 | `x y`                  | `lead x y y y y y y`        |
 |    2 | `x y`                  | `lead x y 00 00 00 00 00`   |
+|    3 | `x y z`                | `lead x y z 00 00 00 00`    |
 |    4 | `t1 .. t6`             | `lead t1 .. t6 00`          |
 
 A signed DICT prefix `p` selects the first two bytes `H` of the double. Six

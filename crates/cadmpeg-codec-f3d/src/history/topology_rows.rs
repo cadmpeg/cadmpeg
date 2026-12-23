@@ -418,11 +418,11 @@ pub(super) fn historical_topology(
         vertices: topology_some!(refs(brep.vertices.iter().map(|entity| entity.id.as_str()))),
         points: topology_some!(refs(brep.points.iter().map(|entity| entity.id.as_str()))),
         surfaces: topology_some!(refs(brep.surfaces.iter().map(|entity| entity.id.as_str()))),
-        surface_radii,
-        surface_cylinders,
-        surface_planes,
-        surface_cones,
-        surface_axes,
+        surface_radii: surface_radii.into(),
+        surface_cylinders: surface_cylinders.into(),
+        surface_planes: surface_planes.into(),
+        surface_cones: surface_cones.into(),
+        surface_axes: surface_axes.into(),
         curves: topology_some!(refs(brep.curves.iter().map(|entity| entity.id.as_str()))),
         curve_axes: brep
             .curves
@@ -453,9 +453,9 @@ pub(super) fn historical_topology(
                     direction,
                 })
             })
-            .collect::<Vec<_>>(),
+            .collect(),
         pcurves: topology_some!(refs(brep.pcurves.iter().map(|entity| entity.id.as_str()))),
-        persistent_subentity_tags: Vec::new(),
+        persistent_subentity_tags: crate::history_records::SharedVec::default(),
         body_regions: topology_some!(relations(brep.bodies.iter().map(|body| {
             (
                 body.id.as_str(),
@@ -465,13 +465,15 @@ pub(super) fn historical_topology(
                     .flatten()
                     .copied(),
             )
-        }))),
+        })))
+        .into(),
         region_shells: topology_some!(relations(brep.regions.iter().map(|region| {
             (
                 region.id.as_str(),
                 region.stated_shells().map(cadmpeg_ir::ids::ShellId::as_str),
             )
-        }))),
+        })))
+        .into(),
         shell_faces: topology_some!(relations(brep.shells.iter().map(|shell| {
             (
                 shell.id.as_str(),
@@ -481,25 +483,29 @@ pub(super) fn historical_topology(
                     .flatten()
                     .copied(),
             )
-        }))),
+        })))
+        .into(),
         shell_wire_edges: topology_some!(relations(brep.shells.iter().map(|shell| {
             (
                 shell.id.as_str(),
                 shell.wire_edges().map(cadmpeg_ir::ids::EdgeId::as_str),
             )
-        }))),
+        })))
+        .into(),
         shell_free_vertices: topology_some!(relations(brep.shells.iter().map(|shell| {
             (
                 shell.id.as_str(),
                 shell.free_vertices().map(cadmpeg_ir::ids::VertexId::as_str),
             )
-        }))),
+        })))
+        .into(),
         face_loops: topology_some!(relations(brep.faces.iter().map(|face| {
             (
                 face.id.as_str(),
                 face.loops.stated().map(cadmpeg_ir::ids::LoopId::as_str),
             )
-        }))),
+        })))
+        .into(),
         loop_coedges: topology_some!(relations(brep.loops.iter().map(|loop_| {
             (
                 loop_.id.as_str(),
@@ -508,7 +514,8 @@ pub(super) fn historical_topology(
                     .iter()
                     .map(cadmpeg_ir::ids::CoedgeId::as_str),
             )
-        }))),
+        })))
+        .into(),
         coedge_topology: topology_some!(brep
             .coedges
             .iter()
@@ -525,7 +532,8 @@ pub(super) fn historical_topology(
                     radial_next: stable_ref(coedge.radial_next.as_str())?,
                 })
             })
-            .collect::<Option<Vec<_>>>()),
+            .collect::<Option<Vec<_>>>())
+        .into(),
         edge_vertices: topology_some!(brep
             .edges
             .iter()
@@ -536,7 +544,8 @@ pub(super) fn historical_topology(
                     end_vertex: stable_ref(edge.end()?.as_str())?,
                 })
             })
-            .collect::<Option<Vec<_>>>()),
+            .collect::<Option<Vec<_>>>())
+        .into(),
         face_surfaces: topology_some!(brep
             .faces
             .iter()
@@ -546,7 +555,8 @@ pub(super) fn historical_topology(
                     carrier: stable_ref(face.surface.as_str())?,
                 })
             })
-            .collect::<Option<Vec<_>>>()),
+            .collect::<Option<Vec<_>>>())
+        .into(),
         face_senses: topology_some!(brep
             .faces
             .iter()
@@ -556,7 +566,8 @@ pub(super) fn historical_topology(
                     forward: face.sense == cadmpeg_ir::topology::Sense::Forward,
                 })
             })
-            .collect::<Option<Vec<_>>>()),
+            .collect::<Option<Vec<_>>>())
+        .into(),
         edge_curves: topology_some!(brep
             .edges
             .iter()
@@ -569,7 +580,8 @@ pub(super) fn historical_topology(
                     },
                 })
             })
-            .collect::<Option<Vec<_>>>()),
+            .collect::<Option<Vec<_>>>())
+        .into(),
         coedge_pcurves: topology_some!(brep
             .coedges
             .iter()
@@ -582,7 +594,8 @@ pub(super) fn historical_topology(
                     },
                 })
             })
-            .collect::<Option<Vec<_>>>()),
+            .collect::<Option<Vec<_>>>())
+        .into(),
         vertex_points: topology_some!(brep
             .vertices
             .iter()
@@ -592,7 +605,8 @@ pub(super) fn historical_topology(
                     carrier: stable_ref(vertex.point.as_str())?,
                 })
             })
-            .collect::<Option<Vec<_>>>()),
+            .collect::<Option<Vec<_>>>())
+        .into(),
         point_positions: topology_some!(brep
             .points
             .iter()
@@ -602,10 +616,11 @@ pub(super) fn historical_topology(
                     position: point.position().get(),
                 })
             })
-            .collect::<Option<Vec<_>>>()),
-        edge_samples: super::edge_samples::historical_edge_samples_compact(brep)?,
-        face_samples: super::face_samples::historical_face_samples(brep),
-        body_design_links: last_body_design_links(&body_design_links(brep)?),
+            .collect::<Option<Vec<_>>>())
+        .into(),
+        edge_samples: super::edge_samples::historical_edge_samples_compact(brep)?.into(),
+        face_samples: super::face_samples::historical_face_samples(brep).into(),
+        body_design_links: last_body_design_links(&body_design_links(brep)?).into(),
     };
     // Transitions diff each family in key order. The decoder appends the
     // containers it builds for saved free edges after the containers it walks,
@@ -670,21 +685,21 @@ pub(crate) fn historical_topology_with_tags(
 /// The persistent design links attached to the bodies of `brep`.
 pub(super) fn body_design_links(
     brep: &cadmpeg_asm::brep::AsmBrep,
-) -> Result<Vec<crate::records::sketch_links::PersistentDesignLink>, cadmpeg_core::CodecError> {
+) -> Result<Vec<crate::brep::BodyLinkGroup>, cadmpeg_core::CodecError> {
     let mut links = Vec::new();
     for attribute in &brep.attributes {
-        links.extend(crate::brep::persistent_design_links(attribute)?);
+        links.extend(crate::brep::body_link_groups(attribute)?);
     }
     Ok(links)
 }
 
 /// The highest-ordinal persistent design link of each body, in body order.
 pub(super) fn last_body_design_links(
-    links: &[crate::records::sketch_links::PersistentDesignLink],
+    groups: &[crate::brep::BodyLinkGroup],
 ) -> Vec<crate::history_records::AsmHistoricalBodyDesignLink> {
-    let mut last = BTreeMap::<i64, &crate::records::sketch_links::PersistentDesignLink>::new();
-    for link in links {
-        let cadmpeg_ir::attributes::AttributeTarget::Body(body) = &link.target else {
+    let mut last = BTreeMap::<i64, &crate::brep::BodyLinkGroup>::new();
+    for group in groups {
+        let cadmpeg_ir::attributes::AttributeTarget::Body(body) = &group.link.target else {
             continue;
         };
         let Some(body) = stable_ref(body.as_str()) else {
@@ -692,18 +707,19 @@ pub(super) fn last_body_design_links(
         };
         last.entry(body)
             .and_modify(|previous| {
-                if link.ordinal > previous.ordinal {
-                    *previous = link;
+                if group.link.ordinal > previous.link.ordinal {
+                    *previous = group;
                 }
             })
-            .or_insert(link);
+            .or_insert(group);
     }
     last.into_iter()
         .map(
-            |(body, link)| crate::history_records::AsmHistoricalBodyDesignLink {
+            |(body, group)| crate::history_records::AsmHistoricalBodyDesignLink {
                 body,
-                design_id: link.design_id.as_str().to_owned(),
-                design_reference: link.design_reference,
+                design_id: group.link.design_id.as_str().to_owned(),
+                design_reference: group.link.design_reference,
+                length_assumed: !group.states_length,
             },
         )
         .collect()

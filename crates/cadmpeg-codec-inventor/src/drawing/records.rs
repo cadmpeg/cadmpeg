@@ -223,7 +223,8 @@ impl Record {
             .payload
             .counted(u64::from(frame.payload_len()?), 1)
             .ok_or_else(|| CodecError::malformed("drawing payload length exceeds its frame"))?;
-        let mut payload = ctx.alloc_filled(count.get(), 0_u8, "retain Inventor drawing payload")?;
+        let mut payload =
+            ctx.alloc_filled_bounded(count, 0_u8, "retain Inventor drawing payload")?;
         payload.copy_from_slice(frame.payload.window());
         Ok(Self {
             id: Self::identity(token, frame.ordinal),

@@ -72,6 +72,13 @@ impl ChartSamples {
         )
     }
 
+    /// The samples of `pairs` of a point and its native parameter.
+    pub(super) fn from_pairs(pairs: Vec<(FinitePoint3, FiniteReal)>) -> Option<Self> {
+        cadmpeg_core::nonempty::NonEmpty::from_admitted_vec(pairs)
+            .filter(|samples| samples.len() >= 2)
+            .map(|samples| Self { samples })
+    }
+
     /// Every model-space chart point in sample order.
     pub(crate) fn points(&self) -> Vec<Point3> {
         self.samples.iter().map(|sample| sample.0.get()).collect()
@@ -514,7 +521,7 @@ mod tests {
     #[test]
     fn source_layouts_own_parameter_and_uv_constraints() {
         let points = vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)];
-        let coincident = SourceChartData::xyz3(vec![points[0]; 2]).unwrap();
+        let coincident = SourceChartData::xyz3([points[0]; 2].to_vec()).unwrap();
         assert!(coincident
             .into_samples(ChartPreamble::new(0.0, 1.0, 0.01, 0.0).unwrap())
             .is_none());
@@ -531,7 +538,7 @@ mod tests {
         assert!(SourceChartData::ext11(
             points.clone(),
             vec![1.0, 2.0],
-            [Some(vec![[MISSING_PARAMETER; 2]; 2]), None]
+            [Some([[MISSING_PARAMETER; 2]; 2].to_vec()), None]
         )
         .is_err());
         let xyz = SourceChartData::xyz3(points.clone()).unwrap();
@@ -597,7 +604,7 @@ mod physical_lane_tests {
     #[test]
     fn coincident_physical_charts_survive_without_a_carrier() {
         for ext in [false, true] {
-            let points = vec![Point3::new(1.0, 2.0, 3.0); 2];
+            let points = [Point3::new(1.0, 2.0, 3.0); 2].to_vec();
             let data = if ext {
                 SourceChartData::ext11(points.clone(), vec![4.0, 5.0], [None, None])
             } else {

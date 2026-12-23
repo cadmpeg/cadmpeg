@@ -5,7 +5,7 @@ mod presentation_native_projection;
 mod rse_native_projection;
 
 use cadmpeg_ir::annotations::StreamHandle;
-use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::native::{native_record_id, NativeToken};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
@@ -57,12 +57,17 @@ use crate::protein::ProteinState;
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{DatabaseState, DocumentKind, ParsedState};
 
-pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
-    decode_container(ctx, root, &InventorContainer::open(ctx, root)?)
+pub(crate) fn decode(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    root: View<'_>,
+) -> Result<Decoded, CodecError> {
+    decode_container(ctx, token, root, &InventorContainer::open(ctx, root)?)
 }
 
 fn decode_container<'a>(
     ctx: &DecodeContext<'a>,
+    token: NativeToken,
     root: View<'a>,
     container: &InventorContainer<'a>,
 ) -> Result<Decoded, CodecError> {
@@ -571,7 +576,7 @@ fn decode_container<'a>(
         .product_definitions
         .extend(assembly_projection.definitions);
     ir.model.occurrences = assembly_projection.occurrences;
-    let namespace = ir.native.namespace_mut(cadmpeg_ir::codec_id!("inventor"));
+    let namespace = ir.native.own_mut(token);
     namespace.set_arena(ctx, "storage_bands", &storage_bands)?;
     namespace.set_arena(ctx, "databases", &databases)?;
     namespace.set_arena(ctx, "database_issues", &database_issues)?;
@@ -613,6 +618,25 @@ fn decode_container<'a>(
             ctx,
             "am_dc_feature_items",
             &design_inventory.assembly.feature_items,
+        )?;
+    }
+    // The assembly's own work-geometry records. A history datum names the
+    // record it projects, and the copies a constraint side stores stay here.
+    if !design_inventory.assembly.work_planes.is_empty() {
+        namespace.set_arena(
+            ctx,
+            "am_dc_work_planes",
+            &design_inventory.assembly.work_planes,
+        )?;
+    }
+    if !design_inventory.assembly.work_axes.is_empty() {
+        namespace.set_arena(ctx, "am_dc_work_axes", &design_inventory.assembly.work_axes)?;
+    }
+    if !design_inventory.assembly.work_points.is_empty() {
+        namespace.set_arena(
+            ctx,
+            "am_dc_work_points",
+            &design_inventory.assembly.work_points,
         )?;
     }
     namespace.set_arena(ctx, "assembly_record_issues", &assembly_inventory.issues)?;
@@ -878,7 +902,7 @@ fn decode_container<'a>(
             undecoded_procedural_curve_edges: _,
             approximated_procedural_curve_edges: _,
         },
-    ) = transfer_into_ir(ctx, &mut ir, cadmpeg_ir::codec_id!("inventor"), kernel_brep)?;
+    ) = transfer_into_ir(ctx, &mut ir, token, kernel_brep)?;
     let history_framing = match &container.rse.active_carrier {
         ActiveCarrierState::Selected(carrier) if delivered >= DecodeDepth::Design => {
             crate::feature::history_states::frame_carrier(ctx, carrier)?
@@ -1096,7 +1120,7 @@ fn decode_container<'a>(
     let composite_losses = composite.losses;
     if !composite_links.is_empty() {
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
+            .own_mut(token)
             .set_arena(ctx, "composite_member_links", &composite_links)?;
     }
     let mut joined = HashMap::new();
@@ -1130,7 +1154,7 @@ fn decode_container<'a>(
         );
         if !links.is_empty() {
             ir.native
-                .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
+                .own_mut(token)
                 .set_arena(ctx, "body_wrapper_links", &links)?;
         }
         if let Some(outside) = crate::feature::body_selection::bodies_outside_final_solid(
@@ -1160,9 +1184,11 @@ fn decode_container<'a>(
                     },
                 )?;
                 if !history.records.is_empty() {
-                    ir.native
-                        .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
-                        .set_arena(ctx, "feature_history_states", &history.records)?;
+                    ir.native.own_mut(token).set_arena(
+                        ctx,
+                        "feature_history_states",
+                        &history.records,
+                    )?;
                 }
                 losses.extend(crate::feature::history_states::losses(&history));
                 if let Some(unread) = history.unread {
@@ -1317,7 +1343,7 @@ fn decode_container<'a>(
         && delivered >= DecodeDepth::Geometry
     {
         if let Some(remainder) =
-            crate::assembly::changed_solids::emit(ctx, &container.rse, &mut ir, &mut losses)?
+            crate::assembly::changed_solids::emit(ctx, token, &container.rse, &mut ir, &mut losses)?
         {
             geometry_transferred = true;
             kernel_unknowns.extend(remainder.unknowns);
@@ -1362,6 +1388,9 @@ fn decode_container<'a>(
         }
     }
     if !ctx.container_only() {
+        if delivered >= DecodeDepth::Geometry {
+            select_spindle_sheets(ctx, &mut ir, &mut losses)?;
+        }
         if let (ActiveCarrierState::Selected(carrier), false) =
             (&container.rse.active_carrier, carrier_given_up)
         {
@@ -1632,6 +1661,10 @@ fn decode_container<'a>(
             &feature_inventory,
         ));
         losses.extend(crate::feature::sheet_metal::retained_control_losses(read));
+        losses.extend(crate::feature::sheet_metal::relief_form_losses(
+            &feature_inventory,
+            read,
+        ));
         losses.extend(unresolved.extrusion_losses);
         losses.extend(unresolved.revolve_losses);
         losses.extend(crate::feature::delete_face::native_losses(
@@ -1700,6 +1733,10 @@ fn decode_container<'a>(
         }
         losses.extend(crate::feature::shell::direction_losses(
             projected_operations.values(),
+        ));
+        losses.extend(crate::feature::shell::extension_losses(
+            &feature_inventory.features,
+            &projected_operations,
         ));
         losses.extend(unresolved.profile_losses);
         if unresolved.profile_bodies != 0 {
@@ -2335,6 +2372,7 @@ fn decode_container<'a>(
             crate::design_v11::step_effects::project(ctx, ir, &step_effects)?;
             crate::design_v11::evaluations::project(
                 ctx,
+                token,
                 ir,
                 crate::design_v11::evaluations::Evidence {
                     active: if active_geometry {
@@ -2350,12 +2388,13 @@ fn decode_container<'a>(
                 &mut state_unknowns,
                 losses,
             )?;
+            crate::design_v11::body_producers::project(ir, &results)?;
             crate::design_v11::outputs::project(ir, &results, &joined);
             crate::design_v11::omissions::charge(
+                token,
                 ir,
                 reads,
-                &results,
-                &joined,
+                (&results, &joined),
                 &held_bodies,
                 crate::design_v11::omissions::ResultKeys {
                     history: &feature_history_states,
@@ -2411,7 +2450,13 @@ fn decode_container<'a>(
                         },
                     };
                     if !crate::design_v11::assembly::stateless_history(
-                        ctx, ir, reads, records, &results, &joined, losses,
+                        ctx,
+                        token,
+                        ir,
+                        reads,
+                        records,
+                        (&results, &joined),
+                        losses,
                     )? {
                         crate::design_v11::assembly::parameters(
                             ctx,
@@ -4125,6 +4170,56 @@ fn state_helix_losses(
 }
 
 /// The losses of the kernel transfer that its stats count.
+fn select_spindle_sheets(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    use cadmpeg_core::decode::u64_from_index;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::torus_sheet::spindle_sheet_selections;
+    use cadmpeg_ir::geometry::ProceduralSurface;
+    use cadmpeg_ir::ids::ProceduralSurfaceId;
+
+    for selection in spindle_sheet_selections(ir, ctx)? {
+        let surface = selection.surface;
+        let sheet = match selection.sheet {
+            Ok(sheet) => sheet,
+            Err(reason) => {
+                losses.push(InventorLossCode::SurfaceTorusSheetUnresolved.note(format!(
+                    "torus surface {surface} carries no sheet selection: {reason}"
+                )));
+                continue;
+            }
+        };
+        let id = ProceduralSurfaceId::compose(
+            &cadmpeg_ir::identity_namespace!("inventor", "brep", "torus-sheet"),
+            u64_from_index(ir.geometry.procedural_surfaces.len()),
+        );
+        let procedural = ProceduralSurface::new(
+            id,
+            ProceduralSurfaceDefinition::DegenerateTorus {
+                select_outer: sheet.select_outer(),
+            },
+            None,
+        );
+        if let Err(error) = ir
+            .geometry
+            .add_procedural_surfaces(vec![(surface.clone(), procedural)])?
+        {
+            losses.push(InventorLossCode::SurfaceTorusSheetUnresolved.note(format!(
+                "torus surface {surface}: sheet selection was refused: {error}"
+            )));
+        } else if let Some(reason) = selection.assumption {
+            losses.push(InventorLossCode::SurfaceTorusSheetAssumed.note(format!(
+                "torus surface {surface} is assumed to be the nearer, {} sheet: {reason}",
+                sheet.name()
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn kernel_stats_losses(stats: &cadmpeg_asm::brep::stats::Stats) -> Vec<LossNote> {
     let mut losses = Vec::new();
     if stats.unknown_surface_faces() != 0 {

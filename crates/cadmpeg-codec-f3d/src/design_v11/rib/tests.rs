@@ -480,3 +480,23 @@ fn a_set_wall_control_byte_keeps_the_wall_and_is_reported() {
         assert_eq!(&without, base);
     }
 }
+
+#[test]
+fn a_curve_entry_with_flag_zero_keeps_the_wall_and_is_reported() {
+    let flagged = |flags: [bool; 2]| {
+        let curves = flags.map(|flag| DesignRibCurve {
+            curve: at(99),
+            flag: at(flag),
+        });
+        let operation = DesignRibOperation {
+            curves: curves.into(),
+            ..stored()
+        };
+        document(DesignScopePayload::Rib(Some(operation)), 0.0, 0.0).stated()
+    };
+    let plain = flagged([true, true]);
+    assert!(!plain.noted(F3dLossCode::FeatureRibWallControlAssumed));
+    let stated = flagged([true, false]);
+    assert!(stated.noted(F3dLossCode::FeatureRibWallControlAssumed));
+    assert_eq!(stated.operation, plain.operation);
+}

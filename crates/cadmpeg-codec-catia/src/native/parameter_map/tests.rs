@@ -125,7 +125,7 @@ fn unresolved_a8_maps_create_no_neutral_geometry() {
         decoded
             .ir()
             .native
-            .namespace("catia")
+            .namespace_any("catia")
             .expect("native")
             .arenas()["sampled_parameter_maps"]
             .len(),

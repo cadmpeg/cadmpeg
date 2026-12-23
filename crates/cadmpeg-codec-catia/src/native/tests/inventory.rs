@@ -18,7 +18,7 @@ use crate::test_support::test_container::{
 };
 use crate::test_support::test_object_graph::{
     catalog_stream, object_graph_from_records, object_graph_record, object_graph_stream,
-    outer_container_object_graph_catpart, standard_catpart_with_catalog,
+    outer_container_object_graph_catpart, separator_head, standard_catpart_with_catalog,
     standard_catpart_with_object_graph, standard_catpart_with_value_block, value_block_stream,
 };
 use crate::CatiaCodec;
@@ -37,7 +37,7 @@ fn decode_persists_external_references_in_native_namespace() {
         decoded
             .ir()
             .native
-            .namespace("catia")
+            .namespace_any("catia")
             .expect("CATIA native namespace"),
     )
     .expect("load CATIA native namespace");
@@ -173,8 +173,10 @@ fn native_design_inventory_excludes_records_inside_object_payloads() {
     );
     payload.extend_from_slice(&nested);
     payload.push(0xfe);
-    let bytes =
-        object_graph_from_records(&[object_graph_record(&[0x04, 0x01, 0x81, 0x81], &payload)]);
+    let bytes = object_graph_from_records(&[object_graph_record(
+        &separator_head(0x04, 0xa1, 1, None),
+        &payload,
+    )]);
 
     let native = crate::native::CatiaNative::decode(&bytes);
     assert_eq!(native.object_graphs.len(), 1);
@@ -211,8 +213,10 @@ fn native_design_inventory_excludes_records_inside_value_payloads() {
 
 #[test]
 fn native_design_inventory_excludes_object_graphs_inside_value_payloads() {
-    let nested =
-        object_graph_from_records(&[object_graph_record(&[0x04, 0x01, 0x81, 0x81], &[0xfe])]);
+    let nested = object_graph_from_records(&[object_graph_record(
+        &separator_head(0x04, 0xa1, 1, None),
+        &[0xfe],
+    )]);
     let mut bytes = value_block_stream(&nested);
     bytes.extend(catalog_stream(&[
         "CATCatalogManager",
@@ -271,7 +275,7 @@ fn decode_retains_outer_object_graph_order_and_references() {
         decoded
             .ir()
             .native
-            .namespace("catia")
+            .namespace_any("catia")
             .expect("CATIA namespace"),
     )
     .expect("load CATIA native records");
@@ -281,11 +285,11 @@ fn decode_retains_outer_object_graph_order_and_references() {
     assert_eq!(graph.records.len(), 2);
     assert_eq!(graph.records[0].ordinal, 0);
     assert_eq!(graph.records[0].owner_entity_id(), Some(2));
-    assert_eq!(graph.records[0].class_ref(), Some(3));
+    assert_eq!(graph.records[0].class_ref(), None);
     assert_eq!(graph.records[0].storage_ref(), Some(4));
     assert_eq!(graph.records[1].ordinal, 1);
     assert_eq!(graph.records[1].owner_entity_id(), Some(2));
-    assert_eq!(graph.records[1].class_ref(), Some(4));
+    assert_eq!(graph.records[1].class_ref(), None);
     assert_eq!(native.design_objects.len(), 1);
     let object = &native.design_objects[0];
     assert_eq!(object.parent, graph.id);
@@ -395,10 +399,14 @@ fn decode_retains_outer_object_graph_order_and_references() {
 
 #[test]
 fn object_graphs_retain_exact_finjpl_containment() {
-    let preamble_graph =
-        object_graph_from_records(&[object_graph_record(&[0x04, 0x01, 0x81, 0x81], &[0xfe])]);
-    let segment_graph =
-        object_graph_from_records(&[object_graph_record(&[0x04, 0x01, 0x82, 0x82], &[0xfe])]);
+    let preamble_graph = object_graph_from_records(&[object_graph_record(
+        &separator_head(0x04, 0xa1, 1, None),
+        &[0xfe],
+    )]);
+    let segment_graph = object_graph_from_records(&[object_graph_record(
+        &separator_head(0x04, 0xa2, 2, None),
+        &[0xfe],
+    )]);
     let mut bytes = preamble_graph;
     bytes.extend_from_slice(b"FINJPL  ");
     bytes.extend_from_slice(&0x0101_0001u32.to_be_bytes());
@@ -474,7 +482,7 @@ fn decode_retains_catalog_schema_names_without_promoting_features() {
         decoded
             .ir()
             .native
-            .namespace("catia")
+            .namespace_any("catia")
             .expect("CATIA namespace"),
     )
     .expect("load CATIA native records");
@@ -500,7 +508,7 @@ fn decode_retains_value_blocks_at_their_schema_boundary() {
         decoded
             .ir()
             .native
-            .namespace("catia")
+            .namespace_any("catia")
             .expect("CATIA namespace"),
     )
     .expect("load CATIA native records");

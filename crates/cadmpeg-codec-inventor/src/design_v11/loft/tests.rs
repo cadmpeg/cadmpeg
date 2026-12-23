@@ -602,6 +602,36 @@ fn loft_point_map_members_decode_and_project_as_retained_options() {
 }
 
 #[test]
+fn loft_interior_condition_one_is_free_with_an_assumption() {
+    let (source, mut properties) = loft_fixture();
+    let mut middle = test_property(11, section_kind(102));
+    middle.identity.type_id =
+        crate::record_identity::RecordTypeId::from_bytes(crate::feature::loft_sweep::SECTION_TYPE);
+    properties.push(middle);
+    prop_mut(&mut properties, 0).edit(|record| {
+        record.kind = PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::LoftSections,
+            items: list(&[6, 11, 7]),
+        };
+    });
+    for value in [0, 1, 2] {
+        set_enum(
+            &mut properties,
+            8,
+            crate::feature::PmDcFeatureEnumFamily::Auxiliary,
+            2,
+            value,
+        );
+        let partial = loft_sections(&source, lookup(&properties)).expect("section controls");
+        assert_eq!(partial.conditions.len(), 3);
+        assert_eq!(partial.interior_condition_assumed, value == 1);
+        assert_eq!(partial.conditions[1].is_none(), value != 2);
+        assert_eq!(partial.conditions[0].is_none(), value == 0);
+        assert_eq!(partial.conditions[2].is_none(), value == 0);
+    }
+}
+
+#[test]
 fn loft_non_free_section_conditions_are_native() {
     let (source, mut properties) = loft_fixture();
     set_enum(
@@ -954,4 +984,29 @@ fn loft_point_map_member_failure_keeps_the_whole_operand_native() {
     let partial = loft_sections(&source, lookup(&properties)).expect("point map");
     assert!(!partial.point_map_native);
     assert_eq!(partial.point_map.len(), 2);
+}
+
+#[test]
+fn partial_body_requires_one_owned_solid_loft_label() {
+    use crate::feature::loft_sweep::slots::{LOFT_CLASS, SURFACE_LOFT_CLASS};
+    use crate::feature::tests::test_label;
+
+    let source = test_feature(20, 14, &[]);
+    let mut inventory = FeatureInventory::default();
+    assert_eq!(partial_body(&source, &inventory), None);
+    inventory.labels.push(test_label(21, 1, LOFT_CLASS, &[]));
+    assert_eq!(partial_body(&source, &inventory), None);
+    inventory.labels.push(test_label(20, 2, LOFT_CLASS, &[]));
+    assert_eq!(partial_body(&source, &inventory), Some(BodyForm::Solid));
+    // The qualifier does not change the record that the owner selects.
+    inventory.labels[1]
+        .edit(|label| label.header.owner = crate::pmdc::PmDcReference::from_packed(21));
+    assert!(!inventory.labels[1].header.owner.qualified());
+    assert_eq!(partial_body(&source, &inventory), Some(BodyForm::Solid));
+    inventory
+        .labels
+        .push(test_label(20, 3, SURFACE_LOFT_CLASS, &[]));
+    assert_eq!(partial_body(&source, &inventory), None);
+    inventory.labels = vec![test_label(20, 2, SURFACE_LOFT_CLASS, &[])];
+    assert_eq!(partial_body(&source, &inventory), None);
 }

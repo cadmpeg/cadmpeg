@@ -7,6 +7,7 @@ use crate::records::topology::face::{DesignFaceOperand, DesignFaceRecipeNode};
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeSet;
 
+mod feature_side;
 mod profile_cap;
 
 fn topology() -> AsmHistoricalTopology {
@@ -423,6 +424,16 @@ fn a_branching_fan_refuses_an_edge_without_a_corner_at_its_vertex() {
 }
 
 #[test]
+fn a_counted_recipe_numbers_its_prefix_operands_once_for_all_nodes() {
+    let operand = operand();
+    assert_eq!(operand.recipe_nodes.len(), 3);
+    let numberings = crate::records::topology::face::count_prefix_numberings(|| {
+        assert!(FaceRecipeIndex::counted(&operand).is_some());
+    });
+    assert_eq!(numberings, 1);
+}
+
+#[test]
 fn a_candidate_face_without_a_complete_boundary_vetoes_the_group() {
     let mut topology = topology();
     topology.faces.push(104);
@@ -457,7 +468,7 @@ fn a_one_clause_closed_edge_leaves_the_loop_recipe_unresolved() {
     assert!(operand.resolved_face_slots.is_empty());
     assert_eq!(operand.group_record_index(), Some(20));
     let mut lanes: Vec<_> = (100..=104).map(|face| BTreeSet::from([face])).collect();
-    assert!(index.node_matches(structure, 20, &lanes));
+    assert!(index.node_matches(structure, 20, &lanes, super::ClauseDirection::Either));
     assert_eq!(index.resolve_loop(&operand), None);
 
     let mut topology = topology_with_inner_loop();
@@ -468,7 +479,7 @@ fn a_one_clause_closed_edge_leaves_the_loop_recipe_unresolved() {
     lanes[4] = lanes[0].clone();
     let index = FaceRecipeIndex::new(&topology);
     assert_eq!(index.edge_faces[&20], [100, 100]);
-    assert!(index.node_matches(structure, 20, &lanes));
+    assert!(index.node_matches(structure, 20, &lanes, super::ClauseDirection::Either));
     assert_eq!(index.resolve_loop(&operand), None);
 }
 
@@ -602,21 +613,20 @@ fn boundary_lookup_accepts_unordered_rows_but_rejects_repeated_keys() {
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), Some(100));
 
     topology.loop_coedges.reverse();
-    topology
-        .loop_coedges
-        .insert(0, topology.loop_coedges[0].clone());
+    let first_loop = topology.loop_coedges[0].clone();
+    topology.loop_coedges.insert(0, first_loop);
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), None);
 }
 
 #[test]
 fn bounded_face_nodes_require_unique_topology_rows_and_candidate_faces() {
     let mut topology = topology();
-    topology
-        .edge_vertices
-        .push(topology.edge_vertices[0].clone());
+    let first_edge = topology.edge_vertices[0].clone();
+    topology.edge_vertices.push(first_edge);
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand()), None);
     let mut topology = self::topology();
-    topology.face_loops.push(topology.face_loops[0].clone());
+    let first_face_loop = topology.face_loops[0].clone();
+    topology.face_loops.push(first_face_loop);
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand()), None);
     let topology = self::topology();
     let mut operand = operand();
@@ -718,8 +728,8 @@ fn bounded_face_nodes_select_by_incidence_across_both_pair_lanes() {
     );
 }
 
-#[test]
-fn bounded_face_nodes_bind_two_edge_loops_with_two_shared_vertices() {
+/// Three faces of two edges each between two vertices.
+fn two_edge_loops() -> AsmHistoricalTopology {
     let mut topology = topology();
     topology.faces = vec![100, 101, 102];
     topology.edge_vertices.truncate(3);
@@ -744,6 +754,12 @@ fn bounded_face_nodes_bind_two_edge_loops_with_two_shared_vertices() {
             });
         }
     }
+    topology
+}
+
+#[test]
+fn bounded_face_nodes_bind_two_edge_loops_with_two_shared_vertices() {
+    let topology = two_edge_loops();
     let mut operand = operand();
     operand.recipe_program[2] = 2;
     operand.recipe_nodes.truncate(2);
@@ -757,6 +773,119 @@ fn bounded_face_nodes_bind_two_edge_loops_with_two_shared_vertices() {
         }
     }
     assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), Some(100));
+}
+
+#[test]
+fn edge_clauses_match_two_edge_loops_in_either_direction() {
+    let index = FaceRecipeIndex::new(&two_edge_loops());
+    let lanes = [100, 101, 102].map(|face| BTreeSet::from([face]));
+    let mut operand = operand();
+    let node = operand.recipe_nodes[0].recipe_structure.as_mut().unwrap();
+    node.root = 0;
+    node.prelude[0] = 1;
+    for scalars in [vec![1, 2], vec![2, 1]] {
+        for side in &mut node.sides {
+            side.header_value = 0;
+            side.scalars.clone_from(&scalars);
+        }
+        assert_eq!(index.node_edges(node, &lanes, &[10, 11, 12]), vec![11]);
+    }
+}
+
+/// The index of the faces of `loops`, a `(face, edges of its one loop)` list,
+/// over the `(edge, start vertex, end vertex)` list `edges`.
+fn index_of_loops(edges: &[(i64, i64, i64)], loops: &[(i64, &[i64])]) -> FaceRecipeIndex {
+    let mut topology = AsmHistoricalTopology::default();
+    for &(edge, start_vertex, end_vertex) in edges {
+        topology.edge_vertices.push(AsmHistoricalEdge {
+            edge,
+            start_vertex,
+            end_vertex,
+        });
+    }
+    for &(face, edges) in loops {
+        let loop_ = face * 10;
+        let coedges = (loop_ * 10..).take(edges.len()).collect::<Vec<_>>();
+        topology.faces.push(face);
+        topology.face_loops.push(AsmHistoricalRelation {
+            owner_ref: face,
+            member_refs: vec![loop_],
+        });
+        for (&coedge, &edge) in coedges.iter().zip(edges) {
+            topology.coedge_topology.push(AsmHistoricalCoedge {
+                coedge,
+                owner_loop: loop_,
+                edge,
+                next: 0,
+                previous: 0,
+                radial_next: 0,
+            });
+        }
+        topology.loop_coedges.push(AsmHistoricalRelation {
+            owner_ref: loop_,
+            member_refs: coedges,
+        });
+    }
+    FaceRecipeIndex::new(&topology)
+}
+
+/// The edges of `edges` that endpoint clauses `clauses` bind between the
+/// faces 100 and 101, which are prefix operands zero and one.
+fn clause_edges(index: &FaceRecipeIndex, clauses: &[&[i32]], edges: &[i64]) -> Vec<i64> {
+    let node = crate::records::topology::face::DesignFaceRecipeStructure {
+        root: 0,
+        prelude: [1, i32::try_from(clauses.len()).unwrap()],
+        sides: clauses
+            .iter()
+            .map(
+                |clause| crate::records::topology::edge_recipe::DesignTopologyRecipeSide {
+                    header_value: clause[0],
+                    scalars: clause[1..].to_vec(),
+                    payload_prefix: vec![0],
+                    entries: Vec::new(),
+                },
+            )
+            .collect(),
+        postlude_value: None,
+    };
+    let lanes = [100, 101].map(|face| BTreeSet::from([face]));
+    index.node_edges(&node, &lanes, edges)
+}
+
+#[test]
+fn a_one_clause_fan_counts_a_face_twice_where_its_seam_meets_the_closed_edge() {
+    // Face 100 is a cylinder with the seam 2 between the circles 1 and 3.
+    let index = index_of_loops(
+        &[(1, 5, 5), (2, 5, 6), (3, 6, 6)],
+        &[(100, &[1, 2, 3, 2]), (101, &[1]), (102, &[3])],
+    );
+    for clause in [[0, 1, 0], [1, 0, 0], [0, 0, 1]] {
+        assert_eq!(clause_edges(&index, &[&clause], &[1, 2, 3]), vec![1]);
+    }
+    for clause in [&[0, 1][..], &[0, 1, 1], &[0, 1, 0, 0]] {
+        assert_eq!(
+            clause_edges(&index, &[clause], &[1, 2, 3]),
+            Vec::<i64>::new()
+        );
+    }
+}
+
+#[test]
+fn a_loop_can_run_along_an_edge_and_back() {
+    // The edges 1 and 2 bound face 101. Edge 3 starts at one of their
+    // vertices and ends inside face 100, which uses it twice in succession.
+    let index = index_of_loops(
+        &[(1, 5, 6), (2, 6, 5), (3, 6, 7)],
+        &[(100, &[1, 3, 3, 2]), (101, &[2, 1])],
+    );
+    assert_eq!(
+        clause_edges(&index, &[&[0, 1, 0], &[0, 1]], &[1, 2]),
+        vec![1, 2]
+    );
+    assert_eq!(
+        clause_edges(&index, &[&[0, 1], &[0, 1]], &[1, 2]),
+        Vec::<i64>::new()
+    );
 }
 
 #[test]
@@ -787,7 +916,12 @@ fn counted_shell_program_binds_a_one_clause_closed_edge_loop() {
     let recipe = index.prepare(&operand, super::Lanes::Any).unwrap();
     assert_eq!(recipe.nodes[0].prelude[1], 1);
     assert_eq!(recipe.candidates, BTreeSet::from([100]));
-    assert!(index.node_matches(recipe.nodes[0], 20, &recipe.lanes));
+    assert!(index.node_matches(
+        recipe.nodes[0],
+        20,
+        &recipe.lanes,
+        super::ClauseDirection::Either
+    ));
     assert_eq!(
         index
             .resolve_loop_program(
@@ -824,6 +958,65 @@ fn counted_shell_program_binds_aliased_neighbor_faces() {
             .unwrap(),
         Some(100)
     );
+}
+
+#[test]
+fn offset_faces_assigns_aliased_nodes_to_a_complete_input_boundary() {
+    let topology = topology();
+    let mut operand = operand();
+    let neighbors = vec![crate::ids::brep_face_id(101), crate::ids::brep_face_id(102)];
+    operand.recipe_references[1].candidate_faces = neighbors.clone();
+    operand.recipe_references[2].candidate_faces = neighbors;
+    assert_eq!(FaceRecipeIndex::new(&topology).resolve(&operand), None);
+    assert!(super::bind_operation_operand(
+        &mut operand,
+        &crate::records::feature::scope::DesignFeatureKind::OffsetFaces,
+        &topology,
+        &mut super::SnapshotCache::default(),
+    )
+    .is_none());
+    assert_eq!(operand.resolved_face_slots, [100]);
+}
+
+#[test]
+fn offset_faces_does_not_select_a_boundary_with_an_uncovered_edge() {
+    let topology = topology();
+    let mut operand = operand();
+    operand.recipe_nodes[1] = operand.recipe_nodes[0].clone();
+    operand.recipe_program = [0, -1, 3]
+        .into_iter()
+        .chain(
+            operand
+                .recipe_nodes
+                .iter()
+                .flat_map(|node| node.program.iter().copied()),
+        )
+        .collect();
+    assert!(super::bind_operation_operand(
+        &mut operand,
+        &crate::records::feature::scope::DesignFeatureKind::OffsetFaces,
+        &topology,
+        &mut super::SnapshotCache::default(),
+    )
+    .is_none());
+    assert!(operand.resolved_face_slots.is_empty());
+}
+
+#[test]
+fn offset_faces_keeps_multiple_complete_boundary_assignments_unresolved() {
+    let topology = topology();
+    let mut operand = operand();
+    for reference in &mut operand.recipe_references {
+        reference.candidate_faces = (100..104).map(crate::ids::brep_face_id).collect();
+    }
+    assert!(super::bind_operation_operand(
+        &mut operand,
+        &crate::records::feature::scope::DesignFeatureKind::OffsetFaces,
+        &topology,
+        &mut super::SnapshotCache::default(),
+    )
+    .is_none());
+    assert!(operand.resolved_face_slots.is_empty());
 }
 
 #[test]
@@ -1312,4 +1505,15 @@ fn mixed_edge_face_open_sheet_node_binds_unique_face_and_rejects_wrong_edge_pair
             .unwrap(),
         None
     );
+}
+
+#[test]
+fn mixed_nodes_side_candidates_is_linear_in_prefix_not_remaining_len() {
+    let mut words = vec![2, 0, -1, 1, -1, 0, 0, -1];
+    words.extend(std::iter::repeat_n(0, 5000));
+    let budget = cadmpeg_core::decode::WorkBudget::new(32);
+    let candidates = super::mixed_nodes::side_candidates(&budget, &words, 2);
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].0 .1, Vec::<i32>::new());
+    assert!(!budget.exhausted());
 }

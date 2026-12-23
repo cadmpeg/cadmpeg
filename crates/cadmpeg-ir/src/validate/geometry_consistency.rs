@@ -865,7 +865,8 @@ pub(crate) struct ComparedEnd<'ir> {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ComparedCarrier<'ir> {
     Curve(&'ir crate::geometry::Curve),
-    Surface(&'ir SurfaceGeometry),
+    /// The geometry of the surface of the id.
+    Surface(&'ir str, &'ir SurfaceGeometry),
 }
 
 /// One comparison of part 10 between the two vertices of an edge and the
@@ -1160,7 +1161,7 @@ pub(super) fn check_edge_endpoint_consistency(
         ctx,
         index,
         findings,
-        workers.unwrap_or_else(|| cadmpeg_core::parallelism().min(4)),
+        workers.unwrap_or_else(cadmpeg_core::parallelism),
     )
 }
 
@@ -1327,7 +1328,7 @@ pub(super) fn check_pcurve_surface_consistency(
         index,
         evaluations,
         &BTreeMap::new(),
-        workers.unwrap_or_else(|| cadmpeg_core::parallelism().min(4)),
+        workers.unwrap_or_else(cadmpeg_core::parallelism),
         |comparison| {
             if !comparison.agrees {
                 let mismatch = comparison.mismatch;
@@ -1688,7 +1689,7 @@ fn compare_images<'ir>(
         visit(VertexComparison {
             subject: coedge.id.as_str(),
             records,
-            carrier: ComparedCarrier::Surface(geometry),
+            carrier: ComparedCarrier::Surface(face.surface.as_str(), geometry),
             ends,
             agrees: qualified,
             mismatch,

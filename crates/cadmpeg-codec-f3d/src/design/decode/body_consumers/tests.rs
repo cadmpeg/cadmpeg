@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::design::test_support::{design_type, primary_record};
-use crate::test_support::{indexed_header, lp_utf16};
+use crate::test_support::{indexed_header, lp_utf16, typed_local_reference};
 
 const SELECTION: &str = "9716F783-676D-42E0-93F9-EBF273E7C035";
 const SELECTION_BASE: &str = "6144EA59-3ACA-4172-9F14-A6531E94D69B";
@@ -92,7 +92,7 @@ fn a_consumed_node_names_its_body_and_creating_scope() {
         panic!("one consumed node");
     };
     assert_eq!(
-        (consumed.scope, consumed.join, consumed.entity),
+        (consumed.scope, consumed.extrude, consumed.entity),
         (40, false, 50)
     );
     assert_eq!(
@@ -103,4 +103,573 @@ fn a_consumed_node_names_its_body_and_creating_scope() {
             creating_scope_record_index: 60,
         })
     );
+}
+
+/// The bytes before the body runs of one `Extrude` scope, and the runs as
+/// browser-node records.
+struct Runs {
+    prologue: &'static [u8],
+    created: &'static [u64],
+    consumed: &'static [u64],
+    typed: bool,
+}
+
+const GROUP: u64 = 39;
+const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
+const PROLOGUE: &[u8] = &[0; 9];
+/// The prologue and result operation of a join scope of type version `8`.
+const JOIN_PROLOGUE: &[u8] = &[
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
+];
+
+/// Append the scope `record` that stores `runs`, its counted GUID, and its
+/// ordered-reference table.
+fn append_scope(bytes: &mut Vec<u8>, record: u32, runs: &Runs) {
+    let reference = |bytes: &mut Vec<u8>, target: u64, guid: &str| {
+        if runs.typed {
+            typed_local_reference(bytes, target, guid);
+        } else {
+            local(bytes, target);
+        }
+    };
+    indexed_header(bytes, *b"258", record);
+    bytes.extend_from_slice(runs.prologue);
+    for (members, guid) in [
+        (
+            runs.created,
+            crate::records::presentation::BROWSER_NODE_TYPE_GUID,
+        ),
+        (
+            runs.consumed,
+            crate::records::presentation::BROWSER_NODE_TYPE_GUID,
+        ),
+        (&[GROUP][..], OPERAND_GROUP_TYPE_GUID),
+    ] {
+        bytes.extend_from_slice(&u32::try_from(members.len()).unwrap().to_le_bytes());
+        for member in members {
+            reference(bytes, *member, guid);
+        }
+    }
+    lp_utf16(bytes, NULL_GUID);
+    bytes.extend_from_slice(if runs.typed { &[0][..] } else { &[0; 3][..] });
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    reference(bytes, GROUP, OPERAND_GROUP_TYPE_GUID);
+    bytes.extend_from_slice(&[0; 4]);
+}
+
+/// An `Extrude` scope, record 40, that stores `runs` before its counted GUID,
+/// and the browser nodes 30 (body 50, hidden) and 31 (body 51, hidden when
+/// `target_hidden`), both created by record 60.
+fn extrude_source(version: u32, runs: &Runs, target_hidden: bool) -> (Vec<u8>, MetaStream) {
+    let mut bytes = Vec::new();
+    let mut records = Vec::new();
+    for (node, body, hidden) in [(30, 50, true), (31, 51, target_hidden)] {
+        records.push(primary_record(u64::from(node), bytes.len()));
+        indexed_header(&mut bytes, *b"257", node);
+        bytes.extend_from_slice(&[0; 10]);
+        lp_utf16(&mut bytes, UUID);
+        bytes.extend_from_slice(&[u8::from(hidden), 1]);
+        local(&mut bytes, body);
+        local(&mut bytes, 60);
+    }
+    records.push(primary_record(40, bytes.len()));
+    append_scope(&mut bytes, 40, runs);
+    records.push(primary_record(GROUP, bytes.len()));
+    indexed_header(&mut bytes, *b"259", u32::try_from(GROUP).unwrap());
+    let meta = MetaStream {
+        types: vec![
+            design_type(
+                crate::records::presentation::BROWSER_NODE_TYPE_GUID,
+                None,
+                2,
+                "Fusion",
+                vec![30, 31],
+            ),
+            design_type(EXTRUDE_TYPE_GUID, None, version, "Fusion", vec![40]),
+            design_type(OPERAND_GROUP_TYPE_GUID, None, 1, "Fusion", vec![GROUP]),
+        ],
+        records,
+        secondary_records: Vec::new(),
+    };
+    (bytes, meta)
+}
+
+fn consumed_by_extrude(
+    version: u32,
+    runs: &Runs,
+    target_hidden: bool,
+) -> HashMap<u64, BTreeSet<u64>> {
+    let (bytes, meta) = extrude_source(version, runs, target_hidden);
+    consumed_body_entities(View::over_retained(&bytes), &meta, |_| false).unwrap()
+}
+
+/// Append one whole-body selection record for each `(record, node, scope)`.
+fn select(bytes: &mut Vec<u8>, meta: &mut MetaStream, selections: &[(u32, u64, u64)]) {
+    let (named, named_meta) = source(EXTRUDE_TYPE_GUID, true, true, false);
+    let selection = &named[..usize::try_from(named_meta.records[1].bulk_offset).unwrap()];
+    let scope_at = selection.len() - LOCAL_REFERENCE_LEN;
+    let node_at = scope_at - size_of::<u32>() - LOCAL_REFERENCE_LEN;
+    for (record, node, scope) in selections {
+        let mut selection = selection.to_vec();
+        selection[7..11].copy_from_slice(&record.to_le_bytes());
+        // After ten zero bytes, a zero clause count, and a presence byte, the
+        // reference to the nested record, two after the selection.
+        selection[26..34].copy_from_slice(&(u64::from(*record) + 2).to_le_bytes());
+        selection[node_at + 1..node_at + 9].copy_from_slice(&node.to_le_bytes());
+        selection[scope_at + 1..scope_at + 9].copy_from_slice(&scope.to_le_bytes());
+        meta.records
+            .push(primary_record(u64::from(*record), bytes.len()));
+        bytes.extend_from_slice(&selection);
+    }
+    let records = selections.iter().map(|(record, ..)| u64::from(*record));
+    meta.types.insert(
+        0,
+        design_type(
+            SELECTION,
+            Some(SELECTION_BASE),
+            1,
+            "Fusion",
+            records.collect(),
+        ),
+    );
+}
+
+/// The type, the index, and the one named record of a record.
+type Item = (&'static str, u32, u64);
+
+/// Append the scope 41 of type `scope`, and the `items`.
+fn append_later(bytes: &mut Vec<u8>, meta: &mut MetaStream, scope: &str, items: &[Item]) {
+    meta.records.push(primary_record(41, bytes.len()));
+    indexed_header(bytes, *b"260", 41);
+    meta.types
+        .push(design_type(scope, None, 1, "Fusion", vec![41]));
+    append_items(bytes, meta, items);
+}
+
+fn append_items(bytes: &mut Vec<u8>, meta: &mut MetaStream, items: &[Item]) {
+    for (guid, record, named) in items {
+        meta.records
+            .push(primary_record(u64::from(*record), bytes.len()));
+        indexed_header(bytes, *b"261", *record);
+        bytes.extend_from_slice(&[0; 10]);
+        local(bytes, *named);
+        meta.types.push(design_type(
+            guid,
+            None,
+            2,
+            "Fusion",
+            vec![u64::from(*record)],
+        ));
+    }
+}
+
+/// A timeline that lists the scope 41.
+const TIMELINE: Item = (FEATURE_TIMELINE_TYPE_GUID, 70, 41);
+
+/// A timeline that lists the scope 40.
+const LISTS_40: Item = (FEATURE_TIMELINE_TYPE_GUID, 69, 40);
+
+/// The consumed bodies, and the scope and body of each assumed consumption.
+type Consumption = (HashMap<u64, BTreeSet<u64>>, BTreeSet<(u64, u64)>);
+
+fn consumption(bytes: &[u8], meta: &MetaStream) -> Consumption {
+    let root = View::over_retained(bytes);
+    let assumed = consumed_nodes(root, meta, |_| false)
+        .unwrap()
+        .into_iter()
+        .filter(|node| node.assumed)
+        .map(|node| (node.scope, node.entity))
+        .collect();
+    let consumed = consumed_body_entities(root, meta, |_| false).unwrap();
+    (consumed, assumed)
+}
+
+#[test]
+fn a_combine_leaves_the_body_that_its_run_omits_to_the_scope_that_consumes_it() {
+    /// Nine zero bytes and a local reference to record 41.
+    const NAMES_41: &[u8] = &[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 41, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    // The Combine, record 40, selects its target, node 31, and its tool,
+    // node 30. Its consumed run names the tool alone.
+    let consumed =
+        |prologue: &'static [u8], later: Option<(&str, &[Item])>, run_reads: bool, listed: bool| {
+            let runs = Runs {
+                prologue,
+                created: &[],
+                consumed: &[30],
+                typed: false,
+            };
+            let (mut bytes, mut meta) = extrude_source(1, &runs, true);
+            meta.types[1] = design_type(COMBINE_TYPE_GUID, None, 1, "Fusion", vec![40]);
+            if !run_reads {
+                let scope = usize::try_from(meta.records[2].bulk_offset).unwrap();
+                let count_at = scope + 11 + prologue.len() + size_of::<u32>();
+                assert_eq!(View::u32_le_at(&bytes, count_at), Some(1));
+                bytes[count_at] = 2;
+            }
+            let mut selections = vec![(17, 30, 40), (16, 31, 40)];
+            if later.is_some() {
+                selections.push((15, 31, 41));
+            }
+            select(&mut bytes, &mut meta, &selections);
+            if let Some((scope, items)) = later {
+                append_later(&mut bytes, &mut meta, scope, items);
+            }
+            if listed {
+                append_items(&mut bytes, &mut meta, &[LISTS_40]);
+            }
+            consumption(&bytes, &meta)
+        };
+    let expected = |target: &[u64], assumed: bool| -> Consumption {
+        (
+            HashMap::from([
+                (50, BTreeSet::from([40])),
+                (51, target.iter().copied().collect()),
+            ]),
+            assumed.then_some((40, 51)).into_iter().collect(),
+        )
+    };
+    let boundary_fill = (BOUNDARY_FILL_TYPE_GUID, 71, 41);
+    let lists_boundary_fill = (FEATURE_TIMELINE_TYPE_GUID, 70, 71);
+    let paste = (PASTE_BODIES_TYPE_GUID, 72, 41);
+    for (scope, items, consumers) in [
+        (COMBINE_TYPE_GUID, &[TIMELINE][..], &[41][..]),
+        (REMOVE_BODY_TYPE_GUID, &[TIMELINE][..], &[41][..]),
+        (
+            REMOVE_BODY_TYPE_GUID,
+            &[boundary_fill, lists_boundary_fill][..],
+            &[41, 71][..],
+        ),
+        // A scope that is no timeline item ends the body at no item.
+        (COMBINE_TYPE_GUID, &[][..], &[40, 41][..]),
+        (REMOVE_BODY_TYPE_GUID, &[][..], &[40, 41][..]),
+        (
+            REMOVE_BODY_TYPE_GUID,
+            &[boundary_fill][..],
+            &[40, 41, 71][..],
+        ),
+        (
+            REMOVE_BODY_TYPE_GUID,
+            &[boundary_fill, paste][..],
+            &[40, 41][..],
+        ),
+    ] {
+        for listed in [false, true] {
+            assert_eq!(
+                consumed(PROLOGUE, Some((scope, items)), true, listed),
+                expected(consumers, listed && consumers.contains(&40)),
+                "{scope} {items:?} {listed}"
+            );
+            let mut unread: BTreeSet<_> = consumers.iter().copied().collect();
+            unread.insert(40);
+            assert_eq!(
+                consumed(PROLOGUE, Some((scope, items)), false, listed),
+                (
+                    HashMap::from([(50, BTreeSet::from([40])), (51, unread)]),
+                    BTreeSet::new()
+                ),
+                "{scope} {items:?}"
+            );
+        }
+    }
+    // No other scope consumes the target.
+    for listed in [false, true] {
+        assert_eq!(
+            consumed(PROLOGUE, None, true, listed),
+            expected(&[40], listed)
+        );
+    }
+    // The RemoveBody scope is a part of the Combine that names it.
+    assert_eq!(
+        consumed(NAMES_41, Some((REMOVE_BODY_TYPE_GUID, &[][..])), true, true),
+        expected(&[40, 41], false)
+    );
+}
+
+#[test]
+fn an_extrude_consumes_the_hidden_bodies_of_its_consumed_run() {
+    for version in [1, 5, 6, 7, 8] {
+        for typed in [false, true] {
+            for created in [&[][..], &[31][..]] {
+                // The consumed run decides, also when a later item hides the
+                // body that the join keeps.
+                for target_hidden in [false, true] {
+                    let runs = Runs {
+                        prologue: PROLOGUE,
+                        created,
+                        consumed: &[30],
+                        typed,
+                    };
+                    assert_eq!(
+                        consumed_by_extrude(version, &runs, target_hidden),
+                        HashMap::from([(50, BTreeSet::from([40]))]),
+                        "version {version} typed {typed} created {created:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_extrude_consumes_no_created_and_no_visible_body() {
+    for typed in [false, true] {
+        for (created, consumed) in [(&[30][..], &[][..]), (&[][..], &[31][..])] {
+            let runs = Runs {
+                prologue: PROLOGUE,
+                created,
+                consumed,
+                typed,
+            };
+            assert_eq!(consumed_by_extrude(7, &runs, false), HashMap::new());
+        }
+    }
+}
+
+#[test]
+fn a_consumed_run_needs_its_stored_count() {
+    let runs = Runs {
+        prologue: PROLOGUE,
+        created: &[],
+        consumed: &[30],
+        typed: false,
+    };
+    let (mut bytes, meta) = extrude_source(7, &runs, false);
+    let scope = usize::try_from(meta.records[2].bulk_offset).unwrap();
+    let count_at = scope + 11 + PROLOGUE.len() + size_of::<u32>();
+    assert_eq!(View::u32_le_at(&bytes, count_at), Some(1));
+    bytes[count_at] = 2;
+    let consumed = consumed_body_entities(View::over_retained(&bytes), &meta, |_| false).unwrap();
+    assert_eq!(consumed, HashMap::new());
+}
+
+#[test]
+fn a_consumed_run_ends_before_the_guid_that_a_reference_table_follows() {
+    let runs = Runs {
+        prologue: PROLOGUE,
+        created: &[],
+        consumed: &[30],
+        typed: false,
+    };
+    let (source_bytes, source_meta) = extrude_source(7, &runs, false);
+    // The bytes `added` end the scope record.
+    let consumed = |added: &[u8]| {
+        let (mut bytes, mut meta) = (source_bytes.clone(), source_meta.clone());
+        let end = usize::try_from(meta.records[3].bulk_offset).unwrap();
+        bytes.splice(end..end, added.iter().copied());
+        meta.records[3] = primary_record(GROUP, end + added.len());
+        consumed_body_entities(View::over_retained(&bytes), &meta, |_| false).unwrap()
+    };
+    let read = HashMap::from([(50, BTreeSet::from([40]))]);
+    assert_eq!(consumed(&[]), read);
+    // Three empty runs and a GUID without a table are no reading.
+    let mut guid = vec![0; 12];
+    lp_utf16(&mut guid, NULL_GUID);
+    assert_eq!(consumed(&guid), read);
+    for (gap, count, typed, second) in [
+        (3, 1, false, true),
+        (3, 1, true, true),
+        (1, 1, true, true),
+        (1, 1, false, false),
+        (2, 1, false, false),
+        (3, 0, false, false),
+        (3, 2, false, false),
+    ] {
+        let mut table = guid.clone();
+        table.extend(std::iter::repeat_n(0, gap));
+        table.extend_from_slice(&u32::to_le_bytes(count));
+        if typed {
+            typed_local_reference(&mut table, GROUP, OPERAND_GROUP_TYPE_GUID);
+        } else {
+            local(&mut table, GROUP);
+        }
+        // Two readings are none.
+        let expected = if second { HashMap::new() } else { read.clone() };
+        assert_eq!(
+            consumed(&table),
+            expected,
+            "{gap} zero bytes, count {count}, typed {typed}"
+        );
+    }
+}
+
+#[test]
+fn a_join_consumes_a_participant_that_its_run_omits_where_no_other_scope_does() {
+    const NO_BODY: Runs = Runs {
+        prologue: JOIN_PROLOGUE,
+        created: &[],
+        consumed: &[],
+        typed: false,
+    };
+    // The join names the hidden node 30 and the node 31.
+    let consumed = |target_hidden: bool, later: Option<(&str, &[Item])>, listed: bool| {
+        let (mut bytes, mut meta) = extrude_source(8, &NO_BODY, target_hidden);
+        let mut selections = vec![(17, 30, 40), (16, 31, 40)];
+        if later.is_some() {
+            selections.push((15, 30, 41));
+        }
+        select(&mut bytes, &mut meta, &selections);
+        if let Some((scope, items)) = later {
+            append_later(&mut bytes, &mut meta, scope, items);
+        }
+        if listed {
+            append_items(&mut bytes, &mut meta, &[LISTS_40]);
+        }
+        consumption(&bytes, &meta)
+    };
+    let by = |scopes: &[u64], assumed: &[u64]| -> Consumption {
+        (
+            HashMap::from([(50, scopes.iter().copied().collect())]),
+            assumed.iter().map(|scope| (*scope, 50)).collect(),
+        )
+    };
+    assert_eq!(consumed(false, None, false), by(&[40], &[]));
+    assert_eq!(consumed(false, None, true), by(&[40], &[40]));
+    assert_eq!(
+        consumed(true, None, true),
+        (HashMap::new(), BTreeSet::new())
+    );
+    for (scope, items, consumers) in [
+        (COMBINE_TYPE_GUID, &[TIMELINE][..], &[41][..]),
+        (COMBINE_TYPE_GUID, &[][..], &[40, 41][..]),
+        (REMOVE_BODY_TYPE_GUID, &[TIMELINE][..], &[41][..]),
+        (REMOVE_BODY_TYPE_GUID, &[][..], &[40, 41][..]),
+    ] {
+        let assumed = &[40][..usize::from(consumers.contains(&40))];
+        assert_eq!(
+            consumed(false, Some((scope, items)), true),
+            by(consumers, assumed),
+            "{scope} {items:?}"
+        );
+    }
+
+    // A Combine in the timeline whose run omits the body too ends it in place
+    // of the join.
+    let (mut bytes, mut meta) = extrude_source(8, &NO_BODY, false);
+    select(
+        &mut bytes,
+        &mut meta,
+        &[(17, 30, 40), (16, 31, 40), (15, 30, 41)],
+    );
+    meta.records.push(primary_record(41, bytes.len()));
+    append_scope(&mut bytes, 41, &NO_BODY);
+    meta.types
+        .push(design_type(COMBINE_TYPE_GUID, None, 1, "Fusion", vec![41]));
+    assert_eq!(consumption(&bytes, &meta), by(&[40, 41], &[]));
+    append_items(&mut bytes, &mut meta, &[LISTS_40]);
+    assert_eq!(consumption(&bytes, &meta), by(&[40, 41], &[40]));
+    append_items(&mut bytes, &mut meta, &[TIMELINE]);
+    assert_eq!(consumption(&bytes, &meta), by(&[41], &[41]));
+}
+
+/// A `RemoveBody` scope belongs to the `Combine`, Boundary Fill, paste, or
+/// body-to-component item whose record names it in either reference spelling,
+/// and a paste or body-to-component object lists the `Base Feature` scope that
+/// it owns.
+#[test]
+fn the_item_that_names_a_removal_scope_consumes_its_bodies() {
+    const TIMELINE_GROUP: &str = "A917FE80-93D6-45AD-B741-93BB1ACA5E61";
+    const REMOVAL: u64 = 40;
+    const ITEM: u32 = 70;
+    const BASE_FEATURE: u64 = 80;
+    let moves = [REMOVAL, u64::from(ITEM), BASE_FEATURE];
+    for (item, consumers) in [
+        (PASTE_BODIES_TYPE_GUID, &moves[..]),
+        (BODY_TO_COMPONENT_TYPE_GUID, &moves[..]),
+        (COMBINE_TYPE_GUID, &moves[..2]),
+        (BOUNDARY_FILL_TYPE_GUID, &moves[..2]),
+        (TIMELINE_GROUP, &moves[..1]),
+    ] {
+        for typed in [false, true] {
+            for names_removal in [false, true] {
+                let (mut bytes, mut meta) = source(REMOVE_BODY_TYPE_GUID, true, false, false);
+                let item_start = bytes.len();
+                indexed_header(&mut bytes, *b"259", ITEM);
+                bytes.extend_from_slice(&[0; 10]);
+                let removal = names_removal.then_some((REMOVAL, REMOVE_BODY_TYPE_GUID));
+                for (target, guid) in [(BASE_FEATURE, BASE_FEATURE_TYPE_GUID)]
+                    .into_iter()
+                    .chain(removal)
+                {
+                    if typed {
+                        bytes.push(1);
+                        bytes.extend_from_slice(&target.to_le_bytes());
+                        crate::test_support::lp_ascii(&mut bytes, guid);
+                        bytes.extend_from_slice(&[0, 0]);
+                    } else {
+                        local(&mut bytes, target);
+                    }
+                }
+                let base_feature_start = bytes.len();
+                indexed_header(&mut bytes, *b"260", 80);
+                meta.types.extend([
+                    design_type(item, None, 0, "Fusion", vec![u64::from(ITEM)]),
+                    design_type(
+                        BASE_FEATURE_TYPE_GUID,
+                        None,
+                        0,
+                        "Fusion",
+                        vec![BASE_FEATURE],
+                    ),
+                ]);
+                meta.records.extend([
+                    primary_record(u64::from(ITEM), item_start),
+                    primary_record(BASE_FEATURE, base_feature_start),
+                ]);
+                let consumed =
+                    consumed_body_entities(View::over_retained(&bytes), &meta, |_| false).unwrap();
+                let expected = if names_removal {
+                    consumers
+                } else {
+                    &moves[..1]
+                };
+                assert_eq!(
+                    consumed,
+                    HashMap::from([(50, expected.iter().copied().collect())]),
+                    "{item} typed {typed}"
+                );
+            }
+        }
+    }
+}
+
+/// A `RemoveBody` scope that a timeline record lists is an item of its own,
+/// and a scope that two items name belongs to neither.
+#[test]
+fn a_listed_removal_scope_and_one_with_two_owners_belong_to_no_other_item() {
+    const REMOVAL: u64 = 40;
+    let combine = (COMBINE_TYPE_GUID, 70_u32);
+    let paste = (PASTE_BODIES_TYPE_GUID, 71);
+    let timeline = (FEATURE_TIMELINE_TYPE_GUID, 72);
+    for (named_by, consumers) in [
+        (&[combine][..], &[REMOVAL, 70][..]),
+        (&[combine, timeline][..], &[REMOVAL][..]),
+        (&[combine, paste][..], &[REMOVAL][..]),
+        (
+            &[(COMBINE_TYPE_GUID, 70), (COMBINE_TYPE_GUID, 71)][..],
+            &[REMOVAL][..],
+        ),
+    ] {
+        let (mut bytes, mut meta) = source(REMOVE_BODY_TYPE_GUID, true, false, false);
+        for (guid, record) in named_by {
+            let start = bytes.len();
+            indexed_header(&mut bytes, *b"259", *record);
+            bytes.extend_from_slice(&[0; 10]);
+            local(&mut bytes, REMOVAL);
+            meta.types.push(design_type(
+                guid,
+                None,
+                2,
+                "Fusion",
+                vec![u64::from(*record)],
+            ));
+            meta.records.push(primary_record(u64::from(*record), start));
+        }
+        let consumed =
+            consumed_body_entities(View::over_retained(&bytes), &meta, |_| false).unwrap();
+        assert_eq!(
+            consumed,
+            HashMap::from([(50, consumers.iter().copied().collect())]),
+            "{named_by:?}"
+        );
+    }
 }

@@ -49,7 +49,7 @@ fn macro_definition_and_instance_are_retained_in_v4_and_v5_profiles() {
         let result = IgesCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .unwrap();
-        let native = result.ir().native.namespace("iges").unwrap();
+        let native = result.ir().native.namespace_any("iges").unwrap();
         let definitions = &native.arenas()["macro_definitions"];
         assert_eq!(definitions.len(), 1);
         assert_eq!(definitions[0].fields().unwrap()["defined_entity_type"], 621);
@@ -87,7 +87,7 @@ fn macro_definition_and_instance_are_retained_in_v4_and_v5_profiles() {
                 .len(),
             2
         );
-        assert!(!result.ir().native.namespace("iges").unwrap().arenas()["entities"].is_empty());
+        assert!(!result.ir().native.namespace_any("iges").unwrap().arenas()["entities"].is_empty());
         assert!(!result
             .report()
             .losses
@@ -116,7 +116,7 @@ fn malformed_macro_definition_is_quarantined_without_outside_envelope_loss() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let native = result.ir().native.namespace("iges").unwrap();
+    let native = result.ir().native.namespace_any("iges").unwrap();
     assert!(!native.arenas().contains_key("macro_definitions"));
     crate::test_support::given_up_part_bytes(&result, ("parameter-data", 1));
     assert!(result.report().losses.iter().any(|loss| {
@@ -159,7 +159,7 @@ fn macro_instance_retains_a_type416_library_reference() {
     let result = IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let instances = &result.ir().native.namespace("iges").unwrap().arenas()["macro_instances"];
+    let instances = &result.ir().native.namespace_any("iges").unwrap().arenas()["macro_instances"];
     assert_eq!(instances.len(), 1);
     assert!(instances[0].fields().unwrap()["macro_definition"].is_null());
     assert_eq!(

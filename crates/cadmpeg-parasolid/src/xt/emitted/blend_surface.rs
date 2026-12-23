@@ -223,9 +223,12 @@ impl Side {
         ctx: &DecodeContext<'_>,
         center: Vec3,
         seed: Option<Point2>,
+        span_hint: &mut Option<[usize; 2]>,
     ) -> Result<Option<(Vec3, Option<Point2>)>, CodecError> {
         match self {
-            Self::Surface { surface, distance } => foot(ctx, surface, *distance, center, seed),
+            Self::Surface { surface, distance } => {
+                foot(ctx, surface, *distance, center, seed, span_hint)
+            }
         }
     }
 }
@@ -383,17 +386,37 @@ fn point_miss_hinted(
     }
     order[pos] = Some((None, None));
     let mut nearest = f64::INFINITY;
+    let mut span_hint = None;
     for (seed_idx, seed) in order.into_iter().flatten() {
-        let Some(parameters) =
-            evaluate::nurbs_surface_parameter_near_point(ctx, &cache.surface, vertex, seed)?
-        else {
-            continue;
+        let foot = if let Some(uv_seed) = seed {
+            match evaluate::local_nurbs_surface_foot(
+                ctx,
+                &cache.surface,
+                vertex,
+                uv_seed,
+                &mut span_hint,
+                false,
+            )? {
+                Some((found, _, _)) => Some(found),
+                None => evaluate::nurbs_surface_parameter_and_point_near_point(
+                    ctx,
+                    &cache.surface,
+                    vertex,
+                    Some(uv_seed),
+                )?
+                .map(|(_, found)| found.get()),
+            }
+        } else {
+            evaluate::nurbs_surface_parameter_and_point_near_point(
+                ctx,
+                &cache.surface,
+                vertex,
+                None,
+            )?
+            .map(|(_, found)| found.get())
         };
-        let parameters = parameters.get();
-        if let Some(foot) =
-            evaluate::nurbs_surface_point(ctx, &cache.surface, parameters.u, parameters.v)?
-        {
-            let distance = norm(sub(to3(foot.get()), point));
+        if let Some(foot) = foot {
+            let distance = norm(sub(to3(foot), point));
             nearest = nearest.min(distance);
             if nearest <= enough {
                 if let Some(idx) = seed_idx {
@@ -721,6 +744,8 @@ struct Section {
     contacts: [Vec3; 2],
     /// Support parameters by support, which seed the next section.
     seeds: [Option<Point2>; 2],
+    /// Span hints by support for local NURBS foot projection.
+    span_hints: [Option<[usize; 2]>; 2],
     /// Largest difference between a contact distance and the radius.
     deviation: f64,
 }
@@ -776,7 +801,7 @@ impl Solver<'_, '_> {
                 .first_key_value()
                 .filter(|(bits, _)| **bits < sign)
         };
-        let seeds = [
+        let (seeds, span_hints) = [
             self.sections.range(..key).next_back(),
             self.sections.range(key..).next(),
             opposite,
@@ -789,8 +814,10 @@ impl Solver<'_, '_> {
                 .total_cmp(&distance(*right.0))
                 .then_with(|| left.0.cmp(right.0))
         })
-        .map_or([None, None], |(_, section)| section.seeds);
-        self.solve_section_from(parameter, seeds)
+        .map_or(([None, None], [None, None]), |(_, section)| {
+            (section.seeds, section.span_hints)
+        });
+        self.solve_section_from(parameter, seeds, span_hints)
     }
 
     /// The section at a spine parameter, its support searches seeded by
@@ -799,6 +826,7 @@ impl Solver<'_, '_> {
         &self,
         parameter: f64,
         mut seeds: [Option<Point2>; 2],
+        mut span_hints: [Option<[usize; 2]>; 2],
     ) -> Result<Option<Section>, CodecError> {
         let (Some(stored), Some(tangent)) = (
             self.spine.point(self.ctx, parameter)?,
@@ -813,7 +841,9 @@ impl Solver<'_, '_> {
             let mut contacts = [[0.0; 3]; 2];
             let mut residuals = [0.0; 2];
             for (side, support) in self.supports.iter().enumerate() {
-                let Some((contact, seed)) = support.foot(self.ctx, center, seeds[side])? else {
+                let Some((contact, seed)) =
+                    support.foot(self.ctx, center, seeds[side], &mut span_hints[side])?
+                else {
                     return Ok(None);
                 };
                 contacts[side] = contact;
@@ -829,6 +859,7 @@ impl Solver<'_, '_> {
                     center,
                     contacts,
                     seeds,
+                    span_hints,
                     deviation,
                 });
             }
@@ -998,10 +1029,18 @@ fn foot(
     distance: f64,
     center: Vec3,
     seed: Option<Point2>,
+    span_hint: &mut Option<[usize; 2]>,
 ) -> Result<Option<(Vec3, Option<Point2>)>, CodecError> {
     if distance == 0.0 {
         if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) = support {
             let point = Point3::new(center[0], center[1], center[2]);
+            if let Some(uv_seed) = seed {
+                if let Some((contact, _, uv)) =
+                    evaluate::local_nurbs_surface_foot(ctx, nurbs, point, uv_seed, span_hint, true)?
+                {
+                    return Ok(Some((to3(contact), Some(uv))));
+                }
+            }
             return Ok(evaluate::nurbs_surface_parameter_and_point_near_point(
                 ctx, nurbs, point, seed,
             )?

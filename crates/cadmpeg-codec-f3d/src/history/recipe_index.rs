@@ -259,7 +259,8 @@ mod tests {
                 tag(20, 1, 8, 300),
                 tag(20, 1, 0, 301),
                 tag(99, 1, 0, 300),
-            ],
+            ]
+            .into(),
             ..Default::default()
         };
         let mut cache = RecipeTopologyCache::default();
@@ -444,7 +445,8 @@ mod tests {
                 token_integer: 0,
                 design_references: vec![301, 301],
                 ordinal: 0,
-            }],
+            }]
+            .into(),
             ..AsmHistoricalTopology::default()
         };
         let mut first = topology(10);
@@ -492,7 +494,7 @@ mod tests {
         };
         let topology = AsmHistoricalTopology {
             faces: vec![10, 20, 30],
-            persistent_subentity_tags: vec![tag(10, 0), tag(20, 4012), tag(30, 4012)],
+            persistent_subentity_tags: vec![tag(10, 0), tag(20, 4012), tag(30, 4012)].into(),
             ..Default::default()
         };
         let mut cache = RecipeTopologyCache::default();
@@ -515,7 +517,8 @@ mod tests {
                 token_integer: 0,
                 design_references: vec![301],
                 ordinal: 0,
-            }],
+            }]
+            .into(),
             ..Default::default()
         };
         let mut cache = RecipeTopologyCache::default();

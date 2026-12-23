@@ -16,6 +16,7 @@ use crate::document::CadIr;
 use crate::hash::digest::Sha256Digest;
 use crate::hash::Rendering;
 use crate::ids::ProductDefinitionId;
+use crate::native::NativeToken;
 use crate::products::{ProductDefinition, RepresentationRef, Storage};
 use crate::report::{
     check::{Finding, ValidationReport},
@@ -172,6 +173,7 @@ pub trait EncoderBackend {
     fn plan_resolved(
         &self,
         ctx: &DecodeContext<'_>,
+        token: NativeToken,
         input: EncodeInput<'_>,
         target: <Self::Target as TargetDomain>::Resolved<'_>,
     ) -> Result<ExportBody, CodecError>;
@@ -289,6 +291,7 @@ impl<E: EncoderBackend> Encoder for E {
         }
         let (report, coverage, outputs, payloads, annotations) = planned?;
         let (payloads, censuses) = payloads.into_iter().unzip();
+        let (annotations, annotations_unchanged) = annotations.into_parts();
         let mut plan = ExportPlan {
             report,
             payloads,
@@ -297,6 +300,7 @@ impl<E: EncoderBackend> Encoder for E {
             coverage,
             outputs,
             annotations,
+            annotations_unchanged,
         };
         if let Some(validation) = input.validation {
             plan.charge_carried_errors(input.ir, validation);
@@ -324,7 +328,7 @@ fn plan_output<E: EncoderBackend>(
         .resolve(input.ir, input.target, E::FORMAT)
         .map_err(EncodeError::from_backend)?;
     let body = encoder
-        .plan_resolved(ctx, input, target.clone())
+        .plan_resolved(ctx, NativeToken::new(E::FORMAT), input, target.clone())
         .map_err(EncodeError::from_backend)?;
     Ok(finish_plan_output::<E>(input, &target, body))
 }
@@ -346,8 +350,14 @@ fn finish_plan_output<E: EncoderBackend>(
         synthesis_cause,
         written_row,
         annotations,
+        annotations_unchanged,
         spooled,
     } = body;
+    let plan_annotations = if annotations_unchanged {
+        PlanAnnotations::Unchanged
+    } else {
+        annotations.map_or(PlanAnnotations::None, PlanAnnotations::Owned)
+    };
     let payload = match spooled {
         Some(digest) => Payload::Spooled(digest),
         None => Payload::Held(bytes),
@@ -485,11 +495,7 @@ fn finish_plan_output<E: EncoderBackend>(
         &coverage,
         E::FORMAT.as_str(),
     ));
-    let same_format = input
-        .ir
-        .source
-        .as_ref()
-        .is_some_and(|source| source.format() == E::FORMAT.as_str());
+    let same_format = input.is_same_format_source(E::FORMAT);
     if same_format && matches!(write_path, WritePath::Synthesized { .. }) {
         losses.extend(loss::dropped_source_loss(input.fidelity));
     }
@@ -559,7 +565,7 @@ fn finish_plan_output<E: EncoderBackend>(
     };
     report.synthesis_cause = synthesis_cause;
     report.lowering = lowering;
-    (report, coverage, payload, annotations)
+    (report, coverage, payload, plan_annotations)
 }
 
 /// The loss of the factory of each table-driven member.
@@ -674,13 +680,26 @@ fn unhomed_members<E: EncoderBackend>(ir: &CadIr) -> Vec<LossNote> {
     .collect()
 }
 
+#[derive(Debug, Default)]
+enum PlanAnnotations {
+    #[default]
+    None,
+    Unchanged,
+    Owned(crate::annotations::Annotations),
+}
+
+impl PlanAnnotations {
+    fn into_parts(self) -> (Option<crate::annotations::Annotations>, bool) {
+        match self {
+            Self::None => (None, false),
+            Self::Unchanged => (None, true),
+            Self::Owned(annotations) => (Some(annotations), false),
+        }
+    }
+}
+
 /// The report, coverage, payload, and annotations of one planned output.
-type PlannedOutputBody = (
-    ExportReport,
-    ArenaCoverage,
-    Payload,
-    Option<crate::annotations::Annotations>,
-);
+type PlannedOutputBody = (ExportReport, ArenaCoverage, Payload, PlanAnnotations);
 
 /// Plans each of `outputs` from the part of `input`'s document that it holds
 /// ([`encode_set::output_document`]), in the encode's session `ctx`, and
@@ -726,7 +745,7 @@ fn plan_encode_set<E: EncoderBackend>(
     let mut written = Vec::with_capacity(outputs.len());
     let mut payloads = Vec::with_capacity(outputs.len());
     let mut unwritten = Vec::new();
-    let mut root_annotations = None;
+    let mut root_annotations = PlanAnnotations::None;
     let mut unreported = Vec::new();
     for (position, output) in outputs.into_iter().enumerate() {
         let definition = output.definition.as_ref();
@@ -838,7 +857,7 @@ type PlannedSet = (
     ArenaCoverage,
     Vec<PlannedOutput>,
     Vec<(Payload, EntityCensus)>,
-    Option<crate::annotations::Annotations>,
+    PlanAnnotations,
 );
 
 /// Names `output`, an output of an encode set, in each `target.*` loss of
@@ -1239,6 +1258,13 @@ pub struct EncodeInput<'a> {
     /// returned with [`Self::fidelity`], unchanged. [`Self::edited`] is then
     /// false without computing the document's digest.
     pub unedited: bool,
+    /// When true and the writer emits [`Self::ir`] unmodified, omit cloning
+    /// `fidelity.annotations` into the plan and signal
+    /// [`ExportPlan::annotations_unchanged`].
+    borrowed_annotations: bool,
+    /// When true and the streaming CADIR writer emits [`Self::ir`] unmodified,
+    /// skip repeating the canonical-bounds probe walk.
+    bounds_clean: bool,
 }
 
 /// The form a writer gives features whose states the target needs and the
@@ -1272,7 +1298,18 @@ impl<'a> EncodeInput<'a> {
             spool: None,
             rendering: None,
             unedited: false,
+            borrowed_annotations: false,
+            bounds_clean: false,
         }
+    }
+
+    /// Whether the document's source states `format`.
+    #[must_use]
+    pub fn is_same_format_source(&self, format: FormatId) -> bool {
+        self.ir
+            .source
+            .as_ref()
+            .is_some_and(|source| source.format() == format.as_str())
     }
 
     /// Selects the target of the export.
@@ -1350,6 +1387,23 @@ impl<'a> EncodeInput<'a> {
     #[must_use]
     pub const fn unedited(mut self) -> Self {
         self.unedited = true;
+        self
+    }
+
+    /// Lets the planner omit cloning `fidelity.annotations` when the written
+    /// document is [`Self::ir`] unchanged, setting
+    /// [`ExportPlan::annotations_unchanged`] instead.
+    #[must_use]
+    pub const fn with_borrowed_annotations(mut self) -> Self {
+        self.borrowed_annotations = true;
+        self
+    }
+
+    /// Records that the decode already proved [`Self::ir`] within canonical
+    /// bounds so a streaming CADIR write can skip a duplicate bounds walk.
+    #[must_use]
+    pub const fn with_bounds_clean(mut self, clean: bool) -> Self {
+        self.bounds_clean = clean;
         self
     }
 
@@ -1528,6 +1582,9 @@ pub struct ExportBody {
     /// The SHA-256 of a payload the CADIR writer wrote to the caller's spool
     /// in place of `bytes`.
     pub(crate) spooled: Option<Sha256Digest>,
+    /// True when the planner omitted cloning `fidelity.annotations` because
+    /// the written document matches the input IR unchanged.
+    pub(crate) annotations_unchanged: bool,
 }
 
 impl ExportBody {
@@ -1553,6 +1610,7 @@ impl ExportBody {
             written_row: None,
             annotations: None,
             spooled: None,
+            annotations_unchanged: false,
         }
     }
 
@@ -1576,6 +1634,63 @@ impl ExportBody {
             coverage,
             native,
         )
+    }
+
+    /// Replaces `bytes` with the SHA-256 digest of a payload written directly
+    /// to the caller's spool.
+    #[must_use]
+    pub fn with_spooled(mut self, digest: Sha256Digest) -> Self {
+        self.bytes.clear();
+        self.spooled = Some(digest);
+        self
+    }
+}
+
+/// Streams an encoder payload to a caller's [`Spool`] while computing its
+/// SHA-256 digest concurrently via [`cadmpeg_core::digest_stream::Sha256Stream`].
+pub struct SpoolSink<'a> {
+    spool: &'a dyn Spool,
+    sha: cadmpeg_core::digest_stream::Sha256Stream,
+}
+
+impl<'a> SpoolSink<'a> {
+    /// Starts a fresh spooled payload, discarding any earlier bytes.
+    #[must_use]
+    pub fn new(spool: &'a dyn Spool) -> Self {
+        spool.restart();
+        Self {
+            spool,
+            sha: cadmpeg_core::digest_stream::Sha256Stream::new(),
+        }
+    }
+
+    /// Appends an immutable chunk without copying into the spool or hash
+    /// worker queues.
+    pub fn write_shared(&mut self, chunk: std::sync::Arc<Vec<u8>>) {
+        if chunk.is_empty() {
+            return;
+        }
+        self.sha.update_shared(std::sync::Arc::clone(&chunk));
+        self.spool.append_shared(chunk);
+    }
+
+    /// Finalizes the background SHA-256 worker and returns the digest.
+    #[must_use]
+    pub fn finish(self) -> Sha256Digest {
+        use sha2::Digest as _;
+        Sha256Digest::from_bytes(self.sha.finalize().finalize().into())
+    }
+}
+
+impl Write for SpoolSink<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.sha.update(buf);
+        self.spool.append(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -1605,6 +1720,7 @@ pub struct ExportPlan {
     censuses: Vec<EntityCensus>,
     outputs: Vec<PlannedOutput>,
     annotations: Option<crate::annotations::Annotations>,
+    annotations_unchanged: bool,
 }
 
 impl ExportPlan {
@@ -1649,6 +1765,15 @@ impl ExportPlan {
     /// the plan ([`Self::annotations`]).
     pub fn take_annotations(&mut self) -> Option<crate::annotations::Annotations> {
         self.annotations.take()
+    }
+
+    /// Whether the planner omitted cloning `fidelity.annotations` because the
+    /// written document matches the input IR unchanged. Callers that opted in
+    /// via [`EncodeInput::with_borrowed_annotations`] should borrow the
+    /// original fidelity annotations directly when writing a sidecar.
+    #[must_use]
+    pub fn annotations_unchanged(&self) -> bool {
+        self.annotations_unchanged
     }
 
     /// The error findings of `report` that name something this payload may carry.
@@ -1908,6 +2033,7 @@ impl CadirEncoder {
         let (report, coverage, payload, annotations) =
             finish_plan_output::<Self>(unchecked, &(), body);
         let census = report.census.clone();
+        let (annotations, annotations_unchanged) = annotations.into_parts();
         let mut plan = ExportPlan {
             report,
             payloads: vec![payload],
@@ -1916,6 +2042,7 @@ impl CadirEncoder {
             coverage,
             outputs,
             annotations,
+            annotations_unchanged,
         };
         if let Some(validation) = input.validation {
             plan.charge_carried_errors(input.ir, validation);
@@ -1943,9 +2070,13 @@ fn plan_cadir_core<'a>(
         .filter(|fidelity| !fidelity.cadir_stubs.is_empty())
         .map(|fidelity| {
             let mut ir = input.ir.clone();
-            for id in &fidelity.cadir_stubs {
-                ir.native.remove_records("cadir", "unknowns", id);
-            }
+            ir.native.remove_ids(
+                &crate::give_up::Arena::Native {
+                    codec: "cadir".into(),
+                    arena: "unknowns".into(),
+                },
+                &fidelity.cadir_stubs,
+            );
             ir
         });
     let mut modified_after_clean = false;
@@ -1985,21 +2116,25 @@ fn plan_cadir_core<'a>(
         .filter(|_| owned.is_none() && !modified_after_clean);
     let (mut payload, measured) = if stream {
         let current = owned.as_ref().unwrap_or(input.ir);
-        match crate::hash::probe_canonical_bounds(current) {
-            Ok(measured) => (None, measured),
-            Err(refusal) => {
-                let (ir, unwritable) =
-                    without_unwritable_records(ctx, current, &refusal, &mut native)?;
-                losses.extend(unwritable);
-                let measured = crate::hash::probe_canonical_bounds(&ir);
-                debug_assert!(
-                    measured.is_ok(),
-                    "a document without each record whose canonical JSON alone is refused \
-                     writes: every value outside the records is a checked type"
-                );
-                let measured = measured.map_err(malformed)?;
-                owned = Some(ir);
-                (None, measured)
+        if owned.is_none() && !modified_after_clean && input.bounds_clean {
+            (None, crate::bounds::Measured::default())
+        } else {
+            match crate::hash::probe_canonical_bounds(current) {
+                Ok(measured) => (None, measured),
+                Err(refusal) => {
+                    let (ir, unwritable) =
+                        without_unwritable_records(ctx, current, &refusal, &mut native)?;
+                    losses.extend(unwritable);
+                    let measured = crate::hash::probe_canonical_bounds(&ir);
+                    debug_assert!(
+                        measured.is_ok(),
+                        "a document without each record whose canonical JSON alone is refused \
+                         writes: every value outside the records is a checked type"
+                    );
+                    let measured = measured.map_err(malformed)?;
+                    owned = Some(ir);
+                    (None, measured)
+                }
             }
         }
     } else {
@@ -2069,7 +2204,9 @@ fn plan_cadir_core<'a>(
         Some(payload) => payload.finish(),
         None => (Vec::new(), None),
     };
-    declare_absent_native_records(input.ir, ir, &mut native);
+    if !std::ptr::eq(input.ir, ir) {
+        declare_absent_native_records(input.ir, ir, &mut native);
+    }
     // CADIR is the neutral document itself: there is no container to
     // replay or patch, so this encoder has one path and states it.
     let mut body = ExportBody::synthesized(
@@ -2080,13 +2217,18 @@ fn plan_cadir_core<'a>(
     );
     body.spooled = spooled;
     body.losses = losses;
-    body.annotations = input.fidelity.map(|fidelity| {
-        let mut annotations = fidelity.annotations.clone();
-        if !annotations.is_empty() && !std::ptr::eq(ir, input.ir) {
-            annotations.remove(&crate::annotations::Removed::before(input.ir).after(ir));
-        }
-        annotations
-    });
+    if input.borrowed_annotations && std::ptr::eq(ir, input.ir) && input.fidelity.is_some() {
+        body.annotations = None;
+        body.annotations_unchanged = true;
+    } else {
+        body.annotations = input.fidelity.map(|fidelity| {
+            let mut annotations = fidelity.annotations.clone();
+            if !annotations.is_empty() && !std::ptr::eq(ir, input.ir) {
+                annotations.remove(&crate::annotations::Removed::before(input.ir).after(ir));
+            }
+            annotations
+        });
+    }
     let stream_ir = match owned {
         Some(owned) => StreamIr::Owned(Box::new(owned)),
         None => StreamIr::Borrowed(input.ir),
@@ -2112,6 +2254,7 @@ impl EncoderBackend for CadirEncoder {
     fn plan_resolved(
         &self,
         ctx: &DecodeContext<'_>,
+        _token: NativeToken,
         input: EncodeInput<'_>,
         (): (),
     ) -> Result<ExportBody, CodecError> {
@@ -2505,6 +2648,61 @@ fn error_findings(report: &ValidationReport) -> Vec<&Finding> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod spool_sink_tests {
+    use super::SpoolSink;
+    use crate::hash::digest::Sha256Digest;
+    use cadmpeg_core::decode::Spool;
+    use std::io::Write as _;
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    #[derive(Debug, Default)]
+    struct MemorySpool(Mutex<Vec<u8>>);
+
+    impl Spool for MemorySpool {
+        fn restart(&self) {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
+        }
+
+        fn append(&self, bytes: &[u8]) {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend_from_slice(bytes);
+        }
+
+        fn append_shared(&self, chunk: Arc<Vec<u8>>) {
+            self.append(&chunk);
+        }
+    }
+
+    #[test]
+    fn spool_sink_matches_contiguous_sha256_and_bytes() {
+        let spool = MemorySpool::default();
+        let mut sink = SpoolSink::new(&spool);
+        let mut expected = Vec::new();
+        let head = b"HEADER\n";
+        sink.write_all(head).unwrap_or(());
+        expected.extend_from_slice(head);
+        let chunk_a = vec![b'A'; 5 << 20];
+        let chunk_b = vec![b'B'; 4 << 20];
+        expected.extend_from_slice(&chunk_a);
+        expected.extend_from_slice(&chunk_b);
+        sink.write_shared(Arc::new(chunk_a));
+        sink.write_shared(Arc::new(chunk_b));
+        let tail = b"END\n";
+        sink.write_all(tail).unwrap_or(());
+        expected.extend_from_slice(tail);
+        let digest = sink.finish();
+        let actual = spool.0.into_inner().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(actual, expected);
+        assert_eq!(digest, Sha256Digest::digest(&expected));
+    }
+}
 
 #[cfg(test)]
 mod test_support;

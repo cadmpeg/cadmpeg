@@ -889,24 +889,9 @@ fn linear_merges_reconstruct_all_small_membership_and_row_changes() {
             let mut actual = old;
             transition.apply_topology(&mut actual).unwrap();
             assert_eq!(actual, new, "{old_mask} -> {new_mask}");
-            let mut actual_versions = old_versions
-                .into_iter()
-                .map(|(entity_ref, record_ref)| AsmEntityVersion {
-                    entity_ref,
-                    record_ref,
-                })
-                .collect();
-            transition.apply_versions(&mut actual_versions).unwrap();
-            assert_eq!(
-                actual_versions,
-                new_versions
-                    .into_iter()
-                    .map(|(entity_ref, record_ref)| AsmEntityVersion {
-                        entity_ref,
-                        record_ref
-                    })
-                    .collect::<Vec<_>>()
-            );
+            let mut actual_versions = old_versions.into_iter().collect();
+            transition.apply_version_map(&mut actual_versions).unwrap();
+            assert_eq!(actual_versions, new_versions.into_iter().collect());
         }
     }
 }
@@ -1112,7 +1097,7 @@ fn carrier_groups_preserve_membership_multiplicity_changes() {
         .collect();
     let mut materialized = AsmHistoricalTopology::default();
     let mut retained = AsmHistoricalTopology::default();
-    let mut materialized_versions = Vec::new();
+    let mut materialized_versions = HashMap::new();
     for index in 0usize..topologies.len() {
         let snapshot = |index: usize| AsmStateSnapshot {
             state_id: i64::try_from(index).unwrap(),
@@ -1147,7 +1132,9 @@ fn carrier_groups_preserve_membership_multiplicity_changes() {
         }
         let mut decoded: AsmHistoricalTransition =
             json::from_slice(&json::to_vec(&transition).unwrap()).unwrap();
-        decoded.apply_versions(&mut materialized_versions).unwrap();
+        decoded
+            .apply_version_map(&mut materialized_versions)
+            .unwrap();
         decoded.apply_topology(&mut materialized).unwrap();
         assert_eq!(materialized, topologies[index]);
         decoded.rows.retain_projection_rows();
@@ -1173,20 +1160,20 @@ fn shared_carrier_slot_rows_change_as_groups() {
         AsmHistoricalTopology::default(),
         AsmHistoricalTopology {
             surfaces: vec![2, 2, 4],
-            surface_cylinders: vec![cylinder(2, 1.0), cylinder(2, 3.0), cylinder(4, 5.0)],
-            surface_axes: vec![axis(2, 1.0), axis(2, 3.0), axis(4, 5.0)],
+            surface_cylinders: vec![cylinder(2, 1.0), cylinder(2, 3.0), cylinder(4, 5.0)].into(),
+            surface_axes: vec![axis(2, 1.0), axis(2, 3.0), axis(4, 5.0)].into(),
             ..Default::default()
         },
         AsmHistoricalTopology {
             surfaces: vec![2, 2, 4],
-            surface_cylinders: vec![cylinder(2, 1.0), cylinder(2, 4.0), cylinder(4, 5.0)],
-            surface_axes: vec![axis(2, 1.0), axis(2, 3.0), axis(4, 5.0)],
+            surface_cylinders: vec![cylinder(2, 1.0), cylinder(2, 4.0), cylinder(4, 5.0)].into(),
+            surface_axes: vec![axis(2, 1.0), axis(2, 3.0), axis(4, 5.0)].into(),
             ..Default::default()
         },
         AsmHistoricalTopology {
             surfaces: vec![4],
-            surface_cylinders: vec![cylinder(4, 5.0)],
-            surface_axes: vec![axis(4, 5.0)],
+            surface_cylinders: vec![cylinder(4, 5.0)].into(),
+            surface_axes: vec![axis(4, 5.0)].into(),
             ..Default::default()
         },
         AsmHistoricalTopology::default(),
@@ -1368,7 +1355,8 @@ fn retained_scope_cylinder_only_state_retains_topology_and_memberships() {
             origin: Point3::new(1.0, 2.0, 3.0),
             axis: Vector3::new(0.0, 0.0, 1.0),
             radius: 2.5,
-        }],
+        }]
+        .into(),
         ..Default::default()
     };
     let versions = BTreeMap::from([(10, 100)]);
@@ -1602,6 +1590,63 @@ fn a_long_history_keeps_held_checkpointed_and_latest_materializations() {
 }
 
 #[test]
+fn adaptive_checkpoints_stay_bounded_and_match_full_replay() {
+    let len = 520usize;
+    let history = linear_history(len);
+    let spacing = checkpoint_spacing(len);
+    assert!(spacing >= CHECKPOINT_SPACING);
+    assert!(spacing <= 128);
+    // Warm the newest state, then probe scattered older states.
+    assert_eq!(
+        history
+            .topology(&history.states()[len - 1])
+            .unwrap()
+            .bodies
+            .len(),
+        len
+    );
+    let cache_count = history
+        .materialized
+        .states
+        .lock()
+        .unwrap()
+        .checkpoints
+        .len();
+    assert!(
+        cache_count <= RETAINED_CHECKPOINTS,
+        "retained {cache_count} checkpoints, expected <= {RETAINED_CHECKPOINTS}"
+    );
+    for idx in [0, 17, 131, 259, 391, 503, 519] {
+        let topo = history.topology(&history.states()[idx]).unwrap();
+        assert_eq!(topo.bodies.len(), idx + 1);
+    }
+    let cache_count = history
+        .materialized
+        .states
+        .lock()
+        .unwrap()
+        .checkpoints
+        .len();
+    assert!(
+        cache_count <= RETAINED_CHECKPOINTS,
+        "retained {cache_count} checkpoints after probes, expected <= {RETAINED_CHECKPOINTS}"
+    );
+}
+
+#[test]
+fn topology_pair_with_envelopes_matches_full_replay() {
+    let len = 40usize;
+    let history = linear_history(len);
+    for idx in [1, 18, 35, 39] {
+        let before = &history.states()[idx - 1];
+        let after = &history.states()[idx];
+        let (b, a) = history.topology_pair_with_envelopes(before, after).unwrap();
+        assert_eq!(b.bodies.len(), idx);
+        assert_eq!(a.bodies.len(), idx + 1);
+    }
+}
+
+#[test]
 fn face_carrier_walker_matches_full_topology_identity_faces() {
     use super::AsmTopologyScope;
     use crate::history_records::{
@@ -1626,7 +1671,8 @@ fn face_carrier_walker_matches_full_topology_identity_faces() {
                     entity: 2,
                     carrier: 10,
                 },
-            ],
+            ]
+            .into(),
             face_loops: vec![
                 AsmHistoricalRelation {
                     owner_ref: 1,
@@ -1636,15 +1682,18 @@ fn face_carrier_walker_matches_full_topology_identity_faces() {
                     owner_ref: 2,
                     member_refs: vec![100],
                 },
-            ],
+            ]
+            .into(),
             loop_coedges: vec![AsmHistoricalRelation {
                 owner_ref: 100,
                 member_refs: vec![1000],
-            }],
+            }]
+            .into(),
             coedge_pcurves: vec![AsmHistoricalOptionalCarrierBinding {
                 entity: 1000,
                 carrier: Some(10000),
-            }],
+            }]
+            .into(),
             ..Default::default()
         },
         // State 1: F2 is deleted, so S10, L100, C1000, P10000 collapse back to unique owner F1.
@@ -1657,19 +1706,23 @@ fn face_carrier_walker_matches_full_topology_identity_faces() {
             face_surfaces: vec![AsmHistoricalCarrierBinding {
                 entity: 1,
                 carrier: 10,
-            }],
+            }]
+            .into(),
             face_loops: vec![AsmHistoricalRelation {
                 owner_ref: 1,
                 member_refs: vec![100],
-            }],
+            }]
+            .into(),
             loop_coedges: vec![AsmHistoricalRelation {
                 owner_ref: 100,
                 member_refs: vec![1000],
-            }],
+            }]
+            .into(),
             coedge_pcurves: vec![AsmHistoricalOptionalCarrierBinding {
                 entity: 1000,
                 carrier: Some(10000),
-            }],
+            }]
+            .into(),
             ..Default::default()
         },
         // State 2: Retained rows cleared (out of scope under Retained), P10000 detached.

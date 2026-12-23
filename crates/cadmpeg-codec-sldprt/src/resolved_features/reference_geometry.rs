@@ -41,7 +41,9 @@ use crate::layout::coordinate_system_two_point_tail as two_pt_tail;
 use crate::layout::coordinate_system_xy_tail as xy_tail;
 use crate::layout::reference_plane_data_head as data_head;
 use crate::layout::reference_point_long_solved_cache as pt_long;
+use crate::layout::reference_point_middle_solved_cache as pt_middle;
 use crate::layout::reference_point_short_solved_cache as pt_short;
+use crate::layout::sketch_block_instance_name_tail as instance_tail;
 use crate::records::ObjectId;
 use cadmpeg_core::decode::{index_from_u64, u64_from_index};
 
@@ -820,7 +822,8 @@ fn resolved_reference_point(
     name: &FeatureInputName,
     record_end: usize,
 ) -> Option<Point3> {
-    const HEADER_PREFIX: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0xc0];
+    const HEADER_ZEROS: [u8; 7] = [0; 7];
+    const SCHEMA_BYTES: [u8; 2] = [0x40, 0xc0];
     const NATIVE_TO_IR: f64 = 1000.0;
 
     let object_id = name.object_id.and_then(ObjectId::value)?;
@@ -829,7 +832,8 @@ fn resolved_reference_point(
         .checked_add(NAME_MARKER.len() + 1)?
         .checked_add(name.value.encode_utf16().count().checked_mul(2)?)?;
     let header = payload.get(name_end..name_end.checked_add(16)?)?;
-    if header[..HEADER_PREFIX.len()] != HEADER_PREFIX
+    if header[..HEADER_ZEROS.len()] != HEADER_ZEROS
+        || !SCHEMA_BYTES.contains(&header[HEADER_ZEROS.len()])
         || header[pt_short::OBJECT_ID..pt_short::ZERO_AFTER_ID] != object_id.to_le_bytes()
         || header[pt_short::ZERO_AFTER_ID..pt_short::ZERO_AFTER_ID + 4] != [0; 4]
     {
@@ -843,6 +847,13 @@ fn resolved_reference_point(
             pt_short::CONSTRUCTION_FORM,
             pt_short::ZERO_TRAILER,
             pt_short::LEN,
+        ),
+        (
+            pt_middle::ZERO_BEFORE_POSITION,
+            pt_middle::POSITION,
+            pt_middle::CONSTRUCTION_FORM,
+            pt_middle::ZERO_TRAILER,
+            pt_middle::LEN,
         ),
         (
             pt_long::ZERO_BEFORE_POSITION,
@@ -1638,6 +1649,8 @@ pub(crate) fn enrich_history_sketch_block_references(
                 .or_insert(Some(identity));
         }
         let mut candidates = HashMap::<usize, Vec<u32>>::new();
+        // Definitions that only a definition index names, for instances with no other candidate.
+        let mut indexed = HashMap::<usize, Vec<u32>>::new();
         let mut placement_candidates = HashMap::<usize, Vec<Option<Point3>>>::new();
         for lane in lanes {
             let mut names = Vec::new();
@@ -1711,6 +1724,7 @@ pub(crate) fn enrich_history_sketch_block_references(
                     .or_default()
                     .push(origin);
             }
+            let mut in_place = Vec::new();
             for pair in names.windows(2) {
                 let (Some(instance_source), Some(definition_source)) = (
                     pair[0].object_id.and_then(ObjectId::value),
@@ -1732,6 +1746,29 @@ pub(crate) fn enrich_history_sketch_block_references(
                     .entry(instance_index)
                     .or_default()
                     .push(definition_source);
+                in_place.push((instance_index, definition_source));
+            }
+            let repeated = instance_names
+                .iter()
+                .filter(|(_, index)| !in_place.iter().any(|(holder, _)| holder == index))
+                .filter_map(|(name, index)| {
+                    Some((
+                        *index,
+                        sketch_block_definition_index(&lane.native_payload, name)?,
+                    ))
+                })
+                .collect::<Vec<_>>();
+            let named = definitions_by_index(
+                &repeated.iter().map(|(_, index)| *index).collect::<Vec<_>>(),
+                &in_place
+                    .iter()
+                    .map(|(_, definition)| *definition)
+                    .collect::<Vec<_>>(),
+            );
+            for (instance_index, index) in repeated {
+                if let Some(definition) = named.get(&index) {
+                    indexed.entry(instance_index).or_default().push(*definition);
+                }
             }
             for (position, (name, instance_index)) in instance_names.iter().enumerate() {
                 let end = instance_names
@@ -1754,6 +1791,14 @@ pub(crate) fn enrich_history_sketch_block_references(
                     .push(definition_source);
             }
         }
+        for (feature_index, sources) in indexed {
+            candidates.entry(feature_index).or_insert(sources);
+        }
+        for (feature_index, source) in definitions_by_type_token(&history.features) {
+            candidates
+                .entry(feature_index)
+                .or_insert_with(|| vec![source]);
+        }
         for (feature_index, mut sources) in candidates {
             sources.sort_unstable_by(Ord::cmp);
             sources.dedup();
@@ -1764,26 +1809,21 @@ pub(crate) fn enrich_history_sketch_block_references(
             let properties = &mut history.features[feature_index].properties;
             properties.insert(cadmpeg_core::nonblank_literal!("BlockDefinition"), value);
         }
+        let placements = block_instance_placements(
+            lanes.iter().chain(supplemental_lanes),
+            &by_source
+                .iter()
+                .filter(|(_, identity)| {
+                    matches!(identity, Some((_, NativeClassKind::SketchBlockInstance)))
+                })
+                .map(|(&source, _)| source)
+                .collect(),
+        );
         for (source, identity) in &by_source {
             let Some((feature_index, NativeClassKind::SketchBlockInstance)) = identity else {
                 continue;
             };
-            let mut placements = lanes
-                .iter()
-                .chain(supplemental_lanes)
-                .flat_map(|lane| {
-                    lane.native_payload
-                        .windows(256)
-                        .enumerate()
-                        .filter_map(|(at, record)| {
-                            let id_at = at.checked_sub(4)?;
-                            (View::u32_le_at(&lane.native_payload, id_at) == Some(*source))
-                                .then(|| block_instance_fields(record))?
-                        })
-                })
-                .collect::<Vec<_>>();
-            placements.dedup();
-            let [fields] = placements.as_slice() else {
+            let Some([fields]) = placements.get(source).map(Vec::as_slice) else {
                 continue;
             };
             let properties = &mut history.features[*feature_index].properties;
@@ -1833,8 +1873,84 @@ pub(crate) fn enrich_history_sketch_block_references(
     }
 }
 
+/// The definition index that a repeated block instance writes for its definition: the map index of
+/// the definition object that an earlier instance holds in place.
+fn sketch_block_definition_index(payload: &[u8], name: &FeatureInputName) -> Option<u16> {
+    let name_end = usize::try_from(name.offset)
+        .ok()?
+        .checked_add(NAME_MARKER.len() + 1)?
+        .checked_add(name.value.encode_utf16().count().checked_mul(2)?)?;
+    View::u16_le_at(payload, name_end.checked_add(instance_tail::DEFINITION)?)
+        .filter(|index| (1..0x7fff).contains(index))
+}
+
+/// The definition that the type token of each block instance names, by the instance's place in
+/// `features`: the token is the definition's name and `-`, and one definition has that name.
+fn definitions_by_type_token(features: &[crate::records::Feature]) -> Vec<(usize, u32)> {
+    let of_kind = |kind: NativeClassKind| {
+        features.iter().enumerate().filter(move |(_, feature)| {
+            native_object_class(feature.input_class.as_deref().unwrap_or_default()) == kind
+        })
+    };
+    of_kind(NativeClassKind::SketchBlockInstance)
+        .filter_map(|(index, instance)| {
+            let name = instance.kind.strip_suffix('-')?;
+            let mut named = of_kind(NativeClassKind::SketchBlockDefinition)
+                .filter(|(_, definition)| definition.name == name);
+            let (_, definition) = named.next()?;
+            let source = definition.source_value()?;
+            named.next().is_none().then_some((index, source))
+        })
+        .collect()
+}
+
+/// The definition that each index of `indices` names, among `definitions`, the definitions written
+/// in place in stream order. Map indices increase along the stream, so equally many of both pair
+/// in order.
+fn definitions_by_index(indices: &[u16], definitions: &[u32]) -> HashMap<u16, u32> {
+    let mut indices = indices.to_vec();
+    indices.sort_unstable();
+    indices.dedup();
+    if indices.len() != definitions.len() {
+        return HashMap::new();
+    }
+    indices
+        .into_iter()
+        .zip(definitions.iter().copied())
+        .collect()
+}
+
+/// The placement fields of the instance records of `sources` in `lanes`, by the
+/// object id before each record, without consecutive repeats.
+fn block_instance_placements<'a>(
+    lanes: impl Iterator<Item = &'a FeatureInputLane>,
+    sources: &HashSet<u32>,
+) -> HashMap<u32, Vec<[f64; 13]>> {
+    let mut placements = HashMap::<u32, Vec<[f64; 13]>>::new();
+    if sources.is_empty() {
+        return placements;
+    }
+    for lane in lanes {
+        for window in lane.native_payload.windows(4 + 256) {
+            let Some(source) = View::u32_le_at(window, 0).filter(|id| sources.contains(id)) else {
+                continue;
+            };
+            let Some(fields) = block_instance_fields(&window[4..]) else {
+                continue;
+            };
+            let found = placements.entry(source).or_default();
+            if found.last() != Some(&fields) {
+                found.push(fields);
+            }
+        }
+    }
+    placements
+}
+
 fn block_instance_fields(record: &[u8]) -> Option<[f64; 13]> {
     const EPS_AXES: f64 = 1.0e-8;
+    /// The rounding of an origin's third component, in metres.
+    const EPS_ORIGIN_HEIGHT: f64 = 1.0e-12;
     if !super::markers::sketch_marker_prefix_at(record, 0)
         || View::f64_le_at(record, 48)? != 1.0
         || record.get(56..64)? != [0; 8]
@@ -1865,7 +1981,7 @@ fn block_instance_fields(record: &[u8]) -> Option<[f64; 13]> {
         || vz != 0.0
         || nx != 0.0
         || ny != 0.0
-        || z != 0.0
+        || z.abs() > EPS_ORIGIN_HEIGHT
         || (ux * ux + uy * uy - 1.0).abs() > EPS_AXES
         || (vx * vx + vy * vy - 1.0).abs() > EPS_AXES
         || (ux * vx + uy * vy).abs() > EPS_AXES
@@ -2004,7 +2120,7 @@ fn sketch_block_compact_local_id(
     let name_end = name_start
         .checked_add(NAME_MARKER.len() + 1)?
         .checked_add(name.value.encode_utf16().count().checked_mul(2)?)?;
-    let header_start = name_end.checked_add(28)?;
+    let header_start = name_end.checked_add(instance_tail::DEFINITION)?;
     let header = View::u16_le_at(payload, header_start)?;
     (sketch_block_record_local_id(payload, name_start, record_end)? == header).then_some(header)
 }

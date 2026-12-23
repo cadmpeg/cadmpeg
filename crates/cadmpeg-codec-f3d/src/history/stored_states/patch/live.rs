@@ -310,7 +310,7 @@ impl Positions {
                 for position in start..kept.count {
                     let row = kept.row(arena, position);
                     if let Some(&key) = arena.keys.get(row) {
-                        if let Some(slot) = self.slots.get_mut(key) {
+                        if let Some(slot) = self.slots.get_mut(index_from_u32(key)) {
                             *slot = pos_u32;
                         }
                     }
@@ -330,7 +330,7 @@ impl Positions {
         }
         let position = index_from_u32(raw);
         let row = kept.row_opt(arena, position)?;
-        (arena.keys.get(row) == Some(&node)).then_some(position)
+        (arena.keys.get(row).copied().map(index_from_u32) == Some(node)).then_some(position)
     }
 }
 
@@ -469,13 +469,13 @@ impl AdmitsTracker {
         for (pos, curve) in prior.curves.iter().enumerate() {
             if let Some(id) = curve.geometry.procedural_construction() {
                 self.curves
-                    .add_stated(id.as_str(), arenas.curves.kept_nodes[pos]);
+                    .add_stated(id.as_str(), index_from_u32(arenas.curves.kept_nodes[pos]));
             }
         }
         for (pos, proc_curve) in prior.procedural_curves.iter().enumerate() {
             self.curves.add_proc(
                 proc_curve.id.as_str(),
-                arenas.procedural_curves.kept_nodes[pos],
+                index_from_u32(arenas.procedural_curves.kept_nodes[pos]),
             );
         }
 
@@ -483,13 +483,13 @@ impl AdmitsTracker {
         for (pos, surface) in prior.surfaces.iter().enumerate() {
             if let Some(id) = surface.geometry.procedural_construction() {
                 self.surfaces
-                    .add_stated(id.as_str(), arenas.surfaces.kept_nodes[pos]);
+                    .add_stated(id.as_str(), index_from_u32(arenas.surfaces.kept_nodes[pos]));
             }
         }
         for (pos, proc_surface) in prior.procedural_surfaces.iter().enumerate() {
             self.surfaces.add_proc(
                 proc_surface.id.as_str(),
-                arenas.procedural_surfaces.kept_nodes[pos],
+                index_from_u32(arenas.procedural_surfaces.kept_nodes[pos]),
             );
         }
     }
@@ -984,13 +984,14 @@ pub(super) fn build(
         if let Some(id) = prior.curves[pos].geometry.procedural_construction() {
             admits_tracker
                 .curves
-                .remove_stated(id.as_str(), arenas.curves.kept_nodes[pos]);
+                .remove_stated(id.as_str(), index_from_u32(arenas.curves.kept_nodes[pos]));
         }
     }
     for pos in layouts.curves.here() {
         let curve = &rows.curves[layouts.curves.at(pos)];
         if let Some(id) = curve.geometry.procedural_construction() {
-            let carrier_node = arenas.curves.keys[kept.curves.row(&arenas.curves, pos)];
+            let carrier_node =
+                index_from_u32(arenas.curves.keys[kept.curves.row(&arenas.curves, pos)]);
             admits_tracker.curves.add_stated(id.as_str(), carrier_node);
         }
     }
@@ -1001,7 +1002,8 @@ pub(super) fn build(
     }
     for pos in layouts.procedural_curves.here() {
         let proc_curve = &rows.procedural_curves[layouts.procedural_curves.at(pos)];
-        let owner_node = arenas.curves.keys[kept.curves.row(&arenas.curves, curve_owners[pos])];
+        let owner_node =
+            index_from_u32(arenas.curves.keys[kept.curves.row(&arenas.curves, curve_owners[pos])]);
         admits_tracker
             .curves
             .add_proc(proc_curve.id.as_str(), owner_node);
@@ -1011,13 +1013,14 @@ pub(super) fn build(
         if let Some(id) = prior.surfaces[pos].geometry.procedural_construction() {
             admits_tracker
                 .surfaces
-                .remove_stated(id.as_str(), arenas.surfaces.kept_nodes[pos]);
+                .remove_stated(id.as_str(), index_from_u32(arenas.surfaces.kept_nodes[pos]));
         }
     }
     for pos in layouts.surfaces.here() {
         let surface = &rows.surfaces[layouts.surfaces.at(pos)];
         if let Some(id) = surface.geometry.procedural_construction() {
-            let carrier_node = arenas.surfaces.keys[kept.surfaces.row(&arenas.surfaces, pos)];
+            let carrier_node =
+                index_from_u32(arenas.surfaces.keys[kept.surfaces.row(&arenas.surfaces, pos)]);
             admits_tracker
                 .surfaces
                 .add_stated(id.as_str(), carrier_node);
@@ -1030,8 +1033,9 @@ pub(super) fn build(
     }
     for pos in layouts.procedural_surfaces.here() {
         let proc_surface = &rows.procedural_surfaces[layouts.procedural_surfaces.at(pos)];
-        let owner_node =
-            arenas.surfaces.keys[kept.surfaces.row(&arenas.surfaces, surface_owners[pos])];
+        let owner_node = index_from_u32(
+            arenas.surfaces.keys[kept.surfaces.row(&arenas.surfaces, surface_owners[pos])],
+        );
         admits_tracker
             .surfaces
             .add_proc(proc_surface.id.as_str(), owner_node);
@@ -1042,7 +1046,9 @@ pub(super) fn build(
             let id = rows.procedural_curves[layouts.procedural_curves.at(pos)]
                 .id
                 .as_str();
-            let owner_node = arenas.curves.keys[kept.curves.row(&arenas.curves, curve_owners[pos])];
+            let owner_node = index_from_u32(
+                arenas.curves.keys[kept.curves.row(&arenas.curves, curve_owners[pos])],
+            );
             admits_tracker.curves.stated_matches(id, owner_node)
         })
         && layouts.curves.here().all(|pos| {
@@ -1067,8 +1073,9 @@ pub(super) fn build(
             let id = rows.procedural_surfaces[layouts.procedural_surfaces.at(pos)]
                 .id
                 .as_str();
-            let owner_node =
-                arenas.surfaces.keys[kept.surfaces.row(&arenas.surfaces, surface_owners[pos])];
+            let owner_node = index_from_u32(
+                arenas.surfaces.keys[kept.surfaces.row(&arenas.surfaces, surface_owners[pos])],
+            );
             admits_tracker.surfaces.stated_matches(id, owner_node)
         })
         && layouts.surfaces.here().all(|pos| {

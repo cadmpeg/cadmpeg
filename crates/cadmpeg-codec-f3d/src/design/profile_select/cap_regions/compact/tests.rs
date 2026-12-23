@@ -26,13 +26,15 @@ fn lateral_ellipse_certificate_bounds_the_complete_carrier_and_its_projection() 
             surface: 1,
             origin: Point3::new(0.0, 0.0, 0.0),
             normal: Vector3::new(0.0, 1.0, 0.0),
-        }],
+        }]
+        .into(),
         surface_cylinders: vec![AsmHistoricalCylinder {
             surface: 2,
             origin: Point3::new(0.0, 0.0, -2.0),
             axis: Vector3::new(0.0, 0.8, 0.6),
             radius: 1.0,
-        }],
+        }]
+        .into(),
         face_surfaces: vec![
             AsmHistoricalCarrierBinding {
                 entity: 11,
@@ -42,7 +44,8 @@ fn lateral_ellipse_certificate_bounds_the_complete_carrier_and_its_projection() 
                 entity: 12,
                 carrier: 2,
             },
-        ],
+        ]
+        .into(),
         face_loops: vec![
             AsmHistoricalRelation {
                 owner_ref: 11,
@@ -52,7 +55,8 @@ fn lateral_ellipse_certificate_bounds_the_complete_carrier_and_its_projection() 
                 owner_ref: 12,
                 member_refs: vec![10],
             },
-        ],
+        ]
+        .into(),
         coedge_topology: [(21, 20), (22, 10)]
             .into_iter()
             .map(|(coedge, owner_loop)| AsmHistoricalCoedge {
@@ -572,7 +576,8 @@ fn crossing_cylinders(radius: f64) -> AsmHistoricalTopology {
                 axis: Vector3::new(0.0, 1.0, 0.0),
                 radius: 2.0,
             },
-        ],
+        ]
+        .into(),
         face_surfaces: vec![
             AsmHistoricalCarrierBinding {
                 entity: 11,
@@ -582,7 +587,8 @@ fn crossing_cylinders(radius: f64) -> AsmHistoricalTopology {
                 entity: 12,
                 carrier: 2,
             },
-        ],
+        ]
+        .into(),
         face_loops: vec![
             AsmHistoricalRelation {
                 owner_ref: 11,
@@ -592,7 +598,8 @@ fn crossing_cylinders(radius: f64) -> AsmHistoricalTopology {
                 owner_ref: 12,
                 member_refs: vec![10],
             },
-        ],
+        ]
+        .into(),
         coedge_topology: [(21, 20), (22, 10)]
             .into_iter()
             .map(|(coedge, owner_loop)| AsmHistoricalCoedge {

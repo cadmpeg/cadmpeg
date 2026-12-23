@@ -162,12 +162,14 @@ fn work_point_vertex_recipe_resolves_common_historical_vertex() {
             relation(10, vec![110]),
             relation(11, vec![111]),
             relation(12, vec![112]),
-        ],
+        ]
+        .into(),
         loop_coedges: vec![
             relation(110, vec![1000, 1001, 1002]),
             relation(111, vec![1003, 1004, 1005]),
             relation(112, vec![1006, 1007, 1008]),
-        ],
+        ]
+        .into(),
         coedge_topology: vec![
             coedge(1000, 110, 2000),
             coedge(1001, 110, 2001),
@@ -178,7 +180,8 @@ fn work_point_vertex_recipe_resolves_common_historical_vertex() {
             coedge(1006, 112, 2006),
             coedge(1007, 112, 2007),
             coedge(1008, 112, 2008),
-        ],
+        ]
+        .into(),
         edge_vertices: vec![
             edge(2000, 40, 41),
             edge(2001, 41, 42),
@@ -189,15 +192,18 @@ fn work_point_vertex_recipe_resolves_common_historical_vertex() {
             edge(2006, 40, 45),
             edge(2007, 45, 46),
             edge(2008, 46, 40),
-        ],
+        ]
+        .into(),
         vertex_points: vec![AsmHistoricalCarrierBinding {
             entity: 40,
             carrier: 50,
-        }],
+        }]
+        .into(),
         point_positions: vec![AsmHistoricalPoint {
             point: 50,
             position: Point3::new(40.0, 30.0, 0.0),
-        }],
+        }]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
     let history = crate::test_support::history::history(
@@ -410,6 +416,7 @@ fn a_three_point_plane_that_its_frame_does_not_name_needs_a_checked_resolution()
                     .unwrap(),
                 ),
                 input_selections: None,
+                work_plane_entity: None,
             });
         }
         scope
@@ -442,12 +449,14 @@ fn a_three_point_plane_that_its_frame_does_not_name_needs_a_checked_resolution()
             relation(10, vec![110]),
             relation(11, vec![111]),
             relation(12, vec![112]),
-        ],
+        ]
+        .into(),
         loop_coedges: vec![
             relation(110, vec![1000, 1001, 1002]),
             relation(111, vec![1003, 1004, 1005]),
             relation(112, vec![1006, 1007, 1008]),
-        ],
+        ]
+        .into(),
         coedge_topology: vec![
             coedge(1000, 110, 2000),
             coedge(1001, 110, 2001),
@@ -458,7 +467,8 @@ fn a_three_point_plane_that_its_frame_does_not_name_needs_a_checked_resolution()
             coedge(1006, 112, 2006),
             coedge(1007, 112, 2007),
             coedge(1008, 112, 2008),
-        ],
+        ]
+        .into(),
         edge_vertices: vec![
             edge(2000, 40, 41),
             edge(2001, 41, 42),
@@ -469,15 +479,18 @@ fn a_three_point_plane_that_its_frame_does_not_name_needs_a_checked_resolution()
             edge(2006, 40, 45),
             edge(2007, 45, 46),
             edge(2008, 46, 40),
-        ],
+        ]
+        .into(),
         vertex_points: vec![AsmHistoricalCarrierBinding {
             entity: 40,
             carrier: 50,
-        }],
+        }]
+        .into(),
         point_positions: vec![AsmHistoricalPoint {
             point: 50,
             position: Point3::new(40.0, 30.0, 0.0),
-        }],
+        }]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
     let history = crate::test_support::history::history(

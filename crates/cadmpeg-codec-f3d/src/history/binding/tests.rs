@@ -896,10 +896,28 @@ fn touched_saved_container_falls_back() {
     let mut a = fixture();
     a.insert(30, refs(30, "edge", &[(3, 15), (5, 15), (8, 17)]));
     let mut b = a.clone();
-    // Editing the saved free edge itself requires a full re-decode.
+    // Editing the saved free edge re-adds it and falls back to a full re-decode.
     set_ref(&mut b, 30, 5, 25);
     let stats = compare_step(&a, &b, &Slots::from([30]), Some(40));
     assert_eq!(stats.fallbacks.get("saved-free-containers"), Some(&1));
+}
+
+#[test]
+fn deleted_saved_free_edge_stays_incremental() {
+    let mut a = fixture();
+    a.insert(30, refs(30, "edge", &[(3, 15), (5, 15), (8, 17)]));
+    let mut b = a.clone();
+    b.remove(&30);
+    let stats = compare_step(&a, &b, &Slots::from([30]), Some(40));
+    assert_eq!(stats.fallbacks.get("saved-free-containers"), None);
+    assert!(
+        stats
+            .fallbacks
+            .keys()
+            .all(|reason| *reason == "container-complex-decode"),
+        "{:?}",
+        stats.fallbacks
+    );
 }
 
 #[test]

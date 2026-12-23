@@ -54,6 +54,7 @@ jobs:
       rust: ${{ steps.scope.outputs.rust }}
       fuzz: ${{ steps.scope.outputs.fuzz }}
       codec_scope: ${{ steps.scope.outputs.codec_scope }}
+      test_shards: ${{ steps.scope.outputs.test_shards }}
       sldprt_cli: ${{ steps.scope.outputs.sldprt_cli }}
       step_cli: ${{ steps.scope.outputs.step_cli }}
       schema: ${{ steps.scope.outputs.schema }}
@@ -189,6 +190,9 @@ jobs:
           # from the two registries. --check re-renders and compares byte for
           # byte, so a registry edit without a re-render fails here.
           python3 scripts/render-format-support.py --check
+          # Keep committed `corpus/` fixtures within the size budget; bulk
+          # datasets and systematic control sets live in `cadmpeg/corpus`.
+          python3 scripts/check-corpus-budget.py
           CHECKS
           if [ "$PROSE_ONLY" = true ]; then
             launch <<'CHECKS'
@@ -282,16 +286,23 @@ jobs:
           fi
           [ "$lint" = 0 ] && [ "$format" = 0 ]
 
-  test:
+  # A change to one codec runs two shards on separate runners: the codec's unit
+  # tests, and everything else. Any wider change runs one `workspace` shard.
+  test-shards:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result != 'cancelled' && (needs.changes.result != 'success' || (needs.changes.outputs.rust == 'true' && github.event.pull_request.draft != true)) }}
-    name: test (stable)
+    name: ${{ matrix.shard }} tests (stable)
     env:
       CI_PACKAGES: ${{ needs.changes.outputs.packages }}
       CI_FULL: ${{ needs.changes.outputs.full }}
       CI_CODEC_FEATURES: ${{ needs.changes.outputs.codec_scope }}
+      CI_TEST_SHARD: ${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.changes.outputs.test_shards || '["workspace"]') }}
     steps:
       - name: Require valid gate selection
         shell: bash
@@ -309,17 +320,43 @@ jobs:
       - name: Cache cargo registry and target
         # The only stable job that writes the shared cache. It builds the
         # widest set of dependencies, and concurrent writers of one key make
-        # every loser log a conflict.
+        # every loser log a conflict. The `codec` shard builds a subset of the
+        # `CLI` shard's dependencies and only restores.
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: stable
           prefix-key: v0-rust-${{ steps.profiles.outputs.hash }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard != 'codec' }}
 
       - name: Match cargo's job count to the runner
         uses: ./.github/actions/cargo-job-count
 
+      - name: Key the crates below the codec
+        # A one-codec pull request reuses the crates that crate-saves.yml built
+        # on `main` from the same files. Without such a save the job compiles
+        # them. `main` and the nightly run always do.
+        id: crates
+        if: github.event_name == 'pull_request' && matrix.shard != 'workspace'
+        run: python3 scripts/ci_crate_reuse.py key >> "$GITHUB_OUTPUT"
+
+      - name: Restore the crates below the codec
+        id: saved
+        if: steps.crates.outputs.key
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            target/debug/.fingerprint
+            target/debug/build
+            target/debug/deps
+          key: ${{ steps.crates.outputs.key }}
+
+      - name: Mark the files of the restored crates as unchanged
+        if: steps.saved.outputs.cache-hit == 'true'
+        run: python3 scripts/ci_crate_reuse.py restore
+
       - name: Fetch external Fusion history fixtures
+        # The Fusion codec's unit tests read them.
+        if: matrix.shard != 'CLI'
         continue-on-error: true
         shell: bash
         run: |
@@ -365,12 +402,12 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
-          name: cargo-timing-linux
+          name: cargo-timing-linux-${{ matrix.shard }}
           path: target/cargo-timings/cargo-timing.html
           if-no-files-found: ignore
 
       - name: Inventor CLI evidence tests
-        if: needs.changes.outputs.inventor_cli == 'true'
+        if: needs.changes.outputs.inventor_cli == 'true' && matrix.shard != 'codec'
         # These two tooling tests need the default CLI built by the Rust gate.
         # The static job runs the remaining Python tests without a CLI build.
         run: |
@@ -380,7 +417,7 @@ jobs:
             scripts.test_inventor_evidence.EvidenceTest.test_cli_sweep_is_per_profile_and_deterministic
 
       - name: Bounded IGES decode and round-trip gate
-        if: needs.changes.outputs.iges == 'true'
+        if: needs.changes.outputs.iges == 'true' && matrix.shard != 'codec'
         # Give every synthesized IGES fixture independent decode, validation,
         # conversion, generated-file decode, and generated-file validation
         # deadlines under the unattended resource profile. Use the debug CLI
@@ -398,9 +435,24 @@ jobs:
             --roundtrip
 
       - name: Documentation tests
+        if: matrix.shard != 'codec'
         # Reuses the library builds the Rust gate made; on its own job this
         # would pay for the whole workspace again.
         run: python3 scripts/ci_cargo.py test --doc
+
+  # The branch rule requires this check by name, and GitHub counts a skipped
+  # required check as passed. `always()` keeps the job from being skipped when
+  # a shard fails or the run is cancelled.
+  test:
+    needs: [changes, test-shards]
+    if: ${{ always() && (needs.changes.result != 'success' || (needs.changes.outputs.rust == 'true' && github.event.pull_request.draft != true)) }}
+    name: test (stable)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every test shard to pass
+        shell: bash
+        run: test "${{ needs.changes.result }} ${{ needs.test-shards.result }}" = "success success"
 
   features:
     needs: changes
@@ -709,7 +761,9 @@ jobs:
         run: cargo audit
 
   schedule-alert:
-    needs: [changes, static, lint, test, features, fuzz, msrv, wasm32, cross-platform, audit]
+    # `test-shards`, not `test`: a cancelled run fails `test`, and the alert
+    # ignores a cancelled run.
+    needs: [changes, static, lint, test-shards, features, fuzz, msrv, wasm32, cross-platform, audit]
     if: ${{ always() && github.event_name == 'schedule' }}
     name: report scheduled result
     runs-on: ubuntu-latest

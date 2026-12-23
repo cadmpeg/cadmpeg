@@ -2,6 +2,8 @@
 use super::super::project_dimension_constraints;
 use super::super::EPS_DIMENSION_PROJECTION_LINEAR;
 use super::{exact_pair, ExactPair};
+use crate::design::dimensions::TypedFrameConflicts;
+use crate::design::test_support::typed_annotation_of;
 use crate::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionPresentationFrame,
 };
@@ -14,7 +16,7 @@ fn styled(style: u8) -> Vec<u8> {
 }
 
 /// [`styled`], with the measured value `cm` in the linear measurement.
-fn measured(style: u8, cm: f64) -> Vec<u8> {
+pub(super) fn measured(style: u8, cm: f64) -> Vec<u8> {
     let mut bytes = vec![0; 129];
     bytes[97..105].copy_from_slice(&cm.to_le_bytes());
     bytes.push(style);
@@ -198,6 +200,7 @@ fn a_driven_text_style_makes_the_constraint_driven() {
             &[],
             EPS_DIMENSION_PROJECTION_LINEAR,
         )
+        .0
     };
     for (style, driving) in [(1, Some(false)), (0, None)] {
         for constraints in [
@@ -283,4 +286,114 @@ fn the_parameter_of_a_driven_dimension_states_it_is_driven() {
         driven(&[annotation_of(stream, measured(0, 0.25))], &[]),
         None
     );
+}
+
+#[test]
+fn a_driven_dimension_projects_using_its_frame_measurement_not_its_stale_record() {
+    let ExactPair {
+        stream,
+        placement,
+        parameter,
+        owner,
+        companion,
+        pair,
+        group,
+        mut entities,
+        points,
+        ..
+    } = exact_pair();
+    let flagged = parameter
+        .clone()
+        .with_flags(crate::records::parameters::DesignParameterFlags {
+            driven: true,
+            favorite: false,
+        })
+        .unwrap();
+    // Move the second point so the solved distance is 2.5 mm while the raw
+    // parameter record still holds its stale 2.0 mm literal.
+    entities[1].geometry =
+        crate::design::sketches::SketchGeometry::point(cadmpeg_ir::math::Point2::new(2.5, 0.0))
+            .unwrap();
+    let project = |annotation_frames: &[DesignDimensionAnnotationFrame]| {
+        crate::design::dimensions::project_dimension_constraints(
+            &crate::design::dimensions::DimensionConstraintInputs {
+                placements: std::slice::from_ref(&placement),
+                parameters: std::slice::from_ref(&flagged),
+                owners: std::slice::from_ref(&owner),
+                pairs: std::slice::from_ref(&pair),
+                groups: std::slice::from_ref(&group),
+                annotation_frames,
+                null_pairs: &[],
+                companions: std::slice::from_ref(&companion),
+                recipe_records: &[],
+                points: &points,
+                curves: &[],
+                entities: &entities,
+            },
+            &[],
+            &[],
+            EPS_DIMENSION_PROJECTION_LINEAR,
+        )
+        .0
+    };
+
+    let matched = project(&[annotation_of(stream, measured(1, 0.25))]);
+    assert!(matched.iter().any(|constraint| matches!(
+        constraint.definition,
+        crate::design::sketches::SketchConstraintDefinition::HorizontalDistance { .. }
+    )));
+    let mismatched = project(&[annotation_of(stream, measured(1, 0.30))]);
+    assert!(mismatched.iter().all(|constraint| matches!(
+        constraint.definition,
+        crate::design::sketches::SketchConstraintDefinition::Native { .. }
+    )));
+}
+
+/// A typed-reference frame that measures the solved geometry gives its
+/// parameter the stored driven style also where the relation of the parameter
+/// comes from another frame.
+#[test]
+fn a_typed_frame_gives_its_driven_style_to_the_kept_relation() {
+    let ExactPair {
+        stream,
+        placement,
+        parameter,
+        owner,
+        companion,
+        pair,
+        group,
+        points,
+        entities,
+        ..
+    } = exact_pair();
+    for (style, driving) in [(1, Some(false)), (0, None)] {
+        let frame = typed_annotation_of(stream, measured(style, 0.2));
+        let (constraints, conflicts) = crate::design::dimensions::project_dimension_constraints(
+            &crate::design::dimensions::DimensionConstraintInputs {
+                placements: std::slice::from_ref(&placement),
+                parameters: std::slice::from_ref(&parameter),
+                owners: std::slice::from_ref(&owner),
+                pairs: std::slice::from_ref(&pair),
+                groups: std::slice::from_ref(&group),
+                annotation_frames: std::slice::from_ref(&frame),
+                null_pairs: &[],
+                companions: std::slice::from_ref(&companion),
+                recipe_records: &[],
+                points: &points,
+                curves: &[],
+                entities: &entities,
+            },
+            &[],
+            &[],
+            EPS_DIMENSION_PROJECTION_LINEAR,
+        );
+        assert_eq!(conflicts, TypedFrameConflicts::default(), "style {style}");
+        assert!(
+            !constraints.is_empty()
+                && constraints
+                    .iter()
+                    .all(|constraint| constraint.driving == driving),
+            "style {style}: {constraints:#?}"
+        );
+    }
 }
