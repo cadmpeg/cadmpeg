@@ -594,6 +594,10 @@ axis towards the local y axis. The byte at offset 34 is the direction in
 which the arc runs from the start angle to the end angle: `1` from the local
 x axis towards the local y axis, `0` in the opposite sense. Any other value is
 read as `1` with `sketch.arc-direction-assumed`.
+The design arc runs counterclockwise. An arc with direction `0` states the
+stored end angle as its start angle and the stored start angle as its end
+angle. When the end angle is then below the start angle, the start angle is
+less by whole turns, so that it is below the end angle.
 
 A member of class `CLSID_JBspCurve2d` is a spline curve.
 The `u32` at object offset 18 is the pole count `n`.
