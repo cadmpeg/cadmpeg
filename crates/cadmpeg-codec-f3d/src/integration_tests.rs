@@ -72,6 +72,7 @@ mod fusion_tessellate;
 mod fusion_thin_extrude;
 mod fusion_timeline_state;
 mod fusion_two_sided_extrude;
+mod grounded_occurrences;
 mod history_deltas;
 mod history_scale;
 mod inconsistent_records;
