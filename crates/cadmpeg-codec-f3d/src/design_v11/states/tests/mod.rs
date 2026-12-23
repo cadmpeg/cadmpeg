@@ -509,6 +509,10 @@ fn walk_deleting<'d>(
                 role,
                 current: false,
                 deleted_in: deleted.get(position).copied().flatten(),
+                previous: match kind {
+                    Kind::Bound { previous, .. } | Kind::Ambiguous { previous, .. } => previous,
+                    _ => None,
+                },
                 kind,
             }
         })
@@ -847,7 +851,13 @@ fn run_stopping(
     losses.extend(marked(definition, &histories, &marks));
     let emitted = super::emitted_planned(&planned, &entries, &evaluations);
     losses.extend(poses_assumed(definition, &entries, &planned[..emitted]));
-    losses.extend(holding(definition, &entries, &planned[..emitted]));
+    losses.extend(holding(
+        definition,
+        &entries,
+        &planned[..emitted],
+        &histories,
+        &inferred,
+    ));
     Outcome {
         evaluations,
         carried,
