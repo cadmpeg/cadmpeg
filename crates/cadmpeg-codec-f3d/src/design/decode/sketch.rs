@@ -16,6 +16,7 @@ use crate::bytes::lp_ascii_filtered_view;
 use crate::bytes::lp_u32_bytes_at;
 use crate::bytes::{f64s_at, take_reference, Reference};
 use crate::container::ContainerScan;
+use crate::design::decode::entity_offsets::EntityOffsets;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::design_record_id;
@@ -207,15 +208,18 @@ pub(crate) fn decode_sketch_placements(
     // it. Otherwise a localized Sketch scope belongs to the preceding sketch
     // entity interval: it follows that entity and precedes the next sketch
     // entity in the same stream. Some member-run sketches have no scope.
-    let initial_placements = out.len();
-    for entity in entities.iter().filter(|entity| entity.in_sketch_module()) {
+    let sketch_entities = || entities.iter().filter(|entity| entity.in_sketch_module());
+    let offsets = EntityOffsets::of(sketch_entities());
+    let scope_placed = out
+        .iter()
+        .filter_map(|placement| Some((native_stream(&placement.id)?, placement.entity_id.suffix())))
+        .collect::<HashSet<_>>();
+    let mut member_runs = Vec::new();
+    for entity in sketch_entities() {
         let Some(stream) = native_stream(&entity.id) else {
             continue;
         };
-        if out.iter().take(initial_placements).any(|placement| {
-            native_stream(&placement.id) == Some(stream)
-                && placement.entity_id.suffix() == entity.entity_id.suffix()
-        }) {
+        if scope_placed.contains(&(stream, entity.entity_id.suffix())) {
             continue;
         }
         let Some(entry_name) = stream.strip_prefix(ids::SCHEME_PREFIX) else {
@@ -230,15 +234,7 @@ pub(crate) fn decode_sketch_placements(
         else {
             continue;
         };
-        let next_entity_offset = entities
-            .iter()
-            .filter(|candidate| {
-                candidate.in_sketch_module()
-                    && native_stream(&candidate.id) == Some(stream)
-                    && candidate.byte_offset > entity.byte_offset
-            })
-            .map(|candidate| candidate.byte_offset)
-            .min();
+        let next_entity_offset = offsets.next_after(stream, entity.byte_offset);
         let owner = member_run_sketch_scope(scopes, stream, entity, next_entity_offset);
         if let Some(scope) = owner {
             placement.scope_record_index = Some(scope.record_index);
@@ -249,8 +245,9 @@ pub(crate) fn decode_sketch_placements(
             placement.byte_offset(),
         );
 
-        out.push(placement);
+        member_runs.push(placement);
     }
+    out.extend(member_runs);
     for placement in &mut out {
         let Some(stream) = native_stream(&placement.id) else {
             continue;
