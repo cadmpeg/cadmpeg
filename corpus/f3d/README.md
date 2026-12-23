@@ -169,6 +169,19 @@ Built through the Fusion API in Fusion `2706.1.17` for the removed faces of a `S
 | `shell_two_faces.f3d` | top and bottom | `5280` | 10 | 1 |
 | `shell_two_faces_tangent_chain_off.f3d` | top and bottom, `isTangentChaining = False` | `5280` | 10 | 1 |
 
+### Chamfer reference side
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. Each file has one Chamfer on edges between two plane faces. The box is `40 × 30 × 10 mm` with one corner at the origin. The prism has the triangle `(0, 0)`, `(30, 0)`, `(30, 30)` in `x` and `z` and spans `y = 0..30 mm`. The API read back the setbacks.
+
+| File | Edge | Set | Setbacks |
+| --- | --- | --- | --- |
+| `chamfer_two_distances.f3d` | box, `x = 0, y = 0` | `2 mm` and `4 mm` | `2 mm` on `x = 0`, `4 mm` on `y = 0` |
+| `chamfer_mixed_sets.f3d` | box, `x = 0, y = 0` | `1 mm` equal | `1 mm` on both faces |
+| | box, `x = 40, y = 0` | `1 mm` and `2 mm` | `1 mm` on `y = 0`, `2 mm` on `x = 40` |
+| | box, `x = 40, y = 30` | `2 mm` and `30°` | `2 mm` on `x = 40`, `1.1547 mm` on `y = 30` |
+| `chamfer_distance_angle_reversed.f3d` | box, `y = 0, z = 10` | `3 mm` and `30°`, reversed | `3 mm` on `y = 0`, `1.7321 mm` on `z = 10` |
+| `chamfer_distance_angle_oblique.f3d` | prism, `x = 30, z = 30`, faces at `45°` | `2 mm` and `30°`, reversed | `2 mm` on `x = 30`, `1.0353 mm` on the inclined face |
+
 ### Coils
 
 Placed through the Fusion UI in Fusion `2706.1.17`, type `Revolution and Height`, angle `0°`, circular `2 mm` section on center.

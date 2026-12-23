@@ -2116,6 +2116,26 @@ impl<'a> Read<'a> {
         input(state, slot)
     }
 
+    /// Whether the records show without an assumption that `group` selects one
+    /// edge of the state before the feature, and that edge is plain
+    /// ([`DesignInputEntity::plain_edge`]).
+    pub(super) fn one_plain_edge(
+        scope: &'a DesignParameterScope,
+        group: &DesignConstructionOperandGroup,
+    ) -> bool {
+        let Some(selected) = &group.selected else {
+            return false;
+        };
+        let ([_], [slot]) = (group.members(), selected.slots.as_slice()) else {
+            return false;
+        };
+        selected.entity == DesignGroupEntity::Edge
+            && !selected.inferred
+            && scope.previous_history_state_id() == Some(selected.state_id)
+            && Self::input(scope, selected.state_id, selected.entity, *slot)
+                .is_some_and(|edge| edge.plain_edge)
+    }
+
     /// The face slot that the face selection of the Hole `scope` at `record`
     /// names in the state before the Hole, with whether its placement supplies it.
     pub(super) fn hole_start_face(
@@ -2534,6 +2554,7 @@ mod tests {
                 slot: 7,
                 witness: Witness::default(),
                 reversed: false,
+                plain_edge: false,
             }],
         )];
         let mut missing = stored.clone();
@@ -2632,6 +2653,7 @@ mod tests {
                 slot: 7,
                 witness: Witness::default(),
                 reversed: false,
+                plain_edge: false,
             }],
         )];
         let mut document = Document::new([stored]);
