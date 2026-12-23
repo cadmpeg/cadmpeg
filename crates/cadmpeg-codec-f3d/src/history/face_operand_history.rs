@@ -75,9 +75,65 @@ enum RecipeReading {
     /// feature their first Design reference names, and its nodes bind one
     /// complete face boundary one to one.
     FeatureSide,
-    /// Its nodes bind no complete face boundary, and its first prefix operand
-    /// names one face.
-    OwnName,
+}
+
+/// A face that an operand selects because the first prefix operand of its
+/// recipe names it.
+pub(crate) struct OwnNameFace {
+    pub(crate) operand: String,
+    pub(crate) face: i64,
+}
+
+impl OwnNameFace {
+    /// Drop the face of `operand` from `held`, where another rule confirms or
+    /// charges the selection.
+    pub(crate) fn settle(held: &mut Vec<Self>, operand: &str) {
+        held.retain(|own| own.operand != operand);
+    }
+
+    /// The losses of the faces of `held` that `operands` still select.
+    pub(crate) fn charge(
+        held: &[Self],
+        operands: &[crate::records::topology::face::DesignFaceOperand],
+    ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+        if held.is_empty() {
+            return Vec::new();
+        }
+        let selected = operands
+            .iter()
+            .map(|operand| (operand.id.as_str(), operand.resolved_face_slots.as_slice()))
+            .collect::<HashMap<_, _>>();
+        held.iter()
+            .filter(|own| selected.get(own.operand.as_str()) == Some(&&[own.face][..]))
+            .map(|own| crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
+                "Face operand {} binds no complete counted boundary and selects preceding face {}, the one that the first prefix operand of its recipe names.",
+                own.operand, own.face
+            )))
+            .collect()
+    }
+}
+
+/// The losses of the face-operand binding, and the faces that recipes name,
+/// which a later step can still confirm or replace.
+#[derive(Default)]
+pub(crate) struct FaceOperandLosses {
+    pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    pub(crate) own_names: Vec<OwnNameFace>,
+}
+
+/// Select `face`, the one that the first prefix operand of the recipe of
+/// `operand` names.
+fn select_own_face(
+    operand: &mut crate::records::topology::face::DesignFaceOperand,
+    face: i64,
+    withdrawals: &mut super::fallback_face::Withdrawals,
+) {
+    operand.resolved_face_slots = vec![face];
+    operand.resolved_active_face = None;
+    withdrawals.own_names.push(OwnNameFace {
+        operand: operand.id.clone(),
+        face,
+    });
 }
 
 fn select_recipe_face(
@@ -102,10 +158,6 @@ fn select_recipe_face(
         )),
         RecipeReading::FeatureSide => crate::loss::F3dLossCode::FeatureFaceRecipeFeatureSideAssumed.note(format!(
             "Face operand {} selects preceding face {face} by a complete counted boundary whose untagged prefix operands bind the faces of the feature they name.",
-            operand.id
-        )),
-        RecipeReading::OwnName => crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
-            "Face operand {} binds no complete counted boundary and selects preceding face {face}, the one that the first prefix operand of its recipe names.",
             operand.id
         )),
     };
@@ -588,12 +640,13 @@ impl FaceOperandPlan<'_> {
         scopes: &[crate::records::feature::scope::DesignParameterScope],
         histories: &[AsmHistory],
         scope_histories: &HashMap<String, String>,
-    ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError> {
+    ) -> Result<FaceOperandLosses, cadmpeg_core::CodecError> {
         let mut first_error = None;
         let mut withdrawals = super::fallback_face::Withdrawals::default();
         for batch in results {
             withdrawals.losses.extend(batch.withdrawals.losses);
             withdrawals.faces.extend(batch.withdrawals.faces);
+            withdrawals.own_names.extend(batch.withdrawals.own_names);
             if let Some((position, error)) = batch.first_error {
                 keep_first_error(&mut first_error, position, error);
             }
@@ -610,7 +663,10 @@ impl FaceOperandPlan<'_> {
             scope_histories,
             &mut withdrawals,
         )?;
-        Ok(withdrawals.losses)
+        Ok(FaceOperandLosses {
+            losses: withdrawals.losses,
+            own_names: withdrawals.own_names,
+        })
     }
 }
 
@@ -649,14 +705,19 @@ pub(crate) fn bind_face_operand_history_candidates(
             );
         },
     );
-    plan.finish(
+    let FaceOperandLosses {
+        mut losses,
+        own_names,
+    } = plan.finish(
         decode,
         results,
         operands,
         scopes,
         histories.get(),
         scope_histories,
-    )
+    )?;
+    losses.extend(OwnNameFace::charge(&own_names, operands));
+    Ok(losses)
 }
 
 fn bind_offset_face_motion(
@@ -927,7 +988,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         if let Some(face) = recipe_face {
             select_recipe_face(operand, face, reading, withdrawals);
         } else if let Some(face) = own_face {
-            select_recipe_face(operand, face, RecipeReading::OwnName, withdrawals);
+            select_own_face(operand, face, withdrawals);
         }
         if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace {
             select_removed_face(operand, None, withdrawals);
@@ -1288,8 +1349,7 @@ let mut groups=matching_groups();
     if let Some(face) = recipe_face {
         select_recipe_face(operand, face, reading, withdrawals);
     } else if let Some(face) = own_face.filter(|face| operand.resolved_face_slots != [*face]) {
-        select_recipe_face(operand, face, RecipeReading::OwnName, withdrawals);
-        operand.resolved_active_face = None;
+        select_own_face(operand, face, withdrawals);
     }
     if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace {
         let deleted = face_deletions_across_state_chain(history, state, previous_state_id);
@@ -1307,7 +1367,7 @@ let mut groups=matching_groups();
                         .is_some_and(|deleted| deleted.contains(face))
                 });
             if let Some(face) = named {
-                select_recipe_face(operand, face, RecipeReading::OwnName, withdrawals);
+                select_own_face(operand, face, withdrawals);
             }
         }
     }
@@ -1400,6 +1460,7 @@ let mut groups=matching_groups();
         {
             operand.resolved_face_slots = vec![face];
             operand.resolved_active_face = None;
+            OwnNameFace::settle(&mut withdrawals.own_names, &operand.id);
         }
     }
 

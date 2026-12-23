@@ -10,6 +10,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::face_operand_history::OwnNameFace;
 use super::face_recipe::{own_name::named_faces, FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use super::output_chain::OutputChain;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
@@ -24,6 +25,8 @@ use crate::records::topology::{
 pub(crate) struct Inputs<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
     pub(crate) operands: &'a mut [DesignFaceOperand],
+    /// The faces that the recipes of operands name, not charged yet.
+    pub(crate) own_names: &'a mut Vec<OwnNameFace>,
     pub(crate) histories: &'a [AsmHistory],
     pub(crate) scope_histories: &'a HashMap<String, String>,
     pub(crate) linear_tolerance: f64,
@@ -256,13 +259,14 @@ fn reconciled(
     });
     if let Some(slot) = sole_retained {
         if selected == Some(slot) {
+            OwnNameFace::settle(input.own_names, &operand.id);
             return Ok(None);
         }
-        // The history binding charges a face that it selects by its name.
         if selected.is_none() && (named.len() == 1 || own == Some(slot)) {
             if contradicting.is_some()
                 && (recipes.is_some() || !FaceRecipeIndex::new(&before).binds_face(operand, slot))
             {
+                OwnNameFace::settle(input.own_names, &operand.id);
                 losses.push(assumed(&format!("preceding face {slot}")));
             }
             return Ok(None);
@@ -273,6 +277,7 @@ fn reconciled(
             )));
         }
     }
+    OwnNameFace::settle(input.own_names, &operand.id);
     let selected = selected.or_else(|| {
         let slot = match &recipes {
             Some(recipes) => own.or_else(|| {

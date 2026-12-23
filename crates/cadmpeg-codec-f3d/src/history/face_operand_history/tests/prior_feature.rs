@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::{
-    bind_historical_face_operand_candidates, FaceOperandCaches, FaceOperandTransition,
+    bind_historical_face_operand_candidates, FaceOperandCaches, FaceOperandTransition, OwnNameFace,
 };
 use crate::history::fallback_face::Withdrawals;
 use crate::history_records::{AsmDeltaState, AsmHistoricalPersistentSubentityTag, AsmHistory};
@@ -239,9 +239,11 @@ pub(super) fn transition_case(
         &mut withdrawals,
     )
     .unwrap();
+    let named = OwnNameFace::charge(&withdrawals.own_names, std::slice::from_ref(&operand));
     let codes = withdrawals
         .losses
         .into_iter()
+        .chain(named)
         .map(|loss| loss.code)
         .collect();
     (operand, codes)

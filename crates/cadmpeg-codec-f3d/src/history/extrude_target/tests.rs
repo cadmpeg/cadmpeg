@@ -2,7 +2,14 @@
 use super::*;
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-use crate::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding};
+use crate::history::face_operand_history::{
+    bind_historical_face_operand_candidates, FaceOperandCaches, FaceOperandTransition,
+};
+use crate::history::fallback_face::Withdrawals;
+use crate::history_records::fast_map::FastMap;
+use crate::history_records::{
+    AsmDeltaState, AsmEntityVersion, AsmHistoricalCarrierBinding, HeldTopologies,
+};
 use crate::records::dimensions::DesignRecipeReference;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::scope::DesignParameterScope;
@@ -160,6 +167,18 @@ fn run_configured(
     terminal_cap: Option<f64>,
     configure: impl FnOnce(&mut Extrusion<'_>, &mut DesignFaceOperand, &mut AsmHistoricalTopology),
 ) -> (Target, Vec<i64>, Vec<LossNote>) {
+    let (target, slots, losses) = run_steps(ambiguous, (cap, terminal_cap), false, configure);
+    (target.unwrap(), slots, losses)
+}
+
+/// Run the target step, after the history binding of the operand where
+/// `history_binding`. The losses are those of both steps.
+fn run_steps(
+    ambiguous: bool,
+    (cap, terminal_cap): (f64, Option<f64>),
+    history_binding: bool,
+    configure: impl FnOnce(&mut Extrusion<'_>, &mut DesignFaceOperand, &mut AsmHistoricalTopology),
+) -> (Option<Target>, Vec<i64>, Vec<LossNote>) {
     let (travel, sketch, scope, group, mut operand) = fixture();
     operand.resolved_active_face = Some(crate::ids::brep_face_id(3465));
     let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()));
@@ -186,20 +205,55 @@ fn run_configured(
         false,
         vec![state(22, after), state(6, before)],
     );
-    let (mut targets, losses) = bind(
+    let histories = [history];
+    let groups = [group];
+    let mut withdrawals = Withdrawals::default();
+    if history_binding {
+        let [current, previous] = histories[0].states() else {
+            panic!("expected two states")
+        };
+        bind_historical_face_operand_candidates(
+            &mut operand,
+            &FaceOperandTransition {
+                scope: &scope,
+                history: &histories[0],
+                state: current,
+                previous,
+                topology: &histories[0].topology(previous).unwrap(),
+                held: &HeldTopologies::new(&histories),
+            },
+            &groups,
+            &FastMap::default(),
+            &mut FaceOperandCaches::default(),
+            &mut withdrawals,
+        )
+        .unwrap();
+    }
+    let Withdrawals {
+        mut losses,
+        mut own_names,
+        ..
+    } = withdrawals;
+    let (mut targets, target_losses) = bind(
         std::slice::from_ref(&extrusion),
         &[sketch],
         &mut Inputs {
-            groups: &[group],
+            groups: &groups,
             operands: std::slice::from_mut(&mut operand),
-            histories: &[history],
+            own_names: &mut own_names,
+            histories: &histories,
             scope_histories: &HashMap::new(),
             linear_tolerance: LINEAR_TOLERANCE,
             angular_tolerance: ANGULAR_TOLERANCE,
         },
     )
     .unwrap();
-    let face = targets.remove(&scope.id).unwrap();
+    losses.extend(OwnNameFace::charge(
+        &own_names,
+        std::slice::from_ref(&operand),
+    ));
+    losses.extend(target_losses);
+    let face = targets.remove(&scope.id);
     (face, operand.resolved_face_slots, losses)
 }
 
@@ -457,6 +511,65 @@ fn run_named_configured(
     })
 }
 
+/// The losses of the history binding and the target step, for a recipe of a
+/// changed boundary that names face 100 at -8. Face 101 lies at `beside`.
+fn losses_of_a_changed_boundary(cap: f64, beside: f64) -> Vec<LossNote> {
+    let (target, slots, losses) = run_steps(
+        false,
+        (20.0, Some(cap)),
+        true,
+        |extrusion, operand, before| {
+            extrusion.travel.start = TravelStart::ProfilePlane;
+            extrusion.travel.reversed = Some(true);
+            extrusion.travel.sides = to_face(0.0);
+            let recipe = crate::test_support::history::changed_boundary_operand();
+            operand.recipe_prefix_bytes = recipe.recipe_prefix_bytes;
+            operand.recipe_references = recipe.recipe_references;
+            operand.recipe_program = recipe.recipe_program;
+            operand.recipe_nodes = recipe.recipe_nodes;
+            *before = crate::test_support::history::tetrahedron_topology();
+            before.faces.clear();
+            before.surfaces.clear();
+            add_plane(before, 3465, 20.0);
+            for (face, z) in [(100, -8.0), (101, beside), (102, 5.0), (103, 6.0)] {
+                add_plane(before, face, z);
+                before
+                    .persistent_subentity_tags
+                    .push(crate::test_support::history::face_name_tag(
+                        face,
+                        &format!("face{}", face - 100),
+                        &[face - 100],
+                    ));
+            }
+        },
+    );
+    assert_eq!(slots, [100]);
+    assert!(target.is_none());
+    losses
+}
+
+#[test]
+fn a_stored_cap_settles_the_face_that_the_history_binding_takes_by_its_name() {
+    let losses = losses_of_a_changed_boundary(-8.0, 4.0);
+    assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn a_named_face_without_an_agreeing_cap_is_charged_once() {
+    for (cap, text) in [
+        (30.0, "binds no complete counted boundary"),
+        (-12.0, "a stored cap agrees with face 101"),
+    ] {
+        let losses = losses_of_a_changed_boundary(cap, -12.0);
+        assert_eq!(losses.len(), 1, "{losses:?}");
+        assert_eq!(
+            losses[0].code.local_code(),
+            "feature.face-recipe-own-name-assumed"
+        );
+        assert!(losses[0].message.contains(text), "{losses:?}");
+    }
+}
+
 #[test]
 fn a_kept_face_of_several_named_faces_is_an_assumption() {
     for (other, cap) in [(-8.0, 30.0), (-8.0, -8.0), (-5.0, 30.0)] {
@@ -625,6 +738,7 @@ fn a_target_cap_from_an_earlier_link_of_the_state_chain_selects_the_recipe_face(
         &mut Inputs {
             groups: &[group],
             operands: std::slice::from_mut(&mut operand),
+            own_names: &mut Vec::new(),
             histories: &[history],
             scope_histories: &HashMap::new(),
             linear_tolerance: LINEAR_TOLERANCE,

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::OwnNameFace;
 use super::prior_feature::{deletion_case, transition_case};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignFeatureKind;
@@ -84,4 +85,23 @@ fn a_delete_face_takes_the_named_face_that_the_operation_deletes() {
     let (operand, losses) = case(101);
     assert!(operand.resolved_face_slots.is_empty());
     assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn a_named_face_is_charged_only_where_its_operand_still_selects_it() {
+    let mut operand = changed_boundary_operand();
+    let mut held = vec![OwnNameFace {
+        operand: operand.id.clone(),
+        face: 100,
+    }];
+    let mut charges = |selected: &[i64]| {
+        operand.resolved_face_slots = selected.to_vec();
+        OwnNameFace::charge(&held, std::slice::from_ref(&operand)).len()
+    };
+    assert_eq!(charges(&[100]), 1);
+    assert_eq!(charges(&[101]), 0);
+    assert_eq!(charges(&[]), 0);
+    operand.resolved_face_slots = vec![100];
+    OwnNameFace::settle(&mut held, &operand.id);
+    assert!(OwnNameFace::charge(&held, std::slice::from_ref(&operand)).is_empty());
 }

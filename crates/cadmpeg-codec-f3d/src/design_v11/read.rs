@@ -1436,9 +1436,12 @@ impl<'a> Read<'a> {
             .iter()
             .map(|member| member.value)
             .collect::<Vec<_>>();
-        let operands = self.direct_faces(scope).to_vec();
         let topology = history.topology(before)?;
         let slots = if by_name {
+            let operands = members
+                .iter()
+                .filter_map(|member| self.face(scope, *member))
+                .collect::<Vec<_>>();
             crate::history::face_motion::binding::named(
                 &members, history, state, before, &topology, &operands,
             )
@@ -1450,7 +1453,7 @@ impl<'a> Read<'a> {
                 history,
                 state,
                 before,
-                &operands,
+                self.direct_faces(scope),
             )
         }?;
         Some(
