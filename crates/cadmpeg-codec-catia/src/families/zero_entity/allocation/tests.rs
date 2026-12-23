@@ -4,13 +4,14 @@ use crate::test_support::test_zero_entity::zero_entity_allocation_stream;
 
 fn topology(bytes: &[u8]) -> Option<AllocationTopology> {
     crate::test_support::with_service_context(|ctx| {
-        let runs = records::zero_entity_support_runs_in_range(
+        let framed = records::zero_entity_records_in_range(bytes, 0..bytes.len());
+        let runs = records::zero_entity_support_runs_from_records(
             ctx,
             bytes,
-            0..bytes.len(),
+            &framed,
             &mut crate::nurbs::LaneRefusals::new(),
         )?;
-        parse(bytes, 0..bytes.len(), &runs)
+        parse(bytes, &framed, &runs)
     })
     .expect("bounded allocation fixture")
 }
