@@ -725,6 +725,19 @@ fn decodes_local_system_suffix_frames_without_an_axial_envelope() {
         |ctx| cylinder.has_inline_non_plane_local_system_suffix(ctx)
     )
     .expect("check that the surface has an inline non-plane local system suffix"));
+
+    let compact_rotation = [
+        0x18, 0x0f, 0x18, 0xe5, 0x10, 0xe4, 0x18, 0xe4, 0x18, 0x2f, 0x10, 0x00, 0x2f, 0x14, 0x00,
+    ];
+    let cone =
+        parameter_records(&local_system_suffix_row(0x25, &compact_rotation, &[0x0f])).remove(0);
+    let cone_frame = cone
+        .positional_cone_frame()
+        .expect("compact rotation local-system suffix cone");
+    assert_eq!(cone_frame.frame().origin(), [0.0, 4.0, 5.0]);
+    assert_eq!(cone_frame.frame().axis(), [0.0, -1.0, 0.0]);
+    assert_eq!(cone_frame.frame().ref_direction(), [0.0, 0.0, -1.0]);
+    assert_eq!(cone_frame.half_angle.get().get(), 1.0);
 }
 
 #[test]

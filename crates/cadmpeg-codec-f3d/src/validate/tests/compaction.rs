@@ -25,7 +25,10 @@ fn compacted_validation_with_source_image_still_rejects_surviving_errors() {
             .is_some(),
         "default decode retains inline source_image"
     );
-    let namespace = ir.native.namespace("f3d").expect("f3d native namespace");
+    let namespace = ir
+        .native
+        .namespace_any("f3d")
+        .expect("f3d native namespace");
     assert!(
         crate::native::F3dNative::is_namespace_compacted(namespace),
         "default decode produces a compacted namespace"
@@ -49,8 +52,13 @@ fn compacted_validation_with_source_image_still_rejects_surviving_errors() {
     };
 
     let findings = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native_with_source(ctx, &ir, Some(&fidelity))
-            .expect("validate compacted native namespace with retained source image")
+        crate::validate::validate_native_with_source(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &ir,
+            Some(&fidelity),
+        )
+        .expect("validate compacted native namespace with retained source image")
     });
     assert!(
         findings.iter().any(|finding| {
@@ -73,7 +81,10 @@ fn compacted_validation_requires_inline_source_image_to_skip_omitted_checks() {
         )
         .expect("default F3D decode");
     let (ir, _, fidelity) = decoded.into_parts();
-    let namespace = ir.native.namespace("f3d").expect("f3d native namespace");
+    let namespace = ir
+        .native
+        .namespace_any("f3d")
+        .expect("f3d native namespace");
     assert!(crate::native::F3dNative::is_namespace_compacted(namespace));
 
     // None and Digest-only stubs do not grant compaction skips.
@@ -115,27 +126,42 @@ fn compacted_validation_requires_inline_source_image_to_skip_omitted_checks() {
     let mut without_source = ir;
     without_source
         .native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .arenas_mut()
         .retain(|name, _| !crate::native::F3dNative::is_never_linked_source_backed(name.as_str()));
     let ns_no_source = without_source
         .native
-        .namespace("f3d")
+        .namespace_any("f3d")
         .expect("f3d native namespace");
     assert!(crate::native::F3dNative::is_namespace_compacted(
         ns_no_source
     ));
     let findings_no_source = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native_with_source(ctx, &without_source, None)
-            .expect("validate without source image")
+        crate::validate::validate_native_with_source(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &without_source,
+            None,
+        )
+        .expect("validate without source image")
     });
     let findings_digest_only = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native_with_source(ctx, &without_source, Some(&digest_only))
-            .expect("validate with digest-only source image")
+        crate::validate::validate_native_with_source(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &without_source,
+            Some(&digest_only),
+        )
+        .expect("validate with digest-only source image")
     });
     let findings_with_source = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native_with_source(ctx, &without_source, Some(&fidelity))
-            .expect("validate with source image")
+        crate::validate::validate_native_with_source(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &without_source,
+            Some(&fidelity),
+        )
+        .expect("validate with source image")
     });
     assert_eq!(findings_no_source, findings_digest_only);
     assert!(
@@ -163,7 +189,9 @@ fn compacted_validation_with_source_image_still_rejects_invalid_sketch_relations
         .expect("default F3D decode");
     let (mut ir, _, fidelity) = decoded.into_parts();
     assert!(crate::native::F3dNative::is_namespace_compacted(
-        ir.native.namespace("f3d").expect("f3d native namespace")
+        ir.native
+            .namespace_any("f3d")
+            .expect("f3d native namespace")
     ));
 
     let mutated_id = {
@@ -180,8 +208,13 @@ fn compacted_validation_with_source_image_still_rejects_invalid_sketch_relations
     };
 
     let findings = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native_with_source(ctx, &ir, Some(&fidelity))
-            .expect("validate compacted native namespace with retained source image")
+        crate::validate::validate_native_with_source(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &ir,
+            Some(&fidelity),
+        )
+        .expect("validate compacted native namespace with retained source image")
     });
     assert!(
         findings.iter().any(|finding| {
@@ -204,7 +237,10 @@ fn compacted_pipe_validation_without_source_image_loads_and_reports_surviving_fi
         )
         .expect("default Pipe F3D decode");
     let (mut ir, _, fidelity) = decoded.into_parts();
-    let namespace = ir.native.namespace("f3d").expect("f3d native namespace");
+    let namespace = ir
+        .native
+        .namespace_any("f3d")
+        .expect("f3d native namespace");
     assert!(
         crate::native::F3dNative::is_namespace_compacted(namespace),
         "default Pipe decode produces a compacted namespace"
@@ -238,8 +274,13 @@ fn compacted_pipe_validation_without_source_image_loads_and_reports_surviving_fi
         .expect("insert digest-only record");
 
     let findings_with_source = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native_with_source(ctx, &ir, Some(&fidelity))
-            .expect("validate Pipe with source image")
+        crate::validate::validate_native_with_source(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            &ir,
+            Some(&fidelity),
+        )
+        .expect("validate Pipe with source image")
     });
     assert!(
         findings_with_source.iter().all(|f| {
@@ -267,8 +308,13 @@ fn compacted_pipe_validation_without_source_image_loads_and_reports_surviving_fi
 
     for (label, source_opt) in [("none", None), ("digest-only", Some(&digest_only))] {
         let findings = crate::test_support::with_decode_context(|ctx| {
-            crate::validate::validate_native_with_source(ctx, &ir, source_opt)
-                .expect("validate Pipe without inline source image")
+            crate::validate::validate_native_with_source(
+                ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+                &ir,
+                source_opt,
+            )
+            .expect("validate Pipe without inline source image")
         });
         assert!(
             findings.iter().all(|f| {
@@ -284,4 +330,59 @@ fn compacted_pipe_validation_without_source_image_loads_and_reports_surviving_fi
             "expected surviving-arena finding for mutated parameter owner ({label}), got {findings:#?}"
         );
     }
+}
+
+#[test]
+fn f3z_member_retaining_standalone_only_arena_stays_compacted() {
+    crate::test_support::with_decode_context(|ctx| {
+        let mut member_only = cadmpeg_ir::NativeNamespace::default();
+        member_only
+            .set_arena(
+                ctx,
+                "body_visibilities",
+                &[cadmpeg_core::json!({
+                    "id": "f3d:member-a@body:visibility#0"
+                })],
+            )
+            .expect("insert member standalone-only record");
+        assert!(crate::native::F3dNative::is_namespace_compacted(
+            &member_only
+        ));
+        assert!(crate::validate::has_compacted_member(&member_only));
+
+        let mut with_root = member_only.clone();
+        with_root
+            .set_arena(
+                ctx,
+                "body_visibilities",
+                &[
+                    cadmpeg_core::json!({
+                        "id": "f3d:member-a@body:visibility#0"
+                    }),
+                    cadmpeg_core::json!({
+                        "id": "f3d:body:visibility#0"
+                    }),
+                ],
+            )
+            .expect("insert root standalone-only record");
+        assert!(!crate::native::F3dNative::is_namespace_compacted(
+            &with_root
+        ));
+        assert!(crate::validate::has_compacted_member(&with_root));
+
+        let mut mixed_members = member_only;
+        mixed_members
+            .set_arena(
+                ctx,
+                "cam_parameters",
+                &[cadmpeg_core::json!({
+                    "id": "f3d:member-b@cam:parameter#0"
+                })],
+            )
+            .expect("insert non-standalone never-linked member record");
+        assert!(!crate::native::F3dNative::is_namespace_compacted(
+            &mixed_members
+        ));
+        assert!(crate::validate::has_compacted_member(&mixed_members));
+    });
 }

@@ -152,6 +152,8 @@ pub(crate) struct Projection {
     pub(crate) added: usize,
     pub(crate) design: Design,
     pub(crate) root: Option<ProductDefinition>,
+    /// The assemblies that picks of other documents run through.
+    pub(crate) external: Vec<ProductDefinition>,
     /// The geometry records that the evaluations of the configurations that
     /// are not active hold and no current body reaches, by id, with the
     /// configuration whose state holds each. They are no part of the current
@@ -410,8 +412,11 @@ pub(crate) fn project(
     let mut folders_dropped = order::regeneration_order(&mut timeline, &[], orders());
     let mut entries = parameters::Entries::new(histories, parameter_histories, &timeline)?;
     losses.extend(entries.outside(&read.parameters));
+    let mut decoded = parameters::Decoded::new(&read.parameters, lanes, configuration_maps);
+    decoded.hold_companion_dimensions(histories, lanes);
+    decoded.repeat_dimensions(histories);
     let mut readings = parameters::Readings::new(
-        parameters::Decoded::new(&read.parameters, lanes, configuration_maps),
+        decoded,
         length,
         length_places,
         equations::stored_values(&managers, active, &timeline.features, |feature, name| {
@@ -642,37 +647,14 @@ pub(crate) fn project(
     losses.extend(typed.dimension_circles);
     let sketch_notes = typed.sketch_notes;
     losses.extend(typed.operations);
-    for feature in &read.nodes {
-        if typed.sketches.block_instances.contains_key(&feature.id) {
-            continue;
-        }
-        if let crate::design_read::nodes::Role::Instance {
-            block, placement, ..
-        } = &feature.role
-        {
-            let reason = if block.is_none() {
-                "the definition is unresolved"
-            } else if placement.is_none() {
-                "the placement is unresolved"
-            } else if placement.is_some_and(|placement| {
-                let rows = placement.affine_rows();
-                rows[0][0] * rows[1][1] - rows[0][1] * rows[1][0] < 0.0
-            }) {
-                "the mirrored placement has no block-instance representation"
-            } else {
-                "the host sketch entity binding is unresolved"
-            };
-            losses.push(
-                SldprtLossCode::DesignSketchBlockInstanceNative.note(format!(
-                    "{}: the block instance remains native: {reason}.",
-                    feature.id
-                )),
-            );
-        }
-    }
+    losses.extend(
+        read.nodes
+            .iter()
+            .filter_map(|node| typed.sketches.instance_loss(node)),
+    );
     let mut sketches = typed.sketches;
     let names = typed.names;
-    let inferred = typed.inferred;
+    let mut inferred = typed.inferred;
     let mut group = group(std::mem::take(&mut sketches.outside));
     if let Some((_, members)) = &mut group {
         suppression.base(&configurations, members);
@@ -918,10 +900,53 @@ pub(crate) fn project(
                 &sketches.records,
                 &sketches.entities,
             ));
+            if !stale {
+                states::between::apply_radius_laws(
+                    &mut timeline.features,
+                    &makers,
+                    &ir.geometry,
+                    &mut between.annotations,
+                )?;
+            }
             losses.extend(states::between::blend_edge_geometry_losses(
                 &timeline.features,
                 &between.blend_unavailable,
             ));
+            let mut unread = typed.unread.clone();
+            let settled = states::booleans::settle(
+                &mut timeline.features,
+                &states::booleans::Settled {
+                    evaluations: states
+                        .evaluations
+                        .iter()
+                        .chain(&between.evaluations)
+                        .collect(),
+                    configuration: configurations.active.as_ref(),
+                    current: (&at, &bodies),
+                },
+                &mut unread,
+                |feature| {
+                    let native = feature
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str);
+                    histories
+                        .iter()
+                        .flat_map(|history| &history.features)
+                        .find(|record| Some(record.id.as_str()) == native)
+                        .is_some_and(ops::adds_material)
+                },
+            );
+            if !settled.is_empty() {
+                let noted = ops::operand_note(&typed.unread);
+                losses.retain(|loss| Some(loss) != noted.as_ref());
+                losses.extend(ops::operand_note(&unread));
+                inferred.extend(
+                    settled
+                        .into_iter()
+                        .map(|feature| (feature, ops::BOOLEAN_FIELD)),
+                );
+            }
             (states, between)
         } else {
             (
@@ -1049,9 +1074,10 @@ pub(crate) fn project(
         histories,
         parameter_histories,
         &entries,
-        &native_values::BlockInstances {
-            stated: stated_instances,
-            complete: complete_instances,
+        &native_values::Stated {
+            instances: stated_instances,
+            complete_instances,
+            rules: &sheet_metal_rules,
         },
         losses,
     );
@@ -1190,6 +1216,7 @@ pub(crate) fn project(
         added,
         design,
         root: Some(root),
+        external: typed.external,
         retired: states.retired,
         shared_point_relations: sketches.single_point,
         annotations: annotations.build(),

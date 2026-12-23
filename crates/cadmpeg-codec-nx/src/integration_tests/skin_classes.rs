@@ -57,10 +57,13 @@ fn skin_operations_dispatch_by_parameter_class_and_not_as_loft() {
     ));
 
     crate::test_support::with_decode_context(|ctx| {
-        assert!(
-            <crate::NxCodec as CodecBackend>::validate_native(ctx, ir, None)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(<crate::NxCodec as CodecBackend>::validate_native(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+            ir,
+            None
+        )
+        .unwrap()
+        .is_empty());
     });
 }

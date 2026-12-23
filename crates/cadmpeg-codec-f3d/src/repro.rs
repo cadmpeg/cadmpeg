@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Anonymous stream identities with the native record grammar.
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::CadIr;
 use std::collections::BTreeMap;
 
-pub(crate) fn redactions(ir: &CadIr) -> Result<BTreeMap<String, String>, CodecError> {
+pub(crate) fn redactions(
+    token: NativeToken,
+    ir: &CadIr,
+) -> Result<BTreeMap<String, String>, CodecError> {
     let mut replacements = BTreeMap::new();
-    let Some(namespace) = ir.native.namespace("f3d") else {
+    let Some(namespace) = ir.native.own(token) else {
         return Ok(replacements);
     };
     let mut components = BTreeMap::new();

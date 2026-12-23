@@ -9,7 +9,7 @@ use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
 
 use super::eval::{check_types, ExpressionSite, Type};
-use super::wire::{positions, retarget};
+use super::wire::retarget;
 use super::{evaluate, EditError, EvalError, Literal, ParameterDrivers, Value};
 use crate::design::configuration::{
     Arrangement, ArrangementKind, ArrangementRef, DesignConfiguration, FeatureStateOverride,

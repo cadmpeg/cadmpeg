@@ -47,8 +47,6 @@ const MODEL_ROOT_V10_TABLE_VALUE: usize = 4;
 const MODEL_ROOT_TRAILING_VALUE_MAJORS: [u8; 2] = [11, 12];
 /// Segment major versions 11 and 12: u32 values after the identifiers.
 const MODEL_ROOT_V12_TRAILING_VALUES: usize = 4;
-/// Native family tag of the flat-pattern model feature.
-pub(crate) const FLAT_PATTERN_KIND: &str = "FlatPattern";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct PmDcModelRootPayload {

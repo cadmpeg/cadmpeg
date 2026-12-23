@@ -1853,17 +1853,37 @@ Offsets begin at the byte after the UTF-16LE feature name. Unlisted bytes belong
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 8 | `object_header` | `bytes[8]` | little | spec | At name-end +0, the object header is `00 00 00 00 00 00 00 c0` |
+| 0 | 8 | `object_header` | `bytes[8]` | little | spec | At name-end +0, the object header is seven zero bytes and the schema byte `40` or `c0` |
 | 8 | 4 | `object_id` | `u32` | little | spec | name-end +8 stores the feature object ID as u32 LE |
 | 12 | 4 | `zero_after_id` | `bytes[4]` | little | spec | name-end +12 stores four zero bytes |
-| 227 | 16 | `zero_before_position` | `bytes[16]` | little | spec | At name-end +227 or +243, sixteen zero bytes precede the position |
-| 243 | 24 | `position` | `f64[3]` | little | spec | At name-end +243 or +259, three finite f64 LE values store xyz in metres |
-| 267 | 2 | `construction_form` | `u16` | little | spec | At name-end +267 or +283, a u16 LE construction form is `4` or `5` |
-| 269 | 8 | `zero_trailer` | `bytes[8]` | little | spec | At name-end +269 or +285, eight zero bytes terminate the solved-position cache |
+| 227 | 16 | `zero_before_position` | `bytes[16]` | little | spec | At name-end +227, +231 or +243, sixteen zero bytes precede the position |
+| 243 | 24 | `position` | `f64[3]` | little | spec | At name-end +243, +247 or +259, three finite f64 LE values store xyz in metres |
+| 267 | 2 | `construction_form` | `u16` | little | spec | At name-end +267, +271 or +283, a u16 LE construction form is `4` or `5` |
+| 269 | 8 | `zero_trailer` | `bytes[8]` | little | spec | At name-end +269, +273 or +285, eight zero bytes terminate the solved-position cache |
 
 Unstated regions:
 
 - `16..227` (211 B): Native reference-point construction state; the solved datum position does not depend on its construction family.
+
+## `reference_point_middle_solved_cache`
+
+Spec §2 · layout: byte offsets · size: 281 B
+
+Offsets begin at the byte after the UTF-16LE feature name. Unlisted bytes belong to the native construction state.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `object_header` | `bytes[8]` | little | spec | At name-end +0, the object header is seven zero bytes and the schema byte `40` or `c0` |
+| 8 | 4 | `object_id` | `u32` | little | spec | name-end +8 stores the feature object ID as u32 LE |
+| 12 | 4 | `zero_after_id` | `bytes[4]` | little | spec | name-end +12 stores four zero bytes |
+| 231 | 16 | `zero_before_position` | `bytes[16]` | little | spec | At name-end +227, +231 or +243, sixteen zero bytes precede the position |
+| 247 | 24 | `position` | `f64[3]` | little | spec | At name-end +243, +247 or +259, three finite f64 LE values store xyz in metres |
+| 271 | 2 | `construction_form` | `u16` | little | spec | At name-end +267, +271 or +283, a u16 LE construction form is `4` or `5` |
+| 273 | 8 | `zero_trailer` | `bytes[8]` | little | spec | At name-end +269, +273 or +285, eight zero bytes terminate the solved-position cache |
+
+Unstated regions:
+
+- `16..231` (215 B): Native reference-point construction state; the solved datum position does not depend on its construction family.
 
 ## `reference_point_long_solved_cache`
 
@@ -1873,13 +1893,13 @@ Offsets begin at the byte after the UTF-16LE feature name. Unlisted bytes belong
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 8 | `object_header` | `bytes[8]` | little | spec | At name-end +0, the object header is `00 00 00 00 00 00 00 c0` |
+| 0 | 8 | `object_header` | `bytes[8]` | little | spec | At name-end +0, the object header is seven zero bytes and the schema byte `40` or `c0` |
 | 8 | 4 | `object_id` | `u32` | little | spec | name-end +8 stores the feature object ID as u32 LE |
 | 12 | 4 | `zero_after_id` | `bytes[4]` | little | spec | name-end +12 stores four zero bytes |
-| 243 | 16 | `zero_before_position` | `bytes[16]` | little | spec | At name-end +227 or +243, sixteen zero bytes precede the position |
-| 259 | 24 | `position` | `f64[3]` | little | spec | At name-end +243 or +259, three finite f64 LE values store xyz in metres |
-| 283 | 2 | `construction_form` | `u16` | little | spec | At name-end +267 or +283, a u16 LE construction form is `4` or `5` |
-| 285 | 8 | `zero_trailer` | `bytes[8]` | little | spec | At name-end +269 or +285, eight zero bytes terminate the solved-position cache |
+| 243 | 16 | `zero_before_position` | `bytes[16]` | little | spec | At name-end +227, +231 or +243, sixteen zero bytes precede the position |
+| 259 | 24 | `position` | `f64[3]` | little | spec | At name-end +243, +247 or +259, three finite f64 LE values store xyz in metres |
+| 283 | 2 | `construction_form` | `u16` | little | spec | At name-end +267, +271 or +283, a u16 LE construction form is `4` or `5` |
+| 285 | 8 | `zero_trailer` | `bytes[8]` | little | spec | At name-end +269, +273 or +285, eight zero bytes terminate the solved-position cache |
 
 Unstated regions:
 
@@ -6866,6 +6886,36 @@ Cross-checked against code:
 
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs` — The second table starts after the first table and the u32 that a nonzero count adds.
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/own_bytes.rs` — The next object opens at the end of the second table, which places the end of the block tail.
+
+## `three_sentinel_box_block`
+
+Spec §In-context references · layout: byte offsets · size: 64 B
+
+The handle block of a face or an edge, from its run of i32 `-12345`, with the face's box after it.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `sentinels` | `bytes[12]` | little | spec | three i32 `-12345`, u32 `0`, the version and twelve zero bytes · value `[199, 207, 255, 255, 199, 207, 255, 255, 199, 207, 255, 255]` |
+| 12 | 4 | `zero` | `u32` | little | spec | three i32 `-12345`, u32 `0`, the version and twelve zero bytes · value `0` |
+| 16 | 4 | `version` | `u32` | little | spec | three i32 `-12345`, u32 `0`, the version and twelve zero bytes |
+| 20 | 12 | `zeros` | `bytes[12]` | little | spec | three i32 `-12345`, u32 `0`, the version and twelve zero bytes |
+| 32 | 32 | `box` | `f64[4]` | little | spec | The box of a face that a sketch entity takes from another feature |
+
+## `macro_curve_component_tail`
+
+Spec §2.3 · layout: byte offsets · size: 15 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/macrofeature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `flag` | `u8` | little | spec | a flag byte, two i32 `-1` and six zero bytes |
+| 1 | 8 | `minus_ones` | `bytes[8]` | little | spec | a flag byte, two i32 `-1` and six zero bytes · value `[255, 255, 255, 255, 255, 255, 255, 255]` |
+| 9 | 6 | `zeros` | `bytes[6]` | little | spec | a flag byte, two i32 `-1` and six zero bytes |
 
 ## Not tabulated
 

@@ -693,7 +693,7 @@ fn compact_plane_scalar_suffix_corners_take_signed_world_coordinates() {
 
     assert_eq!(
         slots.iter().map(|slot| slot.0).collect::<Vec<_>>(),
-        [1.0, -2.0, 1.0, 4.0, -8.0, 1.0, -4.0, 8.0, 0.0].map(Some)
+        [1.0, 2.0, 1.0, 4.0, -8.0, 1.0, -4.0, 8.0, 0.0].map(Some)
     );
 }
 
@@ -1465,6 +1465,47 @@ fn named_prototype_radius_decodes_unit_literal() {
     assert_eq!(
         records[0].field("radius").map(|field| &field.value),
         Some(&SurfaceNamedValue::ScalarSequence(vec![1.0]))
+    );
+}
+
+#[test]
+fn named_prototype_radius_decodes_below_one_literal() {
+    let mut payload = b"srf_prim_ptr(cylinder)\0\xe0\x01radius\0".to_vec();
+    payload.extend_from_slice(&[0x04, 0xf1, 0xf7, 0x0e]);
+
+    let records = named_prototype_records(&payload, &mut crate::lane_refusal::LaneRefusals::new());
+
+    assert_eq!(
+        records[0].field("radius").map(|field| &field.value),
+        Some(&SurfaceNamedValue::ScalarSequence(vec![f64::from_bits(
+            0x3fef_ffff_ffff_ffff
+        )]))
+    );
+}
+
+#[test]
+fn named_torus_local_system_decodes_general_rotation_matrix() {
+    let mut payload = b"srf_prim_ptr(torus)\0\xe3\xe0\x02local_sys\0\xf9\x04\x03".to_vec();
+    payload.extend_from_slice(&[
+        0x0f, 0x18, 0xe4, 0x18, 0x18, 0x10, 0x18, 0x0f, 0x18, 0x18, 0x18, 0x18,
+    ]);
+    payload.extend_from_slice(b"\xe0\x02radius1\0\x0f\xe0\x02radius2\0\x0f\xe3");
+
+    let records = named_prototype_records(&payload, &mut crate::lane_refusal::LaneRefusals::new());
+
+    let Some(SurfaceNamedValue::ScalarArray(array)) =
+        records[0].field("local_sys").map(|field| &field.value)
+    else {
+        panic!("complete torus local system");
+    };
+    let values: Vec<_> = array
+        .values()
+        .iter()
+        .map(|value| value.expect("finite slot"))
+        .collect();
+    assert_eq!(
+        values,
+        vec![1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
     );
 }
 

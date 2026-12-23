@@ -54,10 +54,14 @@ fn repro_body_binding_accepts_anonymous_stream_and_blob() {
     let ctx = cadmpeg_core::decode::DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
     document
         .native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(&ctx, "design_body_bindings", &[original.clone()])
         .unwrap();
-    let replacements = redactions(&document).unwrap();
+    let replacements = redactions(
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &document,
+    )
+    .unwrap();
     let anonymous = replacements["PLANTED_SOURCE/Design1/BulkStream.dat"].clone();
     original["stream"] = cadmpeg_core::json!(anonymous);
     original["id"] = cadmpeg_core::json!(format!("f3d:{anonymous}:design-body-binding#16"));
@@ -82,10 +86,14 @@ fn repro_xref_stream_keeps_occurrence_and_member_joins() {
     let ctx = cadmpeg_core::decode::DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
     document
         .native
-        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
         .set_arena(&ctx, "design_body_bindings", &[original.clone()])
         .unwrap();
-    let replacements = redactions(&document).unwrap();
+    let replacements = redactions(
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &document,
+    )
+    .unwrap();
     original["stream"] = cadmpeg_core::json!(replacements["PLANTED_SOURCE/Design1/BulkStream.dat"]);
     original["id"] = cadmpeg_core::json!(format!(
         "{}:design-body-binding#16",

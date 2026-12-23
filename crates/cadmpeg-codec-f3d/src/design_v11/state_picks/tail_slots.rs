@@ -262,7 +262,7 @@ fn operand_tail_nodes(
 }
 
 /// Disambiguate a state pair shared by several histories using scope history
-/// bindings and the solved body-binding blob when available.
+/// bindings and the blob of a solved or history-only body binding.
 fn disambiguated_history_state_pair<'a>(
     body_slots: &'a BodySlotIndex,
     scope_histories: &HashMap<String, String>,
@@ -277,9 +277,7 @@ fn disambiguated_history_state_pair<'a>(
     }
     let consumer_bound = scope_histories.get(&scope.id);
     let pair_blob = pair.and_then(|binding| {
-        binding
-            .body
-            .is_some()
+        (binding.body.is_some() || binding.history_only)
             .then(|| binding.blob_name().strip_prefix("BREP."))
             .flatten()
     });
@@ -379,6 +377,12 @@ fn node_slot(
                 return None;
             }
         }
+        let has_pair_body = |pair: &DesignBodyBinding| {
+            pair.body.is_some()
+                || (pair.history_only
+                    && head_consumed
+                        .contains_key(&(pair.blob_name().to_owned(), pair.asm_body_key)))
+        };
         let mut histories = body_slots.histories.iter().filter(|history| {
             if let Some(bound) = bound {
                 return *bound == history.id;
@@ -386,7 +390,7 @@ fn node_slot(
             pair.is_some_and(|pair| {
                 historical_brep_source(&history.id)
                     .is_some_and(|source| pair.blob_name().strip_prefix("BREP.") == Some(source))
-                    && pair.body.is_some()
+                    && has_pair_body(pair)
             })
         });
         let (Some(held), None) = (histories.next(), histories.next()) else {
@@ -424,10 +428,13 @@ fn node_slot(
         ([slot], None) => (*slot, true),
         ([slot], Some(Some(named))) if named == *slot => (*slot, false),
         (_, Some(Some(named))) if inserted.len() > 1 => (named, false),
-        ([], _) if previous_idx.is_some() => {
-            let prev_idx = previous_idx?;
-            let prev_bodies = history.states[prev_idx].bodies.as_deref()?;
-            let named = match_body(prev_bodies)??;
+        ([], _) | (_, Some(None)) => {
+            let candidates = match previous_idx {
+                Some(prev_idx) => history.states[prev_idx].bodies.as_deref()?,
+                None if named == Some(None) => history.states[state_idx].bodies.as_deref()?,
+                None => return None,
+            };
+            let named = match_body(candidates)??;
             (named, false)
         }
         _ => return None,

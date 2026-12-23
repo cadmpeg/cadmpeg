@@ -10,6 +10,8 @@ use crate::records::feature::assembly_features::{
 use crate::records::feature::joint_motion::{DesignJointLimitLanes, DesignJointRest};
 use crate::records::identity::Located;
 
+mod slots;
+
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 
 fn scope(ordinal: u32) -> String {
@@ -182,8 +184,9 @@ fn motion(ordinal: u32, codes: &[u32], lanes: Option<DesignJointLimitLanes>) -> 
             .map(|&value| Located { value, offset: 0 })
             .collect(),
         entry_words: Vec::new(),
-        lane_limits: Vec::new(),
+        lanes: Vec::new(),
         lanes_malformed: false,
+        instances: Vec::new(),
         limits: lanes,
     }
 }
@@ -586,7 +589,7 @@ fn other_freedom_codes_state_a_native_motion_with_native_lanes() {
             ),
         ],
     );
-    let motion = motion(60, &[1, 8], Some(lanes((1, 1), -1.0, 1.0, None)));
+    let motion = motion(60, &[6, 7], Some(lanes((1, 1), -1.0, 1.0, None)));
     let mut features = [unresolved("pin", &joint)];
     let losses = restate(
         &mut features,
@@ -605,7 +608,7 @@ fn other_freedom_codes_state_a_native_motion_with_native_lanes() {
     };
     assert_eq!(
         motion,
-        &JointMotion::Native(NonBlankString::new("f3d:freedom:1,8").unwrap())
+        &JointMotion::Native(NonBlankString::new("f3d:freedom:6,7").unwrap())
     );
     assert!(limits.is_empty());
     assert_eq!(
@@ -614,7 +617,10 @@ fn other_freedom_codes_state_a_native_motion_with_native_lanes() {
             .get(&codec_name("limit_minimum").unwrap()),
         Some(&NativeOption::Real(Dimension::Literal(finite(-1.0))))
     );
-    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(
+        crate::test_support::loss_codes(&losses),
+        [F3dLossCode::AssemblyJointLimitsUnread.kind()]
+    );
 }
 
 #[test]
@@ -722,6 +728,65 @@ fn an_as_built_group_states_its_members_and_keeps_their_locators() {
 }
 
 #[test]
+fn the_kind_of_a_rigid_as_built_scope_selects_its_operation_and_its_loss() {
+    use crate::design::assembly::RigidAsBuilt;
+    use crate::loss::F3dLossCode;
+
+    for (rigid, loss) in [
+        (RigidAsBuilt::Joint, None),
+        (RigidAsBuilt::Group, None),
+        (
+            RigidAsBuilt::PairAssumed,
+            Some(F3dLossCode::AssemblyRigidGroupAssumed),
+        ),
+        (
+            RigidAsBuilt::GroupAgainstCode,
+            Some(F3dLossCode::AssemblyRigidGroupAssumed),
+        ),
+    ] {
+        let pair = joint(
+            "pair",
+            80,
+            fixed(),
+            [connector(on("a"), STORED), connector(on("b"), STORED)],
+        );
+        let mut features = [unresolved("pair", &pair)];
+        let losses = restate(
+            &mut features,
+            &[pair],
+            &[(
+                80,
+                Source {
+                    as_built: !rigid.is_group(),
+                    group: rigid.is_group(),
+                    rigid: Some(rigid),
+                    ..Source::default()
+                },
+            )],
+        );
+        assert_eq!(
+            crate::test_support::loss_codes(&losses),
+            loss.into_iter().map(F3dLossCode::kind).collect::<Vec<_>>(),
+            "{rigid:?}"
+        );
+        if rigid == RigidAsBuilt::Joint {
+            assert!(matches!(
+                &the_joint(&features[0]).kind,
+                JointKind::Motion {
+                    motion: JointMotion::Rigid,
+                    ..
+                }
+            ));
+        } else {
+            assert!(matches!(
+                features[0].definition.operation,
+                FeatureOperation::RigidGroup(_)
+            ));
+        }
+    }
+}
+
+#[test]
 fn a_group_with_one_occurrence_member_stays_unresolved() {
     let first = joint(
         "lone",
@@ -795,6 +860,48 @@ fn a_feature_of_an_operand_component_keeps_it_and_picks_through_the_scope_defini
     };
     assert_eq!(contexts, [through(&["a"]), through(&["a", "c"])]);
     assert!(cleared.is_empty());
+}
+
+/// A rigid as-built joint of two occurrences outside its component leaves the
+/// component out, and its picks start at the scope's definition.
+#[test]
+fn a_rigid_as_built_joint_of_an_operand_component_leaves_the_component_out() {
+    let pair = joint(
+        "pair",
+        83,
+        fixed(),
+        [connector(on("a"), STORED), connector(on("c"), STORED)],
+    );
+    let mut feature = unresolved("pair", &pair);
+    feature.component = Some(definition("part-b"));
+    let mut features = [feature];
+    let (losses, cleared) = restate_with(
+        &mut features,
+        &[pair],
+        &[(
+            83,
+            Source {
+                as_built: true,
+                rigid: Some(crate::design::assembly::RigidAsBuilt::Joint),
+                ..Source::default()
+            },
+        )],
+    );
+    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(features[0].component, None);
+    assert_eq!(cleared, [features[0].id.clone()]);
+    let contexts = the_joint(&features[0])
+        .connectors
+        .iter()
+        .map(|connector| only_pick(construction(connector)).context.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        contexts,
+        [
+            Some(PickContext::Occurrence(path(&["a"]))),
+            Some(PickContext::Occurrence(path(&["a", "c"]))),
+        ]
+    );
 }
 
 /// A rigid group's member paths start at the definition that owns the

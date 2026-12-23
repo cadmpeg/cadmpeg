@@ -225,3 +225,57 @@ fn native_brep_nurbs_subset_evaluation_emits_one_nurbs_curve() {
         1
     );
 }
+
+#[test]
+fn full_circle_edge_composes_trimmed_curve_and_basis_senses() {
+    for (trim_forward, circle_forward, expected) in [
+        (true, false, Sense::Reversed),
+        (false, false, Sense::Forward),
+        (true, true, Sense::Forward),
+        (false, true, Sense::Reversed),
+    ] {
+        let mut nodes = XtNodes::new();
+        nodes
+            .body(900, 3, 901, 902)
+            .region(902, 900, 901, (1, 1), b'S')
+            .shell(901, 900, 902, 10)
+            .face(10, 901, 20, 100, true, (1, 1), 1)
+            .loop_(20, 30, 10, 1)
+            .fin(30, 20, 30, 30, 1, 31, 40, true)
+            .fin(31, 1, 1, 1, 1, 30, 40, false)
+            .edge(40, 30, 210)
+            .plane(100, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+            .circle(200, [1.0, 2.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 0.5)
+            .sense(circle_forward)
+            .trimmed_curve(
+                210,
+                200,
+                [[1.5, 2.0, 0.0], [1.5, 2.0, 0.0]],
+                [0.0, std::f64::consts::TAU],
+            )
+            .sense(trim_forward);
+        let decoded = SldprtCodec
+            .decode(
+                &mut Cursor::new(sldprt_with_body(&nodes.stream_body())),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        let geometry = &decoded.ir().geometry;
+        let edge = geometry
+            .edges
+            .iter()
+            .find(|edge| edge.id.as_str().ends_with("#40"))
+            .unwrap();
+        let ends = edge.ends.as_ref().unwrap();
+        assert_eq!(ends.start, ends.end);
+        let coedge = geometry
+            .coedges
+            .iter()
+            .find(|coedge| coedge.edge == edge.id)
+            .unwrap();
+        assert_eq!(
+            coedge.sense, expected,
+            "trim_forward={trim_forward}, circle_forward={circle_forward}"
+        );
+    }
+}

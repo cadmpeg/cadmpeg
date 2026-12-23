@@ -11,6 +11,8 @@ use super::{cross, optional_rows, point as xyz, rows, text, unit, vector, Inputs
 use crate::loss::OnshapeLossCode;
 use crate::reader::id;
 
+mod boundaries;
+
 impl Inputs<'_> {
     pub(in crate::reader) fn evaluations(
         &self,
@@ -27,9 +29,10 @@ impl Inputs<'_> {
             .filter_map(|state| json::to_value(&state.at).ok())
             .collect();
         let mut emitted: Vec<Value> = Vec::new();
-        let mut partial = false;
+        let earlier_notes = self.sampling_report.borrow().notes.len();
         let mut assumed = BTreeSet::new();
         let mut base: Option<(String, Resolved, Names)> = None;
+        let mut decoded_state: Option<Value> = None;
         let mut previous = json!({"kind":"start","value":id("container", "Part Studio")});
         for (ordinal, feature) in self.features.iter().enumerate() {
             let Some(native) = feature.get("featureId").and_then(Value::as_str) else {
@@ -66,19 +69,6 @@ impl Inputs<'_> {
                     });
                 match result {
                     Ok((records, owners, names)) => {
-                        if !partial
-                            && records
-                                .get("bodies")
-                                .and_then(Value::as_array)
-                                .is_some_and(|b| !b.is_empty())
-                        {
-                            partial = true;
-                            self.sampling_report.borrow_mut().push_coded(
-                                "Part Studio rollback states",
-                                OnshapeLossCode::EvaluationBoundaryPartial,
-                                "rollback evaluation groups each body in one general region and shell; face boundaries are not stated; an edge that lists no end vertices takes its stated start and end points, and an edge on an open carrier that states neither is left out",
-                            );
-                        }
                         let count = records.as_object().map_or(0, |arenas| {
                             arenas
                                 .values()
@@ -102,6 +92,7 @@ impl Inputs<'_> {
                             "delta":{"records":delta,"removed":removed,"names":name_delta,"owners":owners,
                             "members":{},"instance_bodies":[],"poses":[]}}
                         });
+                        decoded_state = Some(previous.clone());
                         base = Some((evaluation_id, resolved, names));
                         ir.design.evaluations.push(
                             json::from_value(evaluation)
@@ -115,6 +106,12 @@ impl Inputs<'_> {
                     ),
                 }
             }
+            if let Some((_, _, names)) = base
+                .as_ref()
+                .filter(|_| decoded_state.as_ref() == Some(&previous))
+            {
+                resolve_shell_faces(ir, &feature_id, names)?;
+            }
             if changes_state {
                 previous = json!({"kind":"after","value":{"kind":"feature","value":feature_id}});
             }
@@ -123,6 +120,7 @@ impl Inputs<'_> {
             let detail = match code {
                 OnshapeLossCode::EvaluationFaceSenseAssumed => "a rollback face takes the reversed sense where its orientation is false and the forward sense otherwise; the relation of orientation to the surface normal is assumed",
                 OnshapeLossCode::EvaluationReferenceDirectionAssumed => "a rollback plane, cylinder, or circle stores no in-plane or reference direction; the reader takes the axis crossed with the x axis, or with the y axis where the absolute x component of the axis is 0.9 or more",
+                OnshapeLossCode::EvaluationCoedgeSenseAssumed => "rollback coedges keep stored order and take orientation false as reversed and true as forward relative to the edge carrier; that orientation relation and radial order by stored occurrence are assumed",
                 _ => "a rollback cylinder takes its stored axis as the cylinder axis",
             };
             self.sampling_report.borrow_mut().push_coded(
@@ -131,8 +129,55 @@ impl Inputs<'_> {
                 detail,
             );
         }
+        let mut stated = BTreeSet::new();
+        let mut position = 0;
+        self.sampling_report.borrow_mut().notes.retain(|note| {
+            position += 1;
+            position <= earlier_notes
+                || stated.insert((note.code.to_string(), note.message.clone()))
+        });
         Ok(())
     }
+}
+
+fn resolve_shell_faces(ir: &mut CadIr, feature: &str, names: &Names) -> Result<(), CodecError> {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::selection::{Anchor, Members, Picks};
+
+    let Some(feature) = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|f| f.id.as_str() == feature)
+    else {
+        return Ok(());
+    };
+    let FeatureOperation::Shell(shell) = &mut feature.definition.operation else {
+        return Ok(());
+    };
+    if shell.removed.at != Anchor::Input {
+        return Ok(());
+    }
+    let Picks::Named(members) = &shell.removed.picks else {
+        return Ok(());
+    };
+    let mut picks = members.clone().into_vec();
+    for picked in &mut picks {
+        let Some(native) = &picked.native else {
+            continue;
+        };
+        let native = json::to_value(native).map_err(|e| CodecError::malformed(e.to_string()))?;
+        let matches: Vec<_> = names
+            .values()
+            .filter(|(entity, name)| entity["kind"] == "face" && name["native"] == native)
+            .collect();
+        if let [(entity, _)] = matches.as_slice() {
+            picked.resolved = Some(vec![json::from_value((*entity).clone())
+                .map_err(|e| CodecError::malformed(e.to_string()))?]);
+        }
+    }
+    shell.removed.picks = Picks::Named(Members::new(picks).map_err(CodecError::malformed)?);
+    Ok(())
 }
 
 fn records(
@@ -170,33 +215,21 @@ fn records(
             &mut topology.regions,
             json!({"id":region,"body":body_id,"shells":[shell]}),
         )?;
+        report.push_coded(native, OnshapeLossCode::EvaluationBoundaryPartial,
+            "rollback body uses one general region and shell; exporter must store region and shell membership to prove that grouping; this loss does not mark retained face loops or edge endpoints incomplete");
         let mut vertices = std::collections::BTreeSet::new();
         for vertex in optional_rows(body, "vertices")? {
             let native = text(vertex, "id")?;
-            let position = vector(
-                vertex
-                    .get("point")
-                    .ok_or("rollback vertex point is missing")?,
-                1000.0,
-            )?;
-            add(
-                &mut topology.points,
-                json!({"id":id("point", native),"position":xyz(position)}),
-            )?;
-            add(
-                &mut topology.vertices,
-                json!({"id":id("vertex", native),"point":id("point", native)}),
-            )?;
-            name("vertex", &id("vertex", native), native);
             vertices.insert(native);
         }
         let mut members = Vec::new();
+        let first_edge = topology.edges.len();
         for edge in optional_rows(body, "edges")? {
             let edge_native = text(edge, "id")?;
             let edge_id = id("edge", edge_native);
             let curve_id = id("curve", text(edge, "id")?);
             let curve = edge.get("curve").unwrap_or(&Value::Null);
-            let geometry = retained_carrier(curve, false, report, assumed);
+            let geometry = retained_carrier(curve, edge_native, false, report, assumed);
             let ends = match optional_rows(edge, "vertices")?
                 .iter()
                 .map(Value::as_str)
@@ -236,6 +269,8 @@ fn records(
                 ends
             };
             if ends.is_null() && !circle {
+                report.push_coded(edge_native, OnshapeLossCode::EvaluationBoundaryPartial,
+                    "rollback open edge has no end vertices or end points and is omitted; exporter must store its end vertex ids and points or geometry.startPoint and geometry.endPoint");
                 continue;
             }
             add(
@@ -250,10 +285,50 @@ fn records(
             add(&mut topology.edges, record)?;
             members.push(json!({"kind":"wire_edge","id":edge_id}));
         }
+        let used: BTreeSet<_> = topology.edges[first_edge..]
+            .iter()
+            .filter_map(|edge| edge.ends.as_ref())
+            .flat_map(|ends| [ends.start.as_str(), ends.end.as_str()])
+            .map(str::to_owned)
+            .collect();
+        for vertex in optional_rows(body, "vertices")? {
+            let native = text(vertex, "id")?;
+            let vertex_id = id("vertex", native);
+            if !used.contains(&vertex_id) {
+                members.push(json!({"kind":"free_vertex","id":vertex_id}));
+                if body.get("type").and_then(Value::as_str) != Some("POINT") {
+                    report.push_coded(
+                        native,
+                        OnshapeLossCode::EvaluationVertexUnowned,
+                        "rollback vertex has no retained edge and is not in a point body; it is kept as a free vertex",
+                    );
+                }
+            }
+            let position = vector(
+                vertex
+                    .get("point")
+                    .ok_or("rollback vertex point is missing")?,
+                1000.0,
+            )?;
+            add(
+                &mut topology.points,
+                json!({"id":id("point", native),"position":xyz(position)}),
+            )?;
+            add(
+                &mut topology.vertices,
+                json!({"id":vertex_id,"point":id("point", native)}),
+            )?;
+            name("vertex", &vertex_id, native);
+        }
         add(
             &mut topology.shells,
             json!({"id":shell,"region":region,"members":members,"unstated":"members"}),
         )?;
+        let edges = topology
+            .edges
+            .iter()
+            .map(|edge| edge.id.to_string())
+            .collect();
         for face in optional_rows(body, "faces")? {
             let face_native = text(face, "id")?;
             let face_id = id("face", face_native);
@@ -262,16 +337,18 @@ fn records(
             let surface = face.get("surface").unwrap_or(&Value::Null);
             add(
                 &mut topology.surfaces,
-                json!({"id":surface_id,"geometry":retained_carrier(surface, true, report, assumed)}),
+                json!({"id":surface_id,"geometry":retained_carrier(surface, face_native, true, report, assumed)}),
             )?;
+            let loops = boundaries::face_loops(face, &mut topology, &edges, report, assumed)?;
             add(
                 &mut topology.faces,
                 json!({"id":face_id,"shell":shell,"surface":surface_id,
                 "sense":sense(face, assumed),
-                "loops":{"kind":"partial_unspecified","loops":[]}}),
+                "loops":loops}),
             )?;
         }
     }
+    boundaries::radial_rings(&mut topology);
     Ok((
         json::to_value(topology).map_err(|e| e.to_string())?,
         Value::Object(owners),
@@ -304,14 +381,19 @@ fn carrier(
 ) -> Result<Value, String> {
     let point = |key| {
         vector(
-            row.get(key).ok_or("rollback carrier point is missing")?,
+            row.get(key).ok_or_else(|| {
+                format!("rollback carrier point {key} is missing; the exporter must store {key}")
+            })?,
             1000.0,
         )
     };
     let direction = |key| {
         unit(vector(
-            row.get(key)
-                .ok_or("rollback carrier direction is missing")?,
+            row.get(key).ok_or_else(|| {
+                format!(
+                    "rollback carrier direction {key} is missing; the exporter must store {key}"
+                )
+            })?,
             1.0,
         )?)
     };
@@ -355,13 +437,33 @@ fn carrier(
             };
             json!({"kind":"circle","center":xyz(point("origin")?),"axis":xyz(axis),"ref_direction":xyz(reference(axis)?),"radius":crate::reader::number(row,"radius")?*1000.0})
         }
-        _ => return Err("rollback carrier type is not supported".into()),
+        (false, "ELLIPSE") => {
+            let ellipse = json!({"kind":"ellipse","center":xyz(point("origin")?),
+                "axis":xyz(direction("normal")?),
+                "major_direction":xyz(direction("majorAxis")?),
+                "major_radius":crate::reader::number(row,"majorRadius")?*1000.0,
+                "minor_radius":crate::reader::number(row,"minorRadius")?*1000.0});
+            let validated: cadmpeg_ir::geometry::CurveGeometry =
+                json::from_value(json!({"kind":"solved","value":ellipse}))
+                    .map_err(|e| e.to_string())?;
+            json::to_value(validated)
+                .map_err(|e| e.to_string())?
+                .get("value")
+                .cloned()
+                .ok_or("validated ellipse has no solved carrier")?
+        }
+        _ => {
+            return Err(format!(
+                "rollback carrier type {kind} is not supported; the exporter must store a supported analytic carrier or a complete spline definition"
+            ));
+        }
     };
     Ok(json!({"kind":"solved","value":geometry}))
 }
 
 fn retained_carrier(
     row: &Value,
+    native: &str,
     surface: bool,
     report: &mut crate::reader::Report,
     assumed: &mut BTreeSet<OnshapeLossCode>,
@@ -372,11 +474,7 @@ fn retained_carrier(
         assumed.append(&mut found);
     }
     result.unwrap_or_else(|reason| {
-        report.push_coded(
-            "rollback carrier",
-            OnshapeLossCode::EvaluationUnresolved,
-            reason,
-        );
+        report.push_coded(native, OnshapeLossCode::EvaluationUnresolved, reason);
         json!({"kind":"solved","value":{"kind":"unknown"}})
     })
 }
@@ -500,5 +598,32 @@ fn record_kind(arena: &str) -> &str {
         "bodies" => "body",
         "vertices" => "vertex",
         other => other.strip_suffix('s').unwrap_or(other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ellipse_carrier_keeps_the_stored_frame_and_radii() {
+        let row = json!({"type":"ELLIPSE",
+            "origin":{"x":0.003,"y":0.0,"z":0.0},
+            "normal":{"x":0.0,"y":0.0,"z":1.0},
+            "majorAxis":{"x":1.0,"y":0.0,"z":0.0},
+            "majorRadius":0.004,"minorRadius":0.002});
+        let mut assumed = BTreeSet::new();
+        let result = carrier(&row, false, &mut assumed).unwrap();
+        let validated: cadmpeg_ir::geometry::CurveGeometry =
+            json::from_value(result.clone()).unwrap();
+        assert_eq!(json::to_value(validated).unwrap(), result);
+        assert_eq!(result["value"]["center"]["x"], 3.0);
+        assert_eq!(result["value"]["major_radius"], 4.0);
+        assert_eq!(result["value"]["minor_radius"], 2.0);
+        assert_eq!(result["value"]["major_direction"]["x"], 1.0);
+        assert!(assumed.is_empty());
+        let mut invalid = row;
+        invalid["minorRadius"] = json!(-0.002);
+        assert!(carrier(&invalid, false, &mut assumed).is_err());
     }
 }

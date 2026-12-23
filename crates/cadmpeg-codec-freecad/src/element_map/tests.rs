@@ -455,14 +455,17 @@ fn rejects_legacy_element_count_and_side_entry_errors() {
                 .children()
                 .find(|node| node.has_tag_name("ElementMap"))
                 .unwrap();
-            super::parse_legacy_element_map(
-                marker,
-                Some(1),
-                &std::collections::HashMap::new(),
-                &direct.id,
-                &mut Vec::new(),
-            )
-            .map(|_| ())
+            in_decode_context(|ctx| {
+                super::parse_legacy_element_map(
+                    ctx,
+                    marker,
+                    Some(1),
+                    &std::collections::HashMap::new(),
+                    &direct.id,
+                    &mut Vec::new(),
+                )
+                .map(|_| ())
+            })
         },
         Err(cadmpeg_core::CodecError::Malformed(_))
     ));
@@ -479,14 +482,17 @@ fn rejects_legacy_element_count_and_side_entry_errors() {
                 .children()
                 .find(|node| node.has_tag_name("ElementMap"))
                 .unwrap();
-            super::parse_legacy_element_map(
-                marker,
-                Some(1),
-                &std::collections::HashMap::new(),
-                &missing.id,
-                &mut Vec::new(),
-            )
-            .map(|_| ())
+            in_decode_context(|ctx| {
+                super::parse_legacy_element_map(
+                    ctx,
+                    marker,
+                    Some(1),
+                    &std::collections::HashMap::new(),
+                    &missing.id,
+                    &mut Vec::new(),
+                )
+                .map(|_| ())
+            })
         },
         Err(cadmpeg_core::CodecError::Malformed(_))
     ));
@@ -503,17 +509,55 @@ fn rejects_legacy_element_count_and_side_entry_errors() {
                 .children()
                 .find(|node| node.has_tag_name("ElementMap"))
                 .unwrap();
-            super::parse_legacy_element_map(
-                marker,
-                Some(2),
-                &std::collections::HashMap::new(),
-                &trailing.id,
-                &mut Vec::new(),
-            )
-            .map(|_| ())
+            in_decode_context(|ctx| {
+                super::parse_legacy_element_map(
+                    ctx,
+                    marker,
+                    Some(2),
+                    &std::collections::HashMap::new(),
+                    &trailing.id,
+                    &mut Vec::new(),
+                )
+                .map(|_| ())
+            })
         },
         Err(cadmpeg_core::CodecError::Malformed(_))
     ));
+}
+
+#[test]
+fn a_legacy_index_gap_past_the_retained_budget_gives_up_its_map_alone() {
+    let property = |record: &str| {
+        test_property(
+            "Part::PropertyPartShape",
+            &format!(r#"<Property><Part/><ElementMap count="1">{record}</ElementMap></Property>"#),
+        )
+    };
+    let gap = property("Face900000 stable 0");
+    let mut near = property("Face3 stable 0");
+    near.id.push_str("-near");
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_retained_bytes = 1 << 16;
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let xml = ctx
+        .parse_xml(r#"<Document FileVersion="2"/>"#, "document")
+        .unwrap();
+    let mut given_up = Vec::new();
+    let (_, maps) = super::parse(
+        &ctx,
+        &xml,
+        Some(2),
+        &[gap, near.clone()],
+        &[],
+        &mut Vec::new(),
+        &mut given_up,
+    )
+    .unwrap();
+    assert_eq!(given_up.len(), 1);
+    assert_eq!(maps.len(), 1);
+    assert_eq!(maps[0].property, near.id);
+    ctx.retain_bytes(1, "later part of the document").unwrap();
 }
 
 #[test]
@@ -623,7 +667,7 @@ Co 1001000 +2 0 *
     let namespace = result
         .ir()
         .native
-        .namespace("fcstd")
+        .namespace_any("fcstd")
         .expect("required invariant");
     let tables = namespace
         .arena_as::<crate::native::StringTableRecord>("string_tables")
@@ -950,6 +994,25 @@ fn unreadable_child_map_reference_keeps_independent_geometry() {
     assert_eq!(recovered.ir().geometry.faces.len(), 48);
     assert!(element_map_given_up(&recovered.report().losses));
     assert!(crate::test_support::validate_native(recovered.ir()).is_empty());
+}
+
+#[test]
+fn a_given_up_element_map_names_a_stored_property() {
+    let decoded = crate::test_support::decode_without_native(&unreadable_child_map_archive());
+    let ir = decoded.ir();
+    assert_valid_document(ir);
+    let stored = crate::test_support::stored_properties(ir);
+    let named = ir
+        .native_unknowns("fcstd")
+        .expect("stubs")
+        .into_iter()
+        .flat_map(|stub| stub.links)
+        .filter(|link| link.as_str().starts_with("fcstd:native:property#"))
+        .collect::<Vec<_>>();
+    let [property] = named.as_slice() else {
+        panic!("one containing property: {named:?}");
+    };
+    assert!(stored.contains(property.as_str()));
 }
 
 /// An element map the decoder gives up charges `record.unreadable` naming the

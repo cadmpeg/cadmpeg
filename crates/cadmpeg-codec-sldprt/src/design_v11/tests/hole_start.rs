@@ -50,7 +50,7 @@ pub(super) fn hole_case_setup_on_body(
         classes,
     ));
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
@@ -111,6 +111,7 @@ fn walked_hole<'a>(
                 fid: 5,
                 ts: 1_500_000_000,
                 own: vec![3, 0, 0, 0],
+                wraps: None,
             }],
         }],
         std::collections::HashMap::from([(150, vec![0])]),
@@ -786,6 +787,7 @@ fn face_ref_lane(
                     fid: FACE_REF_IDENTITY[1],
                     ts: FACE_REF_IDENTITY[2],
                     own: own.to_le_bytes().to_vec(),
+                    wraps: None,
                 }],
             }],
             std::collections::HashMap::new(),

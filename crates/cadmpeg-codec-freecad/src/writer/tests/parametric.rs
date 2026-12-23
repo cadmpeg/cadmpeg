@@ -628,10 +628,16 @@ fn parametric_live_route_c_strips_native_records_and_rebuilds_without_cached_bod
     assert_eq!(ir.model.occurrences.len(), 0);
     assert_eq!(ir.model.product_definitions.len(), 1);
     assert_eq!(ir.design.features.len(), 2);
-    assert!(ir.native.namespace("fcstd").is_some());
+    assert!(ir.native.namespace_any("fcstd").is_some());
     ir.native = Native::default();
-    ir.native.namespace_mut(cadmpeg_core::codec_id!("fcstd"));
-    assert!(ir.native.namespace("fcstd").unwrap().arenas().is_empty());
+    ir.native
+        .namespace_any_mut(cadmpeg_core::codec_id!("fcstd"));
+    assert!(ir
+        .native
+        .namespace_any("fcstd")
+        .unwrap()
+        .arenas()
+        .is_empty());
 
     let bytes = encoded(&ir);
     let redecoded = check_native_redecode(&bytes);

@@ -763,11 +763,44 @@ fn unclassed_result_body_count(
 /// Distance from the null GUID length field of the typed zero-body form to
 /// the scope kind.
 const TYPED_ZERO_BODY_GUID_COUNT_BEFORE_KIND: usize = 142;
-/// Offset of the kind payload in a 257-byte zero-body frame. The frame has the
-/// 258-byte prefix and a 76-byte scope tail instead of a 77-byte one.
+/// Offset of the kind payload in a zero-body frame with a 76-byte scope tail.
 const ZERO_BODY_SHORT_TAIL_KIND_OFFSET: u64 = 157;
-/// Offset of the previous history-state identity in a 257-byte zero-body frame.
-const ZERO_BODY_SHORT_TAIL_PREVIOUS_STATE: u64 = 211;
+/// Distance from the end of the kind payload to the previous history-state
+/// identity in a 76-byte scope tail.
+const SHORT_TAIL_PREVIOUS_STATE: u64 = 30;
+/// Length of a zero-body frame with a 77-byte scope tail, less its kind
+/// payload.
+const ZERO_BODY_LENGTH: u64 = 234;
+/// UTF-16 length in bytes of the kind `Base Feature`.
+const ENGLISH_KIND_LENGTH: u64 = 24;
+
+/// Length in bytes of the kind payload of `scope`: the stored code-unit count
+/// where the payload ends at the feature ordinal, else that of `Base Feature`.
+/// The kind name follows the language of the design.
+fn kind_length(bytes: &[u8], scope: &DesignParameterScope) -> u64 {
+    usize::try_from(scope.kind_offset())
+        .ok()
+        .and_then(|offset| View::u32_le_at(bytes, offset.checked_sub(4)?))
+        .map(|units| u64::from(units) * 2)
+        .filter(|length| {
+            scope.kind_offset().checked_add(*length) == Some(scope.feature_ordinal_offset())
+        })
+        .unwrap_or(ENGLISH_KIND_LENGTH)
+}
+
+/// Length of the frame of `scope` less its kind payload.
+fn length_without_kind(bytes: &[u8], scope: &DesignParameterScope) -> Option<u64> {
+    scope.frame_length().checked_sub(kind_length(bytes, scope))
+}
+
+/// Whether the previous history-state identity of `scope` is at its place in
+/// a 76-byte scope tail.
+fn has_short_tail(bytes: &[u8], scope: &DesignParameterScope) -> bool {
+    scope.previous_history_state_id_offset()
+        == scope
+            .kind_offset()
+            .checked_add(kind_length(bytes, scope) + SHORT_TAIL_PREVIOUS_STATE)
+}
 
 /// The typed-reference zero-body form: the class-409 zero-body prefix with a
 /// 51-byte typed shared-metadata reference, then zero bytes up to the null
@@ -819,9 +852,9 @@ fn exact_typed_zero_body_base_feature(
 }
 
 /// Paste object whose owned scope stores the pasted bodies.
-const PASTE_BODIES_TYPE_GUID: &str = "BA3059E4-4B23-4D02-9D18-E7BB95C991F3";
+pub(crate) const PASTE_BODIES_TYPE_GUID: &str = "BA3059E4-4B23-4D02-9D18-E7BB95C991F3";
 /// Body-to-component object whose owned scope stores the moved bodies.
-const BODY_TO_COMPONENT_TYPE_GUID: &str = "56225BC7-69B7-446A-9AEA-6AA25BC7806E";
+pub(crate) const BODY_TO_COMPONENT_TYPE_GUID: &str = "56225BC7-69B7-446A-9AEA-6AA25BC7806E";
 
 /// A timeline object's reference to the Base Feature scope it owns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1416,7 +1449,8 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
         if let Some(construction) = exact_typed_zero_body_base_feature(bytes, scope, start) {
             return Some(Ok(construction));
         }
-        if scope.frame_length() == 267 {
+        // Another kind name can give a frame of another form this length.
+        if scope.frame_length() == 267 && kind_length(bytes, scope) == ENGLISH_KIND_LENGTH {
             return Some(Ok(DesignBaseFeatureConstruction::ResultBodies {
                 null_reference_flag_offset: None,
                 repeats_body_suffixes: false,
@@ -1435,14 +1469,15 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
             scope.class_tag.as_str() == "360" && scope.paired_class_tag.as_str() == "258";
         let legacy_444_263 =
             scope.class_tag.as_str() == "444" && scope.paired_class_tag.as_str() == "263";
-        if !legacy_444_263 && matches!(scope.frame_length(), 257 | 258) {
+        let zero_body_length = length_without_kind(bytes, scope)?;
+        let short_zero_body = zero_body_length + 1 == ZERO_BODY_LENGTH;
+        if !legacy_444_263 && (short_zero_body || zero_body_length == ZERO_BODY_LENGTH) {
             if scope.byte_offset().checked_add(scope.frame_length())
                 != Some(scope.paired_byte_offset())
-                || (scope.frame_length() == 257
+                || (short_zero_body
                     && (scope.kind_offset().checked_sub(scope.byte_offset())
                         != Some(ZERO_BODY_SHORT_TAIL_KIND_OFFSET)
-                        || scope.previous_history_state_id_offset()
-                            != Some(scope.byte_offset() + ZERO_BODY_SHORT_TAIL_PREVIOUS_STATE)))
+                        || !has_short_tail(bytes, scope)))
             {
                 return None;
             }
@@ -1597,7 +1632,7 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
             start + result_body::COMBINED_BODY_REFERENCE_COUNT,
         )?)
         .ok()?;
-        if combined_count == 0 || combined_count > 200_000 || combined_count % 2 != 0 {
+        if combined_count > 200_000 || combined_count % 2 != 0 {
             return None;
         }
         let body_count = combined_count / 2;
@@ -1606,6 +1641,9 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
             scope.kind_offset().checked_sub(scope.byte_offset())?,
             kind if kind == 169 + body_run_length || kind == 165 + body_run_length
         );
+        if body_count == 0 && !ordinary {
+            return None;
+        }
         let legacy_290_261 = legacy_290_261 && !ordinary;
         let legacy_360_258 = legacy_360_258 && !ordinary;
         let legacy_444_263 = legacy_444_263 && !ordinary;
@@ -1628,19 +1666,24 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
                 .checked_mul(result_body_entry::LEN)?;
         let flagged_null_reference =
             ordinary && marked_null_reference_flag(bytes, count_field) == Some(true);
-        let unclassed_count =
-            if class_expanded || class_compact || legacy_444_263 || flagged_null_reference {
-                None
-            } else {
-                unclassed_result_body_count(bytes, count_field, body_count)
-            };
+        let unclassed_count = if body_count == 0
+            || class_expanded
+            || class_compact
+            || legacy_444_263
+            || flagged_null_reference
+        {
+            None
+        } else {
+            unclassed_result_body_count(bytes, count_field, body_count)
+        };
         let expanded = class_expanded || unclassed_count == Some(UnclassedResultBodyCount::Passive);
         let compact =
             class_compact || unclassed_count == Some(UnclassedResultBodyCount::BodySuffix);
+        // Length for no bodies, and whether the 76-byte scope tail can end it.
         let base_length = if legacy_290_261 {
-            Some(261)
+            Some((261, false))
         } else if expanded || compact || legacy_444_263 {
-            Some(262)
+            Some((262, true))
         } else {
             None
         };
@@ -1648,8 +1691,11 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
         // scope tail of either length follows; the kind position selects the
         // width of its metadata field.
         let ordinary_metadata_width = match base_length {
-            Some(base_length) => {
-                if scope.frame_length() != base_length + body_run_length {
+            Some((base_length, short_tail)) => {
+                let length = length_without_kind(bytes, scope)?;
+                let expected = base_length - ENGLISH_KIND_LENGTH + body_run_length;
+                let short = short_tail && length + 1 == expected && has_short_tail(bytes, scope);
+                if length != expected && !short {
                     return None;
                 }
                 None
@@ -1809,12 +1855,23 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
             && bytes
                 .get(cursor..uuid_offset)
                 .is_some_and(|padding| padding.iter().all(|byte| *byte == 0));
-        let first = first?;
+        let bodies = match first {
+            Some(first) => DesignBaseFeatureResults::WithRepeatedFields { first, rest },
+            None if scope
+                .reference_members()
+                .values()
+                .copied()
+                .eq([metadata_record]) =>
+            {
+                DesignBaseFeatureResults::WithoutRepeatedFields(Vec::new())
+            }
+            None => return None,
+        };
         *edited_flag = admitted && result_run_flag == 1;
         admitted.then_some(Ok(DesignBaseFeatureConstruction::ResultBodies {
             null_reference_flag_offset,
             repeats_body_suffixes,
-            bodies: DesignBaseFeatureResults::WithRepeatedFields { first, rest },
+            bodies,
             metadata_record,
             metadata_record_offset,
             metadata_field: metadata_field.into(),

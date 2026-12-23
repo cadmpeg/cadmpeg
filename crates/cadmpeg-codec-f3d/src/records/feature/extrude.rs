@@ -24,6 +24,11 @@ cadmpeg_core::named_optional_field!(
     DesignExtrudeOpaqueDistanceWord,
     "opaque_distance_word"
 );
+cadmpeg_core::named_optional_field!(
+    deserialize_shape_target,
+    DesignExtrudeTargetOrdinal,
+    "shape_target"
+);
 /// Boolean result operation stored by an Extrude parameter scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -179,6 +184,32 @@ pub(crate) struct DesignExtrudeTargetOrdinal {
     pub(crate) scope_reference_ordinal: u32,
     /// Byte offset of `scope_reference_ordinal`.
     pub(crate) scope_reference_ordinal_offset: u64,
+}
+
+/// Control fields beside the side extents of an Extrude, stated where one of
+/// them is nonzero.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DesignExtrudeSideControls {
+    /// Control word five bytes after the first-side extent value.
+    pub(crate) first: u32,
+    /// Value directly after the second-side extent value.
+    pub(crate) second_prefix: u16,
+    /// Control word six bytes after the second-side extent value.
+    pub(crate) second: u32,
+    /// The shape target that the bytes of a through-all first side also spell.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_shape_target"
+    )]
+    pub(crate) shape_target: Option<DesignExtrudeTargetOrdinal>,
+}
+
+impl DesignExtrudeSideControls {
+    /// Whether one of the stored fields is nonzero.
+    pub(crate) fn is_stated(self) -> bool {
+        self.first != 0 || self.second_prefix != 0 || self.second != 0
+    }
 }
 
 /// Fields after a distance first side in the current reference-aware layout.
@@ -740,6 +771,24 @@ impl DesignExtrudePrologue {
             | Self::ReferenceAware { operation, .. }
             | Self::ShiftedReferenceAware { operation, .. }
             | Self::LegacyShifted { operation, .. } => operation,
+        }
+    }
+
+    /// Byte offset of the Boolean result operation.
+    pub(crate) fn operation_offset(self) -> u64 {
+        match self {
+            Self::LegacyDistance {
+                operation_offset, ..
+            }
+            | Self::ReferenceAware {
+                operation_offset, ..
+            }
+            | Self::ShiftedReferenceAware {
+                operation_offset, ..
+            }
+            | Self::LegacyShifted {
+                operation_offset, ..
+            } => operation_offset,
         }
     }
 

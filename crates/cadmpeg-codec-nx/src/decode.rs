@@ -18,6 +18,7 @@ use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::UnknownId;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::unknown::UnknownRecord;
@@ -106,10 +107,14 @@ pub(crate) fn scan<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Scan<'
 /// emits supported geometry and resolvable topology. A valid container can
 /// decode successfully with no geometry, including an assembly whose geometry
 /// resides in external child parts.
-pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Decoded, CodecError> {
+pub(crate) fn decode<'a>(
+    ctx: &DecodeContext<'a>,
+    token: NativeToken,
+    root: View<'a>,
+) -> Result<Decoded, CodecError> {
     let decode_digest = Sha256Digest::digest(root.window());
     let scan = scan(ctx, root)?;
-    let mut decoded = decode_scan(ctx, &scan, decode_digest)?;
+    let mut decoded = decode_scan(ctx, token, &scan, decode_digest)?;
     give_up_bounded_om_entries(ctx, &scan, &mut decoded)?;
     // A record an attachment rolled back is not retained, and its note goes
     // with it.
@@ -127,6 +132,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
 
 fn decode_scan(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     scan: &Scan<'_>,
     decode_digest: Sha256Digest,
 ) -> Result<Decoded, CodecError> {
@@ -142,13 +148,14 @@ fn decode_scan(
             losses: native_losses,
             history,
             given_up,
-        } = build_metadata_ir(ctx, scan, &dialects)?;
+        } = build_metadata_ir(ctx, token, scan, &dialects)?;
         let mut body = build_container_body(scan, dialect_losses, notes);
         body.transfer = cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {};
         body.losses.extend(native_losses);
         report_untransferred_streams(scan, &mut body, TypedNative::ContainerOnly);
         let mut decoded = decoded(
             ctx,
+            token,
             decode_digest,
             Read {
                 ir,
@@ -165,6 +172,7 @@ fn decode_scan(
 
     let refused = match try_decode_geometry(
         ctx,
+        token,
         scan,
         &dialects,
         &dialect_losses,
@@ -174,6 +182,7 @@ fn decode_scan(
         Ok((ir, body, annotations, unknowns, history, given_up)) => {
             let mut decoded = decoded(
                 ctx,
+                token,
                 decode_digest,
                 Read {
                     ir,
@@ -197,13 +206,14 @@ fn decode_scan(
         losses: native_losses,
         history,
         mut given_up,
-    } = build_metadata_ir(ctx, scan, &dialects)?;
+    } = build_metadata_ir(ctx, token, scan, &dialects)?;
     let mut body = build_container_body(scan, dialect_losses, notes);
     body.losses.extend(native_losses);
     given_up.extend(refused.given_up);
     report_untransferred_streams(scan, &mut body, TypedNative::Available);
     let mut decoded = decoded(
         ctx,
+        token,
         decode_digest,
         Read {
             ir,
@@ -229,6 +239,7 @@ struct Read {
 
 fn decoded(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     decode_digest: Sha256Digest,
     read: Read,
     admitted_entities: &mut u64,
@@ -244,9 +255,9 @@ fn decoded(
         let (definition, minted) = design_v11::root_definition(&mut ir)?;
         let mut builder = AnnotationBuilder::resume(annotations);
         if ctx.depth() >= DecodeDepth::Design {
-            design_v11::project(ctx, &mut ir, &definition, &history, &mut body.losses)?;
+            design_v11::project(ctx, token, &mut ir, &definition, &history, &mut body.losses)?;
             design_v11::exactness(&ir, &history, &mut builder)?;
-            design_v11::states::charge(ctx, &ir, &mut body.losses)?;
+            design_v11::states::charge(ctx, token, &ir, &mut body.losses)?;
         }
         if minted {
             builder.exactness(definition, Exactness::Derived);
@@ -433,6 +444,7 @@ struct MetadataIr {
 
 fn build_metadata_ir(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     scan: &Scan,
     dialects: &DialectLayers,
 ) -> Result<MetadataIr, CodecError> {
@@ -499,9 +511,9 @@ fn build_metadata_ir(
         )?;
         let (attached, refused) = crate::native::attach_annotations(
             ctx,
+            token,
             &mut ir,
-            &model,
-            scan,
+            (&model, scan),
             &mut annotations,
             &mut unknowns,
             &mut losses,

@@ -16,6 +16,7 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::Tessellation;
 
@@ -60,6 +61,9 @@ pub(super) struct Typed<'a> {
     pub(super) sketch_notes: SketchNotes,
     /// The notes of the operations stated from their records.
     pub(super) operations: Vec<LossNote>,
+    /// The operands that no record states, as the notes of `operations` name
+    /// them ([`ops::operand_note`]) before the stored states settle any.
+    pub(super) unread: Vec<(FeatureId, &'static str)>,
     /// The extrudes whose `Sketch` pick's closed regions differ from the
     /// stored profile loops, noted ([`profile_differs`]) once the stored
     /// states settle each extrude's picks.
@@ -75,6 +79,8 @@ pub(super) struct Typed<'a> {
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
     /// What the records of the break corners state.
     pub(super) corner_breaks: break_corner::Stated,
+    /// The assemblies that picks of other documents run through.
+    pub(super) external: Vec<ProductDefinition>,
 }
 
 impl Typed<'_> {
@@ -269,6 +275,7 @@ pub(super) fn project<'a>(
     context.surfaces = &no_solid.surfaces;
     context.faces = &no_solid.faces;
     let mut conic_ratio: HashSet<ParameterId> = operations.conic_ratio.iter().cloned().collect();
+    let mut external = operations.foreign.definitions.clone();
     for (configuration, read) in scope.configured {
         context.read = read;
         context.compare_keywords = scope.active == Some(configuration);
@@ -285,6 +292,7 @@ pub(super) fn project<'a>(
         let mut features = untyped.clone();
         let projected = ops::project(&mut features, &context);
         conic_ratio.extend(projected.conic_ratio.iter().cloned());
+        external.extend(projected.foreign.definitions);
         configured_kinds.extend(projected.bound);
         let mut unread = read.objects.unread.clone();
         unread.extend(projected.configuration_conflicts);
@@ -415,12 +423,14 @@ pub(super) fn project<'a>(
         dimension_circles,
         sketch_notes,
         operations: notes,
+        unread: operations.unread_operands(),
         extrude_profiles_differ: operations.extrude_profiles_differ(),
         configured,
         active,
         named,
         inferred: operations.inferred,
         corner_breaks,
+        external: external.into_values().collect(),
     })
 }
 

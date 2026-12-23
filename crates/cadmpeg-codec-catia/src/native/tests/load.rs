@@ -20,7 +20,7 @@ use crate::test_support::test_formula::{
 };
 use crate::test_support::test_object_graph::{
     catalog_stream, object_graph_from_records, object_graph_record, object_graph_stream,
-    standard_catpart_with_value_block,
+    separator_head, standard_catpart_with_classed_value_block, standard_catpart_with_value_block,
 };
 use crate::CatiaCodec;
 
@@ -197,8 +197,10 @@ fn native_load_rejects_dangling_cross_arena_links() {
         Err(cadmpeg_ir::NativeConvertError::InvalidOwner(_))
     ));
 
-    let graph =
-        object_graph_from_records(&[object_graph_record(&[0x04, 0x01, 0x81, 0x81], &[0xfe])]);
+    let graph = object_graph_from_records(&[object_graph_record(
+        &separator_head(0x04, 0xa1, 1, None),
+        &[0xfe],
+    )]);
     let mut linked_alias = surface_alias_stream();
     linked_alias[15] = 1;
     let mut linked_stream = graph;
@@ -349,12 +351,12 @@ fn native_load_rejects_noncanonical_value_block_views() {
 
 #[test]
 fn schema_configuration_productions_retain_exact_same_graph_incidence() {
-    let file = standard_catpart_with_configuration_incidences(8, 5, 7);
+    let file = standard_catpart_with_configuration_incidences(9, 5, 7);
     let native = crate::native::CatiaNative::decode(&file);
     let configuration = native.entity_records[0]
         .schema_configuration_record()
         .expect("complete schema-configuration production");
-    assert_eq!(configuration.schema_ordinal, 8);
+    assert_eq!(configuration.schema_ordinal, 9);
     assert_eq!(configuration.schema_name, "Boolean");
     assert_eq!(configuration.schema_payload_offset, 0);
     assert_eq!(configuration.entity_reference.payload_offset, 10);
@@ -605,7 +607,7 @@ fn schema_configuration_row_chain_retains_complete_source_order() {
 #[test]
 fn schema_configuration_productions_preserve_unresolved_identities() {
     let native = crate::native::CatiaNative::decode(
-        &standard_catpart_with_configuration_incidences(8, 15, 16),
+        &standard_catpart_with_configuration_incidences(9, 15, 16),
     );
     let configuration = native.entity_records[0]
         .schema_configuration_record()
@@ -618,13 +620,13 @@ fn schema_configuration_productions_preserve_unresolved_identities() {
     assert!(row.successor.entity().is_none());
 
     let mismatched_schema = crate::native::CatiaNative::decode(
-        &standard_catpart_with_configuration_incidences(14, 15, 16),
+        &standard_catpart_with_configuration_incidences(15, 15, 16),
     );
     assert!(mismatched_schema.entity_records[0]
         .schema_configuration_record()
         .is_none());
 
-    let mut malformed = standard_catpart_with_configuration_incidences(8, 15, 16);
+    let mut malformed = standard_catpart_with_configuration_incidences(9, 15, 16);
     let marker = [0x80, 250, 0, 0, 0];
     let offset = malformed
         .windows(marker.len())
@@ -637,7 +639,7 @@ fn schema_configuration_productions_preserve_unresolved_identities() {
         .iter()
         .all(|entity| entity.schema_configuration_row_link().is_none()));
 
-    let cyclic_file = standard_catpart_with_configuration_incidences(8, 15, 6);
+    let cyclic_file = standard_catpart_with_configuration_incidences(9, 15, 6);
     let cyclic_native = crate::native::CatiaNative::decode(&cyclic_file);
     assert!(cyclic_native.schema_configuration_row_chains.is_empty());
     let cyclic = CatiaCodec
@@ -666,7 +668,7 @@ fn schema_configuration_productions_preserve_unresolved_identities() {
     );
 
     let descending = crate::native::CatiaNative::decode(
-        &standard_catpart_with_configuration_incidences(8, 15, 5),
+        &standard_catpart_with_configuration_incidences(9, 15, 5),
     );
     assert_eq!(descending.schema_configuration_row_chains.len(), 1);
     assert!(descending.schema_configuration_row_chains[0].links()[0]
@@ -676,7 +678,7 @@ fn schema_configuration_productions_preserve_unresolved_identities() {
 
 #[test]
 fn schema_configuration_productions_distinguish_terminal_null_identities() {
-    let file = standard_catpart_with_configuration_incidences(8, 8, 8);
+    let file = standard_catpart_with_configuration_incidences(9, 8, 8);
     let native = crate::native::CatiaNative::decode(&file);
     let configuration = native.entity_records[0]
         .schema_configuration_record()
@@ -756,7 +758,7 @@ fn schema_configuration_productions_distinguish_terminal_null_identities() {
 #[test]
 fn native_load_validates_configuration_incidences() {
     let native = crate::native::CatiaNative::decode(
-        &standard_catpart_with_configuration_incidences(8, 5, 7),
+        &standard_catpart_with_configuration_incidences(9, 5, 7),
     );
     let mut malformed_chain = native.clone();
     malformed_chain.schema_configuration_row_chains[0].terminal = malformed_chain
@@ -850,7 +852,7 @@ fn native_load_validates_configuration_incidences() {
 
 #[test]
 fn native_load_rejects_noncanonical_graph_catalog_views() {
-    let native = crate::native::CatiaNative::decode(&standard_catpart_with_value_block());
+    let native = crate::native::CatiaNative::decode(&standard_catpart_with_classed_value_block());
     assert!(native.object_graphs[0].catalog_byte_offset.is_some());
     assert!(native.object_graphs[0].catalog.is_some());
     assert!(native.object_graphs[0].records[0].class_name().is_some());
@@ -1173,8 +1175,22 @@ fn object_graph_fixture_projects_nonempty_records() {
 }
 
 #[test]
-fn incoming_incidences_list_references_to_the_entity() {
+fn an_exact_token_sequence_states_references_and_no_field_keys() {
     let file = standard_catpart_with_configuration_incidences(8, 5, 7);
+    let native = crate::native::CatiaNative::decode(&file);
+    let record = &native.object_graphs[0].records[0];
+    let entities: Vec<_> = record
+        .references
+        .iter()
+        .map(super::super::CatiaObjectRecordReference::entity_id)
+        .collect();
+    assert_eq!(entities, [8, 5]);
+    assert!(record.field_keys.is_empty());
+}
+
+#[test]
+fn incoming_incidences_list_references_to_the_entity() {
+    let file = standard_catpart_with_configuration_incidences(9, 5, 7);
     let native = crate::native::CatiaNative::decode(&file);
     let graph = &native.object_graphs[0];
     let index = super::super::EntityIncidenceIndex::new(&graph.records, &graph.id);
@@ -1362,7 +1378,7 @@ fn relation_signature_names_its_input_parameter() {
 
 #[test]
 fn configuration_entity_produces_a_schema_configuration_record() {
-    let file = standard_catpart_with_configuration_incidences(8, 5, 7);
+    let file = standard_catpart_with_configuration_incidences(9, 5, 7);
     let native = crate::native::CatiaNative::decode(&file);
     let graph = &native.object_graphs[0];
     let configuration_entity = &native.entity_records[0];

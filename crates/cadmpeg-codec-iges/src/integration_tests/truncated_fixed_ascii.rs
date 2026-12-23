@@ -215,7 +215,7 @@ fn directory_count(decoded: &DecodeResult) -> usize {
     let namespace = decoded
         .ir()
         .native
-        .namespace("iges")
+        .namespace_any("iges")
         .expect("iges namespace");
     let entities = namespace.arenas().get("entities").map_or(0, Vec::len);
     entities

@@ -55,15 +55,18 @@
 //! preceding state id is its state id changes no state of its history.
 //! Another item whose state the walk does not place has no evaluation, and
 //! a loss names it and the assumption that it commits no state. The walk
-//! stops where the stored states of the items of one history do not meet,
-//! and a loss names each feature whose state it leaves unstated. The state
-//! of a history before its first item has no evaluation, and a loss names
-//! one that holds a body.
+//! stops a history where the stored states of its items do not meet, with
+//! each history that shares a body with it, and goes on in the others. A
+//! loss names each feature whose state it leaves unstated, and another the
+//! bodies of a stopped history, which the states of the earlier items omit.
+//! The state of a history before its first item has no evaluation, and a
+//! loss names one that holds a body.
 //!
 //! The walk is a task of the decode: where its charges reach a limit of the
 //! decode, the scope states no evaluation and a loss names it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::BuildHasher;
 
 use cadmpeg_core::decode::{
     u64_from_index, AtomicWorkPool, DecodeArena, DecodeContext, ForkOptions, WorkBudget,
@@ -85,7 +88,7 @@ use cadmpeg_ir::geometry::{
     SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId, UnknownId};
-use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::native::{native_record_id, NativeToken};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::{ArenaRecord, EntitySchema};
 use cadmpeg_ir::unknown::UnknownRecord;
@@ -127,6 +130,7 @@ macro_rules! topology_arenas {
 
 pub(crate) mod steps;
 
+use super::stored::consumed;
 use steps::{Change, Current, Source, StepStop, Stepper, Steps, Target};
 
 /// The root scope whose stored states are read.
@@ -140,6 +144,25 @@ pub(crate) struct Scope {
     pub(super) members: Vec<Member>,
     /// The stream and scope record of the item of each feature.
     pub(super) items: BTreeMap<FeatureId, (String, u64)>,
+}
+
+#[cfg(test)]
+impl Scope {
+    /// The scope of `definition` with the timeline `members`, whose current
+    /// state is after the last member and holds no body.
+    pub(super) fn of_items(
+        definition: ProductDefinitionId,
+        members: Vec<Member>,
+        items: BTreeMap<FeatureId, (String, u64)>,
+    ) -> Self {
+        Self {
+            definition,
+            at: Position::After(members.last().expect("a member").clone()),
+            bodies: BTreeSet::new(),
+            members,
+            items,
+        }
+    }
 }
 
 /// The state fields of the scope tail of one timeline item.
@@ -163,6 +186,8 @@ pub(crate) struct Projection {
     pub(crate) projected_ends: usize,
     pub(crate) marks: Vec<super::exactness::Mark>,
     pub(crate) head_consumed: BTreeMap<(String, u64), BodyId>,
+    /// The Base Features whose bodies the stored states give.
+    pub(crate) restated: consumed::Restated,
 }
 
 pub(crate) struct PreparedScopeProjection {
@@ -171,6 +196,7 @@ pub(crate) struct PreparedScopeProjection {
     projected_ends: usize,
     losses: Vec<LossNote>,
     head_consumed: BTreeMap<(String, u64), BodyId>,
+    pairs: consumed::PairBodies,
 }
 
 pub(crate) enum PreparedScope {
@@ -180,31 +206,137 @@ pub(crate) enum PreparedScope {
 
 pub(crate) fn prepare_projection(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &CadIr,
     records: &Records,
     walk: &Inputs<'_>,
     scope: &Scope,
     tails: &Tails<'_>,
 ) -> Result<PreparedScope, CodecError> {
-    prepare_projection_with_workers(
+    prepare_projection_with_workers_and_ids(
         ctx,
         ir,
         records,
         walk,
         scope,
         tails,
-        cadmpeg_core::parallelism(),
+        (cadmpeg_core::parallelism(), &SharedDocumentIds::new(token)),
     )
 }
 
-pub(crate) fn prepare_projection_with_workers(
+/// Compact byte-packed exact string set with no lifetime link to the source
+/// [`CadIr`], built lazily once across concurrent projection waves.
+struct PackedIdSet {
+    bytes: Vec<u8>,
+    starts: Vec<usize>,
+    slots: Vec<usize>,
+    hasher: cadmpeg_ir::index::FastBuildHasher,
+}
+
+impl PackedIdSet {
+    fn from_iter<'a>(ids: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut bytes = Vec::new();
+        let mut starts = vec![0usize];
+        let mut count = 0usize;
+        for id in ids {
+            bytes.extend_from_slice(id.as_bytes());
+            starts.push(bytes.len());
+            count += 1;
+        }
+        let cap = count
+            .checked_mul(2)
+            .and_then(usize::checked_next_power_of_two)
+            .map_or(16, |n| n.max(16));
+        let mut slots: Vec<usize> = std::iter::repeat_n(0usize, cap).collect();
+        let mask = cap - 1;
+        let hasher = cadmpeg_ir::index::FastBuildHasher::default();
+        for idx in 0..count {
+            let entry = &bytes[starts[idx]..starts[idx + 1]];
+            let Some(mut slot) = Self::slot_index(hasher.hash_one(entry), mask) else {
+                continue;
+            };
+            loop {
+                let stored = slots[slot];
+                if stored == 0 {
+                    slots[slot] = idx + 1;
+                    break;
+                }
+                let prev = stored - 1;
+                if &bytes[starts[prev]..starts[prev + 1]] == entry {
+                    break;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+        Self {
+            bytes,
+            starts,
+            slots,
+            hasher,
+        }
+    }
+
+    fn slot_index(hash: u64, mask: usize) -> Option<usize> {
+        let masked = hash & u64::try_from(mask).ok()?;
+        usize::try_from(masked).ok()
+    }
+
+    fn contains(&self, key: &str) -> bool {
+        let Some(mask) = self.slots.len().checked_sub(1) else {
+            return false;
+        };
+        let needle = key.as_bytes();
+        let Some(mut slot) = Self::slot_index(self.hasher.hash_one(needle), mask) else {
+            return false;
+        };
+        loop {
+            let stored = self.slots[slot];
+            if stored == 0 {
+                return false;
+            }
+            let idx = stored - 1;
+            if &self.bytes[self.starts[idx]..self.starts[idx + 1]] == needle {
+                return true;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
+
+/// Shared lazy id sets for the document's native unknown records and geometry
+/// records so concurrent projection workers index the document at most once.
+pub(crate) struct SharedDocumentIds {
+    token: NativeToken,
+    native: std::sync::OnceLock<PackedIdSet>,
+    document: std::sync::OnceLock<PackedIdSet>,
+}
+
+impl SharedDocumentIds {
+    pub(crate) fn new(token: NativeToken) -> Self {
+        Self {
+            token,
+            native: std::sync::OnceLock::new(),
+            document: std::sync::OnceLock::new(),
+        }
+    }
+
+    fn native(&self, ir: &CadIr) -> &PackedIdSet {
+        self.native.get_or_init(|| native_ids(self.token, ir))
+    }
+
+    fn document(&self, ir: &CadIr) -> &PackedIdSet {
+        self.document.get_or_init(|| geometry_id_set(&ir.geometry))
+    }
+}
+
+pub(crate) fn prepare_projection_with_workers_and_ids(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     records: &Records,
     walk: &Inputs<'_>,
     scope: &Scope,
     tails: &Tails<'_>,
-    workers: usize,
+    (workers, shared_ids): (usize, &SharedDocumentIds),
 ) -> Result<PreparedScope, CodecError> {
     let arena = DecodeArena::new();
     let local = ctx.checkpoint().resume(&arena);
@@ -223,12 +355,23 @@ pub(crate) fn prepare_projection_with_workers(
         pairs: walk.history_owners,
         bindings: &records.design_body_bindings,
         body_states: &records.body_states,
+        shared_ids,
         digests: DigestCache::default(),
         losses: &mut found,
         head_consumed: &mut head_consumed,
     };
     let read = reader.read(walk.histories, &mut evaluations, &mut carried);
     let projected_ends = reader.projected_ends;
+    let mut pairs = consumed::PairBodies::new();
+    for binding in &records.design_body_bindings {
+        let body = binding.body.as_ref().or_else(|| {
+            let key = (binding.blob_name().to_owned(), binding.asm_body_key);
+            head_consumed.get(&key).filter(|_| binding.history_only)
+        });
+        if let (Some(body), Some(stream)) = (body, crate::ids::native_stream(binding.id())) {
+            consumed::pair(&mut pairs, stream, binding.entity_suffix, body);
+        }
+    }
     let read = match read {
         Ok(Ok(())) => current_base(&local, ir, scope, &mut evaluations).map(|()| Ok(())),
         other => other,
@@ -249,6 +392,7 @@ pub(crate) fn prepare_projection_with_workers(
             projected_ends,
             losses: found,
             head_consumed,
+            pairs,
         }),
         Err(reason) => PreparedScope::Unread(F3dLossCode::HistoryStatesUnread.note(format!(
             "scope {}: the states after its timeline items are not stated: {reason}.",
@@ -271,9 +415,11 @@ pub(crate) fn commit_projection(
             projected_ends,
             losses: found,
             head_consumed,
+            pairs,
         }) => {
             losses.extend(found);
             ir.design.evaluations.extend(evaluations);
+            let restated = consumed::restate(ctx, ir, scope, &pairs, losses)?;
             let mut marks = Vec::new();
             super::input_faces::resolve(ctx, ir, scope, &mut marks, losses)?;
             Ok(Projection {
@@ -281,6 +427,7 @@ pub(crate) fn commit_projection(
                 projected_ends,
                 marks,
                 head_consumed,
+                restated,
             })
         }
         PreparedScope::Unread(loss) => {
@@ -348,14 +495,14 @@ fn current_base(
 /// scope.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
+    token: NativeToken,
     ir: &mut CadIr,
-    records: &Records,
-    walk: &Inputs<'_>,
+    (records, walk): (&Records, &Inputs<'_>),
     scope: &Scope,
     tails: &Tails<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Projection, CodecError> {
-    let prepared = prepare_projection(ctx, ir, records, walk, scope, tails)?;
+    let prepared = prepare_projection(ctx, token, ir, records, walk, scope, tails)?;
     commit_projection(ctx, ir, scope, prepared, losses)
 }
 
@@ -407,6 +554,9 @@ pub(super) enum Role {
     /// Nothing: a joint origin, a grounding, a rigid group, a motion link, a
     /// reference image, or a decal.
     Inert,
+    /// Nothing where the item stores no state id, and what that state changes
+    /// where it stores one: a coordinate system.
+    Frame,
     /// The poses, existence, or owners of occurrences: a joint, an insert,
     /// a new component, a paste, a component transfer, a capture position,
     /// or a component pattern or mirror. Its ASM history state is null.
@@ -421,6 +571,16 @@ pub(super) enum Role {
 }
 
 impl Role {
+    /// The role of an item whose scope tail stores a state id when `stored`
+    /// holds.
+    fn settled(self, stored: bool) -> Self {
+        match self {
+            Role::Frame if stored => Role::Geometry,
+            Role::Frame => Role::Inert,
+            _ => self,
+        }
+    }
+
     /// An item of this role whose state lies at `kind` moves, creates, or
     /// re-owns occurrences, and stores no history state of that change.
     fn moves(self, kind: &Kind) -> bool {
@@ -452,6 +612,7 @@ fn role(operation: &FeatureOperation) -> Role {
         },
         FeatureOperation::Native { kind, .. } => match kind.as_str().strip_prefix("f3d:") {
             Some("Ground" | "MotionLink" | "Canvas") => Role::Inert,
+            Some("CoordinateSystem") => Role::Frame,
             Some(
                 "NewComponent"
                 | "Paste"
@@ -720,9 +881,11 @@ fn contested_binding(histories: &[History<'_>], contested: usize, state: i64) ->
 /// compatible history. A later cursor at the item's state takes precedence
 /// over a forward gap, also for an item whose contested binding keeps its
 /// history. The walk
-/// goes on past a gap that no single such item takes, and ends where the
-/// state before a later item of a history is below the state of an earlier
-/// one, or is none. Returns each item so bound, by index, with why.
+/// goes on past a gap that no single such item takes, and stops a history
+/// where the state before a later item of it is below the state of an earlier
+/// one, or is none. Where a stopped history stores the state id of an item,
+/// the item takes another history only where the walk stands at that state
+/// there. Returns each item so bound, by index, with why.
 fn resolve(
     entries: &mut [Entry<'_>],
     heads: &[Option<i64>],
@@ -731,6 +894,7 @@ fn resolve(
     let mut at = heads.to_vec();
     let mut tailless = vec![Vec::<usize>::new(); heads.len()];
     let mut later = vec![None::<usize>; heads.len()];
+    let mut stopped = BTreeSet::new();
     let mut placed = BTreeSet::new();
     let mut out = Vec::new();
     for index in (0..entries.len()).rev() {
@@ -756,18 +920,23 @@ fn resolve(
             } if !entry.stateless => {
                 let mut exact = Vec::new();
                 let mut forward = Vec::new();
+                // The state can be that of a stopped history, so a forward
+                // gap in another one proves nothing.
+                let unproven = stored.iter().any(|history| stopped.contains(history));
                 for &history in stored {
+                    if stopped.contains(&history) {
+                        continue;
+                    }
                     let Some(upper) = at[history].filter(|upper| upper >= state) else {
                         continue;
                     };
                     let previous = before(&histories[history].states, *state, *previous);
                     if meets(&entries[..index], history, previous) {
-                        let candidates = if upper == *state {
-                            &mut exact
-                        } else {
-                            &mut forward
-                        };
-                        candidates.push((history, upper, previous));
+                        if upper == *state {
+                            exact.push((history, upper, previous));
+                        } else if !unproven {
+                            forward.push((history, upper, previous));
+                        }
                     }
                 }
                 match (exact.as_slice(), forward.as_slice()) {
@@ -824,6 +993,9 @@ fn resolve(
         else {
             continue;
         };
+        if stopped.contains(&history) {
+            continue;
+        }
         if at[history] != Some(state) {
             let open = tailless[history]
                 .iter()
@@ -863,7 +1035,10 @@ fn resolve(
                 }
                 (_, _, None) => {}
                 (Some(gap), _, Some(_)) if gap > state => {}
-                (_, _, Some(_)) => break,
+                (_, _, Some(_)) => {
+                    stopped.insert(history);
+                    continue;
+                }
             }
         }
         at[history] = previous;
@@ -879,9 +1054,22 @@ fn resolve(
 /// item of a history is below the state before the next item of that
 /// history, the items between the two take the state before the later item
 /// in that history, and the walk goes on from the earlier item's state. It
-/// stops where the state before the later item is below the earlier item's
-/// state, or is none.
+/// stops a history where the state before the later item is below the earlier
+/// item's state, or is none, and goes on in the others.
+#[cfg(test)]
 fn plan(entries: &[Entry<'_>], heads: &[Option<i64>], names: &[&str]) -> Plan {
+    plan_histories(entries, heads, names, &vec![BTreeSet::new(); heads.len()]).0
+}
+
+/// The plan of the walk, where a history stops with each history that `links`
+/// joins to it, directly or through others, and why the walk stops each
+/// history that it stops, by index.
+fn plan_histories(
+    entries: &[Entry<'_>],
+    heads: &[Option<i64>],
+    names: &[&str],
+    links: &[BTreeSet<usize>],
+) -> (Plan, BTreeMap<usize, String>) {
     let assumed = assumed_tails(entries, heads);
     let mut at = last_items(entries, heads)
         .into_iter()
@@ -896,6 +1084,9 @@ fn plan(entries: &[Entry<'_>], heads: &[Option<i64>], names: &[&str]) -> Plan {
     let mut later = vec![None::<&FeatureId>; heads.len()];
     let mut planned = Vec::<Planned>::new();
     let mut gaps = Vec::new();
+    let mut stopped = BTreeMap::<usize, String>::new();
+    let mut reasons = Vec::new();
+    let mut unread = Vec::new();
     for (index, entry) in entries.iter().enumerate().rev() {
         let Kind::Bound {
             history,
@@ -903,16 +1094,26 @@ fn plan(entries: &[Entry<'_>], heads: &[Option<i64>], names: &[&str]) -> Plan {
             previous,
         } = entry.kind
         else {
-            if entry.evaluated() && at.iter().all(Option::is_some) {
-                planned.push(Planned {
-                    entry: index,
-                    targets: at.clone(),
-                });
+            if entry.evaluated() {
+                if stopped.is_empty() && at.iter().all(Option::is_some) {
+                    planned.push(Planned {
+                        entry: index,
+                        targets: at.clone(),
+                    });
+                } else if !stopped.is_empty() {
+                    unread.push(entry.feature.clone());
+                }
             }
             continue;
         };
+        if stopped.contains_key(&history) {
+            if entry.evaluated() {
+                unread.push(entry.feature.clone());
+            }
+            continue;
+        }
         if let (Some(gap), Some(next)) = (at[history].filter(|gap| *gap > state), later[history]) {
-            gaps.push(Stop {
+            gaps.push((history, Stop {
                 reason: format!(
                     "no timeline item joins the states of {} after state {state} of feature {} up to state {gap}, which feature {next} stores as the state before it; the first item after feature {} is taken to hold the change of those states",
                     names[history], entry.feature, entry.feature
@@ -921,7 +1122,7 @@ fn plan(entries: &[Entry<'_>], heads: &[Option<i64>], names: &[&str]) -> Plan {
                     .iter()
                     .map(|planned| entries[planned.entry].feature.clone())
                     .collect(),
-            });
+            }));
             at[history] = Some(state);
         }
         if at[history] != Some(state) && assumed[history] != Some(index) {
@@ -931,22 +1132,55 @@ fn plan(entries: &[Entry<'_>], heads: &[Option<i64>], names: &[&str]) -> Plan {
                 names[history],
                 at[history].map_or_else(|| "no state".to_owned(), |state| format!("state {state}"))
             );
-            let features = planned
-                .drain(set[history]..)
-                .map(|planned| entries[planned.entry].feature.clone())
-                .chain(
-                    entries[..=index]
-                        .iter()
-                        .rev()
-                        .filter(|entry| entry.evaluated())
-                        .map(|entry| entry.feature.clone()),
-                )
-                .collect();
-            return Plan {
-                planned,
-                gaps,
-                stop: Some(Stop { reason, features }),
-            };
+            let mut affected = BTreeSet::from([history]);
+            let mut open = vec![history];
+            while let Some(found) = open.pop() {
+                for &linked in &links[found] {
+                    if affected.insert(linked) {
+                        open.push(linked);
+                    }
+                }
+            }
+            // The items since this history last advanced have no state of it.
+            // One of an affected history, or that holds the state of every
+            // history, has no evaluation.
+            let from = set[history];
+            let mut removed = Vec::new();
+            for (offset, mut item) in (from..).zip(planned.split_off(from)) {
+                let entry = &entries[item.entry];
+                if entry.moves == Moves::Holds
+                    || matches!(entry.kind, Kind::Bound { history, .. } if affected.contains(&history))
+                {
+                    unread.push(entry.feature.clone());
+                    removed.push(offset);
+                } else {
+                    for &found in &affected {
+                        item.targets[found] = None;
+                    }
+                    planned.push(item);
+                }
+            }
+            for boundary in &mut set {
+                let end = *boundary;
+                *boundary -= removed.partition_point(|offset| *offset < end);
+            }
+            for &found in &affected {
+                at[found] = None;
+                let why = if found == history {
+                    reason.clone()
+                } else {
+                    format!(
+                        "{reason}, and {} shares a body with that history",
+                        names[found]
+                    )
+                };
+                stopped.insert(found, why);
+            }
+            reasons.push(reason);
+            if entry.evaluated() {
+                unread.push(entry.feature.clone());
+            }
+            continue;
         }
         if entry.evaluated() {
             planned.push(Planned {
@@ -958,11 +1192,35 @@ fn plan(entries: &[Entry<'_>], heads: &[Option<i64>], names: &[&str]) -> Plan {
         set[history] = planned.len();
         later[history] = Some(entry.feature);
     }
-    Plan {
-        planned,
-        gaps,
-        stop: None,
-    }
+    // A gap names only the features that still state its history.
+    let gaps = {
+        let stated = planned
+            .iter()
+            .map(|item| (entries[item.entry].feature, &item.targets))
+            .collect::<HashMap<_, _>>();
+        gaps.into_iter()
+            .map(|(history, mut gap)| {
+                gap.features.retain(|feature| {
+                    stated
+                        .get(feature)
+                        .is_some_and(|targets| targets[history].is_some())
+                });
+                gap
+            })
+            .collect()
+    };
+    let stop = (!reasons.is_empty()).then(|| Stop {
+        reason: reasons.join("; "),
+        features: unread,
+    });
+    (
+        Plan {
+            planned,
+            gaps,
+            stop,
+        },
+        stopped,
+    )
 }
 
 /// Marks the items of `entries` whose state is the current state: the item
@@ -1055,6 +1313,9 @@ struct Consumed {
     /// The timeline index of the first consumer of each body, by body-map
     /// key, or `None` where no timeline item consumes it.
     placed: BTreeMap<u64, Option<usize>>,
+    /// The Design stream and record index of the consuming scopes that select
+    /// each body, by key.
+    scopes: BTreeMap<u64, BTreeSet<(String, u64)>>,
     /// The owner of each placed body, and how it takes it, by key.
     owners: BTreeMap<u64, (ProductDefinitionId, Rule)>,
     /// The keys of the consumed bodies whose owner is not known.
@@ -1063,6 +1324,63 @@ struct Consumed {
     pairs: BTreeMap<u64, BTreeSet<String>>,
     /// The keys are zero-based body ordinals of the history's blob.
     ordinal_keys: bool,
+    /// A scope that is no timeline item selects one of the bodies.
+    unlisted_scope: bool,
+}
+
+/// For each of the histories whose blobs have the basenames `names`, by
+/// index, the histories that share a body with it: an item of `entries` whose
+/// state lies in one consumes a body of the other, or one entity suffix
+/// occurs in the body maps of both. `prefix` is that of the document of the
+/// scope.
+///
+/// The cluster peers of a body-map pair give its body an owner from the
+/// current state and join no states, so they link no histories.
+fn history_links(
+    bindings: &[DesignBodyBinding],
+    prefix: &str,
+    names: &[&str],
+    entries: &[Entry<'_>],
+) -> Vec<BTreeSet<usize>> {
+    let items = entries
+        .iter()
+        .filter_map(|entry| {
+            let history = match entry.kind {
+                Kind::Bound { history, .. } => Some(history),
+                _ => entry.deleted_in,
+            }?;
+            Some(((entry.stream, entry.record), history))
+        })
+        .collect::<HashMap<_, _>>();
+    let mut links = vec![BTreeSet::new(); names.len()];
+    let mut link = |left: usize, right: usize| {
+        if left != right {
+            links[left].insert(right);
+            links[right].insert(left);
+        }
+    };
+    let mut entities = BTreeMap::new();
+    for binding in bindings {
+        let Some(stream) = crate::ids::native_stream(binding.id()) else {
+            continue;
+        };
+        if document_prefix(stream) != prefix {
+            continue;
+        }
+        let Some(history) = names.iter().position(|name| *name == binding.blob_name()) else {
+            continue;
+        };
+        let first = *entities
+            .entry((stream, binding.entity_suffix))
+            .or_insert(history);
+        link(first, history);
+        for &consumer in &binding.consumers {
+            if let Some(&found) = items.get(&(stream, consumer)) {
+                link(found, history);
+            }
+        }
+    }
+    links
 }
 
 /// The one owner of the current bodies of each history in `held`, if any.
@@ -1499,6 +1817,28 @@ fn stopped(definition: &ProductDefinitionId, stop: &Stop) -> Option<LossNote> {
     })
 }
 
+/// The loss of what the states of the earlier items omit of the history
+/// `stream`, which the walk stops for `reason`: the `bodies` of its head, or,
+/// where the head names none, its states.
+fn omitted_stop(
+    definition: &ProductDefinitionId,
+    stream: &str,
+    bodies: &BTreeSet<BodyId>,
+    reason: &str,
+) -> LossNote {
+    let omitted = if bodies.is_empty() {
+        format!("the states of {stream}, whose head names no body")
+    } else {
+        format!(
+            "the bodies {} of the head of {stream}",
+            join(bodies.iter().map(BodyId::as_str))
+        )
+    };
+    F3dLossCode::HistoryStateBodyOmitted.note(format!(
+        "scope {definition}: the states after its timeline items omit {omitted}: {reason}."
+    ))
+}
+
 /// The losses of the bodies of the head of the history `stream` that the
 /// states omit: the consumed bodies whose owner is not known, and, where
 /// `owner` is `None`, the bodies that no body-map pair names; and of the
@@ -1565,12 +1905,7 @@ fn unheld(
     owner: Option<&ProductDefinitionId>,
     evaluations: &[Evaluation],
 ) -> Option<LossNote> {
-    let held = evaluations
-        .iter()
-        .filter_map(|evaluation| evaluation.content.as_ref())
-        .flat_map(|content| &content.delta.records.bodies)
-        .map(|body| &body.id)
-        .collect::<HashSet<_>>();
+    let held = stated_bodies(evaluations);
     let unnamed = read
         .head_unnamed
         .iter()
@@ -1589,6 +1924,55 @@ fn unheld(
             join(bodies.into_iter().map(BodyId::as_str))
         ))
     })
+}
+
+/// The losses of the bodies of the head of the history `stream` that the
+/// states of `evaluations` hold although consuming scopes select them, one
+/// for each set of scopes: no timeline item is known to own these scopes.
+fn unresolved_consumers(
+    definition: &ProductDefinitionId,
+    stream: &str,
+    consumed: &Consumed,
+    read: &Read,
+    evaluations: &[Evaluation],
+) -> Vec<LossNote> {
+    let held = stated_bodies(evaluations);
+    let mut kept = BTreeMap::<_, BTreeSet<&BodyId>>::new();
+    for (key, scopes) in &consumed.scopes {
+        if consumed.placed.get(key) != Some(&None) {
+            continue;
+        }
+        if let Some(body) = read
+            .head_consumed
+            .get(key)
+            .filter(|body| held.contains(body))
+        {
+            kept.entry(scopes).or_default().insert(body);
+        }
+    }
+    kept.into_iter()
+        .map(|(scopes, bodies)| {
+            let scopes = scopes
+                .iter()
+                .map(|(design, record)| format!("record {record} of {design}"))
+                .collect::<Vec<_>>();
+            F3dLossCode::HistoryStateBodyConsumerUnresolved.note(format!(
+                "scope {definition}: the states after its timeline items keep the bodies {} whose removal has no one known timeline item: the head of {stream} holds them, and the consuming scopes {} select them.",
+                join(bodies.into_iter().map(BodyId::as_str)),
+                join(scopes.iter().map(String::as_str))
+            ))
+        })
+        .collect()
+}
+
+/// The bodies that the states of `evaluations` insert.
+fn stated_bodies(evaluations: &[Evaluation]) -> HashSet<&BodyId> {
+    evaluations
+        .iter()
+        .filter_map(|evaluation| evaluation.content.as_ref())
+        .flat_map(|content| &content.delta.records.bodies)
+        .map(|body| &body.id)
+        .collect()
 }
 
 /// The bodies that the states give an owner the file does not state for
@@ -1790,6 +2174,7 @@ struct Reader<'r, 'c> {
     bindings: &'r [DesignBodyBinding],
     /// The native ids of the states that hold a body.
     body_states: &'r BTreeSet<String>,
+    shared_ids: &'r SharedDocumentIds,
     digests: DigestCache,
     losses: &'r mut Vec<LossNote>,
     /// Unique `(blob_name, asm_body_key)` to qualified `BodyId` resolved from
@@ -1875,11 +2260,21 @@ impl<'r> Reader<'r, '_> {
         contest(&mut entries, &histories);
         let inferred = resolve(&mut entries, &heads, &histories);
         mark_current(&mut entries, &heads, &others, end);
-        let Plan {
-            planned,
-            gaps,
-            stop,
-        } = plan(&entries, &heads, &names);
+        let owners = history_owners(&held, &current);
+        let consumed = self.consumed(&histories, &owners, &current);
+        let blobs = histories
+            .iter()
+            .map(|history| history.name)
+            .collect::<Vec<_>>();
+        let links = history_links(self.bindings, &prefix, &blobs, &entries);
+        let (
+            Plan {
+                planned,
+                gaps,
+                stop,
+            },
+            contradicted,
+        ) = plan_histories(&entries, &heads, &names, &links);
         self.losses
             .extend(unstated(&scope.definition, &entries, &planned));
         self.losses
@@ -1905,8 +2300,6 @@ impl<'r> Reader<'r, '_> {
             .extend(placed(&scope.definition, &entries, &histories, &inferred));
         self.losses
             .extend(inherited_bodies(&scope.definition, &inherited));
-        let owners = history_owners(&held, &current);
-        let consumed = self.consumed(&histories, &owners, &current);
         let wants = wants(&entries, &planned, &consumed);
         let mut reads = self.reads(&histories, &held, &heads, &consumed, &wants, &current)?;
         let mut seen_head_keys = BTreeSet::new();
@@ -1968,11 +2361,37 @@ impl<'r> Reader<'r, '_> {
                     owner.as_ref(),
                     out,
                 ));
+                self.losses.extend(unresolved_consumers(
+                    &scope.definition,
+                    history.blob.stream,
+                    consumed,
+                    &walk.read,
+                    out,
+                ));
             }
         }
         self.losses
             .extend(marked(&scope.definition, &histories, &marks));
         let emitted = emitted_planned(&planned, &entries, out);
+        for (&index, reason) in &contradicted {
+            if planned[..emitted]
+                .iter()
+                .all(|item| item.targets[index].is_some())
+            {
+                continue;
+            }
+            let mut bodies = held[index].clone();
+            if let Ok(walk) = &reads[index] {
+                bodies.extend(walk.read.head_consumed.values().cloned());
+                bodies.extend(walk.read.head_unnamed.iter().cloned());
+            }
+            self.losses.push(omitted_stop(
+                &scope.definition,
+                histories[index].blob.stream,
+                &bodies,
+                reason,
+            ));
+        }
         self.losses.extend(poses_assumed(
             &scope.definition,
             &entries,
@@ -2012,6 +2431,8 @@ impl<'r> Reader<'r, '_> {
         };
         let (stateless, role) = eligibility(self.ir, feature, configuration)?;
         let tail = self.tails.get(&(stream.as_str(), *record)).copied();
+        let role = role.settled(tail.is_some_and(|tail| tail.state.is_some()));
+        let stateless = stateless || role == Role::Inert;
         let deleted_in = tail
             .filter(|tail| role == Role::Delete && tail.state.is_none())
             .and_then(|tail| scope_history(histories, &tail, 0..histories.len()));
@@ -2102,11 +2523,23 @@ impl<'r> Reader<'r, '_> {
                 entry.1.extend(&pair.definition);
                 entry.2.extend(&pair.container_owner);
             }
+            if !binding.consumers.is_empty() {
+                let scopes = binding.consumers.iter();
+                out[at]
+                    .scopes
+                    .entry(key)
+                    .or_default()
+                    .extend(scopes.map(|scope| (stream.to_owned(), *scope)));
+            }
             let consumer = binding
                 .consumers
                 .iter()
                 .filter_map(|consumer| positions.get(&(stream, *consumer)).copied())
                 .min();
+            out[at].unlisted_scope |= binding
+                .consumers
+                .iter()
+                .any(|consumer| !positions.contains_key(&(stream, *consumer)));
             let first = out[at].placed.entry(key).or_insert(consumer);
             *first = match (*first, consumer) {
                 (Some(first), Some(consumer)) => Some(first.min(consumer)),
@@ -2157,6 +2590,8 @@ impl<'r> Reader<'r, '_> {
         current: &ResolvedStateView<'_>,
     ) -> Result<Vec<Result<Walk, String>>, CodecError> {
         const WINDOW: u64 = 64 << 20;
+        const NORMAL_WINDOW: u64 = 16 << 20;
+        const HEAVY_BYTES: usize = 4 << 20;
         struct Attempt {
             walk: Result<Walk, String>,
             items: Vec<usize>,
@@ -2184,7 +2619,7 @@ impl<'r> Reader<'r, '_> {
             .map(EntityRef::id)
             .collect::<HashSet<_>>();
         let records = Current::new(current.records());
-        let native = std::sync::OnceLock::new();
+        let shared_ids = self.shared_ids;
         let ir = self.ir;
         let fidelity = self.fidelity;
         let digests = &self.digests;
@@ -2213,7 +2648,10 @@ impl<'r> Reader<'r, '_> {
                 ordinal_keys: consumed[index].ordinal_keys,
             };
             let projected = bodies.projected();
-            if !projected && wants.iter().all(|wants| wants[index] == head) {
+            if !projected
+                && !consumed[index].unlisted_scope
+                && wants.iter().all(|wants| wants[index] == head)
+            {
                 return Ok(Attempt {
                     walk: Err("its states are not read".to_owned()),
                     items: Vec::new(),
@@ -2236,7 +2674,7 @@ impl<'r> Reader<'r, '_> {
                 ctx,
                 ir,
                 fidelity,
-                native: &native,
+                shared_ids,
                 carried: HashMap::new(),
                 digests: digests.clone(),
             }));
@@ -2288,116 +2726,305 @@ impl<'r> Reader<'r, '_> {
                 }
             }
             let outer_workers = self.workers;
-            let heavy_inner_workers = (outer_workers / 2).max(1);
             let active_outer = AtomicUsize::new(0);
-            let indices = (0..parallel).collect::<Vec<_>>();
-            let options = ForkOptions {
+            let mut options = ForkOptions {
                 workers,
-                max_inflight_weight: Some(WINDOW),
+                max_inflight_weight: Some(NORMAL_WINDOW),
             }
-            .with_heavy_weight(8 << 20);
-            let mut wave_ends = vec![workers.min(parallel)];
-            let step = (4 * workers).clamp(16, 64);
-            let mut next = workers;
-            while next < parallel {
-                next = (next + step).min(parallel);
-                wave_ends.push(next);
-            }
-            'waves: for end in wave_ends {
-                let end = end.min(parallel);
-                let start = out.len();
-                if end <= start {
-                    continue;
+            .with_heavy_weight(u64_from_index(HEAVY_BYTES));
+            options.max_heavy_concurrent = 1;
+
+            let mut heavy_indices = Vec::new();
+            let mut normal_indices = Vec::new();
+            for (i, history) in histories.iter().enumerate().take(parallel) {
+                if history.blob.len() >= HEAVY_BYTES {
+                    heavy_indices.push(i);
+                } else {
+                    normal_indices.push(i);
                 }
-                let shared = AtomicUsize::new(reach.0);
-                let work = reader.work.remaining();
-                let revisions = revision_work.remaining();
-                let state_pool = Arc::new(AtomicWorkPool::new(work, workers));
-                let revision_pool = Arc::new(AtomicWorkPool::new(revisions, workers));
-                let forks = self.ctx.fork_each_with(
+            }
+            let use_heavy_first = !heavy_indices.is_empty() && !normal_indices.is_empty();
+
+            if use_heavy_first {
+                // Run heavy histories first while `out` holds no accumulated normal walks,
+                // then drain normal waves and commit everything in canonical `0..parallel` order.
+                heavy_indices.sort_unstable_by(|&a, &b| {
+                    histories[b].blob.len().cmp(&histories[a].blob.len())
+                });
+                let heavy_work = reader.work.remaining();
+                let heavy_revisions = revision_work.remaining();
+                let heavy_state_pool = Arc::new(AtomicWorkPool::new(heavy_work, workers));
+                let heavy_revision_pool = Arc::new(AtomicWorkPool::new(heavy_revisions, workers));
+                let heavy_shared = AtomicUsize::new(reach.0);
+                let heavy_forks = self.ctx.fork_each_with(
                     options,
-                    &indices[start..end],
+                    &heavy_indices,
                     |&index| u64_from_index(histories[index].blob.len()),
                     |ctx, &index| {
                         active_outer.fetch_add(1, Relaxed);
                         let _guard = OuterGuard(&active_outer);
                         let reader = stored_states::StateReader::with_budget(
                             ir.tolerances,
-                            WorkBudget::drawing_from(&state_pool, work),
+                            WorkBudget::drawing_from(&heavy_state_pool, heavy_work),
                         );
-                        let revision = Rc::new(WorkBudget::drawing_from(&revision_pool, revisions));
-                        let active = active_outer.load(Relaxed).max(1);
-                        let item_workers = if histories[index].blob.len() > (8 << 20) {
-                            heavy_inner_workers
-                        } else if active < outer_workers && end - start < outer_workers {
-                            (outer_workers / active).clamp(1, 4)
-                        } else {
-                            1
-                        };
+                        let revision = Rc::new(WorkBudget::drawing_from(
+                            &heavy_revision_pool,
+                            heavy_revisions,
+                        ));
                         let result = read(
                             ctx,
                             &reader,
                             &revision,
                             index,
-                            Reach(shared.load(Relaxed)),
-                            Some(&shared),
-                            item_workers,
+                            Reach(heavy_shared.load(Relaxed)),
+                            Some(&heavy_shared),
+                            outer_workers,
                         )
                         .ok()?;
                         if reader.work.exhausted() || revision.exhausted() {
                             return None;
                         }
-                        if !result.cancelled {
-                            shared.fetch_min(result.stop, Relaxed);
-                        }
                         Some((result, reader.work.consumed(), revision.consumed()))
                     },
                 );
-                let complete = forks.len() == end - start;
-                for fork in forks {
-                    let index = out.len();
-                    let (attempt, state, revision) = &fork.value;
-                    let head = heads[index].map(|state| Want {
-                        state,
-                        consumed: BTreeSet::new(),
-                    });
-                    let projected =
-                        owners[index].is_some() || !consumed[index].unconsumed().is_empty();
-                    // The item indices identify the exact prefix of this history's target sequence.
-                    if attempt.cancelled
-                        || attempt.items != reach.targets(head.as_ref(), wants, index, projected).1
-                    {
-                        let fallback_workers = if histories[index].blob.len() > (8 << 20) {
-                            self.workers
+                let mut heavy_pending = BTreeMap::new();
+                for (&index, fork) in heavy_indices.iter().zip(heavy_forks) {
+                    heavy_pending.insert(index, fork);
+                }
+                let heavy_set: BTreeSet<usize> = heavy_indices.iter().copied().collect();
+                let mut normal_pending = std::collections::VecDeque::new();
+                let mut normal_pos = 0_usize;
+                let step = (2 * workers).clamp(16, 32);
+                let mut first_wave = true;
+                'heavy_first_waves: while out.len() < parallel {
+                    let wave_cap = if first_wave {
+                        first_wave = false;
+                        workers
+                    } else {
+                        step
+                    };
+                    let wave_end = (normal_pos + wave_cap).min(normal_indices.len());
+                    let wave_slice = &normal_indices[normal_pos..wave_end];
+                    let complete = if wave_slice.is_empty() {
+                        true
+                    } else {
+                        let shared = AtomicUsize::new(reach.0);
+                        let work = reader.work.remaining();
+                        let revisions = revision_work.remaining();
+                        let state_pool = Arc::new(AtomicWorkPool::new(work, workers));
+                        let revision_pool = Arc::new(AtomicWorkPool::new(revisions, workers));
+                        let forks = self.ctx.fork_each_with(
+                            options,
+                            wave_slice,
+                            |&index| u64_from_index(histories[index].blob.len()),
+                            |ctx, &index| {
+                                active_outer.fetch_add(1, Relaxed);
+                                let _guard = OuterGuard(&active_outer);
+                                let reader = stored_states::StateReader::with_budget(
+                                    ir.tolerances,
+                                    WorkBudget::drawing_from(&state_pool, work),
+                                );
+                                let revision =
+                                    Rc::new(WorkBudget::drawing_from(&revision_pool, revisions));
+                                let active = active_outer.load(Relaxed).max(1);
+                                let item_workers =
+                                    if active < outer_workers && wave_slice.len() < outer_workers {
+                                        (outer_workers / active).clamp(1, 4)
+                                    } else {
+                                        1
+                                    };
+                                let result = read(
+                                    ctx,
+                                    &reader,
+                                    &revision,
+                                    index,
+                                    Reach(shared.load(Relaxed)),
+                                    Some(&shared),
+                                    item_workers,
+                                )
+                                .ok()?;
+                                if reader.work.exhausted() || revision.exhausted() {
+                                    return None;
+                                }
+                                if !result.cancelled {
+                                    shared.fetch_min(result.stop, Relaxed);
+                                }
+                                Some((result, reader.work.consumed(), revision.consumed()))
+                            },
+                        );
+                        let done = forks.len() == wave_slice.len();
+                        for (&index, fork) in wave_slice.iter().zip(forks) {
+                            normal_pending.push_back((index, fork));
+                        }
+                        normal_pos = wave_end;
+                        done
+                    };
+                    while out.len() < parallel {
+                        let index = out.len();
+                        let fork = if heavy_set.contains(&index) {
+                            let Some(fork) = heavy_pending.remove(&index) else {
+                                break 'heavy_first_waves;
+                            };
+                            fork
+                        } else if normal_pending.front().is_some_and(|(i, _)| *i == index) {
+                            let Some((_, fork)) = normal_pending.pop_front() else {
+                                break 'heavy_first_waves;
+                            };
+                            fork
                         } else {
-                            1
+                            break;
                         };
-                        let rerun = read(
-                            self.ctx,
-                            &reader,
-                            &revision_work,
-                            index,
-                            Reach(reach.0),
-                            None,
-                            fallback_workers,
-                        )?;
-                        reach.0 = reach.0.min(rerun.stop);
-                        out.push(rerun.walk);
+                        let (attempt, state, revision) = &fork.value;
+                        let head = heads[index].map(|state| Want {
+                            state,
+                            consumed: BTreeSet::new(),
+                        });
+                        let projected =
+                            owners[index].is_some() || !consumed[index].unconsumed().is_empty();
+                        if attempt.cancelled
+                            || attempt.items
+                                != reach.targets(head.as_ref(), wants, index, projected).1
+                        {
+                            let fallback_workers = if heavy_set.contains(&index) {
+                                self.workers
+                            } else {
+                                1
+                            };
+                            let rerun = read(
+                                self.ctx,
+                                &reader,
+                                &revision_work,
+                                index,
+                                Reach(reach.0),
+                                None,
+                                fallback_workers,
+                            )?;
+                            reach.0 = reach.0.min(rerun.stop);
+                            out.push(rerun.walk);
+                            continue;
+                        }
+                        if *state > reader.work.remaining()
+                            || *revision > revision_work.remaining()
+                            || !self.ctx.commit_fork(&fork)
+                        {
+                            break 'heavy_first_waves;
+                        }
+                        reader.work.charge_by(*state);
+                        revision_work.charge_by(*revision);
+                        reach.0 = reach.0.min(attempt.stop);
+                        out.push(fork.value.0.walk);
+                    }
+                    if !complete {
+                        break;
+                    }
+                }
+            } else {
+                let indices = (0..parallel).collect::<Vec<_>>();
+                let mut wave_ends = vec![workers.min(parallel)];
+                let step = (2 * workers).clamp(16, 32);
+                let mut next = workers;
+                while next < parallel {
+                    next = (next + step).min(parallel);
+                    wave_ends.push(next);
+                }
+                'waves: for end in wave_ends {
+                    let end = end.min(parallel);
+                    let start = out.len();
+                    if end <= start {
                         continue;
                     }
-                    if *state > reader.work.remaining()
-                        || *revision > revision_work.remaining()
-                        || !self.ctx.commit_fork(&fork)
-                    {
-                        break 'waves;
+                    let shared = AtomicUsize::new(reach.0);
+                    let work = reader.work.remaining();
+                    let revisions = revision_work.remaining();
+                    let state_pool = Arc::new(AtomicWorkPool::new(work, workers));
+                    let revision_pool = Arc::new(AtomicWorkPool::new(revisions, workers));
+                    let forks = self.ctx.fork_each_with(
+                        options,
+                        &indices[start..end],
+                        |&index| u64_from_index(histories[index].blob.len()),
+                        |ctx, &index| {
+                            active_outer.fetch_add(1, Relaxed);
+                            let _guard = OuterGuard(&active_outer);
+                            let reader = stored_states::StateReader::with_budget(
+                                ir.tolerances,
+                                WorkBudget::drawing_from(&state_pool, work),
+                            );
+                            let revision =
+                                Rc::new(WorkBudget::drawing_from(&revision_pool, revisions));
+                            let active = active_outer.load(Relaxed).max(1);
+                            let item_workers = if histories[index].blob.len() >= HEAVY_BYTES {
+                                outer_workers
+                            } else if active < outer_workers && end - start < outer_workers {
+                                (outer_workers / active).clamp(1, 4)
+                            } else {
+                                1
+                            };
+                            let result = read(
+                                ctx,
+                                &reader,
+                                &revision,
+                                index,
+                                Reach(shared.load(Relaxed)),
+                                Some(&shared),
+                                item_workers,
+                            )
+                            .ok()?;
+                            if reader.work.exhausted() || revision.exhausted() {
+                                return None;
+                            }
+                            if !result.cancelled {
+                                shared.fetch_min(result.stop, Relaxed);
+                            }
+                            Some((result, reader.work.consumed(), revision.consumed()))
+                        },
+                    );
+                    let complete = forks.len() == end - start;
+                    for fork in forks {
+                        let index = out.len();
+                        let (attempt, state, revision) = &fork.value;
+                        let head = heads[index].map(|state| Want {
+                            state,
+                            consumed: BTreeSet::new(),
+                        });
+                        let projected =
+                            owners[index].is_some() || !consumed[index].unconsumed().is_empty();
+                        // The item indices identify the exact prefix of this history's target sequence.
+                        if attempt.cancelled
+                            || attempt.items
+                                != reach.targets(head.as_ref(), wants, index, projected).1
+                        {
+                            let fallback_workers = if histories[index].blob.len() >= HEAVY_BYTES {
+                                self.workers
+                            } else {
+                                1
+                            };
+                            let rerun = read(
+                                self.ctx,
+                                &reader,
+                                &revision_work,
+                                index,
+                                Reach(reach.0),
+                                None,
+                                fallback_workers,
+                            )?;
+                            reach.0 = reach.0.min(rerun.stop);
+                            out.push(rerun.walk);
+                            continue;
+                        }
+                        if *state > reader.work.remaining()
+                            || *revision > revision_work.remaining()
+                            || !self.ctx.commit_fork(&fork)
+                        {
+                            break 'waves;
+                        }
+                        reader.work.charge_by(*state);
+                        revision_work.charge_by(*revision);
+                        reach.0 = reach.0.min(attempt.stop);
+                        out.push(fork.value.0.walk);
                     }
-                    reader.work.charge_by(*state);
-                    revision_work.charge_by(*revision);
-                    reach.0 = reach.0.min(attempt.stop);
-                    out.push(fork.value.0.walk);
-                }
-                if !complete {
-                    break;
+                    if !complete {
+                        break;
+                    }
                 }
             }
         }
@@ -2485,7 +3112,7 @@ impl<'r> Reader<'r, '_> {
             .map(|(body, owner)| (body.clone(), owner.clone()))
             .collect::<BTreeMap<_, _>>();
         let mut named = current.names().keys().cloned().collect::<BTreeSet<_>>();
-        let mut carrying = Carrying::new(self.ir, carried, self.digests.clone());
+        let mut carrying = Carrying::new(self.ir, carried, self.shared_ids, self.digests.clone());
         let limit = self.ctx.policy().limits.max_state_chain_depth;
         let mut depth = 0_u64;
         let mut base = StateBase::Current(scope.at.clone());
@@ -2821,7 +3448,7 @@ impl<'r> Reader<'r, '_> {
         let mut additions = Vec::new();
         let mut rewrites = FastMap::<String, UnknownId>::default();
         let ir = carrying.ir;
-        let native = carrying.native.get_or_insert_with(|| native_ids(ir));
+        let native = carrying.shared_ids.native(ir);
         let positions = &carrying.positions;
         let carried = &*carrying.carried;
         let digests = &mut carrying.digests;
@@ -2849,7 +3476,7 @@ impl<'r> Reader<'r, '_> {
                 CarryChoice::Conflict(reason) => return Ok(Err(reason)),
             };
             for link in record.links() {
-                let document = carrying.document.get_or_insert_with(|| ids(&ir.geometry));
+                let document = carrying.shared_ids.document(ir);
                 if !(document.contains(link.as_str())
                     || native.contains(link.as_str())
                     || self.fidelity.retained_record(link).is_some())
@@ -2920,13 +3547,17 @@ struct Carrying<'r, 'c> {
     carried: &'c mut Vec<UnknownRecord>,
     /// The position in `carried` of the first record with each id.
     positions: HashMap<String, usize>,
-    native: Option<HashSet<&'r str>>,
-    document: Option<BTreeSet<&'r str>>,
+    shared_ids: &'r SharedDocumentIds,
     digests: DigestCache,
 }
 
 impl<'r, 'c> Carrying<'r, 'c> {
-    fn new(ir: &'r CadIr, carried: &'c mut Vec<UnknownRecord>, digests: DigestCache) -> Self {
+    fn new(
+        ir: &'r CadIr,
+        carried: &'c mut Vec<UnknownRecord>,
+        shared_ids: &'r SharedDocumentIds,
+        digests: DigestCache,
+    ) -> Self {
         let mut positions = HashMap::new();
         for (at, unknown) in carried.iter().enumerate() {
             positions
@@ -2937,22 +3568,34 @@ impl<'r, 'c> Carrying<'r, 'c> {
             ir,
             carried,
             positions,
-            native: None,
-            document: None,
+            shared_ids,
             digests,
         }
     }
 }
 
 /// The ids of the document's native unknown records.
-fn native_ids(ir: &CadIr) -> HashSet<&str> {
-    ir.native
-        .namespace("f3d")
-        .and_then(|namespace| namespace.arenas().get("unknowns"))
-        .into_iter()
-        .flatten()
-        .map(cadmpeg_ir::native::NativeRecord::id)
-        .collect()
+fn native_ids(token: NativeToken, ir: &CadIr) -> PackedIdSet {
+    PackedIdSet::from_iter(
+        ir.native
+            .own(token)
+            .and_then(|namespace| namespace.arenas().get("unknowns"))
+            .into_iter()
+            .flatten()
+            .map(cadmpeg_ir::native::NativeRecord::id),
+    )
+}
+
+/// The record ids of `topology` packed for shared membership checks.
+fn geometry_id_set(topology: &Topology) -> PackedIdSet {
+    let mut ids = Vec::new();
+    macro_rules! collect {
+        ($($field:ident $arm:ident),*) => {
+            $(ids.extend(topology.$field.iter().map(ArenaRecord::record_identity));)*
+        };
+    }
+    topology_arenas!(collect);
+    PackedIdSet::from_iter(ids)
 }
 
 const DIGEST_CACHE_MAX_BYTES: usize = 64 * 1024;
@@ -3166,7 +3809,7 @@ struct CarryStop<'r, 'c, 'task> {
     ctx: &'task DecodeContext<'c>,
     ir: &'r CadIr,
     fidelity: &'r SourceFidelity,
-    native: &'r std::sync::OnceLock<HashSet<&'r str>>,
+    shared_ids: &'r SharedDocumentIds,
     /// The first record with each id that an earlier step carries.
     carried: HashMap<String, UnknownRecord>,
     digests: DigestCache,
@@ -3192,11 +3835,7 @@ impl StepStop for CarryStop<'_, '_, '_> {
                 unknown,
                 self.fidelity,
                 &mut self.digests,
-                |key| {
-                    self.native
-                        .get_or_init(|| native_ids(self.ir))
-                        .contains(key)
-                },
+                |key| self.shared_ids.native(self.ir).contains(key),
                 |key| self.carried.get(key),
             ) {
                 CarryChoice::Reuse => {}

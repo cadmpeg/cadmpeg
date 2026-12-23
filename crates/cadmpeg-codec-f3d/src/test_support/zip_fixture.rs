@@ -120,6 +120,22 @@ pub(crate) fn f3d_with_smbh_and_manifest_version(smbh: &[u8], version: &str) -> 
 /// `Manifest.dat`, which leads that record as a length-prefixed string. The
 /// other members are copied as stored.
 pub(crate) fn with_manifest_version(archive: &[u8], version: &str) -> Vec<u8> {
+    with_member(archive, "Manifest.dat", |payload| {
+        let length = usize::try_from(u32::from_le_bytes(payload[..4].try_into().unwrap())).unwrap();
+        let mut manifest = u32::try_from(version.len()).unwrap().to_le_bytes().to_vec();
+        manifest.extend_from_slice(version.as_bytes());
+        manifest.extend_from_slice(&payload[4 + length..]);
+        manifest
+    })
+}
+
+/// `archive` with the payload of the member `member` that `edit` gives for
+/// its stored payload. The other members are copied as stored.
+pub(crate) fn with_member(
+    archive: &[u8],
+    member: &str,
+    edit: impl Fn(&[u8]) -> Vec<u8>,
+) -> Vec<u8> {
     use std::io::Read;
 
     let session = cadmpeg_core::decode::test_support::desktop_decode_context();
@@ -139,7 +155,7 @@ pub(crate) fn with_manifest_version(archive: &[u8], version: &str) -> Vec<u8> {
             .name()
             .unwrap()
             .into_owned();
-        if name != "Manifest.dat" {
+        if name != member {
             zip.raw_copy_file(source.by_index_raw(index).unwrap())
                 .unwrap();
             continue;
@@ -156,12 +172,8 @@ pub(crate) fn with_manifest_version(archive: &[u8], version: &str) -> Vec<u8> {
                 .unwrap();
             payload
         };
-        let length = usize::try_from(u32::from_le_bytes(payload[..4].try_into().unwrap())).unwrap();
-        let mut manifest = u32::try_from(version.len()).unwrap().to_le_bytes().to_vec();
-        manifest.extend_from_slice(version.as_bytes());
-        manifest.extend_from_slice(&payload[4 + length..]);
         zip.start_file(name, stored).unwrap();
-        zip.write_all(&manifest).unwrap();
+        zip.write_all(&edit(&payload)).unwrap();
     }
     zip.finish().unwrap().into_inner()
 }
@@ -229,44 +241,6 @@ pub(crate) fn f3d_with_smbh_and_protein_guids(smbh: &[u8], guids: &[&str]) -> Ve
         .map(|guid| generated_instance_properties_for(guid))
         .collect::<Vec<_>>();
     let (design_bulk, design_records) = generated_design_bulkstream();
-    f3d_with_smbh_and_instance_properties_and_design(
-        smbh,
-        &properties,
-        &design_bulk,
-        &design_records,
-    )
-}
-
-/// An archive whose Design stream also carries a browser-body appearance
-/// record that names `override_visual` for the generated body.
-pub(crate) fn f3d_with_smbh_and_protein_guids_and_browser_override(
-    smbh: &[u8],
-    guids: &[&str],
-    override_visual: &str,
-) -> Vec<u8> {
-    let properties = guids
-        .iter()
-        .map(|guid| generated_instance_properties_for(guid))
-        .collect::<Vec<_>>();
-    let (mut design_bulk, design_records) = generated_design_bulkstream();
-    let node_guid = "ABCD0000-1111-8222-A333-444444444444";
-    for value in [
-        "e966e81d-2581-4d41-821d-839938974425",
-        node_guid,
-        "DE897CF7-F483-4D31-A2D8-41671FE36D3D",
-        "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C",
-        "PrismMaterial-018",
-        "ba2d3026-32c4-4584-b0e1-a738e387fa35",
-        override_visual,
-        crate::records::presentation::APPEARANCE_LIBRARY_ID,
-        "Prism-090",
-    ] {
-        crate::test_support::lp_utf16(&mut design_bulk, value);
-    }
-    crate::test_support::lp_utf16(&mut design_bulk, node_guid);
-    design_bulk.push(0);
-    design_bulk.extend_from_slice(&[0x01, 0x01]);
-    design_bulk.extend_from_slice(&985u64.to_le_bytes());
     f3d_with_smbh_and_instance_properties_and_design(
         smbh,
         &properties,
@@ -729,7 +703,26 @@ pub(crate) fn f3d_with_smbh_and_instance_properties_and_design_with_metastream(
     )
 }
 
-fn f3d_with_smbh_and_instance_properties_and_design_with_metastream_and_entries(
+/// A `.protein` asset with `properties` and their definition catalog.
+pub(crate) fn protein_asset(properties: &[u8]) -> Vec<u8> {
+    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let mut nested = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    nested
+        .start_file("AssetData/InstanceProperties.bin", stored)
+        .unwrap();
+    nested.write_all(properties).unwrap();
+    nested
+        .start_file("AssetData/DefinitionIteratorProperties.bin", stored)
+        .unwrap();
+    nested
+        .write_all(&generated_definition_catalog_for(
+            generated_schema_from_paged(properties),
+        ))
+        .unwrap();
+    nested.finish().unwrap().into_inner()
+}
+
+pub(super) fn f3d_with_smbh_and_instance_properties_and_design_with_metastream_and_entries(
     smbh: &[u8],
     properties: &[Vec<u8>],
     design_bulk: &[u8],
@@ -739,22 +732,7 @@ fn f3d_with_smbh_and_instance_properties_and_design_with_metastream_and_entries(
     let stored = crate::zip_write::file_options(CompressionMethod::Stored);
     let proteins = properties
         .iter()
-        .map(|properties| {
-            let mut nested = zip::ZipWriter::new(Cursor::new(Vec::new()));
-            nested
-                .start_file("AssetData/InstanceProperties.bin", stored)
-                .unwrap();
-            nested.write_all(properties).unwrap();
-            nested
-                .start_file("AssetData/DefinitionIteratorProperties.bin", stored)
-                .unwrap();
-            nested
-                .write_all(&generated_definition_catalog_for(
-                    generated_schema_from_paged(properties),
-                ))
-                .unwrap();
-            nested.finish().unwrap().into_inner()
-        })
+        .map(|properties| protein_asset(properties))
         .collect::<Vec<_>>();
 
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));

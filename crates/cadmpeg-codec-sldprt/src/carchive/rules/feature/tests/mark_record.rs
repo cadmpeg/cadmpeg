@@ -61,3 +61,33 @@ fn a_zero_form_mark_record_close_is_the_ten_or_the_fourteen_zero_bytes_and_no_mo
         assert_eq!(at, bytes.len() - LIST.len() - (close - 14), "{close}");
     }
 }
+
+#[test]
+fn a_mark_face_that_ends_with_its_guid_leaves_no_u16_before_the_next_face() {
+    let guid = "0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f";
+    let text = |text: &str| {
+        let mut bytes = vec![0xff, 0xfe, 0xff, u8::try_from(text.len()).expect("short")];
+        bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        bytes
+    };
+    let object = |own: &[u8]| {
+        let mut bytes = crate::test_support::carchive::declaration("moCStringHandle_c");
+        bytes.extend(own);
+        bytes
+    };
+    let mut bytes = 3_u32.to_le_bytes().to_vec();
+    // A face that reads the u16 and the GUID itself, one before them, and one with none.
+    bytes.extend(object(&text(guid)));
+    bytes.extend(object(&text("Face")));
+    bytes.extend([0; 2]);
+    bytes.extend(text(guid));
+    bytes.extend(object(&text("Face")));
+    bytes.extend([0; 2]);
+    let end = bytes.len();
+    bytes.extend(LIST);
+    let (result, at) = read_object(&bytes, Some(13000), |r| {
+        super::super::pmark_faces(r).map(|()| crate::carchive::reader::V::None)
+    });
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(at, end);
+}

@@ -277,8 +277,7 @@ fn duplicate_two_chart_rows_are_recorded_as_ambiguous() {
     let scan = crate::decode::with_service_context(|ctx| {
         super::two_chart_pcurves_with_modes(
             ctx,
-            &sections,
-            &BTreeSet::from([10, 11]),
+            &super::curve_sections(&sections, &BTreeSet::from([10, 11])),
             &mut Vec::new(),
         )
     })

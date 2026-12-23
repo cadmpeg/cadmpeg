@@ -1589,7 +1589,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                     .map(|(record, _)| record)
                     .collect();
                 native
-                    .namespace_mut(codec.clone())
+                    .namespace_any_mut(codec.clone())
                     .arenas_mut()
                     .insert(name, records);
             }

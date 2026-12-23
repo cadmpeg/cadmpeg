@@ -38,11 +38,8 @@ fn zero_payload_mesh_surface_is_typed_as_a_native_sentinel() {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
     let source = f3d_with_smbh(&synthetic_geometry_with_mesh_surface_smbh());
-    let result = EditableDecodeResult::from(
-        F3dCodec
-            .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-            .expect("mesh-surface decode"),
-    );
+    let result =
+        EditableDecodeResult::from(crate::test_support::native_fixture::decode_full(&source));
 
     assert_eq!(result.ir().geometry.faces.len(), 1);
     assert!(matches!(

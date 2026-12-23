@@ -766,7 +766,7 @@
       ],
       "sketch_entities": [
         {
-          "construction": false,
+          "construction": true,
           "definition": {
             "kind": "free",
             "value": {

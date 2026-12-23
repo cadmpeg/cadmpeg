@@ -120,6 +120,45 @@ fn outputs_follow_the_records_of_a_scope() {
 }
 
 #[test]
+fn a_scope_that_changes_no_active_body_has_inactive_outputs() {
+    let (_, scope, _, body) = native_base_feature();
+    for (slots, active, inactive) in [
+        (&[1][..], &[][..], true),
+        (&[1][..], std::slice::from_ref(&body), false),
+        (&[1, 2][..], std::slice::from_ref(&body), false),
+        // No history holds the states of the scope.
+        (&[][..], &[][..], false),
+    ] {
+        let mut histories = match slots {
+            [] => Vec::new(),
+            slots => vec![history_in_source("selected.smbh", slots)],
+        };
+        let bound = crate::history::feature_outputs::bind_source_outputs(
+            &[crate::design::stored_results::Producer {
+                scope: &scope,
+                id: crate::record_ids::neutral_feature_id(&scope),
+                history_bindings: None,
+                group: None,
+                results: None,
+            }],
+            &mut histories,
+            active,
+            &Default::default(),
+            Some("BREP.selected.smbh"),
+            &[],
+        )
+        .unwrap();
+        let expected = inactive.then(|| scope.id.clone());
+        assert_eq!(
+            bound.inactive,
+            expected.into_iter().collect(),
+            "{slots:?} {}",
+            active.len()
+        );
+    }
+}
+
+#[test]
 fn history_only_base_bindings_require_one_active_body_in_their_namespace() {
     let (_, scope, _, mut body) = native_base_feature();
     body.id = cadmpeg_ir::ids::BodyId::mint("f3d:brep/selected.smbh/brep:entity#1").unwrap();
