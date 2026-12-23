@@ -2683,6 +2683,38 @@ Unstated regions:
 - `144..224` (80 B): Other feature fields.
 - `228..440` (212 B): Other feature fields.
 
+## `operand_slot`
+
+Spec §5.3 · layout: byte offsets · size: 28 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/loft_guides.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `opening` | `u32` | little | spec | Its first `u32` is `0x00000010` · value `16` |
+| 8 | 4 | `object` | `u32` | little | spec | identifier of its object is 8 bytes after its start |
+| 12 | 16 | `class_guid` | `bytes[16]` | little | spec | The 16-byte class identifier of the object follows. |
+
+Unstated regions:
+
+- `4..8` (4 B): Unstated word.
+
+## `operand_end`
+
+Spec §5.3 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/loft_guides.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 4 | 4 | `marker` | `u32` | little | spec | bytes after the start of that word is `1` · value `1` |
+
+Unstated regions:
+
+- `0..4` (4 B): Unstated word.
+
 ## `link_stream_header`
 
 Spec §9.3 · layout: byte offsets · size: 12 B
