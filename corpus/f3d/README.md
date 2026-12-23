@@ -115,6 +115,8 @@ Built through the Fusion API in Fusion `2706.1.17`. `Extrude1` creates a `20 × 
 
 Built through the Fusion API in Fusion `2706.1.17`. `extrude_to_cylinder_face.f3d` extrudes a `6 × 10 mm` rectangle from `z = 20 mm` down to the side face of a radius-`10 mm` cylinder about the line `x = 20`, `z = 0`, as a new body of `609.1256 mm³`. Its cylinder-face end carries two equal generic-tag attributes.
 
+`extrude_to_cylinder_far_side.f3d` extrudes an `8 × 8 mm` square about the origin from `z = 30 mm` down to the side face of a radius-`10 mm` cylinder about the X axis, as a new body, with `isMinimumSolution` off. The profile meets the cylinder twice, and the new body ends at its far side: it spans `z = −10..30 mm` and has `2000.0575 mm³`.
+
 ### Extrude by a distance and to a face
 
 Built through the Fusion API in Fusion `2706.1.17`. `extrude_distance_then_face.f3d` holds a `40 × 30 × 10 mm` block from `z = 0..10 mm` and a two-sided New Body Extrude of a `10 × 10 mm` rectangle on its top face. Side one travels `3 mm` along `+Z`, and side two ends at the bottom face of the block. The new body spans `z = 0..13 mm` and has `1300 mm³`.

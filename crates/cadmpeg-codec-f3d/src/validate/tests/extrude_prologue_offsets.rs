@@ -384,6 +384,34 @@ fn scope_frame_rejects_side_controls_that_its_extents_cannot_store() {
 }
 
 #[test]
+fn scope_frame_rejects_a_target_word_on_a_side_without_a_target() {
+    use crate::records::feature::extrude::DesignExtrudeTargetWords;
+
+    for (first_extent, extent, invalid) in [
+        (2, DesignExtrudeExtent::OneSidedToFace, false),
+        (1, DesignExtrudeExtent::OneSidedDistance, true),
+    ] {
+        let mut scope = plain_one_sided_scope(28);
+        let Some(DesignExtrudePrologue::ReferenceAware {
+            side_extent_discriminators,
+            extent: stored,
+            ..
+        }) = scope.extrude_prologue_mut()
+        else {
+            panic!("a reference-aware prologue");
+        };
+        *side_extent_discriminators = [first_extent, 0];
+        *stored = extent;
+        let extrude = scope.extrude_mut().expect("an Extrude scope");
+        extrude.extrude_target_words = Some(DesignExtrudeTargetWords {
+            first: Some(2),
+            second: None,
+        });
+        assert_eq!(has_invalid_frame(scope), invalid);
+    }
+}
+
+#[test]
 fn typed_scope_starts_its_operation_at_22_or_26() {
     assert!(direct_extrude_operation_valid(100, true, 122));
     assert!(direct_extrude_operation_valid(100, true, 126));

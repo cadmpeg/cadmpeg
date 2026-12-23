@@ -3986,11 +3986,11 @@ The bounded-face programs of these groups have 13, 23, and 12 nodes. The first t
 
 ### DR-329. Extrude second-side face control
 
-**Question.** What does the byte after the second-side extent of a distance-to-face Extrude control? Does the target word after the offset reference of a face target select between several places where the profile meets the target?
+**Question.** What does the byte after the second-side extent of a distance-to-face Extrude control? Which place of the target does the target word `0` select, and does the word have the same meaning in the typed-reference and shifted spellings?
 
-**Known.** A two-sided distance-to-face extent stores byte `0` or `1` after its second-side extent. The decoder retains the byte in the native extent, reads byte `1` with the face termination of byte `0`, and reports `feature.extrude-face-control-assumed`. The target word can be `0` or `1`, and the side ends at the selected target with both values. The neutral limit leaves unstated which of several places of the target ends the side.
+**Known.** A two-sided distance-to-face extent stores byte `0` or `1` after its second-side extent. The decoder retains the byte in the native extent, reads byte `1` with the face termination of byte `0`, and reports `feature.extrude-face-control-assumed`. In the plain current spelling, target word `1` ends the side at the nearest place where the profile meets the target, and `2` at the farthest. The shifted reference-aware form stores `0` in both target words. The decoder reads word `0`, and each other value than `2`, as the nearest place. It reads `1` and `2` in the typed-reference and legacy shifted spellings as in the plain spelling. It reports `feature.extrude-target-word-assumed` for these readings where the target is not one plane face. A target side whose extent has no known offset reference after it leaves the place unstated.
 
-**Need.** Distance-to-face Extrudes that differ only in the second-side control. Extrudes to a curved face that the profile meets twice, one that ends at the first place and one at the last, each with its target word.
+**Need.** Distance-to-face Extrudes that differ only in the second-side control. Extrudes with target word `0`, or in a typed-reference or shifted spelling, to a curved face that the profile meets twice, with the body that they make.
 
 **Conflict.** None.
 

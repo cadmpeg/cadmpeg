@@ -46,6 +46,7 @@ mod fusion_cut_taper;
 mod fusion_cylinder_489;
 mod fusion_double_tags;
 mod fusion_edge_recipe_nodes;
+mod fusion_extrude_cylinder_sides;
 mod fusion_extrude_distance_sign;
 mod fusion_extrude_face_side;
 mod fusion_extrude_start_offset;

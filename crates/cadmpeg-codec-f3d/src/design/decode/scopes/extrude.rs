@@ -4,6 +4,7 @@
 use cadmpeg_core::decode::u64_from_index;
 
 mod compact_through_all;
+pub(crate) mod place_words;
 pub(crate) mod side_controls;
 pub(crate) mod through_all;
 pub(crate) mod walls;
@@ -1572,7 +1573,7 @@ fn exact_current_extrude_prologue_with(
             first_side_extent_offset.checked_add(extrude_extent_pair::TARGET_OPTION)?,
         ) == Some(1)
             && matches!(control, 0 | 1)
-            && matches!(View::u32_le_at(bytes, target_word_at), Some(0 | 1))
+            && matches!(View::u32_le_at(bytes, target_word_at), Some(0..=2))
             && taper_end <= reference_count_at
             && [offset_at, taper_at].into_iter().all(|at| {
                 marked_record_reference(bytes, at)

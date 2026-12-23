@@ -139,8 +139,9 @@ pub enum Limit<Q> {
             deserialize_with = "deserialize_extend"
         )]
         extend: Option<Dimension<bool>>,
-        /// Where `target` picks bodies, whether the limit is the far side of
-        /// the body the profile meets.
+        /// Whether the limit is the farthest of the places where the profile
+        /// meets the target along the travel, or the nearest. On a body these
+        /// are its far side and its near side.
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
