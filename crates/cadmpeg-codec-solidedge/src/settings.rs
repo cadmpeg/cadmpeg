@@ -110,8 +110,8 @@ fn walk(ctx: &DecodeContext<'_>, bytes: &[u8], start: usize) -> Option<(Property
     Some((PropertySet { index, properties }, at))
 }
 
-/// One record: `u32` name byte count `n`, `n` bytes of NUL-terminated
-/// UTF-16LE name, `u32` identifier, `u32` flag, `u32` type, and the value.
+/// One record: `u32` name byte count `n`, `n` bytes of UTF-16LE name
+/// filled with NUL, `u32` identifier, `u32` flag, `u32` type, and the value.
 fn record(ctx: &DecodeContext<'_>, bytes: &[u8], at: usize) -> Option<(Property, usize)> {
     let length = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
     if !(4..=MAX_NAME_BYTES).contains(&length) || length % 2 != 0 {
@@ -119,11 +119,12 @@ fn record(ctx: &DecodeContext<'_>, bytes: &[u8], at: usize) -> Option<(Property,
     }
     let start = at.checked_add(4)?;
     let raw = bytes.get(start..start.checked_add(length)?)?;
-    if raw[length - 2..] != [0, 0] {
+    let units = raw.chunks_exact(2).position(|unit| unit == [0, 0])?;
+    if raw[units * 2..].iter().any(|byte| *byte != 0) {
         return None;
     }
     let name = ctx
-        .utf16le_text(raw, length / 2 - 1, false, "Solid Edge property name")
+        .utf16le_text(raw, units, false, "Solid Edge property name")
         .ok()?;
     if name.is_empty() || name.chars().any(char::is_control) {
         return None;

@@ -63,13 +63,15 @@ All integer fields are little-endian.
 | Offset | Field |
 | ---: | --- |
 | 0 | `u32` name byte count `n` |
-| 4 | name: `n` bytes of UTF-16LE, ending with one NUL code unit |
+| 4 | name: `n` bytes of UTF-16LE, filled with NUL code units |
 | 4 + `n` | `u32` record identifier |
 | 8 + `n` | `u32` flag |
 | 12 + `n` | `u32` value type |
 | 16 + `n` | value |
 
-`n` is even and includes the NUL code unit. The value type sets the value
+`n` is even. The name ends before the first NUL code unit, and every code unit
+from there to the end of the field is NUL. A field has at least one NUL code
+unit and can have more. The value type sets the value
 width:
 
 | Type | Value |

@@ -455,7 +455,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 ### DR-4065E. Unread secondary and tertiary unit settings
 
-**Question.** Which values of `DefaultDistancePrecision` and `DefaultAnglePrecision` encode each precision selection? Where do documents without a property set of index `2` store their unit settings? Which neutral fields can state the secondary, tertiary, and precision settings?
+**Question.** Which values of `DefaultDistancePrecision` and `DefaultAnglePrecision` encode each precision selection? Which neutral fields can state the secondary, tertiary, and precision settings?
 
 **Known.** The property set with index `2` stores all six settings by name beside the primary unit codes (section 2.2 of [solidedge.md](solidedge.md)). The secondary and tertiary settings use the codes of the primary settings, and code `345` selects no unit. They add smaller units to a compound display. The decoder transfers the primary units and reports the six other settings as `settings.not-transferred`. Where no complete set with index `2` stores the length unit code, the decoder states no unit system and `units.unread` names what is absent. When only sets with other indexes store the code, the loss names those indexes; whether such a code is the document unit is open.
 

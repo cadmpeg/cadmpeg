@@ -229,6 +229,38 @@ fn truncated_set_yields_no_set() {
 }
 
 #[test]
+fn a_name_field_can_be_longer_than_its_name() {
+    for fill in ["\0", "\0\0\0\0\0\0"] {
+        let bytes = property_set(
+            2,
+            &[
+                (
+                    &format!("DefaultDistancePrimary{fill}"),
+                    RecordValue::Word(2, 64),
+                ),
+                (
+                    &format!("DefaultAnglePrimary{fill}"),
+                    RecordValue::Word(2, 357),
+                ),
+            ],
+        );
+        let mut losses = Vec::new();
+        let system = unit_system(&sets(&bytes), &mut losses).expect("valid property set");
+        assert_eq!(system.length, UnitSymbol::In);
+        assert!(losses.is_empty());
+    }
+}
+
+#[test]
+fn text_after_the_end_of_a_name_yields_no_set() {
+    let bytes = property_set(
+        2,
+        &[("DefaultDistancePrimary\0x", RecordValue::Word(2, 64))],
+    );
+    assert!(sets(&bytes).is_empty());
+}
+
+#[test]
 fn missing_length_record_is_a_loss() {
     let bytes = property_set(2, &[("DefaultAnglePrimary", RecordValue::Word(2, 357))]);
     let mut losses = Vec::new();
