@@ -7,6 +7,7 @@
 //! fetches no external subset. The session gives it a resolver that
 //! expands every external entity to empty text.
 
+use crate::bytes::find_from;
 use std::collections::{BTreeSet, HashSet};
 use std::mem::size_of;
 use std::ops::Range;
@@ -112,9 +113,9 @@ fn locate(bytes: &[u8]) -> Option<usize> {
         at = spaces(bytes, at);
         let tail = bytes.get(at..)?;
         if tail.starts_with(b"<!--") {
-            at = find(bytes, at + 4, b"-->")? + 3;
+            at = find_from(bytes, b"-->", at + 4)? + 3;
         } else if tail.starts_with(b"<?") {
-            at = find(bytes, at + 2, b"?>")? + 2;
+            at = find_from(bytes, b"?>", at + 2)? + 2;
         } else if tail.starts_with(b"<!DOCTYPE") {
             return Some(at);
         } else {
@@ -151,15 +152,6 @@ fn spaces(bytes: &[u8], mut at: usize) -> usize {
         at += 1;
     }
     at
-}
-
-/// The start of the first `pattern` at or after `from`.
-fn find(bytes: &[u8], from: usize, pattern: &[u8]) -> Option<usize> {
-    bytes
-        .get(from..)?
-        .windows(pattern.len())
-        .position(|window| window == pattern)
-        .map(|offset| from + offset)
 }
 
 /// The end of a name at `at`: the first space, quote, `%`, `[` or `>`.
@@ -267,9 +259,9 @@ fn walk<'text>(
             }
             at += 1;
         } else if tail.starts_with(b"<!--") {
-            at = find(bytes, at + 4, b"-->").ok_or(OPEN)? + 3;
+            at = find_from(bytes, b"-->", at + 4).ok_or(OPEN)? + 3;
         } else if tail.starts_with(b"<?") {
-            at = find(bytes, at + 2, b"?>").ok_or(OPEN)? + 2;
+            at = find_from(bytes, b"?>", at + 2).ok_or(OPEN)? + 2;
         } else if tail.starts_with(b"]") {
             at = spaces(bytes, at + 1);
             if bytes.get(at) != Some(&b'>') {
@@ -280,7 +272,7 @@ fn walk<'text>(
             .iter()
             .any(|keyword| tail.starts_with(keyword))
         {
-            let close = find(bytes, at, b">").ok_or(OPEN)?;
+            let close = find_from(bytes, b">", at).ok_or(OPEN)?;
             if tail.starts_with(b"<!ATTLIST")
                 && bytes
                     .get(at..close)

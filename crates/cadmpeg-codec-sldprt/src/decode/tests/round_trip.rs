@@ -14,10 +14,10 @@ use crate::test_support::history::sldprt_with_body_and_history;
 use crate::test_support::ir::encode_decode;
 use crate::test_support::ir::encode_decode_result;
 use crate::test_support::ir::sorted_point_positions;
-use crate::test_support::ir::source_less_cube;
 use crate::test_support::ir::translate_model;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
+use cadmpeg_test_support::solids::source_less_cube;
 
 const EPS_COORD_E9: f64 = 1.0e-9;
 const EPS_COORD_E6: f64 = 1.0e-6;

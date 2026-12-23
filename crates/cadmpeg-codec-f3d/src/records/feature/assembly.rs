@@ -11,7 +11,7 @@ use crate::records::references::DesignClassTag;
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::records::topology::entity_selection::SelectionSerializationForm;
 use cadmpeg_ir::scalar::FiniteReal;
-use serde::ser::{SerializeSeq, SerializeStruct};
+use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize};
 
 /// Domain of the two scalar limits carried by a legacy As-built scope.
@@ -304,6 +304,10 @@ pub(crate) struct DesignAssemblyAlignment {
     /// Counted references after the feature ordinal of a version-3 `Assemble`
     /// scope, when the count is not zero.
     pub(crate) tail_links: Option<DesignAssemblyOwnerRun>,
+    /// The joint record of a version-3 `Assemble` scope, when it stands at
+    /// another index than the one before the scope and names the occurrences
+    /// of the operand paths.
+    pub(crate) joint_reference: Option<Located<u32>>,
     /// The kind code in the joint record of an `As-built` scope without
     /// freedoms.
     pub(crate) joint_code: Option<Located<u32>>,
@@ -404,6 +408,7 @@ impl DesignAssemblyAlignment {
             additional_owner_run: None,
             additional_tail_reference: None,
             tail_links: None,
+            joint_reference: None,
             joint_code: None,
             additional_members: Vec::new(),
         })
@@ -581,6 +586,12 @@ struct DesignAssemblyAlignmentSerde {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_joint_reference"
+    )]
+    joint_reference: Option<Located<u32>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_joint_code"
     )]
     joint_code: Option<Located<u32>>,
@@ -595,6 +606,8 @@ cadmpeg_core::named_optional_field!(
     Located<u32>,
     "additional_tail_reference"
 );
+
+cadmpeg_core::named_optional_field!(deserialize_joint_reference, Located<u32>, "joint_reference");
 
 cadmpeg_core::named_optional_field!(deserialize_joint_code, Located<u32>, "joint_code");
 
@@ -677,6 +690,7 @@ impl TryFrom<DesignAssemblyAlignmentSerde> for DesignAssemblyAlignment {
         alignment.additional_owner_run = wire.additional_owner_run;
         alignment.additional_tail_reference = wire.additional_tail_reference;
         alignment.tail_links = wire.tail_links;
+        alignment.joint_reference = wire.joint_reference;
         alignment.joint_code = wire.joint_code;
         Ok(alignment)
     }
@@ -684,7 +698,7 @@ impl TryFrom<DesignAssemblyAlignmentSerde> for DesignAssemblyAlignment {
 
 impl Serialize for DesignAssemblyAlignment {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut record = serializer.serialize_struct("DesignAssemblyAlignmentSerde", 17)?;
+        let mut record = serializer.serialize_struct("DesignAssemblyAlignmentSerde", 18)?;
         record.serialize_field("angle", &self.angle.get())?;
         record.serialize_field("offset", &self.offset.map(FiniteReal::get))?;
         record.serialize_field("owner_record_indices", &OwnerRecordIndices(&self.owners))?;
@@ -773,6 +787,9 @@ impl Serialize for DesignAssemblyAlignment {
         if let Some(links) = &self.tail_links {
             record.serialize_field("tail_links", links)?;
         }
+        if let Some(reference) = &self.joint_reference {
+            record.serialize_field("joint_reference", reference)?;
+        }
         if let Some(code) = &self.joint_code {
             record.serialize_field("joint_code", code)?;
         }
@@ -801,11 +818,7 @@ struct OwnerRecordIndices<'a>(&'a [Located<u32>]);
 
 impl Serialize for OwnerRecordIndices<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
-        for owner in self.0 {
-            seq.serialize_element(&owner.value)?;
-        }
-        seq.end()
+        serializer.collect_seq(self.0.iter().map(|owner| &owner.value))
     }
 }
 
@@ -813,11 +826,7 @@ struct OwnerValueOffsets<'a>(&'a [Located<u32>]);
 
 impl Serialize for OwnerValueOffsets<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
-        for owner in self.0 {
-            seq.serialize_element(&owner.offset)?;
-        }
-        seq.end()
+        serializer.collect_seq(self.0.iter().map(|owner| &owner.offset))
     }
 }
 

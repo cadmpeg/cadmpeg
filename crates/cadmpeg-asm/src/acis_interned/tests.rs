@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{applies, frame, END_OF_DATA};
 use crate::sab::Token;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::decode::DecodeContext;
 
 fn name(tag: u8, text: &str, id: u32) -> Vec<u8> {
     let mut out = vec![tag, u8::try_from(text.len() + 5).unwrap()];
@@ -51,10 +51,11 @@ fn stream() -> Vec<u8> {
 }
 
 fn with_ctx<T>(bytes: &[u8], run: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
-    run(&ctx)
+    cadmpeg_core::decode::test_support::with_decode_context(
+        bytes,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+        run,
+    )
 }
 
 #[test]

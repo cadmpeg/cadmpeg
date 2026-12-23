@@ -1,28 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::assert_field;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use crate::test_support::assert_unknown_visible_surface;
 use crate::test_support::build_prt;
 use crate::test_support::push_generated_scalar;
+use crate::test_support::scan_visibgeom;
 use crate::test_support::test_design as design;
 use crate::test_support::visibgeom_payload;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::dressup::FilletSize;
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::container::{self};
 use crate::surface::TorusRadius2Encoding;
-use crate::CreoCodec;
 
 #[test]
 fn scan_discovers_typed_surface_rows() {
     let mut payload = visibgeom_payload(2, 0);
     payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 8]);
     payload.extend_from_slice(&[8, 0x24, 4, 0xf6, 0x01, 0]);
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_visibgeom(payload);
 
     assert_eq!(scan.surfaces.rows.len(), 2);
     assert_eq!(scan.surfaces.rows[0].id, 7);
@@ -50,9 +48,7 @@ fn scan_preserves_linear_extrusion_type_variants() {
         crate::surface::SurfaceKind::Extrusion(crate::surface::ExtrusionVariant::TabulatedCylinder)
     );
     assert_eq!(scan.surfaces.rows[1].kind.canonical_type_byte(), 0x2c);
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let rows = &result.ir().native.namespace_any("creo").unwrap().arenas()["surface_rows"];
     assert_eq!(
         rows[0].fields().unwrap()["surface_variant"],
@@ -99,11 +95,7 @@ fn scan_bounds_tabulated_cylinder_cubic_curve_replay() {
     assert_eq!(replay.control_points, [Some([-3.0, 3.0]); 4]);
     assert_eq!(replay.terminal_reference, 37);
 
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     let native = &result.ir().native.namespace_any("creo").unwrap().arenas()
         ["tabulated_cylinder_curve_replays"][0];
     assert_eq!(native.fields().unwrap()["surface_id"], 7);
@@ -129,7 +121,7 @@ fn scan_bounds_surface_parameter_bodies_and_decodes_scalars() {
     payload.extend_from_slice(&[8, 0x24, 4, 0xf6, 6, 0]);
     payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
     payload.extend_from_slice(b"\xe0\x01next_record\0");
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_visibgeom(payload);
 
     assert_eq!(scan.surfaces.parameters.len(), 2);
     assert_eq!(scan.surfaces.parameters[0].surface_id, 7);
@@ -163,7 +155,7 @@ fn scan_withholds_type24_carrier_when_eight_slot_forms_collide() {
         push_generated_scalar(&mut payload, value);
     }
     payload.push(0xe3);
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_visibgeom(payload);
 
     assert_eq!(scan.surfaces.parameters.len(), 1);
     assert!(scan.surfaces.parameters[0]
@@ -178,7 +170,7 @@ fn torus_family_does_not_shorten_unframed_negative_world_scalar() {
     payload.extend_from_slice(&[7, 0x26, 4, 0x01, 0, 0]);
     payload.extend_from_slice(&scalar);
     payload.extend_from_slice(b"\xe0\x01next_record\0");
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_visibgeom(payload);
 
     assert_eq!(scan.surfaces.parameters.len(), 1);
     assert_eq!(scan.surfaces.parameters[0].body, scalar);
@@ -219,9 +211,7 @@ fn torus_parameter_trailer_retains_typed_outline_frame() {
     .torus_outline_frame()
     .is_none());
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let native =
         &result.ir().native.namespace_any("creo").unwrap().arenas()["surface_parameters"][0];
     assert_eq!(
@@ -282,9 +272,7 @@ fn torus_parameter_trailer_retains_tagged_radius_overrides() {
         .torus_radius_overrides()
         .is_none());
 
-        let result = CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode");
+        let result = crate::test_support::decode_prt(&data);
         let native =
             &result.ir().native.namespace_any("creo").unwrap().arenas()["surface_parameters"][0];
         assert_eq!(
@@ -363,9 +351,7 @@ fn cone_terminal_half_angle_bounds_the_parameter_body() {
     .cone_half_angle_override()
     .is_none());
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     let native =
         &result.ir().native.namespace_any("creo").unwrap().arenas()["surface_parameters"][0];
     assert_eq!(
@@ -385,7 +371,7 @@ fn surface_parameter_body_ignores_compound_close_inside_scalar() {
     payload.extend_from_slice(&[7, 0x26, 4, 0x01, 0, 0]);
     payload.extend_from_slice(&scalar);
     payload.push(0xe3);
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_visibgeom(payload);
 
     assert_eq!(scan.surfaces.parameters.len(), 1);
     assert_eq!(scan.surfaces.parameters[0].body, scalar);
@@ -405,7 +391,7 @@ fn surface_parameter_body_ignores_invalid_embedded_named_marker() {
     payload.extend_from_slice(&[7, 0x26, 4, 0x01, 0, 0]);
     payload.extend_from_slice(&[0x2f, 0x43, 0, 0xe0, 0xff, 0x80, 0, 0x0f]);
     payload.extend_from_slice(b"\xe0\x01next_record\0");
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_visibgeom(payload);
 
     assert_eq!(scan.surfaces.parameters.len(), 1);
     assert_eq!(
@@ -425,7 +411,7 @@ fn surface_parameter_body_ignores_valid_looking_header_inside_scalar() {
     payload.extend_from_slice(&[7, 0x26, 4, 0x01, 0, 0]);
     payload.extend_from_slice(&scalar);
     payload.extend_from_slice(b"\xe0\x01next_record\0");
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_visibgeom(payload);
 
     assert_eq!(scan.surfaces.parameters.len(), 1);
     assert_eq!(scan.surfaces.parameters[0].body, scalar);
@@ -444,7 +430,7 @@ fn scan_ignores_surface_header_candidates_inside_a_preceding_header() {
     let mut payload = visibgeom_payload(1, 0);
     payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0x24]);
     payload.extend_from_slice(&[0x22, 4, 0x01, 0, 0, 0xe3]);
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_visibgeom(payload);
 
     assert_eq!(scan.surfaces.parameters.len(), 1);
     assert_eq!(scan.surfaces.parameters[0].surface_id, 7);
@@ -465,7 +451,7 @@ fn scan_decodes_plane_local_system_support_frame() {
     ]);
     payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0, 0x0f, 0xe4]);
     payload.push(0xe3);
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_visibgeom(payload);
 
     assert_eq!(scan.planes.local_systems.len(), 1);
     let frame = &scan.planes.local_systems[0];
@@ -489,7 +475,7 @@ fn scan_resolves_section_scalar_cache_in_surface_rows() {
     let mut payload = visibgeom_payload(1, 0);
     payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
     payload.extend_from_slice(&[7, 0x24, 4, 0x01, 0, 0, 0x18, 0x00, 0xe3]);
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_visibgeom(payload);
 
     assert_eq!(scan.surfaces.parameters.len(), 1);
     assert_eq!(scan.surfaces.parameters[0].surface_id, 7);
@@ -505,7 +491,7 @@ fn scan_decodes_standard_and_compact_plane_envelopes() {
     payload.extend_from_slice(&[8, 0x22, 4, 0xf6, 0, 0, 0x0e]);
     payload.extend_from_slice(&[0xe4, 0x0f, 0xe4, 0x0f, 0x0f, 0xe4, 0xe4, 0x0f, 0xe4]);
     payload.push(0xe3);
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_visibgeom(payload);
 
     assert_eq!(scan.planes.envelopes.len(), 2);
     let crate::surface::PlaneEnvelope::Standard {
@@ -566,7 +552,7 @@ fn scan_discovers_labeled_surface_namespace_row() {
     payload.extend_from_slice(
         b"srf_array\0geom_id\0\x07geom_type\0\x22feat_id\0\x04orient\0\x01boundary_type\0\0next_geom_ptr\0\0",
     );
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_visibgeom(payload);
 
     assert!(scan
         .surfaces
@@ -583,7 +569,7 @@ fn scan_withholds_named_surface_row_without_valid_discriminators() {
         b"srf_array\0geom_id\0\x07geom_type\0\x22feat_id\0\x04orient\0\0boundary_type\0\0next_geom_ptr\0\0",
         b"srf_array\0geom_id\0\x07geom_type\0\x22feat_id\0\x04orient\0\x01boundary_type\0\x02next_geom_ptr\0\0",
     ] {
-        let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", row.to_vec())]));
+        let scan = scan_visibgeom(row.to_vec());
         assert!(scan.surfaces.rows.is_empty());
     }
 }
@@ -639,96 +625,99 @@ fn scan_decodes_named_surface_prototype_parameter_wrappers() {
         prototype.family,
         crate::surface::SurfacePrototypeFamily::Cylinder
     );
-    assert_eq!(
-        prototype.field("local_sys").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::ScalarArray({
+    assert_field(
+        prototype,
+        "local_sys",
+        crate::surface::SurfaceNamedValue::ScalarArray({
             let mut array = crate::surface::arrays::DimensionedScalars::empty(4, 3)
                 .expect("valid scalar array");
             array
                 .fill_values(vec![Some(1.0); 12])
                 .expect("matching scalar extent");
             array
-        }))
+        }),
     );
-    assert_eq!(
-        prototype.field("radius").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::ScalarSequence(vec![
-            1.0
-        ]))
+    assert_field(
+        prototype,
+        "radius",
+        crate::surface::SurfaceNamedValue::ScalarSequence(vec![1.0]),
     );
-    assert_eq!(
-        prototype.field("parent_feats").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::CompactIntArray(vec![
-            7, 8
-        ]))
+    assert_field(
+        prototype,
+        "parent_feats",
+        crate::surface::SurfaceNamedValue::CompactIntArray(vec![7, 8]),
     );
-    assert_eq!(
-        prototype.field("i_pnts").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::ContiguousEntityReferences(vec![128, 129, 130]))
+    assert_field(
+        prototype,
+        "i_pnts",
+        crate::surface::SurfaceNamedValue::ContiguousEntityReferences(vec![128, 129, 130]),
     );
-    assert_eq!(
-        prototype.field("id").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::CompactInt(15))
+    assert_field(
+        prototype,
+        "id",
+        crate::surface::SurfaceNamedValue::CompactInt(15),
     );
-    assert_eq!(
-        prototype.field("degree").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::CompactInt(3))
+    assert_field(
+        prototype,
+        "degree",
+        crate::surface::SurfaceNamedValue::CompactInt(3),
     );
-    assert_eq!(
-        prototype.field("params").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::CompactIntArray(vec![
-            0, 0, 1, 1
-        ]))
+    assert_field(
+        prototype,
+        "params",
+        crate::surface::SurfaceNamedValue::CompactIntArray(vec![0, 0, 1, 1]),
     );
-    assert_eq!(
-        prototype.field("flip").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::CompactInt(1))
+    assert_field(
+        prototype,
+        "flip",
+        crate::surface::SurfaceNamedValue::CompactInt(1),
     );
-    assert_eq!(
-        prototype.field("dum_array").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::Opaque(vec![
-            0xf8, 0x03, 0x01, 0x02, 0x03, 0x04
-        ]))
+    assert_field(
+        prototype,
+        "dum_array",
+        crate::surface::SurfaceNamedValue::Opaque(vec![0xf8, 0x03, 0x01, 0x02, 0x03, 0x04]),
     );
-    assert_eq!(
-        prototype.field("tan_spline").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::Empty)
+    assert_field(
+        prototype,
+        "tan_spline",
+        crate::surface::SurfaceNamedValue::Empty,
     );
-    assert_eq!(
-        prototype
-            .field("frst_cntr_crv_hdr_ptr")
-            .map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::CompactInt(47))
+    assert_field(
+        prototype,
+        "frst_cntr_crv_hdr_ptr",
+        crate::surface::SurfaceNamedValue::CompactInt(47),
     );
-    assert_eq!(
-        prototype.field("trv").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::CompactInt(0))
+    assert_field(
+        prototype,
+        "trv",
+        crate::surface::SurfaceNamedValue::CompactInt(0),
     );
-    assert_eq!(
-        prototype.field("frst_cntr_ptr").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::CompactInt(48))
+    assert_field(
+        prototype,
+        "frst_cntr_ptr",
+        crate::surface::SurfaceNamedValue::CompactInt(48),
     );
-    assert_eq!(
-        prototype.field("envlp").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::Opaque(vec![0xf7, 0x03]))
+    assert_field(
+        prototype,
+        "envlp",
+        crate::surface::SurfaceNamedValue::Opaque(vec![0xf7, 0x03]),
     );
-    assert_eq!(
-        prototype.field("outline").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::Opaque(vec![0xf7, 0x04]))
+    assert_field(
+        prototype,
+        "outline",
+        crate::surface::SurfaceNamedValue::Opaque(vec![0xf7, 0x04]),
     );
-    assert_eq!(
-        prototype.field("next_cntr_ptr").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::CompactInt(49))
+    assert_field(
+        prototype,
+        "next_cntr_ptr",
+        crate::surface::SurfaceNamedValue::CompactInt(49),
     );
-    assert_eq!(
-        prototype.field("srf_flip_dat").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::Opaque(vec![0xf7, 0x05]))
+    assert_field(
+        prototype,
+        "srf_flip_dat",
+        crate::surface::SurfaceNamedValue::Opaque(vec![0xf7, 0x05]),
     );
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     let native =
         &result.ir().native.namespace_any("creo").unwrap().arenas()["surface_prototypes"][0];
     assert_eq!(native.fields().unwrap()["declared_family"], "cylinder");
@@ -891,7 +880,7 @@ fn surface_prototype_field_rejects_duplicate_names() {
     payload.extend_from_slice(b"\xe0\x01radius\0\xe4");
     payload.extend_from_slice(b"\xe0\x00tan_spline\0");
 
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_visibgeom(payload);
     let prototype = &scan.surfaces.prototype_records[0];
 
     assert_eq!(
@@ -905,47 +894,41 @@ fn surface_prototype_field_rejects_duplicate_names() {
     assert!(prototype.field("radius").is_none());
 }
 
-#[test]
-fn scan_decodes_cone_half_angle_in_its_positive_dict_lane() {
+fn cone_prototype_with_half_angle(half_angle: &[u8]) -> crate::surface::SurfacePrototypeRecord {
     let mut payload = visibgeom_payload(0, 0);
     payload.extend_from_slice(b"srf_prim_ptr(cone)\0");
-    payload.extend_from_slice(b"\xe0\x01half_angle\0\x74\x21\xfb\x54\x44\x2d\x23");
+    payload.extend_from_slice(b"\xe0\x01half_angle\0");
+    payload.extend_from_slice(half_angle);
     payload.extend_from_slice(b"\xe0\x00parent_feats\0\xf8\x01\x04");
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
-
-    let prototype = scan
+    scan_visibgeom(payload)
         .surfaces
         .prototype_records
-        .iter()
+        .into_iter()
         .find(|record| record.family == crate::surface::SurfacePrototypeFamily::Cone)
-        .expect("cone prototype");
-    assert_eq!(
-        prototype.field("half_angle").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::ScalarSequence(vec![
-            f64::from_be_bytes([0x3f, 0xe9, 0x21, 0xfb, 0x54, 0x44, 0x2d, 0x23]),
-        ]))
+        .expect("cone prototype")
+}
+
+#[test]
+fn scan_decodes_cone_half_angle_in_its_positive_dict_lane() {
+    let prototype = cone_prototype_with_half_angle(b"\x74\x21\xfb\x54\x44\x2d\x23");
+
+    assert_field(
+        &prototype,
+        "half_angle",
+        crate::surface::SurfaceNamedValue::ScalarSequence(vec![f64::from_be_bytes([
+            0x3f, 0xe9, 0x21, 0xfb, 0x54, 0x44, 0x2d, 0x23,
+        ])]),
     );
 }
 
 #[test]
 fn scan_keeps_out_of_range_cone_half_angle_opaque() {
-    let mut payload = visibgeom_payload(0, 0);
-    payload.extend_from_slice(b"srf_prim_ptr(cone)\0");
-    payload.extend_from_slice(b"\xe0\x01half_angle\0\x8b\0\0\0\0\0\0");
-    payload.extend_from_slice(b"\xe0\x00parent_feats\0\xf8\x01\x04");
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let prototype = cone_prototype_with_half_angle(b"\x8b\0\0\0\0\0\0");
 
-    let prototype = scan
-        .surfaces
-        .prototype_records
-        .iter()
-        .find(|record| record.family == crate::surface::SurfacePrototypeFamily::Cone)
-        .expect("cone prototype");
-    assert_eq!(
-        prototype.field("half_angle").map(|field| &field.value),
-        Some(&crate::surface::SurfaceNamedValue::Opaque(vec![
-            0x8b, 0, 0, 0, 0, 0, 0,
-        ]))
+    assert_field(
+        &prototype,
+        "half_angle",
+        crate::surface::SurfaceNamedValue::Opaque(vec![0x8b, 0, 0, 0, 0, 0, 0]),
     );
 }
 
@@ -960,9 +943,7 @@ fn direct_round_radii_cover_homogeneous_and_mixed_carrier_sets() {
         geometry.extend_from_slice(&direct_quarter);
         geometry.extend_from_slice(&[8, 0x26, 4, 0x01, 0, 0]);
         geometry.extend_from_slice(second_trailer);
-        let allfeatur = vec![
-            4, 0xeb, 0x04, 0, 0x10, 1, 0x80, 0x80, 0, 0xe4, 0xe3, 0xf6, 0x83, 0x91, 0xe1,
-        ];
+        let allfeatur = crate::test_support::allfeatur_row(4, [0xeb, 0x04], 913, &[]);
         build_prt(
             "c",
             &[
@@ -973,9 +954,7 @@ fn direct_round_radii_cover_homogeneous_and_mixed_carrier_sets() {
         )
     };
     let data = round(&direct_quarter);
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
 
     let (_, _, Some(FilletSize::Radius(Dimension::Literal(radius)))) =
         design::round(&result.ir().design.features[0])
@@ -1000,16 +979,12 @@ fn direct_round_radii_cover_homogeneous_and_mixed_carrier_sets() {
             ("VisibGeom", mixed_geometry),
             (
                 "AllFeatur",
-                vec![
-                    4, 0xeb, 0x04, 0, 0x10, 1, 0x80, 0x80, 0, 0xe4, 0xe3, 0xf6, 0x83, 0x91, 0xe1,
-                ],
+                crate::test_support::allfeatur_row(4, [0xeb, 0x04], 913, &[]),
             ),
             ("MdlStatus", b"Round id 4\0".to_vec()),
         ],
     );
-    let result = CreoCodec
-        .decode(&mut Cursor::new(mixed), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&mixed);
     design::assert_unread_round(&result.ir().design.features[0]);
 
     let mut partial_geometry = visibgeom_payload(3, 0);
@@ -1024,16 +999,12 @@ fn direct_round_radii_cover_homogeneous_and_mixed_carrier_sets() {
             ("VisibGeom", partial_geometry),
             (
                 "AllFeatur",
-                vec![
-                    4, 0xeb, 0x04, 0, 0x10, 1, 0x80, 0x80, 0, 0xe4, 0xe3, 0xf6, 0x83, 0x91, 0xe1,
-                ],
+                crate::test_support::allfeatur_row(4, [0xeb, 0x04], 913, &[]),
             ),
             ("MdlStatus", b"Round id 4\0".to_vec()),
         ],
     );
-    let result = CreoCodec
-        .decode(&mut Cursor::new(partial), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&partial);
     design::assert_unread_round(&result.ir().design.features[0]);
     assert_eq!(
         wire::coverage_count(
@@ -1046,9 +1017,7 @@ fn direct_round_radii_cover_homogeneous_and_mixed_carrier_sets() {
     let conflicting = round(&[
         0x18, 0x0d, 0x29, 0xdf, 0xff, 0x7b, 0x0e, 0x29, 0xdf, 0xff, 0xe3,
     ]);
-    let result = CreoCodec
-        .decode(&mut Cursor::new(conflicting), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&conflicting);
     design::assert_unread_round(&result.ir().design.features[0]);
 }
 
@@ -1074,17 +1043,13 @@ fn prototype_minor_radius_replays_define_a_constant_round_radius() {
             ("ND:0:VisibGeom:0", geometry),
             (
                 "AllFeatur",
-                vec![
-                    4, 0xeb, 0x04, 0, 0x10, 1, 0x80, 0x80, 0, 0xe4, 0xe3, 0xf6, 0x83, 0x91, 0xe1,
-                ],
+                crate::test_support::allfeatur_row(4, [0xeb, 0x04], 913, &[]),
             ),
             ("MdlStatus", b"Round id 4\0".to_vec()),
         ],
     );
 
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
 
     assert_eq!(
         wire::coverage_count(
@@ -1118,18 +1083,11 @@ fn spline_scalar_reader_withholds_zero_count_past_end() {
 fn parent_feature_array_keeps_three_byte_ids_and_excludes_its_trailer() {
     let payload =
         b"srf_prim_ptr(plane)\0\xe0\0parent_feats\0\xf8\x02\xbf\xff\xc0\x40\0\xf7\x10\x01\xe1";
-    let records = crate::decode::with_service_context(|ctx| {
-        super::super::named_prototype_records(
-            ctx,
-            payload,
-            &mut crate::lane_refusal::LaneRefusals::new(),
-        )
-    })
-    .expect("prototype");
-    assert_eq!(
-        records[0].field("parent_feats").map(|field| &field.value),
-        Some(&super::super::SurfaceNamedValue::CompactIntArray(vec![
-            16383, 16384
-        ]))
+    let records =
+        super::named_prototype_records(payload, &mut crate::lane_refusal::LaneRefusals::new());
+    assert_field(
+        &records[0],
+        "parent_feats",
+        super::super::SurfaceNamedValue::CompactIntArray(vec![16383, 16384]),
     );
 }

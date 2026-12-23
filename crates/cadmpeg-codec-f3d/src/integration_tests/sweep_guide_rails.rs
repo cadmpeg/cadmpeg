@@ -8,7 +8,7 @@ use cadmpeg_core::json;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
-use crate::test_support::design_facts::{rows, wire};
+use crate::test_support::design_facts::{rows, sole_operation, wire};
 use crate::test_support::push_reference_u64;
 use crate::test_support::scope_stream::ScopeStream;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
@@ -86,16 +86,9 @@ fn sweep(settings: Settings) -> (Value, Vec<String>) {
         .expect("decode the generated design");
     let losses = &result.report().losses;
     let ir = wire(result.ir());
-    let mut sweeps = rows(&ir["design"]["features"])
-        .iter()
-        .map(|feature| &feature["definition"]["operation"])
-        .filter(|operation| operation["kind"] == "sweep");
-    let sweep = sweeps
-        .next()
-        .unwrap_or_else(|| panic!("a sweep: {} {losses:#?}", ir["design"]["features"]));
-    assert!(sweeps.next().is_none(), "one sweep");
+    let sweep = sole_operation(&ir, "sweep", &result.report().losses).clone();
     let messages = losses.iter().map(|loss| loss.message.clone());
-    (sweep["value"].clone(), messages.collect())
+    (sweep, messages.collect())
 }
 
 #[test]

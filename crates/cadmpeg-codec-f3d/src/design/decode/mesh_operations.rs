@@ -130,8 +130,8 @@ pub(crate) fn read(
             let (mut member_facts, mut body_facts) = (false, false);
             for reference in parsed.target.iter().chain(&parsed.tools) {
                 let group = match *reference {
-                    combine::CombineReference::Local(group) => Some(group),
-                    combine::CombineReference::TypedLocal {
+                    MeshReference::Local(group) => Some(group),
+                    MeshReference::TypedLocal {
                         target,
                         inline_type,
                     } if inline_type.eq_ignore_ascii_case(MESH_GROUP_GUID) => Some(target),
@@ -191,8 +191,8 @@ pub(crate) fn read(
             let (mut member_facts, mut body_facts) = (false, false);
             for reference in parsed.references[..2].iter().flatten() {
                 let group = match *reference {
-                    plane_cut::PlaneCutReference::Local(group) => Some(group),
-                    plane_cut::PlaneCutReference::TypedLocal {
+                    MeshReference::Local(group) => Some(group),
+                    MeshReference::TypedLocal {
                         target,
                         inline_type,
                     } if inline_type.eq_ignore_ascii_case(MESH_GROUP_GUID) => Some(target),
@@ -428,6 +428,45 @@ pub(crate) fn read(
 
 pub(crate) const MESH_GROUP_GUID: &str = "22975A91-16AD-4CC9-A5E4-B4F8B4C27881";
 
+/// One record reference slot of a mesh operation scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MeshReference<'a> {
+    Null,
+    Local(u32),
+    TypedLocal { target: u32, inline_type: &'a str },
+    Other(&'a [u8]),
+}
+
+/// Read the reference slot at the position of `view` and advance past it.
+fn read_reference_slot<'a>(
+    view: &mut View<'a>,
+    field: &'static str,
+) -> Result<MeshReference<'a>, MeshOperationFraming> {
+    let start = view.position() - view.start();
+    let mut end = start;
+    let reference = take_reference(view.window(), &mut end).ok_or(MeshOperationFraming(field))?;
+    let at = view
+        .start()
+        .checked_add(end)
+        .ok_or(MeshOperationFraming(field))?;
+    view.seek(at).ok_or(MeshOperationFraming(field))?;
+    if end == start + 1 {
+        return Ok(MeshReference::Null);
+    }
+    if let Some((target, inline_type)) = reference.into_local() {
+        if let Some(target) = u32::try_from(target).ok().filter(|target| *target != 0) {
+            return Ok(match inline_type {
+                Some(inline_type) => MeshReference::TypedLocal {
+                    target,
+                    inline_type,
+                },
+                None => MeshReference::Local(target),
+            });
+        }
+    }
+    Ok(MeshReference::Other(&view.window()[start..end]))
+}
+
 pub(crate) mod combine;
 pub(crate) mod convert;
 pub(crate) mod plane_cut;
@@ -564,7 +603,7 @@ fn selection_words(cursor: &mut Cursor<'_>) -> Option<[u32; 2]> {
     let first = cursor.u32("source member selection word").ok()?;
     for _ in 0..2 {
         let (guid, end) = crate::bytes::lp_utf16_bounded(cursor.bytes, cursor.at, 36..=36)?;
-        crate::bytes::is_guid_hyphenated(&guid).then_some(())?;
+        cadmpeg_core::text::is_guid_hyphenated(&guid).then_some(())?;
         cursor.at = end;
     }
     Some([first, cursor.u32("source member selection word").ok()?])

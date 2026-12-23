@@ -153,6 +153,14 @@ impl DirEntry {
         }
     }
 
+    /// A file entry's start offset and bytes, when its span lies within `data`.
+    pub(crate) fn payload_in<'a>(&self, data: &'a [u8]) -> Option<(u64, &'a [u8])> {
+        let (offset, len) = self.file_span()?;
+        let start = usize::try_from(offset).ok()?;
+        let end = start.checked_add(usize::try_from(len).ok()?)?;
+        Some((offset, data.get(start..end)?))
+    }
+
     /// Classify this entry by its canonical storage path.
     pub(crate) fn content(&self) -> EntryContent {
         match self.body {
@@ -355,9 +363,7 @@ impl<'a> Container<'a> {
             .entries
             .iter()
             .find(|entry| entry.name == "/Root/UG_PART/UG_PART" && entry.file_span().is_some())?;
-        let (offset, size) = entry.file_span()?;
-        let (offset, size) = (usize::try_from(offset).ok()?, usize::try_from(size).ok()?);
-        let payload = self.data.get(offset..offset.checked_add(size)?)?;
+        let (_, payload) = entry.payload_in(&self.data)?;
         let row_one = payload.get(index_row::LEN..index_row::LEN * 2)?;
         let type_code = View::u32_le_at(row_one, index_row::TYPE_CODE)?;
         let subtype_code = View::u32_le_at(row_one, index_row::SUBTYPE_CODE)?;
@@ -388,11 +394,8 @@ impl<'a> Container<'a> {
     ) -> impl Iterator<Item = SegmentStreamWrapper> + '_ {
         let source = (|| {
             let (entry, index) = self.segment_index()?;
-            let (entry_offset, entry_size) = entry.file_span()?;
+            let (entry_offset, payload) = entry.payload_in(&self.data)?;
             let entry_start = usize::try_from(entry_offset).ok()?;
-            let entry_size = usize::try_from(entry_size).ok()?;
-            let entry_end = entry_start.checked_add(entry_size)?;
-            let payload = self.data.get(entry_start..entry_end)?;
             Some((index, payload, entry_start))
         })();
         source
@@ -657,12 +660,7 @@ impl<'a> Container<'a> {
         self.entries
             .iter()
             .filter(|entry| entry.name.contains("ExternalReferences"))
-            .filter_map(|entry| {
-                let (offset, size) = entry.file_span()?;
-                let offset = usize::try_from(offset).ok()?;
-                let end = offset.checked_add(usize::try_from(size).ok()?)?;
-                Some((entry, self.data.get(offset..end)?))
-            })
+            .filter_map(|entry| Some((entry, entry.payload_in(&self.data)?.1)))
             .collect()
     }
 
@@ -751,9 +749,7 @@ impl<'a> Container<'a> {
             let entry_index = self.entries.iter().position(|entry| {
                 entry.name == "/Root/FastLoad/RMFastLoad" && entry.file_span().is_some()
             })?;
-            let (offset, size) = self.entries[entry_index].file_span()?;
-            let (offset, size) = (usize::try_from(offset).ok()?, usize::try_from(size).ok()?);
-            let bytes = self.data.get(offset..offset.checked_add(size)?)?;
+            let (_, bytes) = self.entries[entry_index].payload_in(&self.data)?;
             let registry_offset = find(bytes, REGISTRY_MARKER)?;
             let search_start = registry_offset.checked_add(REGISTRY_MARKER.len())?;
             Some((entry_index, bytes, registry_offset, search_start))
@@ -1205,16 +1201,7 @@ fn parse_framed_section_cache<'bytes>(
     let mut sections = Vec::new();
     let mut layouts = Vec::new();
     for (entry_index, entry) in entries.iter().enumerate() {
-        let Some((offset, size)) = entry.file_span() else {
-            continue;
-        };
-        let (Ok(offset), Ok(size)) = (usize::try_from(offset), usize::try_from(size)) else {
-            continue;
-        };
-        let Some(end) = offset.checked_add(size) else {
-            continue;
-        };
-        let Some(payload) = bytes.get(offset..end) else {
+        let Some((_, payload)) = entry.payload_in(bytes) else {
             continue;
         };
         let parsed = crate::om::sections(payload)?;
@@ -1253,16 +1240,7 @@ fn parse_indexed_section_cache<'bytes>(
     let mut bounded_entries = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for (entry_index, entry) in entries.iter().enumerate() {
-        let Some((offset, size)) = entry.file_span() else {
-            continue;
-        };
-        let (Ok(offset), Ok(size)) = (usize::try_from(offset), usize::try_from(size)) else {
-            continue;
-        };
-        let Some(end) = offset.checked_add(size) else {
-            continue;
-        };
-        let Some(payload) = bytes.get(offset..end) else {
+        let Some((offset, payload)) = entry.payload_in(bytes) else {
             continue;
         };
         let budget = WorkBudget::new(crate::om::MAX_INDEXED_SECTION_REGISTRY_WORK);

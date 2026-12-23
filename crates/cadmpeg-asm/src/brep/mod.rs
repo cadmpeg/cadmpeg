@@ -554,6 +554,15 @@ enum Purpose<'a> {
     History(&'a [u8]),
 }
 
+/// The subtype table of `records`, numbered for the header's save format.
+fn header_token_table(
+    records: &[Record],
+    header: Option<&crate::kernel_header::KernelHeader>,
+) -> nurbs::toks::SubtypeTable {
+    nurbs::toks::SubtypeTable::from_records(records)
+        .with_save_format_version(header.and_then(|header| header.save_format_version))
+}
+
 /// Decode a framed active slice into the ASM B-rep graph.
 ///
 /// `stream` names the source ZIP entry for provenance. Ids are minted as
@@ -620,8 +629,7 @@ pub fn decode_with_header(
     format: IdFormat,
     purpose: DecodePurpose,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
-    let token_table = nurbs::toks::SubtypeTable::from_records(records)
-        .with_save_format_version(header.and_then(|header| header.save_format_version));
+    let token_table = header_token_table(records, header);
     decode_with_table(
         ctx,
         records,
@@ -643,15 +651,7 @@ pub fn decode_history_with_subtypes(
     subtypes: &nurbs::toks::SubtypeTable,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let header = asm_header::parse(bytes).map(|header| header.metadata);
-    decode_with_table(
-        ctx,
-        records,
-        bytes,
-        (header.as_ref(), subtypes),
-        "history",
-        format,
-        DecodePurpose::History,
-    )
+    decode_history_with_header_and_subtypes(ctx, records, bytes, header.as_ref(), format, subtypes)
 }
 
 /// Decode a History subset using a pre-parsed kernel header and subtype table.
@@ -759,8 +759,7 @@ pub fn inspect_with_header(
     stream: &str,
     format: IdFormat,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
-    let token_table = nurbs::toks::SubtypeTable::from_records(records)
-        .with_save_format_version(header.and_then(|header| header.save_format_version));
+    let token_table = header_token_table(records, header);
     inspect_with_table(scratch, records, (header, &token_table), stream, format)
 }
 
@@ -798,8 +797,7 @@ pub fn inspect_with_source(
     stream: &str,
     format: IdFormat,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
-    let token_table = nurbs::toks::SubtypeTable::from_records(records)
-        .with_save_format_version(header.and_then(|header| header.save_format_version));
+    let token_table = header_token_table(records, header);
     inspect_with_source_table(
         scratch,
         records,

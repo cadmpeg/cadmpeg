@@ -1,28 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::sketch::read::{frame_value, CurveUse, ReadCurve, ReadEntity, ReadSketch, SketchAxes};
+use crate::sketch::read::CurveUse;
+use crate::sketch::read::ReadCurve;
+use crate::sketch::read::ReadEntity;
+use crate::sketch::read::ReadSketch;
+use crate::test_support::origin_plane_sketch;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::units::FinitePoint2;
 
 fn plane_sketch(id: &SketchId) -> ReadSketch {
-    let axes = SketchAxes::new(
-        Point3::new(0.0, 0.0, 0.0),
+    origin_plane_sketch(
+        id.clone(),
+        "test:design:feature#sketch",
         Vector3::new(0.0, 0.0, 1.0),
         Vector3::new(1.0, 0.0, 0.0),
     )
-    .expect("plane");
-    ReadSketch {
-        id: id.clone(),
-        owner: cadmpeg_ir::design::ids::FeatureId::mint("test:design:feature#sketch")
-            .expect("owner"),
-        name: None,
-        frame: frame_value(axes.origin, axes.normal, axes.u_axis),
-        axes,
-        profiles: Vec::new(),
-        native_ref: None,
-    }
 }
 
 fn line_entity(id: &SketchId, name: &str, start: Point2, end: Point2) -> ReadEntity {
@@ -257,35 +251,12 @@ mod whole_curve {
 mod selected_path {
     use super::*;
     use crate::feature::profile::{EdgeName, ProfileBody, ProfileWire};
-    use crate::feature::{
-        PmDcKernelEntityLink, PmDcKernelEntityLinkPayload, KERNEL_ENTITY_LINK_TYPE,
-    };
-    use crate::pmdc::PmDcReference;
-    use crate::record_identity::{Located, RecordTypeId};
     const NAMING_TYPE: u32 = 38;
     const BODY_ORDINAL: u32 = 30;
     const LINK_ORDINAL: u32 = 31;
     const WIRE_KEY: u32 = 7;
     const SKETCH_ORDINAL: u32 = 2;
     const TOKEN: &str = "segment";
-
-    fn link() -> PmDcKernelEntityLink {
-        Located::new(
-            PmDcKernelEntityLinkPayload {
-                save_version_major: 22,
-                header_value: 0,
-                header_id: 0,
-                selection_source: 0,
-                state: 4,
-                body: PmDcReference::new(BODY_ORDINAL + 1, true).expect("body reference"),
-                entity_id: WIRE_KEY,
-                entity_type: NAMING_TYPE,
-            },
-            RecordTypeId::from_bytes(KERNEL_ENTITY_LINK_TYPE),
-            cadmpeg_ir::identity_key!("segment"),
-            LINK_ORDINAL,
-        )
-    }
 
     fn line(sketch: &SketchId, name: &str) -> ReadEntity {
         line_entity(sketch, name, Point2::new(0.0, 0.0), Point2::new(30.0, 0.0))
@@ -329,7 +300,10 @@ mod selected_path {
         if let Some(tail) = tail {
             body.wires[0].edges.push(tail);
         }
-        let links = [link()];
+        let links = [crate::feature::profile::tests::kernel_link(
+            LINK_ORDINAL,
+            WIRE_KEY,
+        )];
         let bodies = [body];
         let mut index = ProfileIndex::new(&bodies, &links, &[], &[], &entities);
         if join_names {
@@ -453,7 +427,10 @@ mod selected_path {
                 edges,
             }],
         };
-        let links = [link()];
+        let links = [crate::feature::profile::tests::kernel_link(
+            LINK_ORDINAL,
+            WIRE_KEY,
+        )];
         let bodies = [body];
         let mut index = ProfileIndex::new(&bodies, &links, &[], &[], &entities);
         for (name, entity) in [5, 6].into_iter().zip(&entities) {
@@ -528,7 +505,10 @@ mod selected_path {
                 edges,
             }],
         };
-        let links = [link()];
+        let links = [crate::feature::profile::tests::kernel_link(
+            LINK_ORDINAL,
+            WIRE_KEY,
+        )];
         let bodies = [body];
         let index = ProfileIndex::new(&bodies, &links, &[], &[], &[]);
         index.numbered_edge_count(TOKEN, LINK_ORDINAL)
@@ -583,7 +563,10 @@ mod selected_path {
                 ],
             }],
         };
-        let links = [link()];
+        let links = [crate::feature::profile::tests::kernel_link(
+            LINK_ORDINAL,
+            WIRE_KEY,
+        )];
         let bodies = [body];
         let mut index = ProfileIndex::new(&bodies, &links, &[], &[], &entities);
         index.curves.insert(

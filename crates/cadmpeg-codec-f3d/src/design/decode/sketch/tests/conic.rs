@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::curves::{curve_record_head, decode_curve_records};
 use crate::design::decode::sketch::{
     decode_conic, SketchCurveClass, SKETCH_CONIC_TYPE, SKETCH_CURVE_BASE_TYPE,
     TXT_TAG_OUTLINE_CURVE_TOKEN,
@@ -135,43 +136,11 @@ fn a_conic_outside_its_framing_has_no_geometry() {
 
 #[test]
 fn a_conic_record_reads_its_geometry_and_names_its_unread_construction_state() {
-    use crate::design::test_support::{design_type, primary_record};
-    use crate::test_support::lp_ascii;
-
-    let mut bytes = Vec::new();
-    lp_ascii(&mut bytes, "256");
-    bytes.extend_from_slice(&9u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 9]);
-    bytes.push(1);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    for (name, value) in [("crv_primary_id", 9u64), ("crv_secondary_id", 0)] {
-        lp_ascii(&mut bytes, name);
-        lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
+    let mut bytes = curve_record_head("256", 9, 9);
     assert_eq!(bytes.len(), 133);
     bytes.extend_from_slice(&conic_payload(0.6, 2, [1.0, 1.5, 1.0], 4.5)[133..]);
-    let meta = crate::metastream::MetaStream {
-        types: vec![design_type(
-            SKETCH_CONIC_TYPE.0,
-            None,
-            SKETCH_CONIC_TYPE.1,
-            SKETCH_CONIC_TYPE.2,
-            vec![9],
-        )],
-        records: vec![primary_record(9, 0)],
-        secondary_records: Vec::new(),
-    };
-    let mut losses = Vec::new();
-    let mut given_up = Vec::new();
-    let curves = super::super::decode_sketch_curve_identities_from_stream(
-        &bytes,
-        &meta,
-        "Design/BulkStream.dat",
-        &mut losses,
-        &mut given_up,
-    )
-    .unwrap();
+    let (curves, losses, given_up) =
+        decode_curve_records(&bytes, SKETCH_CONIC_TYPE, None, &[(9, 0)]);
     assert!(given_up.is_empty());
     let [curve] = curves.as_slice() else {
         panic!("one curve");
@@ -243,17 +212,7 @@ fn conic_stream_with_tail(version: u32, tail: &[u8]) -> (Vec<u8>, crate::metastr
     use crate::design::test_support::{design_type, primary_record};
     use crate::test_support::lp_ascii;
 
-    let mut bytes = Vec::new();
-    lp_ascii(&mut bytes, "256");
-    bytes.extend_from_slice(&9u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 9]);
-    bytes.push(1);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    for (name, value) in [("crv_primary_id", 9u64), ("crv_secondary_id", 0)] {
-        lp_ascii(&mut bytes, name);
-        lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
+    let mut bytes = curve_record_head("256", 9, 9);
     bytes.extend_from_slice(&conic_payload(0.6, 2, [1.0, 1.5, 1.0], 4.5)[133..]);
     for reference in [232u32, 230, 228] {
         bytes.push(1);

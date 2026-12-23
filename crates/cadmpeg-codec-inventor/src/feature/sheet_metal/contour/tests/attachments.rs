@@ -1,19 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::feature::PmDcFeatureReferenceFamily as Family;
-use crate::pmdc::{PmDcListMetadata, PmDcU32List};
 use crate::test_support::sheet_metal::{list, property};
+use crate::test_support::split::index_list;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::math::Point3;
 
 fn edge_item(sources: &[u32]) -> Kind {
     Kind::EdgeItem {
-        index_references: PmDcU32List::new(
-            2,
-            (!sources.is_empty()).then_some(PmDcListMetadata::U32([1, 0])),
-            sources.to_vec(),
-        )
-        .expect("indexes"),
+        index_references: index_list(sources),
         index_reference_value: -1,
         value: 0,
     }

@@ -41,8 +41,8 @@ use super::super::{consolidated_jet_pcurve, ConsolidatedCarrierChart};
 use super::extrusion::{self, Extrusion};
 use super::ruled::{self, Ruled};
 use super::sheet_carrier::{
-    analytic_bridge, carrier_bridge, offset_bridge, offset_cache, Carrier, SpatialCylinder,
-    SpatialPlane, SPHERE_BRIDGE_RADIUS_TOLERANCE_MM,
+    analytic_bridge, carrier_bridge, offset_bridge, offset_cache, Carrier, OffsetBridge,
+    SpatialCylinder, SpatialPlane, SPHERE_BRIDGE_RADIUS_TOLERANCE_MM,
 };
 use super::stations;
 use super::trim_curves;
@@ -613,27 +613,35 @@ where
         Some(Carrier::Extrusion(Box::new(surface)))
     }
 
-    fn ruled_support_limits(&self, mut support: usize, guide: usize) -> Option<[f64; 2]> {
+    /// Follow `B:30` offset bridges from `support` to the first record of
+    /// another class. `admit` accepts or refuses each bridge.
+    fn past_offset_bridges(
+        &self,
+        mut support: usize,
+        mut admit: impl FnMut(usize, &OffsetBridge) -> Option<()>,
+    ) -> Option<(usize, &ConsolidatedRecord, &[u8])> {
         let mut visited = BTreeSet::new();
         while visited.insert(support) {
             let record = self.records.get(support)?;
             let bytes = payload(self.bytes, record)?;
-            match (record.family(), record.class()) {
-                (Family::B, 0x38) => {
-                    let ([guide_ref, _], bounds) = ruled::bridge(bytes)?;
-                    return ((self.resolve)(support, guide_ref)? == guide).then_some(bounds[1]);
-                }
-                (Family::B, 0x30) => {
-                    let bridge = offset_bridge(bytes)?;
-                    if bridge.kind != 0x01 {
-                        return None;
-                    }
-                    support = (self.resolve)(support, bridge.support)?;
-                }
-                _ => return None,
+            if (record.family(), record.class()) != (Family::B, 0x30) {
+                return Some((support, record, bytes));
             }
+            let bridge = offset_bridge(bytes)?;
+            admit(support, &bridge)?;
+            support = (self.resolve)(support, bridge.support)?;
         }
         None
+    }
+
+    fn ruled_support_limits(&self, support: usize, guide: usize) -> Option<[f64; 2]> {
+        let (support, record, bytes) =
+            self.past_offset_bridges(support, |_, bridge| (bridge.kind == 0x01).then_some(()))?;
+        if (record.family(), record.class()) != (Family::B, 0x38) {
+            return None;
+        }
+        let ([guide_ref, _], bounds) = ruled::bridge(bytes)?;
+        ((self.resolve)(support, guide_ref)? == guide).then_some(bounds[1])
     }
 
     fn extended_rolling_carrier(&self, support: usize, bytes: &[u8]) -> Option<Carrier<'_>> {
@@ -700,55 +708,32 @@ where
         ))
     }
 
-    fn rolling_support_radius(&self, mut support: usize, mut distance: f64) -> Option<f64> {
-        let mut visited = BTreeSet::new();
-        while visited.insert(support) {
-            let record = self.records.get(support)?;
-            let bytes = payload(self.bytes, record)?;
-            match (record.family(), record.class()) {
-                (Family::B, 0x37) => {
-                    let (_, radius) = bridge_radius(bytes, true)?;
-                    let radius = radius + distance;
-                    return (radius.is_finite() && radius > 0.0).then_some(radius);
-                }
-                (Family::B, 0x30) => {
-                    let bridge = offset_bridge(bytes)?;
-                    if bridge.kind != 0x19 {
-                        return None;
-                    }
-                    distance += bridge.distance;
-                    support = (self.resolve)(support, bridge.support)?;
-                }
-                _ => return None,
-            }
+    fn rolling_support_radius(&self, support: usize, mut distance: f64) -> Option<f64> {
+        let (_, record, bytes) = self.past_offset_bridges(support, |_, bridge| {
+            (bridge.kind == 0x19).then(|| distance += bridge.distance)
+        })?;
+        if (record.family(), record.class()) != (Family::B, 0x37) {
+            return None;
         }
-        None
+        let (_, radius) = bridge_radius(bytes, true)?;
+        let radius = radius + distance;
+        (radius.is_finite() && radius > 0.0).then_some(radius)
     }
 
-    fn corroborated_rolling_support_radius(&self, mut support: usize) -> Option<f64> {
-        let mut visited = BTreeSet::new();
+    fn corroborated_rolling_support_radius(&self, support: usize) -> Option<f64> {
         let mut offsets = Vec::new();
-        let mut radius = loop {
-            if !visited.insert(support) {
+        let (_, record, bytes) = self.past_offset_bridges(support, |support, bridge| {
+            let result = self.records.get((self.resolve)(support, bridge.result)?)?;
+            if bridge.kind != 0x19 || (result.family(), result.class()) != (Family::A, 0x32) {
                 return None;
             }
-            let record = self.records.get(support)?;
-            let bytes = payload(self.bytes, record)?;
-            match (record.family(), record.class()) {
-                (Family::B, 0x37) => break bridge_radius(bytes, true)?.1,
-                (Family::B, 0x30) => {
-                    let bridge = offset_bridge(bytes)?;
-                    let result = self.records.get((self.resolve)(support, bridge.result)?)?;
-                    if bridge.kind != 0x19 || (result.family(), result.class()) != (Family::A, 0x32)
-                    {
-                        return None;
-                    }
-                    offsets.push((bridge.distance, result));
-                    support = (self.resolve)(support, bridge.support)?;
-                }
-                _ => return None,
-            }
-        };
+            offsets.push((bridge.distance, result));
+            Some(())
+        })?;
+        if (record.family(), record.class()) != (Family::B, 0x37) {
+            return None;
+        }
+        let mut radius = bridge_radius(bytes, true)?.1;
         for (distance, result) in offsets.into_iter().rev() {
             let native =
                 a5_owned_rolling_curves(self.bytes, std::slice::from_ref(result)).next()?;
@@ -3369,14 +3354,12 @@ mod tests {
     mod rolling_spans;
     mod roster_priority;
 
-    #[test]
-    fn trim_retains_existing_affine_station_before_companion_fallback() {
+    /// The trim of an endpoint-station fixture's mapped spline edge on its plane.
+    fn mapped_spline_trim(bytes: &[u8]) -> super::Trim {
         use super::*;
         use crate::wire::bytes::AllocationReferenceEncoding;
         use crate::wire::records::consolidated_records;
 
-        let bytes =
-            include_bytes!("../../../../tests/fixtures/endpoint_stations/mapped-priority.bin");
         let records = consolidated_records(bytes);
         let resolve = |index: usize, reference: AllocationReference| {
             let value = usize::try_from(reference.value).ok()?;
@@ -3399,9 +3382,16 @@ mod tests {
         let carrier = source
             .carrier(&ir, 10, &carriers, &mut refusal)
             .expect("fixture plane");
-        let trim = source
+        source
             .trim(0, &[0x0b, 0x17], &mut 0, &carrier, &mut refusal, None)
-            .expect("mapped spline trim");
+            .expect("mapped spline trim")
+    }
+
+    #[test]
+    fn trim_retains_existing_affine_station_before_companion_fallback() {
+        let trim = mapped_spline_trim(include_bytes!(
+            "../../../../tests/fixtures/endpoint_stations/mapped-priority.bin"
+        ));
         assert_eq!(trim.stations, [Some(7.0), Some(7.5)]);
         assert_eq!(trim.primary_stations, [None, None]);
         assert_eq!(trim.mapped_range, Some([0.0, 8.0]));
@@ -3409,36 +3399,9 @@ mod tests {
 
     #[test]
     fn trim_uses_selector_stations_from_a_spline_companion() {
-        use super::*;
-        use crate::wire::bytes::AllocationReferenceEncoding;
-        use crate::wire::records::consolidated_records;
-
-        let bytes = include_bytes!("../../../../tests/fixtures/endpoint_stations/mapped-trim.bin");
-        let records = consolidated_records(bytes);
-        let resolve = |index: usize, reference: AllocationReference| {
-            let value = usize::try_from(reference.value).ok()?;
-            match reference.encoding {
-                AllocationReferenceEncoding::OwnedChild => index.checked_add(1)?.checked_add(value),
-                AllocationReferenceEncoding::BackwardDistance => index.checked_sub(value),
-                _ => None,
-            }
-        };
-        let source = Source {
-            bytes,
-            records: &records,
-            resolve,
-            physical: Some,
-            tensors: &BTreeMap::new(),
-        };
-        let ir = CadIr::empty();
-        let carriers = BTreeMap::new();
-        let mut refusal = LaneRefusals::new();
-        let carrier = source
-            .carrier(&ir, 10, &carriers, &mut refusal)
-            .expect("fixture plane");
-        let trim = source
-            .trim(0, &[0x0b, 0x17], &mut 0, &carrier, &mut refusal, None)
-            .expect("mapped spline trim");
+        let trim = mapped_spline_trim(include_bytes!(
+            "../../../../tests/fixtures/endpoint_stations/mapped-trim.bin"
+        ));
         assert_eq!(trim.stations, [Some(5.0), Some(6.0)]);
         assert_eq!(trim.primary_stations, [None, None]);
         assert_eq!(trim.mapped_range, Some([0.0, 8.0]));

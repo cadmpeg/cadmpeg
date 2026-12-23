@@ -9,12 +9,13 @@ use crate::nurbs::core::final_surface_patch_layout;
 use crate::nurbs::core::first_curve_patch_layout;
 use crate::nurbs::core::surface_cache;
 use crate::nurbs::core::surface_patch_layout_at;
+use crate::nurbs::pcurve::tests::assert_no_procedural_curve;
 use crate::nurbs::pcurve::tests::curve_block;
 use crate::nurbs::pcurve::tests::curve_block_with_endpoint;
+use crate::nurbs::pcurve::tests::decode_curve_record;
 use crate::nurbs::pcurve::tests::pcurve_block;
 use crate::nurbs::pcurve::tests::push_f64;
 use crate::nurbs::pcurve::tests::push_ident;
-use crate::nurbs::pcurve::tests::push_int;
 use crate::nurbs::pcurve::tests::push_string;
 use crate::nurbs::pcurve::tests::push_vector;
 use crate::nurbs::pcurve::tests::surface_block;
@@ -22,6 +23,7 @@ use crate::nurbs::pcurve::tests::surface_block_with_x_offset;
 use crate::nurbs::proc_curve::procedural_curve_resolving_refs;
 use crate::nurbs::toks::lex_test_span;
 use crate::nurbs::toks::test_table;
+use crate::test_support::carrier::put_int;
 
 #[test]
 fn curve_cache_decodes_in_both_integer_widths() {
@@ -117,9 +119,9 @@ fn wrapper_directrix_fields_reject_nested_curve_substitution() {
         push_f64(&mut offset, 2.0);
         push_vector(&mut offset, [1.0, 2.0, 3.0]);
         push_string(&mut offset, "first");
-        push_int(&mut offset, 0x04, 4, int_width);
+        put_int(&mut offset, int_width, 0x04, 4);
         push_string(&mut offset, "second");
-        push_int(&mut offset, 0x04, 5, int_width);
+        put_int(&mut offset, int_width, 0x04, 5);
         offset.extend_from_slice(&curve_block(int_width));
         push_f64(&mut offset, 0.001);
         offset.push(0x10);
@@ -254,17 +256,28 @@ fn surface_cache_decodes_in_both_integer_widths() {
     }
 }
 
+/// A scope `name` that holds a nested `support` scope with `nested`, and then
+/// `owned`.
+fn scope_with_nested_support(name: &str, nested: &[u8], owned: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0x0f];
+    push_ident(&mut bytes, name);
+    bytes.push(0x0f);
+    push_ident(&mut bytes, "support");
+    bytes.extend_from_slice(nested);
+    bytes.push(0x10);
+    bytes.extend_from_slice(owned);
+    bytes.push(0x10);
+    bytes
+}
+
 #[test]
 fn token_curve_cache_ignores_nested_support_scope() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
-        let mut bytes = vec![0x0f];
-        push_ident(&mut bytes, "exact_int_cur");
-        bytes.push(0x0f);
-        push_ident(&mut bytes, "support");
-        bytes.extend_from_slice(&curve_block_with_endpoint(int_width, [2.0, 0.0, 0.0]));
-        bytes.push(0x10);
-        bytes.extend_from_slice(&curve_block_with_endpoint(int_width, [7.0, 0.0, 0.0]));
-        bytes.push(0x10);
+        let bytes = scope_with_nested_support(
+            "exact_int_cur",
+            &curve_block_with_endpoint(int_width, [2.0, 0.0, 0.0]),
+            &curve_block_with_endpoint(int_width, [7.0, 0.0, 0.0]),
+        );
 
         let tokens = lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
         let curve = curve_cache(&tokens)
@@ -284,24 +297,14 @@ fn procedural_curve_cache_ignores_nested_support_scope() {
     )
     .expect("test decode context");
     for int_width in [RefWidth::Four, RefWidth::Eight] {
-        let mut bytes = vec![0x0f];
-        push_ident(&mut bytes, "spring_int_cur");
-        bytes.push(0x0f);
-        push_ident(&mut bytes, "support");
-        bytes.extend_from_slice(&curve_block_with_endpoint(int_width, [2.0, 0.0, 0.0]));
-        bytes.push(0x10);
-        bytes.extend_from_slice(&curve_block_with_endpoint(int_width, [7.0, 0.0, 0.0]));
-        bytes.push(0x10);
+        let bytes = scope_with_nested_support(
+            "spring_int_cur",
+            &curve_block_with_endpoint(int_width, [2.0, 0.0, 0.0]),
+            &curve_block_with_endpoint(int_width, [7.0, 0.0, 0.0]),
+        );
 
-        let tokens = lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
-        let decoded = procedural_curve_resolving_refs(
-            &asm_decode_ctx,
-            &tokens,
-            &test_table(&bytes, int_width).expect("valid single-record byte fixture"),
-        )
-        .transpose()
-        .expect("decode the procedural curve")
-        .unwrap_or_else(|| panic!("procedural curve at width {int_width}"));
+        let decoded = decode_curve_record(&asm_decode_ctx, &bytes, int_width)
+            .unwrap_or_else(|| panic!("procedural curve at width {int_width}"));
 
         assert!((decoded.curve.control_points()[1].x - 70.0).abs() < f64::EPSILON);
     }
@@ -309,32 +312,10 @@ fn procedural_curve_cache_ignores_nested_support_scope() {
 
 #[test]
 fn procedural_curve_with_only_nested_cache_is_withheld() {
-    let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (asm_decode_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &asm_decode_arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )
-    .expect("test decode context");
     for int_width in [RefWidth::Four, RefWidth::Eight] {
-        let mut bytes = vec![0x0f];
-        push_ident(&mut bytes, "spring_int_cur");
-        bytes.push(0x0f);
-        push_ident(&mut bytes, "support");
-        bytes.extend_from_slice(&curve_block(int_width));
-        bytes.push(0x10);
-        bytes.push(0x10);
+        let bytes = scope_with_nested_support("spring_int_cur", &curve_block(int_width), &[]);
 
-        let tokens = lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
-
-        assert!(procedural_curve_resolving_refs(
-            &asm_decode_ctx,
-            &tokens,
-            &test_table(&bytes, int_width).expect("valid single-record byte fixture")
-        )
-        .transpose()
-        .expect("decode the procedural curve")
-        .is_none());
+        assert_no_procedural_curve(&bytes, int_width);
     }
 }
 
@@ -365,13 +346,6 @@ fn token_surface_cache_ignores_later_nested_support_scope() {
 /// stream is not a second answer.
 #[test]
 fn two_cache_bearing_owned_scopes_state_no_record_cache() {
-    let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (asm_decode_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &asm_decode_arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )
-    .expect("test decode context");
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         let mut bytes = vec![0x0f];
         push_ident(&mut bytes, "exact_int_cur");
@@ -385,14 +359,7 @@ fn two_cache_bearing_owned_scopes_state_no_record_cache() {
         let tokens = lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
         assert!(crate::nurbs::toks::cache_scope(&tokens).is_none());
         assert!(curve_cache(&tokens).is_none());
-        assert!(procedural_curve_resolving_refs(
-            &asm_decode_ctx,
-            &tokens,
-            &test_table(&bytes, int_width).expect("valid single-record byte fixture")
-        )
-        .transpose()
-        .expect("decode the procedural curve")
-        .is_none());
+        assert_no_procedural_curve(&bytes, int_width);
 
         let mut surfaces = vec![0x0f];
         push_ident(&mut surfaces, "off_spl_sur");
@@ -416,13 +383,7 @@ fn two_cache_bearing_owned_scopes_state_no_record_cache() {
 #[test]
 fn a_construction_with_no_cache_bearing_owned_scope_states_no_record_cache() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
-        let mut bytes = vec![0x0f];
-        push_ident(&mut bytes, "spring_int_cur");
-        bytes.push(0x0f);
-        push_ident(&mut bytes, "support");
-        bytes.extend_from_slice(&curve_block(int_width));
-        bytes.push(0x10);
-        bytes.push(0x10);
+        let bytes = scope_with_nested_support("spring_int_cur", &curve_block(int_width), &[]);
 
         let tokens = lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
         assert!(crate::nurbs::toks::cache_scope(&tokens).is_none());
@@ -453,14 +414,11 @@ fn a_record_with_no_construction_carries_its_cache_in_its_own_stream() {
 #[test]
 fn a_token_scope_decodes_the_curve_cache_it_owns_through_the_scope_type() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
-        let mut bytes = vec![0x0f];
-        push_ident(&mut bytes, "exact_int_cur");
-        bytes.push(0x0f);
-        push_ident(&mut bytes, "support");
-        bytes.extend_from_slice(&curve_block_with_endpoint(int_width, [2.0, 0.0, 0.0]));
-        bytes.push(0x10);
-        bytes.extend_from_slice(&curve_block_with_endpoint(int_width, [7.0, 0.0, 0.0]));
-        bytes.push(0x10);
+        let bytes = scope_with_nested_support(
+            "exact_int_cur",
+            &curve_block_with_endpoint(int_width, [2.0, 0.0, 0.0]),
+            &curve_block_with_endpoint(int_width, [7.0, 0.0, 0.0]),
+        );
 
         let tokens = lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
         let scope = crate::nurbs::toks::subtype_span(&tokens, 0).expect("balanced scope");
@@ -475,14 +433,11 @@ fn a_token_scope_decodes_the_curve_cache_it_owns_through_the_scope_type() {
 #[test]
 fn a_byte_scope_decodes_the_curve_cache_it_owns_through_the_scope_type() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
-        let mut bytes = vec![0x0f];
-        push_ident(&mut bytes, "exact_int_cur");
-        bytes.push(0x0f);
-        push_ident(&mut bytes, "support");
-        bytes.extend_from_slice(&curve_block_with_endpoint(int_width, [2.0, 0.0, 0.0]));
-        bytes.push(0x10);
-        bytes.extend_from_slice(&curve_block_with_endpoint(int_width, [7.0, 0.0, 0.0]));
-        bytes.push(0x10);
+        let bytes = scope_with_nested_support(
+            "exact_int_cur",
+            &curve_block_with_endpoint(int_width, [2.0, 0.0, 0.0]),
+            &curve_block_with_endpoint(int_width, [7.0, 0.0, 0.0]),
+        );
 
         let scope =
             crate::nurbs::subtypes::subtype_span(&bytes, 0, int_width).expect("balanced scope");
@@ -529,11 +484,11 @@ fn an_unresolvable_subtype_reference_refuses_the_search_behind_it() {
 
         let mut references = vec![0x0f];
         push_ident(&mut references, "ref");
-        push_int(&mut references, 0x04, 99, int_width);
+        put_int(&mut references, int_width, 0x04, 99);
         references.push(0x10);
         references.push(0x0f);
         push_ident(&mut references, "ref");
-        push_int(&mut references, 0x04, 0, int_width);
+        put_int(&mut references, int_width, 0x04, 0);
         references.push(0x10);
 
         let definition_tokens =

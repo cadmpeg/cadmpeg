@@ -4,10 +4,11 @@
 
 use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::component_insert_frames::{
-    compact_carrier, exact, fixture, generic_carrier, header, header_length, identity_carrier,
+    compact_carrier, exact, fixture, generic_carrier, header_length, identity_carrier,
     push_scope_with, shifted_matrix_carrier, tail_form, typed_fixture, Form, Head, ROLE,
     SHIFTED_MATRIX, TRANSFORM,
 };
+use crate::test_support::indexed_header;
 
 #[test]
 fn other_frames_outside_the_map_stay_unread() {
@@ -330,7 +331,7 @@ fn a_404_byte_reading_with_two_carrier_placements_has_no_construction() {
     // Two equal transforms before one role, and one transform before many
     // roles: each gives more than one placement.
     let mut two_transforms = Vec::new();
-    header(&mut two_transforms, *b"298", 10);
+    indexed_header(&mut two_transforms, *b"298", 10);
     for _ in 0..2 {
         for value in TRANSFORM.into_iter().flatten() {
             two_transforms.extend_from_slice(&value.to_le_bytes());
@@ -379,7 +380,7 @@ fn a_labeled_scope_or_another_tail_length_is_not_read() {
 fn class_334_carrier() -> Vec<u8> {
     use crate::layout::component_insert_carrier_334_prefix as carrier;
     let mut bytes = Vec::new();
-    header(&mut bytes, *b"334", 10);
+    indexed_header(&mut bytes, *b"334", 10);
     bytes.resize(carrier::COMPONENT_IDENTITY, 0);
     bytes.extend(crate::bytes::lp_utf16_bytes("11111111-2222-3333-4444-555555555555").unwrap());
     bytes.resize(carrier::NEUTRON_ROLE, 0);

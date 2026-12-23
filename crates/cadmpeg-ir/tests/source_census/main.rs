@@ -11,7 +11,7 @@ use declarations::{
     check_newtype_holders, initializer_items, module_scope, Declaration, Declarations,
 };
 use shim_forwards::forwarded_shim;
-use writers::{container_conversion, wire_index, HandWrittenKey, WireIndex, HAND_WRITTEN_KEYS};
+use writers::{wire_index, HandWrittenKey, WireIndex, HAND_WRITTEN_KEYS};
 
 mod declarations;
 mod reader_routes;
@@ -247,7 +247,7 @@ fn helper_at_guard_site(
         else {
             return Err(format!("{site} declares no field {field}"));
         };
-        let helper = absence_spelling(declared)
+        let helper = serde_string(&declared.attrs, &["deserialize_with", "with"])
             .ok_or_else(|| format!("{site} field {field} states no deserialize_with"))?;
         return Ok((scope.to_owned(), helper));
     }
@@ -759,11 +759,11 @@ fn collect_optional_fields(
                     continue;
                 }
                 *readable += 1;
-                let adjacent = container_conversion(&declaration.attrs, "content").is_some();
+                let adjacent = serde_string(&declaration.attrs, &["content"]).is_some();
                 for variant in &declaration.variants {
                     let absence = if adjacent
                         && is_newtype(&variant.fields)
-                        && !variant_states_reader(variant)
+                        && !serde_states(&variant.attrs, &["deserialize_with", "with"])
                     {
                         NewtypeKey::Content
                     } else {
@@ -825,7 +825,7 @@ fn collect_optional_fields(
 
 /// Consumes whatever follows a nested-meta path: an `= value`, a
 /// parenthesized list, or nothing.
-pub(crate) fn skip_meta_value(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<()> {
+fn skip_meta_value(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Result<()> {
     if meta.input.peek(syn::Token![=]) {
         let _literal: syn::Lit = meta.value()?.parse()?;
     } else if meta.input.peek(syn::token::Paren) {
@@ -838,28 +838,9 @@ pub(crate) fn skip_meta_value(meta: &syn::meta::ParseNestedMeta<'_>) -> syn::Res
 
 /// Whether a document reaches this type's own field attributes: it derives
 /// `Deserialize`, and its container attributes route no `try_from` or `from`
-/// conversion through another type.
+/// conversion, which makes another type the reader.
 fn reads_its_own_keys(attrs: &[syn::Attribute]) -> bool {
-    attrs.iter().any(derive_list_names_deserialize) && !attrs.iter().any(routes_through_a_wire)
-}
-
-/// Whether this container-level `serde` attribute states `try_from` or `from`,
-/// which makes another type the reader.
-fn routes_through_a_wire(attribute: &syn::Attribute) -> bool {
-    if !attribute.path().is_ident("serde") {
-        return false;
-    }
-    let mut routed = false;
-    attribute
-        .parse_nested_meta(|meta| {
-            if meta.path.is_ident("try_from") || meta.path.is_ident("from") {
-                routed = true;
-            }
-            skip_meta_value(&meta)?;
-            Ok(())
-        })
-        .expect("every container serde attribute in the wire crates parses as a nested meta list");
-    routed
+    attrs.iter().any(derive_list_names_deserialize) && !serde_states(attrs, &["try_from", "from"])
 }
 
 /// Whether this attribute is a `derive` (or a `cfg_attr` carrying one) whose
@@ -1046,7 +1027,9 @@ fn record_unguarded_fields(
             .as_ref()
             .map_or_else(|| "<tuple field>".to_owned(), syn::Ident::to_string);
         let at = format!("{relative}:{} {}.{name}", span.start().line, reader.name);
-        if field_states(field, "skip") || field_states(field, "skip_deserializing") {
+        if serde_states(&field.attrs, &["skip"])
+            || serde_states(&field.attrs, &["skip_deserializing"])
+        {
             continue;
         }
         match index.declarations.is_optional(reader, generics, &field.ty) {
@@ -1057,7 +1040,7 @@ fn record_unguarded_fields(
                 continue;
             }
         }
-        let helper = absence_spelling(field);
+        let helper = serde_string(&field.attrs, &["deserialize_with", "with"]);
         let read = match helper.as_deref() {
             Some(helper) if refuses_null(&index.declarations, relative, &reader.scope, helper) => {
                 ReadSpelling::Present
@@ -1185,27 +1168,6 @@ fn is_newtype(fields: &syn::Fields) -> bool {
     matches!(fields, syn::Fields::Unnamed(fields) if fields.unnamed.len() == 1)
 }
 
-/// Whether a `serde` attribute on the variant itself states `deserialize_with`
-/// or `with`, which makes an absent `content` a missing field.
-fn variant_states_reader(variant: &syn::Variant) -> bool {
-    variant.attrs.iter().any(|attribute| {
-        if !attribute.path().is_ident("serde") {
-            return false;
-        }
-        let mut stated = false;
-        attribute
-            .parse_nested_meta(|meta| {
-                if meta.path.is_ident("deserialize_with") || meta.path.is_ident("with") {
-                    stated = true;
-                }
-                skip_meta_value(&meta)?;
-                Ok(())
-            })
-            .expect("every serde attribute in the wire crates parses as a nested meta list");
-        stated
-    })
-}
-
 /// Which spelling of `None` a reading declaration admits.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReadSpelling {
@@ -1229,32 +1191,59 @@ fn write_spelling(field: &syn::Field, optional: bool) -> WriteSpelling {
 
 /// Whether this field states a serde `default`.
 pub(crate) fn states_default(field: &syn::Field) -> bool {
-    field_states(field, "default")
+    serde_states(&field.attrs, &["default"])
 }
 
 /// Whether this field states a serde `skip_serializing_if`.
 pub(crate) fn states_skip(field: &syn::Field) -> bool {
-    field_states(field, "skip_serializing_if")
+    serde_states(&field.attrs, &["skip_serializing_if"])
 }
 
-/// Whether any `serde` attribute of this field states `name`.
-pub(crate) fn field_states(field: &syn::Field, name: &str) -> bool {
-    let mut stated = false;
-    for attribute in &field.attrs {
+/// Whether a `serde` attribute among `attrs` states one of `keys`.
+pub(crate) fn serde_states(attrs: &[syn::Attribute], keys: &[&str]) -> bool {
+    attrs.iter().any(|attribute| {
         if !attribute.path().is_ident("serde") {
-            continue;
+            return false;
         }
+        let mut stated = false;
         attribute
             .parse_nested_meta(|meta| {
-                if meta.path.is_ident(name) {
+                if keys.iter().any(|key| meta.path.is_ident(key)) {
                     stated = true;
                 }
                 skip_meta_value(&meta)?;
                 Ok(())
             })
             .expect("every serde attribute in the wire crates parses as a nested meta list");
+        stated
+    })
+}
+
+/// The last string a `serde` attribute among `attrs` gives to one of `keys`.
+pub(crate) fn serde_string(attrs: &[syn::Attribute], keys: &[&str]) -> Option<String> {
+    let mut named = None;
+    for attribute in attrs {
+        if !attribute.path().is_ident("serde") {
+            continue;
+        }
+        attribute
+            .parse_nested_meta(|meta| {
+                let wanted = keys.iter().any(|key| meta.path.is_ident(key));
+                if meta.input.peek(syn::Token![=]) {
+                    let literal: syn::Lit = meta.value()?.parse()?;
+                    if let syn::Lit::Str(text) = &literal {
+                        if wanted {
+                            named = Some(text.value());
+                        }
+                    }
+                } else {
+                    skip_meta_value(&meta)?;
+                }
+                Ok(())
+            })
+            .expect("every serde attribute in the wire crates parses as a nested meta list");
     }
-    stated
+    named
 }
 
 /// Whether `ty` is spelled `Option<..>`, through any path prefix and through
@@ -1273,34 +1262,6 @@ fn is_option_type(ty: &syn::Type) -> bool {
             .segments
             .last()
             .is_some_and(|segment| segment.ident == "Option")
-}
-
-/// The `deserialize_with` (or `with`) path this field states.
-fn absence_spelling(field: &syn::Field) -> Option<String> {
-    let mut helper = None;
-    for attribute in &field.attrs {
-        if !attribute.path().is_ident("serde") {
-            continue;
-        }
-        attribute
-            .parse_nested_meta(|meta| {
-                let named_helper =
-                    meta.path.is_ident("deserialize_with") || meta.path.is_ident("with");
-                if meta.input.peek(syn::Token![=]) {
-                    let literal: syn::Lit = meta.value()?.parse()?;
-                    if let syn::Lit::Str(text) = &literal {
-                        if named_helper {
-                            helper = Some(text.value());
-                        }
-                    }
-                } else {
-                    skip_meta_value(&meta)?;
-                }
-                Ok(())
-            })
-            .expect("every serde attribute in the wire crates parses as a nested meta list");
-    }
-    helper
 }
 
 /// Every hand-written `Deserialize` impl in the three wire crates, outside

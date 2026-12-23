@@ -5,16 +5,8 @@ use super::*;
 /// A wide discriminator-6 owned dimension parameter with the given wide
 /// expression trailer.
 fn wide_owned(trailer: [u8; 11]) -> Vec<u8> {
-    let mut frame = parameter_record(
-        Some(0xee),
-        "40.00 mm",
-        "Linear Dimension-2",
-        Some("mm"),
-        "d1",
-        4.0,
-    );
-    frame[22..30].copy_from_slice(&6u64.to_le_bytes());
-    frame.splice(22..22, [0; 4]);
+    let mut frame = owned_dimension_record();
+    widen_discriminator(&mut frame, 6);
     let expression_end = 50 + 4 + 2 * "40.00 mm".len();
     frame.splice(expression_end..expression_end + 9, trailer);
     frame
@@ -24,8 +16,7 @@ fn wide_owned(trailer: [u8; 11]) -> Vec<u8> {
 /// trailer.
 fn wide_document(trailer: [u8; 11]) -> Vec<u8> {
     let mut frame = parameter_record(None, "12 mm", "User Parameter", Some("mm"), "uf", 1.2);
-    frame[22..30].copy_from_slice(&6u64.to_le_bytes());
-    frame.splice(22..22, [0; 4]);
+    widen_discriminator(&mut frame, 6);
     let expression_end = 40 + 4 + 2 * "12 mm".len();
     frame.splice(expression_end..expression_end + 9, trailer);
     frame
@@ -108,16 +99,8 @@ fn a_wide_parameter_without_the_document_flag_can_have_the_null_owner() {
 /// A wide owned dimension parameter with family discriminator `discriminator`
 /// and the given expression trailer bytes.
 fn wide_owned_with(discriminator: u64, trailer: &[u8]) -> Vec<u8> {
-    let mut frame = parameter_record(
-        Some(0xee),
-        "40.00 mm",
-        "Linear Dimension-2",
-        Some("mm"),
-        "d1",
-        4.0,
-    );
-    frame[22..30].copy_from_slice(&discriminator.to_le_bytes());
-    frame.splice(22..22, [0; 4]);
+    let mut frame = owned_dimension_record();
+    widen_discriminator(&mut frame, discriminator);
     let expression_end = 50 + 4 + 2 * "40.00 mm".len();
     frame.splice(expression_end..expression_end + 9, trailer.iter().copied());
     frame
@@ -279,8 +262,7 @@ fn wide_text(owner: Option<u32>, trailer: [u8; 11], text: &str) -> Vec<u8> {
         "User Parameter"
     };
     let mut frame = parameter_record(owner, "'AB'", kind, Some("Text"), "tp", 0.0);
-    frame[22..30].copy_from_slice(&6u64.to_le_bytes());
-    frame.splice(22..22, [0; 4]);
+    widen_discriminator(&mut frame, 6);
     let expression_end = if owner.is_some() { 50 } else { 40 } + 4 + 2 * "'AB'".len();
     frame.splice(expression_end..expression_end + 9, trailer);
     let text_at = expression_end + 11 + 4 + 2 * kind.len();
