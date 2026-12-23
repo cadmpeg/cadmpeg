@@ -27,18 +27,14 @@ fn decode(function: &str, count: usize, option: Slot, base: Option<u32>) -> Deco
 }
 
 fn cut(result: &DecodeResult) -> &Extrude {
-    match &result
-        .ir()
-        .design
-        .features
-        .last()
+    let features = &result.ir().design.features;
+    features
+        .iter()
+        .find_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Extrude(extrude) => Some(extrude),
+            _ => None,
+        })
         .unwrap()
-        .definition
-        .operation
-    {
-        FeatureOperation::Extrude(extrude) => extrude,
-        other => panic!("expected an extrude, found {other:?}"),
-    }
 }
 
 /// The value of the native option that keeps an unstated cut option.
