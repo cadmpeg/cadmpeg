@@ -1369,10 +1369,13 @@ fn chart_departure(
 /// parameters there. `None` for another pcurve, a range outside the chart's
 /// `domain`, or a chart point whose search does not converge.
 ///
+/// An end on a point where the surface collapses one parameter takes that
+/// parameter from the curve that ends there.
+///
 /// # Errors
 ///
 /// Propagates the evaluator's resource refusal.
-fn refined_chart_pcurve(
+pub(super) fn refined_chart_pcurve(
     ctx: &DecodeContext<'_>,
     pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
     [low, high]: [f64; 2],
@@ -1477,6 +1480,7 @@ fn refined_chart_pcurve(
         prev_uv = Some(uv);
         nodes.push((t, uv));
     }
+    let ends = settle_collapsed_ends(ctx, pcurve, surface, chart, &mut nodes, &unwrap_uv)?;
     let uv_tangent =
         |t: f64, uv: cadmpeg_ir::math::Point2| -> Result<Option<[f64; 2]>, CodecError> {
             let (Some(partials), Some(tangent)) = (
@@ -1489,6 +1493,15 @@ fn refined_chart_pcurve(
             let target = tangent.get();
             let (uu, uv_cross, vv) = (du.dot(du), du.dot(dv), dv.dot(dv));
             let (along_u, along_v) = (du.dot(target), dv.dot(target));
+            if let Some(collapsed) = collapsed_parameter(du, dv) {
+                let at_end = (t == low && ends[0] == Some(collapsed))
+                    || (t == high && ends[1] == Some(collapsed));
+                let rate = match collapsed {
+                    SurfaceParameter::U => [0.0, along_v / vv],
+                    SurfaceParameter::V => [along_u / uu, 0.0],
+                };
+                return Ok((at_end && rate.iter().all(|rate| rate.is_finite())).then_some(rate));
+            }
             let det = uu * vv - uv_cross * uv_cross;
             if !(det > 0.0 && det.is_finite()) {
                 return Ok(None);
@@ -1497,6 +1510,7 @@ fn refined_chart_pcurve(
             let dv_dt = (uu * along_v - uv_cross * along_u) / det;
             Ok((du_dt.is_finite() && dv_dt.is_finite()).then_some([du_dt, dv_dt]))
         };
+    let widths = parameter_widths(surface);
     let hermite_attempt = || -> Result<Option<PcurveGeometry>, CodecError> {
         let mut hermite = Vec::with_capacity(nodes.len());
         for &(t, uv) in &nodes {
@@ -1553,6 +1567,9 @@ fn refined_chart_pcurve(
                 if let Some(target) = super::super::evaluate::curve_point(ctx, chart, mid_t)? {
                     if let Some(uv) = surface_foot(ctx, surface, target.get(), mid_seed)? {
                         let uv = unwrap_uv(uv, Some(left.1));
+                        if collapsed_parameter_at(ctx, surface, uv)?.is_some() {
+                            return Ok(None);
+                        }
                         if let Some(duv) = uv_tangent(mid_t, uv)? {
                             let mid = (mid_t, uv, duv);
                             stack.push((mid, right, depth + 1));
@@ -1576,6 +1593,9 @@ fn refined_chart_pcurve(
         let last_t = last.0;
         for pair in out.windows(2) {
             let ctrl = piece_controls(pair[0], pair[1]);
+            if !controls_stay_near_ends(&ctrl, widths) {
+                return Ok(None);
+            }
             for pt in &ctrl[1..] {
                 let Some(fp) = cadmpeg_ir::units::FinitePoint2::new(*pt) else {
                     return Ok(None);
@@ -1621,6 +1641,227 @@ fn refined_chart_pcurve(
     )
     .ok()
     .map(|nurbs| PcurveGeometry::Nurbs { nurbs }))
+}
+
+/// Largest ratio of one surface partial to the other at a point where the
+/// surface collapses the first one's parameter.
+const COLLAPSED_PARTIAL_RATIO: f64 = 1.0e-9;
+
+/// One of the two parameters of a surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SurfaceParameter {
+    U,
+    V,
+}
+
+impl SurfaceParameter {
+    /// `uv` with this parameter taken from `source`.
+    fn taken_from(
+        self,
+        uv: cadmpeg_ir::math::Point2,
+        source: cadmpeg_ir::math::Point2,
+    ) -> cadmpeg_ir::math::Point2 {
+        match self {
+            Self::U => cadmpeg_ir::math::Point2::new(source.u, uv.v),
+            Self::V => cadmpeg_ir::math::Point2::new(uv.u, source.v),
+        }
+    }
+}
+
+/// The parameter that has no value of its own at a point with the partials
+/// `du` and `dv`: longitude at a sphere pole or a cone apex, and the
+/// parameter along a collapsed edge of a B-spline surface.
+fn collapsed_parameter(
+    du: cadmpeg_ir::math::Vector3,
+    dv: cadmpeg_ir::math::Vector3,
+) -> Option<SurfaceParameter> {
+    let (along_u, along_v) = (du.norm(), dv.norm());
+    if along_v > 0.0 && along_u <= COLLAPSED_PARTIAL_RATIO * along_v {
+        Some(SurfaceParameter::U)
+    } else if along_u > 0.0 && along_v <= COLLAPSED_PARTIAL_RATIO * along_u {
+        Some(SurfaceParameter::V)
+    } else {
+        None
+    }
+}
+
+/// [`collapsed_parameter`] of `surface` at `uv`.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+fn collapsed_parameter_at(
+    ctx: &DecodeContext<'_>,
+    surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
+    uv: cadmpeg_ir::math::Point2,
+) -> Result<Option<SurfaceParameter>, CodecError> {
+    Ok(
+        super::super::evaluate::solved_surface_partials(ctx, surface, uv.u, uv.v)?
+            .and_then(|partials| collapsed_parameter(partials.du.get(), partials.dv.get())),
+    )
+}
+
+/// Gives the first and the last of `nodes` the limit of the collapsed
+/// parameter along `chart` where the surface collapses one there, and returns
+/// the collapsed parameter of each end.
+///
+/// The stored `pcurve` runs from an arbitrary value of that parameter, so the
+/// interior nodes are searched again in the direction of the collapsed end,
+/// each from the nearer of the stored parameters and the stored parameters
+/// with the collapsed one of the node before.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+fn settle_collapsed_ends(
+    ctx: &DecodeContext<'_>,
+    pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
+    surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
+    chart: &cadmpeg_ir::geometry::CurveGeometry,
+    nodes: &mut [(f64, cadmpeg_ir::math::Point2)],
+    unwrap_uv: &impl Fn(
+        cadmpeg_ir::math::Point2,
+        Option<cadmpeg_ir::math::Point2>,
+    ) -> cadmpeg_ir::math::Point2,
+) -> Result<[Option<SurfaceParameter>; 2], CodecError> {
+    let Some(last) = nodes.len().checked_sub(1).filter(|&last| last >= 2) else {
+        return Ok([None; 2]);
+    };
+    let ends = [
+        collapsed_parameter_at(ctx, surface, nodes[0].1)?,
+        collapsed_parameter_at(ctx, surface, nodes[last].1)?,
+    ];
+    let anchor = match ends {
+        [None, None] => return Ok(ends),
+        [Some(_), None] => last,
+        [None, Some(_)] => 0,
+        [Some(_), Some(_)] => last / 2,
+    };
+    let toward_last = (anchor + 1..last).map(|node| (node, node - 1, ends[1]));
+    let toward_first = (1..anchor).rev().map(|node| (node, node + 1, ends[0]));
+    for (node, before, collapsed) in toward_last.chain(toward_first) {
+        let Some(collapsed) = collapsed else {
+            continue;
+        };
+        let (t, before) = (nodes[node].0, nodes[before].1);
+        let (Some(stored), Some(target)) = (
+            super::super::evaluate::pcurve_uv(ctx, pcurve, t)?,
+            super::super::evaluate::curve_point(ctx, chart, t)?,
+        ) else {
+            continue;
+        };
+        let stored = unwrap_uv(stored.get(), Some(before));
+        let carried = collapsed.taken_from(stored, before);
+        let gap = |uv: cadmpeg_ir::math::Point2| -> Result<f64, CodecError> {
+            Ok(
+                super::super::evaluate::solved_surface_point(ctx, surface, uv.u, uv.v)?
+                    .map_or(f64::INFINITY, |point| point.get().distance(target.get())),
+            )
+        };
+        let seed = if gap(carried)? < gap(stored)? {
+            carried
+        } else {
+            stored
+        };
+        if let Some(uv) = surface_foot(ctx, surface, target.get(), seed)? {
+            nodes[node].1 = unwrap_uv(uv, Some(before));
+        }
+    }
+    for (collapsed, end, neighbor) in [(ends[0], 0, 1), (ends[1], last, last - 1)] {
+        let Some(collapsed) = collapsed else {
+            continue;
+        };
+        let (t, uv) = nodes[end];
+        let mut uv = collapsed.taken_from(uv, nodes[neighbor].1);
+        if collapsed == SurfaceParameter::U && is_sphere(surface) {
+            uv.u += meridian_turn(ctx, surface, chart, t, uv)?;
+        }
+        nodes[end].1 = uv;
+    }
+    Ok(ends)
+}
+
+fn is_sphere(mut surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry) -> bool {
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+    while let SolvedSurfaceGeometry::Transformed(placed) = surface {
+        surface = placed.basis();
+    }
+    matches!(surface, SolvedSurfaceGeometry::Sphere(_))
+}
+
+/// The signed angle, at most a quarter turn, from the meridian of a sphere at
+/// the pole `uv` to the tangent of `chart` at `t`.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+fn meridian_turn(
+    ctx: &DecodeContext<'_>,
+    surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
+    chart: &cadmpeg_ir::geometry::CurveGeometry,
+    t: f64,
+    uv: cadmpeg_ir::math::Point2,
+) -> Result<f64, CodecError> {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let (Some(meridian), Some(quarter), Some(tangent)) = (
+        super::super::evaluate::solved_surface_partials(ctx, surface, uv.u, uv.v)?,
+        super::super::evaluate::solved_surface_partials(ctx, surface, uv.u + FRAC_PI_2, uv.v)?,
+        super::super::evaluate::curve_tangent(ctx, chart, t)?,
+    ) else {
+        return Ok(0.0);
+    };
+    let tangent = tangent.get();
+    let turn = quarter
+        .dv
+        .get()
+        .dot(tangent)
+        .atan2(meridian.dv.get().dot(tangent));
+    Ok(if turn > FRAC_PI_2 {
+        turn - PI
+    } else if turn < -FRAC_PI_2 {
+        turn + PI
+    } else {
+        turn
+    })
+}
+
+/// The period of each parameter of `surface`, or the width of its domain on a
+/// B-spline surface that is not periodic in it. `None` for an unbounded one.
+fn parameter_widths(surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry) -> [Option<f64>; 2] {
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+    let periods = crate::xt::carrier::offset::solved_surface_periods(surface);
+    let mut basis = surface;
+    while let SolvedSurfaceGeometry::Transformed(placed) = basis {
+        basis = placed.basis();
+    }
+    let SolvedSurfaceGeometry::Nurbs(nurbs) = basis else {
+        return periods;
+    };
+    let width = |knots: &[f64], degree: u32, count: usize| {
+        let width = knots.get(count)? - knots.get(usize::try_from(degree).ok()?)?;
+        (width.is_finite() && width > 0.0).then_some(width)
+    };
+    [
+        periods[0].or_else(|| width(nurbs.u_knots(), nurbs.u_degree(), nurbs.u_count())),
+        periods[1].or_else(|| width(nurbs.v_knots(), nurbs.v_degree(), nurbs.v_count())),
+    ]
+}
+
+/// Whether the inner control points of a cubic piece leave the parameters of
+/// its end nodes by at most one of `widths`.
+fn controls_stay_near_ends(
+    controls: &[cadmpeg_ir::math::Point2; 4],
+    widths: [Option<f64>; 2],
+) -> bool {
+    let [start, first, second, end] = *controls;
+    let near = |start: f64, inner: [f64; 2], end: f64, width: Option<f64>| {
+        width.is_none_or(|width| {
+            let (low, high) = (start.min(end) - width, start.max(end) + width);
+            inner.iter().all(|value| (low..=high).contains(value))
+        })
+    };
+    near(start.u, [first.u, second.u], end.u, widths[0])
+        && near(start.v, [first.v, second.v], end.v, widths[1])
 }
 
 fn surface_foot(

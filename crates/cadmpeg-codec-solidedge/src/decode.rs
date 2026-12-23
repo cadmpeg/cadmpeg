@@ -122,6 +122,7 @@ pub(crate) fn decode(
         let mut found = false;
         let mut partitions = Partitions::default();
         let mut all_design_bodies_read = true;
+        let (mut primary_bodies, mut primary_regions) = (0_usize, 0_usize);
         let mut other_partitions = Vec::new();
         for (ordinal, entry) in snapshot.entries().iter().enumerate() {
             let CompoundEntry::Stream(entry) = entry else {
@@ -130,27 +131,38 @@ pub(crate) fn decode(
             let Some(path) = member.relative(entry.path()) else {
                 continue;
             };
-            if !partition::is_primary(path) {
+            let Some(content) = partition::content(path) else {
                 if partition::is_other(path) {
                     other_partitions.push(path);
                 }
                 continue;
-            }
+            };
+            let primary = content == partition::Content::Primary;
             found = true;
             let source = Source {
                 snapshot: &snapshot,
                 entry,
                 ordinal,
                 displays: &displays,
+                primary,
             };
-            if let Some(admitted) = partitions.admit(ctx, &source, &mut ir, &mut body.losses)? {
-                stored_bodies.keys.extend(admitted.keys);
-                stored_bodies.design += admitted.design;
-                all_design_bodies_read &= admitted.terminated && admitted.construction == 0;
-                design_bodies.extend(admitted.design_bodies);
-                stored_resolutions.extend(admitted.resolutions);
-            } else {
-                all_design_bodies_read = false;
+            match partitions.admit(ctx, &source, &mut ir, &mut body.losses)? {
+                Some(admitted) if primary => {
+                    primary_bodies += admitted.bodies.len();
+                    primary_regions += admitted.regions;
+                    stored_bodies.keys.extend(admitted.keys);
+                    stored_bodies.design += admitted.design;
+                    all_design_bodies_read &= admitted.terminated && admitted.construction == 0;
+                    design_bodies.extend(admitted.design_bodies);
+                    stored_resolutions.extend(admitted.resolutions);
+                }
+                Some(admitted) => {
+                    for (key, body) in admitted.keys {
+                        stored_bodies.keys.entry(key).or_insert(body);
+                    }
+                    stored_resolutions.extend(admitted.resolutions);
+                }
+                None => all_design_bodies_read &= !primary,
             }
         }
         for embedded in embedded::documents(ctx, &member)? {
@@ -163,7 +175,8 @@ pub(crate) fn decode(
                 if !embedded
                     .streams
                     .relative(entry.path())
-                    .is_some_and(partition::is_primary)
+                    .and_then(partition::content)
+                    .is_some_and(|content| content == partition::Content::Primary)
                 {
                     continue;
                 }
@@ -173,6 +186,7 @@ pub(crate) fn decode(
                     entry,
                     ordinal,
                     displays: &std::collections::BTreeMap::new(),
+                    primary: true,
                 };
                 if let Some(admitted) = partitions.admit(ctx, &source, &mut ir, &mut body.losses)? {
                     keys.extend(admitted.keys);
@@ -208,9 +222,8 @@ pub(crate) fn decode(
         }
         if let Ok(cluster) = cluster {
             if design {
-                stored_bodies.sole = all_design_bodies_read
-                    && ir.geometry.bodies.len() == 1
-                    && ir.geometry.regions.len() == 1;
+                stored_bodies.sole =
+                    all_design_bodies_read && primary_bodies == 1 && primary_regions == 1;
                 features::project(
                     ctx,
                     &member,
@@ -292,7 +305,8 @@ fn bodies_absent(
         format!("the partition stream(s) {}", other_partitions.join(", "))
     };
     format!(
-        "document stores no primary body partition stream; no saved body geometry is available. \
+        "document stores no primary body partition stream and no construction partition \
+         stream; no saved body geometry is available. \
          It stores {partitions}, {body_entries} body entry(ies) and {} document site(s)",
         member.site_storages()
     )
@@ -306,6 +320,9 @@ struct Source<'s, 'a> {
     ordinal: usize,
     /// The body entries of the document that holds the partition.
     displays: &'s std::collections::BTreeMap<u32, parts_lite::Entry>,
+    /// Whether the partition holds the body state of its document, and not
+    /// construction bodies only.
+    primary: bool,
 }
 
 /// What an admitted partition states about its bodies.
@@ -314,6 +331,8 @@ struct Admitted {
     keys: std::collections::BTreeMap<u32, BodyId>,
     /// Every body of the partition.
     bodies: Vec<BodyId>,
+    /// The number of regions of the partition.
+    regions: usize,
     design_bodies: Vec<BodyId>,
     /// The numbers of bodies without and with the construction role.
     design: usize,
@@ -349,12 +368,16 @@ impl Partitions {
             entry,
             ordinal,
             displays,
+            primary,
         } = *source;
         // The losses of a partition that does not decode leave no body
         // to describe, so they join the report only with the partition.
-        let mut partition_losses = vec![SolidEdgeLossCode::PrimaryStateAssumed.note(
-            "primary partition supplies the saved body state; delta selection is unresolved",
-        )];
+        let mut partition_losses = Vec::new();
+        if primary {
+            partition_losses.push(SolidEdgeLossCode::PrimaryStateAssumed.note(
+                "primary partition supplies the saved body state; delta selection is unresolved",
+            ));
+        }
         let source = match ctx.run_part(|| snapshot.open(ctx, entry))? {
             Ok(source) => source,
             Err(error) => {
@@ -455,6 +478,7 @@ impl Partitions {
                 .iter()
                 .map(|body| body.id.clone())
                 .collect();
+            let regions = candidate.geometry.regions.len();
             ir.try_append(
                 candidate.geometry,
                 candidate.model,
@@ -462,9 +486,16 @@ impl Partitions {
                 |_| Ok(Ok::<_, CodecError>(())),
             )??;
             let (design, construction) = brep::body_roles(&records, displays);
+            if !primary && design > 0 {
+                partition_losses.push(SolidEdgeLossCode::BodyConstruction.note(
+                    "a construction partition holds a body without the construction role; each \
+                     of its bodies is a construction body, not design geometry",
+                ));
+            }
             Ok::<_, CodecError>(Admitted {
                 keys: brep::body_keys(&records, stream),
                 bodies,
+                regions,
                 design_bodies: brep::design_bodies(&records, stream, displays),
                 design,
                 construction,

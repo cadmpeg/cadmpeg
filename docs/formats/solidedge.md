@@ -708,6 +708,18 @@ the feature as incomplete. A list that does not fit in the feature block adds
 `sketch.unread`; a profile that is not a stated sketch adds
 `feature.extent-unread`.
 
+A trace identifier can name a topology proxy in place of a profile. A proxy
+that holds the counted ASCII name `JMGetSmoothEdgeSeq` selects a sequence of
+edges of the curve that a construction object made. The `u32` identifier at 6
+bytes after that name, which includes its zero byte, names that construction
+object. The geometry records of the proxy (§7.6) hold the edges. When the
+object is an earlier intersection curve (§12.1), the decoder reads the trace as
+these edges in the result of that curve and charges
+`feature.sweep-curve-path-assumed`. A record that does not read charges
+`feature.selection-unread` and marks the feature as incomplete. A proxy that
+does not name such a curve, or that holds no readable edge, leaves the sweep
+unresolved and charges `feature.extent-unread`.
+
 The sweep scale pair consists of two `Double Value Object` references.
 Relative to the end of the section list, the start reference is at byte 600
 and the end reference is at byte 628. Each value is a dimensionless scale.
@@ -1477,13 +1489,35 @@ predecessor. The results are not feature-tree items.
 
 The cluster-0 object of class `References Collection Object` lists the
 occurrences of an assembly document. The `u32` at object offset 16 is the
-occurrence count `n`. `ceil(n / 8)` bytes follow it, then `n` `u32`
-identifiers of `CLSID_JAsmReference` or `JAsmReference` objects, one per occurrence.
-If the count exceeds the available identifiers or any identifier does not
+occurrence count `n`. Each entry holds the `u32` identifier of a
+`CLSID_JAsmReference` or `JAsmReference` object, and can hold the name of that
+occurrence. The `u8` at object offset 15 is the form, which selects the entry
+grammar:
+
+- Form 3 stores `ceil(n / 8)` bitmap bytes at offset 20, then the entries. Bit
+  `i mod 8` of bitmap byte `i / 8` belongs to entry `i`. An entry is the
+  identifier. Where the bit is clear, a `u8` count byte and the name follow.
+  The count byte is four times the byte count of the name with its terminal
+  zero byte; `0` states no name. Where the bit is set, the entry stores no
+  count byte and no name.
+- Form 1 stores the entries at offset 20. An entry is a `u32` byte count, the
+  name in that number of bytes with its terminal zero byte, then the
+  identifier. A count of `0` states no name.
+
+The decoder reads another form as form 3 and charges
+`assembly.collection-form-assumed`. A count byte with bit `0x1` or `0x2` set
+does not read. The order of the entries is the order of the occurrences. A name
+that is not ASCII is not transferred and charges
+`assembly.occurrence-name-unread`. An occurrence object that two entries list is
+one occurrence with the name of the first entry. The second entry charges
+`assembly.occurrence-unread`.
+
+If the count exceeds the entries that read or any identifier does not
 resolve to a reference-class object, the occurrence list consists of every
 reference-class object in object-table order. The decoder charges
-`assembly.occurrence-order-assumed` for this reading. Per-identifier losses
-apply when the collection supplies the occurrence list.
+`assembly.occurrence-order-assumed` for this reading. An object that an entry
+names keeps the name of that entry. Per-identifier losses apply when the
+collection supplies the occurrence list.
 
 ### 9.2 Occurrence object
 
@@ -1492,7 +1526,7 @@ A `CLSID_JAsmReference` or `JAsmReference` object stores:
 | Offset | Field |
 | ---: | --- |
 | 14 | `u8` pattern role: `0x20` for the seed of an assembly pattern, `0x40` for a copy of one, `0` otherwise |
-| 16 | `u32` state word: `2` for a grounded occurrence, `4` for an occurrence that is not grounded |
+| 16 | `u32` state word: `2` for a grounded occurrence, `1` or `4` for an occurrence that is not grounded |
 | 113 | `u32` identifier of the `CLSID_JSite` or `JSite` object of the referenced document |
 | 125 | nine `f64`: the rotation `R`, row-major |
 | 197 | three `f64`: the translation `t`, in metres |
@@ -1806,22 +1840,51 @@ suppression state changes bytes 0, 1 and 3 of this word.
 
 ### 9.12 Occurrence visibility
 
-The stream `IOT/Default` of an assembly states which occurrences are hidden.
-It has `108 + 12 m` bytes, where `m` is the number of hidden occurrences. The
-first 104 bytes are a header that states no visibility. The `u32` `m` is at
-offset 104. `m` records of 12 bytes follow, from offset 108:
+The stream `IOT/Default` of an assembly states display states of occurrences.
+The stream is a `u32` form word and one root node. The members of the root node
+are the records of this document. A record is an entry or a node, and a node is
+the record of a subassembly occurrence. The members of a nested node are
+objects of the referenced document.
+
+A form 2 record starts with this head:
 
 | Offset | Field |
 | ---: | --- |
-| 0 | `u32` `0x40000002` |
+| 0 | `u32` flags |
 | 4 | `u32` `0` |
-| 8 | `u32` identifier of a hidden `CLSID_JAsmReference` object (§9.2) |
+| 8 | `u32` object identifier |
 
-An occurrence is hidden if and only if a record names its object. The records
-are in the order of the occurrence list (§9.1). An assembly with no hidden
-occurrence has `m` `0`. Hiding an occurrence leaves its
+A form 1 record has an 8-byte head: the `u32` flags and the `u32` object
+identifier. The object identifier of the root node is `0`; the identifier of
+each other member of the root node is a `CLSID_JAsmReference` or
+`JAsmReference` object (§9.2). These flags are settled:
+
+| Flag | Meaning |
+| ---: | --- |
+| `0x80000000` | the record is a node; clear for an entry |
+| `0x00000002` | the occurrence is hidden |
+| `0x00000001`, `0x00080000` | on an entry, each flag adds one `u32` after the head |
+| `0x00008000` | on an entry, a placement block follows the head and those words |
+
+A placement block has 140 bytes: two `u32` of value `1`, a `u32` identifier and
+sixteen `f64`. It states no visibility. A block with other first words does not
+read.
+
+After the head of a node, form 2 stores a `u32` count `p` and
+`p` property records of 12 bytes, which state no visibility. Form 1 stores no
+property table. In both forms a `u32` member count `m` and `m` records follow.
+
+An occurrence is hidden if and only if a member of the root node names its
+object with the flag `0x00000002`. A record without this flag names a shown
+occurrence. An occurrence that no record names is shown. The records are in the
+order of the occurrence list (§9.1). Hiding an occurrence leaves its
 `CLSID_JAsmReference` object, `JAsmRefAttr`, `JSitesList` and `PSMroots`
 unchanged. The stream `JVisibleData` states no visibility.
+
+The hidden flag of form 1 has the meaning of form 2 by analogy. The decoder
+reads another form as form 2. For each form but 2 it charges
+`assembly.visibility-form-assumed`. A root node that does not fit in the stream
+states no visibility. Bytes after the root node are not read.
 
 ### 9.13 Family of assemblies
 
@@ -2039,6 +2102,14 @@ case. No other path is a primary partition: a stream below a deeper storage,
 a leaf with a non-digit in the index, and a leaf with another extension are
 not. Each stream has its own transmit header and node-index space.
 
+A partition with the path `PARASOLID/CNSTRCT<n>.P_B` has the same envelope and
+node grammar and holds construction bodies (§12.1) apart from the design
+bodies. A document can store it without a primary partition. The decoder
+transfers its bodies as construction bodies. It charges `body.construction` for
+each body with the construction role, and one time for a partition that holds a
+body without that role. These bodies do not enter the count of design bodies
+that §12.2 uses.
+
 Other `.P_B` streams of the storage are partitions of another role:
 `SKETCH.P_B` holds sketch geometry, and `STREAM<n>FLAT<m>.P_B` holds a flat
 pattern. The decoder does not read them. It names them with
@@ -2047,10 +2118,11 @@ pattern. The decoder does not read them. It names them with
 An assembly stores the bodies of its occurrences in the referenced documents
 (§9.3). Its own `PARASOLID` storage then holds no primary partition. An
 assembly that states an occurrence and has no primary partition thus reports
-no missing body. Another document without a primary partition reports
+no missing body. Another document without a primary partition and without a
+construction partition reports
 `body.decode-pending`, states that no saved body geometry is available, and
 names its other partition streams and the numbers of its body entries (§12.2)
-and document sites. The absence of a primary partition does not prove that the
+and document sites. The absence of these streams does not prove that the
 design has no features. The storage of a site can hold the partitions of an
 embedded document (§9.17).
 
@@ -2335,6 +2407,48 @@ the operation as a copy offset. This reading charges
 `feature.construction-offset-assumed`: the output closure remains unresolved,
 and so does face membership when the face selection is incomplete.
 
+A construction object with the counted ASCII function name
+`JMExtrudedSurfaceAssocFunc` stores an extruded surface. These slots hold
+object identifiers of the surface:
+
+| Offset after name | Field |
+| ---: | --- |
+| 72 | surface profile (§5.3) |
+| 100 | surface extent kind `Double Value Object` |
+| 128 | surface side `Double Value Object` |
+| 156 | surface depth dimension |
+
+The decoder reads extent kind `13` only. Side `1`, `2` and `3` have the
+meaning of the extent side of a protrusion (§6.2), and side `3` states the
+total depth of both sides. The depth slot names a `CLSID_JDim` or a
+`Double Value Object`, and the depth is in metres. The depth slot is not the
+depth slot of a protrusion (§6.1). The decoder reads the operation as an
+extrusion of the profile into a sheet body of its own and charges
+`feature.construction-extrude-assumed`. An unread operand leaves the operation
+unresolved, marks the feature members unstated and charges
+`feature.construction-extrude-unread`.
+
+A construction object with the counted ASCII function name
+`JMIntersectionCurveAssocFunc` stores the curve where the faces of two
+features meet. These slots hold object identifiers of topology proxies:
+
+| Offset after name | Field |
+| ---: | --- |
+| 68 | first face set proxy |
+| 96 | second face set proxy |
+
+Each proxy holds the counted ASCII name `JMGetAllFacesOfFeature`. The `u32`
+identifier at 22 bytes after that name, which includes its zero byte, names the
+feature whose faces the proxy selects. The decoder reads the operation as the
+intersection of the results of the two features and charges
+`feature.construction-intersection-assumed`. The two features are different
+steps before the curve. A proxy that does not state this leaves the operation
+unresolved, marks the feature members unstated and charges
+`feature.construction-intersection-unread`.
+
+An extruded surface and an intersection curve add no design body and change
+none.
+
 ### 12.2 Body entries of PartsLiteData
 
 The root stream `PartsLiteData` holds entries. An entry starts with the ASCII
@@ -2411,8 +2525,8 @@ The decoder states this target when no feature is rolled back and one of these
 conditions holds:
 
 - The stream has one body entry and its kind is 1.
-- The stream has no body entry, and the document stores one body, in one
-  region, without the construction role.
+- The stream has no body entry, and the primary partitions (§10) store one
+  body, in one region, without the construction role.
 
 The creator is the first active listed feature that can change a body. It is a
 protrusion, base tab or base contour flange. The feature name of a body entry
