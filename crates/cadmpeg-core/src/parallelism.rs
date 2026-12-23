@@ -31,9 +31,11 @@ impl Drop for RestoreSerial {
     }
 }
 
-/// Runs `work` on the calling thread with a [`parallelism`] of 1, so that
-/// the calls it makes start no worker thread. The output is the same as
-/// without the limit. A caller that makes many short calls, such as one
+/// Runs `work` on the calling thread with a [`parallelism`] of 1. While it
+/// runs, [`join_pool`], [`Schedule::ordered`] and [`stream`] start no worker
+/// for the calling thread, also with a worker count from before the call. The
+/// limit does not reach a thread that `work` starts itself. The output is the
+/// same as without the limit. A caller that makes many short calls, such as one
 /// measurement for each stored state of a design, saves the memory that
 /// worker threads keep between calls.
 pub fn serially<R>(work: impl FnOnce() -> R) -> R {
@@ -152,11 +154,12 @@ pub struct Ordered<R, P> {
 }
 
 impl Schedule {
-    /// Whether every item runs on the calling thread. Such a schedule reads
-    /// no clock, so it runs where the target has none.
+    /// Whether every item runs on the calling thread: with fewer than two
+    /// workers, and inside [`serially`]. Such a schedule reads no clock, so it
+    /// runs where the target has none.
     #[must_use]
     pub fn runs_serially(self) -> bool {
-        self.workers < 2
+        self.workers < 2 || SERIAL.get()
     }
 
     /// Runs each item below `count` once and returns the results in item
@@ -277,7 +280,8 @@ struct StreamState<T> {
 /// worker has claimed the item the consumer takes next, the calling thread
 /// produces it. A `consume` that returns `false` stops the stream: no item
 /// past it is produced or consumed. A panic in `produce` resumes on the
-/// calling thread when the consumer reaches its item.
+/// calling thread when the consumer reaches its item. Inside [`serially`],
+/// the calling thread produces every item.
 pub fn stream<T: Send>(
     count: usize,
     workers: usize,
@@ -287,7 +291,7 @@ pub fn stream<T: Send>(
     mut consume: impl FnMut(usize, T) -> bool,
 ) {
     let workers = workers.min(count);
-    if workers <= 1 {
+    if workers <= 1 || SERIAL.get() {
         for at in 0..count {
             if !consume(at, produce(at)) {
                 return;
@@ -423,6 +427,48 @@ mod tests {
         let panicked = std::panic::catch_unwind(|| serially(|| panic!("ends the serial work")));
         assert!(panicked.is_err());
         assert_eq!(parallelism(), outside);
+    }
+
+    #[test]
+    fn a_worker_count_from_before_serial_work_starts_no_worker_in_it() {
+        let schedule = Schedule {
+            serial_span: Duration::ZERO,
+            workers: 4,
+        };
+        assert!(!schedule.runs_serially());
+        let caller = std::thread::current().id();
+        serially(|| {
+            assert!(schedule.runs_serially());
+            let ordered = schedule.ordered(
+                8,
+                |at| at,
+                || -> Option<()> { panic!("no workers") },
+                |(), at| at,
+            );
+            assert_eq!(ordered.serial, (0..8).collect::<Vec<_>>());
+            assert!(ordered.parallel.is_empty());
+            let mut next = 0;
+            stream(
+                64,
+                schedule.workers,
+                Window {
+                    items: 8,
+                    weight: usize::MAX,
+                },
+                |at| {
+                    assert_eq!(std::thread::current().id(), caller);
+                    at
+                },
+                |_| 1,
+                |at, value| {
+                    assert_eq!((at, value), (next, next));
+                    next += 1;
+                    true
+                },
+            );
+            assert_eq!(next, 64);
+        });
+        assert!(!schedule.runs_serially());
     }
 
     #[test]
