@@ -648,7 +648,7 @@ fn a_remove_beside_an_undecoded_timeline_is_applied_with_the_assumption() {
     let [loss] = &losses[..] else {
         panic!("one loss")
     };
-    assert_eq!(loss.code, F3dLossCode::RemovedOccurrenceSuppressed.kind());
+    assert_eq!(loss.code, F3dLossCode::RemovedOccurrenceAssumed.kind());
     assert!(
         loss.message
             .contains("A timeline of the stream is not decoded"),
@@ -1372,6 +1372,12 @@ fn a_stream_with_occurrence_paths_names_the_assumption_for_an_inner_occurrence()
         let losses = apply(&mut occurrences, &parents, &carriers, removals);
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].message.contains("DR-4344"), assumed, "{target}");
+        let code = if assumed {
+            F3dLossCode::RemovedOccurrenceAssumed
+        } else {
+            F3dLossCode::RemovedOccurrenceSuppressed
+        };
+        assert_eq!(codes(&losses), [code.kind()], "{target}");
     }
 }
 

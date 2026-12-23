@@ -726,8 +726,13 @@ pub(crate) fn apply_removals(
         } else {
             format!("{own} of its {count} occurrence record(s) are stated as suppressed for this Remove, and the others are stated so for another operation")
         };
+        let code = if assumption.is_empty() {
+            F3dLossCode::RemovedOccurrenceSuppressed
+        } else {
+            F3dLossCode::RemovedOccurrenceAssumed
+        };
         suppressed.push(remove.record.note(
-            F3dLossCode::RemovedOccurrenceSuppressed,
+            code,
             format_args!(
                 "the Remove takes the occurrence of the placement carrier {target} out of the design; {effect}, and no neutral operation states the Remove.{assumption}"
             ),

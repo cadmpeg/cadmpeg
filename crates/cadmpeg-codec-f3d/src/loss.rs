@@ -278,6 +278,9 @@ pub(crate) enum F3dLossCode {
     LocalOccurrenceEnvelopeNative,
     /// Occurrences that a Remove takes out of the design, stated as suppressed.
     RemovedOccurrenceSuppressed,
+    /// The same, where the effect or the timeline membership of the Remove is
+    /// assumed.
+    RemovedOccurrenceAssumed,
     /// A Remove record that the decoder cannot apply: without the specified
     /// form, the removal half of a `CutPaste` that no scope states, without a
     /// timeline that lists it, with a rolled-back flag that contradicts its
@@ -1818,6 +1821,7 @@ impl F3dLossCode {
             Self::LocalOccurrenceEnvelopeNative => "assembly.local-occurrence-envelope-native",
             Self::OccurrenceVisibilityNative => "assembly.occurrence-visibility-native",
             Self::RemovedOccurrenceSuppressed => "assembly.removed-occurrence-suppressed",
+            Self::RemovedOccurrenceAssumed => "assembly.removed-occurrence-assumed",
             Self::RemovedOccurrenceNative => "assembly.removed-occurrence-native",
             Self::LocalComponentPathNative => "assembly.local-component-path-native",
             Self::LocalOccurrenceSourceUnregistered => {
@@ -2937,6 +2941,7 @@ impl F3dLossCode {
             | Self::SavedFreeEdgeBodyUnowned
             | Self::LocalOccurrenceSourceUnregistered
             | Self::RemovedOccurrenceSuppressed
+            | Self::RemovedOccurrenceAssumed
             | Self::RemovedOccurrenceNative
             | Self::LocalOccurrenceEnvelopeNative
             | Self::OccurrenceVisibilityNative
@@ -4153,6 +4158,7 @@ impl F3dLossCode {
             | Self::SavedFreeEdgeBodyUnowned
             | Self::LocalOccurrenceSourceUnregistered
             | Self::RemovedOccurrenceSuppressed
+            | Self::RemovedOccurrenceAssumed
             | Self::RemovedOccurrenceNative
             | Self::LocalOccurrenceTypeUnregistered
             | Self::LocalOccurrenceEnvelopeNative
@@ -4484,6 +4490,7 @@ mod tests {
                 "assembly.local-occurrence-envelope-superseded",
                 "assembly.local-occurrence-envelope-native",
                 "assembly.removed-occurrence-suppressed",
+                "assembly.removed-occurrence-assumed",
                 "assembly.removed-occurrence-native",
                 "assembly.occurrence-visibility-native",
                 "assembly.local-component-path-native",

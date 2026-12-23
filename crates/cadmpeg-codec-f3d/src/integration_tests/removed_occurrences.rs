@@ -75,11 +75,16 @@ fn a_remove_suppresses_the_decoded_occurrence_of_its_carrier() {
     ] {
         let decoded = super::decode(archive(carrier, APPLIED, magic, &[], &[]));
         assert_eq!(suppressed(decoded.ir()), [carrier], "{magic}");
+        let code = if path_assumed {
+            F3dLossCode::RemovedOccurrenceAssumed
+        } else {
+            F3dLossCode::RemovedOccurrenceSuppressed
+        };
         let notes = decoded
             .report()
             .losses
             .iter()
-            .filter(|loss| loss.code == F3dLossCode::RemovedOccurrenceSuppressed.kind())
+            .filter(|loss| loss.code == code.kind())
             .collect::<Vec<_>>();
         let [note] = notes[..] else {
             panic!("one note: {notes:?}")
@@ -132,6 +137,7 @@ fn a_suppressed_remove_leaves_every_occurrence() {
     assert!(suppressed(decoded.ir()).is_empty());
     for code in [
         F3dLossCode::RemovedOccurrenceSuppressed,
+        F3dLossCode::RemovedOccurrenceAssumed,
         F3dLossCode::RemovedOccurrenceNative,
     ] {
         assert!(!decoded
