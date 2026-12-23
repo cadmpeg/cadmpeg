@@ -1337,7 +1337,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The discriminated form extends the indexed header with ten zero bytes, the header flag at offset 21, a u32 family discriminator"
 size = 31
-note = "Offsets are relative to the indexed header of a discriminated parameter through the comment code-unit count. The comment code units follow, and every later field moves on by their byte length. The wide discriminated form stores every field from the zero run on four bytes later."
+note = "Offsets are relative to the indexed header of a discriminated parameter through the comment code-unit count. The comment code units follow, and every later field moves on by their byte length. The wide discriminated form stores four zero bytes after the header flag, and every field from the family discriminator on four bytes later."
 
 [[record.field]]
 name = "indexed_header"
@@ -1511,7 +1511,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The wide expression trailer is eleven bytes"
 size = 11
-note = "This trailer is relative to the end of the variable LP-UTF16 expression of a wide discriminated parameter with discriminator 0, 2, 4, 5 or 6."
+note = "This trailer is relative to the end of the variable LP-UTF16 expression of a wide discriminated parameter with discriminator 0, 2, 4, 5 or 6. DR-144 gives the first and the fourth flag."
 
 [[record.field]]
 name = "text"
@@ -1521,9 +1521,16 @@ source = "spec"
 anchor = "The wide expression trailer is eleven bytes"
 
 [[record.field]]
-name = "zero_run_5"
+name = "zero_run_4"
 offset = 1
-type = "bytes[5]"
+type = "bytes[4]"
+source = "spec"
+anchor = "The wide expression trailer is eleven bytes"
+
+[[record.field]]
+name = "first_flag"
+offset = 5
+type = "u8"
 source = "spec"
 anchor = "The wide expression trailer is eleven bytes"
 
@@ -1550,12 +1557,11 @@ source = "spec"
 anchor = "The wide expression trailer is eleven bytes"
 
 [[record.field]]
-name = "reserved_9"
+name = "fourth_flag"
 offset = 9
 type = "u8"
 source = "spec"
 anchor = "The wide expression trailer is eleven bytes"
-value = 0
 
 [[record.field]]
 name = "document"
@@ -50045,6 +50051,50 @@ source = "spec"
 anchor = "Their fold-scope prefix contains the indexed header"
 
 [[record]]
+name = "sheet_metal_bend_line"
+kind = "byte"
+section = "3.1"
+anchor = "The scope names one bend-line record of type"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/fold.rs"
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "stores ten zero bytes after its indexed header, two control bytes"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "stores ten zero bytes after its indexed header, two control bytes"
+
+[[record.field]]
+name = "control_bytes"
+offset = 21
+type = "bytes[2]"
+source = "spec"
+anchor = "two control bytes, the u32 position of the line in its bend"
+
+[[record.field]]
+name = "line_position"
+offset = 23
+type = "u32"
+source = "spec"
+anchor = "the u32 position of the line in its bend"
+note = "0 is the start of the bend, 1 its center and 2 its end."
+
+[[record.field]]
+name = "angle_owner"
+offset = 27
+type = "u8"
+source = "spec"
+anchor = "a reference to the owner of the `BendAngle` of the line"
+note = "Presence byte of the angle-owner reference. The line-group reference follows it. A complete local reference occupies 11 or 51 bytes."
+
+[[record]]
 name = "sheet_metal_unfold_refold_group"
 kind = "byte"
 section = "3.1"
@@ -50490,6 +50540,109 @@ offset = 26
 type = "u32"
 source = "spec"
 anchor = "A `ContourFlange` scope uses type GUID"
+
+[[record]]
+name = "sheet_metal_contour_v7_prefix"
+kind = "byte"
+section = "3.1"
+anchor = "A version-7 `ContourFlange` scope stores"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/contour/current.rs"
+note = "Offsets are relative to the scope's primary indexed header. The nullable `AgainstDistance` owner reference follows the vector."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "extension"
+offset = 20
+type = "u8"
+value = 1
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "extension_word"
+offset = 21
+type = "u32"
+value = 0
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "present"
+offset = 25
+type = "u8"
+value = 1
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "operation"
+offset = 26
+type = "u32"
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "control"
+offset = 30
+type = "u32"
+value = 1
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "control_zero_run"
+offset = 34
+type = "bytes[9]"
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "symmetric"
+offset = 43
+type = "u8"
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "two_sides"
+offset = 44
+type = "u8"
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "second_side"
+offset = 45
+type = "u8"
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "centered"
+offset = 46
+type = "u8"
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "direction"
+offset = 47
+type = "f64[3]"
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
 
 [[record]]
 name = "sheet_metal_contour_vector_owner"

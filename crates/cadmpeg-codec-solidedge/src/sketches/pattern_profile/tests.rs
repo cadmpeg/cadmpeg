@@ -14,7 +14,9 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::math::Vector3;
 
 use crate::sketches::sketch_id;
-use crate::test_support::pattern_profile::{document, Pattern, PATTERN};
+use crate::test_support::pattern_profile::{
+    document, document_with_replaced_member, Pattern, PATTERN,
+};
 use crate::test_support::{Dress, HoleProps, Member2d, ProfileFrame, Slot};
 use crate::SolidEdgeCodec;
 
@@ -254,6 +256,59 @@ fn loft_sections_that_share_curves_are_separate_sketches() {
         .map(|entity| entity.id.clone())
         .collect();
     assert_eq!(ids.len(), 4);
+}
+
+#[test]
+fn a_source_profile_can_name_the_curve_in_its_second_member_table() {
+    let closed = corner();
+    let mut apart = corner();
+    apart[2] = Member2d::Line([-0.01, 0.01, -0.01, 0.0]);
+    // An identifier of no object, the null entry with a line that closes the
+    // profile and with one that does not, and the assumed empty entry.
+    for (source, stale, linked) in [
+        (&closed, 999, true),
+        (&closed, u32::MAX, true),
+        (&apart, u32::MAX, false),
+        (&closed, 0xFFFF_FFFD, false),
+    ] {
+        let result = decode(document_with_replaced_member(
+            EXTRUDE,
+            &[(72, PATTERN)],
+            &[source],
+            &[pattern(&[(202, b'g')])],
+            stale,
+        ));
+        let expected = NativeOption::Integer(Dimension::Literal(101));
+        assert_eq!(
+            source_option(sketch(&result, PATTERN)),
+            linked.then_some(&expected)
+        );
+        assert_eq!(messages(&result, LINK).len(), usize::from(linked));
+        assert_eq!(curves(&result, PATTERN).len(), 1);
+    }
+}
+
+#[test]
+fn a_profile_keeps_its_curve_keys_beside_a_pattern_profile() {
+    let members = [(200, b'g'), (202, b'g')];
+    let result = decode(document(
+        "JMLoftedProtrusionFunction",
+        &[(72, 101), (92, PATTERN)],
+        &[&corner()],
+        &[pattern(&members)],
+        &[],
+    ));
+    let mut keys: Vec<_> = result
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .map(|entity| entity.id.as_str().rsplit('#').next().unwrap())
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["200", "201", "202", "310-200", "310-202"]);
+    assert_eq!(messages(&result, LINK).len(), 1);
+    assert!(messages(&result, "sketch.shared-curve-link-not-transferred").is_empty());
 }
 
 #[test]
