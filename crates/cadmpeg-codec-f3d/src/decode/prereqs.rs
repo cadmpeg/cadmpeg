@@ -115,6 +115,26 @@ pub(super) struct ProductPrereqs {
     pub(super) xref: Result<Option<XrefTable>, crate::xref::XrefFailure>,
 }
 
+/// Keep in `timelines` only the item states that no scope of `scopes` states.
+fn drop_scope_tails(timelines: &mut [DesignFeatureTimeline], scopes: &[DesignParameterScope]) {
+    let stated = scopes
+        .iter()
+        .filter(|scope| scope.tail_flags.is_some())
+        .filter_map(|scope| {
+            Some((
+                crate::ids::native_stream(&scope.id)?,
+                u64::from(scope.record_index),
+            ))
+        })
+        .collect::<std::collections::HashSet<_>>();
+    for timeline in timelines {
+        let Some(stream) = crate::ids::native_stream(timeline.id()).map(str::to_owned) else {
+            continue;
+        };
+        timeline.drop_item_tails(|record| stated.contains(&(stream.as_str(), record)));
+    }
+}
+
 impl ProductPrereqs {
     /// Container reference table, when it was decoded.
     pub(super) fn xref_table(&self) -> Option<&XrefTable> {
@@ -331,7 +351,12 @@ fn read(
             (result, losses)
         });
         let naming_spaces = scan_on!(8, || {
-            crate::design::decode::meta::decode_component_naming_spaces(scan)
+            let mut decoded = crate::design::decode::meta::decode_component_naming_spaces(scan)?;
+            crate::design::decode::component_contexts::attach_body_contexts(
+                scan,
+                &mut decoded.spaces,
+            )?;
+            Ok::<_, CodecError>(decoded)
         });
         let body_members = scan_on!(9, || crate::design::decode::body::decode_body_members(scan));
         let occurrences = if workers > 1 {
@@ -496,6 +521,10 @@ fn read(
     design_record_losses.extend(timeline_losses);
     let design_feature_timelines = match design_feature_timelines_result {
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Ok(mut timelines) => {
+            drop_scope_tails(&mut timelines, &design_parameter_scopes);
+            Ok(timelines)
+        }
         other => other,
     };
     let design_new_components = if full_design {
