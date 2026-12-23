@@ -2520,6 +2520,13 @@ mod tests {
                 let without = exact_component_occurrence(&frame, 0, STREAM).unwrap();
                 assert_eq!(without.source_record_index(), None);
                 let sourced = with_source_reference(frame, separator);
+                let length = match (empty_attributes, matrix) {
+                    (false, false) => 239,
+                    (false, true) => 367,
+                    (true, false) => 243,
+                    (true, true) => 371,
+                };
+                assert_eq!(sourced.len(), length);
                 let record = exact_component_occurrence(&sourced, 0, STREAM).unwrap();
                 assert_eq!(record.source_record_index(), Some(90));
                 assert_eq!(
