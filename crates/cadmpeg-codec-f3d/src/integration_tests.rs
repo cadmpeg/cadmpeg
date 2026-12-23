@@ -34,6 +34,7 @@ mod fusion_combine_patterns;
 mod fusion_combine_producers;
 mod fusion_combine_tools;
 mod fusion_copy_paste;
+mod fusion_cut_taper;
 mod fusion_cylinder_489;
 mod fusion_extrude_distance_sign;
 mod fusion_extrude_start_offset;

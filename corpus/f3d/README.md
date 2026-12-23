@@ -95,6 +95,15 @@ Built through the Fusion API in Fusion `2706.1.17`. `Extrude1` creates a `20 × 
 | `extrude_sign_bottom_pos_reversed.f3d` | Root `XY`, `z = 0` | `-( 6 mm )` | `−6 mm` | Nothing |
 | `extrude_sign_user_parameter.f3d` | Top face, `z = 10` | `neg`, user parameter `neg = -6 mm` | `−6 mm` | `z = 4..10 mm` |
 
+### Tapered Cuts
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. `Extrude1` creates a `40 × 30 × 10 mm` block from `z = 0..10 mm`. Sketch `T` contains a radius-`4 mm` circle at `(20, 15) mm`. `Extrude2` cuts that circle through all of the block with a taper angle. The API read the edges and the volume at the end of the timeline.
+
+| File | Sketch plane | Extent and taper angles | Hole radius at `z = 0` | Hole radius at `z = 10` | Volume (mm³) |
+| --- | --- | --- | ---: | ---: | ---: |
+| `extrude_cut_taper_one_sided.f3d` | Top face, `z = 10` | One-sided, `−Z`, `5°` | `4.875 mm` | `4 mm` | `11379.388` |
+| `extrude_cut_taper_two_sided.f3d` | `XY` offset by `5 mm` | Two-sided: side one `+Z` `5°`, side two `−Z` `−5°` | `3.563 mm` | `4.437 mm` | `11495.341` |
+
 ### Thin Extrudes
 
 Built through the Fusion API in Fusion `2706.1.17`, with bodies read at the end of the timeline.
