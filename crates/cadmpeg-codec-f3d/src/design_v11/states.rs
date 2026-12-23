@@ -1014,11 +1014,11 @@ fn contested_binding(histories: &[History<'_>], contested: usize, state: i64) ->
 
 /// Binds to one of `histories`, whose heads are `heads`, the state of each
 /// item of `entries` that its scope tail does not place, walking latest
-/// first from the last state of each history that stores an identity.
-/// An item with no scope tail that is the one such
+/// first from the last state of each history: its head, or the state before
+/// a head of identity `0`. An item with no scope tail that is the one such
 /// item between two items of a history whose stored states do not meet, or
-/// between the last item of a history and a head above its state, takes
-/// that gap. An item whose state id several histories store takes a unique
+/// between the last item of a history and a last state above its state,
+/// takes that gap. An item whose state id several histories store takes a unique
 /// compatible history. A later cursor at the item's state takes precedence
 /// over a forward gap, also for an item whose contested binding keeps its
 /// history. The walk
@@ -1174,6 +1174,10 @@ fn resolve(
                                 entries[next].feature,
                                 entries[next].feature,
                                 entries[index].feature
+                            ),
+                            None if heads[history] != Some(gap) => format!(
+                                "it is the one item with {stores} after feature {}, the last item of {stream}, whose state {state} is below state {gap}, the last one before the head of identity 0; its state is state {gap}, and the state before it is the state after feature {}",
+                                entries[index].feature, entries[index].feature
                             ),
                             None => format!(
                                 "it is the one item with {stores} after feature {}, the last item of {stream}, whose state {state} is below the head {gap}; its state is the head, and the state before it is the state after feature {}",
@@ -4271,6 +4275,18 @@ fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
     let history = match stored.as_slice() {
+        [] if state == 0
+            && histories.iter().any(|history| {
+                history
+                    .states
+                    .contains_key(&stored_states::UNNUMBERED_HEAD)
+            }) =>
+        {
+            return Kind::Unresolved(
+                "it stores the state id 0, which is the identity of a history head that no item is taken to commit"
+                    .to_owned(),
+            )
+        }
         [] => return Kind::Unresolved(format!("the file stores no state {state}")),
         [one] => Some(*one),
         _ => scope_history(histories, tail, stored.iter().copied()),

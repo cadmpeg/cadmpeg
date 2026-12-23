@@ -214,3 +214,47 @@ fn a_loss_names_an_unnumbered_head_by_its_stored_identity() {
         loss.message
     );
 }
+
+#[test]
+fn an_item_with_no_scope_tail_takes_the_last_state_before_an_unnumbered_head() {
+    let design = design(&["a", "holes"], "holes", Vec::new());
+    let (entries, inferred) = walk(
+        &design,
+        vec![bound(0, 3, Some(2)), Kind::Tailless],
+        &[Stored {
+            name: "BREP.x",
+            states: &[2, 3, 4, UNNUMBERED_HEAD],
+        }],
+    );
+    assert_eq!(entries[1].kind, bound(0, 4, Some(3)));
+    let [(1, why)] = inferred.as_slice() else {
+        panic!("one placed state: {inferred:#?}");
+    };
+    assert!(
+        why.contains("its state is state 4") && !why.contains("its state is the head"),
+        "{why}"
+    );
+}
+
+#[test]
+fn an_item_that_stores_the_identity_of_an_unnumbered_head_has_no_state() {
+    let tail = Tail {
+        state: Some(0),
+        previous: Some(3),
+        flags: None,
+        history: None,
+        linked: &[],
+    };
+    let reason = |states: &'static [i64]| {
+        let stored = [Stored {
+            name: "BREP.x",
+            states,
+        }];
+        let Kind::Unresolved(reason) = bind(&histories(&stored), &tail, 0) else {
+            panic!("a state for the identity 0");
+        };
+        reason
+    };
+    assert!(reason(&[2, 3, UNNUMBERED_HEAD]).contains("the identity of a history head"));
+    assert_eq!(reason(&[2, 3]), "the file stores no state 0");
+}
