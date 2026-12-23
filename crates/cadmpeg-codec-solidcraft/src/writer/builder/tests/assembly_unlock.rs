@@ -8,7 +8,9 @@ use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::design::container::{OrderedKind, UnorderedKind};
 use cadmpeg_ir::design::ops::assembly::Place;
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::selection::OccurrencePath;
+use cadmpeg_ir::design::selection::{
+    MemberOrder, NativeOwner, OccurrencePath, SetSelection, Unordered,
+};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::export::FeatureOperationKind;
 use cadmpeg_ir::report::Severity;
@@ -332,13 +334,6 @@ fn hidden_top_level_and_nested_occurrences_survive_save_and_reopen() {
         );
         assert_eq!(saved["measured"]["body_count"], 2);
     }
-
-    let mut suppressed = ir.clone();
-    suppressed.model.occurrences[0].suppressed = Some(true);
-    assert!(matches!(
-        document(&suppressed, Encoding::Json, None),
-        Err(CodecError::NotImplemented(reason)) if reason.contains("unsupported occurrence state")
-    ));
 
     let mut overridden = ir;
     overridden.model.occurrences[0]
@@ -1230,4 +1225,766 @@ fn live_count_excludes_markers_before_a_stored_import() {
         .notes
         .iter()
         .any(|note| note == "feature outcomes: 0 live native, 1 stored import"));
+}
+
+fn suppress_all(ir: &mut CadIr) {
+    for occurrence in &mut ir.model.occurrences {
+        occurrence.suppressed = Some(true);
+    }
+}
+
+fn add_root_features(ir: &mut CadIr) {
+    add_root_cube(ir);
+    design::push_sketch(
+        ir,
+        "RootSketch",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]),
+    );
+    design::push_extrusion(ir, "RootExtrude", "RootSketch", Boolean::NewBody, 2.0);
+}
+
+fn messages(losses: &[cadmpeg_ir::report::loss::LossNote], code: SolidcraftLossCode) -> Vec<&str> {
+    losses
+        .iter()
+        .filter(|loss| loss.code == code.kind())
+        .map(|loss| loss.message.as_str())
+        .collect()
+}
+
+#[track_caller]
+fn holds_no_component(output: &Value) {
+    for key in ["components", "occurrences", "body_components", "visibility"] {
+        assert!(output.get(key).is_none(), "{key}");
+    }
+}
+
+#[test]
+fn a_suppressed_occurrence_leaves_the_other_placement_of_its_component() {
+    let (mut ir, part) = assembly_cube(false);
+    add_place(&mut ir, "Place", Vec::new());
+    add_cube_features(&mut ir, Some(part), 10.0);
+    ground_first(&mut ir);
+    add_native(&mut ir, "Ground", TimelineMarker::Grounding);
+    design::push_feature(
+        &mut ir,
+        "Joint",
+        FeatureOperation::Joint(Box::new(joint_from_source())),
+    );
+    ir.model.occurrences[0].suppressed = Some(true);
+    ir.model.occurrences[0].visible = Some(false);
+    let built = build_document(&ir, Encoding::Json, None).unwrap();
+    let output = &built.document;
+    assert_eq!(names_of(output), ["Sketch", "Extrude"]);
+    assert_eq!(output["components"].as_array().unwrap().len(), 1);
+    let [occurrence] = output["occurrences"].as_array().unwrap().as_slice() else {
+        panic!("one occurrence");
+    };
+    assert_eq!(occurrence["component"], output["components"][0]["id"]);
+    assert_eq!(occurrence["transform"][3], json!([30.0, 0.0, 0.0, 1.0]));
+    assert!(output.get("visibility").is_none());
+    assert!(output.get("assembly").is_none());
+
+    let id = ir.model.occurrences[0].id.as_str();
+    let omitted = messages(
+        &built.losses,
+        SolidcraftLossCode::WriterSuppressedOccurrenceOmitted,
+    );
+    assert_eq!(omitted.len(), 1);
+    assert!(omitted[0].contains(id) && omitted[0].contains("It is suppressed"));
+    assert!(messages(
+        &built.losses,
+        SolidcraftLossCode::WriterSuppressedComponentOmitted
+    )
+    .is_empty());
+    let features = messages(
+        &built.losses,
+        SolidcraftLossCode::WriterSuppressedOccurrenceFeatureOmitted,
+    );
+    assert_eq!(features.len(), 2);
+    for (message, name) in features.iter().zip(["Place", "Joint"]) {
+        assert!(message.contains(design::feature_id(name).as_str()));
+        assert!(message.contains(id));
+    }
+    let markers = messages(
+        &built.losses,
+        SolidcraftLossCode::WriterAssemblyMarkerOmitted,
+    );
+    assert_eq!(markers.len(), 1);
+    assert!(markers[0].contains("Every grounded occurrence is left out"));
+    for row in &built.lowering.features {
+        let kept = matches!(
+            row.source_name.as_ref().map(NonBlankString::as_str),
+            Some("Sketch" | "Extrude")
+        );
+        assert_eq!(row.outcome == LoweringOutcome::Editable, kept, "{row:?}");
+    }
+    let arenas = coverage(&ir, true, &built.sketches, &built.omissions, true);
+    assert_eq!(arenas.occurrences, ArenaDisposition::Reported);
+    assert_eq!(arenas.product_definitions, ArenaDisposition::Written);
+    assert_eq!(arenas.bodies, ArenaDisposition::Written);
+    if let Some(report) = eval_cli("suppressed-occurrence", output) {
+        assert_eq!(report["body_count"], 1);
+        assert_eq!(report["total"]["volume_mm3"], 1000.0);
+    }
+}
+
+#[test]
+fn a_component_that_only_suppressed_occurrences_reach_is_left_out() {
+    for nested in [false, true] {
+        let (mut ir, owner) = assembly_cube(nested);
+        add_cube_features(&mut ir, Some(owner.clone()), 10.0);
+        add_root_features(&mut ir);
+        ir.model.occurrences[0].suppressed = Some(true);
+        ir.model.occurrences[1].suppressed = Some(true);
+        if nested {
+            ir.model.occurrences[2].visible = Some(false);
+        }
+        let built = build_document(&ir, Encoding::Json, None).unwrap();
+        let output = &built.document;
+        assert_eq!(names_of(output), ["RootSketch", "RootExtrude"]);
+        holds_no_component(output);
+        assert_eq!(
+            messages(
+                &built.losses,
+                SolidcraftLossCode::WriterSuppressedOccurrenceOmitted
+            )
+            .len(),
+            ir.model.occurrences.len()
+        );
+        let components = messages(
+            &built.losses,
+            SolidcraftLossCode::WriterSuppressedComponentOmitted,
+        );
+        assert_eq!(components.len(), ir.model.product_definitions.len() - 1);
+        let message = components
+            .iter()
+            .find(|message| message.contains(owner.as_str()))
+            .unwrap();
+        assert!(message.contains(ir.geometry.bodies[0].id.as_str()));
+        for name in ["Sketch", "Extrude"] {
+            assert!(message.contains(design::feature_id(name).as_str()));
+        }
+        let arenas = coverage(&ir, true, &built.sketches, &built.omissions, false);
+        assert_eq!(arenas.product_definitions, ArenaDisposition::Reported);
+        assert_eq!(arenas.bodies, ArenaDisposition::Reported);
+        assert_eq!(arenas.design.sketches, ArenaDisposition::Reported);
+        assert_eq!(arenas.design.sketch_entities, ArenaDisposition::Reported);
+        if let Some(report) = eval_cli("suppressed-component", output) {
+            assert_eq!(report["body_count"], 1);
+            assert_eq!(report["total"]["volume_mm3"], 8.0);
+        }
+    }
+}
+
+#[test]
+fn a_nested_component_stays_where_another_placement_reaches_it() {
+    let (mut ir, child) = assembly_cube(true);
+    add_cube_features(&mut ir, Some(child.clone()), 10.0);
+    let direct: cadmpeg_ir::ids::OccurrenceId =
+        "synthetic:test:occurrence#direct".try_into().unwrap();
+    ir.model.product_definitions[0]
+        .occurrences
+        .push(direct.clone());
+    ir.model
+        .occurrences
+        .push(Occurrence::new(direct, child, Some(Transform::default())));
+    ir.model.occurrences[0].suppressed = Some(true);
+    ir.model.occurrences[1].suppressed = Some(true);
+    let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+    assert_eq!(names_of(&output), ["Sketch", "Extrude"]);
+    let [component] = output["components"].as_array().unwrap().as_slice() else {
+        panic!("one component");
+    };
+    let [occurrence] = output["occurrences"].as_array().unwrap().as_slice() else {
+        panic!("one occurrence");
+    };
+    assert_eq!(occurrence["component"], component["id"]);
+    assert_eq!(component["parent"], 0);
+    let omitted = messages(
+        &losses,
+        SolidcraftLossCode::WriterSuppressedOccurrenceOmitted,
+    );
+    assert_eq!(omitted.len(), 3);
+    assert!(omitted[2].contains("inside a component"));
+}
+
+#[test]
+fn a_kept_feature_that_uses_an_omitted_feature_freezes() {
+    let (mut ir, part) = assembly_cube(false);
+    add_cube_features(&mut ir, Some(part), 10.0);
+    add_root_features(&mut ir);
+    design::push_feature(&mut ir, "Move", translate("Extrude"));
+    suppress_all(&mut ir);
+    assert!(document(&ir, Encoding::Json, None).is_err());
+    let built = build_document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+    assert_eq!(names_of(&built.document), ["Import1"]);
+    assert_eq!(built.document["features"][0]["component"], 0);
+    let [cut] = built.lowering.freeze_boundaries.as_slice() else {
+        panic!("one freeze");
+    };
+    assert_eq!(cut.trigger_feature, design::feature_id("Move"));
+    assert_eq!(
+        cut.frozen_features,
+        ["RootSketch", "RootExtrude", "Move"].map(design::feature_id)
+    );
+    assert!(cut
+        .severed_features
+        .contains(&design::feature_id("Extrude")));
+}
+
+fn body_pick(name: &str) -> PickTarget {
+    PickTarget::FeatureResult(design::feature_id(name))
+}
+
+fn end_face(name: &str) -> PickTarget {
+    PickTarget::Entity(TopoName::Generated {
+        kind: NameKind::Face,
+        feature: design::feature_id(name),
+        role: Some(GenerationRole::End),
+        generator: None,
+        index: None,
+    })
+}
+
+fn unresolved_pick() -> PickTarget {
+    PickTarget::Native {
+        within: Some(NativeOwner::Feature(design::feature_id("Extrude"))),
+    }
+}
+
+fn unread<O: MemberOrder>() -> Selection<O> {
+    Selection {
+        at: Anchor::Input,
+        picks: Picks::Unread,
+        native: None,
+    }
+}
+
+fn unread_after_omitted() -> SetSelection {
+    Selection {
+        at: Anchor::Pinned(Position::After(Member::Feature(design::feature_id(
+            "Extrude",
+        )))),
+        ..unread()
+    }
+}
+
+fn two_picks(first: PickTarget, second: PickTarget) -> SetSelection {
+    let mut picks = Vec::new();
+    for target in [first, second] {
+        let Picks::Named(members) = design::picked::<Unordered>(target).picks else {
+            panic!("named pick");
+        };
+        picks.extend(members.into_vec());
+    }
+    Selection {
+        at: Anchor::Input,
+        picks: Picks::Named(Members::new(picks).unwrap()),
+        native: None,
+    }
+}
+
+fn hole(start: Option<SetSelection>, targets: Option<Targets>) -> FeatureOperation {
+    use cadmpeg_ir::design::ops::dressup::{Bore, Hole, HolePositions, HoleShape};
+    let position = Construction::<kinds::Point> {
+        inputs: Vec::new(),
+        after: Vec::new(),
+        solution: None,
+        mode: None,
+        resolved: Some(point3(5.0, 5.0, 0.0)),
+        resolved_in: BTreeMap::new(),
+    };
+    let direction = Construction::<kinds::Direction> {
+        inputs: Vec::new(),
+        after: Vec::new(),
+        solution: None,
+        mode: None,
+        resolved: Some(UnitVector3::Z_AXIS),
+        resolved_in: BTreeMap::new(),
+    };
+    FeatureOperation::Hole(Box::new(Hole {
+        positions: HolePositions::Placed(vec![position]),
+        start,
+        direction: Some(direction),
+        shape: HoleShape::Bore(Bore {
+            diameter: Some(Dimension::Literal(
+                cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap(),
+            )),
+            head: None,
+            taper: None,
+            bottom: None,
+            near_chamfer: None,
+            neck_chamfer: None,
+            far_chamfer: None,
+        }),
+        extent: Some(Limit::ThroughAll),
+        standard: None,
+        thread: None,
+        targets,
+        series: Vec::new(),
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }))
+}
+
+fn combine(target: Option<SetSelection>, tools_after: ToolDisposition) -> FeatureOperation {
+    FeatureOperation::Combine(Box::new(Combine {
+        target,
+        tools: design::picked(body_pick("Extrude")),
+        op: Some(BooleanOp::Cut),
+        tools_after: Some(tools_after),
+        new_component: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }))
+}
+
+fn cut(targets: Option<Targets>) -> FeatureOperation {
+    FeatureOperation::Extrude(Box::new(design::extrusion(
+        design::sketch_id("Sketch"),
+        Boolean::Apply {
+            op: BooleanOp::Cut,
+            targets,
+        },
+        1.0,
+    )))
+}
+
+fn thicken(targets: Option<Targets>) -> FeatureOperation {
+    FeatureOperation::Thicken(Box::new(cadmpeg_ir::design::ops::dressup::Thicken {
+        faces: design::picked(end_face("Extrude")),
+        thickness: None,
+        boolean: Some(Boolean::Apply {
+            op: BooleanOp::Cut,
+            targets,
+        }),
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }))
+}
+
+#[test]
+fn an_omitted_feature_that_can_change_a_kept_body_freezes() {
+    let selected = |name| Some(Targets::Selected(design::picked(body_pick(name))));
+    let kept = ToolDisposition::Kept;
+    for (case, operation, native) in [
+        ("cut omitted", cut(selected("Extrude")), true),
+        ("cut kept", cut(selected("RootExtrude")), false),
+        ("cut all", cut(Some(Targets::All)), false),
+        ("cut unstated", cut(None), false),
+        (
+            "cut unread",
+            cut(Some(Targets::Selected(unread_after_omitted()))),
+            false,
+        ),
+        (
+            "cut one unresolved",
+            cut(Some(Targets::Selected(two_picks(
+                body_pick("Extrude"),
+                unresolved_pick(),
+            )))),
+            false,
+        ),
+        (
+            "combine omitted",
+            combine(Some(design::picked(body_pick("Extrude"))), kept),
+            true,
+        ),
+        ("combine unstated", combine(None, kept), false),
+        ("combine unread", combine(Some(unread()), kept), false),
+        (
+            "combine unresolved",
+            combine(Some(design::picked(unresolved_pick())), kept),
+            false,
+        ),
+        ("hole omitted", hole(None, selected("Extrude")), true),
+        (
+            "hole unread",
+            hole(
+                Some(design::picked(end_face("Extrude"))),
+                Some(Targets::unread(Anchor::Input)),
+            ),
+            false,
+        ),
+        ("thicken omitted", thicken(selected("Extrude")), true),
+        ("thicken all", thicken(Some(Targets::All)), false),
+    ] {
+        let (mut ir, part) = assembly_cube(false);
+        add_cube_features(&mut ir, Some(part.clone()), 10.0);
+        add_root_features(&mut ir);
+        design::push_feature(&mut ir, "Change", operation);
+        design::feature(&mut ir, "Change").component = Some(part);
+        suppress_all(&mut ir);
+        let built = build_document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+        holds_component_free(&built.document);
+        if native {
+            assert_eq!(
+                names_of(&built.document),
+                ["RootSketch", "RootExtrude"],
+                "{case}"
+            );
+            assert!(built.lowering.freeze_boundaries.is_empty(), "{case}");
+        } else {
+            assert_eq!(names_of(&built.document), ["Import1"], "{case}");
+            let [boundary] = built.lowering.freeze_boundaries.as_slice() else {
+                panic!("{case}: one freeze");
+            };
+            assert_eq!(
+                boundary.trigger_feature,
+                design::feature_id("Change"),
+                "{case}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_kept_feature_with_an_unread_target_after_an_omitted_body_freezes() {
+    let unread_hole = || hole(None, Some(Targets::unread(Anchor::Input)));
+    let mut unread_move = translate("Extrude");
+    let FeatureOperation::TransformBodies(transform) = &mut unread_move else {
+        panic!("transform");
+    };
+    transform.bodies = design::picked(PickTarget::Native { within: None });
+    for (operation, part_first, native) in [
+        (unread_hole(), true, false),
+        (unread_hole(), false, true),
+        (unread_move.clone(), true, false),
+        (unread_move, false, true),
+    ] {
+        let (mut ir, part) = assembly_cube(false);
+        if part_first {
+            add_cube_features(&mut ir, Some(part.clone()), 10.0);
+        }
+        add_root_features(&mut ir);
+        design::push_feature(&mut ir, "Change", operation);
+        if !part_first {
+            add_cube_features(&mut ir, Some(part), 10.0);
+        }
+        suppress_all(&mut ir);
+        let built = build_document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+        let fallback = messages(&built.losses, SolidcraftLossCode::WriterHistoryStepFallback);
+        if native {
+            assert_eq!(
+                names_of(&built.document),
+                ["RootSketch", "RootExtrude", "Change"]
+            );
+            assert!(fallback.is_empty());
+        } else {
+            assert_eq!(names_of(&built.document), ["Import1"]);
+            assert_eq!(fallback.len(), 1);
+            assert!(fallback[0].contains(design::feature_id("Change").as_str()));
+            assert!(fallback[0].contains("an omitted component has a body that it can be"));
+        }
+    }
+}
+
+#[test]
+fn a_kept_component_that_makes_an_omitted_body_is_refused() {
+    let (mut ir, _) = assembly_cube(false);
+    add_cube_features(&mut ir, None, 10.0);
+    add_root_features(&mut ir);
+    suppress_all(&mut ir);
+    let error = document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("makes a body that it does not own"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_position_capture_of_omitted_occurrences_is_left_out() {
+    let (mut ir, part) = assembly_cube(false);
+    add_cube_features(&mut ir, Some(part), 10.0);
+    add_native(&mut ir, "Position", TimelineMarker::PositionCapture);
+    add_root_features(&mut ir);
+    suppress_all(&mut ir);
+    let (output, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+    assert_eq!(names_of(&output), ["RootSketch", "RootExtrude"]);
+    let captures = messages(&losses, SolidcraftLossCode::WriterPositionHistoryBaked);
+    assert_eq!(captures.len(), 1);
+    assert!(captures[0].contains("Every occurrence is left out"));
+}
+
+#[test]
+fn an_active_configuration_that_changes_a_suppression_is_refused() {
+    use cadmpeg_ir::design::configuration::{DesignConfiguration, OccurrenceOverride, Overrides};
+    for (base, configured, accepted) in [
+        (true, false, false),
+        (false, true, false),
+        (true, true, true),
+        (false, false, true),
+    ] {
+        let (mut ir, part) = assembly_cube(false);
+        add_cube_features(&mut ir, Some(part), 10.0);
+        ir.model.occurrences[0].suppressed = Some(base);
+        let id: cadmpeg_ir::design::ids::ConfigurationId =
+            "synthetic:test:configuration#active".try_into().unwrap();
+        let mut overrides = Overrides::default();
+        overrides.occurrences.insert(
+            ir.model.occurrences[0].id.clone(),
+            OccurrenceOverride {
+                suppressed: Some(configured),
+                ..OccurrenceOverride::default()
+            },
+        );
+        ir.design.configurations.push(DesignConfiguration {
+            id: id.clone(),
+            scope: ir.design.scopes[0].definition.clone(),
+            name: None,
+            position: None,
+            parent: None,
+            comment: None,
+            overrides,
+            active_arrangements: std::collections::BTreeSet::new(),
+            materials: Vec::new(),
+            unstated: None,
+            native_ref: None,
+        });
+        ir.design.scopes[0].active_configuration = Some(id);
+        let result = document(&ir, Encoding::Json, None);
+        if accepted {
+            let (output, _, _, _, _) = result.unwrap();
+            assert_eq!(
+                output["occurrences"].as_array().unwrap().len(),
+                if base { 1 } else { 2 }
+            );
+        } else {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("changes the suppression"), "{error}");
+        }
+    }
+}
+
+fn drop_geometry(ir: &mut CadIr) {
+    ir.geometry = CadIr::empty().geometry;
+    for product in &mut ir.model.product_definitions {
+        product.bodies.clear();
+    }
+    ir.design.scopes[0].current.clear();
+}
+
+fn fillet(pick: PickTarget) -> FeatureOperation {
+    use cadmpeg_ir::design::ops::dressup::{BlendControls, Fillet, FilletSection, FilletSize};
+    let Picks::Named(picks) = design::picked::<Ordered>(pick).picks else {
+        panic!("named pick");
+    };
+    let mut picks = picks.into_vec();
+    picks[0].witness = Some(witness_at([10.0, 10.0, 5.0]));
+    FeatureOperation::Fillet(Box::new(Fillet {
+        sets: vec![FilletSet::Edges {
+            edges: Selection {
+                at: Anchor::Input,
+                picks: Picks::Named(Members::new(picks).unwrap()),
+                native: None,
+            },
+            section: FilletSection {
+                size: Some(FilletSize::Radius(Dimension::Literal(
+                    cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap(),
+                ))),
+                profile: None,
+                weight: None,
+            },
+            spine: None,
+            hold: [None, None],
+        }],
+        controls: BlendControls {
+            corner_style: None,
+            corners: Vec::new(),
+            limits: Vec::new(),
+            keep: None,
+            transitions: Vec::new(),
+            overflow: None,
+            keep_features: None,
+            round_corners: None,
+        },
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }))
+}
+
+#[test]
+fn a_cut_with_an_unread_target_after_an_omitted_body_is_refused_beside_two_kept_bodies() {
+    let unread = || Some(Targets::unread(Anchor::Input));
+    let named = || Some(Targets::Selected(design::picked(body_pick("RootExtrude"))));
+    for (targets, part_first, native) in [
+        (None, true, false),
+        (unread(), true, false),
+        (named(), true, true),
+        (unread(), false, true),
+    ] {
+        let (mut ir, part) = assembly_cube(false);
+        if part_first {
+            add_cube_features(&mut ir, Some(part.clone()), 10.0);
+        }
+        add_root_features(&mut ir);
+        for (key, boolean) in [
+            ("SecondExtrude", Boolean::NewBody),
+            (
+                "Change",
+                Boolean::Apply {
+                    op: BooleanOp::Cut,
+                    targets,
+                },
+            ),
+        ] {
+            design::push_extrusion(&mut ir, key, "RootSketch", boolean, 1.0);
+        }
+        if !part_first {
+            add_cube_features(&mut ir, Some(part), 10.0);
+        }
+        suppress_all(&mut ir);
+        drop_geometry(&mut ir);
+        let result = document(&ir, Encoding::Json, None);
+        if native {
+            assert_eq!(
+                names_of(&result.unwrap().0),
+                ["RootSketch", "RootExtrude", "SecondExtrude", "Change"]
+            );
+        } else {
+            let error = result.unwrap_err().to_string();
+            assert!(
+                error.contains("an omitted component has a body that it can be"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_blend_without_a_body_after_an_omitted_body_is_refused_beside_two_kept_bodies() {
+    for part_first in [true, false] {
+        let (mut ir, part) = assembly_cube(false);
+        if part_first {
+            add_cube_features(&mut ir, Some(part.clone()), 10.0);
+        }
+        add_root_features(&mut ir);
+        design::push_extrusion(
+            &mut ir,
+            "SecondExtrude",
+            "RootSketch",
+            Boolean::NewBody,
+            3.0,
+        );
+        design::push_feature(
+            &mut ir,
+            "Blend",
+            fillet(PickTarget::Native { within: None }),
+        );
+        if !part_first {
+            add_cube_features(&mut ir, Some(part), 10.0);
+        }
+        suppress_all(&mut ir);
+        drop_geometry(&mut ir);
+        let result = document(&ir, Encoding::Json, None);
+        if part_first {
+            let error = result.unwrap_err().to_string();
+            assert!(
+                error.contains("an omitted component has a body that it can be"),
+                "{error}"
+            );
+        } else {
+            let (output, _, _, _, _) = result.unwrap();
+            assert_eq!(
+                names_of(&output),
+                ["RootSketch", "RootExtrude", "SecondExtrude", "Blend"]
+            );
+        }
+    }
+}
+
+#[test]
+fn an_omitted_cut_is_judged_without_decoded_geometry() {
+    for (targets, accepted) in [
+        (Some(Targets::All), false),
+        (
+            Some(Targets::Selected(design::picked(body_pick("Extrude")))),
+            true,
+        ),
+    ] {
+        let (mut ir, part) = assembly_cube(false);
+        add_cube_features(&mut ir, Some(part.clone()), 10.0);
+        add_root_features(&mut ir);
+        design::push_feature(&mut ir, "Change", cut(targets));
+        design::feature(&mut ir, "Change").component = Some(part);
+        suppress_all(&mut ir);
+        drop_geometry(&mut ir);
+        let result = document(&ir, Encoding::Json, None);
+        if accepted {
+            let (output, _, _, _, _) = result.unwrap();
+            assert_eq!(names_of(&output), ["RootSketch", "RootExtrude"]);
+        } else {
+            let error = result.unwrap_err().to_string();
+            assert!(
+                error.contains("can change a body of another component"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_omitted_cut_changes_nothing_when_no_kept_component_has_a_body() {
+    let (mut ir, part) = assembly_cube(false);
+    add_cube_features(&mut ir, Some(part.clone()), 10.0);
+    design::push_sketch(
+        &mut ir,
+        "RootSketch",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]]),
+    );
+    design::push_feature(&mut ir, "Change", cut(Some(Targets::All)));
+    design::feature(&mut ir, "Change").component = Some(part);
+    suppress_all(&mut ir);
+    let (output, _, _, _, _) = document(&ir, Encoding::Json, None).unwrap();
+    assert_eq!(names_of(&output), ["RootSketch"]);
+}
+
+fn holds_component_free(output: &Value) {
+    assert!(output.get("components").is_none());
+    assert!(output.get("occurrences").is_none());
+}
+
+#[test]
+fn an_omitted_component_without_kept_history_imports_only_the_kept_bodies() {
+    let (mut ir, _) = assembly_with_appearance();
+    suppress_all(&mut ir);
+    let mut empty = ir.clone();
+    let (output, blobs, imported, _, _) = document(&empty, Encoding::Json, None).unwrap();
+    assert!(names_of(&output).is_empty());
+    assert!(blobs.is_empty() && !imported);
+    holds_no_component(&output);
+    add_native(&mut empty, "New", TimelineMarker::ComponentCreation);
+    let (_, _, _, _, losses) = document(&empty, Encoding::Json, None).unwrap();
+    assert!(
+        messages(&losses, SolidcraftLossCode::WriterAssemblyMarkerOmitted)[0]
+            .contains("Every component is left out")
+    );
+
+    add_root_cube(&mut ir);
+    let (output, _, imported, _, _) =
+        document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
+    assert!(imported);
+    assert_eq!(names_of(&output), ["Import1"]);
+    assert_eq!(output["features"][0]["component"], 0);
+    assert_eq!(output["body_components"], json!({"Body1": 0}));
+    holds_component_free(&output);
+}
+
+#[test]
+fn an_omitted_independent_component_leaves_the_root_history() {
+    let mut ir = independent_component();
+    suppress_all(&mut ir);
+    let built = build_document(&ir, Encoding::Json, None).unwrap();
+    assert_eq!(names_of(&built.document), ["Sketch", "Extrude"]);
+    holds_no_component(&built.document);
+    assert!(built.lowering.freeze_boundaries.is_empty());
+    assert!(messages(
+        &built.losses,
+        SolidcraftLossCode::WriterSuppressedComponentOmitted
+    )[0]
+    .contains(design::feature_id("Unsupported").as_str()));
 }

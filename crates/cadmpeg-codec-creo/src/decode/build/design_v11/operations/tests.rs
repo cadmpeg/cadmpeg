@@ -470,6 +470,7 @@ fn a_hole_starts_on_a_face_its_own_feature_makes_by_native_name() {
                 axis: along([0.0, 0.0, 1.0]),
             },
         ],
+        direction_from_axis: false,
         form: HoleForm::Simple,
         diameter: Some(positive(5.0)),
         depth: Some(depth(10.0)),
@@ -733,6 +734,7 @@ fn shell_projects_named_removed_faces_and_wall_side() {
     for side in [WallSide::Inside, WallSide::Outside] {
         let projected = project(Operation::Shell {
             removed: generated(7),
+            removed_from_reference: false,
             thickness: Some(positive(3.0)),
             side: Some(side.clone()),
         });
@@ -752,6 +754,7 @@ fn shell_projects_named_removed_faces_and_wall_side() {
     }
     let projected = project(Operation::Shell {
         removed: Faces::Unread,
+        removed_from_reference: false,
         thickness: None,
         side: None,
     });
@@ -763,6 +766,7 @@ fn shell_preserves_thickness_when_direction_is_unread() {
     use cadmpeg_ir::design::options::Thickness;
     let projected = project(Operation::Shell {
         removed: generated(7),
+        removed_from_reference: false,
         thickness: Some(positive(3.0)),
         side: None,
     });
@@ -777,4 +781,51 @@ fn shell_preserves_thickness_when_direction_is_unread() {
             side: None
         })
     );
+}
+
+#[test]
+fn hole_direction_requires_agreement_of_all_placements() {
+    let directed = |z| HolePlacement::Directed {
+        position: FinitePoint3::ZERO,
+        direction: along([0.0, 0.0, z]),
+    };
+    let axis = HolePlacement::Axis {
+        origin: FinitePoint3::ZERO,
+        axis: along([0.0, 0.0, 1.0]),
+    };
+    for (placements, expected) in [
+        (vec![directed(1.0)], Some(unit([0.0, 0.0, 1.0]))),
+        (
+            vec![directed(1.0), directed(2.0)],
+            Some(unit([0.0, 0.0, 1.0])),
+        ),
+        (vec![directed(1.0), directed(-1.0)], None),
+        (vec![axis], None),
+        (vec![directed(1.0), axis], None),
+        (vec![], None),
+    ] {
+        let projected = project(Operation::Hole(Hole {
+            entry: Some(generated(7)),
+            placements,
+            direction_from_axis: false,
+            form: HoleForm::Simple,
+            diameter: Some(positive(5.0)),
+            depth: Some(depth(10.0)),
+            flat_bottom: true,
+        }));
+        assert!(projected.partial);
+        let FeatureOperation::Hole(hole) = projected.operation else {
+            panic!("hole");
+        };
+        assert_eq!(
+            hole.direction.as_ref().and_then(|value| value.resolved),
+            expected
+        );
+        assert_eq!(
+            hole.targets,
+            Some(cadmpeg_ir::design::options::Targets::unread(
+                cadmpeg_ir::design::selection::Anchor::Input,
+            ))
+        );
+    }
 }

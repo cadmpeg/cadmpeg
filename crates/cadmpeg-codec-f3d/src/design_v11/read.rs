@@ -5,7 +5,7 @@
 //! that the operand names, and its witness is the geometry of the entity that
 //! the operand resolves to in the state before the feature.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::assets::{Asset, AssetContent};
 use cadmpeg_ir::design::construction::FrameValue;
@@ -51,7 +51,9 @@ use crate::records::canvas::DesignCanvasImage;
 use crate::records::decal::DesignDecalImage;
 use crate::records::entity_header::SegmentType;
 use crate::records::feature::combine::DesignCombineOperation;
-use crate::records::feature::derived_base::{derived_base_groups, derived_base_owner};
+use crate::records::feature::derived_base::{
+    derived_base_groups, derived_base_owner, partly_captured_owners,
+};
 use crate::records::feature::hole::DesignHoleFaceSelection;
 use crate::records::feature::input_state::DesignInputEntity;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -70,6 +72,7 @@ use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection, DesignMemberEvidence,
     DesignUnresolvedMemberReason,
 };
+use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignProfileCurveSelection,
 };
@@ -103,7 +106,7 @@ pub(super) struct Index<'a> {
     profile_curves: HashMap<OperandKey<'a>, Option<&'a DesignProfileCurveSelection>>,
     edges: HashMap<OperandKey<'a>, Option<EdgeSlot>>,
     group_faces: HashMap<OperandKey<'a>, Option<(i64, i64)>>,
-    edge_records: BTreeSet<OperandKey<'a>>,
+    edge_operands: HashMap<OperandKey<'a>, Option<&'a DesignEdgeOperand>>,
     fillet_radius_groups: HashMap<(&'a str, u32), Vec<&'a DesignFilletRadiusGroup>>,
     scalar_owners: HashMap<OperandKey<'a>, Option<&'a DesignParameterOwner>>,
     pub(super) placements: &'a [DesignPlacementConstruction],
@@ -124,10 +127,14 @@ pub(super) struct Index<'a> {
     procedural_surfaces: &'a [ProceduralSurface],
     bindings: HashMap<(&'a str, u64), Option<&'a BodyId>>,
     meshes: HashMap<(&'a str, u32), Vec<&'a DesignMeshBody>>,
+    /// The mesh imports that list a body without a joined mesh.
+    partial_meshes: HashSet<(&'a str, u32)>,
     inline_meshes: HashMap<(&'a str, u32), Option<&'a DesignInlineMesh>>,
     canvases: HashMap<(&'a str, u32), Option<&'a DesignCanvasImage>>,
     decals: HashMap<(&'a str, u32), Option<&'a DesignDecalImage>>,
     derived_bases: HashMap<(&'a str, u32), Vec<&'a DesignParameterScope>>,
+    /// The owners of the derived base scopes that no group holds beside it.
+    partly_captured: HashSet<(&'a str, u32)>,
     work_points: HashMap<FeatureId, FinitePoint3>,
     /// The features as the history left them.
     history: &'a [Feature],
@@ -397,10 +404,17 @@ impl<'a> Index<'a> {
             }
         }
         let mut meshes = HashMap::<_, Vec<_>>::new();
+        let mut partial_meshes = HashSet::new();
         for feature in &records.design_mesh_features {
             let Some(stream) = native_stream(&feature.id) else {
                 continue;
             };
+            partial_meshes.extend(
+                feature
+                    .scopes()
+                    .filter(|scope| !scope.absent_body_records.is_empty())
+                    .map(|scope| (stream, scope.record().record_index())),
+            );
             for body in feature.bodies() {
                 if let Some(scope) = body.scope_record_index {
                     meshes.entry((stream, scope)).or_default().push(body);
@@ -544,14 +558,13 @@ impl<'a> Index<'a> {
             )),
             edges,
             group_faces,
-            edge_records: records
-                .design_edge_operands
-                .iter()
-                .filter_map(|operand| {
-                    let stream = native_stream(&operand.id)?;
-                    Some((stream, operand.scope_record_index, operand.record_index()))
-                })
-                .collect(),
+            edge_operands: unique(records.design_edge_operands.iter().filter_map(|operand| {
+                let stream = native_stream(&operand.id)?;
+                Some((
+                    (stream, operand.scope_record_index, operand.record_index()),
+                    operand,
+                ))
+            })),
             direct_faces,
             fillet_radius_groups,
             scalar_owners: unique(records.design_parameter_owners.iter().filter_map(|owner| {
@@ -672,6 +685,7 @@ impl<'a> Index<'a> {
             scope_histories: scope_histories.clone(),
             bindings,
             meshes,
+            partial_meshes,
             inline_meshes: unique(records.design_inline_meshes.iter().filter_map(|mesh| {
                 Some(((native_stream(&mesh.id)?, mesh.scope_record_index), mesh))
             })),
@@ -685,6 +699,7 @@ impl<'a> Index<'a> {
                 ))
             })),
             derived_bases: derived_base_groups(&records.design_parameter_scopes),
+            partly_captured: partly_captured_owners(&records.design_parameter_scopes),
             work_points:
                 records
                     .design_parameter_scopes
@@ -819,6 +834,15 @@ impl<'a> Read<'a> {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// Whether the mesh import `scope` lists a body without a joined mesh.
+    pub(super) fn lists_absent_mesh(&self, scope: &DesignParameterScope) -> bool {
+        native_stream(&scope.id).is_some_and(|stream| {
+            self.index
+                .partial_meshes
+                .contains(&(stream, scope.record_index))
+        })
+    }
+
     /// The one mesh that the `Mesh` scope `scope` stores in its stream.
     pub(super) fn inline_mesh(
         &self,
@@ -885,6 +909,14 @@ impl<'a> Read<'a> {
                     .contains(&crate::record_ids::neutral_feature_id(other))
             }))
         .then_some(group)
+    }
+
+    /// Whether the owner of the derived base `scope` owns another source-pair
+    /// scope, whose body the feature of `scope` leaves out.
+    pub(super) fn partly_captured(&self, scope: &'a DesignParameterScope) -> bool {
+        native_stream(&scope.id)
+            .zip(derived_base_owner(scope))
+            .is_some_and(|key| self.index.partly_captured.contains(&key))
     }
 
     /// Whether every body that the feature of `scope` produces resolves and
@@ -1474,9 +1506,19 @@ impl<'a> Read<'a> {
     pub(super) fn is_edge(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
         native_stream(&scope.id).is_some_and(|stream| {
             self.index
-                .edge_records
-                .contains(&(stream, scope.record_index, record))
+                .edge_operands
+                .contains_key(&(stream, scope.record_index, record))
         })
+    }
+
+    /// The edge-recipe operand of `scope` at `record`.
+    pub(super) fn edge_operand(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+    ) -> Option<&'a DesignEdgeOperand> {
+        let key = (native_stream(&scope.id)?, scope.record_index, record);
+        *self.index.edge_operands.get(&key)?
     }
 
     /// The groups of the fillet `scope` whose law its owners give, in order.
@@ -2106,6 +2148,26 @@ impl<'a> Read<'a> {
         input(state, slot)
     }
 
+    /// Whether the records show without an assumption that `group` selects one
+    /// edge of the state before the feature, and that edge is plain
+    /// ([`DesignInputEntity::plain_edge`]).
+    pub(super) fn one_plain_edge(
+        scope: &'a DesignParameterScope,
+        group: &DesignConstructionOperandGroup,
+    ) -> bool {
+        let Some(selected) = &group.selected else {
+            return false;
+        };
+        let ([_], [slot]) = (group.members(), selected.slots.as_slice()) else {
+            return false;
+        };
+        selected.entity == DesignGroupEntity::Edge
+            && !selected.inferred
+            && scope.previous_history_state_id() == Some(selected.state_id)
+            && Self::input(scope, selected.state_id, selected.entity, *slot)
+                .is_some_and(|edge| edge.plain_edge)
+    }
+
     /// The face slot that the face selection of the Hole `scope` at `record`
     /// names in the state before the Hole, with whether its placement supplies it.
     pub(super) fn hole_start_face(
@@ -2524,6 +2586,7 @@ mod tests {
                 slot: 7,
                 witness: Witness::default(),
                 reversed: false,
+                plain_edge: false,
             }],
         )];
         let mut missing = stored.clone();
@@ -2622,6 +2685,7 @@ mod tests {
                 slot: 7,
                 witness: Witness::default(),
                 reversed: false,
+                plain_edge: false,
             }],
         )];
         let mut document = Document::new([stored]);

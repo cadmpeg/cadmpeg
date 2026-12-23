@@ -268,6 +268,35 @@ fn a_corner_relief_identity_cut_short_at_the_stream_end_stops_the_walk() {
     assert!(matches!(reader.ptr(None), Err(Stop::End(_))));
 }
 
+/// The hop that wraps another is the entry of the reference, and its list holds that of the hop
+/// it wraps after its own words.
+#[test]
+fn a_wrapping_identity_is_the_entry_of_its_reference() {
+    for (class, tail, head) in [
+        ("moMirPatternSurfIdRep_c", &[][..], &[59, 7, 11, 0][..]),
+        ("moLPatternSurfIdRep_c", &[2, 1], &[57, 7, 11, 0, 2, 1]),
+        ("moCirPatternSurfIdRep2_c", &[3, 0], &[124, 7, 11, 0, 3, 0]),
+    ] {
+        let bytes = wrapping_identity(class, tail);
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        reader.open.push(("moFaceRef_c".into(), 0));
+        reader.begin_face_ref(0, 0);
+        reader.ptr(None).expect("the identity reads");
+        reader.end_face_ref(true);
+        let [hop] = reader.face_refs[0].hops.as_slice() else {
+            panic!("one hop: {:?}", reader.face_refs[0].hops);
+        };
+        let list = hop.list().expect("a list");
+        let (own, inner) = list.split_at(head.len());
+        assert_eq!(own, head, "{class}");
+        assert_eq!(inner[0], 74, "{class}");
+        assert_eq!(reader.lists_from(0).as_deref(), Some(&[list][..]));
+    }
+}
+
 #[test]
 fn a_shell_identity_wraps_the_hop_of_the_face_it_offsets() {
     let mut bytes = declaration("moShellSurfIdRep_c");

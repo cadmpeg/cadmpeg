@@ -47,16 +47,8 @@ fn reconciled(
     for feature in features {
         carriers.admit_feature(feature).expect("feature admission");
     }
-    crate::decode::with_service_context(|ctx| {
-        super::reconcile_feature_links(
-            ctx,
-            scan,
-            &CadIr::empty(),
-            &mut carriers,
-            prototype_dependencies,
-        )
-    })
-    .expect("feature link reconciliation");
+    super::reconcile_feature_links(scan, &CadIr::empty(), &mut carriers, prototype_dependencies)
+        .expect("feature link reconciliation");
     Reconciled { carriers }
 }
 

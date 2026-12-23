@@ -41,6 +41,7 @@ use crate::layout::coordinate_system_two_point_tail as two_pt_tail;
 use crate::layout::coordinate_system_xy_tail as xy_tail;
 use crate::layout::reference_plane_data_head as data_head;
 use crate::layout::reference_point_long_solved_cache as pt_long;
+use crate::layout::reference_point_middle_solved_cache as pt_middle;
 use crate::layout::reference_point_short_solved_cache as pt_short;
 use crate::layout::sketch_block_instance_name_tail as instance_tail;
 use crate::records::ObjectId;
@@ -821,7 +822,8 @@ fn resolved_reference_point(
     name: &FeatureInputName,
     record_end: usize,
 ) -> Option<Point3> {
-    const HEADER_PREFIX: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0xc0];
+    const HEADER_ZEROS: [u8; 7] = [0; 7];
+    const SCHEMA_BYTES: [u8; 2] = [0x40, 0xc0];
     const NATIVE_TO_IR: f64 = 1000.0;
 
     let object_id = name.object_id.and_then(ObjectId::value)?;
@@ -830,7 +832,8 @@ fn resolved_reference_point(
         .checked_add(NAME_MARKER.len() + 1)?
         .checked_add(name.value.encode_utf16().count().checked_mul(2)?)?;
     let header = payload.get(name_end..name_end.checked_add(16)?)?;
-    if header[..HEADER_PREFIX.len()] != HEADER_PREFIX
+    if header[..HEADER_ZEROS.len()] != HEADER_ZEROS
+        || !SCHEMA_BYTES.contains(&header[HEADER_ZEROS.len()])
         || header[pt_short::OBJECT_ID..pt_short::ZERO_AFTER_ID] != object_id.to_le_bytes()
         || header[pt_short::ZERO_AFTER_ID..pt_short::ZERO_AFTER_ID + 4] != [0; 4]
     {
@@ -844,6 +847,13 @@ fn resolved_reference_point(
             pt_short::CONSTRUCTION_FORM,
             pt_short::ZERO_TRAILER,
             pt_short::LEN,
+        ),
+        (
+            pt_middle::ZERO_BEFORE_POSITION,
+            pt_middle::POSITION,
+            pt_middle::CONSTRUCTION_FORM,
+            pt_middle::ZERO_TRAILER,
+            pt_middle::LEN,
         ),
         (
             pt_long::ZERO_BEFORE_POSITION,
@@ -1799,26 +1809,21 @@ pub(crate) fn enrich_history_sketch_block_references(
             let properties = &mut history.features[feature_index].properties;
             properties.insert(cadmpeg_core::nonblank_literal!("BlockDefinition"), value);
         }
+        let placements = block_instance_placements(
+            lanes.iter().chain(supplemental_lanes),
+            &by_source
+                .iter()
+                .filter(|(_, identity)| {
+                    matches!(identity, Some((_, NativeClassKind::SketchBlockInstance)))
+                })
+                .map(|(&source, _)| source)
+                .collect(),
+        );
         for (source, identity) in &by_source {
             let Some((feature_index, NativeClassKind::SketchBlockInstance)) = identity else {
                 continue;
             };
-            let mut placements = lanes
-                .iter()
-                .chain(supplemental_lanes)
-                .flat_map(|lane| {
-                    lane.native_payload
-                        .windows(256)
-                        .enumerate()
-                        .filter_map(|(at, record)| {
-                            let id_at = at.checked_sub(4)?;
-                            (View::u32_le_at(&lane.native_payload, id_at) == Some(*source))
-                                .then(|| block_instance_fields(record))?
-                        })
-                })
-                .collect::<Vec<_>>();
-            placements.dedup();
-            let [fields] = placements.as_slice() else {
+            let Some([fields]) = placements.get(source).map(Vec::as_slice) else {
                 continue;
             };
             let properties = &mut history.features[*feature_index].properties;
@@ -1913,6 +1918,33 @@ fn definitions_by_index(indices: &[u16], definitions: &[u32]) -> HashMap<u16, u3
         .into_iter()
         .zip(definitions.iter().copied())
         .collect()
+}
+
+/// The placement fields of the instance records of `sources` in `lanes`, by the
+/// object id before each record, without consecutive repeats.
+fn block_instance_placements<'a>(
+    lanes: impl Iterator<Item = &'a FeatureInputLane>,
+    sources: &HashSet<u32>,
+) -> HashMap<u32, Vec<[f64; 13]>> {
+    let mut placements = HashMap::<u32, Vec<[f64; 13]>>::new();
+    if sources.is_empty() {
+        return placements;
+    }
+    for lane in lanes {
+        for window in lane.native_payload.windows(4 + 256) {
+            let Some(source) = View::u32_le_at(window, 0).filter(|id| sources.contains(id)) else {
+                continue;
+            };
+            let Some(fields) = block_instance_fields(&window[4..]) else {
+                continue;
+            };
+            let found = placements.entry(source).or_default();
+            if found.last() != Some(&fields) {
+                found.push(fields);
+            }
+        }
+    }
+    placements
 }
 
 fn block_instance_fields(record: &[u8]) -> Option<[f64; 13]> {

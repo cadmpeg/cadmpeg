@@ -74,7 +74,7 @@ A root Assembly defines its scope with a `Joint` feature per mate and a grounded
 
 - **Member and table limits:** unreadable, duplicate, encrypted, or stale-microversion members report `onshape/member.unreadable` (first valid member wins). Exceeding member-size, bundle-capacity, expansion, or rollback-table row limits drops the affected member or table with `record.undecoded` while preserving readable geometry or history.
 - **STEP and session caps:** unreadable STEP exports retain readable history with `onshape/step.unreadable`, whereas bundles lacking both history and readable geometry fail decode. Session-level expansion, retained-byte, and entity caps fail decode.
-- **Geometry and sketch fallbacks:** rollback edges with curves other than line, circle and ellipse, or with incomplete curve fields, keep their IDs with `onshape/topology.edge-geometry-unsampled`, unsupported construction planes report `onshape/plane.not-supported`, and sketches on created planes with unresolved attachment matrices fall back to the support frame with `onshape/sketch.plane-assumed`.
+- **Geometry and sketch fallbacks:** rollback edges with curves other than line, circle and ellipse, or with incomplete curve fields, keep their IDs with `onshape/topology.edge-geometry-unsampled`, unsupported construction planes report `onshape/plane.not-supported`, and sketches on created planes with unresolved attachment matrices fall back to the support frame with `onshape/sketch.plane-assumed`, and a sketch entity without a usable solved row keeps the geometry of the last edit with `onshape/sketch.solution-unread`.
 
 ## Documentation
 
