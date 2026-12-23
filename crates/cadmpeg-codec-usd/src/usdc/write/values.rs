@@ -346,16 +346,27 @@ impl Crate {
         Ok(())
     }
 
-    /// A vector of `u32` items, at its offset: a `uint64` count, then the
-    /// items.
-    fn index_vector(&mut self, ty: u8, items: &[u32]) -> u64 {
+    /// A vector at its offset: a `uint64` count, then each item as
+    /// `write` appends it.
+    fn counted_vector<T>(
+        &mut self,
+        ty: u8,
+        items: &[T],
+        mut write: impl FnMut(&mut Vec<u8>, &T),
+    ) -> u64 {
         let start = self.here();
         self.out
             .extend_from_slice(&cadmpeg_core::decode::u64_from_index(items.len()).to_le_bytes());
         for item in items {
-            self.out.extend_from_slice(&item.to_le_bytes());
+            write(&mut self.out, item);
         }
         rep(ty, start, false, false)
+    }
+
+    fn index_vector(&mut self, ty: u8, items: &[u32]) -> u64 {
+        self.counted_vector(ty, items, |out, item| {
+            out.extend_from_slice(&item.to_le_bytes());
+        })
     }
 
     pub(super) fn token_vector(&mut self, names: &[String]) -> u64 {
@@ -369,24 +380,16 @@ impl Crate {
     }
 
     pub(super) fn double_vector(&mut self, values: &[f64]) -> u64 {
-        let start = self.here();
-        self.out
-            .extend_from_slice(&cadmpeg_core::decode::u64_from_index(values.len()).to_le_bytes());
-        for value in values {
-            self.out.extend_from_slice(&value.to_le_bytes());
-        }
-        rep(ty::DOUBLE_VECTOR, start, false, false)
+        self.counted_vector(ty::DOUBLE_VECTOR, values, |out, value| {
+            out.extend_from_slice(&value.to_le_bytes());
+        })
     }
 
     pub(super) fn layer_offsets(&mut self, offsets: &[(f64, f64)]) -> u64 {
-        let start = self.here();
-        self.out
-            .extend_from_slice(&cadmpeg_core::decode::u64_from_index(offsets.len()).to_le_bytes());
-        for (offset, scale) in offsets {
-            self.out.extend_from_slice(&offset.to_le_bytes());
-            self.out.extend_from_slice(&scale.to_le_bytes());
-        }
-        rep(ty::LAYER_OFFSET_VECTOR, start, false, false)
+        self.counted_vector(ty::LAYER_OFFSET_VECTOR, offsets, |out, (offset, scale)| {
+            out.extend_from_slice(&offset.to_le_bytes());
+            out.extend_from_slice(&scale.to_le_bytes());
+        })
     }
 
     pub(super) fn selections(&mut self, pairs: &[(String, String)]) -> u64 {

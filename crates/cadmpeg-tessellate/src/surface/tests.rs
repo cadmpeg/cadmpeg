@@ -126,41 +126,46 @@ fn swept(revolution: bool) -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::SurfaceId) {
     (ir, surface)
 }
 
+/// Runs `run` on the carrier of the surface `id` of `ir`, with a budget of
+/// `budget` work units.
+fn with_carrier(
+    (ir, id): (cadmpeg_ir::CadIr, cadmpeg_ir::ids::SurfaceId),
+    budget: usize,
+    run: impl FnOnce(&super::Carrier<'_, '_>, &cadmpeg_core::decode::WorkBudget),
+) {
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let work = cadmpeg_core::decode::WorkBudget::new(budget);
+    let carrier = super::Carrier::new(&index, &work, EvaluationAdmission::Standard, &id).unwrap();
+    run(&carrier, &work);
+}
+
 #[test]
 fn a_linear_sweep_inverts_a_point_with_no_seed() {
-    use cadmpeg_core::decode::WorkBudget;
-    use cadmpeg_ir::index::ModelIndex;
     use cadmpeg_ir::math::Point3;
 
-    let (ir, id) = swept(false);
-    let index = ModelIndex::new_model_only(&ir);
-    let work = WorkBudget::new(100_000);
-    let carrier = super::Carrier::new(&index, &work, EvaluationAdmission::Standard, &id).unwrap();
-    let uv = carrier
-        .invert(Point3::new(2.0, 0.0, 3.0), None)
-        .unwrap()
-        .expect("the point lies on the sweep");
-    assert!(floats_agree(uv[0], 0.5), "{uv:?}");
-    assert!(floats_agree(uv[1], 1.5), "{uv:?}");
+    with_carrier(swept(false), 100_000, |carrier, _| {
+        let uv = carrier
+            .invert(Point3::new(2.0, 0.0, 3.0), None)
+            .unwrap()
+            .expect("the point lies on the sweep");
+        assert!(floats_agree(uv[0], 0.5), "{uv:?}");
+        assert!(floats_agree(uv[1], 1.5), "{uv:?}");
+    });
 }
 
 #[test]
 fn a_revolution_inverts_a_point_with_no_seed() {
-    use cadmpeg_core::decode::WorkBudget;
-    use cadmpeg_ir::index::ModelIndex;
     use cadmpeg_ir::math::Point3;
     use std::f64::consts::FRAC_PI_2;
 
-    let (ir, id) = swept(true);
-    let index = ModelIndex::new_model_only(&ir);
-    let work = WorkBudget::new(100_000);
-    let carrier = super::Carrier::new(&index, &work, EvaluationAdmission::Standard, &id).unwrap();
-    let uv = carrier
-        .invert(Point3::new(0.0, 5.0, 1.0), None)
-        .unwrap()
-        .expect("the point lies on the revolution");
-    assert!(floats_agree(uv[0], FRAC_PI_2), "{uv:?}");
-    assert!(floats_agree(uv[1], 0.5), "{uv:?}");
+    with_carrier(swept(true), 100_000, |carrier, _| {
+        let uv = carrier
+            .invert(Point3::new(0.0, 5.0, 1.0), None)
+            .unwrap()
+            .expect("the point lies on the revolution");
+        assert!(floats_agree(uv[0], FRAC_PI_2), "{uv:?}");
+        assert!(floats_agree(uv[1], 0.5), "{uv:?}");
+    });
 }
 
 #[test]
@@ -308,65 +313,50 @@ fn accordion() -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::SurfaceId) {
 
 #[test]
 fn an_unseeded_inversion_finds_its_fold_of_an_accordion() {
-    use cadmpeg_core::decode::WorkBudget;
-    use cadmpeg_ir::index::ModelIndex;
-
-    let (ir, id) = accordion();
-    let index = ModelIndex::new_model_only(&ir);
-    let work = WorkBudget::new(10_000_000);
-    let carrier = super::Carrier::new(&index, &work, EvaluationAdmission::Standard, &id).unwrap();
-    for u in [0.3137, 0.5068] {
-        let point = carrier.point([u, 0.4]).unwrap().expect("a surface point");
-        let uv = carrier
-            .invert(point, None)
-            .unwrap()
-            .expect("the point inverts");
-        let found = carrier.point(uv).unwrap().expect("a surface point");
-        assert!(found.distance(point) < 1.0e-9, "{u}: {uv:?}");
-    }
+    with_carrier(accordion(), 10_000_000, |carrier, _| {
+        for u in [0.3137, 0.5068] {
+            let point = carrier.point([u, 0.4]).unwrap().expect("a surface point");
+            let uv = carrier
+                .invert(point, None)
+                .unwrap()
+                .expect("the point inverts");
+            let found = carrier.point(uv).unwrap().expect("a surface point");
+            assert!(found.distance(point) < 1.0e-9, "{u}: {uv:?}");
+        }
+    });
 }
 
 /// A seed on the first fold stops a projection on a fold between it and
 /// the point; the inversion starts again with no seed and reaches it.
 #[test]
 fn a_seeded_inversion_that_stops_short_starts_again() {
-    use cadmpeg_core::decode::WorkBudget;
-    use cadmpeg_ir::index::ModelIndex;
-
-    let (ir, id) = accordion();
-    let index = ModelIndex::new_model_only(&ir);
-    let work = WorkBudget::new(10_000_000);
-    let carrier = super::Carrier::new(&index, &work, EvaluationAdmission::Standard, &id).unwrap();
-    let point = carrier
-        .point([0.5068, 0.4])
-        .unwrap()
-        .expect("a surface point");
-    let uv = carrier
-        .invert(point, Some([0.0, 0.4]))
-        .unwrap()
-        .expect("the point inverts");
-    let found = carrier.point(uv).unwrap().expect("a surface point");
-    assert!(found.distance(point) < 1.0e-9, "{uv:?}");
+    with_carrier(accordion(), 10_000_000, |carrier, _| {
+        let point = carrier
+            .point([0.5068, 0.4])
+            .unwrap()
+            .expect("a surface point");
+        let uv = carrier
+            .invert(point, Some([0.0, 0.4]))
+            .unwrap()
+            .expect("the point inverts");
+        let found = carrier.point(uv).unwrap().expect("a surface point");
+        assert!(found.distance(point) < 1.0e-9, "{uv:?}");
+    });
 }
 
 /// A surface point or partial evaluated once is read back for the same
 /// parameters without charging evaluation work again.
 #[test]
 fn a_repeated_evaluation_spends_no_work() {
-    use cadmpeg_core::decode::WorkBudget;
-    use cadmpeg_ir::index::ModelIndex;
-
-    let (ir, id) = accordion();
-    let index = ModelIndex::new_model_only(&ir);
-    let work = WorkBudget::new(10_000_000);
-    let carrier = super::Carrier::new(&index, &work, EvaluationAdmission::Standard, &id).unwrap();
-    let uv = [0.3137, 0.4];
-    let point = carrier.point(uv).unwrap();
-    let partials = carrier.partials(uv).unwrap();
-    let spent = work.remaining();
-    assert_eq!(carrier.point(uv).unwrap(), point);
-    assert_eq!(carrier.partials(uv).unwrap(), partials);
-    assert_eq!(work.remaining(), spent);
+    with_carrier(accordion(), 10_000_000, |carrier, work| {
+        let uv = [0.3137, 0.4];
+        let point = carrier.point(uv).unwrap();
+        let partials = carrier.partials(uv).unwrap();
+        let spent = work.remaining();
+        assert_eq!(carrier.point(uv).unwrap(), point);
+        assert_eq!(carrier.partials(uv).unwrap(), partials);
+        assert_eq!(work.remaining(), spent);
+    });
 }
 
 /// The plane `z = 0` about `(20, 10, 0)` with `u` along `x`, under each

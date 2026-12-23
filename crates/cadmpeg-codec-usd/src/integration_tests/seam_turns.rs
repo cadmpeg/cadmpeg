@@ -364,232 +364,52 @@ fn assert_periodic_nurbs_axis(read: &CadIr, face_index: usize, axis: usize, poin
     }
 }
 
-/// Issue #1648 repro: a solid cylinder (r = 5 mm, h = 12 mm) whose side face
-/// uses one vertical seam edge twice round-trips cleanly with exact `2π` `u`
-/// domain, closed seam control points, and exact area and volume on read-back.
-#[test]
-fn full_turn_cylinder_solid_with_seam_round_trips_and_measures() {
-    let (r, h) = (5.0, 12.0);
-    let mut b = IrBuilder::new(BodyKind::Solid, "Cylinder");
-    b.vertex("bot", Point3::new(r, 0.0, 0.0));
-    b.vertex("top", Point3::new(r, 0.0, h));
-    b.surface(
-        "side",
-        SolvedSurfaceGeometry::Cylinder(
-            CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                r,
-            )
-            .unwrap(),
-        ),
-    );
-    b.surface(
-        "bot",
-        SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        ),
-    );
-    b.surface(
-        "top",
-        SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, h),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        ),
-    );
-    b.edge(
-        "c-bot",
-        SolvedCurveGeometry::Circle(
-            CircleCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                r,
-            )
-            .unwrap(),
-        ),
-        [0.0, TAU],
-        "bot",
-        "bot",
-    );
-    b.edge(
-        "c-top",
-        SolvedCurveGeometry::Circle(
-            CircleCurve::try_new(
-                Point3::new(0.0, 0.0, h),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                r,
-            )
-            .unwrap(),
-        ),
-        [0.0, TAU],
-        "top",
-        "top",
-    );
-    b.edge(
-        "seam",
-        SolvedCurveGeometry::Line(LineCurve::new(
-            FinitePoint3::new(Point3::new(r, 0.0, 0.0)).unwrap(),
-            cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
-        )),
-        [0.0, h],
-        "bot",
-        "top",
-    );
-    let p_bot = b.line_pcurve("s-bot", [0.0, 0.0], [TAU, 0.0]);
-    let p_s1 = b.line_pcurve("s-s1", [TAU, 0.0], [TAU, h]);
-    let p_top = b.line_pcurve("s-top", [0.0, h], [TAU, h]);
-    let p_s2 = b.line_pcurve("s-s2", [0.0, 0.0], [0.0, h]);
-    let p_disc_b = b.circle_pcurve("d-bot", r);
-    let p_disc_t = b.circle_pcurve("d-top", r);
-    b.face(
-        "side",
-        "side",
-        Sense::Forward,
-        &[
-            ("sb", "c-bot", Sense::Forward, "s-bot", p_bot, "db"),
-            ("ss1", "seam", Sense::Forward, "s-s1", p_s1, "ss2"),
-            (
-                "st",
-                "c-top",
-                Sense::Reversed,
-                "s-top",
-                [p_top[1], p_top[0]],
-                "dt",
-            ),
-            (
-                "ss2",
-                "seam",
-                Sense::Reversed,
-                "s-s2",
-                [p_s2[1], p_s2[0]],
-                "ss1",
-            ),
-        ],
-    );
-    b.face(
-        "bot",
-        "bot",
-        Sense::Reversed,
-        &[(
-            "db",
-            "c-bot",
-            Sense::Reversed,
-            "d-bot",
-            [p_disc_b[1], p_disc_b[0]],
-            "sb",
-        )],
-    );
-    b.face(
-        "top",
-        "top",
-        Sense::Forward,
-        &[("dt", "c-top", Sense::Forward, "d-top", p_disc_t, "st")],
-    );
-    let ir = b.finish();
-    let read = round_trip_and_check(&ir);
-    let side_face = find_curved_face_index(&read);
-    assert_periodic_nurbs_axis(&read, side_face, 0, 1e-10);
-    let (area, volume) = measure_area_volume(&read);
-    assert_close(area, TAU * r * (r + h), "cylinder area");
-    assert_close(volume.unwrap(), PI * r * r * h, "cylinder volume");
-}
-
-/// A solid cone frustum with a seam edge round-trips with an exact `2π` `u`
-/// span, closed seam control points, and exact area and volume on read-back.
-#[test]
-fn full_turn_cone_frustum_solid_with_seam_round_trips_and_measures() {
-    let (r0, r1, h): (f64, f64, f64) = (2.0, 6.0, 8.0);
-    let half_angle = ((r1 - r0) / h).atan();
-    let mut b = IrBuilder::new(BodyKind::Solid, "Frustum");
+/// A solid of revolution from `z = 0` to `z = h` whose side face on `side`,
+/// of radius `r0` at the bottom and `r1` at the top, uses one seam edge
+/// twice, between two planar discs.
+fn seamed_solid(label: &str, side: SolvedSurfaceGeometry, [r0, r1]: [f64; 2], h: f64) -> CadIr {
+    let slant = Vector3::new(r1 - r0, 0.0, h);
+    let mut b = IrBuilder::new(BodyKind::Solid, label);
     b.vertex("bot", Point3::new(r0, 0.0, 0.0));
     b.vertex("top", Point3::new(r1, 0.0, h));
-    b.surface(
-        "side",
-        SolvedSurfaceGeometry::Cone(
-            ConeSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                r0,
-                1.0,
-                half_angle,
-            )
-            .unwrap(),
-        ),
-    );
-    b.surface(
-        "bot",
-        SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        ),
-    );
-    b.surface(
-        "top",
-        SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, h),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        ),
-    );
-    b.edge(
-        "c-bot",
-        SolvedCurveGeometry::Circle(
-            CircleCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                r0,
-            )
-            .unwrap(),
-        ),
-        [0.0, TAU],
-        "bot",
-        "bot",
-    );
-    b.edge(
-        "c-top",
-        SolvedCurveGeometry::Circle(
-            CircleCurve::try_new(
-                Point3::new(0.0, 0.0, h),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                r1,
-            )
-            .unwrap(),
-        ),
-        [0.0, TAU],
-        "top",
-        "top",
-    );
-    let slant = Vector3::new(r1 - r0, 0.0, h);
-    let seam_len = slant.norm();
+    b.surface("side", side);
+    for (key, height) in [("bot", 0.0), ("top", h)] {
+        b.surface(
+            key,
+            SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, height),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+            ),
+        );
+    }
+    for (key, height, radius, vertex) in [("c-bot", 0.0, r0, "bot"), ("c-top", h, r1, "top")] {
+        b.edge(
+            key,
+            SolvedCurveGeometry::Circle(
+                CircleCurve::try_new(
+                    Point3::new(0.0, 0.0, height),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    radius,
+                )
+                .unwrap(),
+            ),
+            [0.0, TAU],
+            vertex,
+            vertex,
+        );
+    }
     b.edge(
         "seam",
         SolvedCurveGeometry::Line(LineCurve::new(
             FinitePoint3::new(Point3::new(r0, 0.0, 0.0)).unwrap(),
             cadmpeg_ir::units::UnitVector3::normalized(slant).unwrap(),
         )),
-        [0.0, seam_len],
+        [0.0, slant.norm()],
         "bot",
         "top",
     );
@@ -643,15 +463,63 @@ fn full_turn_cone_frustum_solid_with_seam_round_trips_and_measures() {
         Sense::Forward,
         &[("dt", "c-top", Sense::Forward, "d-top", p_disc_t, "st")],
     );
-    let ir = b.finish();
-    let read = round_trip_and_check(&ir);
+    b.finish()
+}
+
+/// `ir` read back, its `u` seam closed over one turn, with its area and
+/// volume.
+#[track_caller]
+fn measure_full_turn(ir: &CadIr) -> (f64, f64) {
+    let read = round_trip_and_check(ir);
     let side_face = find_curved_face_index(&read);
     assert_periodic_nurbs_axis(&read, side_face, 0, 1e-10);
     let (area, volume) = measure_area_volume(&read);
+    (area, volume.unwrap())
+}
+
+/// Issue #1648 repro: a solid cylinder (r = 5 mm, h = 12 mm) whose side face
+/// uses one vertical seam edge twice round-trips cleanly with exact `2π` `u`
+/// domain, closed seam control points, and exact area and volume on read-back.
+#[test]
+fn full_turn_cylinder_solid_with_seam_round_trips_and_measures() {
+    let (r, h) = (5.0, 12.0);
+    let side = SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            r,
+        )
+        .unwrap(),
+    );
+    let (area, volume) = measure_full_turn(&seamed_solid("Cylinder", side, [r, r], h));
+    assert_close(area, TAU * r * (r + h), "cylinder area");
+    assert_close(volume, PI * r * r * h, "cylinder volume");
+}
+
+/// A solid cone frustum with a seam edge round-trips with an exact `2π` `u`
+/// span, closed seam control points, and exact area and volume on read-back.
+#[test]
+fn full_turn_cone_frustum_solid_with_seam_round_trips_and_measures() {
+    let (r0, r1, h): (f64, f64, f64) = (2.0, 6.0, 8.0);
+    let half_angle = ((r1 - r0) / h).atan();
+    let side = SolvedSurfaceGeometry::Cone(
+        ConeSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            r0,
+            1.0,
+            half_angle,
+        )
+        .unwrap(),
+    );
+    let (area, volume) = measure_full_turn(&seamed_solid("Frustum", side, [r0, r1], h));
+    let seam_len = Vector3::new(r1 - r0, 0.0, h).norm();
     let want_area = PI * (r0 + r1) * seam_len + PI * (r0 * r0 + r1 * r1);
     let want_vol = PI * h * (r0 * r0 + r0 * r1 + r1 * r1) / 3.0;
     assert_close(area, want_area, "cone area");
-    assert_close(volume.unwrap(), want_vol, "cone volume");
+    assert_close(volume, want_vol, "cone volume");
 }
 
 /// A full solid torus with `u` and `v` seam edges and a torus elbow sheet with

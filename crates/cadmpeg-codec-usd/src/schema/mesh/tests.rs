@@ -2,19 +2,26 @@
 
 use std::fmt::Write as _;
 
-use super::{display_color, read, Normals};
+use super::{display_color, read, MeshData, Normals};
 use crate::schema::tests::with_layer;
 
 fn mesh_layer(body: &str) -> String {
     format!("#usda 1.0\ndef Mesh \"M\"\n{{\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (2, 0, 0)]\n{body}\n}}\n")
 }
 
+/// Runs `check` on the mesh that `body` states over the points of
+/// [`mesh_layer`].
+fn with_mesh(body: &str, check: impl FnOnce(MeshData)) {
+    with_layer(&mesh_layer(body), |stage, issues| {
+        check(read(stage, &stage.prims[0], issues).unwrap());
+    });
+}
+
 #[test]
 fn faces_fan_from_their_first_vertex() {
-    with_layer(
-        &mesh_layer("int[] faceVertexCounts = [4, 3]\nint[] faceVertexIndices = [0, 1, 2, 3, 1, 4, 2]\nuniform token subdivisionScheme = \"none\""),
-        |stage, issues| {
-            let mesh = read(stage, &stage.prims[0], issues).unwrap();
+    with_mesh(
+        "int[] faceVertexCounts = [4, 3]\nint[] faceVertexIndices = [0, 1, 2, 3, 1, 4, 2]\nuniform token subdivisionScheme = \"none\"",
+        |mesh| {
             assert_eq!(mesh.triangles, [[0, 1, 2], [0, 2, 3], [1, 4, 2]]);
             assert_eq!(mesh.subdivision, None);
             assert_eq!(mesh.rejected_faces, 0);
@@ -24,10 +31,9 @@ fn faces_fan_from_their_first_vertex() {
 
 #[test]
 fn a_left_handed_mesh_reverses_each_triangle() {
-    with_layer(
-        &mesh_layer("int[] faceVertexCounts = [4]\nint[] faceVertexIndices = [0, 1, 2, 3]\nuniform token orientation = \"leftHanded\""),
-        |stage, issues| {
-            let mesh = read(stage, &stage.prims[0], issues).unwrap();
+    with_mesh(
+        "int[] faceVertexCounts = [4]\nint[] faceVertexIndices = [0, 1, 2, 3]\nuniform token orientation = \"leftHanded\"",
+        |mesh| {
             assert_eq!(mesh.triangles, [[0, 2, 1], [0, 3, 2]]);
             assert_eq!(mesh.subdivision.as_deref(), Some("catmullClark"));
         },
@@ -36,10 +42,9 @@ fn a_left_handed_mesh_reverses_each_triangle() {
 
 #[test]
 fn holes_degenerate_faces_and_bad_indices_drop_their_faces() {
-    with_layer(
-        &mesh_layer("int[] faceVertexCounts = [3, 2, 3, 3]\nint[] faceVertexIndices = [0, 1, 2, 0, 1, 0, 1, 9, 1, 4, 2]\nint[] holeIndices = [3]"),
-        |stage, issues| {
-            let mesh = read(stage, &stage.prims[0], issues).unwrap();
+    with_mesh(
+        "int[] faceVertexCounts = [3, 2, 3, 3]\nint[] faceVertexIndices = [0, 1, 2, 0, 1, 0, 1, 9, 1, 4, 2]\nint[] holeIndices = [3]",
+        |mesh| {
             assert_eq!(mesh.triangles, [[0, 1, 2]]);
             assert_eq!(mesh.rejected_faces, 2);
         },
@@ -49,17 +54,15 @@ fn holes_degenerate_faces_and_bad_indices_drop_their_faces() {
 #[test]
 fn normals_map_by_their_interpolation() {
     let counts = "int[] faceVertexCounts = [4]\nint[] faceVertexIndices = [0, 1, 2, 3]";
-    with_layer(
-        &mesh_layer(&format!("{counts}\nnormal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)]")),
-        |stage, issues| {
-            let mesh = read(stage, &stage.prims[0], issues).unwrap();
+    with_mesh(
+        &format!("{counts}\nnormal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)]"),
+        |mesh| {
             assert!(matches!(mesh.normals, Normals::Vertex(ref normals) if normals.len() == 5));
         },
     );
-    with_layer(
-        &mesh_layer(&format!("{counts}\nnormal3f[] normals = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0)] (\n    interpolation = \"faceVarying\"\n)")),
-        |stage, issues| {
-            let mesh = read(stage, &stage.prims[0], issues).unwrap();
+    with_mesh(
+        &format!("{counts}\nnormal3f[] normals = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0)] (\n    interpolation = \"faceVarying\"\n)"),
+        |mesh| {
             assert_eq!(
                 mesh.normals,
                 Normals::Corner(vec![
@@ -73,17 +76,15 @@ fn normals_map_by_their_interpolation() {
             );
         },
     );
-    with_layer(
-        &mesh_layer(&format!("{counts}\nnormal3f[] primvars:normals = [(0, 0, 1)] (\n    interpolation = \"uniform\"\n)\nnormal3f[] normals = [(9, 9, 9)]")),
-        |stage, issues| {
-            let mesh = read(stage, &stage.prims[0], issues).unwrap();
+    with_mesh(
+        &format!("{counts}\nnormal3f[] primvars:normals = [(0, 0, 1)] (\n    interpolation = \"uniform\"\n)\nnormal3f[] normals = [(9, 9, 9)]"),
+        |mesh| {
             assert_eq!(mesh.normals, Normals::Corner(vec![[0.0, 0.0, 1.0]; 6]));
         },
     );
-    with_layer(
-        &mesh_layer(&format!("{counts}\nnormal3f[] normals = [(0, 0, 1)]")),
-        |stage, issues| {
-            let mesh = read(stage, &stage.prims[0], issues).unwrap();
+    with_mesh(
+        &format!("{counts}\nnormal3f[] normals = [(0, 0, 1)]"),
+        |mesh| {
             assert_eq!(mesh.normals, Normals::None);
             assert!(mesh.dropped_normals);
         },
@@ -92,10 +93,9 @@ fn normals_map_by_their_interpolation() {
 
 #[test]
 fn indexed_normals_expand_through_their_indices() {
-    with_layer(
-        &mesh_layer("int[] faceVertexCounts = [3]\nint[] faceVertexIndices = [0, 1, 2]\nnormal3f[] primvars:normals = [(0, 0, 1), (1, 0, 0)] (\n    interpolation = \"faceVarying\"\n)\nint[] primvars:normals:indices = [1, 0, 0]"),
-        |stage, issues| {
-            let mesh = read(stage, &stage.prims[0], issues).unwrap();
+    with_mesh(
+        "int[] faceVertexCounts = [3]\nint[] faceVertexIndices = [0, 1, 2]\nnormal3f[] primvars:normals = [(0, 0, 1), (1, 0, 0)] (\n    interpolation = \"faceVarying\"\n)\nint[] primvars:normals:indices = [1, 0, 0]",
+        |mesh| {
             assert_eq!(
                 mesh.normals,
                 Normals::Corner(vec![[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]])
@@ -107,10 +107,9 @@ fn indexed_normals_expand_through_their_indices() {
 #[test]
 fn face_subsets_become_triangle_sets() {
     let subsets = "def GeomSubset \"Left\"\n{\n    uniform token elementType = \"face\"\n    uniform token familyName = \"materialBind\"\n    int[] indices = [1]\n}\ndef GeomSubset \"Again\"\n{\n    int[] indices = [1]\n}\ndef GeomSubset \"Points\"\n{\n    uniform token elementType = \"point\"\n    int[] indices = [0]\n}";
-    with_layer(
-        &mesh_layer(&format!("int[] faceVertexCounts = [3, 4]\nint[] faceVertexIndices = [1, 4, 2, 0, 1, 2, 3]\n{subsets}")),
-        |stage, issues| {
-            let mesh = read(stage, &stage.prims[0], issues).unwrap();
+    with_mesh(
+        &format!("int[] faceVertexCounts = [3, 4]\nint[] faceVertexIndices = [1, 4, 2, 0, 1, 2, 3]\n{subsets}"),
+        |mesh| {
             assert_eq!(mesh.subsets.len(), 1);
             assert_eq!(mesh.subsets[0].path, "/M/Left");
             assert_eq!(mesh.subsets[0].family.as_deref(), Some("materialBind"));

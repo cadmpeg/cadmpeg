@@ -1052,12 +1052,16 @@ pub(super) fn push_formatted(out: &mut String, arguments: std::fmt::Arguments<'_
 }
 
 /// Appends [`real`] of `value` to `out`.
-pub(super) fn push_real(out: &mut String, value: f64) {
-    if !value.is_finite() {
-        out.push_str(non_finite(value));
+pub(super) fn push_real<T>(out: &mut String, value: T)
+where
+    T: Copy + Into<f64> + std::fmt::Display + std::fmt::LowerExp,
+{
+    let wide: f64 = value.into();
+    if !wide.is_finite() {
+        out.push_str(non_finite(wide));
         return;
     }
-    let magnitude = value.abs();
+    let magnitude = wide.abs();
     if magnitude == 0.0 || (SMALLEST_PLAIN..LARGEST_PLAIN).contains(&magnitude) {
         push_formatted(out, format_args!("{value}"));
     } else {
@@ -1068,22 +1072,8 @@ pub(super) fn push_real(out: &mut String, value: f64) {
 /// A binary32 value in the shortest text that reads back to it.
 pub(super) fn real32(value: f32) -> String {
     let mut out = String::new();
-    push_real32(&mut out, value);
+    push_real(&mut out, value);
     out
-}
-
-/// Appends [`real32`] of `value` to `out`.
-fn push_real32(out: &mut String, value: f32) {
-    if !value.is_finite() {
-        out.push_str(non_finite(f64::from(value)));
-        return;
-    }
-    let magnitude = f64::from(value.abs());
-    if magnitude == 0.0 || (SMALLEST_PLAIN..LARGEST_PLAIN).contains(&magnitude) {
-        push_formatted(out, format_args!("{value}"));
-    } else {
-        push_formatted(out, format_args!("{value:e}"));
-    }
 }
 
 /// Whether `value` is finite and past the binary32 range.
@@ -1104,7 +1094,7 @@ fn push_binary32(out: &mut String, value: f64, past_range: &str) {
     if past_binary32(value) {
         out.push_str(past_range);
     } else {
-        push_real32(out, crate::text::value::round_f32(value));
+        push_real(out, crate::text::value::round_f32(value));
     }
 }
 

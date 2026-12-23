@@ -98,6 +98,20 @@ mod tests {
     use super::resource_limit_at;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 
+    /// The refusal of the entity charge `target` that `charge` makes in a new
+    /// session, under the ceilings that `resource_limit_at` tries.
+    fn refuse_entity_target(
+        mut charge: impl FnMut(&DecodeContext<'_>) -> Result<(), cadmpeg_core::CodecError>,
+    ) -> cadmpeg_core::CodecError {
+        resource_limit_at(ResourceDimension::Entities, "target", |cap| {
+            let arena = DecodeArena::new();
+            let mut policy = DecodePolicy::desktop();
+            policy.limits.max_entities = cap;
+            let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
+            charge(&ctx)
+        })
+    }
+
     #[test]
     fn normal_policy_replay_suspends_enclosing_probes() {
         let error = cadmpeg_core::decode::test_support::at_charge(
@@ -105,11 +119,7 @@ mod tests {
             "before",
             0,
             || {
-                resource_limit_at(ResourceDimension::Entities, "target", |cap| {
-                    let arena = DecodeArena::new();
-                    let mut policy = DecodePolicy::desktop();
-                    policy.limits.max_entities = cap;
-                    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
+                refuse_entity_target(|ctx| {
                     ctx.charge_entities(3, "before")?;
                     ctx.charge_entities(7, "target")
                 })
@@ -124,12 +134,8 @@ mod tests {
     #[test]
     fn resource_boundary_uses_one_probe_and_one_normal_policy_run() {
         let mut calls = 0;
-        let error = resource_limit_at(ResourceDimension::Entities, "target", |cap| {
+        let error = refuse_entity_target(|ctx| {
             calls += 1;
-            let arena = DecodeArena::new();
-            let mut policy = DecodePolicy::desktop();
-            policy.limits.max_entities = cap;
-            let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
             ctx.charge_entities(1, "before")?;
             ctx.charge_entities(2, "before")?;
             ctx.charge_entities(7, "target")
@@ -146,12 +152,8 @@ mod tests {
     fn cached_setup_replays_the_stable_normal_policy_boundary() {
         let mut cached = false;
         let mut calls = 0;
-        let error = resource_limit_at(ResourceDimension::Entities, "target", |cap| {
+        let error = refuse_entity_target(|ctx| {
             calls += 1;
-            let arena = DecodeArena::new();
-            let mut policy = DecodePolicy::desktop();
-            policy.limits.max_entities = cap;
-            let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
             if !cached {
                 ctx.charge_entities(9, "prime cache")?;
                 cached = true;

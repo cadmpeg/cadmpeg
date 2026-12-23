@@ -4,22 +4,13 @@
 
 use cadmpeg_ir::physics::solver::{SolverSettings, SolverTarget, SolverValue};
 
-use crate::test_support::{decode, encode};
+use crate::test_support::{decode, encode, solver_value};
 
 /// Relative agreement of a binary32 attribute with its scaled value.
 const FLOAT_TOLERANCE: f64 = 1e-6;
 
 fn close(found: f64, expected: f64) -> bool {
     (found - expected).abs() <= FLOAT_TOLERANCE * expected.abs().max(1.0)
-}
-
-/// The value of property `name` of the settings of schema `schema`.
-fn solver_value(ir: &cadmpeg_ir::CadIr, schema: &str, name: &str) -> Option<SolverValue> {
-    ir.model
-        .solver_settings
-        .iter()
-        .filter(|settings| settings.schema == schema)
-        .find_map(|settings| settings.values.get(name).cloned())
 }
 
 fn real(value: Option<SolverValue>) -> f64 {

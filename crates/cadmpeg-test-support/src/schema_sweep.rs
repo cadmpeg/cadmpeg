@@ -33,8 +33,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value};
 
 use crate::spelling::{first_difference, write_repeating};
-use crate::unknown_keys::{grafted_document, probe_key, probe_values, Step};
-use generate::{pointer, value_at, value_at_mut, Known, Sample, Search};
+use crate::unknown_keys::{
+    grafted_document, probe_key, probe_values, value_at, value_at_mut, Step,
+};
+use generate::{pointer, Known, Sample, Search};
 use schema::{is_definition, Edge, Schema};
 
 /// What one sweep of a document schema found.

@@ -676,24 +676,15 @@ impl<'s, 'a> Unpacker<'s, 'a> {
         Ok(out)
     }
 
-    fn tokens(&self, view: &mut View<'_>) -> Result<Vec<String>, CodecError> {
+    /// The texts that a vector of `u32` indices names through `text`.
+    fn indexed(
+        &self,
+        view: &mut View<'_>,
+        text: fn(&Self, u64) -> Result<String, CodecError>,
+    ) -> Result<Vec<String>, CodecError> {
         self.u32_vector(view)?
             .into_iter()
-            .map(|index| self.token(u64::from(index)))
-            .collect()
-    }
-
-    fn strings(&self, view: &mut View<'_>) -> Result<Vec<String>, CodecError> {
-        self.u32_vector(view)?
-            .into_iter()
-            .map(|index| self.string(u64::from(index)))
-            .collect()
-    }
-
-    fn paths(&self, view: &mut View<'_>) -> Result<Vec<String>, CodecError> {
-        self.u32_vector(view)?
-            .into_iter()
-            .map(|index| self.path(u64::from(index)))
+            .map(|index| text(self, u64::from(index)))
             .collect()
     }
 
@@ -895,8 +886,8 @@ impl<'s, 'a> Unpacker<'s, 'a> {
             31 if inlined => Datum::Dictionary(Dictionary::default()),
             31 => Datum::Dictionary(self.dictionary(&mut self.at(payload)?)?),
             32..=39 | 55 => Datum::ListOp(self.list_op(&mut self.at(payload)?, ty)?),
-            40 => Datum::Paths(self.paths(&mut self.at(payload)?)?),
-            41 => Datum::Tokens(self.tokens(&mut self.at(payload)?)?),
+            40 => Datum::Paths(self.indexed(&mut self.at(payload)?, Self::path)?),
+            41 => Datum::Tokens(self.indexed(&mut self.at(payload)?, Self::token)?),
             42 => Datum::Specifier(low),
             43 => Datum::Permission(low),
             44 if low == LEGACY_CONFIG_VARIABILITY => Datum::Variability(1),
@@ -932,7 +923,7 @@ impl<'s, 'a> Unpacker<'s, 'a> {
                 }
                 Datum::LayerOffsets(out)
             }
-            50 => Datum::Strings(self.strings(&mut self.at(payload)?)?),
+            50 => Datum::Strings(self.indexed(&mut self.at(payload)?, Self::string)?),
             51 => Datum::Block,
             52 | 53 => self.boxed_value(&mut self.at(payload)?)?,
             58 => {

@@ -9,7 +9,7 @@ use cadmpeg_core::decode::{CompanionLoad, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::text::syntax::{Layer, MetaItem, MetaValue, PrimBody, PrimSpec};
+use crate::text::syntax::{Layer, MetaItem, MetaValue};
 use crate::usdz::Package;
 
 /// Where a resource that a layer names is.
@@ -163,26 +163,9 @@ fn sublayer_assets(layer: &Layer) -> impl Iterator<Item = &str> {
 fn asset_paths(layer: &Layer) -> Vec<String> {
     let mut out: Vec<String> = sublayer_assets(layer).map(str::to_owned).collect();
     for prim in &layer.prims {
-        prim_assets(prim, &mut out);
+        prim.visit_metadata(&mut |metadata| metadata_assets(metadata, &mut out));
     }
     out
-}
-
-fn prim_assets(prim: &PrimSpec, out: &mut Vec<String>) {
-    metadata_assets(&prim.metadata, out);
-    body_assets(&prim.body, out);
-}
-
-fn body_assets(body: &PrimBody, out: &mut Vec<String>) {
-    for child in &body.children {
-        prim_assets(child, out);
-    }
-    for set in &body.variant_sets {
-        for variant in &set.variants {
-            metadata_assets(&variant.metadata, out);
-            body_assets(&variant.body, out);
-        }
-    }
 }
 
 fn metadata_assets(metadata: &[MetaItem], out: &mut Vec<String>) {

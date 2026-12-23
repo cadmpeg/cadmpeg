@@ -920,6 +920,18 @@ mod tests {
         Harness::new(tree.manifest_dir(), "bin", "regenerate").check_determinism(&[]);
     }
 
+    /// Checks the `decode` golden of [`one_input`] in `tree` against
+    /// `snapshot`, after it writes the golden where `regenerate`.
+    fn check_one_input(tree: &TempTree, snapshot: fn(&[u8]) -> String, regenerate: bool) {
+        Harness::new(tree.manifest_dir(), "bin", "regenerate").finish_check_with(
+            &one_input(),
+            &[Branch::named("decode", snapshot)],
+            false,
+            regenerate,
+            false,
+        );
+    }
+
     #[test]
     fn a_regeneration_keeps_a_golden_the_comparison_accepts() {
         let tree = TempTree::named("accepted");
@@ -931,13 +943,7 @@ mod tests {
             "the texts must differ, or this test proves nothing"
         );
 
-        Harness::new(tree.manifest_dir(), "bin", "regenerate").finish_check_with(
-            &one_input(),
-            &[Branch::named("decode", last_place_snapshot)],
-            false,
-            true,
-            false,
-        );
+        check_one_input(&tree, last_place_snapshot, true);
 
         assert_eq!(
             std::fs::read_to_string(tree.golden("fixture")).expect("read the golden back"),
@@ -952,13 +958,7 @@ mod tests {
         std::fs::write(tree.golden("fixture"), committed_text())
             .expect("write the committed golden");
 
-        Harness::new(tree.manifest_dir(), "bin", "regenerate").finish_check_with(
-            &one_input(),
-            &[Branch::named("decode", drifted_snapshot)],
-            false,
-            true,
-            false,
-        );
+        check_one_input(&tree, drifted_snapshot, true);
 
         assert_eq!(
             std::fs::read_to_string(tree.golden("fixture")).expect("read the golden back"),
@@ -974,12 +974,6 @@ mod tests {
         std::fs::write(tree.golden("fixture"), committed_text())
             .expect("write the committed golden");
 
-        Harness::new(tree.manifest_dir(), "bin", "regenerate").finish_check_with(
-            &one_input(),
-            &[Branch::named("decode", drifted_snapshot)],
-            false,
-            false,
-            false,
-        );
+        check_one_input(&tree, drifted_snapshot, false);
     }
 }

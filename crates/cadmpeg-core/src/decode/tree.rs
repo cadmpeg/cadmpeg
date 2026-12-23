@@ -1051,7 +1051,7 @@ mod tests {
     };
     use crate::decode::{
         u64_from_index, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, LimitScope,
-        ResourceDimension,
+        ResourceDimension, ResourceLimit,
     };
     use crate::CodecError;
 
@@ -1613,6 +1613,29 @@ mod tests {
         });
     }
 
+    /// The limit that refuses an input parse of `text`, and its
+    /// `(dimension, scope, limit, used, additional)`.
+    #[track_caller]
+    fn input_parse_refusal(
+        ctx: &DecodeContext<'_>,
+        text: &str,
+    ) -> (
+        ResourceLimit,
+        (ResourceDimension, LimitScope, u64, u64, u64),
+    ) {
+        let Err(CodecError::ResourceLimit(limit)) = ctx.parse_input_xml(text, "XML") else {
+            panic!("the input parse passes a ceiling");
+        };
+        let refused = (
+            limit.dimension,
+            limit.scope,
+            limit.limit,
+            limit.used,
+            limit.additional,
+        );
+        (limit, refused)
+    }
+
     #[test]
     fn input_xml_charges_its_text_to_the_session_input() {
         let text = "<r/>";
@@ -1622,17 +1645,9 @@ mod tests {
             |ctx| {
                 assert!(ctx.parse_input_xml(text, "XML").is_ok());
                 assert!(ctx.parse_input_xml(text, "XML").is_ok());
-                let Err(CodecError::ResourceLimit(limit)) = ctx.parse_input_xml(text, "XML") else {
-                    panic!("the third parse passes the input ceiling");
-                };
+                let (_, refused) = input_parse_refusal(ctx, text);
                 assert_eq!(
-                    (
-                        limit.dimension,
-                        limit.scope,
-                        limit.limit,
-                        limit.used,
-                        limit.additional
-                    ),
+                    refused,
                     (
                         ResourceDimension::InputBytes,
                         LimitScope::Session,
@@ -1654,17 +1669,9 @@ mod tests {
             |ctx| {
                 assert!(ctx.parse_xml(text, "XML").is_ok());
                 assert!(ctx.parse_input_xml(text, "XML").is_ok());
-                let Err(CodecError::ResourceLimit(limit)) = ctx.parse_input_xml(text, "XML") else {
-                    panic!("the second input parse passes the entity ceiling");
-                };
+                let (limit, refused) = input_parse_refusal(ctx, text);
                 assert_eq!(
-                    (
-                        limit.dimension,
-                        limit.scope,
-                        limit.limit,
-                        limit.used,
-                        limit.additional
-                    ),
+                    refused,
                     (ResourceDimension::Entities, LimitScope::Session, 6, 6, 6)
                 );
                 assert_eq!(ctx.resource_refusal(), Some(limit));
