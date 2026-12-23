@@ -71,6 +71,7 @@ use crate::records::topology::construction::{
 };
 
 mod body_identity;
+mod consumed_slots;
 mod tail_slots;
 
 /// What the picks of a scope read beside its records.
@@ -235,12 +236,31 @@ fn resolve_inner(
     ) else {
         return Ok(BTreeSet::new());
     };
+    let consumed_slots = consumed_slots::ConsumedSlots::new(
+        &states,
+        head_consumed,
+        std::iter::once(&ir.geometry)
+            .chain(
+                ir.design
+                    .evaluations
+                    .iter()
+                    .filter(|evaluation| evaluation.scope == *scope_definition)
+                    .filter_map(|evaluation| evaluation.content.as_ref())
+                    .map(|content| &content.delta.records),
+            )
+            .collect(),
+    );
     let slots = OperandSlots::new(records, scope_histories, losses);
     let prefix = history_prefix(scope_definition.as_str());
     let tails = TailBodies::new(records, scope_histories, &prefix, body_tails, head_consumed);
-    let identities = body_identity::collect(records, body_tails);
-    let identity_creators =
-        body_identity::creators(records, body_tails, &identities, scope_histories);
+    let identities = body_identity::collect(records, body_tails, head_consumed);
+    let identity_creators = body_identity::creators(
+        records,
+        body_tails,
+        &identities,
+        scope_histories,
+        head_consumed,
+    );
     let scopes_by_id: FastMap<&str, (&str, u32)> = records
         .design_parameter_scopes
         .iter()
@@ -279,6 +299,8 @@ fn resolve_inner(
             )
             .then_some(&identities),
             identity_creators: &identity_creators,
+            consumed_slots: &consumed_slots,
+            assumed_consumed: std::cell::RefCell::default(),
             assumed_identity: std::cell::Cell::new(false),
             assumed_tail: std::cell::Cell::new(false),
             assumed_body: std::cell::Cell::new(false),
@@ -331,9 +353,21 @@ fn resolve_inner(
                 feature.id
             )));
         }
+        let assumed_consumed = walker.assumed_consumed.take();
+        if !assumed_consumed.is_empty() {
+            let slots = assumed_consumed
+                .iter()
+                .map(i64::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            losses.push(F3dLossCode::FeatureConsumedBodySlotAssumed.note(format!(
+                "feature {}: the input state omits the slots {slots} of its operands; they are assumed to belong to a body that an earlier item consumed, and the picks name the entities of the other slots",
+                feature.id
+            )));
+        }
         if walker.assumed_identity.get() {
             losses.push(F3dLossCode::FeatureBodyDesignLinkAssumed.note(format!(
-                "feature {}: its stored Design link or body browser node is assumed to select the unique current body of its Design stream as its input body; cached resolutions require membership in every stored input state, and an unstored input names the single body made by its preceding creator",
+                "feature {}: its stored Design link or body browser node is assumed to select the unique body of the body map of its Design stream as its input body; cached resolutions require membership in every stored input state, and an unstored input names the single body made by its preceding creator",
                 feature.id
             )));
         }
@@ -514,6 +548,7 @@ fn resolve_inner(
     } else {
         HashMap::new()
     };
+    drop(consumed_slots);
     resolve_sketch_derivation_picks(
         &mut ir.design,
         &occurrence_breps,
@@ -3900,6 +3935,10 @@ struct FeatureWalker<'a, 'b> {
     tails: &'a TailBodies<'a>,
     identities: Option<&'a body_identity::Bodies>,
     identity_creators: &'a body_identity::Creators,
+    consumed_slots: &'a consumed_slots::ConsumedSlots<'b>,
+    /// The slots that a pick leaves out because they are assumed to belong to
+    /// a consumed body.
+    assumed_consumed: std::cell::RefCell<BTreeSet<i64>>,
     assumed_identity: std::cell::Cell<bool>,
     /// Whether a tail node bound through an assumed slot.
     assumed_tail: std::cell::Cell<bool>,
@@ -4108,6 +4147,9 @@ impl FeatureWalker<'_, '_> {
             .identities?
             .get(&(self.stream.to_owned(), u32::try_from(value).ok()?))?
             .as_ref()?;
+        let body_identity::StoredBody::Held(body) = body else {
+            return None;
+        };
         let body = body_identity::bound(body, &self.states.pool, stored)?;
         self.assumed_identity.set(true);
         Some((vec![EntityRef::Body(body)], Exactness::Inferred))
@@ -4203,8 +4245,25 @@ impl FeatureWalker<'_, '_> {
         if self.datum_element && !datum_candidates && slots.len() != 1 {
             return None;
         }
+        let several = slots.len() > 1;
         let mut resolved = Vec::with_capacity(slots.len());
+        let mut assumed_consumed = Vec::new();
         for slot in slots {
+            if several && !self.datum_element {
+                match self.consumed_slots.holds(
+                    self.states,
+                    stored,
+                    (self.prefix, source),
+                    (kind, slot),
+                ) {
+                    Some(Exactness::Inferred) => {
+                        assumed_consumed.push(slot);
+                        continue;
+                    }
+                    Some(_) => continue,
+                    None => {}
+                }
+            }
             if self.datum_element {
                 match self
                     .states
@@ -4253,11 +4312,13 @@ impl FeatureWalker<'_, '_> {
         if body_assumed {
             self.assumed_body.set(true);
         }
-        let exactness = if inferred || body_assumed || self.datum_element {
-            Exactness::Inferred
-        } else {
-            Exactness::Derived
-        };
+        let exactness =
+            if inferred || body_assumed || self.datum_element || !assumed_consumed.is_empty() {
+                Exactness::Inferred
+            } else {
+                Exactness::Derived
+            };
+        self.assumed_consumed.borrow_mut().extend(assumed_consumed);
         Some((resolved, exactness))
     }
 
