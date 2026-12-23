@@ -434,7 +434,7 @@ nonzero finite endpoints or complete cap charts are promoted.
 
 **Question.** Which complete grammars define `shrsrf_data` shared-reference fillets, `offset_type` values other than `0`, `tan_cond` values outside `{0, 3, 4}`, and non-orthogonal or unvalidated fillet spline instances?
 
-**Known.** `creo_prt.md` §3.2 defines the rolling-ball three-spline carrier equation (`pnt_spline`, `ctr_spline`, `tan_spline`, `par_v_0`, `par_v_1`) and decodes both named `srf_prim_ptr(fillet_srf)` prototypes and positional type-41 (`0x29`) rows with `offset_type = 0` and `tan_cond` in `{0, 3, 4}` into NURBS carriers (`crates/cadmpeg-codec-creo/src/surface/fillet.rs`). Scalar tokens use `0x00..=0xdf`, `0xe4..=0xe7` repeat runs, `0xea`/`0xec`/`0xed`/`0xee`, `0xa4 -> 0xbfc0`, and optional `0xfc <n>` count overrides (inheriting `n` from the preceding `fillet_srf` instance when omitted). Validation requires strictly increasing matching station parameters, nonzero radial length, and unit tangents perpendicular to the radial vectors. `shrsrf_data` shared-reference targets, nonzero `offset_type`, and other `tan_cond` values remain unresolved.
+**Known.** `creo_prt.md` §3.2 defines the rolling-ball three-spline carrier equation (`pnt_spline`, `ctr_spline`, `tan_spline`, `par_v_0`, `par_v_1`) and decodes both named `srf_prim_ptr(fillet_srf)` prototypes and positional type-41 (`0x29`) rows with `offset_type = 0` and `tan_cond` in `{0, 3, 4}` into NURBS carriers (`crates/cadmpeg-codec-creo/src/surface/fillet.rs`). Scalar tokens use `0x00..=0xdf`, the grouped lattice forms `0x19..=0x4a` of §9.1 (including form 3), `0xe4..=0xe7` repeat runs, `0xea`/`0xec`/`0xed`/`0xee`, `0xa4 -> 0xbfc0`, and optional `0xfc <n>` count overrides (inheriting `n` from the preceding `fillet_srf` instance when omitted). Validation requires strictly increasing matching station parameters, nonzero radial length, and unit tangents perpendicular to the radial vectors. `shrsrf_data` shared-reference targets, nonzero `offset_type`, and other `tan_cond` values remain unresolved.
 
 **Need.** Obtain controlled asymmetric examples for `shrsrf_data`, nonzero `offset_type`, and `tan_cond` outside `{0, 3, 4}` to establish their complete field framing, reference target ownership, and carrier equations.
 
@@ -624,10 +624,14 @@ unique constant-angle paths on both incident cone charts and agreeing solved
 vertices and midpoints. It also defines the sampled clamped cubic B-spline
 carrier for a parallel-axis circular cylinder and cone pair selected by a
 complete paired chart sample path with monotone cylinder angles and solved
-edge endpoints.
+edge endpoints, and for a placed NURBS or analytic face pair with a complete
+two-chart sample path, one monotone face parameter, and solved edge endpoints.
+The general carrier includes nonparallel cone and cylinder pairs and fillet
+boundary curves.
 
-**Need.** Establish carrier and branch selection for other cone chart paths
-and face pairs through independent chart and topology witnesses.
+**Need.** Establish carrier and branch selection for cone chart paths and face
+pairs without a complete paired sample path, a monotone face parameter, or
+solved edge endpoints.
 
 ### GS-38. Remaining type-26 positional row forms
 
@@ -1511,8 +1515,9 @@ Legacy `frst_geom_ptr` is separate from the quilt discriminator. Modern
 reference. In ND layouts, the `srf_array` row owner (`list_id`, `list_type`)
 assigns each visible face to its body (`creo_prt.md` §3 and §5); grouping
 considers admitted faces that are not active-datum rows without a visible row,
-keeps quilt-only or null-owned components native, and leaves mixed
-body/non-body visible ownership unresolved. An unmaterialized next target
+keeps quilt-only or null-owned components native, reports quilt-only and
+non-visible/active-datum components as non-body rather than unowned, and leaves
+mixed body/non-body visible ownership unresolved. An unmaterialized next target
 prevents a complete roster; equal opaque body-ID images alone do not establish
 a general multibody grammar.
 
@@ -1680,15 +1685,18 @@ restore incidence with stored vertices.
 that remain absent from the typed `crv_array` graph?
 
 **Known.** `crv_array` stores face and successor references independently for
-each side. A complete same-face successor cycle establishes a loop. The
-parameter-body boundary and six-reference suffix share one framing gate.
-The complete body production selects its curve carrier. Incomplete cycles
-retain their source references.
+each side. A complete same-face successor cycle establishes a loop. A null
+successor on a non-visible row can close from the unique same-face row whose
+stored parameter endpoint matches the exit endpoint. The parameter-body
+boundary and six-reference suffix share one framing gate. The complete body
+production selects its curve carrier. Incomplete or ambiguous cycles retain
+their source references.
 
 **Need.** Establish the complete prefix, parameter-body boundary, and topology
 suffix of each missing successor target in its owning namespace. Join those
 rows by their stored identities and prove complete same-face cycles before
-admitting the face.
+admitting the face. Complete non-visible parameter endpoints can prove an open
+chain's missing link when one same-face row starts at the exit endpoint.
 
 ### TP-4065. Visibility flag for non-visible surface carriers
 

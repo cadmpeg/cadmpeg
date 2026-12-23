@@ -338,37 +338,21 @@ fn a_map_with_two_classes_one_index_apart_does_not_reconcile() {
 }
 
 #[test]
-fn a_count_matched_map_needs_the_resolved_count() {
-    let config = crate::test_support::carchive::config_object_stream();
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &config,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )
-    .expect("context");
-    let matched = super::count_matched_class_index_map(&config, 9, &[], &ctx).expect("walk");
-    assert!(matched.is_some_and(|map| map.values().any(|name| name == "moLengthParameter_c")));
-    assert!(super::count_matched_class_index_map(&config, 10, &[], &ctx)
-        .expect("walk")
-        .is_none());
-}
-
-#[test]
 fn a_seeded_walk_takes_the_seed_counter_and_map() {
     let ctx = test_context();
     let payload = vec![0x11; 16];
+    let stream = super::ObjectStream::new(&payload, &[], &ctx);
     let seed = |next| super::Seed {
         at: payload.len(),
         known: std::collections::BTreeMap::new(),
         next,
     };
     assert_eq!(
-        super::seeded_class_index_map(&payload, 7, &[], &ctx, seed(7)).unwrap(),
+        super::seeded_class_index_map(&stream, 7, seed(7)).unwrap(),
         Some(std::collections::BTreeMap::new())
     );
     assert_eq!(
-        super::seeded_class_index_map(&payload, 8, &[], &ctx, seed(7)).unwrap(),
+        super::seeded_class_index_map(&stream, 8, seed(7)).unwrap(),
         None
     );
 }
@@ -430,7 +414,7 @@ fn a_reference_site_does_not_move_a_class_the_feature_stream_holds_at_its_index(
 }
 
 #[test]
-fn archive_walker_two_byte_filter_and_shared_scan_matches_reference() {
+fn the_index_holds_only_the_whole_openings_of_the_streams() {
     let opening_a = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
     let opening_b = [0x11, 0x99, 0x33, 0x44, 0x55, 0x66];
     let mut stream = named_part();
@@ -445,7 +429,9 @@ fn archive_walker_two_byte_filter_and_shared_scan_matches_reference() {
         stream.extend_from_slice(&opening_a);
     }
     let features = features_with(&[(7, opening_a), (9, opening_b)]);
-    let scan = super::SharedArchiveScan::build(&stream, &features).unwrap();
+    let ctx = test_context();
+    let stream = super::ObjectStream::new(&stream, &features, &ctx);
+    let scan = stream.index().unwrap();
     assert_eq!(scan.openings.get(&opening_a[..]).map(Vec::len), Some(4));
     assert_eq!(scan.openings.get(&opening_b[..]).map(Vec::len), Some(1));
     assert_eq!(
@@ -456,7 +442,25 @@ fn archive_walker_two_byte_filter_and_shared_scan_matches_reference() {
         scan.feature_openings.get(&opening_b[..]).map(Vec::len),
         Some(1)
     );
-    let ctx = test_context();
-    let result = super::walked(&stream, Some(15), &features, &ctx).unwrap();
+    let result = super::walked(&stream, Some(15)).unwrap();
     assert_eq!(result.next, 11);
+}
+
+#[test]
+fn the_index_of_a_stream_is_charged_when_it_is_built() {
+    use cadmpeg_core::decode::{test_support::charged_at, ResourceDimension};
+    let mut payload = named_part();
+    payload.extend(declaration("moAlpha_c"));
+    let ctx = test_context();
+    let stream = super::ObjectStream::new(&payload, &[], &ctx);
+    let charge = || {
+        charged_at(
+            ResourceDimension::Entities,
+            "walk SLDPRT object-stream class map",
+            || stream.index().map(|_| ()).unwrap(),
+        )
+        .1
+    };
+    assert!(charge() > 0);
+    assert_eq!(charge(), 0);
 }

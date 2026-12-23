@@ -484,9 +484,71 @@ pub(crate) struct PlaneObject {
     pub(crate) feature: Option<u32>,
 }
 
+/// Counted glyph data in a character format. Coordinates are in native metres.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct GlyphOutline {
+    pub(crate) loop_segment_counts: Vec<u32>,
+    pub(crate) segment_kinds: Vec<u32>,
+    pub(crate) segment_point_counts: Vec<u32>,
+    pub(crate) points: Vec<[f64; 3]>,
+}
+
+impl GlyphOutline {
+    pub(crate) fn closed_loop_count(&self) -> Option<usize> {
+        let mut segment = 0usize;
+        let mut point = 0usize;
+        let mut closed = 0usize;
+        for count in &self.loop_segment_counts {
+            let mut first = None;
+            let mut previous = None;
+            let mut connected = *count != 0;
+            for _ in 0..*count {
+                self.segment_kinds.get(segment)?;
+                let count = usize::try_from(*self.segment_point_counts.get(segment)?).ok()?;
+                if count < 2 {
+                    return None;
+                }
+                let end = point.checked_add(count)?;
+                let points = self.points.get(point..end)?;
+                if points.iter().flatten().any(|value| !value.is_finite()) {
+                    return None;
+                }
+                let start = points[0];
+                if previous.is_some_and(|previous| previous != start) {
+                    connected = false;
+                }
+                first.get_or_insert(start);
+                previous = points.last().copied();
+                point = end;
+                segment += 1;
+            }
+            closed += usize::from(connected && first == previous);
+        }
+        (segment == self.segment_kinds.len()
+            && segment == self.segment_point_counts.len()
+            && point == self.points.len())
+        .then_some(closed)
+    }
+}
+
+/// The placement of one character of a text on a path. Coordinates are in
+/// native metres.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct WalkedCharacter {
+    /// The sketch point its outline points are offsets from.
+    pub(crate) position: [f64; 3],
+    /// The number of outline loops it owns.
+    pub(crate) loops: u32,
+    /// The unit vector at right angles to its baseline.
+    pub(crate) normal: [f64; 3],
+}
+
 /// A `moDimText_c` object the walk read to its end (§2.3).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedText {
+    pub(crate) outline: Arc<GlyphOutline>,
+    /// Its characters, for a text on a path; empty for another text.
+    pub(crate) characters: Vec<WalkedCharacter>,
     /// Where its tag starts.
     pub(crate) at: usize,
     /// The text.
@@ -505,6 +567,7 @@ pub(crate) struct WalkedText {
 /// A `utCharFormat_c` object the walk read (§2.3).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedCharFormat {
+    pub(crate) outline: Arc<GlyphOutline>,
     /// Where its tag starts.
     pub(crate) at: usize,
     /// The font.
@@ -529,6 +592,22 @@ pub(crate) struct WalkedFaceHop {
     pub(crate) fid: u32,
     pub(crate) ts: u32,
     pub(crate) own: Vec<u8>,
+    /// The hop that this one wraps, and its u32 words after it, where it wraps one.
+    pub(crate) wraps: Option<(Box<WalkedFaceHop>, Vec<u32>)>,
+}
+
+impl WalkedFaceHop {
+    /// The `FACE_ID_2001` list of the face that the hop names, with that of the hop it wraps
+    /// after its own words.
+    pub(crate) fn list(&self) -> Option<Vec<u32>> {
+        use crate::resolved_features::hops::{face_id_list, wrapper_list};
+        match &self.wraps {
+            None => face_id_list(&self.class, self.fid, self.ts, &self.own),
+            Some((inner, words)) => {
+                wrapper_list(&self.class, self.fid, self.ts, words, &inner.list()?)
+            }
+        }
+    }
 }
 
 /// One `moFaceRef_c` object read inside an archive walk.
@@ -625,6 +704,15 @@ pub(crate) struct WalkedEndSpec {
     pub(crate) end: usize,
     /// What the end stops at, where it stops at one face or vertex.
     pub(crate) target: Option<WalkedEndTarget>,
+}
+
+/// One `moFromEndSpec_c` object read inside an archive walk whose start type names a face.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WalkedStart {
+    /// Where the u32 start type stands.
+    pub(crate) kind_at: usize,
+    /// The face that the extrusion starts at.
+    pub(crate) target: WalkedEndTarget,
 }
 
 /// The target of an end spec. The identities of a `foreign` target name no feature of this part.
@@ -740,6 +828,8 @@ pub(crate) struct Reader<'b> {
     /// The identity hops that the objects read name, in stream order, each with the position after
     /// the pointer or the hop that names it.
     hop_reads: Vec<(usize, WalkedFaceHop)>,
+    /// Every `moFromEndSpec_c` object read that starts at a face, in stream order.
+    pub(crate) starts: Vec<WalkedStart>,
     /// Indices into `face_refs` associated with each `moCompRefPlane_c` tag
     /// position, including targets reached via `Ptr::Ref`.
     pub(crate) plane_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
@@ -923,6 +1013,7 @@ pub(crate) struct Snapshot {
     end_specs: usize,
     threads: usize,
     hop_reads: usize,
+    starts: usize,
     plane_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
     scoped_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
     strings: SharedMap<HashMap<usize, String>>,
@@ -989,6 +1080,7 @@ impl<'b> Reader<'b> {
             end_specs: Vec::new(),
             threads: Vec::new(),
             hop_reads: Vec::new(),
+            starts: Vec::new(),
             plane_face_refs: SharedMap::default(),
             scoped_face_refs: SharedMap::default(),
             id_reps: SharedMap::default(),
@@ -1104,6 +1196,7 @@ impl<'b> Reader<'b> {
             end_specs: self.end_specs.len(),
             threads: self.threads.len(),
             hop_reads: self.hop_reads.len(),
+            starts: self.starts.len(),
             plane_face_refs: self.plane_face_refs.clone(),
             scoped_face_refs: self.scoped_face_refs.clone(),
             id_reps: self.id_reps.clone(),
@@ -1159,6 +1252,7 @@ impl<'b> Reader<'b> {
         self.end_specs.truncate(snapshot.end_specs);
         self.threads.truncate(snapshot.threads);
         self.hop_reads.truncate(snapshot.hop_reads);
+        self.starts.truncate(snapshot.starts);
         self.plane_face_refs = snapshot.plane_face_refs;
         self.scoped_face_refs = snapshot.scoped_face_refs;
         self.id_reps = snapshot.id_reps;
@@ -2086,7 +2180,53 @@ impl<'b> Reader<'b> {
             fid,
             ts,
             own,
+            wraps: None,
         };
+        self.keep_hop(hop);
+    }
+
+    /// How many hops the walk has read, and how many the open face reference holds.
+    pub(crate) fn hop_marks(&self) -> [usize; 2] {
+        let open = self.active_face_refs.last();
+        [
+            self.hop_reads.len(),
+            open.map_or(0, |(_, _, hops)| hops.len()),
+        ]
+    }
+
+    /// Keep the hop of `class` whose frame holds `ids`, which wraps the hop read since `outer`
+    /// and writes `words` after it. The wrapping hop is the entry of the reference: the hop
+    /// inside it is none.
+    pub(crate) fn note_wrapping_id_rep(
+        &mut self,
+        class: &str,
+        ids: Option<(u32, u32)>,
+        [reads, held]: [usize; 2],
+        words: &[V],
+    ) {
+        let mut inner = self.hop_reads.split_off(reads.min(self.hop_reads.len()));
+        if let Some((_, _, hops)) = self.active_face_refs.last_mut() {
+            hops.truncate(held);
+        }
+        let words = words
+            .iter()
+            .map(|word| word.as_int().and_then(|word| u32::try_from(word).ok()))
+            .collect::<Option<Vec<_>>>();
+        let wraps = match (inner.pop(), words) {
+            (Some((_, hop)), Some(words)) if inner.is_empty() => Some((Box::new(hop), words)),
+            _ => None,
+        };
+        let (fid, ts) = ids.unwrap_or_default();
+        self.keep_hop(WalkedFaceHop {
+            class: class.to_owned(),
+            fid,
+            ts,
+            own: Vec::new(),
+            wraps,
+        });
+    }
+
+    fn keep_hop(&mut self, hop: WalkedFaceHop) {
         if let Some((_, at)) = self.open.last() {
             self.id_reps.insert(*at, hop.clone());
         }
@@ -2154,9 +2294,7 @@ impl<'b> Reader<'b> {
         let first = self.hop_reads.partition_point(|(at, _)| *at <= start);
         self.hop_reads[first..]
             .iter()
-            .map(|(_, hop)| {
-                crate::resolved_features::hops::face_id_list(&hop.class, hop.fid, hop.ts, &hop.own)
-            })
+            .map(|(_, hop)| hop.list())
             .collect()
     }
 
@@ -2416,3 +2554,64 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod glyph_outline_tests {
+    use super::GlyphOutline;
+
+    #[test]
+    fn a_text_outline_checks_each_loop_without_assigning_segment_semantics() {
+        let a = [0.0, 0.0, 0.0];
+        let b = [1.0, 0.0, 0.0];
+        let c = [0.25, 0.25, 0.0];
+        let d = [0.5, 0.25, 0.0];
+        let outline = GlyphOutline {
+            loop_segment_counts: vec![2, 2],
+            segment_kinds: vec![1, 2, 1, 2],
+            segment_point_counts: vec![2, 3, 2, 4],
+            points: vec![
+                a,
+                b,
+                b,
+                [0.5, 1.0, 0.0],
+                a,
+                c,
+                d,
+                d,
+                [0.5, 0.5, 0.0],
+                [0.25, 0.5, 0.0],
+                c,
+            ],
+        };
+        assert_eq!(outline.closed_loop_count(), Some(2));
+        let shared = std::sync::Arc::new(outline);
+        assert!(std::sync::Arc::ptr_eq(&shared, &shared.clone()));
+        let mut open = shared.as_ref().clone();
+        open.points[4] = b;
+        assert_eq!(open.closed_loop_count(), Some(1));
+        open.points.pop();
+        assert_eq!(open.closed_loop_count(), None);
+    }
+
+    #[test]
+    fn a_rotated_text_outline_preserves_loop_connectivity() {
+        let a = [3.0, 4.0, 0.0];
+        let b = [3.0, 5.0, 0.0];
+        let outline = GlyphOutline {
+            loop_segment_counts: vec![2],
+            segment_kinds: vec![1, 2],
+            segment_point_counts: vec![2, 3],
+            points: vec![a, b, b, [2.0, 5.0, 0.0], a],
+        };
+        assert_eq!(outline.closed_loop_count(), Some(1));
+        let mut invalid = outline.clone();
+        invalid.points[3][0] = f64::NAN;
+        assert_eq!(invalid.closed_loop_count(), None);
+        let mut surplus = outline.clone();
+        surplus.points.push(a);
+        assert_eq!(surplus.closed_loop_count(), None);
+        let mut disconnected = outline;
+        disconnected.points[2] = a;
+        assert_eq!(disconnected.closed_loop_count(), Some(0));
+    }
+}

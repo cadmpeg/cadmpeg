@@ -81,6 +81,7 @@ pub(in crate::design_v11) fn work_plane(record: u32) -> DesignParameterScope {
         .try_into()
         .unwrap(),
     );
+    plane.work_plane_frame_mut().unwrap().work_plane_entity = record.checked_sub(1);
     plane
 }
 
@@ -1615,6 +1616,7 @@ fn face_at(slot: i64, z: f64) -> DesignInputEntity {
             ..Witness::default()
         },
         reversed: false,
+        plain_edge: false,
     }
 }
 
@@ -1734,6 +1736,7 @@ pub(in crate::design_v11) fn edge_at(slot: i64, interior: FinitePoint3) -> Desig
             ..Witness::default()
         },
         reversed: false,
+        plain_edge: false,
     }
 }
 
