@@ -186,6 +186,9 @@ pub(crate) struct Projected {
     /// The features whose operation states operand fields in native terms
     /// alone and that no pick resolution has cleared yet.
     pub(crate) native_incomplete: BTreeSet<FeatureId>,
+    /// Merged `Records` retained for archive-member stored-state projection so
+    /// the caller does not reload the merged namespace a second time.
+    pub(crate) loaded_records: Option<records::Records>,
 }
 
 /// Restate `feature.definition-incomplete` in `losses` once pick resolution
@@ -260,15 +263,15 @@ pub(crate) fn project_with_states(
     if depth < DecodeDepth::Design {
         return Ok(Projected::default());
     }
-    let mut merged;
+    let mut merged_records: Option<records::Records> = None;
     let records = match (src_records, ir.native.own(token)) {
         (Some(records), _) => records,
         (None, Some(namespace)) => {
-            merged = Records::load(ctx, namespace)?;
+            let mut loaded = Records::load(ctx, namespace)?;
             if let Some(slots) = root_body_slots {
-                merged.body_slots.merge_mapped(slots, str::to_owned);
+                loaded.body_slots.merge_mapped(slots, str::to_owned);
             }
-            &mut merged
+            merged_records.insert(loaded)
         }
         (None, None) => return Ok(Projected::default()),
     };
@@ -906,7 +909,9 @@ pub(crate) fn project_with_states(
         }
         (Some(root), Some(walk)) => {
             drop(tails);
-            drop_pre_state_records(records);
+            if !retain_member_scopes {
+                drop_pre_state_records(records);
+            }
             if let Some(sketches) = src_sketches {
                 *sketches = crate::design::sketches::Sketches::default();
             }
@@ -991,6 +996,7 @@ pub(crate) fn project_with_states(
         pose_gap,
         incomplete,
         native_incomplete,
+        loaded_records: retain_member_scopes.then_some(merged_records).flatten(),
     })
 }
 
@@ -1317,7 +1323,13 @@ fn joint_inputs<'a>(
         .filter(|scope| joined.contains(scope.id.as_str()))
         .filter_map(|scope| {
             let stream = crate::ids::native_stream(&scope.id)?;
-            let rigid = crate::design::assembly::rigid_as_built_kind(scope);
+            let rigid = crate::design::assembly::rigid_as_built_kind(
+                scope,
+                crate::design::decode::joint_motion::joint_record_version(
+                    scope,
+                    &records.design_types,
+                ),
+            );
             let group = rigid.is_some_and(crate::design::assembly::RigidAsBuilt::is_group);
             let motions = crate::design::assembly::scope_joint_motions(
                 scope,

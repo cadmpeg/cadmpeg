@@ -19,6 +19,7 @@ use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::Exactness;
 
 mod bend;
+mod bend_radius;
 mod contour;
 
 const EDGES: DesignOperandRole = DesignOperandRole::BODIES_B;

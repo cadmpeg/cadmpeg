@@ -204,6 +204,10 @@ record, the `objects` arena, and the `entries` records that a model asset names;
 states this. Its native validation checks object identity and dependencies and the digests of the
 kept entries.
 
+A `Design` decode whose caller reads no `fcstd` records keeps the same records, and each `properties`
+record that the model or the stub of a given-up part names. A decode that keeps no
+`physical_ledger` names the `document` record as the container of an archive entry that it gives up.
+
 Serialized Python and extension payloads are inert bytes. Reading, inspecting, validating,
 diffing, and exporting never executes or imports them.
 
