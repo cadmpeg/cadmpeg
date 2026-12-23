@@ -1556,6 +1556,8 @@ pub(crate) enum F3dLossCode {
     TsplineRadialMapUnresolved,
     /// Edges of `100edges` in a cage whose end conditions are not `SUBD_CREASES` are read as creases, or vertices of `100verts` in such a cage or with fewer than two crease edges are read as corners.
     TsplineSharpListAssumed,
+    /// Control vertices of a T-spline cage have a rational weight, which the neutral cage does not state.
+    TsplineVertexWeightUntransferred,
     /// The document was read with a grammar its own declarations do not select.
     SourceDialectUnverified,
     /// Export omits records named by the counted loss message.
@@ -2683,6 +2685,7 @@ impl F3dLossCode {
             Self::TsplineRecordUntyped => "tspline.record-untyped",
             Self::TsplineRadialMapUnresolved => "tspline.radial-map-unresolved",
             Self::TsplineSharpListAssumed => "tspline.sharp-list-assumed",
+            Self::TsplineVertexWeightUntransferred => "tspline.vertex-weight-untransferred",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::WriterAppearancePropertiesOmitted => "writer.appearance-properties-omitted",
             Self::WriterProceduralReduced => "writer.procedural-reduced",
@@ -3467,6 +3470,7 @@ impl F3dLossCode {
             | Self::TsplineRecordUntyped
             | Self::TsplineRadialMapUnresolved
             | Self::TsplineSharpListAssumed
+            | Self::TsplineVertexWeightUntransferred
             | Self::SourceDialectUnverified
             | Self::KernelDialectUnverified
             | Self::KernelCarrierUnparseable
@@ -4216,6 +4220,7 @@ impl F3dLossCode {
             | Self::GeometryNotTransferred
             | Self::MeshOnlyDesignUntransferred
             | Self::DesignRecordsUntransferred
+            | Self::TsplineVertexWeightUntransferred
             | Self::SketchCurveUndecoded => LossTaxonomy::GeometryNotTransferred,
             Self::MeshContainerUnjoined | Self::MeshContainerMissing | Self::MeshBodyUnjoined => {
                 LossTaxonomy::AssetNotTransferred
@@ -5090,6 +5095,7 @@ mod tests {
                 "tspline.record-untyped",
                 "tspline.radial-map-unresolved",
                 "tspline.sharp-list-assumed",
+                "tspline.vertex-weight-untransferred",
                 "source.dialect-unverified",
                 "writer.appearance-properties-omitted",
                 "writer.procedural-reduced",

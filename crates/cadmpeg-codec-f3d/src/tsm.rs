@@ -27,6 +27,7 @@ pub(crate) mod user_knots;
 pub(crate) const ENTRY_MARKER: &str = "/TSplines.BlobParts/";
 const CAGE_COORDINATE_SCALE: f64 = 10.0;
 const SYMMETRY_FRAME_EPS: f64 = 1.0e-9;
+const UNIT_GRIP_WEIGHT_EPS: f64 = 1.0e-12;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct HalfEdgeId(usize);
@@ -128,6 +129,12 @@ struct GripPoint {
     weight: PositiveReal,
 }
 
+impl GripPoint {
+    fn is_weighted(self) -> bool {
+        (self.weight.get() - 1.0).abs() > UNIT_GRIP_WEIGHT_EPS
+    }
+}
+
 #[derive(Clone, Copy)]
 enum GripVertexMarker {
     Primary(usize),
@@ -181,6 +188,12 @@ pub(crate) fn decode(
                     losses.push(F3dLossCode::TsplineSharpListAssumed.note(format!(
                         "T-spline cage {}: {} edge(s) listed only by 100edges are read as creases and {} vertex(es) listed by 100verts are read as corners.",
                         entry.name, parsed.assumed_crease_edges, parsed.assumed_corner_vertices
+                    )));
+                }
+                if parsed.weighted_vertices != 0 {
+                    losses.push(F3dLossCode::TsplineVertexWeightUntransferred.note(format!(
+                        "T-spline cage {}: {} control vertex(es) have a rational weight that the neutral cage does not state.",
+                        entry.name, parsed.weighted_vertices
                     )));
                 }
                 cages.push(parsed.surface);
@@ -282,6 +295,7 @@ struct ParsedCage {
     unresolved_radial_pairs: usize,
     assumed_crease_edges: usize,
     assumed_corner_vertices: usize,
+    weighted_vertices: usize,
 }
 
 #[derive(Debug)]
@@ -1559,6 +1573,7 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
     };
 
     let mut vertex_points = BTreeMap::new();
+    let mut weighted_vertices = 0;
     if grip_vertices.is_empty() {
         if grip_points.len() != vertex_live.len() {
             return Err(malformed(name, "positional grip vertex map is incomplete"));
@@ -1566,6 +1581,7 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
         for (slot, point) in grip_points.iter().enumerate() {
             if let (true, Some(point)) = (vertex_live[slot], point) {
                 let vertex = vertex_of(slot)?;
+                weighted_vertices += usize::from(point.is_weighted());
                 vertex_points.insert(vertex, point.point);
             }
         }
@@ -1578,6 +1594,7 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
             if vertex_points.contains_key(&vertex) {
                 return Err(malformed(name, "primary grip vertex map is inconsistent"));
             }
+            weighted_vertices += usize::from(point.is_weighted());
             vertex_points.insert(vertex, point.point);
         }
     }
@@ -1752,6 +1769,7 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
         unresolved_radial_pairs,
         assumed_crease_edges,
         assumed_corner_vertices,
+        weighted_vertices,
     })
 }
 
@@ -1839,6 +1857,20 @@ ec 0 0\nec 1 0\nec 2 0\nec 3 0\n";
         );
         let cage = parse_cage(source.as_bytes()).expect("quad cage");
         assert_quad(&cage.surface);
+    }
+
+    #[test]
+    fn counts_vertices_whose_primary_grip_has_a_rational_weight() {
+        let map = "0m odd-grip-map\n0m gvp 0\n0m gvp 1\n0m gvp 2\n0m gvp 3\n";
+        for map in ["", map] {
+            let source = format!(
+                "#TS0200\n{QUAD_TOPOLOGY}{map}\
+                 0g 0 0 0 0.5\n0g 1 0 0 0.999999999999999889\n0g 1 1 0 1\n0g 0 1 0 2\n"
+            );
+            let cage = parse_cage(source.as_bytes()).expect("quad cage");
+            assert_eq!(cage.weighted_vertices, 2);
+            assert_quad(&cage.surface);
+        }
     }
 
     #[test]
