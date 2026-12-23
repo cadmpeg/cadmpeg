@@ -39,6 +39,7 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 
+pub(crate) mod current_members;
 mod pattern_profile;
 
 /// The class of a feature stored as a part function.
@@ -288,6 +289,29 @@ fn sketch_entities(curves: Vec<ListedCurve>) -> (Vec<SketchEntity<Planar>>, usiz
     (entities, shared.len())
 }
 
+/// The curves of `members` that the sketch of `profile` states, in the order
+/// of their identities, which is the order of the document.
+pub(crate) fn written_members(
+    ir: &CadIr,
+    profile: u32,
+    members: impl Iterator<Item = u32>,
+) -> Vec<u32> {
+    let keys = members
+        .flat_map(|member| {
+            [false, true].map(|per_profile| (entity_id(profile, member, per_profile), member))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let sketch = sketch_id(profile);
+    let written = ir
+        .design
+        .sketch_entities
+        .iter()
+        .filter(|entity| entity.sketch == sketch)
+        .filter_map(|entity| keys.get_key_value(&entity.id))
+        .collect::<BTreeMap<_, _>>();
+    written.into_values().copied().collect()
+}
+
 /// Three consecutive `f64` at `at`.
 fn vector(bytes: &[u8], at: usize) -> Option<Vector3> {
     Some(Vector3::new(
@@ -478,6 +502,8 @@ struct Profile {
     assumed_empty: usize,
     /// Entries that name a deleted object.
     deleted: usize,
+    /// The stated curves that only the second member table names.
+    current: BTreeSet<u32>,
     polynomial_assumed: usize,
     /// Arcs whose direction byte holds neither known value.
     direction_assumed: usize,
@@ -523,10 +549,10 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         .object(id)
         .ok_or_else(|| "the cluster holds no such object".to_owned())?;
     let inline = pattern_profile::members(types, &object);
-    let (frame, ids, extended_members, pattern_sources) = if let Some(ids) = inline {
+    let (frame, ids, extended_members, pattern_sources, replacements) = if let Some(ids) = inline {
         let frame = pattern_profile::frame(&object, ids.len())?;
         let sources = pattern_profile::source_profiles(cluster, types, &ids);
-        (frame, ids, false, Some(sources))
+        (frame, ids, false, Some(sources), BTreeMap::new())
     } else {
         match types.class_name(object.form, object.flags) {
             Some(PROFILE_CLASS) => {}
@@ -536,7 +562,8 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         let frame = frame(object.bytes).ok_or_else(|| "its frame does not read".to_owned())?;
         let (list, extended) = profile_list(cluster, types, &object)?;
         let ids = member_ids(&list).ok_or_else(|| "its member list does not read".to_owned())?;
-        (frame, ids, extended, None)
+        let replacements = current_members::replacements(cluster, types, &list, &ids);
+        (frame, ids, extended, None, replacements)
     };
     let mut profile = Profile {
         frame,
@@ -545,6 +572,7 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         unread: 0,
         assumed_empty: 0,
         deleted: 0,
+        current: BTreeSet::new(),
         polynomial_assumed: 0,
         direction_assumed: 0,
         extended_members,
@@ -554,10 +582,14 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         pattern_sources,
     };
     let mut seen = BTreeSet::new();
-    for member_id in ids {
-        if member_id == NO_MEMBER {
+    let mut null_entries = Vec::new();
+    for (index, stored) in ids.into_iter().enumerate() {
+        let replacement = replacements.get(&index).copied();
+        if stored == NO_MEMBER {
+            null_entries.extend(replacement);
             continue;
         }
+        let member_id = replacement.unwrap_or(stored);
         if member_id == ASSUMED_EMPTY_MEMBER {
             profile.assumed_empty += 1;
             continue;
@@ -581,10 +613,29 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
                 {
                     profile.direction_assumed += 1;
                 }
+                if replacement.is_some() {
+                    profile.current.insert(member_id);
+                }
                 profile.curves.push((member_id, curve));
             }
             Member::Keypoint | Member::Other => profile.unstated += 1,
             Member::Unread => profile.unread += 1,
+        }
+    }
+    for member_id in null_entries {
+        if !seen.insert(member_id) {
+            continue;
+        }
+        // A null entry can name the axis line, which bounds the region only
+        // where it closes the profile.
+        match member(cluster, types, member_id) {
+            Member::Curve(curve @ PlanarCurve::Line { .. })
+                if current_members::joins_free_ends(&profile.curves, &curve) =>
+            {
+                profile.current.insert(member_id);
+                profile.curves.push((member_id, curve));
+            }
+            _ => profile.unstated += 1,
         }
     }
     Ok(profile)
@@ -953,6 +1004,14 @@ pub(crate) fn project(
                     "profile object {profile_id:#x} has {} member entries whose objects are in the \
                      free list of the space map; they are read as deleted members",
                     profile.deleted
+                )));
+            }
+            if !profile.current.is_empty() {
+                losses.push(SolidEdgeLossCode::SketchCurrentMemberAssumed.note(format!(
+                    "profile object {profile_id:#x} has {} member entries that name no profile \
+                     item; the curves at the same entries of the second member table are read as \
+                     the members",
+                    profile.current.len()
                 )));
             }
             if profile.direction_assumed > 0 {
