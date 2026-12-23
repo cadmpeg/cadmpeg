@@ -258,9 +258,9 @@ fn travel_direction(read: &ReadExtrude, stating: &Stating<'_>) -> Option<Vector3
 }
 
 /// The plane end `plane` moved by `offset` along `travel`, the direction of its
-/// side. `FreeCAD` moves the end along that direction, and the plane moves so
-/// where it faces along or against it. Elsewhere the plane stays and the offset
-/// is not stated.
+/// side. `FreeCAD` moves the end along that direction, so the plane moves by the
+/// share of the offset along its normal. `offset` drives that distance only where
+/// the plane faces along or against the direction.
 fn offset_plane(
     mut plane: Construction<kinds::Plane>,
     offset: Length,
@@ -276,14 +276,14 @@ fn offset_plane(
         .and_then(|(value, travel)| {
             let normal = Vector3::from(value.normal);
             let cosine = normal.dot(travel);
-            if (cosine.abs() - 1.0).abs() >= PROFILE_NORMAL_PARALLEL_TOLERANCE {
-                return None;
-            }
+            let facing = (cosine.abs() - 1.0).abs() < PROFILE_NORMAL_PARALLEL_TOLERANCE;
             // The distance of the `Offset` input is along the normal.
-            let along = if cosine < 0.0 {
-                offset.negated()
-            } else {
-                offset
+            let along = match (facing, cosine < 0.0) {
+                (true, false) => offset,
+                (true, true) => offset.negated(),
+                // An end cannot lie on a plane that holds the direction of its side.
+                (false, _) if cosine.abs() < PROFILE_NORMAL_PARALLEL_TOLERANCE => return None,
+                (false, _) => Length::new(offset.get() * cosine)?,
             };
             let origin = FinitePoint3::new(value.origin.get().translated(normal, along.get()))?;
             Some((
@@ -292,19 +292,21 @@ fn offset_plane(
                     ..value.clone()
                 },
                 along,
+                facing,
             ))
         });
     match (moved, plane.inputs.as_mut_slice()) {
-        (Some((value, along)), [input]) => {
+        (Some((value, along, facing)), [input]) => {
             input.role = input.role.take().map(|mut role| {
                 role.relation = Relation::Offset;
                 role
             });
-            input.value = Some(ScalarDimension::Length(stating.dimension(
-                name,
-                along,
-                along.get(),
-            )));
+            input.value = Some(ScalarDimension::Length(if facing {
+                stating.dimension(name, along, along.get())
+            } else {
+                dropped.push("the property that drives the offset from a tilted plane");
+                Dimension::Literal(along)
+            }));
             plane.resolved = Some(value);
         }
         _ => dropped.push("termination offset"),
