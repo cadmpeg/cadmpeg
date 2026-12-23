@@ -630,6 +630,26 @@ pub(crate) fn function_span(object: &Object<'_>) -> Option<(String, usize)> {
     Some((String::from_utf8(name.to_vec()).ok()?, end))
 }
 
+/// The offset after the one occurrence of `name` in `bytes` that follows its
+/// own `u32` byte count. `name` includes its zero byte. `None` where the bytes
+/// hold no counted occurrence or more than one.
+pub(crate) fn counted_name_end(bytes: &[u8], name: &[u8]) -> Option<usize> {
+    let mut ends = bytes
+        .windows(name.len())
+        .enumerate()
+        .filter_map(|(at, value)| {
+            (value == name
+                && at
+                    .checked_sub(4)
+                    .and_then(|start| View::u32_le_at(bytes, start))
+                    .and_then(|count| usize::try_from(count).ok())
+                    == Some(name.len()))
+            .then_some(at + name.len())
+        });
+    let end = ends.next()?;
+    ends.next().is_none().then_some(end)
+}
+
 /// The operation family of a function name. The families are the decoder's
 /// reading of each function: a protrusion and a cutout extrude, a thin wall
 /// shells, and a base tab and a flange are sheet-metal features.
@@ -1351,6 +1371,9 @@ pub(crate) fn project<'a>(
         if one_design_body {
             let record = crate::body_records::sole_design_body(&cluster, &types);
             crate::body_targets::project(&listed, record.as_ref(), ir, losses);
+            if crate::body_records::older::stores_no_record(&cluster, &types) {
+                crate::body_targets::unrecorded::project(&listed, ir, losses);
+            }
         }
     }
     let pending = ir
