@@ -189,9 +189,11 @@ fn unfold(
     );
     let rule_record_index = rule.map(|(index, _)| index);
     let rule_reference_assumed = rule.is_some_and(|(_, assumed)| assumed);
-    let rule_material_scalar = rule_record_index.and_then(|rule| {
-        rule_values(bytes, records, types, rule).map(|values| values.material_scalar)
-    });
+    let values = rule_record_index.and_then(|rule| rule_values(bytes, records, types, rule));
+    let rule_values_assumed = values
+        .as_ref()
+        .is_some_and(|values| values.assumed && values.k_factor.is_some());
+    let rule_k_factor = values.and_then(|values| values.k_factor);
     Some(DesignUnfoldOperation {
         control,
         prefix_end: u64_from_index(view.position()),
@@ -201,7 +203,8 @@ fn unfold(
         stationary_group,
         rule_record_index,
         rule_reference_assumed,
-        rule_material_scalar,
+        rule_values_assumed,
+        rule_k_factor,
     })
 }
 

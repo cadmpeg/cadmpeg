@@ -41,12 +41,15 @@ pub(crate) struct DesignUnfoldOperation {
     pub(crate) rule_record_index: Option<u32>,
     #[serde(default)]
     pub(crate) rule_reference_assumed: bool,
+    /// Whether the K factor comes from a version-0 rule.
+    #[serde(default)]
+    pub(crate) rule_values_assumed: bool,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_rule_material_scalar"
+        deserialize_with = "deserialize_rule_k_factor"
     )]
-    pub(crate) rule_material_scalar: Option<Located<FiniteReal>>,
+    pub(crate) rule_k_factor: Option<Located<FiniteReal>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -61,9 +64,9 @@ pub(crate) struct DesignRefoldOperation {
 
 cadmpeg_core::named_optional_field!(deserialize_rule_record_index, u32, "rule_record_index");
 cadmpeg_core::named_optional_field!(
-    deserialize_rule_material_scalar,
+    deserialize_rule_k_factor,
     Located<FiniteReal>,
-    "rule_material_scalar"
+    "rule_k_factor"
 );
 
 rewrite_native_scalar!(DesignBendOperation);
@@ -137,7 +140,8 @@ impl DesignUnfoldOperation {
                     .values()
                     .any(|member| member == index)
             })
-            && (self.rule_material_scalar.is_none() || self.rule_record_index.is_some())
+            && (self.rule_k_factor.is_none() || self.rule_record_index.is_some())
+            && (!self.rule_values_assumed || self.rule_k_factor.is_some())
             && (!self.rule_reference_assumed || self.rule_record_index.is_some())
     }
 }

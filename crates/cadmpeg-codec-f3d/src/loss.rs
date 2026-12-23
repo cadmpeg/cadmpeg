@@ -63,7 +63,7 @@ pub(crate) enum F3dLossCode {
     ContourVectorOwnerDistanceRoleAssumed,
     ContourOwnerVectorDirectionAssumed,
     ContourSettingsRuleReferenceAssumed,
-    ContourRuleFirstRadiusAssumed,
+    ContourRuleRadiusAssumed,
     ContourMaterialScalarFactorAssumed,
     /// No `AssetSettings` record that the decoder reads names a unit system
     /// whose display length unit it reads, and the `Custom` system of the
@@ -125,6 +125,10 @@ pub(crate) enum F3dLossCode {
     /// A typed-reference dimension frame states a relation other than the
     /// kept relation of its parameter, and the companion relation is kept.
     DimensionCompanionRelationAssumed,
+    /// A typed-reference dimension frame states one relation of a parameter
+    /// that has a repeated relation of equal measures, and the relation of
+    /// the frame is stated.
+    DimensionFrameRelationAssumed,
     /// A whole-body reference tail has no admitted standard reference-run frame.
     BodyReferenceTailUntyped,
     BodyRecipeSerializationFormAssumed,
@@ -575,6 +579,10 @@ pub(crate) enum F3dLossCode {
     /// no resolved rule states a thickness that gives a finite length.
     SheetThicknessUnruled,
     SheetMetalRuleControlsNative,
+    /// The bend radius and K factor of a version-0 sheet-metal rule, or the thickness of a rule of a version above 1, are read from the version-1 places.
+    SheetMetalRuleValuesAssumed,
+    /// The scalar of a flange or hem scope differs from the thickness of its sheet-metal rule.
+    SheetMetalScopeScalarNotThickness,
     /// Base flanges with a read operation frame and no admitted side bytes project the Forward material side.
     BaseFlangeSideAssumed,
     /// Decoded feature scopes have no neutral construction-history feature.
@@ -1203,6 +1211,10 @@ pub(crate) enum F3dLossCode {
     FeatureLoftListsUnresolved,
     /// A `Loft` projects the one role-`0x7` group of its rail list as a rail.
     FeatureLoftRailRoleAssumed,
+    /// The merge flag of a four-flag `Loft` scope is read at the place that scope type version 9 gives it, in another version.
+    FeatureLoftMergeFlagAssumed,
+    /// The end conditions of a `Loft` scope are read at the place that scope type version 9 gives them, in another version.
+    FeatureLoftEndConditionAssumed,
     /// A `Loft` section stays native because its selection is ambiguous across multiple loops or branches in its input state.
     FeatureLoftSectionAmbiguous,
     /// A `Loft` section stays native because its operand does not resolve in its input state.
@@ -1581,7 +1593,7 @@ impl F3dLossCode {
             Self::ContourSettingsRuleReferenceAssumed => {
                 "feature.contour-settings-rule-reference-assumed"
             }
-            Self::ContourRuleFirstRadiusAssumed => "feature.contour-rule-first-radius-assumed",
+            Self::ContourRuleRadiusAssumed => "feature.contour-rule-radius-assumed",
             Self::ContourMaterialScalarFactorAssumed => {
                 "feature.contour-material-scalar-factor-assumed"
             }
@@ -1631,6 +1643,7 @@ impl F3dLossCode {
             Self::DimensionCompanionUntyped => "dimension.companion-untyped",
             Self::DimensionPairedFlagAssumed => "dimension.paired-flag-assumed",
             Self::DimensionCompanionRelationAssumed => "dimension.companion-relation-assumed",
+            Self::DimensionFrameRelationAssumed => "dimension.frame-relation-assumed",
             Self::BodyReferenceTailUntyped => "body-reference.tail-untyped",
             Self::BodyRecipeSerializationFormAssumed => "body-recipe.serialization-form-assumed",
             Self::PlacementConstructionUntyped => "placement.construction-untyped",
@@ -1917,6 +1930,10 @@ impl F3dLossCode {
             Self::ThreadConstructionUnresolved => "feature.thread-construction-unresolved",
             Self::SheetThicknessUnruled => "feature.sheet-thickness-unruled",
             Self::SheetMetalRuleControlsNative => "feature.sheet-metal-rule-controls-native",
+            Self::SheetMetalRuleValuesAssumed => "feature.sheet-metal-rule-values-assumed",
+            Self::SheetMetalScopeScalarNotThickness => {
+                "feature.sheet-metal-scope-scalar-not-thickness"
+            }
             Self::BaseFlangeSideAssumed => "feature.base-flange-side-assumed",
             Self::EmbossControlsNative => "feature.emboss-controls-native",
             Self::FeatureShellAuxiliaryReferencesNative => {
@@ -2360,6 +2377,8 @@ impl F3dLossCode {
             Self::FeatureLoftSettingsAssumed => "feature.loft-settings-assumed",
             Self::FeatureLoftListsUnresolved => "feature.loft-lists-unresolved",
             Self::FeatureLoftRailRoleAssumed => "feature.loft-rail-role-assumed",
+            Self::FeatureLoftMergeFlagAssumed => "feature.loft-merge-flag-assumed",
+            Self::FeatureLoftEndConditionAssumed => "feature.loft-end-condition-assumed",
             Self::FeatureLoftSectionAmbiguous => "feature.loft-section-ambiguous",
             Self::FeatureLoftSectionUnresolved => "feature.loft-section-unresolved",
             Self::FeatureLoftPointUnresolved => "feature.loft-point-unresolved",
@@ -2603,13 +2622,15 @@ impl F3dLossCode {
             | Self::ContourVectorOwnerDistanceRoleAssumed
             | Self::ContourOwnerVectorDirectionAssumed
             | Self::ContourSettingsRuleReferenceAssumed
-            | Self::ContourRuleFirstRadiusAssumed
+            | Self::ContourRuleRadiusAssumed
             | Self::ContourMaterialScalarFactorAssumed
             | Self::ContourInlineThicknessAssumed
             | Self::ContourDistanceDatabaseUnitAssumed
             | Self::ContourCachedOwnerDistanceAssumed
             | Self::UnfoldAllBendsFlagAssumed
             | Self::UnfoldMaterialScalarFactorAssumed
+            | Self::SheetMetalRuleValuesAssumed
+            | Self::SheetMetalScopeScalarNotThickness
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
@@ -2732,6 +2753,7 @@ impl F3dLossCode {
             | Self::SketchFixedLineAssumed
             | Self::DimensionPairedFlagAssumed
             | Self::DimensionCompanionRelationAssumed
+            | Self::DimensionFrameRelationAssumed
             | Self::SketchOriginAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
@@ -3176,6 +3198,8 @@ impl F3dLossCode {
             | Self::FeatureLoftSettingsAssumed
             | Self::FeatureLoftListsUnresolved
             | Self::FeatureLoftRailRoleAssumed
+            | Self::FeatureLoftMergeFlagAssumed
+            | Self::FeatureLoftEndConditionAssumed
             | Self::FeatureLoftSectionAmbiguous
             | Self::FeatureLoftSectionUnresolved
             | Self::FeatureLoftPointUnresolved
@@ -3335,13 +3359,15 @@ impl F3dLossCode {
             | Self::ContourVectorOwnerDistanceRoleAssumed
             | Self::ContourOwnerVectorDirectionAssumed
             | Self::ContourSettingsRuleReferenceAssumed
-            | Self::ContourRuleFirstRadiusAssumed
+            | Self::ContourRuleRadiusAssumed
             | Self::ContourMaterialScalarFactorAssumed
             | Self::ContourInlineThicknessAssumed
             | Self::ContourDistanceDatabaseUnitAssumed
             | Self::ContourCachedOwnerDistanceAssumed
             | Self::UnfoldAllBendsFlagAssumed
             | Self::UnfoldMaterialScalarFactorAssumed
+            | Self::SheetMetalRuleValuesAssumed
+            | Self::SheetMetalScopeScalarNotThickness
             | Self::UnfoldSettingsRuleReferenceAssumed => LossTaxonomy::FeatureHistoryRetained,
             Self::SettingsLengthUnitCustomAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::SettingsLengthUnitRecordZeroAssumed => LossTaxonomy::DecodeDiagnostic,
@@ -3393,6 +3419,7 @@ impl F3dLossCode {
             | Self::SketchFixedLineAssumed
             | Self::DimensionPairedFlagAssumed
             | Self::DimensionCompanionRelationAssumed
+            | Self::DimensionFrameRelationAssumed
             | Self::SketchOriginAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
@@ -3838,6 +3865,8 @@ impl F3dLossCode {
             | Self::FeatureLoftSettingsAssumed
             | Self::FeatureLoftListsUnresolved
             | Self::FeatureLoftRailRoleAssumed
+            | Self::FeatureLoftMergeFlagAssumed
+            | Self::FeatureLoftEndConditionAssumed
             | Self::FeatureLoftSectionAmbiguous
             | Self::FeatureLoftSectionUnresolved
             | Self::FeatureLoftPointUnresolved
@@ -4141,7 +4170,7 @@ mod tests {
                 "feature.contour-vector-owner-distance-role-assumed",
                 "feature.contour-owner-vector-direction-assumed",
                 "feature.contour-settings-rule-reference-assumed",
-                "feature.contour-rule-first-radius-assumed",
+                "feature.contour-rule-radius-assumed",
                 "feature.contour-material-scalar-factor-assumed",
                 "settings.length-unit-custom-assumed",
                 "settings.length-unit-record-zero-assumed",
@@ -4177,6 +4206,7 @@ mod tests {
                 "dimension.companion-untyped",
                 "dimension.paired-flag-assumed",
                 "dimension.companion-relation-assumed",
+                "dimension.frame-relation-assumed",
                 "body-reference.tail-untyped",
                 "body-recipe.serialization-form-assumed",
                 "placement.construction-untyped",
@@ -4384,6 +4414,8 @@ mod tests {
                 "feature.box-support-flags-assumed",
                 "feature.sheet-thickness-unruled",
                 "feature.sheet-metal-rule-controls-native",
+                "feature.sheet-metal-rule-values-assumed",
+                "feature.sheet-metal-scope-scalar-not-thickness",
                 "feature.base-flange-side-assumed",
                 "feature.scope-unprojected",
                 "feature.point-direction-inputs-unrepresented",
@@ -4687,6 +4719,8 @@ mod tests {
                 "feature.loft-settings-assumed",
                 "feature.loft-lists-unresolved",
                 "feature.loft-rail-role-assumed",
+                "feature.loft-merge-flag-assumed",
+                "feature.loft-end-condition-assumed",
                 "feature.loft-section-ambiguous",
                 "feature.loft-section-unresolved",
                 "feature.loft-point-unresolved",
