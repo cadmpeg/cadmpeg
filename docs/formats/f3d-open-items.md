@@ -4806,15 +4806,13 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Note.** When the distinct members of the one selection group of an Extrude match no Sketch point, Sketch curve, or history binding and outnumber the atomic regions of the line, arc, and circle curves of a Sketch with non-construction text, the decoder takes the excess members as glyph picks. When the member count equals the count of non-whitespace characters of the Sketch text, the profile names the text entities and the decoder reports `feature.profile-text-glyphs-assumed`. Otherwise a Sketch with one profile loop selects that loop, any other Sketch keeps the group as a native selection within the Sketch, and the decoder reports `feature.profile-text-glyphs-native`. A Sketch with text and exactly one profile loop resolves to that loop when the distinct members are at most its atomic regions.
 
-### DR-920. Scene slot of a tessellated mesh body
+### DR-920. Scene node of a tessellated mesh body
 
-**Question.** What does the Scene-node slot of a `MeshTessellate` produced body name, and which Scene node displays the body?
+**Question.** Which Scene node displays the mesh body that a `MeshTessellate` produces?
 
-**Known.** The slot names a record of type `4912A0EC-8A3D-4FE2-9F0F-A5C2CB493A07`, base-type GUID `804A1AC8-DCA8-4204-AED5-1E64BE8B7CAB`, type version `0`, and add-in name `Scene`. Each record is 95 bytes: its indexed header, 34 zero bytes, byte `01`, six f64 values, and byte `01`, the form of the Scene-state record. The six values are the maximum and minimum corners of the body in centimetres. The Scene nodes of type `702B9CD2-537C-429E-8CC4-22BEEEB98C37` are as many as the source bodies. Fusion 2706.1.17 saved the produced bodies in this form.
+**Known.** The Scene slot of the body names a Scene state of its own (`f3d.md` §3.1), and the body joins its mesh without a Scene node. A design with a `MeshTessellate` has as many Scene nodes of type `702B9CD2-537C-429E-8CC4-22BEEEB98C37` as source bodies.
 
-**Need.** A mesh import saved by Fusion 2706.1.17, and a `MeshTessellate` feature saved by an earlier Fusion version.
-
-**Note.** `f3d.md` §3.1 registers `4912A0EC-8A3D-4FE2-9F0F-A5C2CB493A07` and projects `MeshTessellate` itself as native (leaving source and produced bodies unbound with `feature.native-value-omitted`). The mesh graph requires a Scene node in that slot; `design/decode/mesh.rs` does not parse `4912A0EC`, and the decoder gives up the `.paramesh` entries of such a design with `decode/record.undecoded`.
+**Need.** A stored reference between a Scene node and a produced body, or a design in which one produced body is hidden and the others are shown.
 
 ### DR-1074. Visible bodies named by Remove Body scopes
 
