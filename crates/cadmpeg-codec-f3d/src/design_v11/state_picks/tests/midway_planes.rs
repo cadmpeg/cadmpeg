@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::loft_sections::{edge_identity_operand, vertex_operand};
 use super::*;
+use crate::design_v11::body::tests::entity;
+use crate::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_ir::design::construction::kinds::Plane;
 use cadmpeg_ir::design::construction::{Construction, InputReference};
 use cadmpeg_ir::design::ops::datum::DatumElement;
@@ -441,16 +444,106 @@ fn a_face_that_another_state_stores_on_another_plane_proves_nothing() {
     }));
 }
 
+/// The first surface of `evaluation` loses its readable geometry.
+fn unread_surface(evaluation: &mut Evaluation) {
+    let records = &mut evaluation.content.as_mut().unwrap().delta.records;
+    records.surfaces[0].geometry =
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
+}
+
 #[test]
-fn a_record_with_an_operand_of_another_kind_without_a_slot_proves_nothing() {
-    assert!(!proven_with(&Edits {
-        records: &|records| {
-            records
-                .design_body_recipe_operands
-                .push(body_recipe(101, 0, None));
-        },
-        ..Edits::default()
+fn a_face_whose_surface_one_state_does_not_state_proves_nothing() {
+    for unread in [0, 1] {
+        assert!(
+            !proven_with(&Edits {
+                ir: &|ir| {
+                    later_state(ir, 0.0);
+                    unread_surface(&mut ir.design.evaluations[unread]);
+                },
+                ..Edits::default()
+            }),
+            "state {unread}"
+        );
+    }
+}
+
+#[test]
+fn a_record_with_another_operand_proves_nothing() {
+    let proven = |edit: &dyn Fn(&mut Records)| {
+        proven_with(&Edits {
+            records: edit,
+            ..Edits::default()
+        })
+    };
+    let body = |face: Option<i64>| {
+        let mut draft = body_recipe(101, 0, None).into_draft();
+        draft.resolved_face_slot = face;
+        DesignBodyRecipeOperand::try_new(draft).unwrap()
+    };
+    assert!(proven(&|records| {
+        records.design_body_recipe_operands.push(body(Some(7)));
     }));
+    let others: [(&str, &dyn Fn(&mut Records)); 7] = [
+        ("body", &|records| {
+            records.design_body_recipe_operands.push(body(None));
+        }),
+        ("body recipe of another face", &|records| {
+            records.design_body_recipe_operands.push(body(Some(8)));
+        }),
+        ("face", &|records| {
+            records
+                .design_face_operands
+                .push(face_operand(101, 0, Vec::new()));
+        }),
+        ("edge", &|records| {
+            records.design_edge_operands.push(edge_operand(101));
+        }),
+        ("edge identity", &|records| {
+            records
+                .design_edge_identity_operands
+                .push(edge_identity_operand(101, None));
+        }),
+        ("entity selection", &|records| {
+            records
+                .design_entity_selection_operands
+                .push(entity(101, 1, None));
+        }),
+        ("vertex", &|records| {
+            records
+                .design_edge_treatment_vertex_operands
+                .push(vertex_operand(101, None));
+        }),
+    ];
+    for (kind, edit) in others {
+        assert!(!proven(edit), "{kind}");
+    }
+}
+
+/// An edge operand whose recipe selects no edge.
+fn edge_operand(record: u32) -> DesignEdgeOperand {
+    json::from_value(cadmpeg_core::json!({
+        "id": format!("{STREAM}:design-edge-operand#{record}"),
+        "scope_record_index": SCOPE,
+        "scope_reference_ordinal": 0,
+        "record_index": record,
+        "byte_offset": 0,
+        "class_tag": "350",
+        "paired_byte_offset": 16,
+        "paired_class_tag": "260",
+        "recipe_record_index": record + 3,
+        "recipe_record_byte_offset": 32,
+        "recipe_id": format!("{STREAM}:construction-recipe#{}", record + 3),
+        "recipe_prefix_offset": 43,
+        "recipe_prefix_bytes": "",
+        "recipe_references": [],
+        "recipe_program_offset": 0,
+        "recipe_program": [],
+        "changed_boundary_edge_slots": [],
+        "deleted_boundary_edge_slots": [],
+        "next_record_index": record + 4,
+        "next_byte_offset": 160
+    }))
+    .unwrap()
 }
 
 #[test]
@@ -503,7 +596,21 @@ fn a_record_with_another_operand_or_conflicting_faces_has_no_sole_faces() {
         }),
         Some((vec![9], false))
     );
-    let refused: [&dyn Fn(&mut OperandSlots<'_>); 9] = [
+    assert_eq!(
+        read(&|slots| {
+            slots.bodies.insert(key, recipe(None, Some(7)));
+        }),
+        Some((vec![7], false))
+    );
+    let refused: [&dyn Fn(&mut OperandSlots<'_>); 11] = [
+        &|slots| {
+            slots.bodies.insert(key, recipe(None, Some(9)));
+        },
+        &|slots| {
+            slots.faces.remove(&key);
+            slots.datum_face_candidates.insert(key, None);
+            slots.bodies.insert(key, recipe(None, Some(9)));
+        },
         &|slots| {
             slots.other_operands.insert(key);
         },

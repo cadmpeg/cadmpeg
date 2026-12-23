@@ -1687,8 +1687,9 @@ struct OperandSlots<'a> {
     face_operands: HashMap<OperandKey<'a>, Option<&'a [i64]>>,
     /// Every vertex-recipe operand record.
     vertex_operands: HashSet<OperandKey<'a>>,
-    /// Every edge, entity-selection, or vertex operand record, and every body
-    /// operand record that does not name only a face.
+    /// Every edge, entity-selection, or vertex operand record, every body
+    /// operand record that does not name only a face, and every record of
+    /// several face operands.
     other_operands: HashSet<OperandKey<'a>>,
     /// Resolved sketch derivation recipe or body sources keyed by `(stream, sketch_ref, member_record)`.
     sketch_derivations: HashMap<OperandKey<'a>, DerivationSlot<'a>>,
@@ -2197,11 +2198,26 @@ impl<'a> OperandSlots<'a> {
                     operand.record_index(),
                 )
             });
+        let mut face_records = HashSet::new();
+        let face_keys = records
+            .design_face_operands
+            .iter()
+            .map(|operand| {
+                (
+                    &operand.id,
+                    operand.scope_record_index,
+                    operand.record_index(),
+                )
+            })
+            .filter(|&(id, scope, record)| {
+                !face_records.insert((native_stream(id), scope, record))
+            });
         let other_operands = edge_keys
             .chain(edge_identity_keys)
             .chain(entity_keys)
             .chain(vertex_keys)
             .chain(body_keys)
+            .chain(face_keys)
             .filter_map(|(id, scope, record)| Some((native_stream(id)?, scope, record)))
             .collect();
 
@@ -2333,24 +2349,37 @@ impl<'a> OperandSlots<'a> {
 
     /// The face slots that the one face operand of a record names, and whether
     /// they are the referenced candidates of a recipe that selects no face.
-    /// `None` where the record also has an operand of another kind, its face
-    /// operands conflict, or its faces are inferred.
+    /// `None` where the record also has another operand, its face and body
+    /// operands name different faces, or its faces are inferred.
     fn sole_faces(&self, key: OperandKey<'_>) -> Option<(Vec<i64>, bool)> {
         if self.other_operands.contains(&key)
             || self.edges.contains_key(&key)
             || self.vertices.contains_key(&key)
-            || self.faces.get(&key).is_some_and(Option::is_none)
-            || self
-                .bodies
-                .get(&key)
-                .is_some_and(|recipe| recipe.is_none_or(|recipe| recipe.body.is_some()))
         {
             return None;
         }
-        if let Some((_, slots, inferred)) = self.resolve(key, ExpectedKind::Face) {
-            return (!inferred).then_some((slots, false));
+        let body_face = match self.bodies.get(&key) {
+            None => None,
+            Some(Some(BodyRecipeSlots {
+                body: None,
+                face: Some(face),
+            })) => Some(vec![*face]),
+            Some(_) => return None,
+        };
+        let candidates = match self.datum_face_candidates.get(&key) {
+            None => None,
+            Some(Some(slots)) => Some(slots),
+            Some(None) => return None,
+        };
+        match self.faces.get(&key) {
+            Some(Some((slots, false))) if body_face.as_ref().is_none_or(|face| face == slots) => {
+                Some((slots.clone(), false))
+            }
+            Some(_) => None,
+            None => body_face
+                .map(|face| (face, false))
+                .or_else(|| Some((candidates?.clone(), true))),
         }
-        Some((self.datum_face_candidates.get(&key)?.clone()?, true))
     }
 
     fn resolve(
@@ -3041,10 +3070,11 @@ struct TopoIndex<'a> {
     base: BaseTopoLayer<'a>,
     overlay: OverlayTopoLayer,
     /// Every plane, or `None` for another geometry, of each surface that two
-    /// states store differently.
+    /// states store differently or that a state stores without a readable
+    /// geometry.
     restated_planes: FastMap<String, Vec<Option<PlaneSurface>>>,
     /// Every surface of each face that two states store on different surfaces.
-    restated_surfaces: FastMap<String, Vec<SurfaceId>>,
+    restated_surfaces: FastMap<String, BTreeSet<SurfaceId>>,
 }
 
 impl<'a> TopoIndex<'a> {
@@ -3071,8 +3101,8 @@ impl<'a> TopoIndex<'a> {
             if held != plane {
                 self.restated_planes
                     .entry(id.to_owned())
-                    .or_default()
-                    .extend([held, plane]);
+                    .or_insert_with(|| vec![held])
+                    .push(plane);
             }
         }
         for face in &topology.faces {
@@ -3089,6 +3119,14 @@ impl<'a> TopoIndex<'a> {
                 .extend([held, face.surface.clone()]);
         }
         self.overlay.record_topology(topology);
+        for surface in &topology.surfaces {
+            let id = surface.id.as_str();
+            if self.surface_plane(id).is_none() {
+                self.restated_planes
+                    .entry(id.to_owned())
+                    .or_insert_with(|| vec![None]);
+            }
+        }
     }
 
     /// The plane of the stored surface `surface`, or an inner `None` where it
@@ -5774,7 +5812,7 @@ impl FeatureWalker<'_, '_> {
     /// faces of the pick. A candidate that no state holds is not counted.
     /// `None` where a selected slot names no face or more than one face of a
     /// state, a face is not planar in every state that stores it, or
-    /// `OperandSlots::sole_faces` refuses the record of the pick.
+    /// `OperandSlots::sole_faces` refuses the record that the pick names.
     fn selected_plane(
         &self,
         stored: &[&LiveState],
@@ -5785,6 +5823,11 @@ impl FeatureWalker<'_, '_> {
     )> {
         let mut faces = Vec::new();
         let mut basis = FaceBasis::Selected;
+        let (slots, candidates) = self.slots.sole_faces((
+            self.stream,
+            self.scope_record_index,
+            integer_native_record(pick)?,
+        ))?;
         if let Some(resolved) = &pick.resolved {
             for entity in resolved {
                 let EntityRef::Face(face) = entity else {
@@ -5796,12 +5839,6 @@ impl FeatureWalker<'_, '_> {
             if pick.context.is_some() || pick.target != (PickTarget::Native { within: None }) {
                 return None;
             }
-            let key = (
-                self.stream,
-                self.scope_record_index,
-                integer_native_record(pick)?,
-            );
-            let (slots, candidates) = self.slots.sole_faces(key)?;
             if candidates {
                 basis = FaceBasis::Candidates;
             } else if slots.len() > 1 {

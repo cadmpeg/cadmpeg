@@ -67,7 +67,7 @@ fn cube_topology_with_slots() -> Topology {
     topo
 }
 
-fn edge_identity_operand(record: u32, slot: i64) -> DesignEdgeIdentityOperand {
+pub(super) fn edge_identity_operand(record: u32, slot: Option<i64>) -> DesignEdgeIdentityOperand {
     DesignEdgeIdentityOperand::try_new(DesignEdgeIdentityOperandDraft {
         id: format!("{STREAM}:edge-identity#{record}"),
         scope_record_index: SCOPE,
@@ -91,14 +91,14 @@ fn edge_identity_operand(record: u32, slot: i64) -> DesignEdgeIdentityOperand {
         historical: None,
         treatment_radius_candidates: Vec::new(),
         transition_edge_candidates: Vec::new(),
-        resolved_edge_slots: vec![slot],
-        resolved_edge_slot: Some(slot),
+        resolved_edge_slots: slot.into_iter().collect(),
+        resolved_edge_slot: slot,
         resolution_identity_id: None,
     })
     .unwrap()
 }
 
-fn vertex_operand(record: u32, slot: Option<i64>) -> DesignEdgeTreatmentVertexOperand {
+pub(super) fn vertex_operand(record: u32, slot: Option<i64>) -> DesignEdgeTreatmentVertexOperand {
     DesignEdgeTreatmentVertexOperand {
         id: format!("{STREAM}:vertex-operand#{record}"),
         scope_record_index: SCOPE,
@@ -333,10 +333,10 @@ fn selected_closed_edge_loop_on_body_orders_and_orients_edges() {
     let mut records = Records::default();
     records.design_parameter_scopes.push(scope);
     records.design_edge_identity_operands.extend([
-        edge_identity_operand(101, 24),
-        edge_identity_operand(102, 25),
-        edge_identity_operand(103, 26),
-        edge_identity_operand(104, 27),
+        edge_identity_operand(101, Some(24)),
+        edge_identity_operand(102, Some(25)),
+        edge_identity_operand(103, Some(26)),
+        edge_identity_operand(104, Some(27)),
     ]);
     records
         .design_face_operands
@@ -543,8 +543,8 @@ fn unresolved_later_state_and_ambiguous_selections_stay_native_with_named_reason
         face_operand(103, 2, vec![10]),
     ]);
     records.design_edge_identity_operands.extend([
-        edge_identity_operand(104, 20),
-        edge_identity_operand(105, 22),
+        edge_identity_operand(104, Some(20)),
+        edge_identity_operand(105, Some(22)),
     ]);
     records
         .design_edge_treatment_vertex_operands
@@ -620,10 +620,10 @@ fn renaming_native_loft_selections_produces_identical_neutral_operands() {
             .design_face_operands
             .push(face_operand(face_rec, 0, vec![10]));
         records.design_edge_identity_operands.extend([
-            edge_identity_operand(edge_recs[0], 24),
-            edge_identity_operand(edge_recs[1], 25),
-            edge_identity_operand(edge_recs[2], 26),
-            edge_identity_operand(edge_recs[3], 27),
+            edge_identity_operand(edge_recs[0], Some(24)),
+            edge_identity_operand(edge_recs[1], Some(25)),
+            edge_identity_operand(edge_recs[2], Some(26)),
+            edge_identity_operand(edge_recs[3], Some(27)),
         ]);
         records
             .design_edge_treatment_vertex_operands
