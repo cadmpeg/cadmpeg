@@ -410,6 +410,17 @@ class EvidenceTest(unittest.TestCase):
         self.assertEqual(stream.size, 4096)
         self.assertEqual(stream.data, bytes([0x6D]) * 4096)
 
+    def test_mini_stream_spans_locate_the_stream_bytes(self) -> None:
+        source = synthetic_primary()
+        reader = evidence.CompoundReader(source, 1 << 20).parse()
+        streams = [stream for stream in reader.streams.values() if stream.allocation == "mini"]
+        self.assertEqual(len(streams), 4)
+        for stream in streams:
+            located = b"".join(
+                source[span.offset : span.offset + span.length] for span in stream.spans
+            )
+            self.assertEqual(located, stream.data)
+
     def test_primary_rse_envelope_records_exact_ranges(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "synthetic.ipt"

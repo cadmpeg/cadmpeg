@@ -356,8 +356,7 @@ impl Read<'_> {
         paths
             .iter()
             .map(|path| {
-                let features = self.histories.iter().flat_map(|history| &history.features);
-                let owner = component_path_terminal_feature(path, features);
+                let owner = component_path_terminal_feature(path, &self.features);
                 let lane = self.lane(|lane| {
                     lane.surface_selections
                         .iter()
