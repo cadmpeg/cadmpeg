@@ -728,6 +728,10 @@ fn operation(
         DesignScopePayload::Native(_) if scope.kind_name() == "CutPaste" => {
             super::place::place(source)
         }
+        DesignScopePayload::Native(_) if scope.mesh_operation.is_some() => scope
+            .mesh_operation
+            .as_ref()
+            .and_then(|stored| super::mesh::mesh(stored, source)),
         DesignScopePayload::Native(_) if scope.stores_inline_mesh() => stored::inline_mesh(source),
         DesignScopePayload::BaseFeature(stored) => stored::base(stored.as_ref(), source),
         DesignScopePayload::BaseMeshFeature => stored::meshes(source),

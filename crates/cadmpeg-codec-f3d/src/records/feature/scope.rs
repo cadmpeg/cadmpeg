@@ -117,6 +117,12 @@ cadmpeg_core::named_optional_field!(
 );
 
 cadmpeg_core::named_optional_field!(
+    deserialize_mesh_operation,
+    super::mesh_operation::DesignMeshOperation,
+    "mesh_operation"
+);
+
+cadmpeg_core::named_optional_field!(
     deserialize_mesh_tessellation,
     super::mesh_tessellation::DesignMeshTessellation,
     "mesh_tessellation"
@@ -1249,6 +1255,8 @@ pub(crate) struct DesignParameterScope {
     /// The stored tessellation operands and refinement selector.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) mesh_tessellation: Option<super::mesh_tessellation::DesignMeshTessellation>,
+    /// The settings and geometry states of a mesh operation.
+    pub(crate) mesh_operation: Option<super::mesh_operation::DesignMeshOperation>,
     /// Source controls of a Decal with no decoded image definition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) decal_prefix: Option<crate::records::decal::DesignDecalPrefix>,
@@ -1387,6 +1395,12 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_mesh_tessellation"
     )]
     mesh_tessellation: Option<super::mesh_tessellation::DesignMeshTessellation>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_mesh_operation"
+    )]
+    mesh_operation: Option<super::mesh_operation::DesignMeshOperation>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -3179,6 +3193,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let swept_selection = wire.swept_selection.take();
         let mesh_sources = std::mem::take(&mut wire.mesh_sources);
         let mesh_tessellation = wire.mesh_tessellation.take();
+        let mesh_operation = wire.mesh_operation.take();
         let decal_prefix = wire.decal_prefix.take();
         let form_evidence = wire.form_evidence.take();
         let form_cages = std::mem::take(&mut wire.form_cages);
@@ -3355,10 +3370,19 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
                 "mesh_tessellation disagrees with scope".into(),
             ));
         }
+        if mesh_operation
+            .as_ref()
+            .is_some_and(|operation| admitted.kind_name() != operation.settings.scope_kind())
+        {
+            return Err(DesignParameterScopePayloadError(
+                "mesh_operation disagrees with scope".into(),
+            ));
+        }
         if !mesh_sources.is_empty()
-            && (!matches!(admitted.kind_name(), "MeshReduce" | "Convert Mesh")
+            && ((admitted.kind_name() != "Convert Mesh" && mesh_operation.is_none())
                 || mesh_sources.iter().any(|source| {
                     source.members.len() != source.bodies.len()
+                        || source.members.len() != source.selections.len()
                         || (source.complete
                             && (source.group.is_none()
                                 || u32::try_from(source.bodies.len()).ok()
@@ -3371,6 +3395,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         }
         admitted.mesh_sources = mesh_sources;
         admitted.mesh_tessellation = mesh_tessellation;
+        admitted.mesh_operation = mesh_operation;
         if form_evidence
             .as_ref()
             .is_some_and(|evidence| admitted.kind() != DesignFeatureKind::Form || !evidence.valid())
@@ -3429,6 +3454,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             swept_selection: scope.swept_selection,
             mesh_sources: scope.mesh_sources,
             mesh_tessellation: scope.mesh_tessellation,
+            mesh_operation: scope.mesh_operation,
             decal_prefix: scope.decal_prefix,
             form_evidence: scope.form_evidence,
             form_cages: scope.form_cages,
@@ -4091,6 +4117,7 @@ impl DesignParameterScope {
             swept_selection: None,
             mesh_sources: Vec::new(),
             mesh_tessellation: None,
+            mesh_operation: None,
             decal_prefix: None,
             form_evidence: None,
             form_cages: Vec::new(),
