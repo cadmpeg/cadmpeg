@@ -85,6 +85,9 @@ pub(crate) enum FreecadLossCode {
     FeatureArrayCopiesUnstated,
     /// The numbers of a `Draft` array do not state the layout of its copies.
     FeatureArrayLayoutUnstated,
+    /// The copies of a polar `Draft` array of 360 degrees are read as equal
+    /// steps of a full turn.
+    FeatureArrayFullTurnAssumed,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
     /// The design has no state that identifies a feature's stored output bodies.
@@ -268,6 +271,7 @@ impl FreecadLossCode {
             Self::FeatureOperandNotTransferred => "feature.operand-not-transferred",
             Self::FeatureArrayCopiesUnstated => "feature.array-copies-unstated",
             Self::FeatureArrayLayoutUnstated => "feature.array-layout-unstated",
+            Self::FeatureArrayFullTurnAssumed => "feature.array-full-turn-assumed",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureOutputNotStated => "feature.output-not-stated",
             Self::FeatureRevolutionNotTransferred => "feature.revolution-not-transferred",
@@ -380,6 +384,7 @@ impl FreecadLossCode {
             | Self::FeatureOperandNotTransferred
             | Self::FeatureArrayCopiesUnstated
             | Self::FeatureArrayLayoutUnstated
+            | Self::FeatureArrayFullTurnAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureOutputNotStated
             | Self::AssemblyPlacementAliasNoncanonical
@@ -454,6 +459,7 @@ impl FreecadLossCode {
             | Self::FeatureOperandNotTransferred
             | Self::FeatureArrayCopiesUnstated
             | Self::FeatureArrayLayoutUnstated
+            | Self::FeatureArrayFullTurnAssumed
             | Self::FeatureNativeValueOmitted
             | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,
             Self::SketchConicNormalAssumed
@@ -579,6 +585,7 @@ mod tests {
                 "feature.operand-not-transferred",
                 "feature.array-copies-unstated",
                 "feature.array-layout-unstated",
+                "feature.array-full-turn-assumed",
                 "feature.native-value-omitted",
                 "feature.output-not-stated",
                 "feature.revolution-not-transferred",

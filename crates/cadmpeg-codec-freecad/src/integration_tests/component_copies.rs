@@ -844,6 +844,56 @@ fn a_polar_array_is_a_component_pattern_about_its_axis() {
 }
 
 #[test]
+fn a_full_turn_is_read_as_equal_steps_and_names_the_assumption() {
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let copies = [
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+        [10.0, 10.0, 0.0, 0.0, 0.0, half, half],
+        [0.0, 20.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        [-10.0, 10.0, 0.0, 0.0, 0.0, half, -half],
+    ];
+    let result = patterned(4, polar_numbers(4, 360.0), placements(&copies));
+    let ir = result.ir();
+    assert_instances(ir, &[&[1], &[2], &[3]]);
+    let PatternLayout::Circular(layout) = &pattern(ir).layout else {
+        panic!("a polar array is a circular layout");
+    };
+    let Spacing::Span {
+        count: Some(Dimension::Literal(4)),
+        span: Some(Dimension::Literal(span)),
+    } = &layout.angular.spacing
+    else {
+        panic!("a span of four copies: {:?}", layout.angular.spacing);
+    };
+    assert!((span.get() - std::f64::consts::TAU).abs() < 1.0e-12);
+    let assumed = losses_of(&result, FreecadLossCode::FeatureArrayFullTurnAssumed);
+    assert_eq!(assumed.len(), 1, "{assumed:?}");
+    assert!(assumed[0].contains("equal steps"));
+    assert_valid_document(ir);
+
+    // The other reading, a step of 360 / 3 degrees, places the last copy on
+    // the first. These numbers do not give such copies.
+    let third = 3.0_f64.sqrt() / 2.0;
+    let repeated = [
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+        [10.0 * third, 15.0, 0.0, 0.0, 0.0, third, 0.5],
+        [-10.0 * third, 15.0, 0.0, 0.0, 0.0, third, -0.5],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+    ];
+    let result = patterned(4, polar_numbers(4, 360.0), placements(&repeated));
+    assert!(matches!(
+        operation(result.ir(), "Array"),
+        FeatureOperation::PlaceSet(_)
+    ));
+    let unstated = losses_of(&result, FreecadLossCode::FeatureArrayLayoutUnstated);
+    assert_eq!(unstated.len(), 1, "{unstated:?}");
+    assert_eq!(
+        losses_of(&result, FreecadLossCode::FeatureArrayFullTurnAssumed),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
 fn an_array_whose_numbers_do_not_give_its_copies_stays_a_place_set() {
     let mut moved = ORTHO_COPIES;
     moved[4][1] = 0.001;

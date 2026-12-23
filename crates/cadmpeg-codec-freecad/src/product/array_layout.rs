@@ -200,6 +200,13 @@ fn agree(layout: &CopyLayout, copies: &[FiniteFrame]) -> Result<(), Refusal> {
 }
 
 impl CopyLayout {
+    /// Whether the layout is a full turn, whose steps are read as equal and
+    /// which no known file settles (open item AR-01).
+    pub(super) fn is_full_turn(&self) -> bool {
+        matches!(self, Self::Polar { degrees, .. }
+            if (degrees.abs() - 360.0).abs() <= EPS_FULL_TURN_DEGREES)
+    }
+
     /// The coordinate of copy `position` along each run.
     pub(crate) fn index(&self, position: usize) -> Option<Vec<i32>> {
         match self {
@@ -237,7 +244,7 @@ impl CopyLayout {
                 axis,
                 center,
             } => {
-                let gaps = if (degrees.abs() - 360.0).abs() <= EPS_FULL_TURN_DEGREES {
+                let gaps = if self.is_full_turn() {
                     *count
                 } else {
                     count.checked_sub(1)?.max(1)

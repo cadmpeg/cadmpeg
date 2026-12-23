@@ -1013,8 +1013,8 @@ motion composed before the placement of copy 0:
   positive by the right-hand rule. The stored lists with an `Angle` of 180 and two copies settle the
   divisor. A half turn gives the same placement in both senses, so the sense is inferred from the
   rounding residue of those lists: the sine of π leaves an offset and a quaternion scalar whose signs
-  are those of a right-hand turn. An `Angle` of 360 is read as a full turn of `NumberPolar` equal
-  steps, which no stored list known to the project settles.
+  are those of a right-hand turn. The step of an `Angle` of 360 is an
+  [open item](freecad_fcstd-open-items.md) (AR-01).
 
 An array is a `ComponentPattern` only where these motions give the stored placement of each copy, in
 order, within 1e-9 in each rotation entry and 1e-7 mm in each position. A reading that is inferred

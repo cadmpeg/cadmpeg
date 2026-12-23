@@ -137,3 +137,11 @@ that identify the side of the travel.
 **Known.** `crates/cadmpeg-codec-freecad/src/design/v11/omissions.rs:74` emits `fcstd/feature.output-not-stated` when a feature names output bodies that no design state identifies as its own.
 
 **Need.** Saved parametric documents containing sketches and features whose output bodies trigger `fcstd/feature.output-not-stated`, identifying whether those shapes represent standalone intermediate results, tip aliases, or non-body helpers.
+
+## AR-01. Step of a polar array of 360 degrees
+
+**Question.** What is the angle between neighboring copies of a `Draft` polar array whose `Angle` is 360?
+
+**Known.** Below a full turn the step is `Angle` / (`NumberPolar` − 1). At 360 the decoder reads `NumberPolar` equal steps of 360 / `NumberPolar`, so that the last copy does not repeat the first. It states the pattern only where that reading gives the stored placement of each copy, and then emits `fcstd/feature.array-full-turn-assumed`. The other candidate is 360 / (`NumberPolar` − 1), which puts the last copy on the first. An array stored that way stays a list of placed copies and emits `fcstd/feature.array-layout-unstated`. No file known to the project stores such an array.
+
+**Need.** A saved polar array with an `Angle` of 360 and three or more copies.

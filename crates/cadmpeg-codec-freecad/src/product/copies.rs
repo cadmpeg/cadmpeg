@@ -203,7 +203,15 @@ pub(crate) fn transfer<'a>(
             continue;
         }
         match super::array_layout::read(record, document.owned(&record.object)) {
-            Ok(pattern) => nodes.patterns.push(pattern),
+            Ok(pattern) => {
+                if pattern.layout.is_full_turn() {
+                    losses.push(FreecadLossCode::FeatureArrayFullTurnAssumed.note(format!(
+                        "array {}: an Angle of 360 degrees is read as a full turn of NumberPolar equal steps",
+                        record.object
+                    )));
+                }
+                nodes.patterns.push(pattern);
+            }
             Err(Refusal::Reason(reason)) => {
                 losses.push(FreecadLossCode::FeatureArrayLayoutUnstated.note(format!(
                     "array {} is stated as placed copies and not as a pattern: {reason}",
