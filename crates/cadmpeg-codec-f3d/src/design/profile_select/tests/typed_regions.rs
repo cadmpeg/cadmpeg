@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod absent_curves;
 mod compact_binding;
 mod compact_exterior;
 mod lost_member_binding;

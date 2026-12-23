@@ -1681,6 +1681,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             },
         )?,
     );
+    crate::design::profile_select::absent_curves::bind_absent_profile_curves(
+        scan,
+        &mut extrusions,
+        &design.design_construction_operand_groups,
+        &design.design_profile_curve_selections,
+        &design.sketch_curve_identities,
+    )?;
     losses.extend(
         crate::design::profile_select::bind_extrude_profile_selections(
             &mut extrusions,
