@@ -948,7 +948,7 @@ feature, value `2` sweeps towards the profile normal and value `1` away
 from it. Value `6` extends a cutout of kind `14` or `16` to both sides of the
 profile plane.
 
-The profile side is a `Double Value Object` of an extruded feature. Value `1`
+The profile side is a `Double Value Object` of an extruded or revolved feature. Value `1`
 is the left side of the profile and value `2` is the right side. The slot
 names no object in the first feature of a document. For a closed profile, the
 profile side does not change the extent, the side or the geometry of the
@@ -956,15 +956,15 @@ feature.
 
 A profile is open when a curve end does not meet another curve end. Points,
 full circles and closed loops that touch do not make a profile open. Profiles
-that the decoder states as one sketch (§5.3) are closed. For an
-open profile, the direction that left and right refer to is not settled
-(DR-4247). The decoder assumes these rules and charges
-`feature.open-profile-side-assumed` for each side that it states:
+that the decoder states as one sketch (§5.3) are closed. These
+rules give the side of an open profile:
 
 - The chain member that comes first in the member list (§5.1) sets the chain
   walk. If another member joins its stored start, the walk goes towards that
   start. Otherwise the walk goes towards its stored end. The object
-  identifiers of the members do not change the walk.
+  identifiers of the members do not change the walk. When other members join
+  both ends of the first member, its walk is an assumption, and the decoder
+  charges `feature.open-profile-side-assumed` (DR-4247).
 - Value `1` selects the left of this walk, with the profile normal towards the
   viewer. Value `2` selects the right.
 - The selected side is the material that a cutout removes and that a protrusion
@@ -982,9 +982,26 @@ opposite side. A sketch arc runs counterclockwise, so a clockwise stored arc
 reverses the statement. Reversed directions and unordered members are
 permitted.
 The decoder determines the side of each separate chain independently and
-states a side only when all open chains give the same result. For several
-chains it charges `feature.open-profile-side-assumed` a second time, because
-their material region is a further assumption (DR-4247).
+states a side only when all open chains give the same result.
+
+Each open chain of a cutout removes its side along the extension of the chain,
+also where the extensions of two chains cross. The cutout removes the union of
+these sides. When one profile holds all the chains, the stored value selects
+the side of each chain. When several profiles are open, each one removes the
+left of its walk, for both stored values.
+
+Several open chains of a protrusion are read with the stored value. For them
+the decoder charges `feature.open-profile-side-assumed`, because their material
+region is an assumption (DR-4247).
+
+A revolved protrusion or cutout with an open profile uses the same slot, walk,
+material rule and statement. The open ends do not have to lie on the revolution
+axis. The selected side is a side of the chain in the profile plane, and the
+revolution sweeps it. The decoder adds no closing line for the side. Several
+open chains of a revolved cutout or protrusion are read as those of an extruded
+cutout in one profile, and the decoder charges
+`feature.open-profile-side-assumed`, because their material region is an
+assumption (DR-4247).
 
 For an open profile, a branch in an open chain, an unread member, an unclamped
 spline end, conflicting chain sides, an unread slot or a value other than `1`
