@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::directory_target;
 use std::collections::BTreeMap;
 
 #[test]
@@ -69,13 +70,13 @@ fn invalid_entity_parameters_report_projection_losses() {
         (212, 0, "212,0;", "text count"),
     ];
     for (entity_type, form, parameters, reason) in cases {
-        let bytes = owned_test_file(&[OwnedTestEntity {
+        let bytes = owned_test_file(&[OwnedTestEntity::new(
             entity_type,
             form,
-            label: "INVALID".into(),
-            status: "00000000",
-            parameters: parameters.into(),
-        }]);
+            "INVALID",
+            "00000000",
+            parameters,
+        )]);
         let result = crate::IgesCodec
             .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
             .unwrap();
@@ -111,25 +112,8 @@ fn invalid_entity_parameters_report_projection_losses() {
 fn curve_entry(sequence: u32) -> crate::directory::DirectoryEntry {
     crate::directory::DirectoryEntry {
         source_offset: u64::from(sequence) * 80,
-        source_length: Some(160),
-        sequence,
-        entity_type: 100,
-        parameter_start: 1,
-        structure: 0,
-        line_font: Some(0),
-        level: Some(0),
-        view: Some(0),
-        transform: 0,
-        label_display: Some(0),
-        status_padding_recovered: false,
-        status: crate::directory::SourceStatus::from_codes([0, 0, 0, 0]),
-        line_weight: Some(0),
-        color: Some(0),
-        parameter_line_count: 1,
-        form: 0,
-        reserved: [[b' '; 8]; 2],
         label: *b"CURVE   ",
-        subscript: Some(0),
+        ..directory_target(sequence, 100)
     }
 }
 

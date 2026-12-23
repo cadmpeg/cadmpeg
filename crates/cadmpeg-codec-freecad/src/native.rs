@@ -22,53 +22,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::num::NonZeroU64;
 
-/// [`NativeNamespace::set_arena`] of `records`, with chunks of `chunk`
-/// records serialized on forks of `ctx` ([`DecodeContext::map_ordered`]), so
-/// charges and refusals are those of serializing them in order. Each chunk is
-/// sorted stably by identity; a stable sort of the chunks joined in order
-/// gives the order a stable sort of all records gives. A refused record is
-/// reported at its ordinal among all `records`.
-///
-/// [`NativeNamespace::set_arena`]: cadmpeg_ir::native::NativeNamespace::set_arena
-/// [`DecodeContext::map_ordered`]: cadmpeg_core::decode::DecodeContext::map_ordered
-pub(crate) fn set_arena_forked<T: Serialize + Sync>(
-    namespace: &mut cadmpeg_ir::native::NativeNamespace,
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    name: &str,
-    records: &[T],
-    chunk: usize,
-) -> Result<(), cadmpeg_ir::native::NativeConvertError> {
-    use cadmpeg_ir::native::NativeConvertError;
-    let chunks = records.chunks(chunk).collect::<Vec<_>>();
-    let converted = ctx.map_ordered(&chunks, |ctx, chunk| {
-        cadmpeg_ir::native::arena_from(ctx, chunk.iter().map(Ok::<_, NativeConvertError>))
-    });
-    let mut arena = Vec::with_capacity(records.len());
-    for (index, converted) in converted.into_iter().enumerate() {
-        let source = match converted {
-            Ok(converted) => {
-                arena.extend(converted);
-                continue;
-            }
-            Err(source @ NativeConvertError::Resource(CodecError::ResourceLimit(_))) => {
-                return Err(source)
-            }
-            Err(NativeConvertError::WriteRecord { ordinal, source }) => {
-                NativeConvertError::WriteRecord {
-                    ordinal: index * chunk + ordinal,
-                    source,
-                }
-            }
-            Err(source) => source,
-        };
-        return Err(NativeConvertError::Arena {
-            arena: name.to_owned(),
-            source: Box::new(source),
-        });
-    }
-    namespace.set_arena_records(name, arena)
-}
-
 /// Whether the decode stores every `fcstd` native record. Otherwise it stores
 /// the document, its objects, and the records that a stored record names.
 pub(crate) fn keeps_native(ctx: &cadmpeg_core::decode::DecodeContext<'_>) -> bool {
@@ -701,6 +654,15 @@ mod tests {
         })
     }
 
+    /// Asserts that `T` reads `wire` and writes it back unchanged.
+    #[track_caller]
+    fn assert_wire_round_trip<T: serde::de::DeserializeOwned + serde::Serialize>(
+        wire: &serde_json::Value,
+    ) {
+        let record = json::from_value::<T>(wire.clone()).unwrap();
+        assert_eq!(&json::to_value(record).unwrap(), wire);
+    }
+
     #[test]
     fn an_attachment_writes_its_supports_frames_and_effective_frame() {
         let wire = cadmpeg_core::json!({
@@ -712,16 +674,14 @@ mod tests {
             "offset": identity(),
             "effective_frame": identity()
         });
-        let record = json::from_value::<super::AttachmentRecord>(wire.clone()).unwrap();
-        assert_eq!(json::to_value(&record).unwrap(), wire);
+        assert_wire_round_trip::<super::AttachmentRecord>(&wire);
 
         let mut bare = wire;
         bare["supports"] = cadmpeg_core::json!([]);
         bare["map_mode"] = serde_json::Value::Null;
         bare["placement"] = serde_json::Value::Null;
         bare["offset"] = serde_json::Value::Null;
-        let record = json::from_value::<super::AttachmentRecord>(bare.clone()).unwrap();
-        assert_eq!(json::to_value(record).unwrap(), bare);
+        assert_wire_round_trip::<super::AttachmentRecord>(&bare);
     }
 
     #[test]
@@ -766,15 +726,13 @@ mod tests {
             "parameters": {"Scale": "1.0"},
             "side_entries": ["template.svg"]
         });
-        let record = json::from_value::<super::DrawingRecord>(base.clone()).unwrap();
-        assert_eq!(json::to_value(record).unwrap(), base);
+        assert_wire_round_trip::<super::DrawingRecord>(&base);
 
         let mut other = base;
         other["kind"] = cadmpeg_core::json!("TechDraw::DrawViewPart");
         other["views"] = cadmpeg_core::json!([]);
         other["template"] = serde_json::Value::Null;
-        let record = json::from_value::<super::DrawingRecord>(other.clone()).unwrap();
-        assert_eq!(json::to_value(record).unwrap(), other);
+        assert_wire_round_trip::<super::DrawingRecord>(&other);
     }
 
     #[test]
@@ -787,8 +745,7 @@ mod tests {
             "dependency_allow_partial": 2, "order": 0,
             "raw_xml": "<A/>", "byte_start": 10, "byte_end": 14
         });
-        let record = json::from_value::<super::ObjectRecord>(wire.clone()).unwrap();
-        assert_eq!(json::to_value(record).unwrap(), wire);
+        assert_wire_round_trip::<super::ObjectRecord>(&wire);
 
         let mut bare = wire;
         bare["persistent_id"] = serde_json::Value::Null;
@@ -797,8 +754,7 @@ mod tests {
         bare["raw_xml"] = serde_json::Value::Null;
         bare["byte_start"] = serde_json::Value::Null;
         bare["byte_end"] = serde_json::Value::Null;
-        let record = json::from_value::<super::ObjectRecord>(bare.clone()).unwrap();
-        assert_eq!(json::to_value(record).unwrap(), bare);
+        assert_wire_round_trip::<super::ObjectRecord>(&bare);
     }
 
     #[test]

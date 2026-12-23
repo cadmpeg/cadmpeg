@@ -1,3 +1,4 @@
+use super::shared_frames::zeros;
 use crate::bytes::{take_reference, Reference};
 use crate::layout::edge_flange_full_edge_wrapper as full_layout;
 use crate::layout::edge_flange_reference_groups_short as short_groups;
@@ -33,13 +34,6 @@ fn word(view: &mut View<'_>) -> Option<Located<u32>> {
         offset: u64_from_index(view.position()),
         value: view.u32_le()?,
     })
-}
-
-fn zeros(view: &mut View<'_>, count: usize) -> Option<()> {
-    view.take(count)?
-        .iter()
-        .all(|byte| *byte == 0)
-        .then_some(())
 }
 
 enum LocalReference {

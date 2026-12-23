@@ -641,7 +641,9 @@ impl DecodeResult {
             ) {
                 let full = match content {
                     ContentDigest::Record => crate::hash::measure_document_bounds(ir),
-                    ContentDigest::Omit => crate::hash::probe_document_bounds(ir),
+                    ContentDigest::Omit => {
+                        crate::hash::probe_bounds(ir, crate::bounds::probe::Floats::Null)
+                    }
                 };
                 if let Ok(full) = full {
                     measured = full;

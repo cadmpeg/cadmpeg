@@ -47,6 +47,7 @@ pub(crate) mod pipe;
 pub(in crate::design) mod point_data;
 mod point_direction;
 pub(crate) mod position;
+mod prologue_fields;
 mod replace_face;
 mod reverse_normal;
 mod rib;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tests of the planar and spatial sketches of a Fusion design.
 
+use cadmpeg_test_support::design::bare_feature;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::serde_erase::json;
@@ -8,7 +9,7 @@ use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::container::{Container, OrderedKind, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{
@@ -268,20 +269,11 @@ fn line_to(u: f64) -> Option<SketchGeometry> {
 
 fn unresolved_sketch(id: &str) -> Feature {
     Feature {
-        unstated: None,
-        id: FeatureId::mint(id).unwrap(),
         name: Some("Sketch1".to_owned()),
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::unresolved(OperationFamily::Sketch),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
+        ..bare_feature(
+            FeatureId::mint(id).unwrap(),
+            FeatureOperation::unresolved(OperationFamily::Sketch),
+        )
     }
 }
 

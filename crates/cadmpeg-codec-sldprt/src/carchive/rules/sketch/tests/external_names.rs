@@ -2,16 +2,14 @@
 //! face in a sketch's external entity, in-context vertices and edges with a second context
 //! component, and a temporary axis's handle-block version after its context component.
 
-use std::collections::HashMap;
-
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::read_with;
+use crate::test_support::cstring;
 
 use super::super::tempaxis;
 use super::{
-    cstring, external_edge, external_vertex, read_external_edge, read_external_vertex,
-    unit_component,
+    external_edge, external_vertex, read_external_edge, read_external_vertex, unit_component,
 };
-use crate::carchive::reader::{Reader, Stop};
+use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::M12345;
 use crate::test_support::carchive::{put_f64s, put_u32};
 
@@ -106,12 +104,10 @@ fn named_face(extent: bool) -> Vec<u8> {
 
 /// Where the read of the object at the start of `bytes` ends in a file of `swVersion` `version`.
 fn read_object(bytes: &[u8], version: u32) -> Result<usize, Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
-    reader.ptr(None)?;
-    Ok(reader.p)
+    read_with(bytes, Some(version), |reader| {
+        reader.ptr(None)?;
+        Ok(reader.p)
+    })
 }
 
 #[test]
@@ -249,12 +245,10 @@ fn in_context_axis(word: u32, zeros: usize) -> Vec<u8> {
 
 /// Where `tempaxis` ends the axis at the start of `bytes` in a file of `swVersion` 9000.
 fn read_axis(bytes: &[u8]) -> Result<usize, Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(9000));
-    tempaxis(&mut reader)?;
-    Ok(reader.p)
+    read_with(bytes, Some(9000), |reader| {
+        tempaxis(reader)?;
+        Ok(reader.p)
+    })
 }
 
 #[test]

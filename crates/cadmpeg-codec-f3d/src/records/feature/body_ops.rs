@@ -567,21 +567,12 @@ mod tests {
 
     #[test]
     fn copy_paste_bodies_native_retained_limit_refuses_before_clone() {
-        #[derive(Serialize)]
-        struct NestedRecord<'a> {
-            id: &'static str,
-            value: &'a DesignCopyPasteBodiesOperation,
-        }
         let operation = operation();
-        let record = NestedRecord {
-            id: "f3d:native:copy-paste-bodies#0",
-            value: &operation,
-        };
-        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-            &record,
+        crate::test_support::native_fixture::assert_nested_native_retained_limit(
+            "f3d:native:copy-paste-bodies#0",
+            &operation,
             "design_parameter_scopes",
-            || COPY_PASTE_BODIES_CLONE_COUNT.with(|count| count.set(0)),
-            || COPY_PASTE_BODIES_CLONE_COUNT.with(std::cell::Cell::get),
+            &COPY_PASTE_BODIES_CLONE_COUNT,
         );
     }
 }

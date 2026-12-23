@@ -3,6 +3,7 @@
 
 use super::fold::{scope_prefix, SELECTION_GUID};
 use super::point_data::{exact_point_data_construction, POINT_DATA_TYPE_GUID};
+use super::shared_frames::zeros;
 use super::sheet_metal_rule::{local, typed, Types};
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::geometric_relationship::OWNER_TYPE;
@@ -58,7 +59,8 @@ pub(super) fn word(view: &mut View<'_>, expected: u32) -> Option<()> {
 pub(super) fn closes(mut view: View<'_>) -> Option<bool> {
     word(&mut view, UUID_UNITS)?;
     view.skip(2 * usize::try_from(UUID_UNITS).ok()?)?;
-    Some(view.take(CLOSING_ZERO_BYTES)? == [0; CLOSING_ZERO_BYTES] && view.is_empty())
+    zeros(&mut view, CLOSING_ZERO_BYTES)?;
+    Some(view.is_empty())
 }
 
 fn point(

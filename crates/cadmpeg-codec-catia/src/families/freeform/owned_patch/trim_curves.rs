@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native conic trim parameters and their STEP spline representation.
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveReal;
@@ -51,12 +51,7 @@ pub(super) fn plain_circle(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
     compact_int(bytes, &mut at)?;
     let mut view = View::over_retained(bytes.get(at..)?);
     let center = [view.f64_le()?, view.f64_le()?];
-    let radius = PositiveReal::new(view.f64_le()?)?.get();
-    let range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
-    if view.u8()? != 1 || !view.f64_le()?.is_finite() || !view.is_empty() {
-        return None;
-    }
-    fit_circle(center, radius, range.endpoints())
+    circle_trailer(view, center)
 }
 
 pub(super) fn owned_circle(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
@@ -69,15 +64,17 @@ pub(super) fn owned_circle(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
         0x0d => true,
         _ => false,
     };
-    let decode = |mut view: View<'_>| {
-        let radius = PositiveReal::new(view.f64_le()?)?.get();
-        let range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
-        if view.u8()? != 1 || !view.f64_le()?.is_finite() || !view.is_empty() {
-            return None;
-        }
-        fit_circle(center, radius, range.endpoints())
-    };
-    marked.then(|| decode(view)).flatten()
+    marked.then(|| circle_trailer(view, center)).flatten()
+}
+
+/// The radius, angular range and closing fields that end a circle trim.
+fn circle_trailer(mut view: View<'_>, center: [f64; 2]) -> Option<(PcurveGeometry, [f64; 2])> {
+    let radius = PositiveReal::new(view.f64_le()?)?.get();
+    let range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
+    if view.u8()? != 1 || !view.f64_le()?.is_finite() || !view.is_empty() {
+        return None;
+    }
+    fit_circle(center, radius, range.endpoints())
 }
 
 fn fit_circle([u, v]: [f64; 2], r: f64, range: [f64; 2]) -> Option<(PcurveGeometry, [f64; 2])> {
@@ -260,7 +257,7 @@ fn spline_with_terminal(bytes: &[u8], padded_terminal: bool) -> Option<(PcurveGe
     let count = usize::try_from(compact_uint(&mut view)?).ok()?;
     if !matches!(
         (kind, degree),
-        (0x1e, 1..=5) | (0x1a | 0x3a | 0x3e | 0x7e, 5) | (0x16, 11)
+        (0x1e, 1..=5) | (0x1a, 3 | 5) | (0x3a | 0x3e | 0x7e, 5) | (0x16, 11)
     ) || count < 2
         || spans == 0
     {
@@ -274,6 +271,7 @@ fn spline_with_terminal(bytes: &[u8], padded_terminal: bool) -> Option<(PcurveGe
         (true, 0x00) if kind == 0x3a => (usize::try_from(compact_uint(&mut view)?).ok()?, true),
         _ => return None,
     };
+    view.counted(u64_from_index(count), 8)?;
     let distinct = (0..count)
         .map(|_| view.f64_le())
         .collect::<Option<Vec<_>>>()?;
@@ -281,6 +279,7 @@ fn spline_with_terminal(bytes: &[u8], padded_terminal: bool) -> Option<(PcurveGe
         return None;
     }
     let multiplicities: Vec<u32> = if explicit_mults {
+        view.counted(u64_from_index(count), 1)?;
         let mults = (0..count)
             .map(|_| compact_uint(&mut view))
             .collect::<Option<Vec<_>>>()?;
@@ -292,12 +291,17 @@ fn spline_with_terminal(bytes: &[u8], padded_terminal: bool) -> Option<(PcurveGe
         }
         mults
     } else {
+        let interior = match degree {
+            1..=3 => 1,
+            4 => 2,
+            _ => 3,
+        };
         (0..count)
             .map(|i| {
                 if i == 0 || i + 1 == count {
                     degree + 1
                 } else {
-                    3
+                    interior
                 }
             })
             .collect()
@@ -306,6 +310,7 @@ fn spline_with_terminal(bytes: &[u8], padded_terminal: bool) -> Option<(PcurveGe
         .iter()
         .try_fold(0usize, |acc, &m| acc.checked_add(usize::try_from(m).ok()?))?;
     let pole_count = knot_sum.checked_sub(usize::try_from(degree.checked_add(1)?).ok()?)?;
+    view.counted(u64_from_index(pole_count), 16)?;
     let points = (0..pole_count)
         .map(|_| Some(Point2::new(view.f64_le()?, view.f64_le()?)))
         .collect::<Option<Vec<_>>>()?;
@@ -352,6 +357,7 @@ fn uncompressed_spline(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
     if degree == 0 || degree > 15 || count < 2 || view.u8()? != 0x04 {
         return None;
     }
+    view.counted(u64_from_index(count), 8)?;
     let distinct = (0..count)
         .map(|_| view.f64_le())
         .collect::<Option<Vec<_>>>()?;
@@ -369,6 +375,7 @@ fn uncompressed_spline(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
             })
             .collect(),
         0x00 => {
+            view.counted(u64_from_index(count), 4)?;
             let mults = (0..count)
                 .map(|_| view.u32_le())
                 .collect::<Option<Vec<_>>>()?;
@@ -386,6 +393,7 @@ fn uncompressed_spline(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
         .iter()
         .try_fold(0usize, |acc, &m| acc.checked_add(usize::try_from(m).ok()?))?;
     let pole_count = knot_sum.checked_sub(usize::try_from(degree + 1).ok()?)?;
+    view.counted(u64_from_index(pole_count), 16)?;
     let points = (0..pole_count)
         .map(|_| Some(Point2::new(view.f64_le()?, view.f64_le()?)))
         .collect::<Option<Vec<_>>>()?;
@@ -574,6 +582,26 @@ mod tests {
             assert!((mid.u - 1.5).abs() < CHART_FIT_ERROR);
             assert!((mid.v - 1.0).abs() < CHART_FIT_ERROR);
         }
+    }
+
+    #[test]
+    fn compact_multi_span_cubic_spline_uses_interior_multiplicity_one() {
+        let mut bytes = vec![0x05, 0x1a, 0x0d];
+        bytes.extend(1.0_f64.to_le_bytes());
+        bytes.extend([0x0d, 0x11, 0x0c]);
+        for knot in [0.0_f64, 1.0, 2.0, 3.0] {
+            bytes.extend(knot.to_le_bytes());
+        }
+        for i in 0..6 {
+            bytes.extend(f64::from(i).to_le_bytes());
+            bytes.extend(0.0_f64.to_le_bytes());
+        }
+        let (curve, range) = spline(&bytes).expect("compact cubic spline");
+        assert_eq!(range, [0.0, 3.0]);
+        let mid = pcurve_uv(EvaluationAdmission::Standard, &curve, 1.5)
+            .expect("midpoint")
+            .get();
+        assert!(mid.u.is_finite() && (mid.v - 0.0).abs() < CHART_FIT_ERROR);
     }
 
     #[test]

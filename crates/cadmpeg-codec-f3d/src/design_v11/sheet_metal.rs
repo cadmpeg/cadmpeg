@@ -443,6 +443,9 @@ struct EdgeFlange<'a> {
     frame: Frame<'a>,
 }
 
+/// The stored roles of the parameters of a partial width.
+const EDGE_WIDTHS: [&str; 3] = ["EdgeWidth", "EdgeWidth_1", "EdgeWidth_2"];
+
 enum Frame<'a> {
     Unread,
     Classed(&'a DesignEdgeFlangeOperation),
@@ -601,7 +604,8 @@ impl<'a> EdgeFlange<'a> {
             Frame::Classed(stored) => classed_width(stored, native_options, source),
             Frame::References(edges)
                 if !edges.is_empty()
-                    && edges.iter().all(DesignReferenceFlangeEdge::spans_full_edge) =>
+                    && edges.iter().all(DesignReferenceFlangeEdge::spans_full_edge)
+                    && EDGE_WIDTHS.iter().all(|role| source.held(role).is_empty()) =>
             {
                 Some(FlangeWidth::Full)
             }
@@ -823,12 +827,14 @@ pub(super) fn edge_flange(
         );
         source.unstated("the flipped side of the wall");
     }
-    if let Some(mitered) = stored.mitered.filter(|_| stored.edges.len() > 1) {
-        native_options.insert(
-            cadmpeg_ir::codec_name!("f3d:mitered_corners"),
-            NativeOption::Bool(Dimension::Literal(mitered)),
-        );
-        if mitered {
+    if matches!(stored.frame, Frame::References(edges) if edges.len() > 1) {
+        if let Some(mitered) = stored.mitered {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("f3d:mitered_corners"),
+                NativeOption::Bool(Dimension::Literal(mitered)),
+            );
+        }
+        if stored.mitered != Some(false) {
             source.unstated("the miter between adjacent walls");
         }
     }

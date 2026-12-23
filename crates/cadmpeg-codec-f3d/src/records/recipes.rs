@@ -19,6 +19,11 @@ cadmpeg_core::named_optional_field!(deserialize_record_index, i32, "record_index
 cadmpeg_core::named_optional_field!(deserialize_record_index_offset, u64, "record_index_offset");
 cadmpeg_core::named_optional_field!(deserialize_component_name, String, "name");
 cadmpeg_core::named_optional_field!(deserialize_component_name_offset, u64, "name_offset");
+cadmpeg_core::named_optional_field!(
+    deserialize_body_context,
+    DesignComponentBodyContext,
+    "body_context"
+);
 /// Component-local Design naming space bound to a context UUID.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignComponentNamingSpace {
@@ -47,6 +52,26 @@ pub(crate) struct DesignComponentNamingSpace {
         deserialize_with = "deserialize_component_name_offset"
     )]
     pub(crate) name_offset: Option<u64>,
+    /// The body context that the component's definition record stores.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_body_context"
+    )]
+    pub(crate) body_context: Option<DesignComponentBodyContext>,
+}
+
+/// The context GUID by which body-selection records name one component.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignComponentBodyContext {
+    /// Context GUID of the body-selection records of the component.
+    pub(crate) uuid: DesignRelaxedGuidText,
+    /// Byte offset of the GUID's length prefix.
+    pub(crate) uuid_offset: u64,
+    /// Basenames of the BREP streams whose body maps name a Body container of
+    /// the component, in ascending order.
+    pub(crate) blob_names: Vec<String>,
 }
 
 /// Original authoring time attached to a solved ASM entity.

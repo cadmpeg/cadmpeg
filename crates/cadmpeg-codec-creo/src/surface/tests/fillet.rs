@@ -2,6 +2,7 @@
 
 use super::parameter_records;
 use crate::surface::{SurfaceBodyBoundary, SurfaceKind};
+use crate::test_support::visible_surface;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::eval::decode::nurbs_surface_point;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -156,13 +157,7 @@ fn positional_fillet_row_decodes_and_evaluates_two_mm_round_along_ten_mm_edge() 
         0
     );
 
-    let surface = decoded
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
-        .expect("transferred positional fillet surface");
+    let surface = visible_surface(&decoded.ir().geometry.surfaces, 7);
     let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = surface.geometry.solved() else {
         panic!("expected NURBS surface for positional fillet row");
     };
@@ -354,13 +349,7 @@ fn positional_fillet_handles_envelope_backref_compact_scalars_and_inherited_coun
             &DecodeOptions::default(),
         )
         .expect("decode two positional fillet rows");
-    let second_ir = decoded
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#8")
-        .expect("second fillet surface");
+    let second_ir = visible_surface(&decoded.ir().geometry.surfaces, 8);
     let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = second_ir.geometry.solved() else {
         panic!("expected NURBS surface for second fillet");
     };
@@ -481,13 +470,7 @@ fn positional_fillet_rejects_malformed_and_truncated_rows_cleanly() {
             ),
             0
         );
-        let retained = decoded
-            .ir()
-            .geometry
-            .surfaces
-            .iter()
-            .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
-            .expect("retained unknown carrier");
+        let retained = visible_surface(&decoded.ir().geometry.surfaces, 7);
         assert!(matches!(
             retained.geometry.solved(),
             Some(SolvedSurfaceGeometry::Unknown { .. })

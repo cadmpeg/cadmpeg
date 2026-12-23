@@ -65,18 +65,30 @@ pub(crate) fn controls<'a>(
             );
         }
     }
-    if let Operation::Bend(bend) = operation {
-        let attachment = match &bend.attachment {
-            EdgeRead::Native(native)
-            | EdgeRead::Generated { native, .. }
-            | EdgeRead::Historical { native, .. } => native.clone(),
-        };
+    let paired = match operation {
+        Operation::Bend(bend) => Some((
+            &bend.plate,
+            match &bend.attachment {
+                EdgeRead::Native(native)
+                | EdgeRead::Generated { native, .. }
+                | EdgeRead::Historical { native, .. } => native,
+            },
+        )),
+        Operation::BendWithUnreadLine {
+            plate: Some(pair), ..
+        } => Some((&pair.plate, &pair.attachment)),
+        _ => None,
+    };
+    if let Some((plate, attachment)) = paired {
         for (key, value) in [
             (
                 cadmpeg_ir::codec_name!("inventor:paired_plate"),
-                bend.plate.to_string(),
+                plate.to_string(),
             ),
-            (cadmpeg_ir::codec_name!("inventor:attachment"), attachment),
+            (
+                cadmpeg_ir::codec_name!("inventor:attachment"),
+                attachment.clone(),
+            ),
         ] {
             if let Some(id) = NonBlankString::new(value) {
                 options.insert(key, NativeOption::Text(Dimension::Literal(id)));
@@ -238,6 +250,39 @@ mod tests {
     }
 
     #[test]
+    fn a_bend_with_an_unread_line_names_the_plate_it_joins() {
+        let fixture = Fixture::new();
+        let plate = cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#plate")
+            .expect("feature");
+        let mut operation = Operation::BendWithUnreadLine {
+            native: fixture.bend.id(),
+            inside_radius: NonNegativeLength::new(1.0).expect("radius"),
+            plate: Some(crate::feature::operation::operands::UnattachedPlate {
+                plate: plate.clone(),
+                attachment: "attachment".to_owned(),
+            }),
+            controls: None,
+        };
+        let options = controls(&operation, &fixture.bend, |_| None);
+        for (key, value) in [
+            (
+                cadmpeg_ir::codec_name!("inventor:paired_plate"),
+                plate.as_str(),
+            ),
+            (cadmpeg_ir::codec_name!("inventor:attachment"), "attachment"),
+        ] {
+            assert!(matches!(
+                options.get(&key),
+                Some(NativeOption::Text(Dimension::Literal(id))) if id.as_str() == value
+            ));
+        }
+        if let Operation::BendWithUnreadLine { plate, .. } = &mut operation {
+            *plate = None;
+        }
+        assert!(controls(&operation, &fixture.bend, |_| None).is_empty());
+    }
+
+    #[test]
     fn an_attached_contour_keeps_its_unmapped_travel_length() {
         let fixture = Fixture::new();
         let operation = Operation::Contour {
@@ -247,6 +292,7 @@ mod tests {
             thickness: PositiveLength::new(2.0).expect("thickness"),
             inside_radius: NonNegativeLength::new(1.0).expect("radius"),
             neutral: None,
+            side: PlateSide::Forward,
             attachment: Some(ContourAttachment {
                 native: "selection".to_owned(),
                 selectors: vec![903],

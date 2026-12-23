@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Index historical loop incidence and point carriers without changing ambiguity gates.
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
+use cadmpeg_core::collections::unique_values;
 use std::collections::HashMap;
 
 pub(super) struct LoopIndex<'a> {
@@ -9,19 +10,6 @@ pub(super) struct LoopIndex<'a> {
     pub(super) coedge_edges: HashMap<i64, Option<i64>>,
     pub(super) vertex_points: HashMap<i64, Option<i64>>,
     pub(super) positions: HashMap<i64, Option<cadmpeg_ir::math::Point3>>,
-}
-
-fn unique_values<K: Eq + std::hash::Hash, V>(
-    rows: impl IntoIterator<Item = (K, V)>,
-) -> HashMap<K, Option<V>> {
-    let mut values = HashMap::new();
-    for (key, value) in rows {
-        values
-            .entry(key)
-            .and_modify(|value| *value = None)
-            .or_insert(Some(value));
-    }
-    values
 }
 
 impl<'a> LoopIndex<'a> {

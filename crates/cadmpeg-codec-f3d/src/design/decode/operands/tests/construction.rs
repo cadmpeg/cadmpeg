@@ -1213,10 +1213,7 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
                     settings_record_index: 301,
                 },
             );
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let mut stitch_group = remove_group;
@@ -1323,10 +1320,7 @@ fn legacy_move_body_groups_accept_a_set_closing_flag() {
             .try_edit(|draft| {
                 draft.reference_members =
                     crate::records::identity::ReferenceRun::unlocated(vec![group_record_index]);
-                draft.layout_fixture_references();
-                draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                draft.layout_fixture_tail();
+                draft.layout_fixture_frame();
             })
             .unwrap();
         let record = DesignRecordHeader {
@@ -1406,10 +1400,7 @@ fn remove_body_group_fixture(
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![group_record_index]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let record = DesignRecordHeader {
@@ -1452,6 +1443,46 @@ fn a_remove_body_group_parses_any_role_and_refuses_truncation() {
     assert!(remove_body_group_fixture(&complete[..complete.len() - 11], 2181, 2180).is_none());
 }
 
+/// An operand group record that ends in an independent empty record.
+fn independent_empty_tail_group(
+    header: &RecordFrame,
+    role: DesignOperandRole,
+    scope_record_index: u32,
+    [member, second]: [u32; 2],
+    gap: &[u8],
+    child_tag: [u8; 3],
+) -> Vec<u8> {
+    let class_tag = header
+        .class_tag
+        .as_str()
+        .as_bytes()
+        .try_into()
+        .expect("three-byte class tag");
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, class_tag, header.record_index);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    push_marked_reference(&mut bytes, member);
+    bytes.extend_from_slice(&[0; 2]);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    push_marked_reference(&mut bytes, second);
+    bytes.extend_from_slice(&role.raw().to_le_bytes());
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&0.0f64.to_le_bytes());
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    push_marked_reference(&mut bytes, 180);
+    bytes.extend_from_slice(gap);
+    push_marked_reference(&mut bytes, header.record_index + 1);
+    bytes.push(0);
+    push_marked_reference(&mut bytes, scope_record_index);
+    indexed_header(&mut bytes, child_tag, header.record_index);
+    indexed_header(&mut bytes, *b"256", 180);
+    bytes.extend_from_slice(&[0; 18]);
+    indexed_header(&mut bytes, *b"256", 181);
+    bytes
+}
+
 #[test]
 fn shell_group_accepts_independent_empty_tail_record() {
     for role in [DesignOperandRole::BODIES_A, DesignOperandRole::ROLE_0X10] {
@@ -1465,28 +1496,14 @@ fn shell_group_accepts_independent_empty_tail_record() {
             byte_offset: 0,
             class_tag: "291".to_owned().try_into().unwrap(),
         };
-        let mut bytes = Vec::new();
-        indexed_header(&mut bytes, *b"291", header.record_index);
-        bytes.extend_from_slice(&[0; 10]);
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        push_marked_reference(&mut bytes, 121);
-        bytes.extend_from_slice(&[0; 2]);
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        push_marked_reference(&mut bytes, 131);
-        bytes.extend_from_slice(&role.raw().to_le_bytes());
-        bytes.extend_from_slice(&[0; 10]);
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&0.0f64.to_le_bytes());
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        push_marked_reference(&mut bytes, 180);
-        bytes.extend_from_slice(&[0; 2]);
-        push_marked_reference(&mut bytes, header.record_index + 1);
-        bytes.push(0);
-        push_marked_reference(&mut bytes, scope.record_index);
-        indexed_header(&mut bytes, *b"262", header.record_index);
-        indexed_header(&mut bytes, *b"256", 180);
-        bytes.extend_from_slice(&[0; 18]);
-        indexed_header(&mut bytes, *b"256", 181);
+        let bytes = independent_empty_tail_group(
+            &header,
+            role,
+            scope.record_index,
+            [121, 131],
+            &[0; 2],
+            *b"262",
+        );
 
         let group = super::super::construction_groups::parse_construction_operand_group_in_stream(
             &bytes,
@@ -1519,28 +1536,14 @@ fn a_move_body_group_accepts_an_independent_empty_tail_record() {
             byte_offset: 0,
             class_tag: "287".to_owned().try_into().unwrap(),
         };
-        let mut bytes = Vec::new();
-        indexed_header(&mut bytes, *b"287", header.record_index);
-        bytes.extend_from_slice(&[0; 10]);
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        push_marked_reference(&mut bytes, 102);
-        bytes.extend_from_slice(&[0; 2]);
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        push_marked_reference(&mut bytes, 107);
-        bytes.extend_from_slice(&role.raw().to_le_bytes());
-        bytes.extend_from_slice(&[0; 10]);
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.extend_from_slice(&0.0f64.to_le_bytes());
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        push_marked_reference(&mut bytes, 180);
-        bytes.extend_from_slice(&[1, 0, 0]);
-        push_marked_reference(&mut bytes, header.record_index + 1);
-        bytes.push(0);
-        push_marked_reference(&mut bytes, scope.record_index);
-        indexed_header(&mut bytes, *b"260", header.record_index);
-        indexed_header(&mut bytes, *b"256", 180);
-        bytes.extend_from_slice(&[0; 18]);
-        indexed_header(&mut bytes, *b"256", 181);
+        let bytes = independent_empty_tail_group(
+            &header,
+            role,
+            scope.record_index,
+            [102, 107],
+            &[1, 0, 0],
+            *b"260",
+        );
 
         let group = super::super::construction_groups::parse_construction_operand_group_in_stream(
             &bytes,

@@ -3,8 +3,8 @@
 
 use cadmpeg_test_support::EditableDecodeResult;
 
-use super::{assert_valid, decode};
-use crate::chunks::{ArchiveVersion, TCODE_CRC};
+use super::{assert_retained_object, assert_valid, decode, decode_object};
+use crate::chunks::ArchiveVersion;
 use crate::test_support::test_archive as support;
 use crate::wire::Uuid;
 
@@ -13,26 +13,12 @@ const OPENNURBS5_APPLICATION: [u8; 16] = [
 ];
 
 fn mesh_record(archive: ArchiveVersion, userdata: &[u8]) -> Vec<u8> {
-    let object_type = crate::test_support::test_dump::short_chunk(archive, 0x8200_0071, 0x20);
-    let mut uuid_body = crate::test_support::test_dump::MESH_CLASS.to_vec();
-    uuid_body.extend(crc32fast::hash(&crate::test_support::test_dump::MESH_CLASS).to_le_bytes());
-    let class_uuid = crate::test_support::test_dump::long_chunk(archive, 0x0002_fffb, &uuid_body);
-    let class_data = crate::test_support::test_dump::crc_chunk(
+    crate::test_support::test_dump::object_record_with_class_userdata(
         archive,
-        0x0002_fffc,
+        0x20,
+        crate::test_support::test_dump::MESH_CLASS,
         &support::mesh_payload(3, 5, false, true),
-    );
-    let class_end = crate::test_support::test_dump::short_chunk(archive, 0x8002_7fff, 0);
-    let class = crate::test_support::test_dump::long_chunk(
-        archive,
-        0x0002_7ffa,
-        &[class_uuid, class_data, userdata.to_vec(), class_end].concat(),
-    );
-    let object_end = crate::test_support::test_dump::short_chunk(archive, 0x8200_007f, 0);
-    crate::test_support::test_dump::nested_crc_chunk(
-        archive,
-        0x2000_8070 | TCODE_CRC,
-        &[object_type, class, object_end].concat(),
+        userdata,
     )
 }
 
@@ -83,11 +69,8 @@ fn mesh_points() -> [[f64; 3]; 4] {
 fn assert_float_mesh_and_record(result: &EditableDecodeResult, record: &[u8]) {
     assert_eq!(result.ir().model.tessellations.len(), 1);
     assert_eq!(result.ir().model.tessellations[0].vertices()[1].x, 1.0);
-    let retained = result
-        .source_fidelity()
-        .retained_record("rhino:object:record#000000")
-        .expect("mesh object record is retained");
-    assert_eq!(retained.data(), Some(record));
+    assert_retained_object(result, record, "mesh object record is retained");
+    assert_valid(result);
 }
 
 #[test]
@@ -96,11 +79,7 @@ fn current_mesh_double_userdata_reaches_tessellation() {
     let points = mesh_points();
     let userdata = double_userdata(archive, 1, &points, false);
     let record = mesh_record(archive, &userdata);
-    let result = decode(support::archive_writer(
-        "50",
-        202_608_010,
-        std::slice::from_ref(&record),
-    ));
+    let result = decode_object(202_608_010, &record);
 
     assert_eq!(
         result.ir().model.tessellations[0].vertices()[1].x,
@@ -120,11 +99,7 @@ fn future_mesh_double_userdata_keeps_float_mesh_and_record() {
     let points = mesh_points();
     let userdata = double_userdata(archive, 2, &points, false);
     let record = mesh_record(archive, &userdata);
-    let result = decode(support::archive_writer(
-        "50",
-        202_608_010,
-        std::slice::from_ref(&record),
-    ));
+    let result = decode_object(202_608_010, &record);
 
     assert_float_mesh_and_record(&result, &record);
     assert!(result.report().losses.iter().any(|loss| {
@@ -140,11 +115,7 @@ fn malformed_mesh_double_userdata_keeps_float_mesh_and_record() {
     let points = mesh_points();
     let userdata = double_userdata(archive, 1, &points, true);
     let record = mesh_record(archive, &userdata);
-    let result = decode(support::archive_writer(
-        "50",
-        202_608_010,
-        std::slice::from_ref(&record),
-    ));
+    let result = decode_object(202_608_010, &record);
 
     assert_float_mesh_and_record(&result, &record);
     assert!(result.report().losses.iter().any(|loss| {
@@ -160,11 +131,7 @@ fn count_mismatch_mesh_double_userdata_keeps_float_mesh_and_record() {
     let points = mesh_points();
     let userdata = double_userdata(archive, 1, &points[..3], false);
     let record = mesh_record(archive, &userdata);
-    let result = decode(support::archive_writer(
-        "50",
-        202_608_010,
-        std::slice::from_ref(&record),
-    ));
+    let result = decode_object(202_608_010, &record);
 
     assert_float_mesh_and_record(&result, &record);
     assert!(result.report().losses.iter().any(|loss| {

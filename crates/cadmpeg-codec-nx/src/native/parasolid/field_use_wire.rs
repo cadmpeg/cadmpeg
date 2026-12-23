@@ -123,17 +123,12 @@ impl TryFrom<FieldUseWire> for ParasolidAttributeFieldUse {
 mod tests {
     use super::super::ATTRIBUTE_FIELD_USE_CLONE_COUNT;
     use super::{FieldUseWire, ParasolidAttributeFieldUse};
-    use cadmpeg_core::serde_erase::json;
+    use crate::test_support::test_wire::assert_borrowed_wire;
 
     #[test]
     fn field_use_wire_preserves_and_checks_derived_fields() {
         let wire = r#"{"id":"field","stream_ordinal":0,"attribute_class_use":"class","entity_51_record":"entity","attribute_definition":"definition","field_ordinal":1,"field_code":2,"reference_ordinal":6,"value_kind":"doubles","value_use":"use","value_record":"value","inflated_offset":8}"#;
-        let value: ParasolidAttributeFieldUse = serde_json::from_str(wire).unwrap();
-        assert_eq!(json::to_string(&value).unwrap(), wire);
-        assert_eq!(
-            json::to_vec(&value).unwrap(),
-            json::to_vec(&FieldUseWire::from(value.clone())).unwrap()
-        );
+        assert_borrowed_wire::<ParasolidAttributeFieldUse, FieldUseWire>(wire);
         for invalid in [
             wire.replace("\"field_ordinal\":1", "\"field_ordinal\":2"),
             wire.replace("\"field_code\":2", "\"field_code\":1"),
@@ -145,35 +140,13 @@ mod tests {
 
     #[test]
     fn attribute_field_use_retained_limit_refuses_borrowed_serialization() {
-        use cadmpeg_core::decode::ResourceDimension;
-        use cadmpeg_ir::NativeNamespace;
-
         let wire = r#"{"id":"nx:s3:attribute-field-use#2-8","stream_ordinal":3,"attribute_class_use":"class","entity_51_record":"entity","attribute_definition":"definition","field_ordinal":1,"field_code":2,"reference_ordinal":6,"value_kind":"doubles","value_use":"use","value_record":"value","inflated_offset":8}"#;
         let record: ParasolidAttributeFieldUse = serde_json::from_str(wire).unwrap();
 
-        crate::test_support::with_decode_context_over(
-            &[],
-            |policy| {
-                policy.limits.max_retained_bytes = u64::try_from(wire.len()).unwrap() - 1;
-            },
-            |limited| {
-                ATTRIBUTE_FIELD_USE_CLONE_COUNT.with(|count| count.set(0));
-                let error = NativeNamespace::default()
-                    .set_arena(limited, "a", std::slice::from_ref(&record))
-                    .unwrap_err();
-                ATTRIBUTE_FIELD_USE_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-                assert!(matches!(cadmpeg_core::CodecError::from(error),
-            cadmpeg_core::CodecError::ResourceLimit(limit)
-                if limit.dimension == ResourceDimension::RetainedBytes
-                    && limit.operation == "serialize native record"));
-
-                crate::test_support::with_decode_context(|service| {
-                    NativeNamespace::default()
-                        .set_arena(service, "a", &[record])
-                        .unwrap();
-                    ATTRIBUTE_FIELD_USE_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-                });
-            },
+        crate::test_support::test_wire::assert_retained_refusal_without_clone(
+            record,
+            wire.len(),
+            &ATTRIBUTE_FIELD_USE_CLONE_COUNT,
         );
     }
 }

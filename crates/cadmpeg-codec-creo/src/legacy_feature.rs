@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::curve::CurveTopologyRow;
 use crate::feature::dimensions::RoundDimensionRadius;
-use crate::legacy::{self, NumericPayload, ObjectPayload, ObjectRecord, Persistence};
+use crate::legacy::{self, ObjectPayload, ObjectRecord, Persistence};
 
 const ROUND_SCHEMA_CLASS: i32 = 913;
 const DIMENSION_TYPE: i32 = 8;
@@ -121,18 +121,12 @@ impl<'a> Index<'a> {
 
     fn unique_integer_scalar(&self, parent: usize, name: &str) -> Option<i32> {
         let record = self.integers.get(&(parent, name)).copied().flatten()?;
-        match &record.payload {
-            NumericPayload::Scalar { value } => Some(*value),
-            NumericPayload::Array(_) | NumericPayload::Empty { .. } => None,
-        }
+        record.payload.scalar().copied()
     }
 
     fn unique_real_scalar(&self, parent: usize, name: &str) -> Option<f64> {
         let record = self.reals.get(&(parent, name)).copied().flatten()?;
-        match &record.payload {
-            NumericPayload::Scalar { value } => Some(value.value()),
-            NumericPayload::Array(_) | NumericPayload::Empty { .. } => None,
-        }
+        record.payload.scalar().map(|value| value.value())
     }
 }
 
@@ -292,41 +286,8 @@ fn unique_feature_edge_ids(rows: &[CurveTopologyRow], feature_id: u32) -> Option
 mod tests {
     use super::{scan, RoundDimensionRadius};
     use crate::curve::CurveTopologyRow;
-    use crate::legacy::{
-        IntegerPayload, ObjectPayload, Persistence, Real, RealPayload, ValueRecord,
-    };
-    use crate::test_support::{fixture_offset, object};
-
-    fn integer(
-        parent: &str,
-        name: &str,
-        value: i32,
-        offset: usize,
-    ) -> crate::legacy::IntegerRecord {
-        ValueRecord {
-            name: name.to_string(),
-            attribute_id: 0,
-            scope_offset: 0,
-            parent: Some(fixture_offset(parent)),
-            depth: 0,
-            payload: IntegerPayload::Scalar { value },
-            offset,
-        }
-    }
-
-    fn real(parent: &str, value: f64, offset: usize) -> crate::legacy::RealRecord {
-        ValueRecord {
-            name: "value".to_string(),
-            attribute_id: 0,
-            scope_offset: 0,
-            parent: Some(fixture_offset(parent)),
-            depth: 0,
-            payload: RealPayload::Scalar {
-                value: Real::from_bits(value.to_bits()),
-            },
-            offset,
-        }
-    }
+    use crate::legacy::{ObjectPayload, Persistence};
+    use crate::test_support::{fixture_offset, integer_record, object, real_record};
 
     fn persistence(radii: &[f64]) -> Persistence {
         let mut objects = vec![
@@ -346,8 +307,8 @@ mod tests {
             object("full_data", "Sld_FullData", None, ObjectPayload::Arrow),
         ];
         let mut integer_values = vec![
-            integer("feature", "id", 139, 1),
-            integer("feature_type", "type", 913, 2),
+            integer_record("feature", "id", 139, 1),
+            integer_record("feature_type", "type", 913, 2),
         ];
         let mut real_values = Vec::new();
         let elements = radii
@@ -366,11 +327,11 @@ mod tests {
                     object(&data, "dim_dat_ptr", Some(&element), ObjectPayload::Arrow),
                 ]);
                 integer_values.extend([
-                    integer(&element, "type", 8, 10 + index),
-                    integer(&element, "dim_type", 3, 20 + index),
-                    integer(&element, "feat_id", 139, 30 + index),
+                    integer_record(&element, "type", 8, 10 + index),
+                    integer_record(&element, "dim_type", 3, 20 + index),
+                    integer_record(&element, "feat_id", 139, 30 + index),
                 ]);
-                real_values.push(real(&data, *radius, 40 + index));
+                real_values.push(real_record(&data, "value", *radius, 40 + index));
                 element
             })
             .collect::<Vec<_>>();
@@ -399,13 +360,9 @@ mod tests {
 
     fn topology(id: u32) -> CurveTopologyRow {
         CurveTopologyRow {
-            id,
-            type_byte: 0,
-            feature_id: 139,
-            directions: [1, 1],
-            faces: [None, None],
             next_edges: [0, 0],
             offset: usize::try_from(id).expect("fixture index fits usize"),
+            ..crate::test_support::curve_topology_row(id, 139, [0, 0])
         }
     }
 

@@ -1,4 +1,4 @@
-use super::{datum_names, MM_PER_INCH, VALUE_TOLERANCE};
+use super::{annotation_named, datum_names, named_tolerance, MM_PER_INCH, VALUE_TOLERANCE};
 use crate::test_support::nist::ftc_08;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::pmi::modifiers::ToleranceModifier;
@@ -7,6 +7,32 @@ use cadmpeg_ir::pmi::{
     PmiTarget,
 };
 use cadmpeg_ir::CadIr;
+
+/// The geometric tolerance `name`, asserted to be of `kind` and to have
+/// `magnitude` inches.
+#[track_caller]
+fn form_tolerance<'a>(
+    ir: &'a CadIr,
+    name: &str,
+    kind: &GeometricToleranceKind,
+    magnitude: f64,
+) -> &'a PmiAnnotation {
+    let annotation = annotation_named(ir, name);
+    let PmiDefinition::GeometricTolerance {
+        tolerance,
+        magnitude: Some(actual),
+        ..
+    } = &annotation.definition
+    else {
+        panic!("{name} geometric tolerance")
+    };
+    assert_eq!(tolerance, kind, "{name}");
+    assert!(
+        (actual.get().value.get() - magnitude * MM_PER_INCH).abs() < VALUE_TOLERANCE,
+        "{name} magnitude"
+    );
+    annotation
+}
 
 #[test]
 fn ftc_08_internal_flatness_display_depicts_both_semantic_frames() {
@@ -93,46 +119,6 @@ fn ftc_08_row_54_emits_the_size_and_opposed_face_pair() {
         + (second_origin.z - first_origin.z) * first_normal.z)
         .abs();
     assert!((separation - 1.1 * MM_PER_INCH).abs() < VALUE_TOLERANCE);
-}
-
-fn named_tolerance<'a>(
-    ir: &'a CadIr,
-    name: &str,
-    magnitude: f64,
-    datums: &[&str],
-    modifiers: &[ToleranceModifier],
-) -> &'a PmiAnnotation {
-    let annotation = ir
-        .model
-        .pmi
-        .iter()
-        .find(|annotation| annotation.name.as_deref() == Some(name))
-        .unwrap_or_else(|| panic!("missing {name} PMI"));
-    let PmiDefinition::GeometricTolerance {
-        tolerance,
-        magnitude: Some(actual_magnitude),
-        datum_system,
-        modifiers: actual_modifiers,
-        ..
-    } = &annotation.definition
-    else {
-        panic!("{name} geometric tolerance")
-    };
-    assert_eq!(tolerance, &GeometricToleranceKind::Position);
-    assert!(
-        (actual_magnitude.get().value.get() - magnitude * MM_PER_INCH).abs() < VALUE_TOLERANCE,
-        "{name} magnitude"
-    );
-    assert_eq!(
-        datum_system
-            .as_ref()
-            .map(|system| datum_names(ir, system))
-            .unwrap_or_default(),
-        datums,
-        "{name} datum references"
-    );
-    assert_eq!(actual_modifiers, modifiers, "{name} modifiers");
-    annotation
 }
 
 fn assert_single_cylinder_target(
@@ -272,22 +258,12 @@ fn ftc_08_row_66_and_92_preserve_the_native_parallelism_modifier_subset() {
 fn ftc_08_emits_surface_profile16_value_and_face_targets() {
     let result = ftc_08();
     let ir = result.ir();
-    let annotation = ir
-        .model
-        .pmi
-        .iter()
-        .find(|annotation| annotation.name.as_deref() == Some("Surface Profile16"))
-        .expect("0.015 surface profile");
-    let PmiDefinition::GeometricTolerance {
-        tolerance,
-        magnitude: Some(magnitude),
-        ..
-    } = &annotation.definition
-    else {
-        panic!("surface profile definition")
-    };
-    assert_eq!(tolerance, &GeometricToleranceKind::SurfaceProfile);
-    assert!((magnitude.get().value.get() - 0.015 * MM_PER_INCH).abs() < VALUE_TOLERANCE);
+    let annotation = form_tolerance(
+        ir,
+        "Surface Profile16",
+        &GeometricToleranceKind::SurfaceProfile,
+        0.015,
+    );
     assert_eq!(annotation.targets.len(), 10);
     assert!(annotation
         .targets
@@ -298,23 +274,12 @@ fn ftc_08_emits_surface_profile16_value_and_face_targets() {
 #[test]
 fn ftc_08_emits_flatness4_value_and_face_target() {
     let result = ftc_08();
-    let annotation = result
-        .ir()
-        .model
-        .pmi
-        .iter()
-        .find(|annotation| annotation.name.as_deref() == Some("Flatness4"))
-        .expect("0.015 flatness");
-    let PmiDefinition::GeometricTolerance {
-        tolerance,
-        magnitude: Some(magnitude),
-        ..
-    } = &annotation.definition
-    else {
-        panic!("flatness definition")
-    };
-    assert_eq!(tolerance, &GeometricToleranceKind::Flatness);
-    assert!((magnitude.get().value.get() - 0.015 * MM_PER_INCH).abs() < VALUE_TOLERANCE);
+    let annotation = form_tolerance(
+        result.ir(),
+        "Flatness4",
+        &GeometricToleranceKind::Flatness,
+        0.015,
+    );
     assert!(matches!(
         annotation.targets.as_slice(),
         [cadmpeg_ir::references::InstanceTarget {

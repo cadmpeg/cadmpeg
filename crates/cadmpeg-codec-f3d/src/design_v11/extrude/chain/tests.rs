@@ -1,34 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_test_support::design::{arc, line};
 use std::f64::consts::FRAC_PI_2;
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::WallSide;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::{is_open, wall_sides};
 
 fn at(u: f64, v: f64) -> FinitePoint2 {
     FinitePoint2::new(Point2::new(u, v)).expect("a finite point")
-}
-
-fn line(start: [f64; 2], end: [f64; 2]) -> PlanarCurve {
-    PlanarCurve::Line {
-        start: at(start[0], start[1]),
-        end: at(end[0], end[1]),
-    }
-}
-
-/// A counterclockwise arc about `center` from angle `start` to `end`.
-fn arc(center: [f64; 2], radius: f64, start: f64, end: f64) -> PlanarCurve {
-    PlanarCurve::Arc {
-        center: at(center[0], center[1]),
-        radius: PositiveLength::new(radius).expect("a radius"),
-        start: Angle::new(start).expect("an angle"),
-        end: Angle::new(end).expect("an angle"),
-    }
 }
 
 /// Lines through `points` in order, each drawn from one point to the next.

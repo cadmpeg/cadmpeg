@@ -3,9 +3,7 @@
 use super::marker;
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
-use crate::design_read::sketches::{
-    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement,
-};
+use crate::design_read::sketches::SketchGeometryDefinition;
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
@@ -24,9 +22,12 @@ use crate::resolved_features::relation_geometry::project_relation_solved_line_ge
 use crate::resolved_features::relation_geometry::project_relation_solved_point_geometry;
 use crate::resolved_features::relation_loci::profile_loci_by_marker;
 use crate::resolved_features::relation_loci::typed_relation_definition;
+use crate::test_support::design::front_sketch;
+use crate::test_support::design::line_entity;
+use crate::test_support::design::point_entity;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::scalar::Length;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -675,13 +676,10 @@ fn e1_line_distance_indices_address_coordinate_point_pairs() {
         .take(3)
         .map(|marker| {
             let [u, v] = marker.coordinates_m.unwrap().get();
-            SketchEntity::new(
-                SketchEntityId::mint(format!("synthetic:test:id#bound-{}", marker.id())).unwrap(),
-                sketch.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                    position: Point2::new(u * 1000.0, v * 1000.0),
-                })
-                .unwrap(),
+            point_entity(
+                format!("synthetic:test:id#bound-{}", marker.id()),
+                &sketch,
+                Point2::new(u * 1000.0, v * 1000.0),
             )
             .with_native_ref(Some(marker.id().to_string()))
         })
@@ -858,13 +856,10 @@ fn roster_point_line_distance_materializes_one_solver_line() {
         .take(3)
         .enumerate()
         .map(|(index, [u, v])| {
-            SketchEntity::new(
-                SketchEntityId::mint(format!("synthetic:test:id#bound-point-{index}")).unwrap(),
-                sketch.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                    position: Point2::new(u * 1000.0, v * 1000.0),
-                })
-                .unwrap(),
+            point_entity(
+                format!("synthetic:test:id#bound-point-{index}"),
+                &sketch,
+                Point2::new(u * 1000.0, v * 1000.0),
             )
             .with_construction(true)
             .with_native_ref(Some(format!("point-{index}")))
@@ -988,29 +983,14 @@ fn point_line_projection_uses_the_resolved_point_when_marker_frames_are_ambiguou
     )
     .unwrap();
     let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let sketch = Sketch {
-        id: sketch_id.clone(),
-        name: None,
-        configuration: None,
-        placement: SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        profiles: crate::design_read::sketches::SketchProfiles::default(),
-        native_ref: None,
-    };
+    let sketch = front_sketch(sketch_id.clone());
     let feature = super::sketch_node(Some(sketch_id.clone()), "feature-native");
     let line = |id: &str, start: [f64; 2], end: [f64; 2]| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch_id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(start[0], start[1]),
-                end: Point2::new(end[0], end[1]),
-            })
-            .unwrap(),
+        line_entity(
+            id,
+            &sketch_id,
+            Point2::new(start[0], start[1]),
+            Point2::new(end[0], end[1]),
         )
     };
     let mut entities = vec![
@@ -1026,13 +1006,10 @@ fn point_line_projection_uses_the_resolved_point_when_marker_frames_are_ambiguou
             [70.0, 0.0],
             [70.0, -20.0],
         ),
-        SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#resolved-point").unwrap(),
-            sketch_id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(85.0, -10.0),
-            })
-            .unwrap(),
+        point_entity(
+            "synthetic:test:id#resolved-point",
+            &sketch_id,
+            Point2::new(85.0, -10.0),
         )
         .with_construction(true)
         .with_native_ref(Some("point-4".into())),
@@ -1175,15 +1152,7 @@ fn reused_point_handle_gets_one_solved_locus_per_dimension_relation() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let feature = super::sketch_node(Some(sketch.clone()), "feature-native");
     let point = |id: &str, marker: Option<&str>, u: f64| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(u, 0.0),
-            })
-            .unwrap(),
-        )
-        .with_native_ref(marker.map(str::to_owned))
+        point_entity(id, &sketch, Point2::new(u, 0.0)).with_native_ref(marker.map(str::to_owned))
     };
     let mut entities = vec![
         point("synthetic:test:id#origin", Some("known-a"), 0.0),

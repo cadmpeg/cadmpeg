@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::*;
 use crate::test_support::test_a5a8::a5_pcurve_stream_with_support_and_uv;
+use crate::test_support::test_b2::b2_frame;
 use crate::wire::bytes::AllocationReferenceEncoding;
 use crate::wire::records::consolidated_records;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurfaceAxis};
@@ -10,14 +11,7 @@ fn frame(bytes: &mut Vec<u8>, class: u8, prefix: &[u8], scalars: &[f64]) {
     for value in scalars {
         payload.extend(value.to_le_bytes());
     }
-    bytes.extend([
-        0xb2,
-        3,
-        class,
-        u8::try_from(payload.len()).expect("short frame"),
-        5,
-    ]);
-    bytes.extend(payload);
+    bytes.extend(b2_frame(class, 5, &payload));
 }
 fn stream(aligned: bool) -> Vec<u8> {
     let result = if aligned { [0.0, 1.0] } else { [-0.2, 0.8] };
@@ -112,6 +106,7 @@ fn run(expand: bool, extend_base: bool, aligned: bool) {
         records: &records,
         tensors: &tensors,
         physical: Some,
+        rolling: RollingSupports::default(),
         resolve: |index: usize, reference: AllocationReference| {
             let value = usize::try_from(reference.value).ok()?;
             match reference.encoding {
@@ -215,6 +210,7 @@ fn serialized_extrusion_uses_identity_continuation_when_the_affine_lift_is_unava
         records: &records,
         tensors: &tensors,
         physical: Some,
+        rolling: RollingSupports::default(),
         resolve: |index: usize, reference: AllocationReference| {
             let value = usize::try_from(reference.value).ok()?;
             match reference.encoding {

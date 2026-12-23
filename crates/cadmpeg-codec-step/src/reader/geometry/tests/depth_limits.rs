@@ -6,31 +6,26 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
 
+use crate::test_support::depth_refusal;
+
 fn pcurve_geometry_refusal(depth_limit: u64) -> CodecError {
     let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=UNKNOWN_CURVE();ENDSEC;END-ISO-10303-21;";
-    let (exchange, _) =
-        crate::test_support::with_service_context(source, crate::parse::parse_inner)
-            .expect("valid curve record");
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = depth_limit;
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(source, &arena, &policy).expect("source fits policy");
-    super::super::decode_pcurve_geometry(
-        1,
-        &exchange,
-        super::super::PcurveSources {
-            points: &BTreeMap::new(),
-            vectors: &BTreeMap::new(),
-            placements: &BTreeMap::new(),
-            transformations: &BTreeMap::new(),
-            angle_scale: 1.0,
-        },
-        &mut Vec::new(),
-        &mut BTreeSet::new(),
-        &ctx,
-    )
-    .expect_err("pcurve geometry exceeds the limit")
+    depth_refusal(source, depth_limit, |exchange, ctx| {
+        super::super::decode_pcurve_geometry(
+            1,
+            exchange,
+            super::super::PcurveSources {
+                points: &BTreeMap::new(),
+                vectors: &BTreeMap::new(),
+                placements: &BTreeMap::new(),
+                transformations: &BTreeMap::new(),
+                angle_scale: 1.0,
+            },
+            &mut Vec::new(),
+            &mut BTreeSet::new(),
+            ctx,
+        )
+    })
 }
 
 #[test]
@@ -122,22 +117,15 @@ fn directrix_geometry_scale_walk_refuses_depth_limit() {
 }
 
 fn line_scale_refusal(source: &[u8], depth_limit: u64) -> CodecError {
-    let (exchange, _) =
-        crate::test_support::with_service_context(source, crate::parse::parse_inner)
-            .expect("valid curve record");
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = depth_limit;
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(source, &arena, &policy).expect("source fits policy");
-    super::super::line_parameter_scale(
-        &exchange,
-        1,
-        cadmpeg_ir::scalar::PositiveReal::new(1.0).expect("positive scale"),
-        &mut Vec::new(),
-        &ctx,
-    )
-    .expect_err("line scale exceeds limit")
+    depth_refusal(source, depth_limit, |exchange, ctx| {
+        super::super::line_parameter_scale(
+            exchange,
+            1,
+            cadmpeg_ir::scalar::PositiveReal::new(1.0).expect("positive scale"),
+            &mut Vec::new(),
+            ctx,
+        )
+    })
 }
 
 #[test]

@@ -7,7 +7,8 @@ use cadmpeg_ir::report::Severity;
 
 use crate::design::ASSEMBLY_ROOT_TYPE;
 use crate::feature::{FEATURE_LABEL_TYPE, WORK_AXIS_TYPE, WORK_PLANE_TYPE, WORK_POINT_TYPE};
-use crate::test_support::base_envelope::{label, list};
+use crate::test_support::base_envelope::label;
+use crate::test_support::reference_list::push_reference_list;
 use crate::test_support::test_fixtures::{
     acis_sphere_kernel_stream, content, primary_envelope_fixture_with_amdc_design_version,
     push_u16, push_u32,
@@ -41,7 +42,7 @@ fn an_assembly_datum_names_a_retained_work_geometry_record() {
         &[[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
     );
     let mut axis = work_geometry(3);
-    list(&mut axis, &[]);
+    push_reference_list(&mut axis, &[]);
     push_triples(&mut axis, &[[0.0; 3], [0.0, 0.0, 2.0]]);
     axis.push(0);
     let mut point = work_geometry(4);

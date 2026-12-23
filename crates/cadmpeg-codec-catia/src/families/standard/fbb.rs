@@ -1,41 +1,52 @@
 //! Byte-level parsing for standard nested CATIA V5 B-rep (`FBB`) streams:
 //! edge/vertex tables, trim records, packet triangles, and face parsers.
 
-type FbbEdgeTableOutput = Option<(Vec<EdgeRow>, Vec<usize>, usize, usize)>;
-type ScopedEdgeTableOutput = Option<(Vec<EdgeRow>, Vec<usize>, usize)>;
-
-use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::FiniteVector;
 
-use crate::families::standard::topology::{
-    reconstruct, reconstruct_incidence, reconstruct_incidence_with_edge_classes_and_mesh,
-    BoundaryDraft, CoedgeUse, EdgeBoundaryLayout, EdgeRow, StandardIncidenceSearch,
-    StandardTopologyDraft, TrimRecord,
+use crate::families::standard::point_run::parse_count;
+use crate::families::standard::topology::{EdgeRow, TrimRecord};
+use crate::families::standard::trim_packet::{
+    chain_budget, read_handle, trim_record, trim_record_layout, TRIM_KINDS,
 };
-use crate::families::standard::trim_packet::TrimPacket;
 use crate::layout::fbb_face_row as fbb_row;
-use crate::solve::incidence::{reconstruct_incidence_candidates, IncidenceEndpointDomains};
-use crate::solve::mesh_quotient::quotient::MeshQuotient;
-use crate::solve::missing_edge::{expand_deferred_edge_port_components, motif_port_points};
-use crate::solve::union_find::UnionFind;
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
+use crate::layout::standard_edge_table_delimiter as edge_delimiter;
+use std::collections::{HashMap, HashSet};
 
 pub(super) const EDGE_DELIMITER: [u8; 8] = [0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00];
-const FAMILY_ONE_EDGE_DELIMITER: [u8; 8] = [0x10, 0x14, 0x04, 0xff, 0xff, 0, 0, 0];
-const VERTEX_RECORD_BYTES: usize = 3 + 3 * size_of::<f32>();
-const TRIM_KINDS: [u8; 14] = [
-    0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f,
-];
 
-// A unit vector is stored as three binary32 values. Rounding a unit
-// direction to binary32 changes its squared norm by less than 2.1e-7; this
-// bound leaves room for binary32 arithmetic used by a writer without
-// admitting a materially non-unit frame.
-const FRAME_VECTOR_NORM2_TOLERANCE: f64 = 1.0e-6;
+/// The family digit of the edge-table delimiter at `position`.
+fn edge_delimiter_family(bytes: &[u8], position: usize) -> Option<u8> {
+    let delimiter = bytes.get(position..position.checked_add(edge_delimiter::LEN)?)?;
+    let family = delimiter[edge_delimiter::FAMILY];
+    (delimiter[0] == EDGE_DELIMITER[0]
+        && family & 0x0f == 0x04
+        && family >= 0x14
+        && delimiter[edge_delimiter::SUFFIX..edge_delimiter::BLUE]
+            == EDGE_DELIMITER[edge_delimiter::SUFFIX..edge_delimiter::BLUE])
+        .then_some(family >> 4)
+}
+
+/// The delimiter family of a standard spine.
+const STANDARD_DELIMITER_FAMILY: u8 = 2;
+/// The delimiter family of a compact spine beside the standard one.
+const COMPACT_DELIMITER_FAMILY: u8 = 1;
+const VERTEX_RECORD_BYTES: usize = 3 + 3 * size_of::<f32>();
+
+/// The counted edge tables between the face rows and the vertex table.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct EdgeTables {
+    pub(crate) rows: Vec<EdgeRow>,
+    /// Rows of the first table.
+    first_table_rows: usize,
+    /// Byte offset of the counted vertex table.
+    pub(crate) vertex_table: usize,
+    /// Bytes of one handle.
+    pub(crate) handle_width: usize,
+}
 
 /// Number of face rows in the governing standard topology spine. The spine is
 /// the unique largest contiguous stride-eight FBB run; shorter marker runs are
@@ -68,14 +79,14 @@ pub(crate) fn standard_edge_count(
         return Ok(None);
     };
     let after_faces = face_run.after_faces();
-    Ok(parse_standard_edge_tables(bytes, after_faces).map(|(rows, _)| rows.len()))
+    Ok(parse_standard_edge_tables(bytes, after_faces).map(|tables| tables.rows.len()))
 }
 
 /// Number of physical edge rows in the width-selected FBB-only tables.
 pub(crate) fn fbb_only_edge_count(bytes: &[u8]) -> Option<usize> {
     let face_run = largest_fbb_run(bytes)?;
     let after_faces = face_run.after_faces();
-    parse_fbb_edge_tables(bytes, after_faces).map(|(rows, _, _, _)| rows.len())
+    parse_fbb_edge_tables(bytes, after_faces).map(|tables| tables.rows.len())
 }
 
 /// RGBA display color for each positional standard face row.
@@ -86,22 +97,67 @@ pub(crate) fn standard_face_colors(
     let Some(face_run) = selected_standard_run(ctx, bytes)? else {
         return Ok(None);
     };
-    let start = face_run.face_start();
-    let count = face_run.face_count();
-    let Some(marker) = bytes
-        .get(start..start + fbb_row::ALPHA)
-        .and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())
-    else {
-        return Ok(None);
+    Ok(face_run_colors(
+        bytes,
+        face_run.face_start(),
+        face_run.face_count(),
+    ))
+}
+
+/// RGBA display color for each face row of a point-run solid, which has the
+/// largest run.
+pub(crate) fn point_run_face_colors(bytes: &[u8]) -> Option<Vec<[u8; 4]>> {
+    let run = largest_fbb_run(bytes)?;
+    face_run_colors(bytes, run.face_start(), run.face_count())
+}
+
+/// RGBA display colors for each source-ordered standard face population.
+pub(crate) fn standard_multi_population_face_colors(bytes: &[u8]) -> Option<Vec<Vec<[u8; 4]>>> {
+    let layouts = fbb_population_layouts(bytes);
+    let runs: Vec<(usize, usize)> = if layouts.len() >= 2 {
+        layouts
+            .iter()
+            .map(|layout| (layout.face_run.face_start(), layout.face_run.face_count()))
+            .collect()
+    } else {
+        let ranges = crate::container::fbb_run_ranges(bytes);
+        if ranges.len() < 2 {
+            return None;
+        }
+        ranges
+            .into_iter()
+            .map(|range| (range.start, range.len() / fbb_row::LEN))
+            .collect()
     };
+    let mut populations = Vec::with_capacity(runs.len());
+    for (start, count) in runs {
+        populations.push(face_run_colors(bytes, start, count)?);
+    }
+    Some(populations)
+}
+
+/// RGBA display colors of every FBB row run, concatenated in stream order.
+pub(crate) fn concatenated_face_colors(bytes: &[u8]) -> Option<Vec<[u8; 4]>> {
+    let mut colors = Vec::new();
+    for range in crate::container::fbb_run_ranges(bytes) {
+        colors.extend(face_run_colors(
+            bytes,
+            range.start,
+            range.len() / fbb_row::LEN,
+        )?);
+    }
+    (!colors.is_empty()).then_some(colors)
+}
+
+fn face_run_colors(bytes: &[u8], start: usize, count: usize) -> Option<Vec<[u8; 4]>> {
+    let marker = bytes
+        .get(start..start + fbb_row::ALPHA)
+        .and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())?;
     let mut colors = Vec::new();
     for index in 0..count {
-        let Some(row) = bytes.get(start + index * fbb_row::LEN..start + (index + 1) * fbb_row::LEN)
-        else {
-            return Ok(None);
-        };
+        let row = bytes.get(start + index * fbb_row::LEN..start + (index + 1) * fbb_row::LEN)?;
         if row[..fbb_row::ALPHA] != marker {
-            return Ok(None);
+            return None;
         }
         colors.push([
             row[fbb_row::RED],
@@ -110,29 +166,27 @@ pub(crate) fn standard_face_colors(
             row[fbb_row::ALPHA],
         ]);
     }
-    Ok(Some(colors))
+    Some(colors)
 }
 
-fn trim_frame_vectors(
-    bytes: &[u8],
-    face_start: usize,
-    face_count: usize,
-) -> Option<Vec<Option<FiniteVector<3>>>> {
-    let mut solutions = Vec::new();
-    for width in [1, 2, 3] {
-        if let Some(records) = parse_trim_chain(bytes, face_start, face_count, width) {
-            solutions.push(records);
-        }
-    }
-    let Ok([records]) = <[Vec<TrimRecord>; 1]>::try_from(solutions) else {
-        return None;
+/// The frame vectors of the trim packets of one face run. The edge tables
+/// after the run give the handle width. A run without readable edge tables
+/// takes the only width that reads its packets.
+fn trim_frame_vectors(bytes: &[u8], run: &FbbFaceRun) -> Option<Vec<Option<FiniteVector<3>>>> {
+    let packets = |width| parse_trim_chain(bytes, run.face_start(), run.face_count(), width);
+    let records = if let Some(tables) = parse_edge_tables(bytes, run.after_faces()) {
+        packets(tables.handle_width)?
+    } else {
+        let solutions: Vec<_> = [1, 2, 3].into_iter().filter_map(packets).collect();
+        let [records] = <[Vec<TrimRecord>; 1]>::try_from(solutions).ok()?;
+        records
     };
-    let mut vectors = Vec::new();
-
-    for record in records {
-        vectors.push(record.frame_vector);
-    }
-    Some(vectors)
+    Some(
+        records
+            .into_iter()
+            .map(|record| record.frame_vector)
+            .collect(),
+    )
 }
 
 /// Unit frame vector for each positional standard trim packet. The result is
@@ -152,7 +206,8 @@ pub(super) fn standard_face_frame_vectors(
         let mut combined = Vec::new();
         let mut complete = true;
         for range in &runs {
-            let Some(vectors) = trim_frame_vectors(bytes, range.start, range.len() / fbb_row::LEN)
+            let Some(vectors) = FbbFaceRun::try_new(range.start, range.len() / fbb_row::LEN)
+                .and_then(|run| trim_frame_vectors(bytes, &run))
             else {
                 complete = false;
                 break;
@@ -171,7 +226,7 @@ pub(super) fn standard_face_frame_vectors(
     let Some(face_run) = selected_standard_run(ctx, bytes)? else {
         return Ok(Vec::new());
     };
-    Ok(trim_frame_vectors(bytes, face_run.face_start(), face_run.face_count()).unwrap_or_default())
+    Ok(trim_frame_vectors(bytes, &face_run).unwrap_or_default())
 }
 
 /// Return the counted vertex table of an admitted standard nested spine.
@@ -183,10 +238,8 @@ pub(super) fn standard_vertex_points(
         return Ok(None);
     };
     let after_faces = face_run.after_faces();
-    let Some((_, vertex_header)) = parse_standard_edge_tables(bytes, after_faces) else {
-        return Ok(None);
-    };
-    Ok(parse_vertex_points(bytes, vertex_header))
+    Ok(parse_standard_edge_tables(bytes, after_faces)
+        .and_then(|tables| parse_vertex_table(bytes, tables.vertex_table)))
 }
 
 /// Coordinates from the counted vertex table following a complete FBB-only
@@ -194,459 +247,88 @@ pub(super) fn standard_vertex_points(
 pub(super) fn fbb_only_vertex_points(bytes: &[u8]) -> Option<Vec<FinitePoint3>> {
     let face_run = largest_fbb_run(bytes)?;
     let after_faces = face_run.after_faces();
-    let (_, _, vertex_header, _) = parse_fbb_edge_tables(bytes, after_faces)?;
-    parse_vertex_points(bytes, vertex_header)
+    let tables = parse_fbb_edge_tables(bytes, after_faces)?;
+    parse_vertex_table(bytes, tables.vertex_table)
 }
 
-/// Parses the counted standard spine, positional trim packets, mesh boundary
-/// cycles, physical edge uses, and port/corner vertex equivalence classes.
-/// Returns `None` unless every positional face boundary is unambiguous.
-pub(crate) fn parse_standard(
+/// Whether the edges of a face run are one compact table of kind `02`.
+pub(crate) fn has_compact_second_kind_table(bytes: &[u8]) -> bool {
+    crate::container::fbb_run_ranges(bytes)
+        .into_iter()
+        .any(|run| {
+            bytes
+                .get(run.end..)
+                .is_some_and(|tables| tables.starts_with(&[0x01, 0x02]))
+                && parse_standard_edge_tables(bytes, run.end)
+                    .is_some_and(|tables| tables.handle_width != 2)
+        })
+}
+
+/// Stored `05 08 01` rows of every complete nested FBB population.
+pub(crate) fn stored_nested_spine_points(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
-) -> Result<Option<StandardTopologyDraft>, CodecError> {
-    let Some(face_run) = selected_standard_run(ctx, bytes)? else {
-        return Ok(None);
-    };
-    let face_start = face_run.face_start();
-    let face_count = face_run.face_count();
-    let after_faces = face_run.after_faces();
-    let Some((edge_rows, vertex_header, handle_width)) =
-        parse_standard_edge_tables_with_width(bytes, after_faces)
-    else {
-        return Ok(None);
-    };
-    let Some(vertex_points) = parse_vertex_table(bytes, vertex_header) else {
-        return Ok(None);
-    };
-    let Some(trims) = parse_trim_chain(bytes, face_start, face_count, handle_width) else {
-        return Ok(None);
-    };
-    reconstruct(ctx, edge_rows, vertex_points, &trims)
-}
-
-/// Reconstruct regular-motif standard topology by replaying the trim packet's
-/// vertex-allocation program. The allocation is accepted only when it covers
-/// the complete vertex table and reproduces every supplied circle endpoint
-/// anchor.
-pub(super) fn parse_standard_motif(
-    ctx: &DecodeContext<'_>,
-    topology_budget: &WorkBudget,
-    bytes: &[u8],
-    edge_faces: &[[usize; 2]],
-    circle_anchors: &[Option<[usize; 2]>],
-) -> Result<Option<StandardTopologyDraft>, CodecError> {
-    let Some(face_run) = selected_standard_run(ctx, bytes)? else {
-        return Ok(None);
-    };
-    let face_start = face_run.face_start();
-    let face_count = face_run.face_count();
-    let after_faces = face_run.after_faces();
-    let Some((edge_rows, vertex_header, handle_width)) =
-        parse_standard_edge_tables_with_width(bytes, after_faces)
-    else {
-        return Ok(None);
-    };
-    let Some(vertex_points) = parse_vertex_table(bytes, vertex_header) else {
-        return Ok(None);
-    };
-    if edge_rows.len() != edge_faces.len() || edge_rows.len() != circle_anchors.len() {
-        return Ok(None);
-    }
-    let Some(trims) = parse_trim_chain(bytes, face_start, face_count, handle_width) else {
-        return Ok(None);
-    };
-    let Some(port_points) = motif_port_points(&trims, vertex_points.len()) else {
-        return Ok(None);
-    };
-    let mut edge_points = Vec::new();
-    for row in &edge_rows {
-        let Some(first) = row
-            .handles()
-            .first()
-            .and_then(|handle| port_points.get(handle))
-        else {
-            return Ok(None);
-        };
-        let Some(last) = row
-            .handles()
-            .last()
-            .and_then(|handle| port_points.get(handle))
-        else {
-            return Ok(None);
-        };
-        edge_points.push([*first, *last]);
-    }
-    for (points, anchor) in edge_points.iter().zip(circle_anchors) {
-        let Some(mut anchor) = anchor else {
-            continue;
-        };
-        anchor.sort_unstable_by(Ord::cmp);
-        let mut points = *points;
-        points.sort_unstable_by(Ord::cmp);
-        if points != anchor {
-            return Ok(None);
-        }
-    }
-    reconstruct_incidence(
-        ctx,
-        topology_budget,
-        edge_rows,
-        vertex_points,
-        edge_faces,
-        &edge_points,
-        face_count,
-    )
-}
-
-/// Reconstruct standard topology while treating equal curve-class identifiers
-/// as interchangeable serialized edge rows during incidence-slot completion.
-pub(super) fn parse_standard_endpoints_with_edge_classes(
-    ctx: &DecodeContext<'_>,
-    topology_budget: &WorkBudget,
-    bytes: &[u8],
-    edge_faces: &[[usize; 2]],
-    edge_points: &[[usize; 2]],
-    edge_classes: Option<&[usize]>,
-) -> Result<Option<StandardTopologyDraft>, CodecError> {
-    let Some(face_run) = selected_standard_run(ctx, bytes)? else {
-        return Ok(None);
-    };
-    let face_count = face_run.face_count();
-    let after_faces = face_run.after_faces();
-    let Some((edge_rows, vertex_header)) = parse_standard_edge_tables(bytes, after_faces) else {
-        return Ok(None);
-    };
-    let Some(vertex_points) = parse_vertex_table(bytes, vertex_header) else {
-        return Ok(None);
-    };
-    if edge_rows.len() != edge_faces.len()
-        || edge_rows.len() != edge_points.len()
-        || edge_classes.is_some_and(|classes| classes.len() != edge_rows.len())
-        || edge_points
-            .iter()
-            .flatten()
-            .any(|point| *point >= vertex_points.len())
-    {
-        return Ok(None);
-    }
-    reconstruct_incidence_with_edge_classes_and_mesh(
-        ctx,
-        edge_rows,
-        vertex_points,
-        edge_faces,
-        edge_points,
-        face_count,
-        StandardIncidenceSearch {
-            budget: topology_budget,
-            edge_classes,
-            mesh_bytes: Some(bytes),
-        },
-    )
-}
-
-/// Collapse equal endpoint identities and propagate correlated edge-pair
-/// support to a fixpoint. Only serialized pairs supported by both resulting
-/// port domains are retained.
-pub(super) fn prune_edge_candidates_by_port_domains(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    edge_ports: &[[u32; 2]],
-    edge_candidates: &[Vec<[usize; 2]>],
-) -> Result<Option<Vec<Vec<[usize; 2]>>>, cadmpeg_core::CodecError> {
-    prune_edge_candidates_by_port_domains_with_deferred(ctx, edge_ports, edge_candidates, &[])
-}
-
-/// Apply trim-port equality to endpoint candidates whose duplicate face slot
-/// is settled. Rows with an open duplicate-face domain do not contribute their
-/// candidate set to port-domain propagation; their candidates are filtered by
-/// the settled neighbouring ports after that propagation completes.
-pub(super) fn prune_edge_candidates_by_port_domains_with_deferred(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    edge_ports: &[[u32; 2]],
-    edge_candidates: &[Vec<[usize; 2]>],
-    deferred_edges: &[bool],
-) -> Result<Option<Vec<Vec<[usize; 2]>>>, cadmpeg_core::CodecError> {
-    if edge_ports.len() != edge_candidates.len() || edge_candidates.iter().any(Vec::is_empty) {
-        return Ok(None);
-    }
-    if !deferred_edges.is_empty() && deferred_edges.len() != edge_candidates.len() {
-        return Ok(None);
-    }
-    let mut effective_deferred = if deferred_edges.is_empty() {
-        ctx.alloc_filled(
-            edge_candidates.len(),
-            false,
-            "catia_port_effective_deferred",
-        )?
-    } else {
-        deferred_edges.to_vec()
-    };
-    if !expand_deferred_edge_port_components(edge_ports, &mut effective_deferred) {
-        return Ok(None);
-    }
-    let is_deferred = |edge: usize| effective_deferred[edge];
-    let mut all_points = HashSet::new();
-    for &point in edge_candidates.iter().flatten().flatten() {
-        all_points.insert(point);
-    }
-    let mut domains = Vec::new();
-    for (edge, candidates) in edge_candidates.iter().enumerate() {
-        let domain = Arc::new(if is_deferred(edge) {
-            let mut copy = HashSet::new();
-
-            copy.extend(all_points.iter().copied());
-            copy
-        } else {
-            let mut points = HashSet::new();
-            for &point in candidates.iter().flatten() {
-                points.insert(point);
-            }
-            points
-        });
-        domains.push(domain.clone());
-        domains.push(domain);
-    }
-    let mut quotient = MeshQuotient::new(domains);
-    let mut node_by_port = HashMap::new();
-    for (edge, ports) in edge_ports.iter().enumerate() {
-        for (endpoint, port) in ports.iter().copied().enumerate() {
-            let node = edge * 2 + endpoint;
-            if let Some(&previous) = node_by_port.get(&port) {
-                if quotient.merge(previous, node)?.is_none() {
-                    return Ok(None);
-                }
-            } else {
-                node_by_port.insert(port, node);
+) -> Result<Vec<FinitePoint3>, CodecError> {
+    let layouts = fbb_population_layouts(bytes);
+    if !layouts.is_empty() {
+        let mut points = Vec::new();
+        for layout in &layouts {
+            let table = layout
+                .edge_table_form
+                .parse(bytes, layout.face_run.after_faces())
+                .and_then(|tables| parse_vertex_table(bytes, tables.vertex_table));
+            if let Some(table) = table {
+                points.extend(table);
             }
         }
-    }
-    let mut constrained_candidates = Vec::new();
-
-    for candidates in edge_candidates {
-        constrained_candidates.push(candidates.clone());
-    }
-    for (edge, candidates) in constrained_candidates.iter_mut().enumerate() {
-        if is_deferred(edge) {
-            candidates.clear();
+        if !points.is_empty() {
+            return Ok(points);
         }
     }
-    if !quotient.edge_domains_viable(&constrained_candidates)? {
-        return Ok(None);
+    if let Some(points) = standard_vertex_points(ctx, bytes)? {
+        return Ok(points);
     }
-    let mut result = Vec::new();
-    for (edge, candidates) in edge_candidates.iter().enumerate() {
-        let left = quotient.find(edge * 2)?;
-        let right = quotient.find(edge * 2 + 1)?;
-        let mut filtered = Vec::new();
-        for &pair in candidates {
-            let supported = if left == right {
-                pair[0] == pair[1] && quotient.domains()[left].contains(&pair[0])
-            } else {
-                (quotient.domains()[left].contains(&pair[0])
-                    && quotient.domains()[right].contains(&pair[1]))
-                    || (quotient.domains()[left].contains(&pair[1])
-                        && quotient.domains()[right].contains(&pair[0]))
-            };
-            if supported {
-                filtered.push(pair);
-            }
-        }
-        for pair in &mut filtered {
-            pair.sort_unstable_by(Ord::cmp);
-        }
-        filtered.sort_unstable_by(Ord::cmp);
-        filtered.dedup();
-        if filtered.is_empty() {
-            return Ok(None);
-        }
-        result.push(filtered);
+    if let Some(points) = fbb_only_vertex_points(bytes) {
+        return Ok(points);
     }
-    Ok(Some(result))
+    let vertices = crate::families::standard::point_run::stored_vertices(bytes);
+    Ok(vertices
+        .into_iter()
+        .filter_map(|[x, y, z]| FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z)))
+        .collect())
 }
 
-/// Reconstruct standard topology while resolving edges that have multiple
-/// geometrically valid endpoint pairs. Candidate pairs and edge rows use their
-/// serialized order as the stable gauge when equivalent assignments permute
-/// indistinguishable line rows. The selected assignment must close every face
-/// cycle and satisfy radial orientation. Search charges the supplied topology
-/// phase budget.
-pub(super) fn parse_standard_endpoint_candidates(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    bytes: &[u8],
-    edge_faces: &[[usize; 2]],
-    edge_candidates: &[Vec<[usize; 2]>],
-    budget: &WorkBudget,
-) -> Result<Option<StandardTopologyDraft>, cadmpeg_core::CodecError> {
-    let Some(face_run) = selected_standard_run(ctx, bytes)? else {
-        return Ok(None);
-    };
-    let face_count = face_run.face_count();
-    let after_faces = face_run.after_faces();
-    let Some((edge_rows, vertex_header)) = parse_standard_edge_tables(bytes, after_faces) else {
-        return Ok(None);
-    };
-    let Some(vertex_points) = parse_vertex_table(bytes, vertex_header) else {
-        return Ok(None);
-    };
-    if edge_rows.len() != edge_faces.len()
-        || edge_rows.len() != edge_candidates.len()
-        || edge_candidates.iter().any(Vec::is_empty)
-        || edge_candidates
-            .iter()
-            .flatten()
-            .flatten()
-            .any(|point| *point >= vertex_points.len())
-    {
-        return Ok(None);
-    }
-
-    reconstruct_incidence_candidates(
-        ctx,
-        &edge_rows,
-        &vertex_points,
-        edge_faces,
-        IncidenceEndpointDomains {
-            candidates: edge_candidates,
-            ports: None,
-        },
-        face_count,
-        budget,
-    )
+/// The two counted edge tables of an FBB-only spine at `position`.
+pub(super) fn parse_fbb_edge_tables(bytes: &[u8], position: usize) -> Option<EdgeTables> {
+    tables_of_one_width(bytes, |handle_width| {
+        parse_fbb_edge_tables_width(bytes, position, handle_width)
+    })
 }
 
-/// Reconstruct standard topology from geometric endpoint candidates while
-/// enforcing the serialized endpoint-port equality quotient during search.
-/// Search charges the supplied topology phase budget.
-pub(super) fn parse_standard_port_endpoint_candidates(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    bytes: &[u8],
-    edge_faces: &[[usize; 2]],
-    edge_candidates: &[Vec<[usize; 2]>],
-    edge_ports: &[[u32; 2]],
-    budget: &WorkBudget,
-) -> Result<Option<StandardTopologyDraft>, cadmpeg_core::CodecError> {
-    let Some(face_run) = selected_standard_run(ctx, bytes)? else {
-        return Ok(None);
-    };
-    let face_count = face_run.face_count();
-    let after_faces = face_run.after_faces();
-    let Some((edge_rows, vertex_header)) = parse_standard_edge_tables(bytes, after_faces) else {
-        return Ok(None);
-    };
-    let Some(vertex_points) = parse_vertex_table(bytes, vertex_header) else {
-        return Ok(None);
-    };
-    if edge_rows.len() != edge_faces.len()
-        || edge_rows.len() != edge_candidates.len()
-        || edge_rows.len() != edge_ports.len()
-        || edge_candidates.iter().any(Vec::is_empty)
-        || edge_candidates
-            .iter()
-            .flatten()
-            .flatten()
-            .any(|point| *point >= vertex_points.len())
-    {
-        return Ok(None);
-    }
-    reconstruct_incidence_candidates(
-        ctx,
-        &edge_rows,
-        &vertex_points,
-        edge_faces,
-        IncidenceEndpointDomains {
-            candidates: edge_candidates,
-            ports: Some(edge_ports),
-        },
-        face_count,
-        budget,
-    )
-}
-
-/// Reconstruct an FBB-only topology from one exact endpoint pair per edge row.
+/// The edge tables of the one handle width whose walk ends at a complete
+/// vertex table.
 ///
-/// The FBB-only carrier uses its own two-table delimiter walk rather than the
-/// standard edge-table grammar. Those counted tables provide the physical edge
-/// rows and the counted vertex table provides the coordinate population. When
-/// the native endpoint registry has already selected every pair, face
-/// incidence can be closed directly. This path does not infer endpoint
-/// identities from trim order.
-pub(super) fn parse_fbb_endpoints_with_edge_classes(
-    ctx: &DecodeContext<'_>,
-    topology_budget: &WorkBudget,
+/// The first delimiter match does not decide the width, because a wrong width
+/// can also reach a delimiter.
+fn tables_of_one_width(
     bytes: &[u8],
-    edge_faces: &[[usize; 2]],
-    edge_points: &[[usize; 2]],
-    edge_classes: Option<&[usize]>,
-) -> Result<Option<StandardTopologyDraft>, CodecError> {
-    let Some(face_run) = largest_fbb_run(bytes) else {
-        return Ok(None);
-    };
-    let face_count = face_run.face_count();
-    let after_faces = face_run.after_faces();
-    let Some((edge_rows, _, vertex_header, _)) = parse_fbb_edge_tables(bytes, after_faces) else {
-        return Ok(None);
-    };
-    let Some(vertex_points) = parse_vertex_table(bytes, vertex_header) else {
-        return Ok(None);
-    };
-    if edge_rows.len() != edge_faces.len()
-        || edge_rows.len() != edge_points.len()
-        || edge_classes.is_some_and(|classes| classes.len() != edge_rows.len())
-        || edge_points
-            .iter()
-            .flatten()
-            .any(|point| *point >= vertex_points.len())
-    {
-        return Ok(None);
-    }
-    reconstruct_incidence_with_edge_classes_and_mesh(
-        ctx,
-        edge_rows,
-        vertex_points,
-        edge_faces,
-        edge_points,
-        face_count,
-        StandardIncidenceSearch {
-            budget: topology_budget,
-            edge_classes,
-            mesh_bytes: Some(bytes),
-        },
-    )
-}
-
-pub(crate) fn parse_fbb_edge_tables(bytes: &[u8], position: usize) -> FbbEdgeTableOutput {
-    // FBB-only tables select one width by the complete table-and-vertex walk;
-    // accepting the first delimiter match would assign a wrong handle grammar.
-    let mut solutions = Vec::new();
-    for handle_width in [1, 2, 3] {
-        let Some(parsed) = parse_fbb_edge_tables_width(bytes, position, handle_width) else {
-            continue;
-        };
-        if vertex_table_end(bytes, parsed.2).is_some() {
-            solutions.push(parsed);
-        }
-    }
-    <[_; 1]>::try_from(solutions)
-        .ok()
-        .map(|[solution]| solution)
-}
-
-fn read_handle(bytes: &[u8], position: usize, width: usize) -> Option<u32> {
-    match width {
-        1 => bytes.get(position).copied().map(u32::from),
-        2 => View::u16_be_at(bytes, position).map(u32::from),
-        3 => View::u24_be_at(bytes, position),
-        _ => None,
-    }
+    parse: impl Fn(usize) -> Option<EdgeTables>,
+) -> Option<EdgeTables> {
+    let mut solutions = [1, 2, 3]
+        .into_iter()
+        .filter_map(parse)
+        .filter(|tables| vertex_table_end(bytes, tables.vertex_table).is_some());
+    let solution = solutions.next()?;
+    solutions.next().is_none().then_some(solution)
 }
 
 pub(super) fn parse_fbb_edge_tables_width(
     bytes: &[u8],
     mut position: usize,
     handle_width: usize,
-) -> FbbEdgeTableOutput {
+) -> Option<EdgeTables> {
     let mut rows = Vec::new();
-    let mut scopes = Vec::new();
+    let mut first_table_rows = 0;
     let mut table_count = 0;
     let mut delimiter_family = None;
     loop {
@@ -677,27 +359,16 @@ pub(super) fn parse_fbb_edge_tables_width(
                 handles.push(read_handle(bytes, position, handle_width)?);
                 position += handle_width;
             }
-            rows.push(EdgeRow::new(
-                kind,
-                handles,
-                EdgeBoundaryLayout::CompleteBoundaryRun,
-            )?);
-            scopes.push(table_count);
+            rows.push(handles);
+        }
+        if table_count == 0 {
+            first_table_rows = rows.len();
         }
         table_count += 1;
-        let delimiter = bytes.get(position..position + EDGE_DELIMITER.len())?;
-        let family = match handle_width {
-            2 if delimiter[0] == 0x10
-                && delimiter[1] >= 0x14
-                && delimiter[1] != 0x24
-                && delimiter[1] & 0x0f == 0x04
-                && delimiter[2..] == EDGE_DELIMITER[2..] =>
-            {
-                delimiter[1] >> 4
-            }
-            1 | 3 if delimiter == EDGE_DELIMITER => 0x02,
-            _ => return None,
-        };
+        let family = edge_delimiter_family(bytes, position)?;
+        if handle_width == 2 && family == STANDARD_DELIMITER_FAMILY {
+            return None;
+        }
         if delimiter_family
             .replace(family)
             .is_some_and(|value| value != family)
@@ -709,90 +380,12 @@ pub(super) fn parse_fbb_edge_tables_width(
             break;
         }
     }
-    (table_count == 2).then_some((rows, scopes, position, handle_width))
-}
-
-/// Recover the row layout used by an FBB-only table from its trim boundaries.
-///
-/// Complete rows remain complete whenever their stored sequence occurs on a
-/// recovered cycle. Some mixed FBB tables store flanking corner handles around
-/// an interior sample sequence instead; that form is admitted only when the
-/// complete sequence has no occurrence and the interior sequence has at most
-/// one occurrence per cycle. Rows with no boundary match remain complete so
-/// their fixed unmatched span is preserved for the later placement solver.
-pub(super) fn classify_fbb_edge_layouts(rows: &mut [EdgeRow], trims: &[TrimRecord]) -> Option<()> {
-    let mut cycles = Vec::new();
-    for trim in trims {
-        cycles.extend(boundary_cycles(trim.packet.triangles())?);
-    }
-    let positions = CyclePositions::new(&cycles);
-    for row in rows {
-        if positions.match_count(row.handles()).next().is_some() {
-            continue;
-        }
-        let end = row.handles().len().checked_sub(1)?;
-        let Some(interior) = row.handles().get(1..end) else {
-            continue;
-        };
-        if interior.is_empty() {
-            continue;
-        }
-        let mut matched = false;
-        let mut unique_per_cycle = true;
-        for count in positions.match_count(interior) {
-            matched |= count != 0;
-            unique_per_cycle &= count <= 1;
-        }
-        if matched && unique_per_cycle && !row.select_flanking_corners() {
-            return None;
-        }
-    }
-    Some(())
-}
-
-/// Boundary-cycle positions of each handle, so a pattern is compared only at
-/// the starts where its first or last handle occurs.
-struct CyclePositions<'a> {
-    cycles: &'a [Vec<u32>],
-    positions: HashMap<u32, Vec<(usize, usize)>>,
-}
-
-impl<'a> CyclePositions<'a> {
-    fn new(cycles: &'a [Vec<u32>]) -> Self {
-        let mut positions = HashMap::<u32, Vec<(usize, usize)>>::new();
-        for (cycle_index, cycle) in cycles.iter().enumerate() {
-            for (position, &handle) in cycle.iter().enumerate() {
-                positions
-                    .entry(handle)
-                    .or_default()
-                    .push((cycle_index, position));
-            }
-        }
-        Self { cycles, positions }
-    }
-
-    /// For each cycle holding the pattern forward or reversed, the number of
-    /// starts where it matches.
-    fn match_count(&self, pattern: &[u32]) -> impl Iterator<Item = usize> + '_ {
-        let mut starts = Vec::new();
-        if let (Some(first), Some(last)) = (pattern.first(), pattern.last()) {
-            for handle in [first, last] {
-                if let Some(found) = self.positions.get(handle) {
-                    starts.extend_from_slice(found);
-                }
-            }
-        }
-        starts.sort_unstable();
-        starts.dedup();
-        let mut counts = BTreeMap::<usize, usize>::new();
-        for (cycle_index, start) in starts {
-            let cycle = &self.cycles[cycle_index];
-            if pattern.len() <= cycle.len() && pattern_matches_at(cycle, pattern, start) {
-                *counts.entry(cycle_index).or_default() += 1;
-            }
-        }
-        counts.into_values()
-    }
+    (table_count == 2).then_some(EdgeTables {
+        rows,
+        first_table_rows,
+        vertex_table: position,
+        handle_width,
+    })
 }
 
 fn pattern_matches_at(cycle: &[u32], pattern: &[u32], start: usize) -> bool {
@@ -806,16 +399,6 @@ fn pattern_matches_at(cycle: &[u32], pattern: &[u32], start: usize) -> bool {
         .enumerate()
         .all(|(offset, handle)| cycle[(start + offset) % cycle.len()] == *handle);
     forward || reversed
-}
-
-#[cfg(test)]
-fn pattern_match_count(cycle: &[u32], pattern: &[u32]) -> usize {
-    if pattern.is_empty() || pattern.len() > cycle.len() {
-        return 0;
-    }
-    (0..cycle.len())
-        .filter(|start| pattern_matches_at(cycle, pattern, *start))
-        .count()
 }
 
 /// Contiguous fixed-width FBB face rows.
@@ -950,9 +533,17 @@ pub(crate) enum EdgeTableForm {
     FbbOnly,
 }
 
-/// A source-closed FBB layout whose topology may still require the global
-/// endpoint solver. The edge and vertex counts are structural population
-/// keys; they are not body selection by themselves.
+impl EdgeTableForm {
+    fn parse(self, bytes: &[u8], position: usize) -> Option<EdgeTables> {
+        match self {
+            Self::Standard => parse_standard_edge_tables(bytes, position),
+            Self::FbbOnly => parse_fbb_edge_tables(bytes, position),
+        }
+    }
+}
+
+/// A source-closed FBB layout. The edge and vertex counts are structural
+/// population keys; they are not body selection by themselves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FbbPopulationLayout {
     pub(super) face_run: FbbFaceRun,
@@ -989,26 +580,21 @@ pub(super) fn population_spine<'a>(
     bytes: &'a [u8],
     layout: &FbbPopulationLayout,
 ) -> Option<&'a [u8]> {
-    let parsed = match layout.edge_table_form {
-        EdgeTableForm::Standard => {
-            parse_standard_edge_tables_with_width(bytes, layout.face_run.after_faces())
-        }
-        EdgeTableForm::FbbOnly => parse_fbb_edge_tables(bytes, layout.face_run.after_faces())
-            .map(|(_, _, vertex_header, handle_width)| (Vec::new(), vertex_header, handle_width)),
-    };
-    let (_, vertex_header, handle_width) = parsed?;
+    let tables = layout
+        .edge_table_form
+        .parse(bytes, layout.face_run.after_faces())?;
     let (trim_start, _) = parse_trim_chain_start(
         bytes,
         layout.face_run.face_start(),
         layout.face_run.face_count(),
-        handle_width,
+        tables.handle_width,
     )?;
-    let end = vertex_table_end(bytes, vertex_header)?;
+    let end = vertex_table_end(bytes, tables.vertex_table)?;
     bytes.get(trim_start..end)
 }
 
 /// Find every FBB face run with a complete local trim, edge-table, and vertex
-/// walk, without requiring endpoint incidence to be solved.
+/// walk.
 pub(crate) fn fbb_population_layouts(bytes: &[u8]) -> Vec<FbbPopulationLayout> {
     let mut layouts = Vec::new();
     for range in crate::container::fbb_run_ranges(bytes) {
@@ -1016,27 +602,13 @@ pub(crate) fn fbb_population_layouts(bytes: &[u8]) -> Vec<FbbPopulationLayout> {
             continue;
         };
         let after_faces = face_run.after_faces();
-        let parsed = parse_standard_edge_tables_with_width(bytes, after_faces).map(
-            |(rows, vertex_header, handle_width)| {
-                (rows, vertex_header, handle_width, EdgeTableForm::Standard)
-            },
-        );
-        let parsed = if parsed.is_some() {
-            parsed
-        } else {
-            parse_fbb_edge_tables(bytes, after_faces).map(
-                |(rows, _, vertex_header, handle_width)| {
-                    (rows, vertex_header, handle_width, EdgeTableForm::FbbOnly)
-                },
-            )
-        };
-        let Some((edge_rows, vertex_header, handle_width, edge_table_form)) = parsed else {
+        let Some((tables, edge_table_form)) = [EdgeTableForm::Standard, EdgeTableForm::FbbOnly]
+            .into_iter()
+            .find_map(|form| Some((form.parse(bytes, after_faces)?, form)))
+        else {
             continue;
         };
-        if vertex_table_end(bytes, vertex_header).is_none() {
-            continue;
-        }
-        let mut count_position = vertex_header + 2;
+        let mut count_position = tables.vertex_table + 2;
         let Some(vertex_count) = parse_count(bytes, &mut count_position) else {
             continue;
         };
@@ -1044,7 +616,7 @@ pub(crate) fn fbb_population_layouts(bytes: &[u8]) -> Vec<FbbPopulationLayout> {
             bytes,
             face_run.face_start(),
             face_run.face_count(),
-            handle_width,
+            tables.handle_width,
         )
         .is_none()
         {
@@ -1052,7 +624,7 @@ pub(crate) fn fbb_population_layouts(bytes: &[u8]) -> Vec<FbbPopulationLayout> {
         }
         layouts.push(FbbPopulationLayout {
             face_run,
-            edge_count: edge_rows.len(),
+            edge_count: tables.rows.len(),
             vertex_count,
             edge_table_form,
         });
@@ -1070,18 +642,13 @@ fn parse_standard_group(
         return Ok(None);
     };
     let after_faces = face_run.after_faces();
-    let Some((edge_rows, vertex_header, handle_width)) =
-        parse_standard_edge_tables_with_width(bytes, after_faces)
-    else {
+    let Some(tables) = parse_standard_edge_tables(bytes, after_faces) else {
         return Ok(None);
     };
-    let Some(vertex_points) = parse_vertex_table(bytes, vertex_header) else {
+    let Some(trims) = parse_trim_chain(bytes, face_start, face_count, tables.handle_width) else {
         return Ok(None);
     };
-    let Some(trims) = parse_trim_chain(bytes, face_start, face_count, handle_width) else {
-        return Ok(None);
-    };
-    Ok(reconstruct(ctx, edge_rows, vertex_points, &trims)?.map(|_| face_run))
+    Ok(rows_cover_trims(ctx, &tables.rows, &trims)?.then_some(face_run))
 }
 
 pub(crate) fn selected_standard_run(
@@ -1134,7 +701,7 @@ pub(crate) fn largest_fbb_run(bytes: &[u8]) -> Option<FbbFaceRun> {
 
 #[cfg(test)]
 mod appearance_tests {
-    use super::standard_face_colors;
+    use super::{standard_face_colors, standard_multi_population_face_colors};
 
     #[test]
     fn face_colors_are_abgr_and_require_one_marker_family() {
@@ -1154,108 +721,57 @@ mod appearance_tests {
             None
         );
     }
-}
 
-fn parse_count(bytes: &[u8], position: &mut usize) -> Option<usize> {
-    let first = *bytes.get(*position)?;
-    *position += 1;
-    if first != 0xff {
-        return Some(usize::from(first));
+    #[test]
+    fn population_face_colors_follow_source_ordered_runs() {
+        let mut bytes = vec![
+            0xb0, 4, 4, 0xff, 0xff, 0, 0, 0xd2, 0xb0, 4, 4, 0xff, 0xff, 0, 0, 0xd2,
+        ];
+        bytes.push(0x00);
+        bytes.extend([
+            0x30, 4, 4, 0xff, 0x99, 0x1f, 0x1a, 0xd1, 0x30, 4, 4, 0xff, 0xff, 0xe0, 0x3d, 0x14,
+        ]);
+        assert_eq!(
+            standard_multi_population_face_colors(&bytes),
+            Some(vec![
+                vec![[0xd2, 0, 0, 0xff], [0xd2, 0, 0, 0xff]],
+                vec![[0xd1, 0x1a, 0x1f, 0x99], [0x14, 0x3d, 0xe0, 0xff]],
+            ])
+        );
     }
-    let value = View::u32_le_at(bytes, *position)?;
-    *position += 4;
-    usize::try_from(value).ok()
 }
 
-pub(crate) fn parse_edge_tables(bytes: &[u8], position: usize) -> Option<(Vec<EdgeRow>, usize)> {
-    parse_standard_edge_tables(bytes, position).or_else(|| {
-        parse_fbb_edge_tables(bytes, position)
-            .map(|(rows, _, vertex_header, _)| (rows, vertex_header))
-    })
+/// The edge tables at `position` in either grammar.
+pub(crate) fn parse_edge_tables(bytes: &[u8], position: usize) -> Option<EdgeTables> {
+    parse_standard_edge_tables(bytes, position).or_else(|| parse_fbb_edge_tables(bytes, position))
 }
 
-fn parse_standard_edge_tables(bytes: &[u8], position: usize) -> Option<(Vec<EdgeRow>, usize)> {
-    parse_standard_edge_tables_with_width(bytes, position)
-        .map(|(rows, vertex_header, _)| (rows, vertex_header))
-}
-
-pub(crate) fn parse_standard_edge_tables_with_width(
-    bytes: &[u8],
-    position: usize,
-) -> Option<(Vec<EdgeRow>, usize, usize)> {
-    parse_standard_edge_tables_scoped(bytes, position)
-        .map(|(rows, _, vertex_header, handle_width)| (rows, vertex_header, handle_width))
-}
-
-pub(crate) fn parse_standard_edge_tables_scoped(
-    bytes: &[u8],
-    position: usize,
-) -> FbbEdgeTableOutput {
+/// The counted edge tables of a standard spine at `position`.
+pub(super) fn parse_standard_edge_tables(bytes: &[u8], position: usize) -> Option<EdgeTables> {
     // The full standard spine uses u16be rows and may contain one or more
     // counted tables. Keep that grammar first so a malformed standard walk
     // cannot silently enter the compact form below.
-    if let Some((rows, scopes, vertex_header)) = parse_edge_tables_scoped_width(bytes, position, 2)
-    {
-        if vertex_table_end(bytes, vertex_header).is_some() {
-            return Some((rows, scopes, vertex_header, 2));
+    if let Some(tables) = parse_standard_edge_tables_width(bytes, position, 2) {
+        if vertex_table_end(bytes, tables.vertex_table).is_some() {
+            return Some(tables);
         }
     }
 
-    // Keep the single-table forms separate from the two-table FBB-only grammar.
-    if bytes.get(position..position + 2) != Some(&[0x01, 0x01]) {
-        return None;
-    }
-    let (rows, scopes, vertex_header, handle_width) =
-        parse_edge_tables_scoped_at_with_width(bytes, position)?;
-    (!rows.is_empty()
-        && scopes.iter().all(|scope| *scope == 0)
-        && (rows
-            .iter()
-            .all(|row| row.boundary_layout() == EdgeBoundaryLayout::CompleteBoundaryRun)
-            || (handle_width == 1
-                && vertex_header
-                    .checked_sub(EDGE_DELIMITER.len())
-                    .is_some_and(|start| {
-                        bytes.get(start..vertex_header) == Some(&FAMILY_ONE_EDGE_DELIMITER[..])
-                    }))))
-    .then_some((rows, scopes, vertex_header, handle_width))
+    // One table is the compact standard form. Two tables are the FBB-only
+    // grammar.
+    tables_of_one_width(bytes, |handle_width| {
+        parse_standard_edge_tables_width(bytes, position, handle_width)
+    })
+    .filter(|tables| !tables.rows.is_empty() && tables.first_table_rows == tables.rows.len())
 }
 
-#[cfg(test)]
-pub(super) fn parse_edge_tables_at(bytes: &[u8], position: usize) -> Option<(Vec<EdgeRow>, usize)> {
-    parse_edge_tables_scoped_at(bytes, position)
-        .map(|(rows, _, vertex_header)| (rows, vertex_header))
-}
-
-#[cfg(test)]
-pub(super) fn parse_edge_tables_scoped_at(bytes: &[u8], position: usize) -> ScopedEdgeTableOutput {
-    parse_edge_tables_scoped_at_with_width(bytes, position)
-        .map(|(rows, scopes, vertex_header, _)| (rows, scopes, vertex_header))
-}
-
-fn parse_edge_tables_scoped_at_with_width(bytes: &[u8], position: usize) -> FbbEdgeTableOutput {
-    let mut solutions = Vec::new();
-    for handle_width in [1, 2, 3] {
-        let Some(parsed) = parse_edge_tables_scoped_width(bytes, position, handle_width) else {
-            continue;
-        };
-        if vertex_table_end(bytes, parsed.2).is_some() {
-            solutions.push((parsed.0, parsed.1, parsed.2, handle_width));
-        }
-    }
-    <[_; 1]>::try_from(solutions)
-        .ok()
-        .map(|[solution]| solution)
-}
-
-fn parse_edge_tables_scoped_width(
+fn parse_standard_edge_tables_width(
     bytes: &[u8],
     mut position: usize,
     handle_width: usize,
-) -> ScopedEdgeTableOutput {
+) -> Option<EdgeTables> {
     let mut rows = Vec::new();
-    let mut scopes = Vec::new();
-    let mut scope = 0usize;
+    let mut first_table_rows = None;
     loop {
         if bytes.get(position) != Some(&0x01) {
             return None;
@@ -1283,58 +799,41 @@ fn parse_edge_tables_scoped_width(
                 handles.push(read_handle(bytes, position, handle_width)?);
                 position += handle_width;
             }
-            rows.push(EdgeRow::new(
-                kind,
-                handles,
-                if arity == 2 {
-                    EdgeBoundaryLayout::CompleteBoundaryRun
-                } else {
-                    EdgeBoundaryLayout::InteriorWithFlankingCorners
-                },
-            )?);
-            scopes.push(scope);
+            rows.push(handles);
         }
-        let delimiter_end = position.checked_add(EDGE_DELIMITER.len())?;
-        if handle_width == 1
-            && scope == 0
-            && kind == 0x01
-            && count > 0
-            && bytes.get(position..delimiter_end) == Some(&FAMILY_ONE_EDGE_DELIMITER[..])
-        {
-            vertex_table_end(bytes, delimiter_end)?;
-            return Some((rows, scopes, delimiter_end));
+        let family = edge_delimiter_family(bytes, position)?;
+        let compact = handle_width == 1 && first_table_rows.is_none() && kind == 0x01 && count > 0;
+        let first_table_rows = *first_table_rows.get_or_insert(rows.len());
+        if family == COMPACT_DELIMITER_FAMILY && compact {
+            position += edge_delimiter::LEN;
+            vertex_table_end(bytes, position)?;
+            return Some(EdgeTables {
+                rows,
+                first_table_rows,
+                vertex_table: position,
+                handle_width,
+            });
         }
-        let mut saw_delimiter = false;
-        while bytes.get(position..)?.starts_with(&EDGE_DELIMITER) {
-            saw_delimiter = true;
-            position += EDGE_DELIMITER.len();
-        }
-        if !saw_delimiter {
+        if family != STANDARD_DELIMITER_FAMILY {
             return None;
         }
-        if bytes.get(position..position + 2) == Some(&[0x01, 0x06]) {
-            break;
+        while edge_delimiter_family(bytes, position) == Some(STANDARD_DELIMITER_FAMILY) {
+            position += edge_delimiter::LEN;
         }
-        scope = scope.checked_add(1)?;
+        if bytes.get(position..position + 2) == Some(&[0x01, 0x06]) {
+            return Some(EdgeTables {
+                rows,
+                first_table_rows,
+                vertex_table: position,
+                handle_width,
+            });
+        }
     }
-    Some((rows, scopes, position))
-}
-
-pub(crate) fn parse_vertex_table(bytes: &[u8], position: usize) -> Option<Vec<[f64; 3]>> {
-    let points = parse_vertex_points(bytes, position)?;
-
-    let mut coordinates = Vec::new();
-
-    for point in points {
-        let coordinate: [f64; 3] = point.get().into();
-        coordinates.push(coordinate);
-    }
-    Some(coordinates)
 }
 
 /// The counted `05 08 01` vertex table at `position`, every coordinate
 /// admitted finite.
-fn parse_vertex_points(bytes: &[u8], mut position: usize) -> Option<Vec<FinitePoint3>> {
+pub(crate) fn parse_vertex_table(bytes: &[u8], mut position: usize) -> Option<Vec<FinitePoint3>> {
     let rest = bytes.get(position..)?;
     if !rest.starts_with(&[0x01, 0x06]) {
         return None;
@@ -1418,6 +917,7 @@ fn parse_trim_chain_with_length_encoding(
     }
 
     let prefix = bytes.get(..end)?;
+    let budget = chain_budget(prefix.len());
     let mut predecessors = HashMap::<usize, Vec<usize>>::new();
     for start in memchr::memchr_iter(0x01, prefix) {
         let Some(&kind) = prefix.get(start + 1) else {
@@ -1426,9 +926,7 @@ fn parse_trim_chain_with_length_encoding(
         if !TRIM_KINDS.contains(&kind) {
             continue;
         }
-        if let Some(layout) =
-            parse_trim_record_layout_with_length_encoding(prefix, start, width, wide_u16be)
-        {
+        if let Some(layout) = trim_record_layout(prefix, start, width, wide_u16be, &budget) {
             let starts = predecessors.entry(layout.end).or_default();
             starts.push(start);
         }
@@ -1449,16 +947,7 @@ fn parse_trim_chain_with_length_encoding(
         let frame = frames.len() - 1;
         if frames[frame].remaining == 0 {
             let chain_start = frames[frame].end;
-            let mut records = Vec::new();
-
-            for record in &reversed {
-                records.push(TrimRecord {
-                    packet: record.packet.clone(),
-                    frame_vector: record.frame_vector,
-                    kind: record.kind,
-                });
-            }
-            records.reverse();
+            let records = reversed.iter().rev().cloned().collect();
             solutions.push((chain_start, records));
             frame_had_solution.fill(true);
             backtrack(&mut frames, &mut reversed);
@@ -1482,8 +971,7 @@ fn parse_trim_chain_with_length_encoding(
         if dead_states.contains(&(start, remaining)) {
             continue;
         }
-        let Some(record) = parse_trim_record_with_length_encoding(prefix, start, width, wide_u16be)
-        else {
+        let Some((record, _)) = trim_record(prefix, start, width, wide_u16be, &budget) else {
             continue;
         };
         reversed.push(record);
@@ -1494,287 +982,13 @@ fn parse_trim_chain_with_length_encoding(
         });
         frame_had_solution.push(false);
     }
+    // An interrupted search has not shown that its one chain is unique.
+    if budget.exhausted() {
+        return None;
+    }
     <[(usize, Vec<TrimRecord>); 1]>::try_from(solutions)
         .ok()
         .map(|[solution]| solution)
-}
-
-#[derive(Debug, Clone, PartialEq)]
-enum TrimLengthLane {
-    Encoded {
-        start: usize,
-        count: usize,
-        wide_u16be: bool,
-    },
-    PackedTwoStrip,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(in crate::families::standard) struct TrimRecordLayout {
-    kind: u8,
-    independent_count: usize,
-    strip_count: usize,
-    lane: TrimLengthLane,
-    frame_vector: Option<FiniteVector<3>>,
-    pub(super) handle_offset: usize,
-    pub(super) handle_count: usize,
-    pub(super) end: usize,
-}
-
-#[cfg(test)]
-pub(super) fn parse_trim_record_layout(
-    bytes: &[u8],
-    start: usize,
-    width: usize,
-) -> Option<TrimRecordLayout> {
-    let compact = parse_trim_record_layout_with_length_encoding(bytes, start, width, false);
-    let wide_u16be = if width == 2 {
-        parse_trim_record_layout_with_length_encoding(bytes, start, width, true)
-    } else {
-        None
-    };
-    let equivalent = match (&compact, &wide_u16be) {
-        (Some(compact), Some(wide)) => {
-            let mut normalized = wide.clone();
-            normalized.lane = compact.lane.clone();
-            if *compact == normalized {
-                match (&compact.lane, &wide.lane) {
-                    (TrimLengthLane::PackedTwoStrip, TrimLengthLane::PackedTwoStrip) => true,
-                    (
-                        TrimLengthLane::Encoded {
-                            start: left,
-                            count: left_count,
-                            wide_u16be: left_wide,
-                        },
-                        TrimLengthLane::Encoded {
-                            start: right,
-                            count: right_count,
-                            wide_u16be: right_wide,
-                        },
-                    ) => {
-                        let (mut left, mut right) = (*left, *right);
-                        let mut same = left_count == right_count;
-                        for _ in 0..*left_count {
-                            if !same {
-                                break;
-                            }
-
-                            same = read_trim_length(bytes, &mut left, *left_wide)
-                                == read_trim_length(bytes, &mut right, *right_wide);
-                        }
-                        same
-                    }
-                    _ => false,
-                }
-            } else {
-                false
-            }
-        }
-        _ => false,
-    };
-    match (compact, wide_u16be) {
-        (Some(compact), Some(_)) if equivalent => Some(compact),
-        (Some(layout), None) | (None, Some(layout)) => Some(layout),
-        (None, None) | (Some(_), Some(_)) => None,
-    }
-}
-
-fn read_trim_length(bytes: &[u8], position: &mut usize, wide_u16be: bool) -> Option<usize> {
-    if wide_u16be {
-        let value = View::u16_be_at(bytes, *position)?;
-        *position += 2;
-        Some(usize::from(value))
-    } else {
-        parse_count(bytes, position)
-    }
-}
-
-fn parse_trim_record_layout_with_length_encoding(
-    bytes: &[u8],
-    start: usize,
-    width: usize,
-    wide_u16be: bool,
-) -> Option<TrimRecordLayout> {
-    if wide_u16be && width != 2 {
-        return None;
-    }
-    if bytes.get(start) != Some(&0x01) {
-        return None;
-    }
-    let kind = *bytes.get(start + 1)?;
-    if !TRIM_KINDS.contains(&kind) {
-        return None;
-    }
-    let mask = kind & 0x0f;
-    let mut position = start + 2;
-    let a = if mask & 1 != 0 {
-        parse_count(bytes, &mut position)?
-    } else {
-        0
-    };
-    let b_start = position;
-    let b = if mask & 2 != 0 {
-        parse_count(bytes, &mut position)?
-    } else {
-        0
-    };
-    let c = if mask & 4 != 0 {
-        parse_count(bytes, &mut position)?
-    } else {
-        0
-    };
-    if bytes.get(position) != Some(&0xff) {
-        return None;
-    }
-    position += 1;
-    let handle_count = usize::try_from(View::u32_le_at(bytes, position)?).ok()?;
-    position += 4;
-    if handle_count == 0 {
-        return None;
-    }
-    let frame_vector = if mask & 8 != 0 {
-        let components = [
-            f64::from(View::f32_le_at(bytes, position)?),
-            f64::from(View::f32_le_at(bytes, position + 4)?),
-            f64::from(View::f32_le_at(bytes, position + 8)?),
-        ];
-        position += 12;
-        let norm2 = components.iter().map(|value| value * value).sum::<f64>();
-        let components = FiniteVector::new(components)?;
-        if (norm2 - 1.0).abs() >= FRAME_VECTOR_NORM2_TOLERANCE {
-            return None;
-        }
-        Some(components)
-    } else {
-        None
-    };
-
-    // A two-strip packet stores K0 and K1 as two raw bytes before the H lane
-    // when both strip lengths fit in a single byte and sum to `handle_count`.
-    // Larger two-strip packets use standard `parse_count` (`0xff` + u32 LE)
-    // length encoding and fall through to `TrimLengthLane::Encoded`.
-    let packed_two_strip_lengths = kind == 0x42
-        && b == 2
-        && bytes.get(b_start).is_some_and(|encoded| *encoded == 2)
-        && handle_count <= usize::from(u8::MAX) * 2
-        && bytes
-            .get(position..position + 2)
-            .is_some_and(|packed| usize::from(packed[0]) + usize::from(packed[1]) == handle_count);
-    let primitive_count = b.checked_add(c)?;
-    if !packed_two_strip_lengths && primitive_count > bytes.get(position..).map_or(0, <[u8]>::len) {
-        return None;
-    }
-    let lengths_start = position;
-    if !packed_two_strip_lengths {
-        let mut expected_handles = 3usize.checked_mul(a)?;
-        for _ in 0..primitive_count {
-            let length = read_trim_length(bytes, &mut position, wide_u16be)?;
-            expected_handles = expected_handles.checked_add(length)?;
-        }
-        if expected_handles != handle_count {
-            return None;
-        }
-    }
-    let handle_offset = position;
-    let byte_count = if packed_two_strip_lengths {
-        2usize.checked_add(handle_count.checked_mul(width)?)?
-    } else {
-        handle_count.checked_mul(width)?
-    };
-    let end = handle_offset.checked_add(byte_count)?;
-    bytes.get(handle_offset..end)?;
-    // Marker candidates become packet layouts only after both the partition
-    // and the complete handle lane close. Reject false headers without
-    // allocating their declared primitive count.
-    let lane = if packed_two_strip_lengths {
-        TrimLengthLane::PackedTwoStrip
-    } else {
-        TrimLengthLane::Encoded {
-            start: lengths_start,
-            count: primitive_count,
-            wide_u16be,
-        }
-    };
-    Some(TrimRecordLayout {
-        kind,
-        independent_count: a,
-        strip_count: b,
-        lane,
-        frame_vector,
-        handle_offset,
-        handle_count,
-        end,
-    })
-}
-
-#[cfg(test)]
-pub(super) fn parse_trim_record(bytes: &[u8], start: usize, width: usize) -> Option<TrimRecord> {
-    let compact = parse_trim_record_with_length_encoding(bytes, start, width, false);
-    let wide_u16be = if width == 2 {
-        parse_trim_record_with_length_encoding(bytes, start, width, true)
-    } else {
-        None
-    };
-    match (compact, wide_u16be) {
-        (Some(compact), Some(wide)) if compact == wide => Some(compact),
-        (Some(record), None) | (None, Some(record)) => Some(record),
-        (None, None) | (Some(_), Some(_)) => None,
-    }
-}
-
-fn parse_trim_record_with_length_encoding(
-    bytes: &[u8],
-    start: usize,
-    width: usize,
-    wide_u16be: bool,
-) -> Option<TrimRecord> {
-    let layout = parse_trim_record_layout_with_length_encoding(bytes, start, width, wide_u16be)?;
-    let mut position = layout.handle_offset;
-    let lengths = match layout.lane {
-        TrimLengthLane::Encoded {
-            start,
-            count,
-            wide_u16be,
-        } => {
-            let mut length_position = start;
-            let mut lengths = Vec::new();
-            for _ in 0..count {
-                let length = read_trim_length(bytes, &mut length_position, wide_u16be)?;
-                lengths.push(length);
-            }
-            lengths
-        }
-        TrimLengthLane::PackedTwoStrip => {
-            let packed = bytes.get(position..position + 2)?;
-            position += 2;
-            let lengths = vec![usize::from(packed[0]), usize::from(packed[1])];
-            if lengths.iter().sum::<usize>() != layout.handle_count {
-                return None;
-            }
-            lengths
-        }
-    };
-    let mut handles = Vec::new();
-    for _ in 0..layout.handle_count {
-        let handle = read_handle(bytes, position, width)?;
-        handles.push(handle);
-        position += width;
-    }
-
-    let (strip_lengths, fan_lengths) = lengths.split_at_checked(layout.strip_count)?;
-    let strip_lengths = strip_lengths.to_vec();
-    let fan_lengths = fan_lengths.to_vec();
-    let packet = TrimPacket::from_lanes(
-        layout.independent_count,
-        strip_lengths,
-        fan_lengths,
-        handles,
-    )?;
-    Some(TrimRecord {
-        packet,
-        frame_vector: layout.frame_vector,
-        kind: layout.kind,
-    })
 }
 
 pub(crate) fn boundary_cycles(triangles: &[[u32; 3]]) -> Option<Vec<Vec<u32>>> {
@@ -1909,175 +1123,238 @@ pub(crate) fn boundary_cycles(triangles: &[[u32; 3]]) -> Option<Vec<Vec<u32>>> {
     (!cycles.is_empty()).then_some(cycles)
 }
 
-pub(super) fn cover_cycle(
-    ctx: &DecodeContext<'_>,
-    cycle: &[u32],
-    rows: &[EdgeRow],
-    union: &mut UnionFind,
-) -> Result<Option<BoundaryDraft>, CodecError> {
-    cover_cycle_by_rows(ctx, cycle, rows, union)
+/// Edge rows keyed by each distinct handle of their boundary pattern.
+///
+/// Built once for a row slice. A cycle then tests only the rows that share
+/// one of its handles; a row whose pattern misses the cycle cannot place.
+struct BoundaryRowIndex {
+    by_handle: HashMap<u32, Vec<usize>>,
 }
 
-fn cover_cycle_by_rows(
+/// Index `rows` by boundary-pattern handle for repeated cycle covers.
+fn boundary_row_index(rows: &[EdgeRow]) -> BoundaryRowIndex {
+    let mut by_handle: HashMap<u32, Vec<usize>> = HashMap::new();
+    for (row_index, row) in rows.iter().enumerate() {
+        let mut handles = boundary_pattern(row).to_vec();
+        handles.sort_unstable();
+        handles.dedup();
+        for handle in handles {
+            by_handle.entry(handle).or_default().push(row_index);
+        }
+    }
+    BoundaryRowIndex { by_handle }
+}
+
+fn rows_touching_cycle(
+    index: &BoundaryRowIndex,
+    positions: &HashMap<u32, Vec<usize>>,
+) -> Vec<usize> {
+    let mut seen = HashSet::new();
+    let mut row_ids = Vec::new();
+    for handle in positions.keys() {
+        let Some(hits) = index.by_handle.get(handle) else {
+            continue;
+        };
+        for &row_index in hits {
+            if seen.insert(row_index) {
+                row_ids.push(row_index);
+            }
+        }
+    }
+    row_ids.sort_unstable();
+    row_ids
+}
+
+/// The part of an edge row that matches a trim boundary.
+///
+/// A row of two handles is a complete boundary run. The first and the last
+/// handle of a longer row are flanking corners, and the handles between them
+/// match the boundary.
+fn boundary_pattern(row: &[u32]) -> &[u32] {
+    match row {
+        [_, interior @ .., _] if !interior.is_empty() => interior,
+        _ => row,
+    }
+}
+
+/// Whether the edge rows cover every step of every trim boundary once.
+pub(super) fn rows_cover_trims(
+    ctx: &DecodeContext<'_>,
+    rows: &[EdgeRow],
+    trims: &[TrimRecord],
+) -> Result<bool, CodecError> {
+    let row_index = boundary_row_index(rows);
+    for trim in trims {
+        let Some(cycles) = boundary_cycles(trim.packet.triangles()) else {
+            return Ok(false);
+        };
+        for cycle in cycles {
+            if !rows_cover_cycle(ctx, &cycle, rows, &row_index)? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn rows_cover_cycle(
     ctx: &DecodeContext<'_>,
     cycle: &[u32],
     rows: &[EdgeRow],
-    union: &mut UnionFind,
-) -> Result<Option<BoundaryDraft>, CodecError> {
+    row_index: &BoundaryRowIndex,
+) -> Result<bool, CodecError> {
     let length = cycle.len();
-    let mut matches = Vec::new();
-    let mut starts = HashMap::<u32, Vec<usize>>::new();
-    for (start, &handle) in cycle.iter().enumerate() {
-        starts.entry(handle).or_default().push(start);
-    }
-    for (edge_row, row) in rows.iter().enumerate() {
-        let Some(pattern) = row.boundary_pattern() else {
-            continue;
+    let positions = cycle_handle_positions(cycle);
+    let mut covered = ctx.alloc_filled(length, false, "catia FBB boundary coverage")?;
+    for edge_row in rows_touching_cycle(row_index, &positions) {
+        let row = &rows[edge_row];
+        let pattern = boundary_pattern(row);
+        let start = match unique_pattern_start(cycle, &positions, pattern) {
+            PatternStart::Absent => continue,
+            PatternStart::Ambiguous => return Ok(false),
+            PatternStart::Unique(start) => start,
         };
-        let mut row_match = None;
-        let first = pattern[0];
-        let last = pattern[pattern.len() - 1];
-        let forward_starts = starts.get(&first);
-        let reverse_starts = (last != first).then(|| starts.get(&last)).flatten();
-        for &start in forward_starts.into_iter().chain(reverse_starts).flatten() {
-            let forward = pattern
-                .iter()
-                .enumerate()
-                .all(|(offset, handle)| cycle[(start + offset) % length] == *handle);
-            let reversed = pattern
-                .iter()
-                .rev()
-                .enumerate()
-                .all(|(offset, handle)| cycle[(start + offset) % length] == *handle);
-            if forward {
-                if row_match.replace((start, false)).is_some() {
-                    return Ok(None);
-                }
-            } else if reversed && row_match.replace((start, true)).is_some() {
-                return Ok(None);
+        let first_step = if pattern.len() == row.len() {
+            start
+        } else {
+            start + length - 1
+        };
+        for step in first_step..first_step + row.len() - 1 {
+            if std::mem::replace(&mut covered[step % length], true) {
+                return Ok(false);
             }
         }
-        if let Some((start, reversed)) = row_match {
-            let Some((boundary_start, segment_count)) = row.boundary_span(start, length) else {
-                return Ok(None);
-            };
-            matches.push((boundary_start, segment_count, edge_row, reversed));
-        }
     }
-    if matches.is_empty() {
-        return Ok(None);
-    }
-    let mut coverage = ctx.alloc_filled(length, 0_u8, "catia FBB boundary coverage")?;
-    for &(start, edge_count, _, _) in &matches {
-        for offset in 0..edge_count {
-            let index = (start + offset) % length;
-            let Some(count) = coverage[index].checked_add(1) else {
-                return Ok(None);
-            };
-            coverage[index] = count;
-        }
-    }
-    if coverage.iter().any(|count| *count != 1) {
-        return Ok(None);
-    }
-    matches.sort_by_key(|left| left.0 % length);
-    let mut corner_nodes = HashMap::new();
-    for &(start, edge_count, _, _) in &matches {
-        let end = (start + edge_count) % length;
-        for corner in [start % length, end] {
-            corner_nodes.entry(corner).or_insert_with(|| union.push());
-        }
-    }
-    let mut coedges = Vec::new();
+    Ok(covered.into_iter().all(|covered| covered))
+}
 
-    for (start, edge_count, edge_row, reversed) in matches {
-        let start_node = corner_nodes[&(start % length)];
-        let end_node = corner_nodes[&((start + edge_count) % length)];
-        let edge_start = edge_row * 2;
-        let edge_end = edge_start + 1;
-        if reversed {
-            union.union(edge_end, start_node)?;
-            union.union(edge_start, end_node)?;
-        } else {
-            union.union(edge_start, start_node)?;
-            union.union(edge_end, end_node)?;
-        }
-        coedges.push(CoedgeUse {
-            edge_row,
-            reversed,
-            start_vertex: start_node,
-            end_vertex: end_node,
-        });
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PatternStart {
+    Absent,
+    Ambiguous,
+    Unique(usize),
+}
+
+fn cycle_handle_positions(cycle: &[u32]) -> HashMap<u32, Vec<usize>> {
+    let mut positions: HashMap<u32, Vec<usize>> = HashMap::with_capacity(cycle.len());
+    for (index, &handle) in cycle.iter().enumerate() {
+        positions.entry(handle).or_default().push(index);
     }
-    Ok(BoundaryDraft::new(coedges))
+    positions
+}
+
+/// The one cycle start where the nonempty `pattern` reads in either direction.
+fn unique_pattern_start(
+    cycle: &[u32],
+    positions: &HashMap<u32, Vec<usize>>,
+    pattern: &[u32],
+) -> PatternStart {
+    let length = cycle.len();
+    let mut anchor_at = 0;
+    let mut anchor_count = usize::MAX;
+    for (index, handle) in pattern.iter().enumerate() {
+        let count = positions.get(handle).map_or(0, Vec::len);
+        if count == 0 {
+            return PatternStart::Absent;
+        }
+        if count < anchor_count {
+            anchor_count = count;
+            anchor_at = index;
+        }
+    }
+    let Some(anchor_positions) = positions.get(&pattern[anchor_at]) else {
+        return PatternStart::Absent;
+    };
+    let reverse_at = pattern.len() - 1 - anchor_at;
+    let mut found = None;
+    for &position in anchor_positions {
+        for index in [anchor_at, reverse_at] {
+            let start = start_for_anchor(length, position, index);
+            if found == Some(start) || !pattern_matches_at(cycle, pattern, start) {
+                continue;
+            }
+            if found.replace(start).is_some() {
+                return PatternStart::Ambiguous;
+            }
+        }
+    }
+    found.map_or(PatternStart::Absent, PatternStart::Unique)
+}
+
+const fn start_for_anchor(length: usize, position: usize, pattern_index: usize) -> usize {
+    let shift = pattern_index % length;
+    if position >= shift {
+        position - shift
+    } else {
+        position + length - shift
+    }
 }
 
 #[cfg(test)]
-mod endpoint_tests {
-    use super::parse_fbb_endpoints_with_edge_classes;
+mod cycle_cover_tests {
+    use super::{
+        boundary_row_index, cycle_handle_positions, rows_cover_cycle, rows_touching_cycle,
+        unique_pattern_start, PatternStart,
+    };
 
-    fn synthetic_fbb_triangle() -> Vec<u8> {
-        let mut bytes = vec![0x01, 0x41, 0x01, 0xff];
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(&[0, 1, 2]);
-
-        bytes.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0, 0, 0, 0]);
-        bytes.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0, 0, 0, 0]);
-
-        bytes.extend_from_slice(&[0x01, 0x01, 0x03]);
-        for handles in [[0, 1], [1, 2], [2, 0]] {
-            bytes.extend_from_slice(&[0x02, 0x02]);
-            bytes.extend_from_slice(&handles);
-        }
-        bytes.extend_from_slice(&[
-            0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x10, 0x24, 0x04,
-            0xff, 0xff, 0x00, 0x00, 0x00, 0x01, 0x06, 0x03,
-        ]);
-        for point in [[0.0_f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
-            bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
-            for coordinate in point {
-                bytes.extend_from_slice(&coordinate.to_le_bytes());
-            }
-        }
-        bytes
+    fn aligned(cycle: &[u32], pattern: &[u32]) -> PatternStart {
+        let positions = cycle_handle_positions(cycle);
+        unique_pattern_start(cycle, &positions, pattern)
     }
 
     #[test]
-    fn fbb_endpoint_reconstruction_uses_the_native_edge_pairs() {
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::service();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
-            .expect("fixture fits the input limit");
-        let bytes = synthetic_fbb_triangle();
-        let topology = parse_fbb_endpoints_with_edge_classes(
-            &ctx,
-            &crate::test_support::topology_budget(),
-            &bytes,
-            &[[0, 1], [0, 1], [0, 1]],
-            &[[0, 1], [1, 2], [0, 2]],
-            Some(&[0, 1, 2]),
-        )
-        .expect("parse FBB endpoints with edge classes")
-        .expect("native endpoint pairs close the FBB face");
+    fn a_pattern_reads_in_either_direction_and_two_starts_reject() {
+        assert_eq!(aligned(&[1, 2, 3, 4], &[2, 3]), PatternStart::Unique(1));
+        assert_eq!(aligned(&[1, 2, 3, 4], &[1, 4]), PatternStart::Unique(3));
+        assert_eq!(aligned(&[1, 2, 3, 2], &[2, 3, 2]), PatternStart::Unique(1));
+        assert_eq!(
+            aligned(&[1, 2, 3], &[1, 2, 3, 1, 2]),
+            PatternStart::Unique(0)
+        );
+        assert_eq!(aligned(&[1, 2, 1, 2], &[1, 2]), PatternStart::Ambiguous);
+        assert_eq!(aligned(&[1, 2], &[1, 2, 1, 2]), PatternStart::Ambiguous);
+        assert_eq!(aligned(&[1, 2, 3, 4], &[9, 9]), PatternStart::Absent);
+        assert_eq!(aligned(&[1, 2, 3], &[1, 2, 3, 1, 1]), PatternStart::Absent);
+        assert_eq!(
+            aligned(&[5, 6, 7, 5, 6, 8], &[8, 5, 6]),
+            PatternStart::Unique(5)
+        );
+    }
 
-        assert_eq!(topology.face_count(), 2);
-        assert_eq!(topology.edge_rows().len(), 3);
+    #[test]
+    fn touching_rows_follow_row_order_and_skip_disjoint_patterns() {
+        let rows = vec![vec![4, 5], vec![8, 9], vec![5, 6], vec![1, 4]];
+        let index = boundary_row_index(&rows);
+        let cycle = [4_u32, 5, 6, 7];
         assert_eq!(
-            topology.vertex_points(),
-            &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+            rows_touching_cycle(&index, &cycle_handle_positions(&cycle)),
+            vec![0, 2, 3]
         );
-        assert_eq!(
-            topology
-                .edge_vertices(&ctx)
-                .expect("resolve the edge vertices"),
-            Some(vec![[0, 1], [1, 2], [0, 2]])
-        );
+        let disjoint = [7_u32, 7];
+        assert!(rows_touching_cycle(&index, &cycle_handle_positions(&disjoint)).is_empty());
+    }
+
+    #[test]
+    fn rows_cover_a_cycle_when_each_step_has_one_row() {
+        let covers = |rows: &[Vec<u32>]| {
+            crate::test_support::with_service_context(|ctx| {
+                rows_cover_cycle(ctx, &[4, 5, 6, 7], rows, &boundary_row_index(rows))
+            })
+            .expect("bounded coverage")
+        };
+        // The ends of a row of three or more handles are flanking corners.
+        let flanked = vec![90, 5, 6, 91];
+        assert!(covers(&[flanked.clone(), vec![4, 7]]));
+        assert!(covers(&[vec![6, 5], vec![6, 7], vec![4, 7], vec![5, 4]]));
+        assert!(!covers(std::slice::from_ref(&flanked)));
+        assert!(!covers(&[flanked, vec![4, 7], vec![4, 5]]));
+        assert!(!covers(&[]));
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{boundary_cycles, fbb_row, pattern_match_count, CyclePositions, FbbFaceRun};
+    use super::{boundary_cycles, fbb_row, FbbFaceRun};
 
     #[test]
     fn face_run_admission_checks_byte_bounds() {
@@ -2113,159 +1390,15 @@ mod tests {
         cycles.sort();
         assert_eq!(cycles, vec![vec![0, 1, 2], vec![0, 3, 4]]);
     }
-
-    #[test]
-    fn parse_fbb_decodes_pinch_vertex_face_into_two_loops() {
-        // One face with triangles [[0, 1, 2], [0, 3, 4]] sharing pinch handle 0,
-        // six arity-2 FBB-only edge rows, and five 05 08 01 vertices.
-        let mut bytes = Vec::new();
-        // Trim packet: kind=0x41, A=2 independent triangles, N=6 handles.
-        bytes.extend_from_slice(&[0x01, 0x41, 2, 0xff, 6, 0, 0, 0]);
-        for handle in [0u16, 1, 2, 0, 3, 4] {
-            bytes.extend_from_slice(&handle.to_be_bytes());
-        }
-        // One FBB row.
-        bytes.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2]);
-        // Two FBB-only edge tables (width-2 delimiter 10 14 04 ff ff 00 00 00).
-        for (kind, rows) in [
-            (1u8, vec![[0u16, 1], [1, 2], [2, 0]]),
-            (2u8, vec![[0u16, 3], [3, 4], [4, 0]]),
-        ] {
-            bytes.extend_from_slice(&[0x01, kind]);
-            bytes.push(u8::try_from(rows.len()).unwrap());
-            for row in rows {
-                bytes.extend_from_slice(&[0x02, 2]);
-                for handle in row {
-                    bytes.extend_from_slice(&handle.to_be_bytes());
-                }
-            }
-            bytes.extend_from_slice(&[0x10, 0x14, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00]);
-        }
-        // Counted vertex table: 5 coordinates.
-        bytes.extend_from_slice(&[0x01, 0x06, 5]);
-        for xyz in [
-            [0.0f32, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [-1.0, 0.0, 0.0],
-            [0.0, -1.0, 0.0],
-        ] {
-            bytes.extend_from_slice(&[0x05, 0x08, 0x01]);
-            for v in xyz {
-                bytes.extend_from_slice(&v.to_le_bytes());
-            }
-        }
-        let draft = crate::test_support::with_service_context(|ctx| {
-            crate::families::standard::topology::parse_fbb(ctx, &bytes)
-        })
-        .expect("parse FBB pinch face")
-        .expect("pinch face produces solved topology draft");
-        assert_eq!(draft.faces.len(), 1);
-        assert_eq!(draft.faces[0].boundaries.len(), 2);
-    }
-
-    #[test]
-    fn indexed_cycle_matches_count_every_start() {
-        let cycles = vec![
-            vec![1, 2, 3, 4],
-            vec![2, 1, 2, 1],
-            vec![5, 5, 5],
-            vec![3, 2],
-            vec![7],
-        ];
-        let positions = CyclePositions::new(&cycles);
-        let patterns: &[&[u32]] = &[
-            &[],
-            &[1],
-            &[2],
-            &[5],
-            &[1, 2],
-            &[2, 1],
-            &[2, 3],
-            &[4, 1],
-            &[3, 2, 1],
-            &[1, 2, 1],
-            &[5, 5],
-            &[5, 5, 5, 5],
-            &[1, 2, 3, 4],
-            &[4, 3, 2, 1, 4],
-            &[9],
-        ];
-        for pattern in patterns {
-            let expected: Vec<usize> = cycles
-                .iter()
-                .map(|cycle| pattern_match_count(cycle, pattern))
-                .filter(|&count| count != 0)
-                .collect();
-            let indexed: Vec<usize> = positions.match_count(pattern).collect();
-            assert_eq!(indexed, expected, "pattern {pattern:?}");
-        }
-    }
-}
-
-#[cfg(test)]
-mod trim_admission_tests {
-    use super::{parse_trim_record_layout, parse_trim_record_layout_with_length_encoding};
-
-    #[test]
-    fn false_trim_partition_is_rejected() {
-        let mut bytes = vec![0x01, 0x43, 0, 64, 0xff, 1, 0, 0, 0];
-        bytes.extend_from_slice(&[0; 64]);
-        assert!(parse_trim_record_layout_with_length_encoding(&bytes, 0, 2, false).is_none());
-    }
-
-    #[test]
-    fn truncated_trim_handles_are_rejected() {
-        let bytes = [0x01, 0x43, 0, 1, 0xff, 3, 0, 0, 0, 3, 0, 1];
-        assert!(parse_trim_record_layout_with_length_encoding(&bytes, 0, 2, false).is_none());
-    }
-
-    #[test]
-    fn complete_trim_layout_keeps_lengths_in_the_source_lane() {
-        let bytes = [0x01, 0x43, 0x00, 0x01, 0xff, 3, 0, 0, 0, 3, 0, 1, 2];
-        let layout = parse_trim_record_layout(&bytes, 0, 1).expect("complete partition");
-        assert_eq!(layout.handle_count, 3);
-        assert_eq!(layout.end, bytes.len());
-    }
-
-    #[test]
-    fn two_strip_trim_record_accepts_extended_parse_count_lengths_at_width_three() {
-        let first_len = 260usize;
-        let second_len = 262usize;
-        let handle_count = first_len + second_len;
-        let mut bytes = vec![0x01, 0x42, 0x02, 0xff];
-        bytes.extend_from_slice(&(u32::try_from(handle_count).expect("fits u32")).to_le_bytes());
-        bytes.push(0xff);
-        bytes.extend_from_slice(&(u32::try_from(first_len).expect("fits u32")).to_le_bytes());
-        bytes.push(0xff);
-        bytes.extend_from_slice(&(u32::try_from(second_len).expect("fits u32")).to_le_bytes());
-        for handle in 0..handle_count {
-            let h = u32::try_from(handle).expect("fits u32");
-            bytes.extend_from_slice(&[
-                u8::try_from((h >> 16) & 0xff).expect("byte"),
-                u8::try_from((h >> 8) & 0xff).expect("byte"),
-                u8::try_from(h & 0xff).expect("byte"),
-            ]);
-        }
-        let layout = parse_trim_record_layout(&bytes, 0, 3)
-            .expect("extended parse_count two-strip layout at width 3");
-        assert_eq!(layout.handle_count, handle_count);
-        assert_eq!(layout.end, bytes.len());
-        let record = super::parse_trim_record(&bytes, 0, 3)
-            .expect("extended parse_count two-strip record at width 3");
-        assert_eq!(
-            record.packet.triangles().len(),
-            (first_len - 2) + (second_len - 2)
-        );
-    }
 }
 
 #[cfg(test)]
 mod delimiter_tests {
     use super::{
-        parse_edge_tables_scoped_width, parse_fbb_edge_tables_width,
-        parse_standard_edge_tables_scoped, parse_vertex_table, EdgeBoundaryLayout, EDGE_DELIMITER,
+        parse_fbb_edge_tables_width, parse_standard_edge_tables, parse_standard_edge_tables_width,
+        parse_vertex_table, EDGE_DELIMITER,
     };
+    use cadmpeg_ir::units::FinitePoint3;
 
     fn table(width: usize, kinds: &[u8], family: u8, arity: u8) -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -2288,24 +1421,48 @@ mod delimiter_tests {
     fn family_one_closes_one_byte_kind_one_table_into_vertices() {
         for arity in [2, 3, 5] {
             let bytes = table(1, &[1], 1, arity);
-            let (rows, scopes, vertex_header, width) =
-                parse_standard_edge_tables_scoped(&bytes, 0).expect("closed one-byte table");
-            assert_eq!(width, 1);
-            assert_eq!(scopes, [0]);
-            assert_eq!(rows[0].handles(), (0..u32::from(arity)).collect::<Vec<_>>());
+            let tables = parse_standard_edge_tables(&bytes, 0).expect("closed one-byte table");
+            assert_eq!(tables.handle_width, 1);
+            assert_eq!(tables.rows, [(0..u32::from(arity)).collect::<Vec<_>>()]);
             assert_eq!(
-                rows[0].boundary_layout(),
-                if arity == 2 {
-                    EdgeBoundaryLayout::CompleteBoundaryRun
-                } else {
-                    EdgeBoundaryLayout::InteriorWithFlankingCorners
-                }
-            );
-            assert_eq!(
-                parse_vertex_table(&bytes, vertex_header),
-                Some(vec![[0.0; 3]])
+                parse_vertex_table(&bytes, tables.vertex_table),
+                Some(vec![FinitePoint3::ZERO])
             );
             assert!(parse_fbb_edge_tables_width(&bytes, 0, 1).is_none());
+        }
+    }
+
+    #[test]
+    fn standard_delimiter_closes_one_byte_full_form_rows() {
+        for arity in [2, 3, 5] {
+            let bytes = table(1, &[1], 2, arity);
+            let tables = parse_standard_edge_tables(&bytes, 0).expect("closed one-byte table");
+            assert_eq!(tables.handle_width, 1);
+            assert_eq!(tables.rows.len(), 1);
+            assert_eq!(
+                parse_vertex_table(&bytes, tables.vertex_table),
+                Some(vec![FinitePoint3::ZERO])
+            );
+        }
+        assert!(parse_standard_edge_tables(&table(1, &[1, 2], 2, 3), 0).is_none());
+        let mut points = vec![0x01, 0x01, 0x01, 0x03, 0x02, 0x01];
+        points.extend_from_slice(&[0; 24]);
+        points.extend_from_slice(&EDGE_DELIMITER);
+        points.extend_from_slice(&[0x01, 0x06, 0x01, 0x05, 0x08, 0x01]);
+        points.extend_from_slice(&[0; 12]);
+        assert!(parse_standard_edge_tables(&points, 0).is_none());
+    }
+
+    #[test]
+    fn one_table_of_either_kind_holds_three_byte_full_form_rows() {
+        for kind in [1, 2] {
+            for arity in [2, 3, 5] {
+                let bytes = table(3, &[kind], 2, arity);
+                let tables =
+                    parse_standard_edge_tables(&bytes, 0).expect("closed three-byte table");
+                assert_eq!((tables.handle_width, tables.first_table_rows), (3, 1));
+                assert_eq!(tables.rows, [(0..u32::from(arity)).collect::<Vec<_>>()]);
+            }
         }
     }
 
@@ -2313,16 +1470,37 @@ mod delimiter_tests {
     fn family_one_requires_one_table_one_byte_handles_and_closed_vertices() {
         for (width, kinds) in [(2, vec![1]), (3, vec![1]), (1, vec![2]), (1, vec![1, 2])] {
             let bytes = table(width, &kinds, 1, 2);
-            assert!(parse_edge_tables_scoped_width(&bytes, 0, width).is_none());
+            assert!(parse_standard_edge_tables_width(&bytes, 0, width).is_none());
         }
         let bytes = table(1, &[1], 1, 3);
         for end in bytes.len() - 15..bytes.len() {
-            assert!(parse_standard_edge_tables_scoped(&bytes[..end], 0).is_none());
+            assert!(parse_standard_edge_tables(&bytes[..end], 0).is_none());
         }
-        for offset in 8..16 {
+        for offset in 8..13 {
             let mut invalid = bytes.clone();
             invalid[offset] ^= 1;
-            assert!(parse_standard_edge_tables_scoped(&invalid, 0).is_none());
+            assert!(parse_standard_edge_tables(&invalid, 0).is_none());
+        }
+    }
+
+    #[test]
+    fn delimiter_color_does_not_select_the_grammar() {
+        for bytes in [table(1, &[1], 1, 3), table(1, &[1], 2, 3)] {
+            let expected = parse_standard_edge_tables(&bytes, 0);
+            assert!(expected.is_some());
+            let mut colored = bytes;
+            colored[13..16].copy_from_slice(&[0x80, 0xff, 0x40]);
+            assert_eq!(parse_standard_edge_tables(&colored, 0), expected);
+        }
+    }
+
+    #[test]
+    fn one_table_of_either_kind_and_any_width_is_a_compact_spine() {
+        for (width, kind) in [(1, 2), (3, 1), (3, 2)] {
+            let bytes = table(width, &[kind], 2, 3);
+            let tables = parse_standard_edge_tables(&bytes, 0).expect("closed compact table");
+            assert_eq!(tables.handle_width, width);
+            assert_eq!(tables.rows, [[0, 1, 2]]);
         }
     }
 
@@ -2330,24 +1508,18 @@ mod delimiter_tests {
     fn canonical_and_fbb_only_delimiters_keep_their_grammars() {
         for width in [1, 2, 3] {
             let compact = table(width, &[1], 2, 2);
-            let (_, _, _, selected) =
-                parse_standard_edge_tables_scoped(&compact, 0).expect("canonical compact table");
-            assert_eq!(selected, width);
+            let tables = parse_standard_edge_tables(&compact, 0).expect("canonical compact table");
+            assert_eq!(tables.handle_width, width);
             let family = if width == 2 { 1 } else { 2 };
             let paired = table(width, &[1, 2], family, 3);
-            let (rows, scopes, _, selected) =
+            let tables =
                 parse_fbb_edge_tables_width(&paired, 0, width).expect("separate two-table grammar");
-            assert_eq!(selected, width);
-            assert_eq!(rows.len(), 2);
-            assert_eq!(scopes, [0, 1]);
+            assert_eq!(tables.handle_width, width);
+            assert_eq!([tables.first_table_rows, tables.rows.len()], [1, 2]);
         }
         let full = table(2, &[1, 2], 2, 3);
-        let (rows, scopes, _, width) =
-            parse_standard_edge_tables_scoped(&full, 0).expect("full standard grammar");
-        assert_eq!(width, 2);
-        assert_eq!(scopes, [0, 1]);
-        assert!(rows
-            .iter()
-            .all(|row| row.boundary_layout() == EdgeBoundaryLayout::InteriorWithFlankingCorners));
+        let tables = parse_standard_edge_tables(&full, 0).expect("full standard grammar");
+        assert_eq!(tables.handle_width, 2);
+        assert_eq!([tables.first_table_rows, tables.rows.len()], [1, 2]);
     }
 }

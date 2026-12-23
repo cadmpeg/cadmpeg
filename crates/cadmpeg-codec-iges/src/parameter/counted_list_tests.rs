@@ -1,24 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Counted fixed-width lists and the IGES 5.3 §2.2.3 defaulted final item.
 
-use super::{DefaultTailCount, ParameterRecord, Token, TokenValue};
-
-fn integer_record(values: &[i64], parameter_end: usize) -> ParameterRecord {
-    ParameterRecord {
-        directory_sequence: 1,
-        line_range: 1..2,
-        bytes: Vec::new(),
-        tokens: values
-            .iter()
-            .map(|value| Token {
-                value: TokenValue::Integer(*value),
-                span: 0..0,
-            })
-            .collect(),
-        parameter_end,
-        comment: Vec::new(),
-    }
-}
+use super::tests::integer_parameter_record;
+use super::{DefaultTailCount, ParameterRecord};
 
 fn counted_record(declared: usize, item_tokens: usize) -> ParameterRecord {
     let mut values = vec![
@@ -26,8 +10,7 @@ fn counted_record(declared: usize, item_tokens: usize) -> ParameterRecord {
         i64::try_from(declared).expect("test declared count fits i64"),
     ];
     values.extend(std::iter::repeat_n(0, item_tokens));
-    let parameter_end = values.len();
-    integer_record(&values, parameter_end)
+    integer_parameter_record(1, &values)
 }
 
 fn counted_record_with_suffix(
@@ -42,31 +25,50 @@ fn counted_record_with_suffix(
     values.extend(std::iter::repeat_n(0, item_tokens));
     let list_end = values.len();
     values.extend(std::iter::repeat_n(0, suffix_tokens));
-    let parameter_end = values.len();
-    (integer_record(&values, parameter_end), list_end)
+    (integer_parameter_record(1, &values), list_end)
 }
 
-#[test]
-fn a_list_that_runs_to_the_record_end_holds_its_final_item_in_whole_or_in_part() {
+/// What the list at index 1, with items from index 2, holds up to the record end.
+#[track_caller]
+fn assert_tail_counts(
+    record: &ParameterRecord,
+    stride: usize,
+    items: Option<usize>,
+    declared: DefaultTailCount,
+) {
+    assert_eq!(
+        record.items_before_default_tail_at(2, stride, record.parameter_end()),
+        items,
+        "stride {stride}, {} tokens",
+        record.parameter_end()
+    );
+    assert_eq!(
+        record.count_with_stride_before_default_tail(1, stride, record.parameter_end()),
+        declared,
+        "stride {stride}, {} tokens",
+        record.parameter_end()
+    );
+}
+
+/// Sweeps lists that end with a whole or a partial item, each declaring
+/// `surplus` items more than are present.
+#[track_caller]
+fn assert_items_to_record_end(surplus: usize, admitted: impl Fn(usize) -> DefaultTailCount) {
     for stride in [2, 12, 20] {
         for complete in 0..4 {
             for partial in 0..stride {
                 let item_tokens = complete * stride + partial;
                 let present = complete + usize::from(partial > 0);
-                let record = counted_record(present, item_tokens);
-                assert_eq!(
-                    record.items_before_default_tail_at(2, stride, record.parameter_end()),
-                    Some(present),
-                    "stride {stride}, {complete} complete items, {partial} trailing tokens"
-                );
-                assert_eq!(
-                    record.count_with_stride_before_default_tail(1, stride, record.parameter_end()),
-                    DefaultTailCount::Held(present),
-                    "stride {stride}, {complete} complete items, {partial} trailing tokens"
-                );
+                let record = counted_record(present + surplus, item_tokens);
+                assert_tail_counts(&record, stride, Some(present), admitted(present));
             }
         }
     }
+}
+
+#[test]
+fn a_list_that_runs_to_the_record_end_holds_its_final_item_in_whole_or_in_part() {
+    assert_items_to_record_end(0, DefaultTailCount::Held);
 }
 
 #[test]
@@ -74,40 +76,17 @@ fn a_complete_item_before_a_partial_item_admits_both() {
     let stride = 20;
     let record = counted_record(2, stride + 9);
 
-    assert_eq!(
-        record.items_before_default_tail_at(2, stride, record.parameter_end()),
-        Some(2)
-    );
-    assert_eq!(
-        record.count_with_stride_before_default_tail(1, stride, record.parameter_end()),
-        DefaultTailCount::Held(2)
-    );
+    assert_tail_counts(&record, stride, Some(2), DefaultTailCount::Held(2));
 }
 
 #[test]
 fn a_declared_count_above_the_items_present_in_whole_or_in_part_is_not_admitted() {
-    for stride in [2, 12, 20] {
-        for complete in 0..4 {
-            for partial in 0..stride {
-                let item_tokens = complete * stride + partial;
-                let present = complete + usize::from(partial > 0);
-                let record = counted_record(present + 1, item_tokens);
-                assert_eq!(
-                    record.items_before_default_tail_at(2, stride, record.parameter_end()),
-                    Some(present),
-                    "stride {stride}, {complete} complete items, {partial} trailing tokens"
-                );
-                assert_eq!(
-                    record.count_with_stride_before_default_tail(1, stride, record.parameter_end()),
-                    DefaultTailCount::Overdeclared(super::OverdeclaredCount {
-                        declared: present + 1,
-                        present
-                    }),
-                    "stride {stride}, {complete} complete items, {partial} trailing tokens"
-                );
-            }
-        }
-    }
+    assert_items_to_record_end(1, |present| {
+        DefaultTailCount::Overdeclared(super::OverdeclaredCount {
+            declared: present + 1,
+            present,
+        })
+    });
 }
 
 #[test]
@@ -115,14 +94,7 @@ fn a_count_below_the_items_present_leaves_the_surplus_tokens_unread() {
     let stride = 12;
     let record = counted_record(1, 3 * stride);
 
-    assert_eq!(
-        record.items_before_default_tail_at(2, stride, record.parameter_end()),
-        Some(3)
-    );
-    assert_eq!(
-        record.count_with_stride_before_default_tail(1, stride, record.parameter_end()),
-        DefaultTailCount::Held(1)
-    );
+    assert_tail_counts(&record, stride, Some(3), DefaultTailCount::Held(1));
 }
 
 #[test]
@@ -183,7 +155,7 @@ fn an_empty_list_admits_a_zero_count_and_no_item() {
 #[test]
 fn an_item_start_past_the_count_excludes_the_fields_that_precede_the_list() {
     let stride = 2;
-    let record = integer_record(&[0, 3, 0, 0, 0, 0, 0, 0, 0], 9);
+    let record = integer_parameter_record(1, &[0, 3, 0, 0, 0, 0, 0, 0, 0]);
 
     assert_eq!(record.items_before_default_tail_at(7, stride, 9), Some(1));
     assert_eq!(
@@ -220,26 +192,19 @@ fn an_item_start_of_index_plus_one_agrees_with_the_implicit_form() {
 fn a_zero_stride_has_no_item_count_and_admits_no_declared_count() {
     let record = counted_record(1, 20);
 
-    assert_eq!(
-        record.items_before_default_tail_at(2, 0, record.parameter_end()),
-        None
-    );
-    assert_eq!(
-        record.count_with_stride_before_default_tail(1, 0, record.parameter_end()),
-        DefaultTailCount::Unreadable
-    );
+    assert_tail_counts(&record, 0, None, DefaultTailCount::Unreadable);
 }
 
 #[test]
 fn a_negative_or_missing_count_admits_no_list() {
     let stride = 12;
-    let negative = integer_record(&[0, -1, 0, 0], 4);
+    let negative = integer_parameter_record(1, &[0, -1, 0, 0]);
     assert_eq!(
         negative.count_with_stride_before_default_tail(1, stride, negative.parameter_end()),
         DefaultTailCount::Unreadable
     );
 
-    let absent = integer_record(&[0], 1);
+    let absent = integer_parameter_record(1, &[0]);
     assert_eq!(
         absent.count_with_stride_before_default_tail(1, stride, absent.parameter_end()),
         DefaultTailCount::Unreadable
@@ -271,7 +236,7 @@ fn a_bounded_count_admits_exactly_the_counts_that_fit_the_available_items() {
 
 #[test]
 fn a_bounded_count_rejects_a_product_that_overflows_without_panicking() {
-    let record = integer_record(&[0, i64::MAX, 0, 0], 4);
+    let record = integer_parameter_record(1, &[0, i64::MAX, 0, 0]);
 
     assert_eq!(record.count_with_stride_before(1, 7, 4), None);
     assert_eq!(record.count_with_stride_before(1, 1, 4), None);

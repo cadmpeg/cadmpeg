@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::records::feature::extrude::{
+    DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudeStart,
+};
 
 fn synthetic_frame() -> (Vec<u8>, Vec<u32>) {
     let references: Vec<u32> = (101..110).collect();

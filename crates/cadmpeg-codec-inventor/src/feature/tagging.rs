@@ -7,8 +7,8 @@ use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{
-    ClassId, FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeatureReferenceFamily, OBJECT_COLLECTION_TYPE, SURFACE_BODY_TYPE,
+    unique_owner, ClassId, FeatureInventory, PmDcFeature, PmDcFeatureProperty,
+    PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, OBJECT_COLLECTION_TYPE, SURFACE_BODY_TYPE,
 };
 use crate::loss::InventorLossCode;
 use crate::pmdc::{type_id_string, PmDcReference};
@@ -16,18 +16,6 @@ use crate::pmdc::{type_id_string, PmDcReference};
 pub(crate) const CLASS_ID: ClassId = ClassId(cadmpeg_ir::native::bytes::NativeBytes::new([
     0xe8, 0x99, 0xdb, 0xdf, 0xd3, 0x11, 0x65, 0xaf, 0xc0, 0x00, 0x01, 0x85, 0xe8, 0x9c, 0x6b, 0x4f,
 ]));
-
-pub(crate) fn unique_owner(labels: &[super::PmDcFeatureLabel], feature: &PmDcFeature) -> bool {
-    labels
-        .iter()
-        .filter(|label| {
-            label.identity.segment_token == feature.identity.segment_token
-                && label.header.owner.record_ordinal() == Some(feature.identity.record_ordinal)
-        })
-        .take(2)
-        .count()
-        == 1
-}
 
 fn local(reference: PmDcReference) -> bool {
     reference.qualified() && reference.index() != 0
