@@ -44,6 +44,7 @@ fn a_current_contour_flange_states_its_extent_and_side() {
     let against = cadmpeg_ir::codec_name!("f3d:contour_flange_against_distance");
     let symmetric = cadmpeg_ir::codec_name!("f3d:contour_flange_symmetric");
     let side = cadmpeg_ir::codec_name!("f3d:contour_flange_side");
+    let direction = cadmpeg_ir::codec_name!("f3d:contour_flange_direction");
     for (extent, stored_side, owner, second) in [
         ("one_side", "side_one", None, None),
         ("symmetric", "side_two", None, None),
@@ -59,7 +60,12 @@ fn a_current_contour_flange_states_its_extent_and_side() {
             options.get(&side),
             Some(NativeOption::Text(Dimension::Literal(side))) if side.as_str() == stored_side
         ));
-        assert!(stated.lost("the direction"));
+        assert!(matches!(
+            options.get(&direction),
+            Some(NativeOption::Text(Dimension::Literal(text))) if text.as_str() == "profile_normal"
+        ));
+        assert!(!stated.lost("the direction"));
+        assert!(stated.noted(F3dLossCode::ContourProfileNormalDirectionAssumed));
         assert!(!stated.lost("a control of the operation frame"));
         assert!(!stated.noted(F3dLossCode::ContourOwnerVectorDirectionAssumed));
     }
@@ -86,5 +92,37 @@ fn a_current_contour_flange_takes_the_radius_of_its_rule_unless_it_has_its_own()
         );
         assert_eq!(stated.lost("the bend radius"), own_radius);
         assert!(!stated.noted(F3dLossCode::ContourRuleRadiusAssumed));
+    }
+}
+
+#[test]
+fn an_earlier_contour_flange_whose_settings_override_the_radius_states_no_rule_radius() {
+    let name = cadmpeg_ir::codec_name!("f3d:contour_flange_rule_radius");
+    for overridden in [false, true] {
+        let mut stored = current_contour_flange("one_side", "side_one", None, false);
+        stored.current = None;
+        stored.travel = None;
+        stored.settings = Some(Located {
+            value: SETTINGS,
+            offset: 0,
+        });
+        let mut settings = json::to_value(settings(Some(0.2))).unwrap();
+        if overridden {
+            settings["mask"] = cadmpeg_core::json!(4);
+            settings["inputs"]["slots"][1] = cadmpeg_core::json!(170);
+        }
+        let mut document = flange_document(DesignScopePayload::ContourFlange(Some(stored)));
+        document.records.design_sheet_metal_settings = vec![json::from_value(settings).unwrap()];
+        let stated = document.stated();
+        assert_eq!(
+            sheet(&stated).native_options.contains_key(&name),
+            !overridden
+        );
+        assert_eq!(stated.lost("the bend radius"), overridden);
+        assert_eq!(
+            stated.noted(F3dLossCode::ContourRuleRadiusAssumed),
+            !overridden
+        );
+        assert!(!stated.noted(F3dLossCode::ContourProfileNormalDirectionAssumed));
     }
 }

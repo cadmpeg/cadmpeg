@@ -117,7 +117,7 @@ pub(super) fn operation(
         distance_owner(scope, sources, types, against.value, "AgainstDistance")?;
     }
     let along = local(&mut view, types, Some(OWNER_GUID)).filter(member)?;
-    let owner_role_assumed = distance_owner(scope, sources, types, along.value, "AlongDistance")?;
+    distance_owner(scope, sources, types, along.value, "AlongDistance")?;
     word(&mut view, 1)?;
     zeros(&mut view, 4)?;
     let settings = local(&mut view, types, Some(SETTINGS_GUID)).filter(member)?;
@@ -159,7 +159,7 @@ pub(super) fn operation(
         inline_thickness: Some(inline_thickness),
         travel: Some(DesignContourTravel {
             owner: along,
-            owner_role_assumed,
+            owner_role_assumed: false,
             direction,
         }),
         rule,

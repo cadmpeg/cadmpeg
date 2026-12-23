@@ -62,6 +62,8 @@ pub(crate) enum F3dLossCode {
     DraftNeutralAnchorAssumed,
     ContourVectorOwnerDistanceRoleAssumed,
     ContourOwnerVectorDirectionAssumed,
+    /// The zero vector of a version-7 `ContourFlange` is read as the normal of the profile's sketch.
+    ContourProfileNormalDirectionAssumed,
     ContourSettingsRuleReferenceAssumed,
     ContourRuleRadiusAssumed,
     ContourMaterialScalarFactorAssumed,
@@ -1597,6 +1599,9 @@ impl F3dLossCode {
             Self::ContourOwnerVectorDirectionAssumed => {
                 "feature.contour-owner-vector-direction-assumed"
             }
+            Self::ContourProfileNormalDirectionAssumed => {
+                "feature.contour-profile-normal-direction-assumed"
+            }
             Self::ContourSettingsRuleReferenceAssumed => {
                 "feature.contour-settings-rule-reference-assumed"
             }
@@ -2629,6 +2634,7 @@ impl F3dLossCode {
             | Self::DraftNeutralAnchorAssumed
             | Self::ContourVectorOwnerDistanceRoleAssumed
             | Self::ContourOwnerVectorDirectionAssumed
+            | Self::ContourProfileNormalDirectionAssumed
             | Self::ContourSettingsRuleReferenceAssumed
             | Self::ContourRuleRadiusAssumed
             | Self::ContourMaterialScalarFactorAssumed
@@ -3368,6 +3374,7 @@ impl F3dLossCode {
             | Self::DraftNeutralAnchorAssumed
             | Self::ContourVectorOwnerDistanceRoleAssumed
             | Self::ContourOwnerVectorDirectionAssumed
+            | Self::ContourProfileNormalDirectionAssumed
             | Self::ContourSettingsRuleReferenceAssumed
             | Self::ContourRuleRadiusAssumed
             | Self::ContourMaterialScalarFactorAssumed
@@ -4182,6 +4189,7 @@ mod tests {
                 "feature.draft-neutral-anchor-assumed",
                 "feature.contour-vector-owner-distance-role-assumed",
                 "feature.contour-owner-vector-direction-assumed",
+                "feature.contour-profile-normal-direction-assumed",
                 "feature.contour-settings-rule-reference-assumed",
                 "feature.contour-rule-radius-assumed",
                 "feature.contour-material-scalar-factor-assumed",

@@ -22,6 +22,7 @@ use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
 
 const RULE_RADIUS_ASSUMED: &str = "feature.contour-rule-radius-assumed";
+const NORMAL_ASSUMED: &str = "feature.contour-profile-normal-direction-assumed";
 
 /// The native operation of `flange`, the options of its feature, and the codes
 /// of the losses.
@@ -86,7 +87,7 @@ fn a_current_contour_flange_reads_its_extent_and_side() {
             DesignFlangeSide::Centered,
         ),
     ] {
-        let (operation, options, _) = decode(7, flange, Rule::new(1));
+        let (operation, options, codes) = decode(7, flange, Rule::new(1));
         let operation = operation.expect("the operation frame");
         let current = operation.current.expect("the version-7 frame");
         assert_eq!((current.extent, current.side), (extent, side));
@@ -100,6 +101,9 @@ fn a_current_contour_flange_reads_its_extent_and_side() {
         assert!(travel.direction.is_none());
         assert_eq!(operation.operation.value, 4);
         assert!(options["f3d:contour_flange_side"].is_object(), "{options}");
+        let direction = &options["f3d:contour_flange_direction"]["value"]["value"];
+        assert_eq!(direction, "profile_normal", "{options}");
+        assert!(charged(&codes, NORMAL_ASSUMED), "{codes:?}");
     }
 }
 
@@ -117,6 +121,7 @@ fn a_current_contour_flange_reads_its_unit_vector() {
         &codes,
         "feature.contour-owner-vector-direction-assumed"
     ));
+    assert!(!charged(&codes, NORMAL_ASSUMED), "{codes:?}");
 }
 
 #[test]

@@ -47,6 +47,9 @@ use crate::records::identity::Located;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
+/// The slot of a settings record that names the bend radius of the feature's own.
+const BEND_RADIUS_OVERRIDE_SLOT: usize = 1;
+
 /// The rules that the settings records name.
 pub(super) fn rules(
     ctx: &DecodeContext<'_>,
@@ -995,10 +998,23 @@ pub(super) fn contour_flange(
             "the unit vector before the AlongDistance owner is read as the direction of travel",
         );
     }
+    let along_normal = direction.is_none() && current.is_some();
+    if along_normal {
+        source.assume(
+            F3dLossCode::ContourProfileNormalDirectionAssumed,
+            "the zero vector of the scope is read as travel along the normal of the profile's sketch, with a negative AlongDistance and the AgainstDistance against it (SM-03)",
+        );
+    }
     let radius = role("BendRadius", source);
     let ruled = stored.and_then(|stored| stored.rule.as_ref());
-    let own_radius =
-        radius.is_some() || current.is_some_and(|current| current.bend_radius_override);
+    let settings = stored.and_then(|stored| stored.settings.as_ref());
+    let own_radius = radius.is_some()
+        || current.is_some_and(|current| current.bend_radius_override)
+        || source
+            .read
+            .settings(source.scope, settings.map(|settings| settings.value))
+            .and_then(|settings| settings.inputs.slots().get(BEND_RADIUS_OVERRIDE_SLOT))
+            .is_some_and(Option::is_some);
     let rule_radius = ruled
         .filter(|_| !own_radius)
         .and_then(|rule| literal(rule.bend_radius.as_ref()?.value.get()));
@@ -1065,7 +1081,7 @@ pub(super) fn contour_flange(
         (frame, "a control of the operation frame"),
         (profile_selection.is_some(), "the profile"),
         (distance.is_some(), "the distance"),
-        (direction.is_some(), "the direction"),
+        (direction.is_some() || along_normal, "the direction"),
         (thickness.is_some(), "the thickness"),
         (ruled.is_some(), "the sheet-metal rule"),
         (
@@ -1089,7 +1105,13 @@ pub(super) fn contour_flange(
         ),
         (
             cadmpeg_ir::codec_name!("f3d:contour_flange_direction"),
-            direction.map(|direction| NativeOption::Vector(FiniteVector3::from(direction.value))),
+            direction
+                .map(|direction| NativeOption::Vector(FiniteVector3::from(direction.value)))
+                .or(
+                    along_normal.then_some(NativeOption::Text(Dimension::Literal(
+                        cadmpeg_core::nonblank_literal!("profile_normal"),
+                    ))),
+                ),
         ),
         (
             cadmpeg_ir::codec_name!("f3d:contour_flange_symmetric"),
