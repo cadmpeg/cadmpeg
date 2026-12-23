@@ -75,6 +75,7 @@ mod history_deltas;
 mod history_scale;
 mod inconsistent_records;
 mod inline_mesh;
+mod item_tails;
 mod measured_geometry;
 mod merged_history_rows;
 mod mesh_current_bodies;

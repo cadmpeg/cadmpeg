@@ -4,6 +4,7 @@
 
 use cadmpeg_ir::design::feature::{OperationFamily, TimelineMarker};
 
+use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
 use crate::records::feature::scope::DesignFeatureKind as Kind;
 
 /// The family that a source kind establishes, or the native kind of one whose
@@ -19,7 +20,8 @@ pub(super) enum Family {
 /// Timeline item types that hold no parameter scope, with the name of the
 /// operation each stores: a new component's group scope, whose members are
 /// the component's creation and its occurrence step; the grounding of an
-/// occurrence; and a paste or body-to-component object.
+/// occurrence; a paste or body-to-component object; the removal of an
+/// occurrence; and the derive of an external document.
 const ITEM_TYPES: &[(&str, &str, Option<TimelineMarker>)] = &[
     (
         "54F9ACE8-B5B8-4A6E-B582-64F629511DE4",
@@ -37,6 +39,12 @@ const ITEM_TYPES: &[(&str, &str, Option<TimelineMarker>)] = &[
         None,
     ),
     ("BA3059E4-4B23-4D02-9D18-E7BB95C991F3", "Paste", None),
+    (
+        "D3DC9613-9714-4DBE-99C4-0A76DB3327F1",
+        "RemoveInstance",
+        None,
+    ),
+    (EXTERNAL_DERIVE_TYPE, "ExternalDerived", None),
 ];
 
 /// The family of a timeline item with no scope record, from its record's type
@@ -160,6 +168,12 @@ mod tests {
                 Some(TimelineMarker::ComponentCreation)
             )
         );
+        for (guid, name) in [
+            ("D3DC9613-9714-4DBE-99C4-0A76DB3327F1", "RemoveInstance"),
+            ("8ACBA2E5-5A4C-4438-8351-276DE96E6982", "ExternalDerived"),
+        ] {
+            assert_eq!(type_family(guid), Family::Native(name.to_owned(), None));
+        }
     }
 
     #[test]

@@ -30,6 +30,37 @@ fn feature_timeline_borrowed_wire_matches_owned_wire_bytes() {
 }
 
 #[test]
+fn feature_timeline_item_histories_name_items_in_item_order() {
+    let plain = json::to_vec(&timeline()).unwrap();
+    let with = |histories: &str| {
+        let mut wire = String::from_utf8(plain.clone()).unwrap();
+        assert_eq!(wire.pop(), Some('}'));
+        serde_json::from_str::<DesignFeatureTimeline>(&format!(
+            r#"{wire},"item_histories":{histories}}}"#
+        ))
+    };
+    let stated = r#"[{"record_index":101,"associated_records":[7],"previous_state":4},{"record_index":102,"state":5}]"#;
+    let record = with(stated).unwrap();
+    assert_eq!(record.item_histories()[0].previous_state, Some(4));
+    assert_eq!(record.item_histories()[1].state, Some(5));
+    let bytes = json::to_vec(&record).unwrap();
+    assert!(String::from_utf8(bytes.clone()).unwrap().contains(stated));
+    assert_eq!(
+        bytes,
+        json::to_vec(&DesignFeatureTimelineWire::from(record)).unwrap()
+    );
+    for refused in [
+        r#"[{"record_index":103}]"#,
+        r#"[{"record_index":102},{"record_index":101}]"#,
+        r#"[{"record_index":101},{"record_index":101}]"#,
+        r#"[{"record_index":101,"state":null}]"#,
+        r#"[{"record_index":101,"next_state":5}]"#,
+    ] {
+        assert!(with(refused).is_err(), "{refused}");
+    }
+}
+
+#[test]
 fn feature_timeline_native_retained_limit_refuses_before_record_clone() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 

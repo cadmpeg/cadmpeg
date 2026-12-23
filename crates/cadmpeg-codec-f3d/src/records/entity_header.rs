@@ -469,7 +469,38 @@ pub(crate) struct DesignFeatureTimeline {
     pub(crate) source_ordinal: u32,
     /// Same-segment context record referenced before the scope list.
     pub(crate) context_record_index: std::num::NonZeroU64,
+    /// The history states of the items without a parameter scope, in item
+    /// order.
+    item_histories: Vec<DesignTimelineItemHistory>,
 }
+
+/// The history states that the record of one timeline item stores.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignTimelineItemHistory {
+    /// Design record index of the item.
+    pub(crate) record_index: u64,
+    /// The state after the item, where the item commits one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_item_state"
+    )]
+    pub(crate) state: Option<u32>,
+    /// The other records that the block of the item associates with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) associated_records: Vec<u64>,
+    /// The state before the item.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_item_previous_state"
+    )]
+    pub(crate) previous_state: Option<u32>,
+}
+
+cadmpeg_core::named_optional_field!(deserialize_item_state, u32, "state");
+cadmpeg_core::named_optional_field!(deserialize_item_previous_state, u32, "previous_state");
 
 #[cfg(test)]
 thread_local! {
@@ -488,6 +519,7 @@ impl Clone for DesignFeatureTimeline {
             record_index: self.record_index,
             source_ordinal: self.source_ordinal,
             context_record_index: self.context_record_index,
+            item_histories: self.item_histories.clone(),
         }
     }
 }
@@ -526,7 +558,37 @@ impl DesignFeatureTimeline {
             record_index,
             source_ordinal,
             context_record_index,
+            item_histories: Vec::new(),
         })
+    }
+
+    /// This timeline with the history states of some of its items.
+    pub(crate) fn with_item_histories(
+        mut self,
+        item_histories: Vec<DesignTimelineItemHistory>,
+    ) -> Result<Self, String> {
+        let mut items = self.frame.items().iter();
+        if !item_histories
+            .iter()
+            .all(|history| items.any(|item| item.value == history.record_index))
+        {
+            return Err(
+                "timeline.item_histories must name items of the timeline in item order".into(),
+            );
+        }
+        self.item_histories = item_histories;
+        Ok(self)
+    }
+
+    /// Keep the history states of the items that `keep` selects.
+    pub(crate) fn retain_item_histories(&mut self, keep: impl Fn(u64) -> bool) {
+        self.item_histories
+            .retain(|history| keep(history.record_index));
+    }
+
+    /// The history states of the items without a parameter scope.
+    pub(crate) fn item_histories(&self) -> &[DesignTimelineItemHistory] {
+        &self.item_histories
     }
 }
 
@@ -560,6 +622,8 @@ struct DesignFeatureTimelineWireRef<'a> {
     item_count_offset: u64,
     item_record_indices: TimelineValues<'a>,
     item_record_index_offsets: TimelineOffsets<'a>,
+    #[serde(skip_serializing_if = "<[DesignTimelineItemHistory]>::is_empty")]
+    item_histories: &'a [DesignTimelineItemHistory],
 }
 
 impl Serialize for DesignFeatureTimeline {
@@ -576,6 +640,7 @@ impl Serialize for DesignFeatureTimeline {
             item_count_offset: self.frame.item_count_offset,
             item_record_indices: TimelineValues(&self.frame.items),
             item_record_index_offsets: TimelineOffsets(&self.frame.items),
+            item_histories: &self.item_histories,
         }
         .serialize(serializer)
     }
@@ -606,6 +671,9 @@ struct DesignFeatureTimelineWire {
     item_record_indices: Vec<u64>,
     /// Byte offsets parallel to `item_record_indices`.
     item_record_index_offsets: Vec<u64>,
+    /// The history states of the items without a parameter scope.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    item_histories: Vec<DesignTimelineItemHistory>,
 }
 
 impl TryFrom<DesignFeatureTimelineWire> for DesignFeatureTimeline {
@@ -637,7 +705,8 @@ impl TryFrom<DesignFeatureTimelineWire> for DesignFeatureTimeline {
             wire.source_ordinal,
             std::num::NonZeroU64::new(wire.context_record_index)
                 .ok_or("timeline.context_record_index must be nonzero")?,
-        )
+        )?
+        .with_item_histories(wire.item_histories)
     }
 }
 
@@ -653,6 +722,7 @@ impl From<DesignFeatureTimeline> for DesignFeatureTimelineWire {
         Self {
             item_record_indices,
             item_record_index_offsets,
+            item_histories: value.item_histories,
             id: value.id.into_string(),
             byte_offset: value.frame.byte_offset,
             class_tag: value.class_tag.into(),

@@ -557,6 +557,10 @@ pub(super) enum Role {
     /// Nothing where the item stores no state id, and what that state changes
     /// where it stores one: a coordinate system.
     Frame,
+    /// The existence of occurrences where its scope tail stores no state id:
+    /// the removal of an occurrence, or an external derive. What it changes
+    /// is not known where the tail is not read or stores one.
+    Existence,
     /// The poses, existence, or owners of occurrences: a joint, an insert,
     /// a new component, a paste, a component transfer, a capture position,
     /// or a component pattern or mirror. Its ASM history state is null.
@@ -571,12 +575,14 @@ pub(super) enum Role {
 }
 
 impl Role {
-    /// The role of an item whose scope tail stores a state id when `stored`
-    /// holds.
-    fn settled(self, stored: bool) -> Self {
+    /// The role of an item whose scope tail stores a state id as `stored`
+    /// tells, `None` where the tail is not read.
+    fn settled(self, stored: Option<bool>) -> Self {
         match self {
-            Role::Frame if stored => Role::Geometry,
+            Role::Frame if stored == Some(true) => Role::Geometry,
             Role::Frame => Role::Inert,
+            Role::Existence if stored == Some(false) => Role::Assembly,
+            Role::Existence => Role::Geometry,
             _ => self,
         }
     }
@@ -613,6 +619,7 @@ fn role(operation: &FeatureOperation) -> Role {
         FeatureOperation::Native { kind, .. } => match kind.as_str().strip_prefix("f3d:") {
             Some("Ground" | "MotionLink" | "Canvas") => Role::Inert,
             Some("CoordinateSystem") => Role::Frame,
+            Some("RemoveInstance" | "ExternalDerived") => Role::Existence,
             Some(
                 "NewComponent"
                 | "Paste"
@@ -2431,7 +2438,7 @@ impl<'r> Reader<'r, '_> {
         };
         let (stateless, role) = eligibility(self.ir, feature, configuration)?;
         let tail = self.tails.get(&(stream.as_str(), *record)).copied();
-        let role = role.settled(tail.is_some_and(|tail| tail.state.is_some()));
+        let role = role.settled(tail.map(|tail| tail.state.is_some()));
         let stateless = stateless || role == Role::Inert;
         let deleted_in = tail
             .filter(|tail| role == Role::Delete && tail.state.is_none())

@@ -115,6 +115,24 @@ pub(super) struct ProductPrereqs {
     pub(super) xref: Result<Option<XrefTable>, crate::xref::XrefFailure>,
 }
 
+/// Keep in `timelines` only the history states of items without a scope in
+/// `scopes`.
+fn drop_scope_histories(timelines: &mut [DesignFeatureTimeline], scopes: &[DesignParameterScope]) {
+    let stated = scopes
+        .iter()
+        .filter_map(|scope| {
+            let stream = crate::ids::native_stream(&scope.id)?;
+            Some((stream, u64::from(scope.record_index)))
+        })
+        .collect::<std::collections::HashSet<_>>();
+    for timeline in timelines {
+        let Some(stream) = crate::ids::native_stream(timeline.id()).map(str::to_owned) else {
+            continue;
+        };
+        timeline.retain_item_histories(|record| !stated.contains(&(stream.as_str(), record)));
+    }
+}
+
 impl ProductPrereqs {
     /// Container reference table, when it was decoded.
     pub(super) fn xref_table(&self) -> Option<&XrefTable> {
@@ -496,6 +514,10 @@ fn read(
     design_record_losses.extend(timeline_losses);
     let design_feature_timelines = match design_feature_timelines_result {
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Ok(mut timelines) => {
+            drop_scope_histories(&mut timelines, &design_parameter_scopes);
+            Ok(timelines)
+        }
         other => other,
     };
     let design_new_components = if full_design {

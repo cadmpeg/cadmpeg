@@ -1110,7 +1110,7 @@ option `2`, and side extents `[1, 0]`.
 
 The version-3 `Assemble` scope (`f3d.md` §3.1, version-3 `Assemble` tail) has the same three forms of the slot after its first tail reference: the null slot (`S = 1`, 109-byte short closing tail), the omitted slot (`S = 0`, 108 bytes), and a reference to a record of type `074F9459-89C2-4B7D-8AB4-DCE67AE944FE`, type version `1` (119 bytes). The omitted slot occurs with plain and with typed references. The extended version-3 tail occurs with a positive additional-owner count `K` and with `K = 0`.
 
-The version-5 `Assemble` tail stores a reference or a null slot after its first tail reference. The null slot is one zero byte, so its scope is ten bytes shorter than the span formula of `f3d.md` "Assembly operands" states. It occurs with the flag bytes `00 00` and with `01 01`. The decoder keeps a version-5 scope with a null slot native.
+The version-5 `Assemble` tail stores a reference or a null slot after its first tail reference. The null slot is one zero byte, so its scope is ten bytes shorter than the span formula of `f3d.md` "Assembly operands" states. It occurs with the flag bytes `00 00` and with `01 01`. The decoder keeps a version-5 scope with a null slot native. The versions of the scope base types select the slot and the byte before the no-result flag (`f3d.md` §3.1 "**Feature scope base block.**"). The decoder reads the block by these versions for the history states of timeline items, and selects the tail of a parameter scope by its length.
 
 **Need.** One design of a `Sketch`, an `Extrude`, and a `Revolve`, saved by builds that write the serializer magic values between `134223991` and `134224396`: the item tail of each scope compared. For `Assemble`: one design with a rigid joint between two components, saved by builds on each side of the serializer magic `134224396`, with the slot form of each version-3 `Assemble` scope and the stream's serializer magic compared. For version 5: one design whose `Assemble` scope stores a null slot and one that stores a reference, with the serializer magic and the target of the reference compared.
 
@@ -5081,6 +5081,18 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 **Conflict.** None.
 
 **Note.** The F3Z reader follows the derive to the source member and does not pair elements. The link states no source selection of bodies.
+
+### DR-4533. History states of an external derive with a null identity
+
+**Question.** Does an `ExternalDerived` item that stores a null current history-state identity leave every ASM history of the deriving document unchanged when the derived components hold bodies?
+
+**Known.** The feature scope base block of the item stores a null current identity, and its associated references name the item itself and either a `CreateComponent` scope, which also stores a null current identity, or a `Derived Base Feature` scope, which stores a current identity. `f3d.md` §3.1 "**States of a document.**" gives the state after an item that creates occurrences and stores no current identity.
+
+**Need.** A design with a Sketch and a new-body `Extrude`, then a derive of one component with a body from another design, then a second new-body `Extrude`: the state identities of each history and the current and preceding identities of the three items.
+
+**Conflict.** None.
+
+**Note.** The decoder takes the state that each history holds at the item and charges `history.state-held`. An item whose block it does not read, or whose no-result flag covers a current identity, keeps `history.state-unread`.
 
 ### DR-1181. Derive update state
 

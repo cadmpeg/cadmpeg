@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The history states of timeline items that hold no parameter scope.
+
+use super::*;
+use crate::design_v11::records::Records;
+use crate::records::entity_header::DesignTimelineItemHistory;
+
+const ITEM: u64 = 10;
+
+fn base_feature(record: u32, state: Option<i64>) -> DesignParameterScope {
+    let mut scope = scope(STREAM, DesignFeatureKind::BaseFeature, record);
+    scope
+        .try_edit(|draft| {
+            draft.history_state_id = state;
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    scope
+}
+
+/// The state after the item, the state before it, and the history of the item
+/// `ITEM` of a timeline with the items `items`.
+fn item_tail(
+    items: &[u64],
+    (state, associated): (Option<u32>, &[u64]),
+    scopes: Vec<DesignParameterScope>,
+) -> (Option<i64>, Option<i64>, Option<String>) {
+    let timeline = timeline(STREAM, 0, items)
+        .with_item_histories(vec![DesignTimelineItemHistory {
+            record_index: ITEM,
+            state,
+            associated_records: associated.to_vec(),
+            previous_state: Some(3),
+        }])
+        .unwrap();
+    let histories = scopes
+        .iter()
+        .map(|scope| {
+            (
+                scope.id.clone(),
+                format!("history of {}", scope.record_index),
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    let records = Records {
+        design_feature_timelines: vec![timeline],
+        design_parameter_scopes: scopes,
+        ..Records::default()
+    };
+    let read = |tails: crate::design_v11::states::Tails<'_>| {
+        let tail = tails[&(STREAM, ITEM)];
+        (tail.state, tail.previous, tail.history.map(str::to_owned))
+    };
+    let first = read(crate::design_v11::state_tails(
+        &records,
+        None,
+        Some(&histories),
+    ));
+    let indexed = crate::design_v11::StateTailsIndex::new(&records);
+    assert_eq!(read(indexed.tails(&histories)), first);
+    first
+}
+
+#[test]
+fn an_item_without_a_state_takes_the_state_of_the_one_scope_it_owns() {
+    let owned = || base_feature(20, Some(7));
+    let previous = owned().previous_history_state_id();
+    let of_scope = (Some(7), previous, Some("history of 20".to_owned()));
+    let none = (None, Some(3), None);
+    assert_eq!(item_tail(&[ITEM], (None, &[20]), vec![owned()]), of_scope);
+    let creation = base_feature(30, None);
+    assert_eq!(
+        item_tail(&[ITEM], (None, &[30, 20, 40]), vec![owned(), creation]),
+        of_scope
+    );
+    let second = base_feature(30, Some(8));
+    assert_eq!(
+        item_tail(&[ITEM], (None, &[20, 30]), vec![owned(), second]),
+        none
+    );
+    assert_eq!(item_tail(&[ITEM, 20], (None, &[20]), vec![owned()]), none);
+    assert_eq!(item_tail(&[ITEM], (None, &[]), vec![owned()]), none);
+}
+
+#[test]
+fn an_item_keeps_the_state_that_it_or_its_scope_stores() {
+    assert_eq!(
+        item_tail(&[ITEM], (Some(6), &[20]), vec![base_feature(20, Some(7))]),
+        (Some(6), Some(3), None)
+    );
+    let own = base_feature(10, Some(9));
+    let previous = own.previous_history_state_id();
+    assert_eq!(
+        item_tail(&[ITEM], (None, &[20]), vec![own, base_feature(20, Some(7))]),
+        (Some(9), previous, Some("history of 10".to_owned()))
+    );
+}
