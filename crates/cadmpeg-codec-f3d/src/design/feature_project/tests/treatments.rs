@@ -22,6 +22,7 @@ use crate::records::topology::construction::DesignConstructionOperandGroupFrameD
 use crate::records::topology::construction::DesignConstructionOperandRole;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::fillet::DesignFilletRadiusLaw;
+use crate::test_support::operand_group_frame;
 
 fn decode_fillet_radius_groups(
     scopes: &[DesignParameterScope],
@@ -111,22 +112,16 @@ fn localized_fillet_group_with_role(
         lost_edge_references: Vec::new(),
         frame: DesignConstructionOperandGroupFrame::try_from(
             DesignConstructionOperandGroupFrameDraft {
-                member_count_offset: 1021 + u64::from(ordinal) * 200,
-                auxiliary_records: Vec::new(),
-                auxiliary_paths: Vec::new(),
                 trailing_records: vec![Located {
                     value: 300 + ordinal,
                     offset: 1100 + u64::from(ordinal) * 200,
                 }],
-                trailing_transforms: Vec::new(),
-                trailing_dual_transforms: Vec::new(),
-                trailing_flags: Vec::new(),
                 opaque_index: 100,
-                opaque_index_offset: 1128 + u64::from(ordinal) * 200,
                 opaque_scalar: 0.5,
-                opaque_scalar_offset: 1132 + u64::from(ordinal) * 200,
-                variant: false,
-                closing_flag: false,
+                ..operand_group_frame(
+                    1021 + u64::from(ordinal) * 200,
+                    1128 + u64::from(ordinal) * 200,
+                )
             },
         )
         .unwrap(),

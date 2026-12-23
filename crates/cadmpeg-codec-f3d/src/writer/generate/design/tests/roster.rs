@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::io::{Cursor, Read};
 
-use super::{loss, scoped_cube, u32_at, u64_at, write_bytes};
+use super::{loss, residual_note, scoped_cube, u32_at, u64_at, write_bytes};
 
 /// One segment's `MetaStream` fields and its `BulkStream`.
 pub(super) struct Segment {
@@ -24,6 +24,17 @@ pub(super) struct Segment {
     secondary: Vec<(u64, u64)>,
     next: u64,
     bulk: Vec<u8>,
+}
+
+/// The indices of the records of `design` whose type GUID starts with
+/// `prefix`, in primary table order.
+pub(super) fn records_of(design: &Segment, prefix: &str) -> Vec<u64> {
+    design
+        .primary
+        .iter()
+        .map(|(index, _)| *index)
+        .filter(|index| design.type_of(*index).0.starts_with(prefix))
+        .collect()
 }
 
 struct Reader<'a> {
@@ -491,13 +502,7 @@ fn an_unmodeled_or_unset_length_unit_falls_back_to_mm_with_a_loss() {
 #[test]
 fn the_item_tail_epoch_and_duration_are_named() {
     let (report, _, _) = write_bytes(&scoped_cube());
-    let notes = loss(&report, "export/record.residual-unavailable")
-        .into_iter()
-        .filter(|message| message.contains("item tail"))
-        .collect::<Vec<_>>();
-    let [note] = notes.as_slice() else {
-        panic!("one item-tail note: {:#?}", report.losses);
-    };
+    let note = residual_note(&report, "item tail", "one item-tail note");
     for named in [
         "epoch 250 in both epoch fields",
         "states 252 for the generation words 1234, 8, 36",

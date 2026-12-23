@@ -43,6 +43,61 @@ pub(crate) mod sketch_text;
 pub(crate) mod split_face;
 pub(crate) mod verification;
 
+/// External reference `ordinal` to `part.f3d`, placed by the carrier record
+/// `carrier_record_index` of `stream`, with no pose.
+pub(crate) fn placed_xref_reference(
+    ordinal: u32,
+    stream: &str,
+    carrier_record_index: u64,
+) -> crate::records::xref::XrefReference {
+    crate::records::xref::XrefReference {
+        id: format!("f3d:xref:reference#{ordinal}-occurrence-0"),
+        ordinal,
+        occurrence_ordinal: 0,
+        placement_source: Some(crate::records::xref::XrefPlacementSource {
+            frame_bytes: Vec::new().into(),
+            occurrence_guid: None,
+            stream: stream.into(),
+            carrier_record_index,
+            owner: None,
+        }),
+        from: "root.f3d".to_owned().try_into().unwrap(),
+        relative_path: "part.f3d".to_owned().try_into().unwrap(),
+        neutron_role: "role".to_owned().try_into().unwrap(),
+        neutron_data: String::new(),
+        transform: None,
+        current_pose: None,
+        operation_pose: None,
+        contained_poses: Vec::new(),
+        owned_poses: Vec::new(),
+        hidden_contained: Vec::new(),
+    }
+}
+
+/// A construction operand group frame with its member count at
+/// `member_count_offset`, opaque index 1 at `opaque_index_offset`, opaque scalar
+/// 0.0 in the next four bytes and no auxiliary or trailing lanes.
+pub(crate) fn operand_group_frame(
+    member_count_offset: u64,
+    opaque_index_offset: u64,
+) -> crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
+    crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
+        member_count_offset,
+        auxiliary_records: Vec::new(),
+        auxiliary_paths: Vec::new(),
+        trailing_records: Vec::new(),
+        trailing_transforms: Vec::new(),
+        trailing_dual_transforms: Vec::new(),
+        trailing_flags: Vec::new(),
+        opaque_index: 1,
+        opaque_index_offset,
+        opaque_scalar: 0.0,
+        opaque_scalar_offset: opaque_index_offset + 4,
+        variant: false,
+        closing_flag: false,
+    }
+}
+
 /// Whether `loss` gives up the external-reference table.
 pub(crate) fn xref_table_given_up(loss: &cadmpeg_ir::report::loss::LossNote) -> bool {
     cadmpeg_ir::unknown::part::gives_up(&loss.code)
@@ -574,6 +629,7 @@ pub(crate) mod sketch_region_fixture;
 pub(crate) mod smbh_geometry_fixture;
 
 pub(crate) mod smbh_pcurves_fixture;
+pub(crate) mod smbh_records;
 
 pub(crate) mod smbh_curves_fixture;
 

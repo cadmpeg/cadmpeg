@@ -10,12 +10,12 @@ use crate::records::parameters::{
 };
 use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
-    DesignConstructionOperandGroupFrame, DesignConstructionOperandGroupFrameDraft,
-    DesignConstructionOperandRole,
+    DesignConstructionOperandGroupFrame, DesignConstructionOperandRole,
 };
 use crate::records::topology::extrude_selection::{
     DesignExtrudeSelectionGroup, DesignExtrudeSelectionGroupWire, DesignOperandRole,
 };
+use crate::test_support::operand_group_frame;
 use cadmpeg_core::serde_erase::json;
 
 const STREAM: &str = "f3d:Design1/BulkStream.dat";
@@ -136,24 +136,8 @@ fn group(
             offset: 3026,
         }],
         lost_edge_references: Vec::new(),
-        frame: DesignConstructionOperandGroupFrame::try_from(
-            DesignConstructionOperandGroupFrameDraft {
-                member_count_offset: 3021,
-                auxiliary_records: Vec::new(),
-                auxiliary_paths: Vec::new(),
-                trailing_records: Vec::new(),
-                trailing_transforms: Vec::new(),
-                trailing_dual_transforms: Vec::new(),
-                trailing_flags: Vec::new(),
-                opaque_index: 1,
-                opaque_index_offset: 3060,
-                opaque_scalar: 0.0,
-                opaque_scalar_offset: 3064,
-                variant: false,
-                closing_flag: false,
-            },
-        )
-        .unwrap(),
+        frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(3021, 3060))
+            .unwrap(),
         operand_role: DesignConstructionOperandRole::Other(role),
         role_offset: 3042,
         paired_class_tag: "903".to_owned().try_into().unwrap(),

@@ -80,9 +80,7 @@ fn validation_accepts_transformed_insert_frames_with_other_paired_tags() {
             ]);
             native.design_parameter_scopes.push(scope);
         }
-        let findings = crate::test_support::with_decode_context(|ctx| {
-            crate::validate::validate_native(ctx, &ir).unwrap()
-        });
+        let findings = super::native_findings(&ir);
         assert!(!findings.iter().any(|finding| {
             finding.entity.as_deref() == Some(scope_id.as_str())
                 && finding.message == "Fusion Design parameter scope has an invalid paired frame"
@@ -165,9 +163,7 @@ fn validation_accepts_identity_insert_frame_with_any_paired_class_tag() {
         native.design_parameter_scopes.push(scope);
     }
 
-    let findings = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    });
+    let findings = super::native_findings(&ir);
     assert!(!findings.iter().any(|finding| {
         finding.entity.as_deref() == Some(scope_id.as_str())
             && finding.message == "Fusion Design parameter scope has an invalid paired frame"
@@ -211,9 +207,7 @@ fn validation_accepts_identity_insert_frame_with_any_paired_class_tag() {
             .as_mut()
             .unwrap()
             .carrier_record_index = carrier;
-        let findings = crate::test_support::with_decode_context(|ctx| {
-            crate::validate::validate_native(ctx, &ir).unwrap()
-        });
+        let findings = super::native_findings(&ir);
         assert_eq!(
             findings.iter().any(|finding| {
                 finding.entity.as_deref() == Some(scope_id.as_str())
@@ -226,9 +220,7 @@ fn validation_accepts_identity_insert_frame_with_any_paired_class_tag() {
     f3d_native_mut(&mut ir).xref_references.clear();
 
     let paired_frame_rejected = |ir: &cadmpeg_ir::CadIr| {
-        let findings = crate::test_support::with_decode_context(|ctx| {
-            crate::validate::validate_native(ctx, ir).unwrap()
-        });
+        let findings = super::native_findings(ir);
         findings.iter().any(|finding| {
             finding.entity.as_deref() == Some(scope_id.as_str())
                 && finding.message == "Fusion Design parameter scope has an invalid paired frame"
@@ -321,9 +313,7 @@ fn partial_insert_validation_checks_its_matrix_location_and_relation_carrier() {
                 });
             native.design_parameter_scopes.push(scope);
         }
-        let findings = crate::test_support::with_decode_context(|ctx| {
-            crate::validate::validate_native(ctx, &ir).unwrap()
-        });
+        let findings = super::native_findings(&ir);
         assert_eq!(
             findings
                 .iter()

@@ -24,6 +24,7 @@ use crate::test_support::native_fixture::{
     f3d_native, f3d_native_mut, update_f3d_native, TestEncode,
 };
 use crate::test_support::protein_fixture::generated_instance_properties_for;
+use crate::test_support::round_trip::{decode_full_smbh, rewrite_and_decode_full};
 use crate::test_support::smbh_geometry_fixture::{
     synthetic_geometry_smbh, synthetic_geometry_with_attribute_smbh,
     synthetic_geometry_with_sketch_link_smbh, synthetic_mixed_smbh, SketchLinkForm,
@@ -1181,8 +1182,7 @@ fn decode_binds_revision_suffixed_protein_visual_guid() {
 
 #[test]
 fn decode_transfers_generated_custom_attribute() {
-    let f3d = f3d_with_smbh(&synthetic_geometry_with_attribute_smbh());
-    let result = crate::test_support::native_fixture::decode_full(&f3d);
+    let result = decode_full_smbh(&synthetic_geometry_with_attribute_smbh());
 
     assert_eq!(result.ir().model.attributes.len(), 2);
     let attribute = result
@@ -1312,8 +1312,7 @@ fn source_less_tolerant_vertex_retains_custom_attribute_ownership() {
 
 #[test]
 fn generated_f3d_rewrites_creation_timestamp() {
-    let source = f3d_with_smbh(&synthetic_geometry_with_attribute_smbh());
-    let decoded = crate::test_support::native_fixture::decode_full(&source);
+    let decoded = decode_full_smbh(&synthetic_geometry_with_attribute_smbh());
     let (mut edited, _, fidelity) = decoded.into_parts();
     let expected = 1_704_067_200_000_009.0;
     update_f3d_native(&mut edited, |native| {
@@ -1322,10 +1321,7 @@ fn generated_f3d_rewrites_creation_timestamp() {
             cadmpeg_ir::scalar::FiniteReal::new(expected).unwrap();
     });
 
-    let mut regenerated = Vec::new();
-    crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
-        .expect("timestamp regeneration");
-    let round_trip = crate::test_support::native_fixture::decode_full(&regenerated);
+    let round_trip = rewrite_and_decode_full(&edited, &fidelity, "timestamp regeneration");
     assert_eq!(
         f3d_native(round_trip.ir()).creation_timestamps[0]
             .unix_microseconds
@@ -1361,8 +1357,7 @@ fn decode_transfers_generated_sketch_curve_link() {
 fn decoded_sketch_link(
     form: SketchLinkForm<'_>,
 ) -> Option<crate::records::sketch_links::SketchCurveLink> {
-    let f3d = f3d_with_smbh(&synthetic_geometry_with_sketch_link_smbh(form));
-    let result = crate::test_support::native_fixture::decode_full(&f3d);
+    let result = decode_full_smbh(&synthetic_geometry_with_sketch_link_smbh(form));
     f3d_native(result.ir()).sketch_curve_links.first().cloned()
 }
 

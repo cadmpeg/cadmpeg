@@ -27,10 +27,7 @@ fn holds(ordinal: u32, extent_offset: u64) -> bool {
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated((90..96).collect());
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let target = DesignExtrudeTargetOrdinal {

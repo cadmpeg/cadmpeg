@@ -14,7 +14,7 @@ use zip::CompressionMethod;
 
 use crate::loss::F3dLossCode;
 use crate::test_support::native_fixture::{f3d_native, f3d_native_mut, update_f3d_native};
-use crate::test_support::round_trip::{into_source_less, write};
+use crate::test_support::round_trip::{decode_full_smbh, into_source_less, write};
 use crate::test_support::smbh_blocks_fixture::{
     generated_curve_block, generated_pcurve_block, generated_surface_block,
 };
@@ -1733,11 +1733,10 @@ fn batched_native_rows_preserve_ties_and_the_original_error_ordinal() {
 #[test]
 fn decoded_asm_delta_states_omit_transitions_while_preserving_source_image_round_trip() {
     use crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh;
-    use crate::test_support::zip_fixture::f3d_with_smbh;
+
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 
-    let bytes = f3d_with_smbh(&synthetic_geometry_with_history_smbh());
-    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
+    let decoded = decode_full_smbh(&synthetic_geometry_with_history_smbh());
     let namespace = decoded.ir().native.namespace_any("f3d").unwrap();
     let states = &namespace.arenas()["asm_delta_states"];
     assert!(!states.is_empty());

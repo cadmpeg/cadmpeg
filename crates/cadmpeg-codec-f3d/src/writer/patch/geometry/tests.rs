@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{patch_framed_geometry, retained_plane_pcurve, GeometryEdits};
+use crate::writer::patch::tests::NO_EDITS;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_ir::transform::Transform;
 use std::collections::BTreeMap;
@@ -37,31 +38,8 @@ fn body_transform_reference_refuses_32_bit_wrap() {
         &mut bytes,
         &records,
         &GeometryEdits {
-            positions: &BTreeMap::new(),
-            lines: &BTreeMap::new(),
-            conics: &BTreeMap::new(),
-            degenerate_curves: &BTreeMap::new(),
-            planes: &BTreeMap::new(),
-            spheres: &BTreeMap::new(),
-            tori: &BTreeMap::new(),
-            cones: &BTreeMap::new(),
             body_transforms: &transforms,
-            entity_colors: &BTreeMap::new(),
-            edge_ranges: &BTreeMap::new(),
-            face_senses: &BTreeMap::new(),
-            coedge_senses: &BTreeMap::new(),
-            procedural_surface_edits: &BTreeMap::new(),
-            nurbs_surfaces: &BTreeMap::new(),
-            nurbs_curves: &BTreeMap::new(),
-            pcurves: &BTreeMap::new(),
-            procedural_curve_edits: &BTreeMap::new(),
-            procedural_surface_fits: &BTreeMap::new(),
-            creation_timestamps: &BTreeMap::new(),
-            edge_continuities: &BTreeMap::new(),
-            vertex_ownerships: &BTreeMap::new(),
-            face_sidedness: &BTreeMap::new(),
-            tolerant_edges: &BTreeMap::new(),
-            tolerant_vertices: &BTreeMap::new(),
+            ..NO_EDITS
         },
     )
     .expect("an unaddressable reference names no transform record");

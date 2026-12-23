@@ -162,6 +162,15 @@ fn planned(target: &Target, documents: &[DesignConfiguration]) -> (Option<Pair>,
     (root, losses)
 }
 
+/// The message of the one loss that refuses the root record of `documents`.
+#[track_caller]
+fn refused_root_message(documents: &[DesignConfiguration]) -> String {
+    let (root, losses) = planned(&document(documents, &[], &[]), documents);
+    assert!(root.is_none());
+    assert_eq!(losses.len(), 1, "{losses:#?}");
+    losses[0].1.clone()
+}
+
 fn row(table: &str, row: &str) -> Pair {
     (table.to_owned(), row.to_owned())
 }
@@ -455,14 +464,9 @@ fn a_stated_row_beside_a_scope_row_of_its_document_is_charged_as_replaced() {
 #[test]
 fn a_stated_row_missing_from_its_populated_table_is_charged() {
     let documents = vec![stating(table(TABLE, "1", &["small", "large"]), "1", "x")];
-    let (root, losses) = planned(&document(&documents, &[], &[]), &documents);
-    assert!(root.is_none());
-    assert_eq!(losses.len(), 1, "{losses:#?}");
-    assert!(losses[0]
-        .1
-        .contains(&format!("{} table id 1 row id x", documents[0].id())));
-    assert!(losses[0]
-        .1
+    let message = refused_root_message(&documents);
+    assert!(message.contains(&format!("{} table id 1 row id x", documents[0].id())));
+    assert!(message
         .contains("the configurations project the table of its table id, which holds other rows"));
 }
 
@@ -472,12 +476,8 @@ fn a_stated_row_the_reader_binds_elsewhere_is_charged() {
         stating(table(TABLE, "1", &[]), "9", "x"),
         table(SECOND, "2", &[]),
     ];
-    let (root, losses) = planned(&document(&documents, &[], &[]), &documents);
-    assert!(root.is_none());
-    assert_eq!(losses.len(), 1, "{losses:#?}");
-    assert!(losses[0]
-        .1
-        .contains("does not read back as the row of the document"));
+    let message = refused_root_message(&documents);
+    assert!(message.contains("does not read back as the row of the document"));
 }
 
 #[test]
@@ -486,15 +486,9 @@ fn a_stated_row_the_reader_binds_to_another_document_is_charged() {
         stating(table(TABLE, "1", &[]), "2", "x"),
         table(SECOND, "2", &[]),
     ];
-    let (root, losses) = planned(&document(&documents, &[], &[]), &documents);
-    assert!(root.is_none());
-    assert_eq!(losses.len(), 1, "{losses:#?}");
-    assert!(losses[0]
-        .1
-        .contains(&format!("{} table id 2 row id x", documents[0].id())));
-    assert!(losses[0]
-        .1
-        .contains("does not read back as the row of the document"));
+    let message = refused_root_message(&documents);
+    assert!(message.contains(&format!("{} table id 2 row id x", documents[0].id())));
+    assert!(message.contains("does not read back as the row of the document"));
 }
 
 #[test]
@@ -552,15 +546,9 @@ fn a_stated_row_of_a_table_id_two_documents_hold_is_charged() {
         stating(table(TABLE, "1", &["a"]), "1", "a"),
         table(SECOND, "1", &["b"]),
     ];
-    let (root, losses) = planned(&document(&documents, &[], &[]), &documents);
-    assert!(root.is_none());
-    assert_eq!(losses.len(), 1, "{losses:#?}");
-    assert!(losses[0]
-        .1
-        .contains(&format!("{} table id 1 row id a", documents[0].id())));
-    assert!(losses[0]
-        .1
-        .contains("does not read back as the row of the document"));
+    let message = refused_root_message(&documents);
+    assert!(message.contains(&format!("{} table id 1 row id a", documents[0].id())));
+    assert!(message.contains("does not read back as the row of the document"));
 }
 
 #[test]

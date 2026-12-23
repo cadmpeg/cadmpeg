@@ -1,5 +1,3 @@
-use crate::design::decode::scopes::parameter_scope::parse_parameter_scope;
-use crate::records::decal::DesignRecordHeader;
 use crate::test_support::lp_utf16;
 use crate::test_support::typed_local_reference;
 
@@ -38,18 +36,5 @@ pub(crate) fn typed_scope_frame(previous_history: u32, kind: &str) -> Vec<u8> {
 }
 
 pub(crate) fn parse(bytes: &[u8]) -> Option<crate::records::feature::scope::DesignParameterScope> {
-    let header = DesignRecordHeader {
-        id: "generated:scope-header#0".into(),
-        record_index: 226,
-        class_tag: crate::records::references::DesignClassTag::try_from("336".to_owned()).unwrap(),
-        byte_offset: 0,
-    };
-    parse_parameter_scope(
-        bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(bytes),
-        header.record_index,
-        &header.class_tag,
-        header.byte_offset,
-    )
-    .unwrap()
+    crate::design::test_support::parse_scope_record(bytes, 226, "336", 0)
 }

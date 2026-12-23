@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_asm::asm_header;
 use cadmpeg_core::serde_erase::json;
 
 use crate::test_support::smbh_blocks_fixture::{
     generated_curve_block, generated_pcurve_block, generated_surface_block,
 };
 use crate::test_support::smbh_geometry_fixture::mixed_smbh_with_spline_surface;
+use crate::test_support::smbh_records::solved_records;
 use crate::test_support::tokens_fixture::{t_dbl, t_ident, t_long};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
@@ -188,15 +188,7 @@ pub(crate) fn regenerated_procedural_surface_span(ir: &cadmpeg_ir::document::Cad
 
 /// The subtype span of the synthetic stream's revision-gated surface record.
 pub(crate) fn synthetic_revision_surface_subtype_span(smbh: &[u8]) -> Vec<u8> {
-    let start = asm_header::record_stream_start(smbh).unwrap();
-    let limit = asm_header::solved_record_limit(smbh).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        smbh,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
+    let records = solved_records(smbh);
     let record = &records[9];
     let slice = &smbh[record.offset..record.offset + record.len];
     let inner = slice.iter().position(|&byte| byte == 0x0f).unwrap();

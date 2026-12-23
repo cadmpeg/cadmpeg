@@ -5,9 +5,10 @@ use crate::records::feature::extrude::{DesignExtrudeOperation, DesignExtrudeProl
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::topology::construction::{
     DesignConstructionOperandGroupDraft, DesignConstructionOperandGroupFrame,
-    DesignConstructionOperandGroupFrameDraft, DesignConstructionOperandRole,
+    DesignConstructionOperandRole,
 };
 use crate::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
+use crate::test_support::operand_group_frame;
 
 fn scope(extent: DesignExtrudeExtent, start: DesignExtrudeStart) -> DesignParameterScope {
     let mut scope = DesignParameterScope::empty(
@@ -53,24 +54,8 @@ fn group(usage: DesignExtrudeFaceRole) -> DesignConstructionOperandGroup {
             offset: 926,
         }],
         lost_edge_references: Vec::new(),
-        frame: DesignConstructionOperandGroupFrame::try_from(
-            DesignConstructionOperandGroupFrameDraft {
-                member_count_offset: 921,
-                opaque_index: 1,
-                opaque_index_offset: 971,
-                opaque_scalar: 0.0,
-                opaque_scalar_offset: 975,
-                auxiliary_records: Vec::new(),
-                auxiliary_paths: Vec::new(),
-                trailing_records: Vec::new(),
-                trailing_transforms: Vec::new(),
-                trailing_dual_transforms: Vec::new(),
-                trailing_flags: Vec::new(),
-                variant: false,
-                closing_flag: false,
-            },
-        )
-        .unwrap(),
+        frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(921, 971))
+            .unwrap(),
         operand_role: DesignConstructionOperandRole::ExtrudeFaces {
             encoding: DesignExtrudeFaceEncoding::Faces,
             usage,

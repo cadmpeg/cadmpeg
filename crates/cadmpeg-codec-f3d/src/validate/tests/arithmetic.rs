@@ -113,12 +113,7 @@ fn locus_findings(group: DesignDimensionLocusGroup) -> Vec<cadmpeg_ir::report::c
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
         let mut native = crate::native::F3dNative::default();
         native.design_dimension_locus_groups.push(group);
-        let mut ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
+        let mut ctx = super::validation_ctx(&ir, &native, decode);
         let indexes = std::sync::Arc::get_mut(&mut ctx.indexes).unwrap();
         let stream = super::super::design_stream(&native.design_dimension_locus_groups[0].id);
         indexes.parameters_by_index.insert((stream, 7), &parameter);
@@ -236,12 +231,7 @@ fn companion_findings(
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
         let mut native = crate::native::F3dNative::default();
         native.design_parameter_companions.push(companion);
-        let mut ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
+        let mut ctx = super::validation_ctx(&ir, &native, decode);
         let indexes = std::sync::Arc::get_mut(&mut ctx.indexes).unwrap();
         let stream = super::super::design_stream(native.design_parameter_companions[0].id());
         indexes.owners_by_index.insert((stream, 6), &owner);
@@ -430,12 +420,7 @@ fn annotation_metadata_interval_findings(
                 ),
             );
         }
-        let mut ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
+        let mut ctx = super::validation_ctx(&ir, &native, decode);
         let indexes = std::sync::Arc::get_mut(&mut ctx.indexes).unwrap();
         let stream = super::super::design_stream(&native.design_dimension_annotation_frames[0].id);
         indexes.parameters_by_index.insert((stream, 7), &parameter);

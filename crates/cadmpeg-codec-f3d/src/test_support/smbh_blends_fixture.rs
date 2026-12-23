@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_asm::asm_header;
-
 use crate::test_support::smbh_blocks_fixture::{
     generated_curve_block, generated_pcurve_block, generated_rational_surface_block,
     generated_surface_block,
 };
 use crate::test_support::smbh_geometry_fixture::mixed_smbh_with_spline_surface;
+use crate::test_support::smbh_records::solved_records;
 use crate::test_support::smbh_surfaces_fixture::{
-    append_revision_surface_tail_discontinuities, append_revision_surface_tail_head,
-    synthetic_cyl_spl_sur_smbh, synthetic_versioned_cyl_spl_sur_smbh,
+    append_generated_float_arrays, append_revision_surface_tail_discontinuities,
+    append_revision_surface_tail_head, synthetic_cyl_spl_sur_smbh,
+    synthetic_versioned_cyl_spl_sur_smbh,
 };
 use crate::test_support::tokens_fixture::{
     push_tagged_i64, push_u8_string, t_dbl, t_ident, t_long, t_pos, t_subident, t_vec,
@@ -77,15 +77,7 @@ pub(crate) fn synthetic_rational_cyl_spl_sur_smbh() -> Vec<u8> {
 
 pub(crate) fn synthetic_ref_cyl_spl_sur_smbh() -> Vec<u8> {
     let mut bytes = synthetic_cyl_spl_sur_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
+    let records = solved_records(&bytes);
     let asmheader = &records[0];
     let surface = &records[9];
     let marker = b"\x0f\x0d\x0bcyl_spl_sur";
@@ -109,15 +101,7 @@ pub(crate) fn synthetic_ref_cyl_spl_sur_smbh() -> Vec<u8> {
 
 pub(crate) fn synthetic_revision_ref_directrix_cyl_spl_sur_smbh() -> Vec<u8> {
     let mut bytes = synthetic_versioned_cyl_spl_sur_smbh();
-    let start = asm_header::record_stream_start(&bytes).unwrap();
-    let limit = asm_header::solved_record_limit(&bytes).unwrap();
-    let records = cadmpeg_asm::test_support::sab::frame(
-        &bytes,
-        start,
-        limit,
-        cadmpeg_asm::kernel_header::RefWidth::Eight,
-    )
-    .unwrap();
+    let records = solved_records(&bytes);
     let asmheader = &records[0];
 
     let mut target = Vec::new();
@@ -458,19 +442,7 @@ fn synthetic_variable_blend_smbh_inner(
         t_dbl(surface, 0.6);
         t_long(surface, 12);
         append_revision_surface_tail_head(surface, tail_form, 0.004);
-        for values in [
-            &[0.125][..],
-            &[][..],
-            &[0.25, 0.375][..],
-            &[][..],
-            &[0.5][..],
-            &[][..],
-        ] {
-            t_long(surface, i64::try_from(values.len()).unwrap());
-            for value in values {
-                t_dbl(surface, *value);
-            }
-        }
+        append_generated_float_arrays(surface, [&[0.125], &[], &[0.25, 0.375], &[], &[0.5], &[]]);
         surface.push(0x0a);
         for value in [31, 32, 33] {
             t_long(surface, value);

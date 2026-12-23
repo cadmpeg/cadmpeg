@@ -240,6 +240,19 @@ fn loss<'a>(report: &'a ExportReport, code: &str) -> Vec<&'a str> {
     charged(&report.losses, code)
 }
 
+/// The one residual note of `report` that holds `fragment`.
+#[track_caller]
+fn residual_note<'a>(report: &'a ExportReport, fragment: &str, expected: &str) -> &'a str {
+    let notes = loss(report, "export/record.residual-unavailable")
+        .into_iter()
+        .filter(|message| message.contains(fragment))
+        .collect::<Vec<_>>();
+    let [note] = notes.as_slice() else {
+        panic!("{expected}: {:#?}", report.losses);
+    };
+    note
+}
+
 /// The decoded parameter named `name`: its expression and its length in
 /// millimetres.
 fn decoded(ir: &CadIr, name: &str) -> Option<(String, f64)> {
@@ -974,6 +987,18 @@ impl DesignStream {
     }
 }
 
+/// The length-prefixed UTF-16 text at `at` of `bytes`, and the offset after
+/// it.
+fn utf16_at(bytes: &[u8], at: usize) -> (String, usize) {
+    let units = usize::try_from(u32_at(bytes, at)).expect("length");
+    let end = at + 4 + 2 * units;
+    let units = bytes[at + 4..end]
+        .chunks(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .collect::<Vec<_>>();
+    (String::from_utf16(&units).expect("UTF-16"), end)
+}
+
 fn u32_at(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes"))
 }
@@ -1164,13 +1189,7 @@ fn a_document_with_no_body_charges_the_fixed_clock_of_its_component_table_only()
     ir.geometry = cadmpeg_ir::document::Topology::default();
     ir.design.scopes[0].current[0].bodies.clear();
     let (report, _) = write(&ir);
-    let notes = loss(&report, "export/record.residual-unavailable")
-        .into_iter()
-        .filter(|message| message.contains("fixed-clock"))
-        .collect::<Vec<_>>();
-    let [note] = notes.as_slice() else {
-        panic!("one fixed-clock note: {:#?}", report.losses);
-    };
+    let note = residual_note(&report, "fixed-clock", "one fixed-clock note");
     assert!(
         note.contains("(component record-timestamp table)"),
         "{note}"

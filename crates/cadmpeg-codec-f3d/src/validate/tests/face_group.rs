@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::operand_group_frame;
+
 fn selection_operand() -> crate::records::topology::entity_selection::DesignEntitySelectionOperand {
     use crate::records::{
         identity::{DesignSecondaryIdentity, Located},
@@ -54,8 +56,7 @@ fn operand_native(valid: bool) -> crate::native::F3dNative {
         identity::Located,
         topology::construction::{
             DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
-            DesignConstructionOperandGroupFrame, DesignConstructionOperandGroupFrameDraft,
-            DesignConstructionOperandRole,
+            DesignConstructionOperandGroupFrame, DesignConstructionOperandRole,
         },
     };
     let mut native = crate::native::F3dNative::default();
@@ -76,24 +77,8 @@ fn operand_native(valid: bool) -> crate::native::F3dNative {
                     offset: 926,
                 }],
                 lost_edge_references: Vec::new(),
-                frame: DesignConstructionOperandGroupFrame::try_from(
-                    DesignConstructionOperandGroupFrameDraft {
-                        member_count_offset: 921,
-                        auxiliary_records: Vec::new(),
-                        auxiliary_paths: Vec::new(),
-                        trailing_records: Vec::new(),
-                        trailing_transforms: Vec::new(),
-                        trailing_dual_transforms: Vec::new(),
-                        trailing_flags: Vec::new(),
-                        opaque_index: 1,
-                        opaque_index_offset: 958,
-                        opaque_scalar: 0.0,
-                        opaque_scalar_offset: 962,
-                        variant: false,
-                        closing_flag: false,
-                    },
-                )
-                .unwrap(),
+                frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(921, 958))
+                    .unwrap(),
                 operand_role: DesignConstructionOperandRole::Other(
                     crate::records::topology::extrude_selection::DesignOperandRole::BODIES_A,
                 ),
@@ -115,17 +100,10 @@ fn operand_native(valid: bool) -> crate::native::F3dNative {
 
 #[test]
 fn entity_selection_valid_slot_has_no_finding() {
-    crate::test_support::with_decode_context(|service_ctx| {
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let native = operand_native(true);
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            service_ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::extrude_selections::validate_entity_selection_operands(&ctx, &mut findings);
-        assert!(findings.is_empty());
-    })
+    let native = operand_native(true);
+    let findings = super::findings_of(
+        &native,
+        super::super::extrude_selections::validate_entity_selection_operands,
+    );
+    assert!(findings.is_empty());
 }

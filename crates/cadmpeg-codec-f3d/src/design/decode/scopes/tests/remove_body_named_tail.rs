@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::design::decode::scopes::parameter_scope::parse_parameter_scope;
 use crate::test_support::lp_utf16;
 
 const SCOPE_RECORD: u32 = 2180;
@@ -41,15 +40,7 @@ fn remove_body_scope(lane_high_byte: u64, class_word: u32) -> Vec<u8> {
 }
 
 fn parse(bytes: &[u8]) -> Option<crate::records::feature::scope::DesignParameterScope> {
-    let class_tag = crate::records::references::DesignClassTag::try_from("396".to_owned()).unwrap();
-    parse_parameter_scope(
-        bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(bytes),
-        SCOPE_RECORD,
-        &class_tag,
-        0,
-    )
-    .unwrap()
+    crate::design::test_support::parse_scope_record(bytes, SCOPE_RECORD, "396", 0)
 }
 
 #[test]

@@ -15,6 +15,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{EdgeCarrier, Sense};
 
 use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
+use crate::test_support::round_trip::into_source_less;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
@@ -87,15 +88,7 @@ fn a_retained_reversed_edge_writes_its_curve_reversed() {
                 &DecodeOptions::default(),
             )
             .expect("generated planar triangle decode");
-        let (mut source_less, _, _) = decoded.into_parts();
-        source_less.source = None;
-        source_less
-            .set_native_unknowns(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                "f3d",
-                &[],
-            )
-            .unwrap();
+        let mut source_less = into_source_less(decoded);
         let curve = CurveId::mint(format!("generated:test:{name}#0")).unwrap();
         let expected = CurveGeometry::Solved(geometry);
         source_less.geometry.curves.push(Curve {

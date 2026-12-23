@@ -11,6 +11,7 @@
 )]
 
 use crate::test_support::native_fixture::f3d_native;
+use crate::test_support::round_trip::rewrite_and_decode_full;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh_and_protein;
 
@@ -171,10 +172,8 @@ fn generated_f3d_rewrites_design_recipe_and_persistent_reference() {
         )
         .unwrap();
 
-    let mut regenerated = Vec::new();
-    crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
-        .expect("persistent-reference regeneration");
-    let round_trip = crate::test_support::native_fixture::decode_full(&regenerated);
+    let round_trip =
+        rewrite_and_decode_full(&edited, &fidelity, "persistent-reference regeneration");
     assert_eq!(
         f3d_native(round_trip.ir()).design_material_assignments[0].asm_body_key,
         84

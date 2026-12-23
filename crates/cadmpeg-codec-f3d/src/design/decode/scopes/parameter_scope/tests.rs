@@ -260,14 +260,7 @@ fn parse_class_300_scope(prefix: &[u8], tail: &[u8]) -> Option<super::DesignPara
     let mut bytes = prefix.to_vec();
     bytes.extend_from_slice(tail);
     indexed_header(&mut bytes, *b"260", 12);
-    super::parse_parameter_scope(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        12,
-        &"300".to_owned().try_into().unwrap(),
-        0,
-    )
-    .unwrap()
+    crate::design::test_support::parse_scope_record(&bytes, 12, "300", 0)
 }
 
 #[test]
@@ -323,7 +316,6 @@ fn canvas_scope_admits_its_complete_98_byte_tail_and_rejects_broken_links() {
 
 #[test]
 fn typed_canvas_scope_validates_reference_types_and_fixed_tail() {
-    use crate::design::test_support::indexed_record_offsets_for_test;
     fn reference(bytes: &mut [u8], at: usize, target: u32, guid: &str) {
         bytes[at] = 1;
         bytes[at + 1..at + 5].copy_from_slice(&target.to_le_bytes());
@@ -353,16 +345,7 @@ fn typed_canvas_scope_validates_reference_types_and_fixed_tail() {
     bytes[333..337].copy_from_slice(&3u32.to_le_bytes());
     bytes[337..340].copy_from_slice(b"260");
     bytes[340..344].copy_from_slice(&12u32.to_le_bytes());
-    let parse = |bytes: &[u8]| {
-        super::parse_parameter_scope(
-            bytes,
-            &indexed_record_offsets_for_test(bytes),
-            12,
-            &"300".to_owned().try_into().unwrap(),
-            0,
-        )
-        .unwrap()
-    };
+    let parse = |bytes: &[u8]| crate::design::test_support::parse_scope_record(bytes, 12, "300", 0);
     let scope = parse(&bytes).expect("typed Canvas scope");
     assert_eq!(
         scope

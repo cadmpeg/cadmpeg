@@ -3,7 +3,7 @@
 use crate::test_support::round_trip::{decode_smbh, rewrite_and_decode};
 use crate::test_support::smbh_blends_fixture::synthetic_partial_rb_blend_spl_sur_smbh;
 use crate::test_support::smbh_blends_fixture::synthetic_rb_blend_spl_sur_smbh;
-use crate::test_support::smbh_curves_fixture::with_legacy_subtype;
+use crate::test_support::tokens_fixture::renamed_generated_subtype;
 use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 use cadmpeg_ir::codec::write::EncodeInput;
@@ -217,7 +217,7 @@ fn generated_rolling_ball_surface_aliases_decode_and_write_canonically() {
 
     for name in ["rbblnsur", "pipe_spl_sur", "pipesur"] {
         let bytes =
-            with_legacy_subtype(synthetic_rb_blend_spl_sur_smbh(), "rb_blend_spl_sur", name);
+            renamed_generated_subtype(synthetic_rb_blend_spl_sur_smbh(), "rb_blend_spl_sur", name);
         let result = F3dCodec
             .decode(
                 &mut Cursor::new(f3d_with_smbh(&bytes)),

@@ -26,6 +26,7 @@ use crate::records::topology::extrude_selection::DesignExtrudeFaceRole;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::face::DesignFaceRecipeNode;
 use crate::records::topology::face::DesignFaceRecipeStructure;
+use crate::test_support::operand_group_frame;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::ids::FaceId;
@@ -507,22 +508,11 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
 
             frame: DesignConstructionOperandGroupFrame::try_from(
                 crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                    member_count_offset: 921,
-                    auxiliary_records: Vec::new(),
-                    auxiliary_paths: Vec::new(),
                     trailing_records: vec![crate::records::identity::Located {
                         value: 91,
                         offset: 950,
                     }],
-                    trailing_transforms: Vec::new(),
-                    trailing_dual_transforms: Vec::new(),
-                    trailing_flags: Vec::new(),
-                    opaque_index: 1,
-                    opaque_index_offset: 978,
-                    opaque_scalar: 0.0,
-                    opaque_scalar_offset: 982,
-                    variant: false,
-                    closing_flag: false,
+                    ..operand_group_frame(921, 978)
                 },
             )
             .unwrap(),
@@ -1626,24 +1616,10 @@ fn topology_operands_follow_consecutive_nested_records_to_their_recipes() {
             }],
             lost_edge_references: Vec::new(),
             frame: DesignConstructionOperandGroupFrame::try_from(
-                crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                    member_count_offset: 920,
-                    auxiliary_records: Vec::new(),
-                    auxiliary_paths: Vec::new(),
-                    trailing_records: vec![crate::records::identity::Located {
+                crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft { trailing_records: vec![crate::records::identity::Located {
                         value: 91,
                         offset: 935,
-                    }],
-                    trailing_transforms: Vec::new(),
-                    trailing_dual_transforms: Vec::new(),
-                    trailing_flags: Vec::new(),
-                    opaque_index: 1,
-                    opaque_index_offset: 964,
-                    opaque_scalar: 0.0,
-                    opaque_scalar_offset: 968,
-                    variant: false,
-                    closing_flag: false,
-                },
+                    }], ..operand_group_frame(920, 964) },
             )
             .unwrap(),
             operand_role: crate::records::topology::construction::DesignConstructionOperandRole::ExtrudeFaces {

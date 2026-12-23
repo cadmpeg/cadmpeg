@@ -326,11 +326,10 @@ fn a_design_whose_timeline_holds_no_body_decodes_with_no_body_loss() {
     );
 }
 
-/// The unit cube as `Sketch` and `Extrude`, then a second `Extrude` of the
-/// same profile, rolled back before the second extrude. Returns the design
-/// and the second extrude.
-pub(super) fn with_a_rolled_back_extrude() -> (CadIr, FeatureId) {
-    let mut ir = sketch_and_extrude(blind(), false);
+/// Add a second extrude of the profile after the cube's, with the timeline
+/// rolled back before it. Returns the second extrude.
+pub(super) fn roll_back_before_a_second_extrude(ir: &mut CadIr) -> FeatureId {
+    let extrude_id = FeatureId::mint(EXTRUDE).expect("identity grammar");
     let second = feature(
         "second",
         FeatureOperation::Extrude(Box::new(extrude(blind()))),
@@ -343,11 +342,22 @@ pub(super) fn with_a_rolled_back_extrude() -> (CadIr, FeatureId) {
     else {
         panic!("the cube's timeline");
     };
-    members.insert(2, Member::Feature(second_id.clone()));
+    let at = members
+        .iter()
+        .position(|member| *member == Member::Feature(extrude_id.clone()))
+        .expect("the extrude");
+    members.insert(at + 1, Member::Feature(second_id.clone()));
     *rollback = Some(Rollback::Before(Member::Feature(second_id.clone())));
-    ir.design.scopes[0].current[0].at = Position::After(Member::Feature(
-        FeatureId::mint(EXTRUDE).expect("identity grammar"),
-    ));
+    ir.design.scopes[0].current[0].at = Position::After(Member::Feature(extrude_id));
+    second_id
+}
+
+/// The unit cube as `Sketch` and `Extrude`, then a second `Extrude` of the
+/// same profile, rolled back before the second extrude. Returns the design
+/// and the second extrude.
+pub(super) fn with_a_rolled_back_extrude() -> (CadIr, FeatureId) {
+    let mut ir = sketch_and_extrude(blind(), false);
+    let second_id = roll_back_before_a_second_extrude(&mut ir);
     (ir, second_id)
 }
 

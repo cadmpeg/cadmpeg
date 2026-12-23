@@ -4,14 +4,14 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::references::DesignClassTag;
 use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignConstructionOperandGroupDraft,
-    DesignConstructionOperandGroupFrame, DesignConstructionOperandGroupFrameDraft,
-    DesignConstructionOperandRole,
+    DesignConstructionOperandGroupFrame, DesignConstructionOperandRole,
 };
 use crate::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft,
 };
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::native_fixture::f3d_native_mut;
+use crate::test_support::operand_group_frame;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
@@ -28,24 +28,8 @@ fn group(role: DesignOperandRole) -> DesignConstructionOperandGroup {
             offset: 926,
         }],
         lost_edge_references: Vec::new(),
-        frame: DesignConstructionOperandGroupFrame::try_from(
-            DesignConstructionOperandGroupFrameDraft {
-                member_count_offset: 921,
-                auxiliary_records: Vec::new(),
-                auxiliary_paths: Vec::new(),
-                trailing_records: Vec::new(),
-                trailing_transforms: Vec::new(),
-                trailing_dual_transforms: Vec::new(),
-                trailing_flags: Vec::new(),
-                opaque_index: 1,
-                opaque_index_offset: 971,
-                opaque_scalar: 0.0,
-                opaque_scalar_offset: 975,
-                variant: false,
-                closing_flag: false,
-            },
-        )
-        .unwrap(),
+        frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(921, 971))
+            .unwrap(),
         operand_role: DesignConstructionOperandRole::Other(role),
         role_offset: 953,
         paired_class_tag: DesignClassTag::try_from("265".to_owned()).unwrap(),
@@ -124,11 +108,7 @@ fn reports_the_selection(role: DesignOperandRole, kinds: &[DesignFeatureKind]) -
                 ));
         }
     }
-    crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    })
-    .iter()
-    .any(|finding| {
+    super::native_findings(&ir).iter().any(|finding| {
         finding.entity.as_deref() == Some(operand_id.as_str())
             && finding.message
                 == "Fusion Design entity-selection operand has an invalid nested frame"

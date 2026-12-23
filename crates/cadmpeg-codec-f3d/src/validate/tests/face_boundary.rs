@@ -135,21 +135,13 @@ fn findings(
     native: &crate::native::F3dNative,
     expected: Option<&[AsmFaceBoundary]>,
 ) -> Vec<(String, String)> {
-    crate::test_support::with_decode_context(|decode| {
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(
-            &ir,
-            native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::edge_operands::validate_face_boundaries(&ctx, &mut findings, expected);
-        findings
-            .into_iter()
-            .map(|finding| (finding.message, finding.entity.unwrap_or_default()))
-            .collect()
-    })
+    let findings = super::findings_of(native, |ctx, findings| {
+        super::super::edge_operands::validate_face_boundaries(ctx, findings, expected);
+    });
+    findings
+        .into_iter()
+        .map(|finding| (finding.message, finding.entity.unwrap_or_default()))
+        .collect()
 }
 
 #[test]

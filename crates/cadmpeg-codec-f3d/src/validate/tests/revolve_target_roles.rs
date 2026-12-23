@@ -48,10 +48,7 @@ fn scope(travel: DesignRevolveTravel, references: Vec<u32>) -> DesignParameterSc
             })
             .into();
             draft.reference_members = ReferenceRun::unlocated(references);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     scope
@@ -79,18 +76,11 @@ fn native(
 }
 
 fn path_findings(native: &crate::native::F3dNative) -> usize {
-    crate::test_support::with_decode_context(|decode| {
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(
-            &ir,
-            native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::path_features::validate_path_feature_operand_roles(&ctx, &mut findings);
-        findings.len()
-    })
+    super::findings_of(
+        native,
+        super::super::path_features::validate_path_feature_operand_roles,
+    )
+    .len()
 }
 
 #[test]
@@ -102,12 +92,7 @@ fn a_to_object_revolve_admits_its_target_group_role() {
             native.design_parameter_scopes = vec![scope(travel, vec![100, 101])];
             native.design_construction_operand_groups[0].operand_role =
                 DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5);
-            let ctx = super::super::Ctx::new(
-                &ir,
-                &native,
-                decode,
-                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            );
+            let ctx = super::validation_ctx(&ir, &native, decode);
             let mut findings = Vec::new();
             super::super::construction_operands::validate_construction_operand_groups(
                 &ctx,

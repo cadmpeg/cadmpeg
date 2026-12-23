@@ -40,12 +40,7 @@ fn sweep_body_roles_preserve_group_frames_and_operation_contracts() {
                 native.design_construction_operand_groups[0].operand_role =
                     DesignConstructionOperandRole::Other(role);
                 let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-                let ctx = super::super::Ctx::new(
-                    &ir,
-                    &native,
-                    decode,
-                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-                );
+                let ctx = super::validation_ctx(&ir, &native, decode);
                 let mut findings = Vec::new();
                 super::super::construction_operands::validate_construction_operand_groups(
                     &ctx,
@@ -67,12 +62,7 @@ fn sweep_body_roles_preserve_group_frames_and_operation_contracts() {
                     group.operand_role = DesignConstructionOperandRole::Other(operand_role);
                     native.design_construction_operand_groups.push(group);
                 }
-                let ctx = super::super::Ctx::new(
-                    &ir,
-                    &native,
-                    decode,
-                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-                );
+                let ctx = super::validation_ctx(&ir, &native, decode);
                 super::super::path_features::validate_path_feature_operand_roles(
                     &ctx,
                     &mut findings,
@@ -87,12 +77,7 @@ fn sweep_body_roles_preserve_group_frames_and_operation_contracts() {
                 );
                 if operation == DesignExtrudeOperation::NewBody {
                     native.design_construction_operand_groups.remove(0);
-                    let ctx = super::super::Ctx::new(
-                        &ir,
-                        &native,
-                        decode,
-                        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-                    );
+                    let ctx = super::validation_ctx(&ir, &native, decode);
                     let mut findings = Vec::new();
                     super::super::path_features::validate_path_feature_operand_roles(
                         &ctx,
@@ -101,12 +86,7 @@ fn sweep_body_roles_preserve_group_frames_and_operation_contracts() {
                     assert!(findings.is_empty());
                 }
                 native.design_construction_operand_groups.push(template);
-                let ctx = super::super::Ctx::new(
-                    &ir,
-                    &native,
-                    decode,
-                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-                );
+                let ctx = super::validation_ctx(&ir, &native, decode);
                 let mut findings = Vec::new();
                 super::super::path_features::validate_path_feature_operand_roles(
                     &ctx,
@@ -123,48 +103,40 @@ fn sweep_findings_with_unclosed(
     roles: &[DesignOperandRole],
     unclosed: Vec<u32>,
 ) -> usize {
-    crate::test_support::with_decode_context(|decode| {
-        let mut native = super::construction_group::native(true, false);
-        native.design_parameter_scopes[0]
-            .try_edit(|draft| {
-                draft.payload = DesignScopePayload::Sweep(Some(DesignSweepScope {
-                    construction: Some(DesignSweepConstruction {
-                        profile_scaling: None,
-                        operation,
-                        operation_offset: 31,
-                        values: crate::test_support::reals([1.0, 1.0, 1.0, 1.0, 0.0, 0.0]).to_vec(),
-                        record_indexes: vec![211, 223, 227, 229, 233, 239],
-                        value_offsets: vec![311, 323, 327, 329, 333, 339],
-                        orientation: None,
-                        solid_flag: None,
-                    }),
-                    sweep_profile: None,
-                }));
-                draft.unclosed_construction_operand_groups = unclosed;
-            })
-            .unwrap();
-        let template = native.design_construction_operand_groups.remove(0);
-        for (index, role) in roles.iter().enumerate() {
-            let record_index = 317 + u32::try_from(index).unwrap();
-            let mut group = template.clone();
-            group.id = format!(
-                "f3d:Design/BulkStream.dat:design-construction-operand-group#{record_index}"
-            );
-            group.record_index = record_index;
-            group.operand_role = DesignConstructionOperandRole::Other(*role);
-            native.design_construction_operand_groups.push(group);
-        }
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
-        let mut findings = Vec::new();
-        super::super::path_features::validate_path_feature_operand_roles(&ctx, &mut findings);
-        findings.len()
-    })
+    let mut native = super::construction_group::native(true, false);
+    native.design_parameter_scopes[0]
+        .try_edit(|draft| {
+            draft.payload = DesignScopePayload::Sweep(Some(DesignSweepScope {
+                construction: Some(DesignSweepConstruction {
+                    profile_scaling: None,
+                    operation,
+                    operation_offset: 31,
+                    values: crate::test_support::reals([1.0, 1.0, 1.0, 1.0, 0.0, 0.0]).to_vec(),
+                    record_indexes: vec![211, 223, 227, 229, 233, 239],
+                    value_offsets: vec![311, 323, 327, 329, 333, 339],
+                    orientation: None,
+                    solid_flag: None,
+                }),
+                sweep_profile: None,
+            }));
+            draft.unclosed_construction_operand_groups = unclosed;
+        })
+        .unwrap();
+    let template = native.design_construction_operand_groups.remove(0);
+    for (index, role) in roles.iter().enumerate() {
+        let record_index = 317 + u32::try_from(index).unwrap();
+        let mut group = template.clone();
+        group.id =
+            format!("f3d:Design/BulkStream.dat:design-construction-operand-group#{record_index}");
+        group.record_index = record_index;
+        group.operand_role = DesignConstructionOperandRole::Other(*role);
+        native.design_construction_operand_groups.push(group);
+    }
+    super::findings_of(
+        &native,
+        super::super::path_features::validate_path_feature_operand_roles,
+    )
+    .len()
 }
 
 #[test]

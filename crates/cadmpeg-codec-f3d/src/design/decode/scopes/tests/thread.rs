@@ -2,7 +2,6 @@
 
 use cadmpeg_core::decode::u64_from_index;
 
-use crate::design::decode::scopes::parameter_scope::parse_parameter_scope;
 use crate::design::decode::scopes::parameter_scope::parse_parameter_scope_with_type_guid;
 use crate::design::decode::scopes::thread::ThreadPrefix;
 use crate::design::decode::scopes::thread::{
@@ -855,16 +854,7 @@ fn scope_without_its_own_history_state_keeps_its_predecessor() {
         tail[31..35].copy_from_slice(&previous_state.to_le_bytes());
         two_reference_scope_frame((b"344", b"262"), [16, 19], current_state, "Thread", &tail)
     };
-    let parse = |bytes: &[u8]| {
-        parse_parameter_scope(
-            bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(bytes),
-            12,
-            &crate::records::references::DesignClassTag::try_from("344".to_owned()).unwrap(),
-            0,
-        )
-        .unwrap()
-    };
+    let parse = |bytes: &[u8]| crate::design::test_support::parse_scope_record(bytes, 12, "344", 0);
 
     let scope = parse(&frame(u32::MAX, 9)).expect("scope that commits no state");
     assert_eq!(

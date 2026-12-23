@@ -230,28 +230,7 @@ fn a_record_of_another_stream_hides_nothing() {
 }
 
 fn xref_reference(carrier_record_index: u64) -> crate::records::xref::XrefReference {
-    crate::records::xref::XrefReference {
-        id: "f3d:xref:reference#0-occurrence-0".into(),
-        ordinal: 0,
-        occurrence_ordinal: 0,
-        placement_source: Some(crate::records::xref::XrefPlacementSource {
-            frame_bytes: Vec::new().into(),
-            occurrence_guid: None,
-            stream: STREAM.into(),
-            carrier_record_index,
-            owner: None,
-        }),
-        from: "root.f3d".to_owned().try_into().unwrap(),
-        relative_path: "part.f3d".to_owned().try_into().unwrap(),
-        neutron_role: "role".to_owned().try_into().unwrap(),
-        neutron_data: String::new(),
-        transform: None,
-        current_pose: None,
-        operation_pose: None,
-        contained_poses: Vec::new(),
-        owned_poses: Vec::new(),
-        hidden_contained: Vec::new(),
-    }
+    crate::test_support::placed_xref_reference(0, STREAM, carrier_record_index)
 }
 
 #[test]

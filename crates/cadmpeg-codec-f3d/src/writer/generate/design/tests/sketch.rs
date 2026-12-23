@@ -31,7 +31,7 @@ use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 use cadmpeg_test_support::design::bare_feature;
 
 use super::roster::segment;
-use super::{loss, scoped_cube, write, write_bytes, EXTRUDE};
+use super::{loss, residual_note, scoped_cube, write, write_bytes, EXTRUDE};
 use crate::loss::F3dLossCode;
 
 const TOLERANCE: f64 = 1e-9;
@@ -843,13 +843,7 @@ pub(super) fn fixed_clock_tables(
                 .eq_ignore_ascii_case(super::super::types::RECORD_TIMESTAMPS.guid)
         })
         .collect::<Vec<_>>();
-    let notes = loss(report, "export/record.residual-unavailable")
-        .into_iter()
-        .filter(|message| message.contains("fixed-clock"))
-        .collect::<Vec<_>>();
-    let [note] = notes.as_slice() else {
-        panic!("one fixed-clock note: {:#?}", report.losses);
-    };
+    let note = residual_note(report, "fixed-clock", "one fixed-clock note");
     for table in &tables {
         assert!(
             note.contains(&format!("record {table} (")),
@@ -1501,13 +1495,7 @@ fn a_tangent_contact_at_the_ends_writes_its_endpoint_branch() {
 fn relation_ordinals_are_named_in_a_sketch_without_dimensions() {
     let (ir, _) = scoped_sketches();
     let (report, _) = write(&ir);
-    let notes = loss(&report, "export/record.residual-unavailable")
-        .into_iter()
-        .filter(|message| message.contains("relation ordinals"))
-        .collect::<Vec<_>>();
-    let [note] = notes.as_slice() else {
-        panic!("one relation-ordinal note: {:#?}", report.losses);
-    };
+    let note = residual_note(&report, "relation ordinals", "one relation-ordinal note");
     assert!(!note.contains("dimension frames"), "{note}");
 }
 

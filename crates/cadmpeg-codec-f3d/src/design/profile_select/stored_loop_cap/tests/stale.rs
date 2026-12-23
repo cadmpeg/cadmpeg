@@ -18,6 +18,7 @@ use crate::records::topology::entity_selection::{
 };
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::extrusion::distance;
+use crate::test_support::operand_group_frame;
 use crate::test_support::stream_sketch_curve;
 
 fn group() -> DesignConstructionOperandGroup {
@@ -42,21 +43,7 @@ fn group() -> DesignConstructionOperandGroup {
             ],
             lost_edge_references: Vec::new(),
             frame: crate::records::topology::construction::DesignConstructionOperandGroupFrame::try_from(
-                crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                    member_count_offset: 0,
-                    auxiliary_records: Vec::new(),
-                    auxiliary_paths: Vec::new(),
-                    trailing_records: Vec::new(),
-                    trailing_transforms: Vec::new(),
-                    trailing_dual_transforms: Vec::new(),
-                    trailing_flags: Vec::new(),
-                    opaque_index: 1,
-                    opaque_index_offset: 18,
-                    opaque_scalar: 0.0,
-                    opaque_scalar_offset: 22,
-                    variant: false,
-                    closing_flag: false,
-                },
+                operand_group_frame(0, 18),
             )
             .unwrap(),
             operand_role:

@@ -3300,6 +3300,7 @@ mod tests {
     use crate::native::F3dNative;
     use crate::records::references::DesignMaterialAssignment;
     use cadmpeg_core::serde_erase::json;
+    use cadmpeg_core::CodecError;
     use cadmpeg_ir::geometry::analytic::{CircleCurve, ConeSurface, LineCurve};
     use cadmpeg_ir::geometry::nurbs::{
         NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
@@ -3398,6 +3399,26 @@ mod tests {
         rows
     }
 
+    #[track_caller]
+    fn assert_refused<T: std::fmt::Debug>(result: Result<T, CodecError>, why: &str, message: &str) {
+        let error = result.expect_err(why);
+        assert!(error.to_string().contains(message), "{error}");
+    }
+
+    /// Surface `#9` as a polynomial bilinear NURBS patch on unit knots.
+    fn bilinear_patch() -> Vec<Surface> {
+        surface(
+            "f3d:brep:entity#9",
+            nurbs_surface(
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![0.0, 0.0, 1.0, 1.0],
+                2,
+                2,
+                None,
+            ),
+        )
+    }
+
     #[test]
     fn a_curve_kind_change_is_refused_with_the_message_of_the_kind_it_becomes() {
         let baseline = curve(
@@ -3419,42 +3440,33 @@ mod tests {
                     .expect("finite origin and nonzero direction"),
             ),
         );
-        let error = validate_curve_edits(&baseline, &line)
-            .expect_err("a circle carrier cannot become a line");
-        assert!(
-            error
-                .to_string()
-                .contains("does not support edits to curve f3d:brep:entity#7"),
-            "{error}"
+        assert_refused(
+            validate_curve_edits(&baseline, &line),
+            "a circle carrier cannot become a line",
+            "does not support edits to curve f3d:brep:entity#7",
         );
 
         let nurbs = curve(
             "f3d:brep:entity#7",
             nurbs_curve(vec![0.0, 0.0, 1.0, 1.0], 2, None),
         );
-        let error = validate_curve_edits(&baseline, &nurbs)
-            .expect_err("a circle carrier cannot become a NURBS carrier");
-        assert!(
-            error
-                .to_string()
-                .contains("cannot change curve f3d:brep:entity#7 into a NURBS carrier"),
-            "{error}"
+        assert_refused(
+            validate_curve_edits(&baseline, &nurbs),
+            "a circle carrier cannot become a NURBS carrier",
+            "cannot change curve f3d:brep:entity#7 into a NURBS carrier",
         );
     }
 
     #[test]
     fn a_same_kind_nurbs_curve_edit_that_changes_the_knot_multiplicity_is_not_implemented() {
         let nurbs = |knots: Vec<f64>| curve("f3d:brep:entity#7", nurbs_curve(knots, 2, None));
-        let error = validate_curve_edits(
-            &nurbs(vec![0.0, 0.0, 1.0, 1.0]),
-            &nurbs(vec![0.0, 0.5, 1.0, 1.0]),
-        )
-        .expect_err("a NURBS carrier keeps its knot multiplicities");
-        assert!(
-            error
-                .to_string()
-                .contains("edited F3D curve f3d:brep:entity#7 changes the NURBS knot layout"),
-            "{error}"
+        assert_refused(
+            validate_curve_edits(
+                &nurbs(vec![0.0, 0.0, 1.0, 1.0]),
+                &nurbs(vec![0.0, 0.5, 1.0, 1.0]),
+            ),
+            "a NURBS carrier keeps its knot multiplicities",
+            "edited F3D curve f3d:brep:entity#7 changes the NURBS knot layout",
         );
     }
 
@@ -3464,77 +3476,65 @@ mod tests {
             NurbsCurve::from_lanes(0, vec![0.0, 0.0, 1.0], poles(2), None, false)
                 .expect("degree, knots and control points agree"),
         );
-        let error = validate_curve_edits(
-            &curve(
-                "f3d:brep:entity#7",
-                nurbs_curve(vec![0.0, 0.0, 1.0, 1.0], 2, None),
+        assert_refused(
+            validate_curve_edits(
+                &curve(
+                    "f3d:brep:entity#7",
+                    nurbs_curve(vec![0.0, 0.0, 1.0, 1.0], 2, None),
+                ),
+                &curve("f3d:brep:entity#7", degree_zero),
             ),
-            &curve("f3d:brep:entity#7", degree_zero),
-        )
-        .expect_err("a spline record states a degree in 1..=20");
-        assert!(
-            error
-                .to_string()
-                .contains("edited F3D curve f3d:brep:entity#7 has a NURBS degree outside [1, 20]"),
-            "{error}"
+            "a spline record states a degree in 1..=20",
+            "edited F3D curve f3d:brep:entity#7 has a NURBS degree outside [1, 20]",
         );
     }
 
     #[test]
     fn a_nurbs_curve_edit_on_a_carrier_the_patcher_does_not_address_is_not_implemented() {
         let id = "f3d:brep:procedural_surface#7:profile";
-        let error = validate_curve_edits(
+        assert_refused(
+            validate_curve_edits(
             &curve(id, nurbs_curve(vec![0.0, 0.0, 1.0, 1.0], 2, None)),
             &curve(id, nurbs_curve(vec![0.0, 0.0, 2.0, 2.0], 2, None)),
-        )
-        .expect_err("only the addressed NURBS carriers are patchable");
-        assert!(
-            error
-                .to_string()
-                .contains("edited F3D curve f3d:brep:procedural_surface#7:profile is not a patchable NURBS carrier"),
-            "{error}"
+        ),
+            "only the addressed NURBS carriers are patchable",
+            "edited F3D curve f3d:brep:procedural_surface#7:profile is not a patchable NURBS carrier",
         );
     }
 
     #[test]
     fn a_same_kind_nurbs_curve_edit_that_changes_the_rational_form_is_not_implemented() {
-        let error = validate_curve_edits(
-            &curve(
-                "f3d:brep:entity#7",
-                nurbs_curve(vec![0.0, 0.0, 1.0, 1.0], 2, None),
+        assert_refused(
+            validate_curve_edits(
+                &curve(
+                    "f3d:brep:entity#7",
+                    nurbs_curve(vec![0.0, 0.0, 1.0, 1.0], 2, None),
+                ),
+                &curve(
+                    "f3d:brep:entity#7",
+                    nurbs_curve(vec![0.0, 0.0, 1.0, 1.0], 2, Some(vec![1.0, 1.0])),
+                ),
             ),
-            &curve(
-                "f3d:brep:entity#7",
-                nurbs_curve(vec![0.0, 0.0, 1.0, 1.0], 2, Some(vec![1.0, 1.0])),
-            ),
-        )
-        .expect_err("a polynomial carrier cannot gain a weight lane");
-        assert!(
-            error
-                .to_string()
-                .contains("edited F3D curve f3d:brep:entity#7 changes the NURBS rational form"),
-            "{error}"
+            "a polynomial carrier cannot gain a weight lane",
+            "edited F3D curve f3d:brep:entity#7 changes the NURBS rational form",
         );
     }
 
     #[test]
     fn a_same_kind_nurbs_curve_edit_that_changes_the_pole_count_is_not_implemented() {
-        let error = validate_curve_edits(
-            &curve(
-                "f3d:brep:entity#7",
-                nurbs_curve(vec![0.0, 0.0, 1.0, 1.0], 2, None),
+        assert_refused(
+            validate_curve_edits(
+                &curve(
+                    "f3d:brep:entity#7",
+                    nurbs_curve(vec![0.0, 0.0, 1.0, 1.0], 2, None),
+                ),
+                &curve(
+                    "f3d:brep:entity#7",
+                    nurbs_curve(vec![0.0, 0.0, 1.0, 1.0, 1.0], 3, None),
+                ),
             ),
-            &curve(
-                "f3d:brep:entity#7",
-                nurbs_curve(vec![0.0, 0.0, 1.0, 1.0, 1.0], 3, None),
-            ),
-        )
-        .expect_err("a NURBS carrier keeps its control-point count");
-        assert!(
-            error.to_string().contains(
-                "edited F3D curve f3d:brep:entity#7 changes the NURBS control-point count"
-            ),
-            "{error}"
+            "a NURBS carrier keeps its control-point count",
+            "edited F3D curve f3d:brep:entity#7 changes the NURBS control-point count",
         );
     }
 
@@ -3568,31 +3568,25 @@ mod tests {
 
     #[test]
     fn a_same_kind_cone_edit_that_removes_the_radius_is_malformed() {
-        let error = validate_surface_edits(
-            &cone_surface(2.0, std::f64::consts::FRAC_PI_4),
-            &cone_surface(0.0, std::f64::consts::FRAC_PI_4),
-        )
-        .expect_err("a cone carrier keeps a nonzero radius");
-        assert!(
-            error.to_string().contains(
-                "edited F3D cone surface f3d:brep:entity#9 has a zero cross-section radius"
+        assert_refused(
+            validate_surface_edits(
+                &cone_surface(2.0, std::f64::consts::FRAC_PI_4),
+                &cone_surface(0.0, std::f64::consts::FRAC_PI_4),
             ),
-            "{error}"
+            "a cone carrier keeps a nonzero radius",
+            "edited F3D cone surface f3d:brep:entity#9 has a zero cross-section radius",
         );
     }
 
     #[test]
     fn a_same_kind_cone_edit_that_opens_the_half_angle_past_a_right_angle_is_malformed() {
-        let error = validate_surface_edits(
-            &cone_surface(2.0, std::f64::consts::FRAC_PI_4),
-            &cone_surface(2.0, std::f64::consts::PI),
-        )
-        .expect_err("a cone carrier keeps a half angle no wider than a right angle");
-        assert!(
-            error.to_string().contains(
-                "edited F3D cone surface f3d:brep:entity#9 has a half angle outside [0, pi/2]"
+        assert_refused(
+            validate_surface_edits(
+                &cone_surface(2.0, std::f64::consts::FRAC_PI_4),
+                &cone_surface(2.0, std::f64::consts::PI),
             ),
-            "{error}"
+            "a cone carrier keeps a half angle no wider than a right angle",
+            "edited F3D cone surface f3d:brep:entity#9 has a half angle outside [0, pi/2]",
         );
     }
 
@@ -3612,7 +3606,8 @@ mod tests {
     #[test]
     fn a_nurbs_surface_edit_on_a_carrier_the_patcher_does_not_address_is_not_implemented() {
         let id = "f3d:brep:procedural_surface#9:profile";
-        let error = validate_surface_edits(
+        assert_refused(
+            validate_surface_edits(
             &surface(
                 id,
                 nurbs_surface(
@@ -3633,79 +3628,51 @@ mod tests {
                     None,
                 ),
             ),
-        )
-        .expect_err("only the addressed NURBS carriers are patchable");
-        assert!(
-            error.to_string().contains(
-                "edited F3D surface f3d:brep:procedural_surface#9:profile is not a patchable NURBS carrier"
-            ),
-            "{error}"
+        ),
+            "only the addressed NURBS carriers are patchable",
+            "edited F3D surface f3d:brep:procedural_surface#9:profile is not a patchable NURBS carrier",
         );
     }
 
     #[test]
     fn a_same_kind_nurbs_surface_edit_that_changes_the_u_knot_multiplicity_is_not_implemented() {
-        let error = validate_surface_edits(
-            &surface(
-                "f3d:brep:entity#9",
-                nurbs_surface(
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    2,
-                    2,
-                    None,
+        assert_refused(
+            validate_surface_edits(
+                &bilinear_patch(),
+                &surface(
+                    "f3d:brep:entity#9",
+                    nurbs_surface(
+                        vec![0.0, 0.5, 1.0, 1.0],
+                        vec![0.0, 0.0, 1.0, 1.0],
+                        2,
+                        2,
+                        None,
+                    ),
                 ),
             ),
-            &surface(
-                "f3d:brep:entity#9",
-                nurbs_surface(
-                    vec![0.0, 0.5, 1.0, 1.0],
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    2,
-                    2,
-                    None,
-                ),
-            ),
-        )
-        .expect_err("a NURBS carrier keeps its u knot multiplicities");
-        assert!(
-            error
-                .to_string()
-                .contains("edited F3D surface f3d:brep:entity#9 changes the NURBS u knot layout"),
-            "{error}"
+            "a NURBS carrier keeps its u knot multiplicities",
+            "edited F3D surface f3d:brep:entity#9 changes the NURBS u knot layout",
         );
     }
 
     #[test]
     fn a_same_kind_nurbs_surface_edit_that_changes_the_v_knot_multiplicity_is_not_implemented() {
-        let error = validate_surface_edits(
-            &surface(
-                "f3d:brep:entity#9",
-                nurbs_surface(
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    2,
-                    2,
-                    None,
+        assert_refused(
+            validate_surface_edits(
+                &bilinear_patch(),
+                &surface(
+                    "f3d:brep:entity#9",
+                    nurbs_surface(
+                        vec![0.0, 0.0, 1.0, 1.0],
+                        vec![0.0, 0.5, 1.0, 1.0],
+                        2,
+                        2,
+                        None,
+                    ),
                 ),
             ),
-            &surface(
-                "f3d:brep:entity#9",
-                nurbs_surface(
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    vec![0.0, 0.5, 1.0, 1.0],
-                    2,
-                    2,
-                    None,
-                ),
-            ),
-        )
-        .expect_err("a NURBS carrier keeps its v knot multiplicities");
-        assert!(
-            error
-                .to_string()
-                .contains("edited F3D surface f3d:brep:entity#9 changes the NURBS v knot layout"),
-            "{error}"
+            "a NURBS carrier keeps its v knot multiplicities",
+            "edited F3D surface f3d:brep:entity#9 changes the NURBS v knot layout",
         );
     }
 
@@ -3720,25 +3687,13 @@ mod tests {
             )
             .expect("degrees, knots and control grid agree"),
         );
-        let error = validate_surface_edits(
-            &surface(
-                "f3d:brep:entity#9",
-                nurbs_surface(
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    2,
-                    2,
-                    None,
-                ),
+        assert_refused(
+            validate_surface_edits(
+                &bilinear_patch(),
+                &surface("f3d:brep:entity#9", u_degree_zero),
             ),
-            &surface("f3d:brep:entity#9", u_degree_zero),
-        )
-        .expect_err("a spline record states a u degree in 1..=20");
-        assert!(
-            error.to_string().contains(
-                "edited F3D surface f3d:brep:entity#9 has a NURBS u degree outside [1, 20]"
-            ),
-            "{error}"
+            "a spline record states a u degree in 1..=20",
+            "edited F3D surface f3d:brep:entity#9 has a NURBS u degree outside [1, 20]",
         );
     }
 
@@ -3753,124 +3708,76 @@ mod tests {
             )
             .expect("degrees, knots and control grid agree"),
         );
-        let error = validate_surface_edits(
-            &surface(
-                "f3d:brep:entity#9",
-                nurbs_surface(
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    2,
-                    2,
-                    None,
-                ),
+        assert_refused(
+            validate_surface_edits(
+                &bilinear_patch(),
+                &surface("f3d:brep:entity#9", v_degree_zero),
             ),
-            &surface("f3d:brep:entity#9", v_degree_zero),
-        )
-        .expect_err("a spline record states a v degree in 1..=20");
-        assert!(
-            error.to_string().contains(
-                "edited F3D surface f3d:brep:entity#9 has a NURBS v degree outside [1, 20]"
-            ),
-            "{error}"
+            "a spline record states a v degree in 1..=20",
+            "edited F3D surface f3d:brep:entity#9 has a NURBS v degree outside [1, 20]",
         );
     }
 
     #[test]
     fn a_same_kind_nurbs_surface_edit_that_changes_the_u_pole_count_is_not_implemented() {
-        let error = validate_surface_edits(
-            &surface(
-                "f3d:brep:entity#9",
-                nurbs_surface(
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    2,
-                    2,
-                    None,
+        assert_refused(
+            validate_surface_edits(
+                &bilinear_patch(),
+                &surface(
+                    "f3d:brep:entity#9",
+                    nurbs_surface(
+                        vec![0.0, 0.0, 1.0, 1.0, 1.0],
+                        vec![0.0, 0.0, 1.0, 1.0],
+                        3,
+                        2,
+                        None,
+                    ),
                 ),
             ),
-            &surface(
-                "f3d:brep:entity#9",
-                nurbs_surface(
-                    vec![0.0, 0.0, 1.0, 1.0, 1.0],
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    3,
-                    2,
-                    None,
-                ),
-            ),
-        )
-        .expect_err("a NURBS carrier keeps its u control-point count");
-        assert!(
-            error.to_string().contains(
-                "edited F3D surface f3d:brep:entity#9 changes the NURBS u control-point count"
-            ),
-            "{error}"
+            "a NURBS carrier keeps its u control-point count",
+            "edited F3D surface f3d:brep:entity#9 changes the NURBS u control-point count",
         );
     }
 
     #[test]
     fn a_same_kind_nurbs_surface_edit_that_changes_the_v_pole_count_is_not_implemented() {
-        let error = validate_surface_edits(
-            &surface(
-                "f3d:brep:entity#9",
-                nurbs_surface(
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    2,
-                    2,
-                    None,
+        assert_refused(
+            validate_surface_edits(
+                &bilinear_patch(),
+                &surface(
+                    "f3d:brep:entity#9",
+                    nurbs_surface(
+                        vec![0.0, 0.0, 1.0, 1.0],
+                        vec![0.0, 0.0, 1.0, 1.0, 1.0],
+                        2,
+                        3,
+                        None,
+                    ),
                 ),
             ),
-            &surface(
-                "f3d:brep:entity#9",
-                nurbs_surface(
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    vec![0.0, 0.0, 1.0, 1.0, 1.0],
-                    2,
-                    3,
-                    None,
-                ),
-            ),
-        )
-        .expect_err("a NURBS carrier keeps its v control-point count");
-        assert!(
-            error.to_string().contains(
-                "edited F3D surface f3d:brep:entity#9 changes the NURBS v control-point count"
-            ),
-            "{error}"
+            "a NURBS carrier keeps its v control-point count",
+            "edited F3D surface f3d:brep:entity#9 changes the NURBS v control-point count",
         );
     }
 
     #[test]
     fn a_same_kind_nurbs_surface_edit_that_changes_the_rational_form_is_not_implemented() {
-        let error = validate_surface_edits(
-            &surface(
-                "f3d:brep:entity#9",
-                nurbs_surface(
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    2,
-                    2,
-                    None,
+        assert_refused(
+            validate_surface_edits(
+                &bilinear_patch(),
+                &surface(
+                    "f3d:brep:entity#9",
+                    nurbs_surface(
+                        vec![0.0, 0.0, 1.0, 1.0],
+                        vec![0.0, 0.0, 1.0, 1.0],
+                        2,
+                        2,
+                        Some(weight_grid(2, 2, 1.0)),
+                    ),
                 ),
             ),
-            &surface(
-                "f3d:brep:entity#9",
-                nurbs_surface(
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    2,
-                    2,
-                    Some(weight_grid(2, 2, 1.0)),
-                ),
-            ),
-        )
-        .expect_err("a polynomial carrier cannot gain a weight grid");
-        assert!(
-            error
-                .to_string()
-                .contains("edited F3D surface f3d:brep:entity#9 changes the NURBS rational form"),
-            "{error}"
+            "a polynomial carrier cannot gain a weight grid",
+            "edited F3D surface f3d:brep:entity#9 changes the NURBS rational form",
         );
     }
 
@@ -3939,16 +3846,13 @@ mod tests {
     fn a_material_token_cannot_be_added_where_the_baseline_record_has_no_carrier() {
         let baseline = native(vec![assignment(false)]);
         let target = native(vec![assignment(true)]);
-        let error = validate_material_assignment_edits(PatchNatives {
-            baseline: Some(&baseline),
-            target: Some(&target),
-        })
-        .expect_err("an added token has no carrier to write it into");
-        assert!(
-            error
-                .to_string()
-                .contains("changes fields outside writable strings"),
-            "{error}"
+        assert_refused(
+            validate_material_assignment_edits(PatchNatives {
+                baseline: Some(&baseline),
+                target: Some(&target),
+            }),
+            "an added token has no carrier to write it into",
+            "changes fields outside writable strings",
         );
 
         let edits = validate_material_assignment_edits(PatchNatives {

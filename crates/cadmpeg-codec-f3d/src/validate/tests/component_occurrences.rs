@@ -48,9 +48,7 @@ fn validation_admits_ordinal_one_placement_outside_class_256() {
         .design_component_occurrences
         .extend([placed_339, placed_256]);
 
-    let findings = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    });
+    let findings = super::native_findings(&ir);
     let flagged = |id: &str| {
         findings.iter().any(|finding| {
             finding.message == PLACED_AT_ORDINAL_ONE && finding.entity.as_deref() == Some(id)
@@ -91,9 +89,7 @@ fn validation_names_a_repeated_occurrence_guid() {
         .design_component_occurrences
         .extend([occurrence(100), occurrence(101)]);
 
-    let findings = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    });
+    let findings = super::native_findings(&ir);
     let messages: Vec<_> = findings
         .iter()
         .filter(|finding| finding.message.contains("component occurrence"))
@@ -163,9 +159,7 @@ fn validation_admits_a_reflected_occurrence_placement() {
     f3d_native_mut(&mut ir)
         .design_component_occurrences
         .push(occurrence);
-    let findings = crate::test_support::with_decode_context(|ctx| {
-        crate::validate::validate_native(ctx, &ir).expect("validate the native namespace")
-    });
+    let findings = super::native_findings(&ir);
     assert!(
         findings
             .iter()

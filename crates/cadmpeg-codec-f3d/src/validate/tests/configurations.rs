@@ -72,12 +72,7 @@ fn configuration_messages(documents: Vec<DesignConfiguration>) -> Vec<String> {
         ..Default::default()
     };
     crate::test_support::with_decode_context(|decode| {
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
+        let ctx = super::validation_ctx(&ir, &native, decode);
         let mut findings = Vec::new();
         super::super::design_records::validate_configurations(&ctx, &mut findings);
         findings

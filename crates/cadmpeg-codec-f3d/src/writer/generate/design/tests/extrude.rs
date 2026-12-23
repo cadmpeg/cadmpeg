@@ -44,8 +44,8 @@ use super::sketch::{
     sketch_id, unread, Source,
 };
 use super::{
-    loss, neutral, number, parameter, parameter_id, scoped_cube, write, write_bytes, EXTRUDE,
-    SKETCH,
+    loss, neutral, number, parameter, parameter_id, residual_note, scoped_cube, utf16_at, write,
+    write_bytes, EXTRUDE, SKETCH,
 };
 
 mod arcs;
@@ -575,17 +575,6 @@ fn the_distance_is_an_owned_parameter_of_the_extrude() {
         && parameter.owner.is_none()));
 }
 
-/// The LP-UTF16 string at `at` and the offset after it.
-fn utf16_at(bytes: &[u8], at: usize) -> (String, usize) {
-    let units = usize::try_from(u32_at(bytes, at)).expect("length");
-    let end = at + 4 + 2 * units;
-    let units = bytes[at + 4..end]
-        .chunks(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-        .collect::<Vec<_>>();
-    (String::from_utf16(&units).expect("UTF-16"), end)
-}
-
 /// The kind and comment of each parameter record of the archive `bytes`,
 /// asserting that each is framed by the version of the type the
 /// `MetaStream` registers for it (f3d.md §3.1): the eleven-byte header,
@@ -671,13 +660,7 @@ fn the_parameter_records_of_an_extrude_design_store_one_discriminator() {
         .as_ref()
         .is_some_and(|name| name.as_str() == "Width")
         && parameter.owner.is_none()));
-    let notes = loss(&report, "export/record.residual-unavailable")
-        .into_iter()
-        .filter(|message| message.contains("user parameter"))
-        .collect::<Vec<_>>();
-    let [note] = notes.as_slice() else {
-        panic!("one user-parameter note: {:#?}", report.losses);
-    };
+    let note = residual_note(&report, "user parameter", "one user-parameter note");
     assert!(
         note.contains("family discriminator 6") && note.contains("DR-911"),
         "{note}"

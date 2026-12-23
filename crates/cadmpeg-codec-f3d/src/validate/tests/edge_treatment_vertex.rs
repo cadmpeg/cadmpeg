@@ -77,12 +77,7 @@ fn vertex_recipe_valid_at(recipe_offset: u64) -> bool {
             }],
             ..Default::default()
         };
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
+        let ctx = super::validation_ctx(&ir, &native, decode);
         super::super::work_geometry::valid_vertex_recipe(&ctx, &scope, stream, 100, &vertex)
     })
 }

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::operand_group_frame;
+
 fn native(valid: bool) -> crate::native::F3dNative {
     use crate::records::{
         decal::DesignRecordHeader,
@@ -14,22 +16,11 @@ fn native(valid: bool) -> crate::native::F3dNative {
     let mut native = super::construction_group::native(valid, false);
     native.design_construction_operand_groups[0].frame =
         DesignConstructionOperandGroupFrame::try_from(DesignConstructionOperandGroupFrameDraft {
-            member_count_offset: 1_021,
-            auxiliary_records: Vec::new(),
-            auxiliary_paths: Vec::new(),
             trailing_records: vec![Located {
                 value: 101,
                 offset: 1_025,
             }],
-            trailing_transforms: Vec::new(),
-            trailing_dual_transforms: Vec::new(),
-            trailing_flags: Vec::new(),
-            opaque_index: 1,
-            opaque_index_offset: 1_058,
-            opaque_scalar: 0.0,
-            opaque_scalar_offset: 1_062,
-            variant: false,
-            closing_flag: false,
+            ..operand_group_frame(1_021, 1_058)
         })
         .unwrap();
     if valid {
@@ -67,12 +58,7 @@ fn construction_identity_valid_group_has_no_finding() {
     crate::test_support::with_decode_context(|service_ctx| {
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
         let native = native(true);
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            service_ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
+        let ctx = super::validation_ctx(&ir, &native, service_ctx);
         let mut findings = Vec::new();
         let groups = super::super::construction_operands::validate_construction_operand_identities(
             &ctx,
@@ -141,12 +127,7 @@ fn transform_native() -> crate::native::F3dNative {
 fn transform_findings(native: &crate::native::F3dNative, valid: bool) {
     crate::test_support::with_decode_context(|decode| {
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(
-            &ir,
-            native,
-            decode,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
+        let ctx = super::validation_ctx(&ir, native, decode);
         let mut findings = Vec::new();
         let groups = super::super::construction_operands::validate_construction_operand_identities(
             &ctx,
