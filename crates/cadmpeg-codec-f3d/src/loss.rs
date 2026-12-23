@@ -900,9 +900,9 @@ pub(crate) enum F3dLossCode {
     /// A fillet with no bound history takes the one history, among several
     /// that hold its state pair, in which every edge group resolves.
     HistoricalEdgeHistoryInferred,
-    /// A derived base scope takes a history among several that the body map
-    /// does not name for all its saved result bodies, or a sole history where
-    /// the body map names another blob.
+    /// A derived base scope takes a history among several that neither its
+    /// persistent identities select nor the body map names for all its saved
+    /// result bodies, or a sole history where the body map names another blob.
     DerivedBaseHistoryAssumed,
     /// A scope takes the unique history whose blob agrees with its edge recipe faces.
     HistoricalEdgeRecipeHistoryInferred,

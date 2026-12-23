@@ -82,15 +82,17 @@ pub(crate) fn bind_scope_histories(
         let group = bindings
             .get(&crate::ids::member_key(&scope.id))
             .map_or(&[][..], Vec::as_slice);
+        let selected = super::scope_identities::history(scope, candidates.iter().copied())
+            .filter(|_| candidates.len() > 1);
+        if let Some(history) = selected {
+            insert_scope_history_binding(&mut resolved, &scope.id, &history.id);
+            continue;
+        }
         if !confirms_results(scope, group, candidates) {
             unconfirmed.push(scope.id.as_str());
         }
         if candidates.len() == 1 {
             insert_scope_history_binding(&mut resolved, &scope.id, &candidates[0].id);
-            continue;
-        }
-        if let Some(history) = super::scope_identities::history(scope, candidates.iter().copied()) {
-            insert_scope_history_binding(&mut resolved, &scope.id, &history.id);
             continue;
         }
         let occurrence = crate::ids::member_key(&scope.id);

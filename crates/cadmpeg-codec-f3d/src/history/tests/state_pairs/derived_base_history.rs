@@ -190,6 +190,18 @@ fn a_mirrored_component_with_several_bodies_reads_the_one_history_of_them_all() 
 #[test]
 fn a_history_that_the_result_bodies_do_not_confirm_is_assumed() {
     let bindings = [binding(89, "b"), binding(92, "a")];
+    let identified = |record, result, source: &str| {
+        let mut scope = mirrored(record, result);
+        scope.identity_history = Some(format!("{source}.smbh"));
+        scope
+    };
+    for result in [88, 92] {
+        assert_eq!(
+            bound_among(&['a', 'b'], &[identified(70, result, "b")], &bindings),
+            (vec![Some('b')], 0),
+            "the persistent identities of the scope select the history"
+        );
+    }
     assert_eq!(
         bound_among(
             &['a', 'b'],
