@@ -744,7 +744,9 @@ fn line_scalar_count(bytes: &[u8], values_at: usize) -> Result<usize, CodecError
             return Ok(12);
         }
     }
-    if bytes.get(marker_at) == Some(&1) && bytes.get(marker_at + 5..marker_at + 11) == Some(&[0; 6])
+    if [false, true]
+        .iter()
+        .any(|&typed| crate::bytes::local_reference_target(bytes, marker_at, typed).is_some())
     {
         return Ok(9);
     }
@@ -760,9 +762,7 @@ fn patch_sketch_nurbs(
     knots: &[f64],
     poles: &crate::records::sketch_geometry::SketchNurbsPoles,
 ) -> Result<(), CodecError> {
-    let members = [true, false].into_iter().find_map(|state_word| {
-        crate::design::decode::sketch::sketch_nurbs_members(bytes, start, state_word)
-    });
+    let members = crate::design::decode::sketch::sketch_nurbs_members(bytes, start, None);
     let (fit_at, knots_at) = members.map_or((start + 94, start + 114), |members| {
         (members.fit_tolerance, members.knots + 12)
     });

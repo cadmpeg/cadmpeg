@@ -4537,11 +4537,11 @@ fn decode_sketch_curve_identities_with_frames(
     given_up: &mut Vec<GivenUpFrame>,
 ) -> Result<Vec<SketchCurveIdentity>, CodecError> {
     let groups = collect_sketch_geometry_groups(bytes, meta, stream, frames)?;
-    let base_version = segment_type_version(meta, SKETCH_CURVE_BASE_TYPE);
-    let nurbs_carrier_version = segment_type_version(meta, SKETCH_NURBS_CARRIER_TYPE);
+    let base_version = sketch_curve_base_version(meta);
     let mut unlisted = Vec::new();
     let mut unread_members = 0usize;
     let mut open_construction = 0usize;
+    let mut assumed_spline_layout = 0usize;
     let mut unread_fixed = 0usize;
     let mut out = Vec::new();
     for frame in frames {
@@ -4590,7 +4590,7 @@ fn decode_sketch_curve_identities_with_frames(
                     geometry_shift,
                     record_index,
                     curve_class,
-                    nurbs_carrier_version,
+                    meta,
                     frame.start,
                 ),
                 losses,
@@ -4634,6 +4634,13 @@ fn decode_sketch_curve_identities_with_frames(
         });
         if geometry.is_some() && members.is_none() {
             unread_members += 1;
+        }
+        if matches!(geometry, Some(SketchCurveGeometry::Nurbs { .. }))
+            && payload
+                .get(geometry_shift..)
+                .is_some_and(|payload| sketch_nurbs_layout_is_assumed(meta, payload))
+        {
+            assumed_spline_layout += 1;
         }
         let analytic = match geometry.as_ref() {
             Some(SketchCurveGeometry::Conic { .. }) => false,
@@ -4708,6 +4715,11 @@ fn decode_sketch_curve_identities_with_frames(
         let scope = ids::native_scope(stream);
         losses.push(F3dLossCode::SketchFixedLineUnprojected.note(format!(
             "{unread_fixed} sketch curve(s) in {scope} store the fixed byte `1` but are not lines that store a unit auxiliary normal; the reader emits no Fixed relation for them."
+        )));
+    }
+    if assumed_spline_layout != 0 {
+        losses.push(F3dLossCode::SketchSplineLayoutAssumed.note(format!(
+            "{assumed_spline_layout} sketch spline(s) in {stream} are not in the layout that f3d.md §3.1 gives for the version of their carrier type, or name no version `3` or `4` of it; each is read in the layout that its token fits."
         )));
     }
     if open_construction != 0 {
@@ -5226,14 +5238,15 @@ struct SketchCurveMembers {
     fixed: bool,
 }
 
-/// The version of the type `(GUID, add-in)` in the segment type table. `None`
-/// when the table does not list the type exactly once.
-fn segment_type_version(
-    meta: &crate::metastream::MetaStream,
-    (type_guid, module): (&str, &str),
-) -> Option<u32> {
+/// The version of the segment's sketch-curve base type, which selects the
+/// layout of the base members of every curve in the segment.
+fn sketch_curve_base_version(meta: &crate::metastream::MetaStream) -> Option<u32> {
     let mut rows = meta.types.iter().filter(|row| {
-        row.module == module && row.type_guid.as_str().eq_ignore_ascii_case(type_guid)
+        row.module == SKETCH_CURVE_BASE_TYPE.1
+            && row
+                .type_guid
+                .as_str()
+                .eq_ignore_ascii_case(SKETCH_CURVE_BASE_TYPE.0)
     });
     let version = rows.next()?.version;
     rows.next().is_none().then_some(version)
@@ -5353,11 +5366,16 @@ fn sketch_curve_members(
 /// nonzero u32 record index, or past one null reference. Returns whether the
 /// reference is not null.
 fn take_curve_reference(payload: &[u8], at: &mut usize) -> Option<bool> {
+    let target = take_local_target(payload, at)?;
+    (target != Some(0)).then_some(target.is_some())
+}
+
+/// Advance `at` past one same-segment reference, inline-typed or not, or past
+/// one null reference. Returns the u32 target of a reference that is not null.
+fn take_local_target(payload: &[u8], at: &mut usize) -> Option<Option<u32>> {
     match take_reference(payload, at)? {
-        Reference::Null => Some(false),
-        Reference::Local { target, .. } => {
-            (target != 0 && u32::try_from(target).is_ok()).then_some(true)
-        }
+        Reference::Null => Some(None),
+        Reference::Local { target, .. } => u32::try_from(target).ok().map(Some),
         _ => None,
     }
 }
@@ -5410,7 +5428,7 @@ fn decode_sketch_curve_geometry(
     geometry_shift: usize,
     record_index: u32,
     class: SketchCurveClass,
-    nurbs_carrier_version: Option<u32>,
+    meta: &crate::metastream::MetaStream,
     record_at: usize,
 ) -> Result<Option<DecodedSketchCurveGeometry>, CodecError> {
     let Some(geometry_payload) = payload.get(geometry_shift..) else {
@@ -5467,9 +5485,9 @@ fn decode_sketch_curve_geometry(
             }
         }
         SketchCurveClass::Nurbs => {
-            let carried =
-                decode_carried_sketch_nurbs(geometry_payload, nurbs_carrier_version, record_at)
-                    .transpose()?;
+            let carrier_version = sketch_nurbs_carrier_version(meta, geometry_payload);
+            let carried = decode_carried_sketch_nurbs(geometry_payload, carrier_version, record_at)
+                .transpose()?;
             let geometry = match carried {
                 Some(geometry) => Some(geometry),
                 None => decode_sketch_nurbs(geometry_payload, record_at).transpose()?,
@@ -5645,9 +5663,7 @@ fn unread_geometry_offset(
 /// analytic values, and the byte length of that reference.
 fn referenced_analytic_payload(payload: &[u8]) -> Option<(&[u8], usize)> {
     let mut at = 133;
-    if !take_curve_reference(payload, &mut at)? {
-        return None;
-    }
+    take_local_target(payload, &mut at)??;
     let reference = at - 133;
     Some((payload.get(reference..)?, reference))
 }
@@ -5841,29 +5857,41 @@ pub(crate) struct SketchNurbsMembers {
     pub(crate) degree: usize,
     /// The header of the knot array.
     pub(crate) knots: usize,
+    /// Whether the sequence stores the u32 of carrier version 4.
+    state_word: bool,
 }
 
 /// Locate the members of the sketch spline whose carrier reference is at
-/// `base` (f3d.md §3.1). `state_word` tells whether the sequence stores the
-/// u32 of carrier version 4 after the fit tolerance.
+/// `base` (f3d.md §3.1), in the layout of `carrier_version`. The position of
+/// the token tells the layouts apart in a record that is not in that layout.
 pub(crate) fn sketch_nurbs_members(
     bytes: &[u8],
     base: usize,
-    state_word: bool,
+    carrier_version: Option<u32>,
 ) -> Option<SketchNurbsMembers> {
+    let stated = carrier_version != Some(3);
+    [stated, !stated]
+        .into_iter()
+        .find_map(|state_word| sketch_nurbs_layout(bytes, base, state_word))
+}
+
+/// The members in the layout with (`state_word`) or without the u32 of carrier
+/// version 4 after the fit tolerance.
+fn sketch_nurbs_layout(bytes: &[u8], base: usize, state_word: bool) -> Option<SketchNurbsMembers> {
     let head = bytes.get(base..base.checked_add(27)?)?;
     if View::u32_le_at(head, 8) != Some(3) || head[19..] != [0; 8] {
         return None;
     }
     let mut at = base + head.len();
-    if !take_curve_reference(bytes, &mut at)? || bytes.get(at..at + 4)? != [0; 4] {
+    take_local_target(bytes, &mut at)??;
+    if bytes.get(at..at + 4)? != [0; 4] {
         return None;
     }
     let fit_tolerance = at + 4;
     let state = fit_tolerance + 8 + if state_word { 4 } else { 0 };
     at = state + 1;
     for _ in 0..3 {
-        take_curve_reference(bytes, &mut at)?;
+        take_local_target(bytes, &mut at)?;
     }
     let degree = at + 2;
     let knots = degree + 4 + TXT_TAG_OUTLINE_CURVE_TOKEN.len();
@@ -5878,18 +5906,49 @@ pub(crate) fn sketch_nurbs_members(
         fit_tolerance,
         degree,
         knots,
+        state_word,
     })
 }
 
-/// Decode the sketch spline in the carrier sequence at offset 133, in the
-/// layout of the carrier type's version.
+/// The version of the carrier type that the class tag of the nested header at
+/// offset 141 names. `None` when the tag names another type.
+fn sketch_nurbs_carrier_version(
+    meta: &crate::metastream::MetaStream,
+    payload: &[u8],
+) -> Option<u32> {
+    let class_tag = std::str::from_utf8(payload.get(133 + 12..133 + 15)?).ok()?;
+    let class_tag =
+        crate::records::references::DesignClassTag::try_from(class_tag.to_owned()).ok()?;
+    let (_, carrier) = super::meta::dynamic_type(meta, &class_tag)?;
+    (carrier.module == SKETCH_NURBS_CARRIER_TYPE.1
+        && carrier
+            .type_guid
+            .as_str()
+            .eq_ignore_ascii_case(SKETCH_NURBS_CARRIER_TYPE.0))
+    .then_some(carrier.version)
+}
+
+/// Whether the sketch spline in the carrier sequence at offset 133 has another
+/// layout than the version of its carrier type gives.
+fn sketch_nurbs_layout_is_assumed(meta: &crate::metastream::MetaStream, payload: &[u8]) -> bool {
+    let version = sketch_nurbs_carrier_version(meta, payload);
+    let stated = match version {
+        Some(3) => Some(false),
+        Some(4) => Some(true),
+        _ => None,
+    };
+    sketch_nurbs_members(payload, 133, version)
+        .is_some_and(|members| stated != Some(members.state_word))
+}
+
+/// Decode the sketch spline in the carrier sequence at offset 133.
 fn decode_carried_sketch_nurbs(
     payload: &[u8],
     carrier_version: Option<u32>,
     record_at: usize,
 ) -> Option<Result<(SketchCurveGeometry, usize), CodecError>> {
     let base = 133usize;
-    let members = sketch_nurbs_members(payload, base, carrier_version != Some(3))?;
+    let members = sketch_nurbs_members(payload, base, carrier_version)?;
     let carrier = View::u64_le_at(payload, base)?;
     let carrier_reference = (carrier != u64::MAX).then_some(carrier);
     let subtype_class_tag = std::str::from_utf8(payload.get(base + 12..base + 15)?)

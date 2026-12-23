@@ -17,6 +17,7 @@ mod points;
 mod reference_list;
 mod relation_classes;
 mod relations;
+mod spline_carrier;
 mod surface;
 mod text;
 mod visibility;

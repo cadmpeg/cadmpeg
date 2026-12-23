@@ -23,7 +23,11 @@ fn tested_decode_sketch_curve_geometry(
         geometry_shift,
         record_index,
         class,
-        None,
+        &crate::metastream::MetaStream {
+            types: Vec::new(),
+            records: Vec::new(),
+            secondary_records: Vec::new(),
+        },
         record_at,
     )
 }
@@ -609,6 +613,7 @@ fn an_analytic_curve_reads_its_values_after_an_inline_typed_reference() {
         (SketchCurveClass::Line, line),
         (SketchCurveClass::Line, full_line),
         (SketchCurveClass::Circular, arc),
+        (SketchCurveClass::Ellipse, CLOCKWISE_FULL_ELLIPSE.to_vec()),
     ] {
         let mut payload = vec![0; 133];
         push_typed_reference(&mut payload, 42);
@@ -627,6 +632,15 @@ fn an_analytic_curve_reads_its_values_after_an_inline_typed_reference() {
         assert_eq!(
             crate::design::decode::sketch::unread_geometry_offset(&payload, 0, Some(class)),
             133 + 51
+        );
+
+        // The target of the reference does not select the form.
+        let mut zero_target = payload.clone();
+        zero_target[134..142].fill(0);
+        assert!(
+            tested_decode_sketch_curve_geometry(&zero_target, 0, 41, class, 0)
+                .expect("curve admission")
+                .is_some()
         );
 
         // A null reference is no wrapper.
