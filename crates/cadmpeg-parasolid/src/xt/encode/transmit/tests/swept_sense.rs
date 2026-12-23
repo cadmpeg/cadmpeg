@@ -3,8 +3,9 @@
 
 use cadmpeg_ir::topology::Sense;
 
-use super::{derived_model, example_cube, framed, linear_sweep, read_back, transmit_profile};
+use super::{example_cube, framed, read_back, transmit_profile};
 use crate::records::node_type::SWEPT_SURF;
+use crate::test_support::derived::{derived_model, linear_sweep};
 use crate::xt::encode::write_transmit_stream;
 use crate::xt::node_kind::NodeKind;
 

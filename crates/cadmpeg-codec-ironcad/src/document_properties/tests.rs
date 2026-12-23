@@ -111,6 +111,14 @@ fn parsed(bytes: &[u8]) -> Result<Properties, &'static str> {
     read(View::over_retained(bytes), &SETS, u64::MAX)
 }
 
+/// Assert that `bytes` state `attributes` and leave `unread`.
+#[track_caller]
+fn assert_reads(bytes: &[u8], attributes: &[(&str, String)], unread: &[&str]) {
+    let properties = parsed(bytes).unwrap();
+    assert_eq!(properties.attributes, attributes);
+    assert_eq!(properties.unread, unread);
+}
+
 fn put_u32(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }
@@ -252,11 +260,10 @@ fn property_8_of_another_set_is_not_the_last_author() {
             (PID_LAST_AUTHOR, Stored::Text("someone")),
         ]),
     )]);
-    let properties = parsed(&bytes).unwrap();
-    assert!(properties.attributes.is_empty());
-    assert_eq!(
-        properties.unread,
-        ["document-summary property 0x8 of type 0x001f is not read"]
+    assert_reads(
+        &bytes,
+        &[],
+        &["document-summary property 0x8 of type 0x001f is not read"],
     );
 }
 
@@ -326,18 +333,16 @@ fn a_second_property_of_a_listed_name_is_unread() {
 
 #[test]
 fn a_property_that_the_dictionary_names_twice_is_unread() {
-    let properties = parsed(&user_defined(
-        vec![(2, Stored::Text("a.ics"))],
-        vec![(2, "File Name"), (2, "Material")],
-    ))
-    .unwrap();
-    assert_eq!(properties.attributes, [("locale", "1053".to_owned())]);
-    assert_eq!(
-        properties.unread,
-        [
+    assert_reads(
+        &user_defined(
+            vec![(2, Stored::Text("a.ics"))],
+            vec![(2, "File Name"), (2, "Material")],
+        ),
+        &[("locale", "1053".to_owned())],
+        &[
             "user-defined property 0x2 of type 0x001f, which the dictionary names more than \
-             once, is not read"
-        ]
+             once, is not read",
+        ],
     );
 }
 
@@ -400,11 +405,10 @@ fn a_repeated_set_is_unread() {
         (PID_CODE_PAGE, Stored::I2(1200)),
         (PID_LAST_AUTHOR, Stored::Text("b")),
     ]);
-    let properties = parsed(&stream(&[(SUMMARY, first), (SUMMARY, second)])).unwrap();
-    assert_eq!(properties.attributes, [("last_author", "a".to_owned())]);
-    assert_eq!(
-        properties.unread,
-        ["a repeated summary-information section is not read"]
+    assert_reads(
+        &stream(&[(SUMMARY, first), (SUMMARY, second)]),
+        &[("last_author", "a".to_owned())],
+        &["a repeated summary-information section is not read"],
     );
 }
 
@@ -426,11 +430,10 @@ fn a_locale_that_differs_from_the_first_is_unread() {
             ]),
         ),
     ]);
-    let properties = parsed(&bytes).unwrap();
-    assert_eq!(properties.attributes, [("locale", "1053".to_owned())]);
-    assert_eq!(
-        properties.unread,
-        ["a locale that differs from the first stated locale is not read"]
+    assert_reads(
+        &bytes,
+        &[("locale", "1053".to_owned())],
+        &["a locale that differs from the first stated locale is not read"],
     );
 }
 
@@ -443,11 +446,10 @@ fn a_locale_of_another_type_is_unread() {
             (PID_LOCALE, Stored::Text("x")),
         ]),
     )]);
-    let properties = parsed(&bytes).unwrap();
-    assert!(properties.attributes.is_empty());
-    assert_eq!(
-        properties.unread,
-        ["the locale property of type 0x001f is not read"]
+    assert_reads(
+        &bytes,
+        &[],
+        &["the locale property of type 0x001f is not read"],
     );
 }
 
@@ -521,20 +523,16 @@ fn a_property_list_outside_its_section_is_unread() {
 fn a_code_page_outside_its_section_is_unread() {
     let mut bytes = summary(vec![(PID_LAST_AUTHOR, Stored::Text("someone"))]);
     put_u32(&mut bytes, 60, 4000);
-    let properties = parsed(&bytes).unwrap();
-    assert_eq!(
-        properties.attributes,
-        [
+    assert_reads(
+        &bytes,
+        &[
             ("last_author", "someone".to_owned()),
-            ("locale", "1053".to_owned())
-        ]
-    );
-    assert_eq!(
-        properties.unread,
-        [
+            ("locale", "1053".to_owned()),
+        ],
+        &[
             "the code page of the summary-information section is not read: a field lies outside \
-          the stream or its section"
-        ]
+          the stream or its section",
+        ],
     );
 }
 
@@ -542,14 +540,13 @@ fn a_code_page_outside_its_section_is_unread() {
 fn a_property_value_outside_its_section_is_unread() {
     let mut bytes = summary(vec![(PID_LAST_AUTHOR, Stored::Text("someone"))]);
     bytes[76..80].copy_from_slice(&4000_u32.to_le_bytes());
-    let properties = parsed(&bytes).unwrap();
-    assert_eq!(properties.attributes, [("locale", "1053".to_owned())]);
-    assert_eq!(
-        properties.unread,
-        [
+    assert_reads(
+        &bytes,
+        &[("locale", "1053".to_owned())],
+        &[
             "summary-information property 0x8 is not read: a field lies outside the stream or its \
-          section"
-        ]
+          section",
+        ],
     );
 }
 
@@ -588,15 +585,14 @@ fn the_dictionary_of_a_section_without_code_page_1200_is_unread() {
             (2, Stored::Text("part.ics")),
         ]),
     )]);
-    let properties = parsed(&bytes).unwrap();
-    assert!(properties.attributes.is_empty());
-    assert_eq!(
-        properties.unread,
-        [
+    assert_reads(
+        &bytes,
+        &[],
+        &[
             "the dictionary of the user-defined section, which does not state code page 1200, \
              is not read",
-            "user-defined property 0x2 of type 0x001f is not read"
-        ]
+            "user-defined property 0x2 of type 0x001f is not read",
+        ],
     );
 }
 
@@ -613,14 +609,13 @@ fn a_string_without_a_terminating_nul_is_unread() {
     let mut bytes = summary(vec![(PID_LAST_AUTHOR, Stored::Text("ab"))]);
     let end = bytes.len();
     bytes[end - 4..end - 2].copy_from_slice(&u16::from(b'c').to_le_bytes());
-    let properties = parsed(&bytes).unwrap();
-    assert_eq!(properties.attributes, [("locale", "1053".to_owned())]);
-    assert_eq!(
-        properties.unread,
-        [
+    assert_reads(
+        &bytes,
+        &[("locale", "1053".to_owned())],
+        &[
             "summary-information property 0x8 of type 0x001f is not read: a string does not end \
-          with a NUL code unit"
-        ]
+          with a NUL code unit",
+        ],
     );
 }
 
@@ -651,30 +646,23 @@ fn a_string_that_is_not_utf16_is_unread() {
     let mut bytes = summary(vec![(PID_LAST_AUTHOR, Stored::Text("ab"))]);
     let end = bytes.len();
     bytes[end - 8..end - 6].copy_from_slice(&0xdc00_u16.to_le_bytes());
-    let properties = parsed(&bytes).unwrap();
-    assert_eq!(properties.attributes, [("locale", "1053".to_owned())]);
-    assert_eq!(
-        properties.unread,
-        [
+    assert_reads(
+        &bytes,
+        &[("locale", "1053".to_owned())],
+        &[
             "summary-information property 0x8 of type 0x001f is not read: a string is not valid \
-          UTF-16"
-        ]
+          UTF-16",
+        ],
     );
 }
 
 #[test]
 fn a_truncated_filetime_is_unread() {
-    let properties = parsed(&user_defined(
+    assert_reads(&user_defined(
         vec![(2, Stored::Other(VT_FILETIME, 5))],
         vec![(2, "Created Date")],
-    ))
-    .unwrap();
-    assert_eq!(properties.attributes, [("locale", "1053".to_owned())]);
-    assert_eq!(
-        properties.unread,
-        ["user-defined property `Created Date` of type 0x0040 is not read: a field lies outside \
-          the stream or its section"]
-    );
+    ), &[("locale", "1053".to_owned())], &["user-defined property `Created Date` of type 0x0040 is not read: a field lies outside \
+          the stream or its section"]);
 }
 
 #[test]
@@ -692,13 +680,8 @@ fn a_dictionary_count_outside_its_section_is_unread() {
         ))
         .unwrap();
     bytes[dictionary..dictionary + 4].copy_from_slice(&1000_u32.to_le_bytes());
-    let properties = parsed(&bytes).unwrap();
-    assert_eq!(properties.attributes, [("locale", "1053".to_owned())]);
-    assert_eq!(
-        properties.unread,
-        ["the dictionary of the user-defined section is not read from the first entry that does \
-          not read: the dictionary lies outside its section"]
-    );
+    assert_reads(&bytes, &[("locale", "1053".to_owned())], &["the dictionary of the user-defined section is not read from the first entry that does \
+          not read: the dictionary lies outside its section"]);
 }
 
 #[test]
@@ -731,20 +714,16 @@ fn a_summary_dictionary_that_does_not_read_leaves_the_last_author() {
     )]);
     let dictionary = 48 + get_u32(&bytes, 48 + 12);
     put_u32(&mut bytes, dictionary, 1000);
-    let properties = parsed(&bytes).unwrap();
-    assert_eq!(
-        properties.attributes,
-        [
+    assert_reads(
+        &bytes,
+        &[
             ("last_author", "someone".to_owned()),
-            ("locale", "1053".to_owned())
-        ]
-    );
-    assert_eq!(
-        properties.unread,
-        [
+            ("locale", "1053".to_owned()),
+        ],
+        &[
             "the dictionary of the summary-information section is not read from the first entry \
-          that does not read: the dictionary lies outside its section"
-        ]
+          that does not read: the dictionary lies outside its section",
+        ],
     );
 }
 
@@ -760,21 +739,17 @@ fn the_dictionary_names_before_an_entry_that_does_not_read_are_kept() {
         .position(|window| window == entry)
         .expect("the second dictionary entry");
     put_u32(&mut bytes, at + 4, 0);
-    let properties = parsed(&bytes).unwrap();
-    assert_eq!(
-        properties.attributes,
-        [
+    assert_reads(
+        &bytes,
+        &[
             ("file_name", "a.ics".to_owned()),
-            ("locale", "1053".to_owned())
-        ]
-    );
-    assert_eq!(
-        properties.unread,
-        [
+            ("locale", "1053".to_owned()),
+        ],
+        &[
             "the dictionary of the user-defined section is not read from the first entry that \
              does not read: a string does not end with a NUL code unit",
-            "user-defined property 0x3 of type 0x001f is not read"
-        ]
+            "user-defined property 0x3 of type 0x001f is not read",
+        ],
     );
 }
 
@@ -790,30 +765,27 @@ fn a_locale_value_outside_its_section_is_unread() {
     bytes.truncate(bytes.len() - 4);
     let size = get_u32(&bytes, 48);
     put_u32(&mut bytes, 48, u32::try_from(size - 4).unwrap());
-    let properties = parsed(&bytes).unwrap();
-    assert!(properties.attributes.is_empty());
-    assert_eq!(
-        properties.unread,
-        ["the locale property is not read: a field lies outside the stream or its section"]
+    assert_reads(
+        &bytes,
+        &[],
+        &["the locale property is not read: a field lies outside the stream or its section"],
     );
 }
 
 #[test]
 fn a_first_property_of_a_listed_name_whose_value_does_not_read_keeps_the_name() {
-    let properties = parsed(&user_defined(
-        vec![(2, Stored::Other(VT_LPWSTR, 0)), (3, Stored::Text("a.ics"))],
-        vec![(2, "File Name"), (3, "File Name")],
-    ))
-    .unwrap();
-    assert_eq!(properties.attributes, [("locale", "1053".to_owned())]);
-    assert_eq!(
-        properties.unread,
-        [
+    assert_reads(
+        &user_defined(
+            vec![(2, Stored::Other(VT_LPWSTR, 0)), (3, Stored::Text("a.ics"))],
+            vec![(2, "File Name"), (3, "File Name")],
+        ),
+        &[("locale", "1053".to_owned())],
+        &[
             "user-defined property `File Name` of type 0x001f is not read: a string does not end \
              with a NUL code unit",
             "user-defined property `File Name` of type 0x001f, whose name an earlier property \
-             of the section has, is not read"
-        ]
+             of the section has, is not read",
+        ],
     );
 }
 
@@ -850,14 +822,13 @@ fn a_set_whose_first_section_does_not_read_reads_the_next() {
     let mut bytes = stream(&[(SUMMARY, first), (SUMMARY, second)]);
     let first = get_u32(&bytes, 44);
     put_u32(&mut bytes, first + 4, 1000);
-    let properties = parsed(&bytes).unwrap();
-    assert_eq!(properties.attributes, [("last_author", "b".to_owned())]);
-    assert_eq!(
-        properties.unread,
-        [
+    assert_reads(
+        &bytes,
+        &[("last_author", "b".to_owned())],
+        &[
             "a summary-information section does not read (the property list lies outside its \
-          section); its properties are not read"
-        ]
+          section); its properties are not read",
+        ],
     );
 }
 
@@ -871,13 +842,8 @@ fn a_summary_property_that_the_dictionary_names_twice_is_unread() {
             (PID_LAST_AUTHOR, Stored::Text("x")),
         ]),
     )]);
-    let properties = parsed(&bytes).unwrap();
-    assert!(properties.attributes.is_empty());
-    assert_eq!(
-        properties.unread,
-        ["summary-information property 0x8 of type 0x001f, which the dictionary names more than \
-          once, is not read"]
-    );
+    assert_reads(&bytes, &[], &["summary-information property 0x8 of type 0x001f, which the dictionary names more than \
+          once, is not read"]);
 }
 
 #[test]

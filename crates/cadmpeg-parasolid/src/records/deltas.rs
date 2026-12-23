@@ -300,19 +300,6 @@ fn first_definition(
     }
 }
 
-fn matches_base(plan: &SchemaPlan) -> bool {
-    base::fields(BaseVersion::V13006, plan.kind).is_some_and(|fields| {
-        plan.fields.len() == fields.len()
-            && plan.fields.iter().zip(fields).all(|(actual, expected)| {
-                actual.name.as_str() == expected.name
-                    && actual.data_type == expected.data_type
-                    && actual.pointer_class == expected.pointer_class
-                    && actual.n_elements == expected.n_elements
-                    && actual.transmit == expected.transmit
-            })
-    })
-}
-
 fn prefix(
     view: &mut View<'_>,
     embedded: bool,
@@ -324,7 +311,7 @@ fn prefix(
     let Some(partition) = first_definition(view, 3, embedded, start)? else {
         return Ok(None);
     };
-    if !matches_base(&partition.plan) {
+    if !base::matches_base(BaseVersion::V13006, &partition.plan) {
         return Ok(None);
     }
     let Some((xmt, current_pmark, highest_id)) = (|| {
@@ -341,7 +328,7 @@ fn prefix(
     let Some(pmark) = first_definition(view, 4, embedded, start)? else {
         return Ok(None);
     };
-    if !matches_base(&pmark.plan) {
+    if !base::matches_base(BaseVersion::V13006, &pmark.plan) {
         return Ok(None);
     }
     let Some(mark) = PmarkState::read(view) else {

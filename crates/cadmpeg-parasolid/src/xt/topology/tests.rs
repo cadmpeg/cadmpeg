@@ -6,8 +6,10 @@
 
 use super::*;
 
-use crate::xmt::NonNullXmt;
-use crate::xt::framing::{read_sequence_at, read_xmt};
+use crate::test_support::fixed_layout::{
+    boundary_override, intersection_data_schema_header_end, TYPE_38_SCHEMA_HEADER,
+};
+use crate::test_support::fixed_record::{put_f64, put_ref, put_vec3, record};
 use crate::xt::layout::{ChartLayout, NurbsLayout};
 use crate::xt::record::FixedLayout;
 
@@ -17,25 +19,6 @@ use crate::xt::record::FixedLayout;
 /// shifts, and the two schema boundaries the fixtures use. The graph algorithm
 /// under test reads them only through [`FixedLayout`].
 struct FixtureLayout;
-
-/// Parasolid `MEMBER_OF_FEATURE` record tag.
-const MEMBER_OF_FEATURE: u8 = 91;
-
-/// Whether a complete `MEMBER_OF_FEATURE` frame with a non-null owner starts at
-/// `pos`.
-fn member_of_feature_frame(stream: &[u8], pos: usize) -> bool {
-    let frame = |identity_at: usize| -> Option<()> {
-        let (xmt, extra) = read_xmt(stream, identity_at)?;
-        NonNullXmt::try_from(xmt).ok()?;
-        let mut at = identity_at.checked_add(2 + extra + 4)?;
-        let references = read_sequence_at::<6>(stream, &mut at)?;
-        NonNullXmt::try_from(references[1]).ok()?;
-        stream.get(pos..at).map(|_| ())
-    };
-    let identity_at = pos + 2;
-    frame(identity_at).is_some()
-        || (stream.get(identity_at) == Some(&0xff) && frame(identity_at + 1).is_some())
-}
 
 impl FixedLayout for FixtureLayout {
     fn kind(&self, tag: u8) -> Option<u16> {
@@ -90,51 +73,12 @@ impl FixedLayout for FixtureLayout {
     }
 
     fn boundary_override(&self, stream: &[u8], at: usize) -> bool {
-        if self.schema_declaration_end(stream, at).is_some() {
-            return true;
-        }
-        let Some(&tag) = at.checked_add(1).and_then(|position| stream.get(position)) else {
-            return false;
-        };
-        tag == MEMBER_OF_FEATURE && member_of_feature_frame(stream, at)
+        boundary_override(stream, at)
     }
 
     fn schema_declaration_end(&self, stream: &[u8], at: usize) -> Option<usize> {
-        let end = at.checked_add(TYPE_38_SCHEMA_HEADER.len())?;
-        (stream.get(at..end) == Some(TYPE_38_SCHEMA_HEADER)).then_some(end)
+        intersection_data_schema_header_end(stream, at)
     }
-}
-
-/// Type-38 first-use edit adding the support-UV `intersection_data` pointer.
-const TYPE_38_SCHEMA_HEADER: &[u8] = &[
-    0x00, 0x26, 0x0c, 0x43, 0x43, 0x43, 0x43, 0x43, 0x43, 0x43, 0x43, 0x43, 0x43, 0x43, 0x41, 0x11,
-    0x69, 0x6e, 0x74, 0x65, 0x72, 0x73, 0x65, 0x63, 0x74, 0x69, 0x6f, 0x6e, 0x5f, 0x64, 0x61, 0x74,
-    0x61, 0x00, 0xcc, 0x00, 0x01, 0x5a,
-];
-
-fn be_f64(v: f64) -> [u8; 8] {
-    v.to_be_bytes()
-}
-
-fn put_vec3(rec: &mut [u8], at: usize, xyz: [f64; 3]) {
-    for (i, v) in xyz.iter().enumerate() {
-        rec[at + 8 * i..at + 8 * i + 8].copy_from_slice(&be_f64(*v));
-    }
-}
-
-fn put_f64(rec: &mut [u8], at: usize, v: f64) {
-    rec[at..at + 8].copy_from_slice(&be_f64(v));
-}
-
-fn put_ref(rec: &mut [u8], at: usize, value: u16) {
-    rec[at..at + 2].copy_from_slice(&value.to_be_bytes());
-}
-
-fn record(tag: u8, len: usize) -> Vec<u8> {
-    let mut r = [0u8].repeat(len);
-    r[0] = 0x00;
-    r[1] = tag;
-    r
 }
 
 const DELTAS_PREAMBLE: &[u8] =

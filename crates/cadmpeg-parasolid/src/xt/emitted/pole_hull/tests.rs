@@ -2,8 +2,9 @@
 //! Pole boxes against dense evaluation of synthetic NURBS carriers.
 
 use super::{curve_span_box, SurfaceBoxes};
+use crate::test_support::wavy::wavy_curve;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::math::Point3;
 
 const TOLERANCE: f64 = 1.0e-3;
@@ -127,23 +128,6 @@ fn a_weight_of_zero_or_less_gives_no_surface_boxes() {
     let mut weights = positive_weights();
     weights[2][3] = -0.5;
     assert!(SurfaceBoxes::of(&wavy_surface(Some(weights))).is_none());
-}
-
-fn wavy_curve(weights: Option<Vec<f64>>) -> NurbsCurve {
-    let poles = (0..7)
-        .map(|index| {
-            let t = index_f64(index);
-            Point3::new(10.0 * t, 15.0 * (1.3 * t).sin(), 4.0 * (0.7 * t).cos())
-        })
-        .collect();
-    NurbsCurve::from_lanes(
-        3,
-        vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0, 4.0, 4.0],
-        poles,
-        weights,
-        false,
-    )
-    .expect("valid test NURBS curve")
 }
 
 #[test]

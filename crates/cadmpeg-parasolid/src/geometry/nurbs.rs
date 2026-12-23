@@ -196,32 +196,30 @@ fn weight(pole: &[f64], rational: bool) -> Result<f64, Refusal> {
 type Lanes<P> = (Vec<P>, Option<Vec<f64>>);
 
 fn spatial_poles(vertices: &[f64], count: usize, rational: bool) -> Result<Lanes<Point3>, Refusal> {
-    let dim = if rational { 4 } else { 3 };
-    let lane = count.checked_mul(dim).ok_or(Refusal::Fields)?;
-    let used = vertices.get(..lane).ok_or(Refusal::Fields)?;
-    vertices[lane..]
-        .iter()
-        .all(|value| *value == 0.0)
-        .then_some(())
-        .ok_or(Refusal::Fields)?;
-    let mut points = Vec::with_capacity(count);
-    let mut weights = rational.then(|| Vec::with_capacity(count));
-    for pole in used.chunks_exact(dim) {
-        let weight = weight(pole, rational)?;
-        points.push(Point3::new(
+    poles::<_, 3>(vertices, count, rational, |pole, weight| {
+        Point3::new(
             pole[0] / weight * MILLIMETRES_PER_METRE,
             pole[1] / weight * MILLIMETRES_PER_METRE,
             pole[2] / weight * MILLIMETRES_PER_METRE,
-        ));
-        if let Some(weights) = &mut weights {
-            weights.push(weight);
-        }
-    }
-    Ok((points, weights))
+        )
+    })
 }
 
 fn planar_poles(vertices: &[f64], count: usize, rational: bool) -> Result<Lanes<Point2>, Refusal> {
-    let dim = if rational { 3 } else { 2 };
+    poles::<_, 2>(vertices, count, rational, |pole, weight| {
+        Point2::new(pole[0] / weight, pole[1] / weight)
+    })
+}
+
+/// The `count` poles of `DIMENSION` coordinates at the start of `vertices`, each
+/// followed by its weight when `rational`. The rest of the lane is zero.
+fn poles<P, const DIMENSION: usize>(
+    vertices: &[f64],
+    count: usize,
+    rational: bool,
+    point: impl Fn(&[f64], f64) -> P,
+) -> Result<Lanes<P>, Refusal> {
+    let dim = DIMENSION + usize::from(rational);
     let lane = count.checked_mul(dim).ok_or(Refusal::Fields)?;
     let used = vertices.get(..lane).ok_or(Refusal::Fields)?;
     vertices[lane..]
@@ -233,7 +231,7 @@ fn planar_poles(vertices: &[f64], count: usize, rational: bool) -> Result<Lanes<
     let mut weights = rational.then(|| Vec::with_capacity(count));
     for pole in used.chunks_exact(dim) {
         let weight = weight(pole, rational)?;
-        points.push(Point2::new(pole[0] / weight, pole[1] / weight));
+        points.push(point(pole, weight));
         if let Some(weights) = &mut weights {
             weights.push(weight);
         }

@@ -9,7 +9,7 @@ use crate::test_support::encoded_xmt;
 use crate::test_support::with_decode_context;
 use crate::xt::topology::Graph;
 
-use super::fixtures::FixtureLayout;
+use super::fixtures::FIXTURE_LAYOUT;
 
 const END: [u8; 4] = [0, 1, 0, 1];
 /// Millimetre coordinates converted from exact metre fixtures.
@@ -135,8 +135,8 @@ fn curve_stream_of(degree: u16, mults: [u16; 2], knots: [f64; 2]) -> Vec<u8> {
 /// The cause of the one refusal of the terminated curve stream `bytes`.
 fn terminated_refusal(bytes: &[u8]) -> (cadmpeg_ir::unknown::part::Cause, String) {
     with_decode_context(|_ctx| {
-        let graph = Graph::parse_source(bytes, &FixtureLayout).unwrap();
-        let parsed = super::super::parse_with_graph(&FixtureLayout, bytes, &graph);
+        let graph = Graph::parse_source(bytes, &FIXTURE_LAYOUT).unwrap();
+        let parsed = super::super::parse_with_graph(&FIXTURE_LAYOUT, bytes, &graph);
         assert!(parsed.curves.is_empty());
         let [refusal] = parsed.refusals.as_slice() else {
             panic!("one refusal, got {:?}", parsed.refusals);
@@ -151,8 +151,8 @@ fn terminated_carrier_refusals_are_unreadable_only_where_a_stated_rule_breaks() 
     use cadmpeg_ir::unknown::part::Cause;
     with_decode_context(|_ctx| {
         let valid = curve_stream_of(1, [2, 2], [0.0, 1.0]);
-        let graph = Graph::parse_source(&valid, &FixtureLayout).unwrap();
-        let parsed = super::super::parse_with_graph(&FixtureLayout, &valid, &graph);
+        let graph = Graph::parse_source(&valid, &FIXTURE_LAYOUT).unwrap();
+        let parsed = super::super::parse_with_graph(&FIXTURE_LAYOUT, &valid, &graph);
         assert_eq!(parsed.curves.len(), 1);
         assert!(parsed.refusals.is_empty());
     });
@@ -174,8 +174,8 @@ fn terminated_carrier_refusals_are_unreadable_only_where_a_stated_rule_breaks() 
 fn terminated_control_points_join_by_reference() {
     with_decode_context(|_ctx| {
         let bytes = curve_stream();
-        let graph = Graph::parse_source(&bytes, &FixtureLayout).unwrap();
-        let parsed = super::super::parse_with_graph(&FixtureLayout, &bytes, &graph);
+        let graph = Graph::parse_source(&bytes, &FIXTURE_LAYOUT).unwrap();
+        let parsed = super::super::parse_with_graph(&FIXTURE_LAYOUT, &bytes, &graph);
         assert_eq!(parsed.curves.len(), 1);
         let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) = &parsed.curves[0].geometry
         else {
@@ -204,8 +204,8 @@ fn a_carrier_with_null_data_resolves_controls_through_its_descriptor() {
             &reals(&[0.0, 0.0, 0.0, 0.001, 0.002, 0.003]),
         ));
         bytes.extend(END);
-        let graph = Graph::parse_source(&bytes, &FixtureLayout).unwrap();
-        let parsed = super::super::parse_with_graph(&FixtureLayout, &bytes, &graph);
+        let graph = Graph::parse_source(&bytes, &FIXTURE_LAYOUT).unwrap();
+        let parsed = super::super::parse_with_graph(&FIXTURE_LAYOUT, &bytes, &graph);
         assert!(parsed.unresolved_controls.is_empty());
         assert_eq!(parsed.curves.len(), 1);
         let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) = &parsed.curves[0].geometry
@@ -267,8 +267,8 @@ fn surface_stream_with(extra: &[u8]) -> Vec<u8> {
 fn terminated_surface_grid_joins_by_reference() {
     with_decode_context(|_ctx| {
         let bytes = surface_stream();
-        let graph = Graph::parse_source(&bytes, &FixtureLayout).unwrap();
-        let parsed = super::super::parse_with_graph(&FixtureLayout, &bytes, &graph);
+        let graph = Graph::parse_source(&bytes, &FIXTURE_LAYOUT).unwrap();
+        let parsed = super::super::parse_with_graph(&FIXTURE_LAYOUT, &bytes, &graph);
         assert_eq!(parsed.surfaces.len(), 1);
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
             &parsed.surfaces[0].geometry
@@ -300,8 +300,8 @@ fn a_terminated_surface_without_surface_data_joins_its_control_points() {
             ]),
         ));
         bytes.extend(END);
-        let graph = Graph::parse_source(&bytes, &FixtureLayout).unwrap();
-        let parsed = super::super::parse_with_graph(&FixtureLayout, &bytes, &graph);
+        let graph = Graph::parse_source(&bytes, &FIXTURE_LAYOUT).unwrap();
+        let parsed = super::super::parse_with_graph(&FIXTURE_LAYOUT, &bytes, &graph);
         assert_eq!(parsed.surfaces.len(), 1);
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
             &parsed.surfaces[0].geometry
@@ -327,8 +327,8 @@ fn shared_curve_data_with_unresolved_controls_resolves_neither_carrier() {
             134,
             curve_descriptor(21, 23),
         ));
-        let graph = Graph::parse_source(&bytes, &FixtureLayout).unwrap();
-        let parsed = super::super::parse_with_graph(&FixtureLayout, &bytes, &graph);
+        let graph = Graph::parse_source(&bytes, &FIXTURE_LAYOUT).unwrap();
+        let parsed = super::super::parse_with_graph(&FIXTURE_LAYOUT, &bytes, &graph);
         assert!(parsed.curves.is_empty());
         assert!(parsed.pcurves.is_empty());
         assert_eq!(parsed.unresolved_controls.len(), 2);
@@ -346,8 +346,8 @@ fn shared_surface_data_with_unresolved_controls_resolves_neither_carrier() {
             124,
             surface_descriptor(21, 23),
         ));
-        let graph = Graph::parse_source(&bytes, &FixtureLayout).unwrap();
-        let parsed = super::super::parse_with_graph(&FixtureLayout, &bytes, &graph);
+        let graph = Graph::parse_source(&bytes, &FIXTURE_LAYOUT).unwrap();
+        let parsed = super::super::parse_with_graph(&FIXTURE_LAYOUT, &bytes, &graph);
         assert!(parsed.surfaces.is_empty());
         assert_eq!(parsed.unresolved_controls.len(), 2);
         assert!(parsed
@@ -421,8 +421,8 @@ fn embedded_curve_stream(edited: u16, declaration: &[u8], values: &[u8]) -> Vec<
 
 fn embedded_curve_count(bytes: &[u8]) -> usize {
     with_decode_context(|_ctx| {
-        let graph = Graph::parse_source(bytes, &FixtureLayout).unwrap();
-        super::super::parse_with_graph(&FixtureLayout, bytes, &graph)
+        let graph = Graph::parse_source(bytes, &FIXTURE_LAYOUT).unwrap();
+        super::super::parse_with_graph(&FIXTURE_LAYOUT, bytes, &graph)
             .curves
             .len()
     })

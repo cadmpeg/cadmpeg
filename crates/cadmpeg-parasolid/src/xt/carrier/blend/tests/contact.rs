@@ -4,6 +4,7 @@
 
 const EPS_TOPOLOGY_TOLERANCE: f64 = 1.0e-8;
 
+use crate::test_support::derived::cyclic_offset_model;
 use crate::xt::carrier::blend::{
     blend_contact_offset_matches, closest_pcurve_parameters, closest_spine_parameter,
     constant_surface_offset_between,
@@ -563,47 +564,7 @@ fn damped_intersection_correction_reduces_a_rank_deficient_system() {
 
 #[test]
 fn periodic_surface_lookup_rejects_a_cyclic_offset_graph() {
-    use cadmpeg_ir::geometry::{ProceduralSurface, Surface};
-    use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
-
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    let surfaces = [
-        SurfaceId::mint("test:model:entity#cycle-a").expect("identity grammar"),
-        SurfaceId::mint("test:model:entity#cycle-b").expect("identity grammar"),
-    ];
-    let constructions = [
-        ProceduralSurfaceId::mint("test:model:entity#cycle-construction-a")
-            .expect("identity grammar"),
-        ProceduralSurfaceId::mint("test:model:entity#cycle-construction-b")
-            .expect("identity grammar"),
-    ];
-    for side in 0..2 {
-        ir.geometry.surfaces.push(Surface {
-            id: surfaces[side].clone(),
-            geometry: SurfaceGeometry::Procedural {
-                construction: constructions[side].clone(),
-                cache: None,
-            },
-            source_object: None,
-        });
-        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-            constructions[side].clone(),
-            ProceduralSurfaceDefinition::Offset(
-                cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
-                    surfaces[1 - side].clone(),
-                    1.0,
-                    cadmpeg_ir::geometry::OffsetAsm::Legacy {
-                        u_sense: 0,
-                        v_sense: 0,
-                        flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                        cache: None,
-                    },
-                )
-                .unwrap(),
-            ),
-            None,
-        ));
-    }
+    let (ir, surfaces) = cyclic_offset_model(1.0);
 
     let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
     assert_eq!(
@@ -615,32 +576,36 @@ fn periodic_surface_lookup_rejects_a_cyclic_offset_graph() {
     );
 }
 
-#[test]
-fn nurbs_parameter_solver_rejects_a_remote_local_minimum_seed() {
-    let mut control_points = Vec::new();
-    for (x, z) in [
-        (-10.0, 0.0),
-        (0.0, 0.0),
-        (10.0, 2.0),
-        (0.0, 4.0),
-        (-10.0, 4.0),
-    ] {
-        control_points.extend([
-            cadmpeg_ir::math::Point3::new(x, 0.0, z),
-            cadmpeg_ir::math::Point3::new(x, 10.0, z),
-        ]);
-    }
-    let surface = test_surface(
-        vec![0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0],
-        5,
-        &control_points,
-        None,
-        false,
-    );
-    let expected = Point2::new(0.125, 0.3);
+/// The surface of the degree-one profile through the `(x, z)` points of
+/// `profile`, extruded to `y = 10`.
+fn extruded_profile(
+    profile: [(f64, f64); 5],
+    u_knots: Vec<f64>,
+    weights: Option<Vec<f64>>,
+) -> cadmpeg_ir::geometry::nurbs::NurbsSurface {
+    let control_points: Vec<_> = profile
+        .into_iter()
+        .flat_map(|(x, z)| {
+            [
+                cadmpeg_ir::math::Point3::new(x, 0.0, z),
+                cadmpeg_ir::math::Point3::new(x, 10.0, z),
+            ]
+        })
+        .collect();
+    test_surface(u_knots, 5, &control_points, weights, false)
+}
+
+/// The closest-parameter search for the surface point at `expected` returns
+/// `expected` from `seed`.
+#[track_caller]
+fn assert_closest_parameter(
+    surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    expected: Point2,
+    seed: Point2,
+) {
     let point = cadmpeg_ir::eval::decode::nurbs_surface_point(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &surface,
+        surface,
         expected.u,
         expected.v,
     )
@@ -648,9 +613,9 @@ fn nurbs_parameter_solver_rejects_a_remote_local_minimum_seed() {
 
     let actual = cadmpeg_ir::eval::nurbs_surface_closest_parameter_with_budget(
         &cadmpeg_core::decode::test_support::service_decode_context(),
-        &surface,
+        surface,
         point.get(),
-        Some(Point2::new(0.875, 0.3)),
+        Some(seed),
         &cadmpeg_core::decode::WorkBudget::new(TEST_SURFACE_INVERSION_WORK),
     )
     .expect("find the closest NURBS surface parameters")
@@ -661,42 +626,33 @@ fn nurbs_parameter_solver_rejects_a_remote_local_minimum_seed() {
 }
 
 #[test]
-fn nurbs_parameter_solver_preserves_close_equal_branches() {
-    let mut control_points = Vec::new();
-    for (x, z) in [(-1.0, 0.0), (0.0, 0.0), (1.0, 1.0), (0.0, 0.0), (-1.0, 2.0)] {
-        control_points.extend([
-            cadmpeg_ir::math::Point3::new(x, 0.0, z),
-            cadmpeg_ir::math::Point3::new(x, 10.0, z),
-        ]);
-    }
-    let surface = test_surface(
-        vec![0.0, 0.0, 0.4999, 0.5, 0.5001, 1.0, 1.0],
-        5,
-        &control_points,
-        Some(vec![1.0, 1.2, 1.0, 1.2, 1.0, 1.2, 1.0, 1.2, 1.0, 1.2]),
-        false,
+fn nurbs_parameter_solver_rejects_a_remote_local_minimum_seed() {
+    let surface = extruded_profile(
+        [
+            (-10.0, 0.0),
+            (0.0, 0.0),
+            (10.0, 2.0),
+            (0.0, 4.0),
+            (-10.0, 4.0),
+        ],
+        vec![0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0],
+        None,
     );
-    let expected = Point2::new(0.5001, 0.3);
-    let point = cadmpeg_ir::eval::decode::nurbs_surface_point(
-        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-        &surface,
-        expected.u,
-        expected.v,
-    )
-    .unwrap();
+    assert_closest_parameter(&surface, Point2::new(0.125, 0.3), Point2::new(0.875, 0.3));
+}
 
-    let actual = cadmpeg_ir::eval::nurbs_surface_closest_parameter_with_budget(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
+#[test]
+fn nurbs_parameter_solver_preserves_close_equal_branches() {
+    let surface = extruded_profile(
+        [(-1.0, 0.0), (0.0, 0.0), (1.0, 1.0), (0.0, 0.0), (-1.0, 2.0)],
+        vec![0.0, 0.0, 0.4999, 0.5, 0.5001, 1.0, 1.0],
+        Some(vec![1.0, 1.2, 1.0, 1.2, 1.0, 1.2, 1.0, 1.2, 1.0, 1.2]),
+    );
+    assert_closest_parameter(
         &surface,
-        point.get(),
-        Some(Point2::new(0.50011, 0.3)),
-        &cadmpeg_core::decode::WorkBudget::new(TEST_SURFACE_INVERSION_WORK),
-    )
-    .expect("find the closest NURBS surface parameters")
-    .unwrap();
-
-    assert!((actual.u - expected.u).abs() < 1.0e-10);
-    assert!((actual.v - expected.v).abs() < 1.0e-10);
+        Point2::new(0.5001, 0.3),
+        Point2::new(0.50011, 0.3),
+    );
 }
 
 #[test]

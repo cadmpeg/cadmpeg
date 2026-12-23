@@ -9,15 +9,14 @@
 
 use super::geometry_work::GeometryWorkBudget;
 use super::offset::refine_offset_surface_parameters_with_index_and_budget;
+use super::offset_basis;
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::{
     finite_or_refusal, model_curve_point_by_id, model_surface_partials_by_id,
     model_surface_point_by_id, nurbs_curve_parameter_domain,
 };
-use cadmpeg_ir::geometry::{
-    procedural_surfaces::ProceduralSurfaceDefinition, SolvedCurveGeometry, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::{procedural_surfaces::ProceduralSurfaceDefinition, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::portable::Portable;
@@ -78,35 +77,21 @@ fn revolution_frame<'a>(
     index: &'a ModelIndex<'_>,
     surface: &SurfaceId,
 ) -> Option<RevolutionFrame<'a>> {
-    let mut current = index.surfaces(surface.as_str(), StandardIndex)?;
-    let mut offset = false;
-    for _ in 0..MAX_REVOLUTION_OFFSET_DEPTH {
-        let SurfaceGeometry::Procedural { construction, .. } = &current.geometry else {
-            return None;
-        };
-        let procedural = index.procedural_surfaces(construction.as_str(), StandardIndex)?;
-        match procedural.definition() {
-            ProceduralSurfaceDefinition::AxisRevolution(revolution) => {
-                let axis = *revolution.axis_direction().as_raw();
-                let norm = axis.norm();
-                if !norm.is_finite() || norm == 0.0 {
-                    return None;
-                }
-                return Some(RevolutionFrame {
-                    directrix: revolution.directrix(),
-                    origin: revolution.axis_origin().get(),
-                    axis: Vector3::new(axis.x / norm, axis.y / norm, axis.z / norm),
-                    offset,
-                });
-            }
-            ProceduralSurfaceDefinition::Offset(definition) => {
-                offset = true;
-                current = index.surfaces(definition.support().as_str(), StandardIndex)?;
-            }
-            _ => return None,
-        }
+    let (definition, offset) = offset_basis(index, surface, MAX_REVOLUTION_OFFSET_DEPTH)?;
+    let ProceduralSurfaceDefinition::AxisRevolution(revolution) = definition else {
+        return None;
+    };
+    let axis = *revolution.axis_direction().as_raw();
+    let norm = axis.norm();
+    if !norm.is_finite() || norm == 0.0 {
+        return None;
     }
-    None
+    Some(RevolutionFrame {
+        directrix: revolution.directrix(),
+        origin: revolution.axis_origin().get(),
+        axis: Vector3::new(axis.x / norm, axis.y / norm, axis.z / norm),
+        offset,
+    })
 }
 
 fn directrix_point(

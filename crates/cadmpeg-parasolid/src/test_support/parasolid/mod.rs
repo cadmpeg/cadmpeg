@@ -494,30 +494,51 @@ fn b_curve(wrapper_attr: u16, descriptor_attr: u16) -> Vec<u8> {
     b
 }
 
-pub fn nurbs_curve_carrier(wrapper_attr: u16, descriptor_attr: u16) -> Vec<u8> {
+/// A `B_CURVE` record and the descriptor of one Bezier span of `degree` on the
+/// knots `[0, 1]`. Each pole takes `dimension` of the `poles` values. The
+/// pole, multiplicity and knot arrays follow `descriptor_attr`.
+fn bezier_curve_carrier(
+    wrapper_attr: u16,
+    descriptor_attr: u16,
+    degree: u16,
+    dimension: u16,
+    flags: u32,
+    poles: &[f64],
+) -> Vec<u8> {
     let control_attr = descriptor_attr + 1;
     let mult_attr = descriptor_attr + 2;
     let knot_attr = descriptor_attr + 3;
     let mut b = b_curve(wrapper_attr, descriptor_attr);
     b.extend_from_slice(&[0x00, 0x88]);
     be16(&mut b, descriptor_attr);
-    be16(&mut b, 2);
-    be32(&mut b, 3);
-    be16(&mut b, 3);
+    be16(&mut b, degree);
+    be32(
+        &mut b,
+        u32::try_from(poles.len() / usize::from(dimension))
+            .unwrap_or_else(|error| panic!("pole count fits u32: {error:?}")),
+    );
+    be16(&mut b, dimension);
     be32(&mut b, 2);
     b.push(0);
-    be32(&mut b, 0);
+    be32(&mut b, flags);
     be16(&mut b, control_attr);
     be16(&mut b, mult_attr);
     be16(&mut b, knot_attr);
-    b.extend(f64_array(
-        0x2d,
-        control_attr,
-        &[0.0, 0.0, 0.0, 0.5, 1.0, 0.0, 1.0, 0.0, 0.0],
-    ));
-    b.extend(u16_array(mult_attr, &[3, 3]));
+    b.extend(f64_array(0x2d, control_attr, poles));
+    b.extend(u16_array(mult_attr, &[degree + 1, degree + 1]));
     b.extend(f64_array(0x80, knot_attr, &[0.0, 1.0]));
     b
+}
+
+pub fn nurbs_curve_carrier(wrapper_attr: u16, descriptor_attr: u16) -> Vec<u8> {
+    bezier_curve_carrier(
+        wrapper_attr,
+        descriptor_attr,
+        2,
+        3,
+        0,
+        &[0.0, 0.0, 0.0, 0.5, 1.0, 0.0, 1.0, 0.0, 0.0],
+    )
 }
 
 pub fn typed_nurbs_curve_carrier(wrapper_attr: u16, descriptor_attr: u16) -> Vec<u8> {
@@ -542,29 +563,14 @@ pub fn typed_nurbs_curve_carrier(wrapper_attr: u16, descriptor_attr: u16) -> Vec
 }
 
 fn rational_nurbs_curve_carrier(wrapper_attr: u16, descriptor_attr: u16) -> Vec<u8> {
-    let control_attr = descriptor_attr + 1;
-    let mult_attr = descriptor_attr + 2;
-    let knot_attr = descriptor_attr + 3;
-    let mut bytes = b_curve(wrapper_attr, descriptor_attr);
-    bytes.extend_from_slice(&[0x00, 0x88]);
-    be16(&mut bytes, descriptor_attr);
-    be16(&mut bytes, 2);
-    be32(&mut bytes, 3);
-    be16(&mut bytes, 4);
-    be32(&mut bytes, 2);
-    bytes.push(0);
-    be32(&mut bytes, 0x0000_0100);
-    be16(&mut bytes, control_attr);
-    be16(&mut bytes, mult_attr);
-    be16(&mut bytes, knot_attr);
-    bytes.extend(f64_array(
-        0x2d,
-        control_attr,
+    bezier_curve_carrier(
+        wrapper_attr,
+        descriptor_attr,
+        2,
+        4,
+        0x0000_0100,
         &[0.0, 0.0, 0.0, 1.0, 0.25, 0.5, 0.0, 0.5, 1.0, 0.0, 0.0, 1.0],
-    ));
-    bytes.extend(u16_array(mult_attr, &[3, 3]));
-    bytes.extend(f64_array(0x80, knot_attr, &[0.0, 1.0]));
-    bytes
+    )
 }
 
 pub fn linear_nurbs_curve_carrier(wrapper_attr: u16, descriptor_attr: u16) -> Vec<u8> {
@@ -583,28 +589,8 @@ pub fn linear_nurbs_curve_carrier_through(
     first: [f64; 3],
     last: [f64; 3],
 ) -> Vec<u8> {
-    let control_attr = descriptor_attr + 1;
-    let mult_attr = descriptor_attr + 2;
-    let knot_attr = descriptor_attr + 3;
-    let mut b = b_curve(wrapper_attr, descriptor_attr);
-    b.extend_from_slice(&[0x00, 0x88]);
-    be16(&mut b, descriptor_attr);
-    be16(&mut b, 1);
-    be32(&mut b, 2);
-    be16(&mut b, 3);
-    be32(&mut b, 2);
-    b.push(0);
-    be32(&mut b, 0);
-    be16(&mut b, control_attr);
-    be16(&mut b, mult_attr);
-    be16(&mut b, knot_attr);
-    let mut poles = Vec::new();
-    poles.extend(first);
-    poles.extend(last);
-    b.extend(f64_array(0x2d, control_attr, &poles));
-    b.extend(u16_array(mult_attr, &[2, 2]));
-    b.extend(f64_array(0x80, knot_attr, &[0.0, 1.0]));
-    b
+    let poles = [first, last].concat();
+    bezier_curve_carrier(wrapper_attr, descriptor_attr, 1, 3, 0, &poles)
 }
 
 pub fn rational_linear_nurbs_curve_carrier(wrapper_attr: u16, descriptor_attr: u16) -> Vec<u8> {

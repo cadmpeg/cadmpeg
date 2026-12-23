@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::PrimaryRecords;
+use crate::records::primary::Node;
 use crate::test_support::{owned_deltas, with_decode_context};
 
 fn header() -> Vec<u8> {
@@ -287,6 +288,23 @@ fn mesh_body_layout_needs_each_field_name_of_its_list() {
     });
 }
 
+/// The one BODY that `declaration` and `fields` frame has the fields `check`
+/// reads and no mesh body layout.
+#[track_caller]
+fn assert_body_lacks_mesh_layout(
+    declaration: Vec<u8>,
+    fields: &[&str],
+    check: impl FnOnce(&Node<'_>),
+) {
+    let bytes = single_body(declared_body(declaration, fields, 3, 1));
+    let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+    assert!(records.is_terminated());
+    let node = records.nodes().next().unwrap();
+    assert_eq!(node.kind(), 12);
+    check(&node);
+    assert!(!node.has_mesh_body_layout());
+}
+
 #[test]
 fn mesh_body_layout_needs_lattice_with_boundary_lattice() {
     with_decode_context(|_ctx| {
@@ -298,13 +316,9 @@ fn mesh_body_layout_needs_lattice_with_boundary_lattice() {
         declaration[2] -= 1;
         let mut fields = form_fields(36);
         fields.retain(|name| *name != "lattice");
-        let bytes = single_body(declared_body(declaration, &fields, 3, 1));
-        let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
-        assert!(records.is_terminated());
-        let node = records.nodes().next().unwrap();
-        assert_eq!(node.kind(), 12);
-        assert_eq!(node.pointer("boundary_lattice"), Some(1));
-        assert!(!node.has_mesh_body_layout());
+        assert_body_lacks_mesh_layout(declaration, &fields, |node| {
+            assert_eq!(node.pointer("boundary_lattice"), Some(1));
+        });
     });
 }
 
@@ -319,13 +333,9 @@ fn mesh_body_layout_needs_mesh_offset_data_with_lattice() {
         declaration[2] -= 1;
         let mut fields = form_fields(35);
         fields.retain(|name| *name != "mesh_offset_data");
-        let bytes = single_body(declared_body(declaration, &fields, 3, 1));
-        let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
-        assert!(records.is_terminated());
-        let node = records.nodes().next().unwrap();
-        assert_eq!(node.kind(), 12);
-        assert_eq!(node.pointer("lattice"), Some(1));
-        assert!(!node.has_mesh_body_layout());
+        assert_body_lacks_mesh_layout(declaration, &fields, |node| {
+            assert_eq!(node.pointer("lattice"), Some(1));
+        });
     });
 }
 
@@ -340,13 +350,9 @@ fn mesh_body_layout_needs_a_pointer_child() {
         let mut fields = form_fields(35);
         let child = fields.iter().position(|name| *name == "child").unwrap();
         fields[child] = "lowest_node_id";
-        let bytes = single_body(declared_body(declaration, &fields, 3, 1));
-        let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
-        assert!(records.is_terminated());
-        let node = records.nodes().next().unwrap();
-        assert_eq!(node.kind(), 12);
-        assert_eq!(node.integer("child"), Some(0));
-        assert!(!node.has_mesh_body_layout());
+        assert_body_lacks_mesh_layout(declaration, &fields, |node| {
+            assert_eq!(node.integer("child"), Some(0));
+        });
     });
 }
 

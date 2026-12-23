@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests of the generic projection helpers.
 
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::math::{Point3, Vector3};
+
 mod mint;
 
 mod emission;
@@ -25,6 +30,27 @@ mod curve_orientation;
 mod cylindrical_pcurve;
 mod linear_sweep_patch;
 mod revolved_circle;
+
+/// The minted identity of the synthetic entity `name`.
+fn key(name: &str) -> String {
+    format!("test:model:entity#synthetic:{name}")
+}
+
+/// The plane through the origin with `normal` and the x axis as reference.
+fn plane(name: &str, normal: Vector3) -> Surface {
+    Surface {
+        id: SurfaceId::mint(key(name)).unwrap(),
+        source_object: None,
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                normal,
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        )),
+    }
+}
 
 /// The identity profile of the derived-pass tests.
 const DERIVED_PASS_PROFILE: crate::xt::identity::ParasolidIdentityProfile<'static> =

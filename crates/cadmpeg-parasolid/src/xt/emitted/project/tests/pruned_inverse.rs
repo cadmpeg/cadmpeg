@@ -1,26 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The span-pruned curve inversion agrees with the unpruned one.
 
+use crate::test_support::wavy::wavy_curve;
 use crate::xt::emitted::project::*;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::math::Point3;
-
-fn wavy_curve(weights: Option<Vec<f64>>) -> NurbsCurve {
-    let poles = (0..7_u32)
-        .map(|index| {
-            let t = f64::from(index);
-            Point3::new(10.0 * t, 15.0 * (1.3 * t).sin(), 4.0 * (0.7 * t).cos())
-        })
-        .collect();
-    NurbsCurve::from_lanes(
-        3,
-        vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0, 4.0, 4.0],
-        poles,
-        weights,
-        false,
-    )
-    .expect("valid test NURBS curve")
-}
 
 /// The outcome as a variant tag and the bits of any parameter.
 fn outcome(resolution: &InverseResolution<f64>) -> (u8, u64) {
