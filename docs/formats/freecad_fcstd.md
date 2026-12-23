@@ -43,6 +43,10 @@ names whose normalized form aliases another entry are invalid. Encryption and un
 size, entry count, nesting depth, and expansion ratio are bounded before allocation or
 decompression.
 
+A ZIP tool can add an entry for a folder: its name ends in one `/`, the path before that `/` obeys
+the rules above, and its uncompressed size is zero. Such an entry holds no payload. A name that ends
+in `/` with content is invalid.
+
 `Document.xml` is the authoritative application object and property graph. `GuiDocument.xml` is a
 presentation graph. Both XML roots use the canonical `SchemaVersion` spelling; the lowercase
 `schemaVersion` alias is invalid. Other entries acquire meaning only from typed references in
