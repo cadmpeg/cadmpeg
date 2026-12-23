@@ -13,6 +13,7 @@ use cadmpeg_core::decode::u64_from_index;
 use super::assembly_alignment::exact_assembly_alignment_with_types;
 use super::axial_assembly::bind_axial_assembly_operand_targets;
 use super::axial_assembly::bind_joint_origin_frames_from_assemblies;
+use super::axial_assembly::fill_identity_joint_origins;
 use super::base_feature::{
     exact_base_feature_construction, timeline_body_owners, timeline_owned_base_feature,
     TimelineBodyOwner,
@@ -24,7 +25,7 @@ use super::coil::exact_coil_placement;
 use super::coil::exact_long_coil_transform;
 use super::combine::exact_combine_operation;
 use super::component_constructions::bind_component_pattern_occurrences;
-use super::component_constructions::exact_component_insert_construction;
+use super::component_constructions::component_insert_construction;
 use super::component_constructions::exact_copy_paste_component_operation;
 use super::copy_paste_bodies::exact_copy_paste_bodies_operation;
 use super::derived_instance;
@@ -76,6 +77,7 @@ use super::thread::{
 };
 use super::work_geometry::{
     direct_joint_origin_frame, exact_joint_origin_frame, exact_work_plane_frame,
+    ScopePlacementFrame,
 };
 use crate::bytes::lp_ascii_filtered_view;
 use crate::container::ContainerScan;
@@ -278,6 +280,9 @@ struct HeaderChunkOutput {
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     work_plane_inferred_axes: HashMap<String, (u64, [u8; 2])>,
     direct_joint_origin_offsets: HashSet<u64>,
+    /// The frames of identity carriers by scope offset, for
+    /// `fill_identity_joint_origins`.
+    identity_joint_origins: HashMap<u64, scope::DesignJointOriginTransform>,
 }
 
 fn read_streams(
@@ -381,6 +386,7 @@ fn read_streams(
                 .unwrap_or_default(),
         };
         let mut direct_joint_origin_offsets = HashSet::new();
+        let mut identity_joint_origins = HashMap::new();
         let mut mesh_scope_ranges = HashMap::new();
         if full_history_payloads
             && class_types.values().any(|info| {
@@ -446,6 +452,7 @@ fn read_streams(
                 losses.append(&mut chunk_out.losses);
                 work_plane_inferred_axes.extend(chunk_out.work_plane_inferred_axes);
                 direct_joint_origin_offsets.extend(chunk_out.direct_joint_origin_offsets);
+                identity_joint_origins.extend(chunk_out.identity_joint_origins);
                 done_chunks += 1;
             }
         }
@@ -456,6 +463,7 @@ fn read_streams(
             losses.append(&mut chunk_out.losses);
             work_plane_inferred_axes.extend(chunk_out.work_plane_inferred_axes);
             direct_joint_origin_offsets.extend(chunk_out.direct_joint_origin_offsets);
+            identity_joint_origins.extend(chunk_out.identity_joint_origins);
         }
         super::edge_flange::bind(
             ctx,
@@ -486,6 +494,12 @@ fn read_streams(
             &mut losses,
         );
         bind_axial_assembly_operand_targets(bytes, &records, &mut out[stream_scope_start..])?;
+        fill_identity_joint_origins(
+            bytes,
+            &mut out[stream_scope_start..],
+            identity_joint_origins,
+            &mut losses,
+        );
         bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
     }
     Ok(DecodedParameterScopes {
@@ -806,7 +820,24 @@ fn decode_header_chunk(
             scope.kind(),
             scope::DesignFeatureKind::JointOrigin | scope::DesignFeatureKind::CoordinateSystem
         ) {
+            let transform =
+                |frame: ScopePlacementFrame, carrier| scope::DesignJointOriginTransform {
+                    joint_origin_transform: frame.transform,
+                    joint_origin_transform_offset: frame.transform_offset,
+                    carrier,
+                    reference: frame.reference.map(|(record_index, offset)| {
+                        scope::DesignJointOriginReference {
+                            joint_origin_reference: record_index,
+                            joint_origin_reference_offset: offset,
+                        }
+                    }),
+                };
             let framed = match direct_joint_origin_frame(bytes, records, &scope, stream_types) {
+                Some((frame, carrier)) if carrier.stores_identity_marker() => {
+                    out.identity_joint_origins
+                        .insert(scope.byte_offset(), transform(frame, Some(carrier)));
+                    exact_joint_origin_frame(bytes, records, &scope).map(|frame| (frame, None))
+                }
                 Some((frame, carrier)) => {
                     direct_joint_origin_offsets.insert(scope.byte_offset());
                     Some((frame, Some(carrier)))
@@ -817,17 +848,7 @@ fn decode_header_chunk(
                 if let scope::DesignScopePayloadMut::JointOrigin(slot)
                 | scope::DesignScopePayloadMut::CoordinateSystem(slot) = scope.payload_mut()
                 {
-                    *slot = Some(scope::DesignJointOriginTransform {
-                        joint_origin_transform: frame.transform,
-                        joint_origin_transform_offset: frame.transform_offset,
-                        carrier,
-                        reference: frame.reference.map(|(record_index, offset)| {
-                            scope::DesignJointOriginReference {
-                                joint_origin_reference: record_index,
-                                joint_origin_reference_offset: offset,
-                            }
-                        }),
-                    });
+                    *slot = Some(transform(frame, carrier));
                 }
             }
         }
@@ -1332,7 +1353,7 @@ fn decode_header_chunk(
             alignment.form = Some(form);
         }
         {
-            let construction = exact_component_insert_construction(bytes, records, &scope)?;
+            let construction = component_insert_construction(bytes, records, &scope, losses)?;
             let unresolved_placement = construction
                 .is_none()
                 .then(|| {
