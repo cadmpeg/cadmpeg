@@ -343,7 +343,7 @@ fn circle(
     // A symmetric partial turn of an even count has one more instance against
     // its direction of travel, and a run with `SymmetricMeasure::Total` has it
     // along its axis.
-    let against_travel = symmetric == Some(true) && !full && stored.count.get() % 2 == 0;
+    let against_travel = symmetric == Some(true) && !full && stored.count.get().is_multiple_of(2);
     let reversed = against_travel != (stored.angle.get() < 0.0);
     let sides = match symmetric {
         Some(true) => Some(RunSides::Symmetric {
