@@ -105,7 +105,7 @@ fn read(head: &[u8], key_zeros: usize) -> Option<(Option<u32>, Vec<u64>)> {
 /// The members of the block whose occurrence key is at `at`.
 fn read_at(bytes: &[u8], at: usize, key_zeros: usize) -> Option<(Option<u32>, Vec<u64>)> {
     let mut cursor = Cursor { bytes, at };
-    if !crate::bytes::is_guid_hyphenated(&cursor.text(KEY_UNITS..=KEY_UNITS)?) {
+    if !cadmpeg_core::text::is_guid_hyphenated(&cursor.text(KEY_UNITS..=KEY_UNITS)?) {
         return None;
     }
     cursor.zeros(key_zeros)?;

@@ -65,7 +65,7 @@ fn an_admitted_suppressed_group_scope_keeps_the_preceding_evaluation() {
             .enumerate()
             .map(|(position, member)| {
                 reader
-                    .entry(member, position, &histories, None)
+                    .entry(member, (position, false), &histories, None)
                     .unwrap()
                     .unwrap()
             })
