@@ -181,27 +181,27 @@ impl EdgeContextRows for AsmHistoricalTopology {
 
 /// Edge contexts of one topology, indexed for passes that query many edges.
 pub(super) struct EdgeContextIndex<'a> {
-    incident: HashMap<i64, Vec<&'a AsmHistoricalCoedge>>,
-    loops: HashMap<i64, &'a [i64]>,
-    edges: HashMap<i64, i64>,
-    faces: HashMap<i64, i64>,
+    incident: FastMap<i64, Vec<&'a AsmHistoricalCoedge>>,
+    loops: FastMap<i64, &'a [i64]>,
+    edges: FastMap<i64, i64>,
+    faces: FastMap<i64, i64>,
 }
 
 impl<'a> EdgeContextIndex<'a> {
     pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
-        let mut incident = HashMap::<_, Vec<_>>::new();
-        let mut edges = HashMap::new();
+        let mut incident = FastMap::<_, Vec<_>>::default();
+        let mut edges = FastMap::default();
         for coedge in &topology.coedge_topology {
             incident.entry(coedge.edge).or_default().push(coedge);
             edges.entry(coedge.coedge).or_insert(coedge.edge);
         }
-        let mut loops = HashMap::new();
+        let mut loops = FastMap::default();
         for relation in &topology.loop_coedges {
             loops
                 .entry(relation.owner_ref)
                 .or_insert(relation.member_refs.as_slice());
         }
-        let mut faces = HashMap::new();
+        let mut faces = FastMap::default();
         for relation in &topology.face_loops {
             for &loop_slot in &relation.member_refs {
                 faces.entry(loop_slot).or_insert(relation.owner_ref);
@@ -525,13 +525,13 @@ pub(super) fn faces_in_topology<'a>(
 /// Topology families and states containing one requested stable ASM slot.
 #[derive(Default)]
 struct HistoricalIdentityMembership {
-    kinds: HashSet<AsmHistoricalEntityKind>,
+    kinds: FastSet<AsmHistoricalEntityKind>,
     states: Vec<i64>,
 }
 
 #[derive(Default)]
 struct HistoricalRevisionMembership {
-    entity_refs: HashSet<i64>,
+    entity_refs: FastSet<i64>,
     states: Vec<i64>,
 }
 
@@ -540,8 +540,8 @@ struct HistoricalRevisionMembership {
 #[derive(Default)]
 pub(super) struct HistoricalIdentityIndex {
     state_positions: FastMap<i64, usize>,
-    identities: HashMap<i64, HistoricalIdentityMembership>,
-    revisions: HashMap<i64, HistoricalRevisionMembership>,
+    identities: FastMap<i64, HistoricalIdentityMembership>,
+    revisions: FastMap<i64, HistoricalRevisionMembership>,
 }
 
 fn revision_entities(history: &AsmHistory) -> impl Iterator<Item = (i64, i64)> + '_ {
@@ -621,8 +621,8 @@ impl HistoricalIdentityIndex {
             return Self::default();
         }
         let ambiguous_states = ambiguous_history_state_ids(histories);
-        let mut identities = HashMap::<i64, HistoricalIdentityMembership>::new();
-        let mut revisions = HashMap::<i64, HistoricalRevisionMembership>::new();
+        let mut identities = FastMap::<i64, HistoricalIdentityMembership>::default();
+        let mut revisions = FastMap::<i64, HistoricalRevisionMembership>::default();
         for (history, query) in histories.iter().zip(memberships) {
             for (index, version) in &query.revisions {
                 let state = &history.states()[*index];
@@ -636,11 +636,11 @@ impl HistoricalIdentityIndex {
                 }
             }
         }
-        let mut versioned_revisions = HashSet::new();
+        let mut versioned_revisions = FastSet::default();
         for revision in revisions.keys() {
             versioned_revisions.insert(*revision);
         }
-        let mut reconstructed_revisions = HashSet::new();
+        let mut reconstructed_revisions = FastSet::default();
         // Finalized histories retain the entity-slot membership and the
         // bulletin-board chain after their geometry caches are compacted.
         for (history, _) in histories
@@ -667,7 +667,7 @@ impl HistoricalIdentityIndex {
                 }
             }
         }
-        let mut entity_refs = HashSet::new();
+        let mut entity_refs = FastSet::default();
         for entity_ref in record_refs.iter().copied().chain(
             revisions
                 .values()

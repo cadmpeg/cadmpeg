@@ -12,7 +12,7 @@ use super::{
     AsmTransitionError,
 };
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 mod membership;
@@ -22,7 +22,7 @@ use membership::Memberships;
 /// are searched in place; any other family is hashed.
 pub(crate) enum FamilySlots<'a> {
     Sorted(&'a [i64]),
-    Hashed(HashSet<i64>),
+    Hashed(HashSet<i64, cadmpeg_ir::index::FastBuildHasher>),
 }
 
 impl<'a> FamilySlots<'a> {
@@ -1558,7 +1558,7 @@ impl AsmHistoricalTransition {
 
     fn apply_version_map(
         &self,
-        versions: &mut HashMap<i64, i64>,
+        versions: &mut FastMap<i64, i64>,
     ) -> Result<(), AsmTransitionError> {
         self.check_revision_coverage()?;
         for revision in &self.record_revisions {
@@ -2232,7 +2232,7 @@ impl AsmHistory {
         };
         let mut topology = AsmHistoricalTopology::default();
         reserve_topology_prefix(&self.states, &order, &mut topology);
-        let mut versions = HashMap::new();
+        let mut versions = FastMap::default();
         for index in order.into_iter().rev() {
             let transition = self.states[index]
                 .transition
@@ -2247,7 +2247,7 @@ impl AsmHistory {
     fn walk_memberships(&self, order: &[usize]) -> (Vec<bool>, Vec<bool>) {
         let mut validity: Vec<_> = self.states.iter().map(|_| false).collect();
         let mut retained: Vec<_> = self.states.iter().map(|_| false).collect();
-        let mut versions = HashMap::new();
+        let mut versions = FastMap::default();
         let mut membership = Memberships::default();
         for &index in order.iter().rev() {
             let Some(transition) = self.states[index].transition.as_ref() else {
@@ -2288,7 +2288,10 @@ impl AsmHistory {
     pub(crate) fn validated_state_chain(&self) -> Option<&[usize]> {
         let order = self.bound_chain_newest_first()?;
         let unique = *self.materialized.unique_state_ids.get_or_init(|| {
-            let mut seen = HashSet::with_capacity(self.states.len());
+            let mut seen = HashSet::with_capacity_and_hasher(
+                self.states.len(),
+                cadmpeg_ir::index::FastBuildHasher::default(),
+            );
             self.states.iter().all(|state| seen.insert(state.state_id))
         });
         unique.then_some(order)
@@ -3174,7 +3177,7 @@ impl AsmHistory {
         let Ok(Some(order)) = self.bound_chain() else {
             return Vec::new();
         };
-        let mut versions = HashMap::new();
+        let mut versions = FastMap::default();
         for index in order.into_iter().rev() {
             let Some(transition) = self.states[index].transition.as_ref() else {
                 return Vec::new();
@@ -3253,7 +3256,7 @@ impl AsmHistory {
             return Vec::new();
         };
         let (validity, _) = self.validity_and_retained(order);
-        let mut bodies = HashSet::<i64>::new();
+        let mut bodies = HashSet::<i64, cadmpeg_ir::index::FastBuildHasher>::default();
         let mut held = Vec::new();
         for &index in order.iter().rev() {
             let state = &self.states[index];

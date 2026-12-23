@@ -22,12 +22,15 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use std::collections::{HashMap, HashSet};
 
+type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+
 const STRAIGHT_EDGE: f64 = 1.0e-9;
 // resource-cap: MAX_JOIN_ENVELOPE_COMPARISONS = 4
 const MAX_JOIN_ENVELOPE_COMPARISONS: usize = 50_000_000;
 
 type LoopReadings = Vec<Vec<(i64, Point3, Point3)>>;
-type FaceLoopCache = HashMap<i64, Option<LoopReadings>>;
+type FaceLoopCache = FastMap<i64, Option<LoopReadings>>;
 
 #[derive(Clone, Copy)]
 struct Box3 {
@@ -127,7 +130,7 @@ fn body_faces(topology: &AsmHistoricalTopology, body: i64) -> Option<Vec<i64>> {
         &topology.region_shells,
         &topology.shell_faces,
     ] {
-        let mut seen = HashSet::new();
+        let mut seen = FastSet::default();
         if rows
             .iter()
             .flat_map(|row| &row.member_refs)
@@ -164,7 +167,7 @@ fn closed(topology: &AsmHistoricalTopology, body: i64) -> bool {
         return false;
     };
     let index = HistoricalTopologyIndex::new(topology);
-    let mut edges = HashMap::new();
+    let mut edges = FastMap::default();
     for face in faces {
         let Some(loops) = oriented_loops_indexed(&index, face) else {
             return false;
@@ -188,7 +191,7 @@ fn same_edge_geometry(
     before_loops: &mut FaceLoopCache,
     after_loops: &mut FaceLoopCache,
 ) -> bool {
-    let incident_loops: HashSet<_> = before
+    let incident_loops: FastSet<_> = before
         .coedge_topology
         .iter()
         .filter(|row| row.edge == edge)
@@ -284,8 +287,8 @@ fn unchanged_faces_agree(
     tolerance: f64,
 ) -> bool {
     // Preserve duplicate rows and source order for exact geometry comparisons.
-    fn grouped<T>(rows: &[T], key: impl Fn(&T) -> i64) -> HashMap<i64, Vec<&T>> {
-        let mut groups = HashMap::<_, Vec<_>>::new();
+    fn grouped<T>(rows: &[T], key: impl Fn(&T) -> i64) -> FastMap<i64, Vec<&T>> {
+        let mut groups = FastMap::<_, Vec<_>>::default();
         for row in rows {
             groups.entry(key(row)).or_default().push(row);
         }
@@ -297,13 +300,13 @@ fn unchanged_faces_agree(
     let Some(result_faces) = body_faces(after, body) else {
         return false;
     };
-    let set = |slots: &[i64]| slots.iter().copied().collect::<HashSet<_>>();
+    let set = |slots: &[i64]| slots.iter().copied().collect::<FastSet<_>>();
     let deleted = set(&transition.topology.faces.deleted);
     let inserted = set(&transition.topology.faces.inserted);
     let updated = set(&transition.topology.faces.updated);
     let remaining = set(&after.faces);
-    let original = faces.iter().copied().collect::<HashSet<_>>();
-    let result = result_faces.iter().copied().collect::<HashSet<_>>();
+    let original = faces.iter().copied().collect::<FastSet<_>>();
+    let result = result_faces.iter().copied().collect::<FastSet<_>>();
     if original
         .difference(&result)
         .any(|face| !deleted.contains(face))
@@ -320,7 +323,7 @@ fn unchanged_faces_agree(
         .chain(&records.inserted)
         .chain(&records.deleted)
         .copied()
-        .collect::<HashSet<_>>();
+        .collect::<FastSet<_>>();
     let stable = |slot: i64| !changed.contains(&slot);
     let indexes = [
         HistoricalTopologyIndex::new(before),
@@ -338,8 +341,8 @@ fn unchanged_faces_agree(
         [before, after].map(|topology| grouped(&topology.vertex_points, |row| row.entity));
     let point_positions =
         [before, after].map(|topology| grouped(&topology.point_positions, |row| row.point));
-    let mut before_loops = HashMap::new();
-    let mut after_loops = HashMap::new();
+    let mut before_loops = FastMap::default();
+    let mut after_loops = FastMap::default();
     for face in faces {
         if deleted.contains(&face) || updated.contains(&face) {
             continue;
@@ -532,7 +535,7 @@ fn filled(
         return false;
     };
     let index = HistoricalTopologyIndex::new(topology);
-    let mut edges = HashMap::new();
+    let mut edges = FastMap::default();
     for face in faces {
         let Some(bounds) = face_envelope(topology, &index, face) else {
             return false;
@@ -564,7 +567,7 @@ struct PlaneEdges {
     normal: Vector3,
     frame: PlaneFrame,
     pieces: [Vec<Piece>; 2],
-    unchanged: [HashSet<i64>; 2],
+    unchanged: [FastSet<i64>; 2],
 }
 
 fn outside_segments(
@@ -731,7 +734,7 @@ fn outside_agrees(
                             v: normal.cross(u),
                         },
                         pieces: [Vec::new(), Vec::new()],
-                        unchanged: [HashSet::new(), HashSet::new()],
+                        unchanged: [FastSet::default(), FastSet::default()],
                     });
                     planes.len() - 1
                 }

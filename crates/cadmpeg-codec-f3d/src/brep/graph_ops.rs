@@ -497,27 +497,29 @@ pub(crate) fn sketch_region_bodies(asm: &AsmBrep) -> HashSet<BodyId> {
 /// Bodies of `asm` with at least one edge, whose every edge is one of
 /// `linked_edges`, and whose faces store no attribute.
 fn region_bodies(asm: &AsmBrep, linked_edges: &HashSet<&str>) -> HashSet<BodyId> {
-    let mut attributed_faces = HashSet::new();
+    type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+    type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+    let mut attributed_faces = FastSet::default();
     for attribute in &asm.attributes {
         if let AttributeTarget::Face(face) = &attribute.target.entity {
             attributed_faces.insert(face.as_str());
         }
     }
-    let mut loops_by_face = HashMap::<&str, Vec<&str>>::new();
+    let mut loops_by_face = FastMap::<&str, Vec<&str>>::default();
     for row in &asm.loops {
         loops_by_face
             .entry(row.face.as_str())
             .or_default()
             .push(row.id.as_str());
     }
-    let mut faces_by_shell = HashMap::<&str, Vec<&str>>::new();
+    let mut faces_by_shell = FastMap::<&str, Vec<&str>>::default();
     for face in &asm.faces {
         faces_by_shell
             .entry(face.shell.as_str())
             .or_default()
             .push(face.id.as_str());
     }
-    let mut edges_by_loop = HashMap::<&str, Vec<&str>>::new();
+    let mut edges_by_loop = FastMap::<&str, Vec<&str>>::default();
     for coedge in &asm.coedges {
         edges_by_loop
             .entry(coedge.owner_loop.as_str())
@@ -529,7 +531,7 @@ fn region_bodies(asm: &AsmBrep, linked_edges: &HashSet<&str>) -> HashSet<BodyId>
         .iter()
         .map(|shell| (shell.region.as_str(), shell))
         .fold(
-            HashMap::<&str, Vec<_>>::new(),
+            FastMap::<&str, Vec<_>>::default(),
             |mut by_region, (region, shell)| {
                 by_region.entry(region).or_default().push(shell);
                 by_region
