@@ -3,10 +3,21 @@
 
 use crate::records::entity_header::PIN_TYPE_GUID;
 use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
-use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
+use crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
+use crate::test_support::assembly_fixture::{redirections_json, XREF_ROLE};
+use crate::test_support::body_map_fixture::f3d_with_breps_design_and_assets;
+use crate::test_support::streams_fixture::design_metastream_with_records;
+use crate::test_support::timeline_fixture::{append_timeline, TIMELINE_TYPE};
+use crate::test_support::{
+    legacy_attributed_external_placement, lp_ascii, lp_utf16, push_reference_u64,
+};
 
 /// The record index of the pin. Its other records follow it.
 pub(crate) const PIN: u64 = 900;
+/// The key of the occurrence that [`f3d_with_pin_into_linked_design`] places.
+pub(crate) const LINKED_OCCURRENCE_KEY: &str = "66666666-7777-8888-9999-aaaaaaaaaaaa";
+/// The record of that occurrence.
+const LINKED_OCCURRENCE: u64 = 10;
 const LOCATOR: u64 = 901;
 const PATH: u64 = 902;
 const WRAPPER: u64 = 903;
@@ -169,4 +180,51 @@ pub(crate) fn tagged(tag: usize, bytes: &[u8]) -> Vec<u8> {
     lp_ascii(&mut record, &tag.to_string());
     record.extend_from_slice(bytes);
     record
+}
+
+/// The design `root.f3d`, whose one occurrence places the design `target` and
+/// whose timeline holds `pin`.
+pub(crate) fn f3d_with_pin_into_linked_design(target: &str, pin: Pin) -> Vec<u8> {
+    let mut bulk = legacy_attributed_external_placement(XREF_ROLE, false, None);
+    bulk[4..7].copy_from_slice(b"256");
+    let mut offsets = vec![(LINKED_OCCURRENCE, 0)];
+    let mut types = vec![(
+        OCCURRENCE_PLACEMENT_TYPE_GUID,
+        "",
+        2,
+        "Component",
+        &[LINKED_OCCURRENCE][..],
+    )];
+    let pin_records = records(pin, Extension::Null, 5);
+    for (type_guid, version, index, bytes) in &pin_records {
+        offsets.push((*index, u64::try_from(bulk.len()).expect("record offset")));
+        bulk.extend_from_slice(&tagged(256 + types.len(), bytes));
+        types.push((
+            *type_guid,
+            "",
+            *version,
+            "Fusion",
+            std::slice::from_ref(index),
+        ));
+    }
+    append_timeline(&mut bulk, &mut offsets, types.len(), PIN);
+    types.push(TIMELINE_TYPE);
+    let document = br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
+    let mut properties = u32::try_from(document.len())
+        .expect("properties length")
+        .to_le_bytes()
+        .to_vec();
+    properties.extend_from_slice(document);
+    f3d_with_breps_design_and_assets(
+        &[],
+        &bulk,
+        &design_metastream_with_records(&types, &offsets),
+        &[
+            ("Properties.dat", &properties),
+            (
+                "RedirectionsStream.dat",
+                redirections_json("root.f3d", &[(target, XREF_ROLE)]).as_bytes(),
+            ),
+        ],
+    )
 }

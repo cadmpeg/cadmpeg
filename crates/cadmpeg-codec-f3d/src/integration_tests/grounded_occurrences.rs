@@ -16,7 +16,9 @@ use crate::test_support::empty_attribute_occurrences::{
     grounded_local_component_design, Grounding,
 };
 use crate::test_support::native_fixture::f3d_native;
-use crate::test_support::occurrence_pin::{Pin, PinState};
+use crate::test_support::occurrence_pin::{
+    f3d_with_pin_into_linked_design, Pin, PinState, LINKED_OCCURRENCE_KEY,
+};
 
 const NEW_COMPONENT: &str = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
 const PIN_LOSS: &str = "f3d/assembly.occurrence-pin-native";
@@ -141,17 +143,31 @@ fn names(step: Option<&StepRef>, record: u32) -> bool {
 }
 
 /// A pin grounds the occurrence it names, in the root component or in another
-/// one, and leaves the grounding of the others.
+/// one, and leaves the grounding of the others. Occurrences 401 and 404 place
+/// the component that holds 402 and 403.
 #[test]
 fn a_pin_grounds_the_occurrence_it_names() {
     const FIRST: &[&str] = &["00000000-0000-4000-8001-000000000404"];
+    // The first key picks the placement. A path that starts at the nested
+    // occurrence states none.
+    const IN_401: &[&str] = &[
+        "00000000-0000-4000-8001-000000000401",
+        "00000000-0000-4000-8001-000000000403",
+    ];
+    const IN_404: &[&str] = &[
+        "00000000-0000-4000-8001-000000000404",
+        "00000000-0000-4000-8001-000000000403",
+    ];
     const NESTED: &[&str] = &["00000000-0000-4000-8001-000000000403"];
     // An occurrence below another one is grounded in another frame than that
     // of its parent, unless it is grounded to its parent too.
-    for (keys, record, depth, to_parent, frame_losses) in [
-        (FIRST, 404, 1, &[401][..], 0),
-        (NESTED, 403, 2, &[401], 1),
-        (NESTED, 403, 2, &[401, 403], 0),
+    for (keys, record, steps, to_parent, frame_losses) in [
+        (FIRST, 404, &[404][..], &[401][..], 0),
+        (IN_401, 403, &[401, 403], &[401], 1),
+        (IN_404, 403, &[404, 403], &[401], 1),
+        (IN_404, 403, &[404, 403], &[401, 403], 0),
+        (NESTED, 403, &[], &[401], 1),
+        (NESTED, 403, &[], &[401, 403], 0),
     ] {
         let state = Grounding {
             to_parent,
@@ -168,11 +184,90 @@ fn a_pin_grounds_the_occurrence_it_names() {
             assert!(!losses.iter().any(|code| code == loss), "{loss}");
         }
         let charged = losses.iter().filter(|code| *code == PIN_FRAME_LOSS);
-        assert_eq!(charged.count(), frame_losses);
+        assert_eq!(charged.count(), frame_losses, "{keys:?}");
         let result = super::decode(document(state));
         let path = pinned(result.ir()).expect("the pinned occurrence");
-        assert_eq!(path.len(), depth);
-        assert!(names(path.last(), record), "{path:?}");
+        if steps.is_empty() {
+            assert!(matches!(path.as_slice(), [StepRef::Native(_)]), "{path:?}");
+            continue;
+        }
+        assert_eq!(path.len(), steps.len(), "{path:?}");
+        for (step, record) in path.iter().zip(steps) {
+            assert!(names(Some(step), *record), "{path:?}");
+        }
+    }
+}
+
+/// A pin on an occurrence inside a linked design states its target, and the
+/// grounding that the linked design states stays. A pin in force is charged.
+#[test]
+fn a_pin_into_a_linked_design_is_charged() {
+    const INNER: &[&str] = &[
+        LINKED_OCCURRENCE_KEY,
+        "00000000-0000-4000-8001-000000000404",
+    ];
+    const UNKNOWN: &[&str] = &[
+        LINKED_OCCURRENCE_KEY,
+        "00000000-0000-4000-8001-000000000777",
+    ];
+    let linked = document(Grounding {
+        to_parent: &[401],
+        item_type: NEW_COMPONENT,
+        pin: None,
+    });
+    for (keys, state, charged) in [
+        (INNER, PinState::Active, 1),
+        (INNER, PinState::Suppressed, 0),
+        (UNKNOWN, PinState::Active, 1),
+    ] {
+        let root = f3d_with_pin_into_linked_design("linked.f3d", Pin { keys, state });
+        let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("linked.f3d", &linked)]);
+        let result = super::decode(archive);
+        super::assert_valid(&result);
+        let ir = result.ir();
+        let path = pinned(ir).expect("the pinned occurrence");
+        let [StepRef::Occurrence(_), inner] = path.as_slice() else {
+            panic!("a path into the linked design: {path:?}")
+        };
+        if keys == INNER {
+            assert!(names(Some(inner), 404), "{path:?}");
+        } else {
+            assert!(matches!(inner, StepRef::Native(_)), "{path:?}");
+        }
+        let mut occurrences = ir
+            .design
+            .scopes
+            .iter()
+            .flat_map(|scope| &scope.occurrences)
+            .filter(|(id, _)| id.as_str().contains("000000000404"));
+        let (_, design) = occurrences.next().expect("the occurrence of a record");
+        assert_eq!(design.grounded, Some(false));
+        assert!(occurrences.next().is_none());
+        let losses = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code.to_string().contains("occurrence-pin"))
+            .collect::<Vec<_>>();
+        assert_eq!(losses.len(), charged, "{losses:#?}");
+        let pin = ir
+            .design
+            .features
+            .iter()
+            .find(|feature| {
+                matches!(
+                    &feature.definition.operation,
+                    FeatureOperation::Native {
+                        marker: Some(TimelineMarker::Grounding),
+                        ..
+                    }
+                )
+            })
+            .expect("the pin");
+        for loss in losses {
+            assert_eq!(loss.code.to_string(), PIN_LOSS);
+            assert!(loss.message.ends_with(pin.id.as_str()), "{}", loss.message);
+        }
     }
 }
 
@@ -216,29 +311,36 @@ fn a_pin_without_a_read_state_is_assumed_in_force() {
     assert_eq!((charged(PIN_LOSS), charged(PIN_STATE_LOSS)), (0, 1));
 }
 
-/// The feature of a pin keeps the key of an occurrence that the document does
+/// The feature of a pin keeps the keys of an occurrence that the document does
 /// not hold.
 #[test]
 fn a_pin_on_an_unknown_occurrence_leaves_the_others_unstated() {
-    let state = Grounding {
-        to_parent: &[401],
-        item_type: PIN,
-        pin: Some(Pin {
-            keys: &["00000000-0000-4000-8001-000000000777"],
-            state: PinState::Active,
-        }),
-    };
-    let (stated, losses) = grounding(state);
-    assert_eq!(
-        stated,
-        BTreeMap::from([(401, Some(true)), (402, None), (403, None), (404, None)])
-    );
-    assert_eq!(losses.iter().filter(|code| *code == PIN_LOSS).count(), 1);
-    let result = super::decode(document(state));
-    assert!(matches!(
-        pinned(result.ir()).as_deref(),
-        Some([StepRef::Native(_)])
-    ));
+    for keys in [
+        &["00000000-0000-4000-8001-000000000777"][..],
+        &[
+            "00000000-0000-4000-8001-000000000404",
+            "00000000-0000-4000-8001-000000000777",
+        ],
+    ] {
+        let state = Grounding {
+            to_parent: &[401],
+            item_type: PIN,
+            pin: Some(Pin {
+                keys,
+                state: PinState::Active,
+            }),
+        };
+        let (stated, losses) = grounding(state);
+        assert_eq!(
+            stated,
+            BTreeMap::from([(401, Some(true)), (402, None), (403, None), (404, None)])
+        );
+        assert_eq!(losses.iter().filter(|code| *code == PIN_LOSS).count(), 1);
+        let result = super::decode(document(state));
+        let path = pinned(result.ir()).expect("the keys of the pin");
+        assert_eq!(path.len(), keys.len());
+        assert!(path.iter().all(|step| matches!(step, StepRef::Native(_))));
+    }
 }
 
 /// A pin fixes an occurrence of its own document, so the other members of an

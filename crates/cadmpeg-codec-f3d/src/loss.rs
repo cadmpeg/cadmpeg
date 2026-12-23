@@ -334,7 +334,8 @@ pub(crate) enum F3dLossCode {
     /// joint does not state.
     AssemblyJointStateNative,
     /// Occurrences without a stated grounding, because their document has a
-    /// pin feature whose occurrence stays native.
+    /// pin feature whose occurrence stays native, or a pin on an occurrence
+    /// inside a linked design, whose grounding does not include the pin.
     AssemblyOccurrencePinNative,
     /// A pin feature without a read state, assumed to be in force.
     AssemblyOccurrencePinStateAssumed,
