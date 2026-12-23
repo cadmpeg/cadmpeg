@@ -9,6 +9,7 @@ mod tests;
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::units::Quantity;
@@ -118,6 +119,24 @@ impl Owner {
     }
 }
 
+/// The feature that uses a companion scope, which can have no timeline item.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Host {
+    /// The Hole of the one Thread scope that names that Hole.
+    Hole(FeatureId),
+    /// The joint of the one joint scope whose decoded operand names a
+    /// `JointOrigin` scope with no timeline position.
+    Joint(FeatureId),
+}
+
+impl Host {
+    pub(crate) fn feature(&self) -> &FeatureId {
+        match self {
+            Self::Hole(feature) | Self::Joint(feature) => feature,
+        }
+    }
+}
+
 /// The value that a parameter stores.
 #[derive(Clone, Debug)]
 pub(crate) enum Value {
@@ -158,9 +177,8 @@ pub(crate) struct Parameter {
     pub(crate) dependencies: Vec<ParameterId>,
     /// The source kind of a model parameter.
     pub(crate) role: Option<String>,
-    /// The Hole feature of the one Thread scope that names that Hole, where
-    /// that Thread scope lists the owner record.
-    pub(crate) hole: Option<FeatureId>,
+    /// The feature that uses the scope that lists the owner record.
+    pub(crate) host: Option<Host>,
     pub(crate) comment: Option<String>,
     pub(crate) driven: Option<Driven>,
 }
@@ -183,6 +201,10 @@ impl Parameter {
         }
     }
 }
+
+/// The source kinds of the placement parameters of a joint operand, in the
+/// order of their owner records.
+const OPERAND_ROLES: [&str; 4] = ["OffsetX", "OffsetY", "OffsetZ", "AngleZ"];
 
 /// The parameters that `inputs` state, in the order of their ids.
 pub(crate) fn read(
@@ -207,6 +229,21 @@ pub(crate) fn read(
         }
     }
     let hole_threads = hole_threads(inputs.scopes);
+    let mut joint_origins = HashMap::new();
+    for ((stream, origin), joint) in operand_origins(inputs.scopes) {
+        let key = (stream, origin.record_index);
+        let Some(joint) = features.get(&(stream, joint)).cloned() else {
+            continue;
+        };
+        if features.contains_key(&key) {
+            continue;
+        }
+        let feature = crate::record_ids::neutral_feature_id(origin);
+        if let Some(ordinal) = feature_order.get(&joint).copied() {
+            feature_order.insert(feature.clone(), ordinal);
+        }
+        joint_origins.insert(key, (origin, feature, joint));
+    }
     let owners = inputs
         .owners
         .iter()
@@ -223,6 +260,15 @@ pub(crate) fn read(
             ))
         })
         .collect::<HashMap<_, _>>();
+    let mut names = HashMap::<_, usize>::new();
+    for parameter in inputs.parameters {
+        if NonBlankString::new(parameter.name().to_owned()).is_none() {
+            continue;
+        }
+        if let Some(stream) = native_stream(&parameter.id) {
+            *names.entry((stream, parameter.name())).or_default() += 1;
+        }
+    }
     let readings = frame_readings(
         inputs.presentation_frames,
         inputs.annotation_frames,
@@ -248,12 +294,29 @@ pub(crate) fn read(
                 }
             });
             let bound = owner_record.and_then(|owner| {
-                Some((owner, features.get(&(stream, owner.scope_record_index()))?))
+                let feature = features.get(&(stream, owner.scope_record_index()))?;
+                Some((owner.local_ordinal(), feature))
             });
-            let hole = owner_record
+            let operand = owner_record.and_then(|owner| {
+                if names.get(&(stream, record.name())) != Some(&1) {
+                    return None;
+                }
+                let role = (0..)
+                    .zip(OPERAND_ROLES)
+                    .find(|(_, role)| *role == record.source_kind_str())?
+                    .0;
+                let (_, feature, joint) = joint_origins
+                    .get(&(stream, owner.scope_record_index()))
+                    .filter(|(origin, ..)| origin.names_owner(owner))?;
+                Some((role, feature, joint))
+            });
+            let bound = bound.or_else(|| operand.map(|(role, feature, _)| (role, feature)));
+            let host = owner_record
                 .and_then(|owner| hole_threads.get(&(stream, owner.scope_record_index())))
                 .and_then(|&hole| features.get(&(stream, hole)))
-                .cloned();
+                .cloned()
+                .map(Host::Hole)
+                .or_else(|| operand.map(|(_, _, joint)| Host::Joint(joint.clone())));
             let owner = match (record.owner_record_index(), bound) {
                 (_, Some((_, feature))) => Owner::Feature(feature.clone()),
                 (Some(index), None) => Owner::Unresolved(index),
@@ -274,7 +337,7 @@ pub(crate) fn read(
                 id: crate::record_ids::neutral_parameter_id(record),
                 record: record.id.clone(),
                 owner,
-                ordinal: bound.map_or(record.source_ordinal, |(owner, _)| owner.local_ordinal()),
+                ordinal: bound.map_or(record.source_ordinal, |(ordinal, _)| ordinal),
                 name: record.name().to_owned(),
                 expression: record.expression().to_owned(),
                 value,
@@ -288,7 +351,7 @@ pub(crate) fn read(
                 dependencies: Vec::new(),
                 role: (record.kind() != DesignParameterKind::User)
                     .then(|| record.source_kind_str().to_owned()),
-                hole,
+                host,
                 comment: record.comment().map(str::to_owned),
                 driven: driven.then(|| Driven {
                     measured: reading.and_then(|reading| reading.measured),
@@ -349,6 +412,53 @@ fn hole_threads(scopes: &[DesignParameterScope]) -> HashMap<(&str, u32), u32> {
         .filter_map(|((stream, hole), threads)| match threads[..] {
             [thread] => Some(((stream, thread), hole)),
             _ => None,
+        })
+        .collect()
+}
+
+/// The `Assemble` record that names each `JointOrigin` scope of its stream by
+/// an operand frame or as its datum envelope, where no other joint scope names
+/// it, by the stream and the `JointOrigin` scope.
+fn operand_origins(scopes: &[DesignParameterScope]) -> Vec<((&str, &DesignParameterScope), u32)> {
+    let mut joints = HashMap::<(&str, u32), HashMap<u32, DesignFeatureKind>>::new();
+    for joint in scopes {
+        let (Some(stream), Some(alignment)) =
+            (native_stream(&joint.id), joint.assembly_alignment())
+        else {
+            continue;
+        };
+        let named = alignment
+            .operand_frames()
+            .into_iter()
+            .flatten()
+            .map(|frame| frame.reference_record_index)
+            .chain(
+                alignment
+                    .additional_members
+                    .iter()
+                    .map(|member| member.frame.reference_record_index),
+            )
+            .chain(alignment.joint_origin_scope_record_index());
+        for origin in named {
+            joints
+                .entry((stream, origin))
+                .or_default()
+                .insert(joint.record_index, joint.kind());
+        }
+    }
+    scopes
+        .iter()
+        .filter(|scope| scope.kind() == DesignFeatureKind::JointOrigin)
+        .filter_map(|origin| {
+            let stream = native_stream(&origin.id)?;
+            let joints = joints.get(&(stream, origin.record_index))?;
+            let mut joints = joints.iter();
+            match (joints.next(), joints.next()) {
+                (Some((&joint, DesignFeatureKind::Assemble)), None) => {
+                    Some(((stream, origin), joint))
+                }
+                _ => None,
+            }
         })
         .collect()
 }

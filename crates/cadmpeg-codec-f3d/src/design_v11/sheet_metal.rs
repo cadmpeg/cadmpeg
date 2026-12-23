@@ -28,7 +28,7 @@ use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};
 use super::records::Records;
-use super::{read, selections};
+use super::{pattern, read, selections};
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::feature::sheet_metal::contour::{
@@ -338,6 +338,20 @@ pub(super) fn face(source: &mut Source<'_>) -> FeatureOperation {
     )
 }
 
+/// The stored role of the offset of a height up to an object. A flange that
+/// owns this parameter does not use its `FlangeHeight`.
+const TO_OBJECT_OFFSET: &str = "ToObjectOffset";
+
+fn height_offset(owner: u32, source: &mut Source<'_>) -> Option<Dimension<Length>> {
+    let offset = source.scalar(owner, Quantity::LENGTH, |value| {
+        Length::new(value * MM_PER_CM)
+    });
+    if offset.is_none() {
+        source.unstated("the offset of the height");
+    }
+    offset
+}
+
 /// What an Edge Flange scope stores, whichever of its two frames holds it.
 struct EdgeFlange<'a> {
     edges: Vec<u32>,
@@ -351,6 +365,9 @@ struct EdgeFlange<'a> {
     datum: Option<DesignSheetMetalHeightDatum>,
     position: Option<DesignBendPosition>,
     settings: Option<u32>,
+    /// The target group and the offset owner of a height up to an object.
+    height_target: Option<(u32, u32)>,
+    flipped: bool,
     frame: Frame<'a>,
 }
 
@@ -373,6 +390,8 @@ impl<'a> EdgeFlange<'a> {
                 datum: None,
                 position: None,
                 settings: None,
+                height_target: None,
+                flipped: false,
                 frame: Frame::Unread,
             },
             DesignEdgeFlangeScope::Legacy(stored) => Self::classed(stored, class),
@@ -402,6 +421,8 @@ impl<'a> EdgeFlange<'a> {
             datum: Some(stored.height_datum),
             position: Some(stored.bend_position),
             settings: Some(stored.settings_record_index),
+            height_target: None,
+            flipped: false,
             frame: Frame::Classed(stored),
         }
     }
@@ -426,6 +447,9 @@ impl<'a> EdgeFlange<'a> {
             datum: value(&stored.height_datum).map(DesignSheetMetalHeightDatum::from_code),
             position: value(&stored.bend_position).map(DesignBendPosition::from_code),
             settings: value(&stored.settings),
+            height_target: value(&stored.height_target_group)
+                .zip(value(&stored.height_offset_owner)),
+            flipped: stored.flipped.as_ref().is_some_and(|field| field.value),
             frame: Frame::References(&stored.edges),
         }
     }
@@ -440,14 +464,33 @@ impl<'a> EdgeFlange<'a> {
             {
                 let target =
                     source.records([target_operand_record_index], "the target of the height");
-                let offset = source.scalar(offset_owner_record_index, Quantity::LENGTH, |value| {
-                    Length::new(value * MM_PER_CM)
-                });
-                if offset.is_none() {
-                    source.unstated("the offset of the height");
-                }
+                let offset = height_offset(offset_owner_record_index, source);
                 return Some(FlangeHeight::UpTo { target, offset });
             }
+        }
+        if let Some((target_group, offset_owner)) = self.height_target {
+            let other_group = source
+                .read
+                .group_at(source.scope, target_group)
+                .is_some_and(|group| group.role() != DesignOperandRole::ROLE_0X21);
+            let other_owner = source
+                .owner(offset_owner, &ValueKind::Quantity(Quantity::LENGTH))
+                .is_some_and(|parameter| !pattern::has_role(parameter, TO_OBJECT_OFFSET));
+            if other_group || other_owner {
+                source.unstated("the height");
+                return None;
+            }
+            let target = source.listed([target_group], "the target of the height");
+            let offset = height_offset(offset_owner, source);
+            return Some(FlangeHeight::UpTo { target, offset });
+        }
+        if matches!(self.frame, Frame::Unread)
+            && source
+                .role(TO_OBJECT_OFFSET, &ValueKind::Quantity(Quantity::LENGTH))
+                .is_some()
+        {
+            source.unstated("the height");
+            return None;
         }
         let height = match self.height {
             Some(record) => length(record, source),
@@ -670,10 +713,35 @@ pub(super) fn edge_flange(
     if stored.unread_edge && !stored.edges.is_empty() {
         source.unstated("an edge of the flange");
     }
+    if stored.flipped {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:flange_flipped"),
+            NativeOption::Bool(Dimension::Literal(true)),
+        );
+        source.unstated("the flipped side of the wall");
+    }
     let height = stored.height(source);
     let angle = stored.angle(source);
     let width = stored.width(&mut native_options, source);
     let height_datum = match stored.datum {
+        // The datum measures a distance. It has no typed form beside another height.
+        Some(datum) if !matches!(height, Some(FlangeHeight::Distance(_))) => {
+            let code = match datum {
+                DesignSheetMetalHeightDatum::InnerFaces => 1,
+                DesignSheetMetalHeightDatum::OuterFaces => 2,
+                DesignSheetMetalHeightDatum::Unknown(code) => {
+                    if code != 3 {
+                        source.unstated("the height datum");
+                    }
+                    code
+                }
+            };
+            native_options.insert(
+                cadmpeg_ir::codec_name!("f3d:height_datum"),
+                NativeOption::Integer(Dimension::Literal(i64::from(code))),
+            );
+            None
+        }
         Some(DesignSheetMetalHeightDatum::InnerFaces) => Some(HeightDatum::InnerSharp),
         Some(DesignSheetMetalHeightDatum::OuterFaces) => Some(HeightDatum::OuterSharp),
         Some(DesignSheetMetalHeightDatum::Unknown(3)) => {
