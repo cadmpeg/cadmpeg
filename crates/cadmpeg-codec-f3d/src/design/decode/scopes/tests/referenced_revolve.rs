@@ -429,14 +429,14 @@ fn a_new_body_frame_grows_with_its_result_body_nodes() {
             payload_length: Some(length),
             ..Fixture::marked()
         };
-        assert_eq!(fixture.decode_with_loss(), (Some(one.clone()), None));
+        assert_eq!(fixture.decode_with_loss(), (Some(one), None));
         let second_reference = Fixture {
             second_reference: Some(56),
             payload_length: Some(length + 10),
             ..fixture.clone()
         };
         let (construction, loss) = second_reference.decode_with_loss();
-        assert_eq!(construction, Some(one.clone()));
+        assert_eq!(construction, Some(one));
         let loss = loss.expect("second tail reference loss");
         assert!(loss.message.contains(&format!("{}-byte", length + 10)));
         // A count that differs from the frame length, and another operation.
