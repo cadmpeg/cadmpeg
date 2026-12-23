@@ -1283,8 +1283,8 @@ mod tests {
         for (version, lead) in [
             (current + 1, plain),
             (current, &zeros[..14]),
-            (current, &zeros),
-            (current, &text),
+            (current, &zeros[..]),
+            (current, &text[..]),
         ] {
             let read = guids(node, version, lead, &other);
             assert_eq!(read, (None, None), "{version} {lead:?}");
