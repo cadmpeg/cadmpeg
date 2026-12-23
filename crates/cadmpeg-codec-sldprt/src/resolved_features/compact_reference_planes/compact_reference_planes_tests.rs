@@ -108,3 +108,32 @@ fn principal_top_uses_positive_y_normal() {
         )
     );
 }
+
+/// A Front record can turn the plane's axes about its normal: the sketch's
+/// u-axis is then not the model X axis. It names no Front fallback.
+#[test]
+fn a_turned_front_record_gives_the_sketch_axes() {
+    // Columns: u = +Y, v = -X, n = +Z.
+    let turned = [0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    let record = principal_record_bytes(3, turned, Second::None);
+    let index = CompactReferencePlaneIndex::new(&record);
+    let placement = index
+        .principal_profile_plane(0, record.len())
+        .expect("a Front record");
+    assert_eq!(placement.plane, PrincipalPlane::Front);
+    assert_eq!(
+        placement.frame,
+        (
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(0.0, 1.0, 0.0),
+        )
+    );
+    assert!(!placement.axes_assumed);
+    assert_eq!(index.preserved_principal_fallback(0, record.len()), None);
+    // A matrix whose normal is not the Front normal is no Front record.
+    let top = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0];
+    let record = principal_record_bytes(3, top, Second::None);
+    let index = CompactReferencePlaneIndex::new(&record);
+    assert_eq!(index.principal_profile_plane(0, record.len()), None);
+}
