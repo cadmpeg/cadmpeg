@@ -141,14 +141,15 @@ Compare feature parameters and evaluated connector frames after each change.
 Note: Limit rows are visible by mate type. The remaining limit question is
 which connector end owns the bound sign. Bounds use the first-to-second
 reading and charge `assembly.mate-limits-assumed`. No captured file establishes
-an enabled bound.
+an enabled bound. Which `parameters` list applies where two lists differ is
+unproven; the decoder reads the last one under the same loss.
 
 Note: Nested frames use the part-local reading and charge
 `assembly.mate-frame-assumed`. Unresolved solved sense charges
 `assembly.mate-frame-unresolved`; a planar mate then retains its native
 response. Enabled or unclassified parameters beyond the plain mate set charge
-`assembly.mate-limits-unresolved` with their IDs. A boolean `enable` switch is
-not charged. A switch set to `false` silences the limit or offset parameters
+`assembly.mate-limits-unresolved` with their IDs under their cause. A boolean
+`enable` switch is not charged. A switch set to `false` silences the limit or offset parameters
 whose names carry its own qualifying words, and a switch with more qualifying
 words than a parameter silences that parameter. Source responses remain assets.
 
