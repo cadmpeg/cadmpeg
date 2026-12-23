@@ -3128,7 +3128,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 ### DR-4590. Senses of the motions of a motion link
 
-**Question.** In which sense does each joint of a motion link move when the direction byte is `0`, relative to its connector axes?
+**Question.** In which sense does each joint of a motion link move when the direction byte is `0`, relative to its connector axes? Does the byte at offset 101 of the 166-byte form of the relation record hold the direction, as the byte at offset 97 of the 202-byte form does?
 
 **Known.** `f3d.md` "Assembly operands" gives the relation record of a motion link, its two freedom codes, its two values and its direction byte. The decoder reads the positive sense of each motion as the sense of its joint's own axis, with a positive ratio for direction byte `0` and a negative ratio for `1`. `assembly.motion-link-direction-assumed` counts the links.
 
