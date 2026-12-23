@@ -99,16 +99,6 @@ Save a document with one feature suppressed, move the rollback position, then sa
 
 **Need.** A document from another release whose `Style Manager` declaration has another index, with and without a user reference plane. Compare the relation word with that index. Save an assembly with a user reference plane, delete that plane, and save again; compare both declaration words and compact records with a fresh base-plane assembly. Add a plane by a second construction method and compare the same fields.
 
-### DR-1021. Thin wall faces after the first
-
-**Question.** Where does a thin wall with several open faces store the faces after the first?
-
-**Known.** A thin wall stores a proxy of 881 bytes 152 bytes after the end of its function name, whatever number of faces the thin wall opens. An 827-byte proxy selects the open faces of a thin wall.
-
-**Need.** A thin wall whose volume shows two open faces, saved from the Solid Edge user interface.
-
-**Note.** The automation interface opens only the first face of a face array, so it cannot build the document.
-
 ### DR-1261. Topology proxy creating feature
 
 **Question.** Does the `CLSID_JMPart` feature identifier in a topology proxy name the feature that created the selected edge?
@@ -489,3 +479,11 @@ two separate open chains in matching and in opposing directions, and compare
 the selected material regions. Save an open protrusion with an empty side
 reference and a copy with an explicit side. Compare the side reference,
 dependent records and trimmed walls.
+
+### DR-4390. Thin wall second proxy
+
+**Question.** What does the second topology proxy of a thin wall select?
+
+**Known.** The proxy of the open faces holds one face record for each open face (section 7.5). A thin wall also stores a proxy 152 bytes after the end of its function name, whatever number of faces the thin wall opens. That proxy holds one face record. The selected face can keep its wall, so the proxy does not select an open face.
+
+**Need.** Two thin walls of one body, saved from the Solid Edge user interface, that differ only in the face that is selected first or in a face with its own thickness.

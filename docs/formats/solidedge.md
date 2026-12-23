@@ -1120,6 +1120,12 @@ these object identifiers after the end of its function name:
 Type `4` hollows the body inward by the thickness, with the open faces
 removed.
 
+The proxy of the open faces holds one face record (§7.6) for each open face.
+Its stated record count is the number of open faces. A thin wall reads each
+record as one face pick with the stored surface. The selection is not complete
+if a record does not read or the number of records differs from the stated
+count.
+
 ### 7.6 Topology proxies
 
 A `CLSID_JMTopologyProxy` object holds the geometry of the entity it selects,

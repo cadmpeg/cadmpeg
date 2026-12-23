@@ -5,10 +5,11 @@
 //! A feature whose slots do not resolve, or hold a value the specification
 //! does not state, stays unresolved and adds `feature.dressup-unread`. The
 //! edges a round or a chamfer selects carry the stored line or circle
-//! geometry and arc end points (§7.6). Every other
-//! selection is a topology proxy that the decoder does not read; it is stated
-//! as an unread selection and adds one `feature.selection-unread` note for
-//! the document. The stations of a variable-radius round read from the
+//! geometry and arc end points (§7.6), and the open faces of a thin wall carry
+//! their stored surfaces. Every other selection is a topology proxy that the
+//! decoder does not read; it is stated as an unread selection. An unread or
+//! incomplete selection adds one `feature.selection-unread` note for the
+//! document. The stations of a variable-radius round read from the
 //! proxies of its vertices. Stored lengths are metres and stored angles are
 //! radians; the design states millimetres, except the thread diameters, which
 //! are stored in millimetres.
@@ -47,7 +48,9 @@ use crate::layout::{
     chamfer_slots, hole_2d, hole_prop_data, hole_slots, hole_thread, thin_wall_slots,
 };
 use crate::loss::SolidEdgeLossCode;
-use crate::proxy::{edge_line, edge_selection, selects_several_edges, vertex_point};
+use crate::proxy::{
+    edge_line, edge_selection, face_selection, selects_several_edges, vertex_point,
+};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profile_members, sketch_id, HOLE_2D_CLASS, PROFILE_AFTER_NAME_SHORT};
 
@@ -749,8 +752,7 @@ fn chamfer(
     })
 }
 
-/// The thin wall of a `JMThinwallAssocFunctionNew` feature (§7.5). The open
-/// faces are stored as a topology proxy that is not read.
+/// The thin wall of a `JMThinwallAssocFunctionNew` feature (§7.5).
 fn thinwall(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -777,13 +779,19 @@ fn thinwall(
         "wall thickness",
     )?
     .ok_or_else(|| "the thickness slot names no object".to_owned())?;
-    if !is_proxy(cluster, types, object, end, THINWALL_FACES_AFTER_NAME) {
-        return Err("the open-face slot names no topology proxy".to_owned());
-    }
+    let proxy = proxy_at(
+        cluster,
+        types,
+        object,
+        end,
+        THINWALL_FACES_AFTER_NAME,
+        "open-face",
+    )?;
+    let (removed, stated) = face_selection(&proxy);
     Ok(Read {
         operation: FeatureOperation::Shell(Box::new(ShellFeature {
             bodies: None,
-            removed: unread(),
+            removed,
             thickness: Some(Thickness::OneSide {
                 value: Some(length(thickness, "wall thickness")?),
                 side: Some(WallSide::Inside),
@@ -794,7 +802,7 @@ fn thinwall(
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         })),
-        selection_unread: true,
+        selection_unread: !stated,
         thread_unread: false,
         thread_depth_assumed: false,
     })
@@ -870,8 +878,10 @@ pub(crate) fn project(
                     )));
                 }
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                    let face_unread = read.selection_unread
+                        && matches!(read.operation, FeatureOperation::Shell(_));
                     feature.definition.operation = read.operation;
-                    if read.thread_unread {
+                    if read.thread_unread || face_unread {
                         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                     }
                     selections += usize::from(read.selection_unread);
