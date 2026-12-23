@@ -131,20 +131,78 @@ fn a_path_to_another_target_type_does_not_take_owners_from_its_chain() {
     assert!(super::super::super::component_path_pose(&body, None).is_some());
 }
 
-/// A document that merges no member, with one placement at 7 cm that states
-/// no owner and one own path at 12 cm.
-fn document(chain: &[u64]) -> Vec<u8> {
-    let mut placement = super::super::occurrence_record_with_serializer_magic(
+#[test]
+fn a_legacy_chain_record_names_the_target_entity_and_the_identity_of_its_placement() {
+    let frame = crate::test_support::legacy_attributed_external_placement(ROLE, false, None);
+    let record = |entity: u64, identity: u64| {
+        let mut target = legacy_target();
+        target[1..9].copy_from_slice(&entity.to_le_bytes());
+        target[10..18].copy_from_slice(&identity.to_le_bytes());
+        component_path(
+            11,
+            [target, local_reference(PLACEMENT)],
+            &[local_reference(20), local_reference(PLACEMENT)],
+            Some(translation(12.0)),
+            false,
+        )
+    };
+    for (entity, identity, named) in [
+        (3, IDENTITY, true),
+        (4, IDENTITY, false),
+        (3, IDENTITY + 1, false),
+    ] {
+        let body = record(entity, identity);
+        let pose = super::super::super::owned_component_path_pose(&body, None).unwrap();
+        assert_eq!(pose.names(ROLE, &frame), named, "{entity} {identity}");
+        let mut reference: crate::records::xref::XrefReference =
+            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "id": "f3d:xref:reference#0", "ordinal": 0, "from": "root.f3d",
+                "relative_path": "part.f3d", "neutron_role": ROLE, "neutron_data": ""
+            }))
+            .unwrap();
+        reference.placement_source = Some(crate::records::xref::XrefPlacementSource {
+            frame_bytes: frame.clone().into(),
+            occurrence_guid: None,
+            stream: "s".to_owned(),
+            carrier_record_index: PLACEMENT,
+            owner: None,
+        });
+        reference.owned_poses = vec![crate::records::xref::XrefOwnedPose {
+            carrier_record_index: pose.carrier_record_index,
+            frame_bytes: body.into(),
+            owner_record_indices: pose.owner_record_indices,
+            transform: pose.transform.map(|rows| rows.try_into().unwrap()),
+        }];
+        assert_eq!(super::super::super::owned_poses_match(&reference), named);
+    }
+}
+
+/// A placement at 7 cm that states no owner.
+fn placement() -> Vec<u8> {
+    super::super::occurrence_record_with_serializer_magic(
         ROLE,
         PLACEMENT,
         &[1],
         Some(translation(7.0)),
         Some(crate::metastream::MODERN_SERIALIZER_MAGIC),
-    );
+    )
+}
+
+/// A document that merges no member, with one placement and own paths at
+/// 12 cm, 13 cm and so on with these chains.
+fn document(mut placement: Vec<u8>, chains: &[&[u64]]) -> Vec<u8> {
     placement[4..7].copy_from_slice(b"256");
-    let path_at = u64_from_index(placement.len());
     let mut bulk = placement;
-    bulk.extend(own_path(11, ROLE, PLACEMENT, chain, translation(12.0)));
+    let mut records = vec![(PLACEMENT, 0)];
+    for (record, chain) in (11_u32..).zip(chains) {
+        records.push((u64::from(record), u64_from_index(bulk.len())));
+        let pose = translation(f64::from(record) + 1.0);
+        bulk.extend(own_path(u64::from(record), ROLE, PLACEMENT, chain, pose));
+    }
+    let paths = records[1..]
+        .iter()
+        .map(|(record, _)| *record)
+        .collect::<Vec<_>>();
     let meta = design_metastream_with_records(
         &[
             (
@@ -159,10 +217,10 @@ fn document(chain: &[u64]) -> Vec<u8> {
                 "",
                 0,
                 "CommonData",
-                &[11],
+                paths.as_slice(),
             ),
         ],
-        &[(PLACEMENT, 0), (11, path_at)],
+        &records,
     );
     let properties = br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
     let mut framed = u32::try_from(properties.len())
@@ -193,32 +251,65 @@ fn document(chain: &[u64]) -> Vec<u8> {
 }
 
 #[test]
-fn a_document_without_members_reports_an_own_path_that_reaches_no_instance() {
-    for (chain, unreached) in [(&[20, PLACEMENT][..], 1), (&[PLACEMENT], 0)] {
+fn a_document_without_members_places_a_placement_without_owner_by_its_own_path() {
+    for (chain, chained) in [(&[20, PLACEMENT][..], true), (&[PLACEMENT], false)] {
+        let bytes = document(placement(), &[chain]);
         let decoded = F3dCodec
-            .decode(&mut Cursor::new(document(chain)), &DecodeOptions::default())
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .unwrap();
         let native = f3d_native(decoded.ir());
         let [reference] = native.xref_references.as_slice() else {
             panic!("one reference");
         };
         assert!(reference.placement_source.as_ref().unwrap().owner.is_none());
-        assert_eq!(reference.owned_poses.len(), unreached);
-        assert_eq!(reference.current_pose.is_none(), unreached == 1);
+        assert_eq!(reference.owned_poses.len(), usize::from(chained));
+        assert_eq!(reference.current_pose.is_none(), chained);
         // The placement states no owner, so the occurrence is at the root and
         // the pose is a world pose for either chain.
         let [occurrence] = decoded.ir().model.occurrences.as_slice() else {
             panic!("one occurrence");
         };
         assert!((occurrence.transform.unwrap().rows()[0][3] - 120.0).abs() < 1e-9);
+        assert!(!decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::XrefOwnedPoseNative.kind()));
+    }
+}
+
+#[test]
+fn a_compact_placement_that_no_own_path_places_reports_its_insertion_frame() {
+    // Of two owner chains without a known owner none is selected.
+    for (chains, unstated) in [
+        (&[&[20, PLACEMENT][..]][..], 0),
+        (&[&[20, PLACEMENT], &[21, PLACEMENT]], 1),
+    ] {
+        let compact = super::super::compact_legacy_placement::compact_record(
+            PLACEMENT,
+            1,
+            Some(translation(7.0)),
+        );
+        let decoded = F3dCodec
+            .decode(
+                &mut Cursor::new(document(compact, chains)),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        let [occurrence] = decoded.ir().model.occurrences.as_slice() else {
+            panic!("one occurrence");
+        };
+        let x = if unstated == 0 { 120.0 } else { 70.0 };
+        assert!((occurrence.transform.unwrap().rows()[0][3] - x).abs() < 1e-9);
         assert_eq!(
             decoded
                 .report()
                 .losses
                 .iter()
-                .filter(|loss| loss.code == F3dLossCode::XrefOwnedPoseNative.kind())
+                .filter(|loss| loss.code == F3dLossCode::XrefPlacementPoseUnstated.kind())
                 .count(),
-            unreached
+            unstated,
+            "{chains:?}"
         );
     }
 }

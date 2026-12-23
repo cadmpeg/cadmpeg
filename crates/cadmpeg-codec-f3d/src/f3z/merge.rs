@@ -1492,9 +1492,9 @@ fn places_before_operation_tables(reference: &XrefReference) -> bool {
         })
 }
 
-/// The reference without the own poses that name every owner of an instance
-/// and match none of the `instances`, which are given by their owners,
-/// innermost first.
+/// The reference without the own poses whose chain names every owner of an
+/// instance and matches none of the `instances`, which are given by their
+/// complete owner lists, innermost first.
 fn without_superseded(
     reference: &XrefReference,
     instances: impl FnOnce() -> Vec<Vec<u64>>,
@@ -1650,6 +1650,22 @@ fn place_contained_poses_in_members_cached(
     });
     let children = &pose_index.children;
     let local_root = |id: &str| crate::ids::member_key(id).is_none();
+    // Whether every owner of an instance below the root occurrence or the
+    // boundary has a record.
+    let lists_every_owner = |instance: usize, listed: usize| {
+        let mut at = parent_of(instance);
+        for _ in 0..listed {
+            at = at.and_then(parent_of);
+        }
+        at.filter(|at| Some(*at) != boundary_index)
+            .is_none_or(|at| {
+                ir.model
+                    .occurrences
+                    .get(at)
+                    .is_some_and(|occurrence| occurrence.native_ref.is_none())
+                    && parent_of(at).is_none_or(|parent| Some(parent) == boundary_index)
+            })
+    };
     let owners_of = |instance: usize| {
         let mut owners = Vec::new();
         let mut at = parent_of(instance);
@@ -1701,13 +1717,26 @@ fn place_contained_poses_in_members_cached(
         .references
         .iter()
         .map(|reference| {
+            let mut at_root = false;
             let current = without_superseded(reference, || {
                 instances_of(reference)
-                    .iter()
-                    .map(|&instance| owners_of(instance))
+                    .into_iter()
+                    .filter_map(|instance| {
+                        let owners = owners_of(instance);
+                        let complete = lists_every_owner(instance, owners.len());
+                        at_root |= complete
+                            && owners.is_empty()
+                            && crate::xref_compose::stands_at_chain_pose(
+                                reference,
+                                ir.model.occurrences[instance].transform,
+                            );
+                        complete.then_some(owners)
+                    })
                     .collect()
             });
-            superseded += reference.owned_poses.len() - current.owned_poses.len();
+            // The only chain can place its occurrence at the document root.
+            let removed = reference.owned_poses.len() - current.owned_poses.len();
+            superseded += removed.saturating_sub(usize::from(at_root));
             current
         })
         .collect::<Vec<_>>();

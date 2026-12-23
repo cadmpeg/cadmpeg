@@ -512,6 +512,80 @@ fn rigid_group_respects_explicit_poses_suppression_and_non_rigid_groups() {
     }
 }
 
+#[test]
+fn an_own_path_keeps_its_world_pose_when_a_rigid_group_places_its_owner() {
+    let ctx = service_decode_context();
+    let part = crate::xref::document_definition_id("part.f3d");
+    let container = def_id("container");
+    let mut root = ProductDefinition::new(def_id("root"), Storage::Embedded);
+    root.occurrences = vec![occ_id("container")];
+    let mut holder = ProductDefinition::new(container.clone(), Storage::Embedded);
+    holder.occurrences = vec![occ_id("xref-0"), occ_id("xref-1")];
+    let mut ir = CadIr::empty();
+    ir.model.product_definitions = vec![root, holder];
+    let carrier = local_carrier(10, false);
+    let mut own = xref_record(0, false);
+    let mut plain = xref_record(1, false);
+    plain.transform = Some(translate(3.0, 0.0, 0.0).rows().try_into().unwrap());
+    own.owned_poses = vec![crate::test_support::own_path_fixture::own_pose(
+        90,
+        "role",
+        500,
+        &[10, 500],
+        translate(6.0, 0.0, 0.0).rows(),
+    )];
+    ir.model.occurrences = vec![
+        Occurrence::new(occ_id("container"), container, Some(Transform::identity())),
+        Occurrence::new(occ_id("xref-0"), part.clone(), Some(Transform::identity())),
+        Occurrence::new(occ_id("xref-1"), part, Some(translate(30.0, 0.0, 0.0))),
+    ];
+    for (occurrence, record) in
+        ir.model
+            .occurrences
+            .iter_mut()
+            .zip([&carrier.id, &own.id, &plain.id])
+    {
+        occurrence.native_ref = cadmpeg_ir::native::native_record_id(record);
+    }
+    let scope_id = format!("{STREAM}:design-parameter-scope#100");
+    let namespace = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
+    namespace
+        .set_arena(
+            &ctx,
+            "design_parameter_scopes",
+            &[rigid_scope(&scope_id, None)],
+        )
+        .unwrap();
+    namespace
+        .set_arena(&ctx, "design_component_occurrences", &[carrier])
+        .unwrap();
+    namespace
+        .set_arena(&ctx, "xref_references", &[own, plain])
+        .unwrap();
+    let frame = rotate_z_90_at(10.0, 20.0, 30.0);
+    let anchor = connector(Operand::root(super::ZERO_GUID.into(), Vec::new()), frame);
+    let joints = group(
+        &scope_id,
+        &anchor,
+        &[member("container", Transform::identity())],
+    );
+    crate::xref_compose::own_path::place_with_rigid_groups(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &mut ir,
+        &joints,
+        BTreeSet::new(),
+        &mut Vec::new(),
+    )
+    .unwrap();
+    let local = |at: usize| ir.model.occurrences[at].transform.unwrap();
+    assert_transform_close(local(0), frame);
+    // The own path states 60 mm in the root component.
+    assert_transform_close(frame.compose(local(1)).unwrap(), translate(60.0, 0.0, 0.0));
+    // A placement without a path follows its owner.
+    assert_transform_close(local(2), translate(30.0, 0.0, 0.0));
+}
+
 /// A root that places the parts `a` and `b` and a linked holder of `child`,
 /// with one active rigid group scope.
 fn linked_group(linked: ProductDefinitionId, holder: Transform) -> (CadIr, String) {

@@ -21,6 +21,22 @@ fn chained(record: u64, owners: &[u64], x_cm: f64) -> XrefOwnedPose {
     own_pose(record, ROLE, 8506, &chain, translation(x_cm, 4.0, 0.0))
 }
 
+/// The own-path pass of a document that merges no member.
+fn place_without_members(
+    ir: &mut cadmpeg_ir::CadIr,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    crate::xref_compose::own_path::place_with_rigid_groups(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        ir,
+        &[],
+        BTreeSet::new(),
+        losses,
+    )
+    .unwrap();
+}
+
 fn x_of(transform: cadmpeg_ir::transform::Transform) -> f64 {
     transform.rows()[0][3]
 }
@@ -124,7 +140,7 @@ fn assert_two_chains_place_two_instances(merged: bool) {
     });
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut losses = Vec::new();
-    let protected = if merged {
+    if merged {
         let table = crate::xref::XrefTable {
             references: vec![reference],
             ..Default::default()
@@ -140,12 +156,10 @@ fn assert_two_chains_place_two_instances(merged: bool) {
             None,
         )
         .unwrap();
-        protected
+        assert_eq!(protected.len(), 2);
     } else {
-        let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
-        crate::xref_compose::own_path::place(&ctx, token, &mut ir, BTreeSet::new(), &mut losses)
-            .unwrap()
-    };
+        place_without_members(&mut ir, &mut losses);
+    }
     let x = |id: &str| {
         let row = ir
             .model
@@ -156,7 +170,6 @@ fn assert_two_chains_place_two_instances(merged: bool) {
     };
     assert!((x("f3d:model:occurrence#owner:xref-0-0") - 195.0).abs() < 1e-9);
     assert!((x("f3d:model:occurrence#second:xref-0-0") - 250.0).abs() < 1e-9);
-    assert_eq!(protected.len(), 2);
     let codes = losses.iter().map(|loss| &loss.code).collect::<Vec<_>>();
     assert_eq!(codes, [&F3dLossCode::XrefOwnedPose.kind()]);
 }
@@ -172,14 +185,7 @@ fn a_document_without_members_takes_own_poses_and_leaves_contained_poses() {
         native.xref_references = vec![reference];
     });
     let mut losses = Vec::new();
-    crate::xref_compose::own_path::place(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        &mut ir,
-        BTreeSet::new(),
-        &mut losses,
-    )
-    .unwrap();
+    place_without_members(&mut ir, &mut losses);
     assert!((x_of(ir.model.occurrences[3].transform.unwrap()) - 195.0).abs() < 1e-9);
     let codes = losses.iter().map(|loss| &loss.code).collect::<Vec<_>>();
     assert_eq!(codes, [&F3dLossCode::XrefOwnedPose.kind()]);
@@ -211,17 +217,106 @@ fn a_document_without_members_selects_among_its_own_poses_as_the_merge_does() {
             native.xref_references = vec![with_owned(Vec::new(), poses)];
         });
         let mut losses = Vec::new();
-        crate::xref_compose::own_path::place(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            &mut ir,
-            BTreeSet::new(),
-            &mut losses,
-        )
-        .unwrap();
+        place_without_members(&mut ir, &mut losses);
         assert!((x_of(ir.model.occurrences[3].transform.unwrap()) - x).abs() < 1e-9);
         let found = losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>();
         assert_eq!(found, codes);
+    }
+}
+
+#[test]
+fn a_chain_places_no_instance_whose_owners_are_not_all_known() {
+    // Owner 9300 has no record, so the chain of the instance is not known to be
+    // [9222, 8506].
+    for (merged, known) in [(true, true), (true, false), (false, true), (false, false)] {
+        let chain = if known { &[9300, 9222][..] } else { &[9222] };
+        let reference = with_owned(Vec::new(), vec![chained(11, chain, 20.0)]);
+        let mut ir = placed_reference_edit(with_owned(Vec::new(), Vec::new()), 10.0, |_, _| {}).0;
+        crate::test_support::native_fixture::update_f3d_native(&mut ir, |native| {
+            native.xref_references = vec![reference.clone()];
+            if !known {
+                native
+                    .design_component_occurrences
+                    .retain(|carrier| carrier.record_index != 9300);
+            }
+        });
+        let mut losses = Vec::new();
+        if merged {
+            super::super::super::place_contained_poses_with_protected(
+                &cadmpeg_core::decode::test_support::service_decode_context(),
+                &mut ir,
+                &crate::xref::XrefTable {
+                    references: vec![reference],
+                    ..Default::default()
+                },
+                &mut losses,
+                &mut BTreeSet::new(),
+                super::super::super::ContainedPass::Ordered,
+                None,
+            )
+            .unwrap();
+        } else {
+            place_without_members(&mut ir, &mut losses);
+        }
+        let (x, loss) = if known {
+            (195.0, F3dLossCode::XrefOwnedPose)
+        } else {
+            (10.0, F3dLossCode::XrefOwnedPoseNative)
+        };
+        assert!((x_of(ir.model.occurrences[3].transform.unwrap()) - x).abs() < 1e-9);
+        let codes = losses.iter().map(|loss| &loss.code).collect::<Vec<_>>();
+        assert_eq!(codes, [&loss.kind()], "{merged} {known}");
+    }
+}
+
+#[test]
+fn a_chain_that_places_its_occurrence_at_the_document_root_is_not_native() {
+    // The chain's pose is x = 200 mm. An occurrence at another pose does not
+    // take it.
+    for merged in [false, true] {
+        for (stored, native) in [(200.0, false), (10.0, true)] {
+            let reference = with_owned(Vec::new(), vec![chained(11, &[9222], 20.0)]);
+            let mut ir =
+                placed_reference_edit(with_owned(Vec::new(), Vec::new()), stored, |ir, parents| {
+                    parents[3].1 = None;
+                    if !native {
+                        ir.model.occurrences[3].transform = Some(
+                            crate::design::components::neutral_transform(translation(
+                                20.0, 4.0, 0.0,
+                            ))
+                            .unwrap(),
+                        );
+                    }
+                })
+                .0;
+            crate::test_support::native_fixture::update_f3d_native(&mut ir, |f3d| {
+                f3d.xref_references = vec![reference.clone()];
+            });
+            let before = ir.model.occurrences.clone();
+            let mut losses = Vec::new();
+            if merged {
+                super::super::super::place_contained_poses_with_protected(
+                    &cadmpeg_core::decode::test_support::service_decode_context(),
+                    &mut ir,
+                    &crate::xref::XrefTable {
+                        references: vec![reference],
+                        ..Default::default()
+                    },
+                    &mut losses,
+                    &mut BTreeSet::new(),
+                    super::super::super::ContainedPass::Ordered,
+                    None,
+                )
+                .unwrap();
+            } else {
+                place_without_members(&mut ir, &mut losses);
+            }
+            assert_eq!(ir.model.occurrences, before);
+            let found = losses
+                .iter()
+                .any(|loss| loss.code == F3dLossCode::XrefOwnedPoseNative.kind());
+            assert_eq!(found, native, "merged {merged}");
+        }
     }
 }
 

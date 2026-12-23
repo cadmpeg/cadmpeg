@@ -14,7 +14,7 @@ use cadmpeg_ir::transform::Transform;
 use crate::design::components::{neutral_transform, LocalComponentSources};
 use crate::loss::F3dLossCode;
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
-use crate::records::xref::{XrefPlacementTransform, XrefReference};
+use crate::records::xref::{XrefOwnedPose, XrefPlacementTransform, XrefReference};
 use crate::xref::{
     contained_pose_is_nested, design_for, document_definition_id, document_identity, XrefTable,
     IDENTITY_ROWS,
@@ -116,7 +116,18 @@ pub(crate) fn project_occurrences(
             .as_ref()
             .and_then(|source| source.owner.as_ref().map(|owner| (source, owner)));
         let Some((source, owner)) = owner else {
-            let pose = current_pose(reference).or_else(|| only_chain_pose(reference));
+            // Several placement-alone chains select none and are already reported.
+            let ambiguous = reference.placement_source.as_ref().is_some_and(|source| {
+                table
+                    .ambiguous_current_poses
+                    .iter()
+                    .any(|(placement, _)| *placement == source.carrier_record_index)
+            });
+            let pose = if ambiguous {
+                None
+            } else {
+                selected_root_pose(reference, RootOwner::Unstated, &mut projection.losses)
+            };
             let occurrence = place_at(occurrence, pose, &mut current_poses)?;
             projection.placements.push((occurrence.id.clone(), None));
             projection.occurrences.push(occurrence);
@@ -146,7 +157,11 @@ pub(crate) fn project_occurrences(
             .get(&(source.stream.as_str(), owner.target))
             .filter(|_| unique);
         let Some(parents) = parents else {
-            if let Some(pose) = current_pose(reference).or_else(|| only_chain_pose(reference)) {
+            let pose = selected_root_pose(reference, RootOwner::Unresolved, &mut projection.losses);
+            if let Some(pose) = pose {
+                if reference.current_pose.is_some() && chain_poses(reference).next().is_some() {
+                    native_poses += 1;
+                }
                 projection.losses.push(F3dLossCode::XrefOwnerUnresolved.note(format!(
                     "external occurrence carrier {} in {}: local owner {} has no unique instantiated component; the decoded world carrier places the occurrence at the document root",
                     source.carrier_record_index, source.stream, owner.target
@@ -230,14 +245,63 @@ fn current_pose(reference: &XrefReference) -> Option<[[f64; 4]; 4]> {
     Some(pose_rows(pose.transform))
 }
 
-/// The pose of the only own component path whose closing chain names owners.
-fn only_chain_pose(reference: &XrefReference) -> Option<[[f64; 4]; 4]> {
-    let mut poses = reference
+/// The own component paths whose closing chain names owners.
+fn chain_poses(reference: &XrefReference) -> impl Iterator<Item = &XrefOwnedPose> {
+    reference
         .owned_poses
         .iter()
-        .filter(|pose| crate::xref::owned_path_states_chain(&pose.frame_bytes));
-    let pose = poses.next()?;
-    poses.next().is_none().then(|| pose_rows(pose.transform))
+        .filter(|pose| crate::xref::owned_path_states_chain(&pose.frame_bytes))
+}
+
+/// What a placement at the document root states about its owner.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RootOwner {
+    /// The placement states an owner that has no unique instance.
+    Unresolved,
+    Unstated,
+}
+
+/// The pose that the two-element component paths give an occurrence that stands
+/// at the document root because its owner is not known. Reports the carriers
+/// among which none is selected.
+fn selected_root_pose(
+    reference: &XrefReference,
+    owner: RootOwner,
+    losses: &mut Vec<LossNote>,
+) -> Option<[[f64; 4]; 4]> {
+    let mut chains = chain_poses(reference);
+    let Some(first) = chains.next() else {
+        return current_pose(reference);
+    };
+    let current = reference.current_pose.as_ref();
+    // A stated owner excludes the chain of the placement alone.
+    if chains.next().is_none() && (owner == RootOwner::Unresolved || current.is_none()) {
+        return Some(pose_rows(first.transform));
+    }
+    let carriers = current
+        .map(|pose| pose.carrier_record_index)
+        .into_iter()
+        .chain(chain_poses(reference).map(|pose| pose.carrier_record_index))
+        .collect::<Vec<_>>();
+    losses.push(F3dLossCode::XrefCurrentPoseAmbiguous.note(format!(
+        "external occurrence {} is named by component-path carriers {carriers:?} and its owner has no unique instance; it keeps its occurrence-placement matrix",
+        reference.id
+    )));
+    None
+}
+
+/// Whether an occurrence at the document root with `transform` stands at the
+/// pose of its only own component path whose chain names owners.
+pub(crate) fn stands_at_chain_pose(
+    reference: &XrefReference,
+    transform: Option<Transform>,
+) -> bool {
+    let mut chains = chain_poses(reference);
+    let (Some(pose), None) = (chains.next(), chains.next()) else {
+        return false;
+    };
+    neutral_transform(pose_rows(pose.transform))
+        .is_ok_and(|pose| pose.rows() == transform.unwrap_or_default().rows())
 }
 
 fn has_decoded_placement(reference: &XrefReference) -> bool {
@@ -321,9 +385,15 @@ pub(crate) mod operation_pose {
 
     /// The tables of each target record, and the containing chain of each instance of an
     /// occurrence record.
+    #[derive(Default)]
     struct PoseSelection<'a> {
         by_target: BTreeMap<(String, u64), Vec<TargetPathEntry<'a>>>,
         instance_paths: BTreeMap<&'a str, BTreeSet<Vec<u64>>>,
+        /// The records with an instance below an ancestor that has no
+        /// occurrence record; their path in `instance_paths` is shortened.
+        incomplete: BTreeSet<&'a str>,
+        /// The records whose own component path places them at the document root.
+        root_posed: BTreeSet<&'a str>,
     }
 
     impl PoseSelection<'_> {
@@ -331,13 +401,15 @@ pub(crate) mod operation_pose {
         /// A carrier whose chain is not the present chain of an instance is
         /// superseded.
         fn own_path_places(&self, reference: &XrefReference) -> bool {
-            let Some(chains) = self.instance_paths.get(reference.id.as_str()) else {
-                return reference.current_pose.is_some() || !reference.owned_poses.is_empty();
+            let id = reference.id.as_str();
+            let chains = match self.instance_paths.get(id) {
+                Some(chains) if !self.incomplete.contains(id) => chains,
+                _ => return has_own_path(reference),
             };
             chains.iter().any(|chain| {
                 let owners = chain.iter().rev().skip(1).copied().collect::<Vec<_>>();
                 if owners.is_empty() {
-                    return reference.current_pose.is_some();
+                    return self.root_posed.contains(id);
                 }
                 reference
                     .owned_poses
@@ -346,16 +418,17 @@ pub(crate) mod operation_pose {
             })
         }
 
-        /// The one table that fits every instance of the occurrence `id`.
+        /// The one table that fits every instance of the occurrence `id`. With
+        /// `exact`, its path is the complete chain of every instance.
         fn pose(
             &self,
             id: &str,
-            stream: &str,
-            target: u64,
+            (stream, target): (&str, u64),
+            exact: bool,
             losses: &mut Vec<LossNote>,
         ) -> Option<OperationPose> {
             let entries = self.by_target.get(&(stream.to_owned(), target))?;
-            let selected = self.select(id, entries);
+            let selected = self.select(id, entries, exact);
             let tables = entries.iter().filter(|(_, pose)| pose.is_some()).count();
             if selected.is_none() && tables != 0 {
                 losses.push(F3dLossCode::OperationPoseNative.note(format!(
@@ -369,8 +442,9 @@ pub(crate) mod operation_pose {
             &self,
             id: &str,
             entries: &[TargetPathEntry<'e>],
+            exact: bool,
         ) -> Option<&'e OperationPose> {
-            if let [(_, pose)] = entries {
+            if let ([(_, pose)], false) = (entries, exact) {
                 return *pose;
             }
             let mut selected: Option<&OperationPose> = None;
@@ -391,6 +465,11 @@ pub(crate) mod operation_pose {
         }
     }
 
+    /// Whether the document stores an own component path of the occurrence.
+    fn has_own_path(reference: &XrefReference) -> bool {
+        reference.current_pose.is_some() || !reference.owned_poses.is_empty()
+    }
+
     pub(crate) fn collect(
         ctx: &DecodeContext<'_>,
         token: NativeToken,
@@ -398,23 +477,21 @@ pub(crate) mod operation_pose {
         ir: &cadmpeg_ir::CadIr,
         losses: &mut Vec<LossNote>,
     ) -> Result<BTreeMap<String, OperationPose>, CodecError> {
-        let mut result = BTreeMap::new();
         if ctx.container_only() {
-            return Ok(result);
+            return Ok(BTreeMap::new());
         }
-        let mut matched = BTreeSet::new();
-        let mut table = read(ctx, scan)?;
+        let table = read(ctx, scan)?;
         if table.native != 0 {
             losses.push(F3dLossCode::OperationPoseNative.note(format!("{} operation table(s) have no unique admitted direct occurrence frame; they stay native", table.native)));
         }
         if table.poses.values().all(Option::is_none) {
-            return Ok(result);
+            return Ok(BTreeMap::new());
         }
         let Some(ns) = ir.native.own(token) else {
             losses.push(F3dLossCode::OperationPoseNative.note(
                 "direct operation tables have no native occurrence namespace; they stay native",
             ));
-            return Ok(result);
+            return Ok(BTreeMap::new());
         };
         let spaces = ns
             .arena_iter_as_for_decode::<crate::records::recipes::DesignComponentNamingSpace>(
@@ -425,13 +502,36 @@ pub(crate) mod operation_pose {
         let roots = crate::design::decode::components::decode_local_components(scan, &spaces)?
             .into_iter()
             .filter_map(|(stream, components)| {
-                components
-                    .root_component
-                    .filter(|root| components.roots.contains_key(root))
-                    .map(|root| (stream, root))
+                let record = components.root_component?;
+                let entity = components.roots.get(&record)?.root_entity;
+                Some((stream, RootComponent { record, entity }))
             })
             .collect();
-        bind_source_roots(&mut table, &roots, losses);
+        bind(ctx, ns, &ir.model, table, &roots, losses)
+    }
+
+    /// The component that the root instance of a Design stream places.
+    pub(crate) struct RootComponent {
+        pub(crate) record: u64,
+        pub(crate) entity: u64,
+    }
+
+    /// The operation table that poses each occurrence record.
+    pub(crate) fn bind(
+        ctx: &DecodeContext<'_>,
+        ns: &cadmpeg_ir::NativeNamespace,
+        model: &cadmpeg_ir::document::Model,
+        mut table: OperationTables,
+        roots: &BTreeMap<String, RootComponent>,
+        losses: &mut Vec<LossNote>,
+    ) -> Result<BTreeMap<String, OperationPose>, CodecError> {
+        let mut result = BTreeMap::new();
+        let mut matched = BTreeSet::new();
+        let root_records = roots
+            .iter()
+            .map(|(stream, root)| (stream.clone(), root.record))
+            .collect();
+        bind_source_roots(&mut table, &root_records, losses);
         let mut by_target: BTreeMap<(String, u64), Vec<TargetPathEntry<'_>>> = BTreeMap::new();
         for ((stream, path), pose) in &table.poses {
             if let Some(&target) = path.last() {
@@ -464,20 +564,26 @@ pub(crate) mod operation_pose {
                 occ_records.insert(r.id.as_str(), (stream, u64::from(r.record_index)));
             }
         }
-        let parents = crate::tree::parent_ids(&ir.model.product_definitions, &ir.model.occurrences);
-        let occ_index: BTreeMap<&str, usize> = ir
-            .model
+        let references = xrefs
+            .iter()
+            .map(|reference| (reference.id.as_str(), reference))
+            .collect::<BTreeMap<_, _>>();
+        let parents = crate::tree::parent_ids(&model.product_definitions, &model.occurrences);
+        let occ_index: BTreeMap<&str, usize> = model
             .occurrences
             .iter()
             .enumerate()
             .map(|(i, o)| (o.id.as_str(), i))
             .collect();
-        let mut instance_paths: BTreeMap<&str, BTreeSet<Vec<u64>>> = BTreeMap::new();
-        for o in &ir.model.occurrences {
+        let mut selection = PoseSelection {
+            by_target,
+            ..Default::default()
+        };
+        for o in &model.occurrences {
             let Some(ref_id) = o.native_ref.as_ref().map(cadmpeg_ir::ids::Identity::as_str) else {
                 continue;
             };
-            let Some(&(stream, target)) = occ_records.get(ref_id) else {
+            let Some((&ref_id, &(stream, target))) = occ_records.get_key_value(ref_id) else {
                 continue;
             };
             let mut chain = vec![target];
@@ -485,36 +591,55 @@ pub(crate) mod operation_pose {
             let mut steps = 0;
             while let Some(parent_id) = at {
                 steps += 1;
-                if steps > ir.model.occurrences.len() {
+                if steps > model.occurrences.len() {
                     break;
                 }
                 let Some(&parent_idx) = occ_index.get(parent_id.as_str()) else {
                     break;
                 };
-                let Some(parent_ref) = ir.model.occurrences[parent_idx]
+                let parent = &model.occurrences[parent_idx];
+                let record = parent
                     .native_ref
                     .as_ref()
-                    .map(cadmpeg_ir::ids::Identity::as_str)
-                else {
+                    .and_then(|id| occ_records.get(id.as_str()))
+                    .filter(|(parent_stream, _)| *parent_stream == stream);
+                let Some(&(_, parent_rec)) = record else {
+                    // The root occurrence has no record.
+                    if parent.native_ref.is_some() || parents.contains_key(parent_id) {
+                        selection.incomplete.insert(ref_id);
+                    }
                     break;
                 };
-                let Some(&(parent_stream, parent_rec)) = occ_records.get(parent_ref) else {
-                    break;
-                };
-                if parent_stream != stream {
-                    break;
-                }
                 chain.push(parent_rec);
                 at = parents.get(parent_id);
             }
+            if let (1, Some(reference)) = (chain.len(), references.get(ref_id)) {
+                let owner = reference
+                    .placement_source
+                    .as_ref()
+                    .and_then(|source| source.owner.as_ref());
+                let in_root = owner.is_some_and(|owner| {
+                    roots
+                        .get(stream)
+                        .is_some_and(|root| root.entity == owner.target)
+                });
+                let posed = if in_root || super::chain_poses(reference).next().is_none() {
+                    reference.current_pose.is_some()
+                } else {
+                    super::stands_at_chain_pose(reference, o.transform)
+                };
+                if posed {
+                    selection.root_posed.insert(ref_id);
+                }
+            }
             chain.reverse();
-            instance_paths.entry(ref_id).or_default().insert(chain);
+            selection
+                .instance_paths
+                .entry(ref_id)
+                .or_default()
+                .insert(chain);
         }
-        let selection = PoseSelection {
-            by_target,
-            instance_paths,
-        };
-        for r in xrefs {
+        for r in &xrefs {
             if let Some(source) = &r.placement_source {
                 matched.insert((source.stream.clone(), source.carrier_record_index));
             }
@@ -522,7 +647,7 @@ pub(crate) mod operation_pose {
                 .contained_poses
                 .iter()
                 .any(|pose| !contained_pose_is_nested(pose));
-            if contained || selection.own_path_places(&r) {
+            if contained || selection.own_path_places(r) {
                 if r.placement_source.as_ref().is_some_and(|s| {
                     selection
                         .by_target
@@ -532,15 +657,20 @@ pub(crate) mod operation_pose {
                 }
                 continue;
             }
-            if let Some(source) = r.placement_source {
-                if let Some(pose) =
-                    selection.pose(&r.id, &source.stream, source.carrier_record_index, losses)
-                {
-                    result.insert(r.id, pose);
+            if let Some(source) = &r.placement_source {
+                // A superseded own path shows that the occurrence moved, so a table of
+                // another chain can state the pose from before the move.
+                if let Some(pose) = selection.pose(
+                    &r.id,
+                    (&source.stream, source.carrier_record_index),
+                    has_own_path(r),
+                    losses,
+                ) {
+                    result.insert(r.id.clone(), pose);
                 }
             }
         }
-        for r in locals {
+        for r in &locals {
             let Some(stream) = crate::ids::native_stream(&r.id) else {
                 continue;
             };
@@ -554,8 +684,10 @@ pub(crate) mod operation_pose {
                 }
                 continue;
             }
-            if let Some(pose) = selection.pose(&r.id, stream, u64::from(r.record_index), losses) {
-                result.insert(r.id, pose);
+            if let Some(pose) =
+                selection.pose(&r.id, (stream, u64::from(r.record_index)), false, losses)
+            {
+                result.insert(r.id.clone(), pose);
             }
         }
         let mut reported_unmatched = BTreeSet::new();
@@ -1160,44 +1292,48 @@ pub(crate) mod operation_pose {
                 });
                 reference
             };
-            let places = |reference: &XrefReference, chains: &[&[u64]]| {
+            let places = |reference: &XrefReference, chains: &[&[u64]], incomplete: bool| {
                 PoseSelection {
                     by_target: BTreeMap::new(),
                     instance_paths: BTreeMap::from([(
                         ID,
                         chains.iter().map(|chain| chain.to_vec()).collect(),
                     )]),
+                    incomplete: incomplete.then_some(ID).into_iter().collect(),
+                    ..Default::default()
                 }
                 .own_path_places(reference)
             };
             let below: &[&[u64]] = &[&[12, 13, 10]];
-            assert!(places(&reference(&[&[12, 13, 10]], false), below));
-            assert!(!places(&reference(&[&[13, 10]], false), below));
+            assert!(places(&reference(&[&[12, 13, 10]], false), below, false));
+            assert!(!places(&reference(&[&[13, 10]], false), below, false));
+            // The chain of the instance is not known.
+            assert!(places(&reference(&[&[13, 10]], false), below, true));
             assert!(places(
                 &reference(&[&[14, 10]], false),
-                &[&[13, 10], &[14, 10]]
+                &[&[13, 10], &[14, 10]],
+                false
             ));
             // A chain that names the placement alone is a pose at the root.
-            assert!(!places(&reference(&[], true), below));
-            assert!(places(&reference(&[], true), &[&[10]]));
-            assert!(!places(&reference(&[&[12, 10]], false), &[&[10]]));
+            assert!(!places(&reference(&[], true), below, false));
         }
 
         #[test]
         fn tables_that_no_instance_set_shares_are_charged() {
             let (first, second) = (pose(20), pose(21));
             let (left, right) = ([12_u64, 10], [13_u64, 10]);
-            let select = |tables: Vec<TargetPathEntry<'_>>, chains: &[&[u64]]| {
+            let select = |tables: Vec<TargetPathEntry<'_>>, chains: &[&[u64]], exact: bool| {
                 let selection = PoseSelection {
                     by_target: BTreeMap::from([(("s".to_owned(), 10), tables)]),
                     instance_paths: BTreeMap::from([(
                         "occurrence",
                         chains.iter().map(|chain| chain.to_vec()).collect(),
                     )]),
+                    ..Default::default()
                 };
                 let mut losses = Vec::new();
                 let carrier = selection
-                    .pose("occurrence", "s", 10, &mut losses)
+                    .pose("occurrence", ("s", 10), exact, &mut losses)
                     .map(|pose| pose.carrier);
                 assert!(losses
                     .iter()
@@ -1205,19 +1341,26 @@ pub(crate) mod operation_pose {
                 (carrier, losses.len())
             };
             let both = || vec![(&left[..], Some(&first)), (&right[..], Some(&second))];
-            assert_eq!(select(both(), &[&left, &right]), (None, 1));
-            assert_eq!(select(both(), &[]), (None, 1));
-            assert_eq!(select(both(), &[&right]), (Some(21), 0));
-            assert_eq!(select(vec![(&left[..], Some(&first))], &[]), (Some(20), 0));
+            assert_eq!(select(both(), &[&left, &right], false), (None, 1));
+            assert_eq!(select(both(), &[], false), (None, 1));
+            assert_eq!(select(both(), &[&right], false), (Some(21), 0));
+            let one = || vec![(&left[..], Some(&first))];
+            assert_eq!(select(one(), &[], false), (Some(20), 0));
+            assert_eq!(select(one(), &[&right], false), (Some(20), 0));
+            // Beside a superseded own path, only a table of the present chain.
+            assert_eq!(select(one(), &[&left], true), (Some(20), 0));
+            assert_eq!(select(one(), &[&right], true), (None, 1));
+            assert_eq!(select(one(), &[&left, &right], true), (None, 1));
             assert_eq!(
                 select(
                     vec![(&left[..], None), (&right[..], Some(&second))],
-                    &[&left]
+                    &[&left],
+                    false
                 ),
                 (None, 1)
             );
             // `read` and `bind_source_roots` charge a table without a pose.
-            assert_eq!(select(vec![(&left[..], None)], &[&left]), (None, 0));
+            assert_eq!(select(vec![(&left[..], None)], &[&left], false), (None, 0));
         }
     }
 }

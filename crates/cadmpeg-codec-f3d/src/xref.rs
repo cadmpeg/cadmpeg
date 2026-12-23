@@ -72,6 +72,9 @@ pub(crate) struct XrefTable {
     /// Type-admitted placements that do not close under their generation grammar.
     pub(crate) placement_failures: Vec<OccurrencePlacementFailure>,
     pub(crate) unbound_legacy_placements: Vec<OccurrencePlacementFailure>,
+    /// The `pose_unstated` placements that a two-element component path names,
+    /// with their stream.
+    pub(crate) path_posed: Vec<(String, OccurrencePlacementFailure)>,
     /// Placements named by two or more component-path carriers, as
     /// `(placement record, carrier records)`; they keep their placement matrix.
     pub(crate) ambiguous_current_poses: Vec<(u64, Vec<u64>)>,
@@ -869,6 +872,7 @@ fn bind_occurrences(
             carriers,
             placements,
             failures,
+            path_posed,
             metadata_missing,
         } = match occurrence_records(scan, &entry.name) {
             Ok(records) => records,
@@ -879,6 +883,12 @@ fn bind_occurrences(
             }
         };
         table.placement_metadata_missing |= metadata_missing;
+        let native_stream = crate::ids::native_scope(&entry.name);
+        table.path_posed.extend(
+            path_posed
+                .into_iter()
+                .map(|failure| (native_stream.clone(), failure)),
+        );
         let poses = carriers
             .iter()
             .filter_map(|record| bytes.get(record.offset..record.end))
@@ -898,7 +908,7 @@ fn bind_occurrences(
         streams.push((
             placements,
             failures,
-            crate::ids::native_scope(&entry.name),
+            native_stream,
             (poses, contained, owned),
         ));
     }
@@ -991,12 +1001,7 @@ fn bind_occurrences(
                     .iter()
                     .filter(|pose| {
                         pose.placement_record_index == placement.carrier_record_index
-                            && cross_document_carrier_matches(
-                                &pose.role,
-                                pose.legacy_identity,
-                                reference.neutron_role.as_str(),
-                                &placement.frame_bytes,
-                            )
+                            && pose.names(reference.neutron_role.as_str(), &placement.frame_bytes)
                     })
                     .filter_map(|pose| {
                         Some(crate::records::xref::XrefOwnedPose {
@@ -1082,6 +1087,9 @@ struct OccurrenceRecords<'a> {
     carriers: Vec<IndexedRecord>,
     placements: Vec<OccurrencePlacement>,
     failures: Vec<OccurrencePlacementFailure>,
+    /// The `pose_unstated` failures whose placement a two-element component
+    /// path names.
+    path_posed: Vec<OccurrencePlacementFailure>,
     /// Whether the stream has no metastream to frame its typed records.
     metadata_missing: bool,
 }
@@ -1123,13 +1131,14 @@ fn occurrence_records<'a>(
         .filter_map(|record| bytes.get(record.offset..record.end))
         .filter_map(|body| posed_placement(body, serializer_magic))
         .collect::<HashSet<_>>();
-    retain_unstated_poses(&mut failures, &posed_placements);
+    let path_posed = take_path_posed(&mut failures, &posed_placements);
     Ok(OccurrenceRecords {
         bytes,
         serializer_magic,
         carriers,
         placements,
         failures,
+        path_posed,
         metadata_missing: meta_entry.is_none(),
     })
 }
@@ -1139,18 +1148,20 @@ fn posed_placement(body: &[u8], serializer_magic: Option<u32>) -> Option<u64> {
     two_element_path(body, serializer_magic).map(|path| path.placement_record_index)
 }
 
-/// Drop the `pose_unstated` entries whose placement a two-element component
-/// path names: that carrier states a pose of the placement.
-fn retain_unstated_poses(
+/// Take out the `pose_unstated` entries whose placement a two-element
+/// component path names: that carrier states a pose of the placement.
+fn take_path_posed(
     failures: &mut Vec<OccurrencePlacementFailure>,
     posed_placements: &HashSet<u64>,
-) {
-    failures.retain(|failure| {
-        !failure.pose_unstated
-            || !failure
+) -> Vec<OccurrencePlacementFailure> {
+    let (posed, kept) = std::mem::take(failures).into_iter().partition(|failure| {
+        failure.pose_unstated
+            && failure
                 .carrier_record_index
                 .is_some_and(|placement| posed_placements.contains(&placement))
     });
+    *failures = kept;
+    posed
 }
 
 /// The component-path carriers that name one placement.
@@ -3426,6 +3437,8 @@ pub(crate) struct OwnedPathPose {
     pub(crate) role: String,
     /// The source occurrence identity of a legacy target element.
     pub(crate) legacy_identity: Option<u64>,
+    /// The entity of the legacy target element of a two-element path.
+    legacy_entity: Option<u64>,
     /// This document's occurrence-placement record of the external occurrence.
     pub(crate) placement_record_index: u64,
     /// The local occurrence carriers that hold it, innermost first.
@@ -3434,6 +3447,17 @@ pub(crate) struct OwnedPathPose {
     pub(crate) transform: Option<[[f64; 4]; 4]>,
     /// The complete carrier record, header included.
     pub(crate) frame_bytes: Vec<u8>,
+}
+
+impl OwnedPathPose {
+    /// Whether the cross-document or legacy target element names the design of
+    /// the placement `placement_frame` with occurrence role `role`.
+    fn names(&self, role: &str, placement_frame: &[u8]) -> bool {
+        cross_document_carrier_matches(&self.role, self.legacy_identity, role, placement_frame)
+            && self.legacy_entity.is_none_or(|entity| {
+                legacy_placement_target(placement_frame).is_some_and(|(target, _)| target == entity)
+            })
+    }
 }
 
 /// Parse a component-path carrier whose path is the referenced design's root
@@ -3452,6 +3476,7 @@ pub(crate) fn owned_component_path_pose(
             carrier_record_index: View::u64_le_at(body, 7)?,
             role: path.role,
             legacy_identity: path.legacy_target.map(|(_, identity)| identity),
+            legacy_entity: path.legacy_target.map(|(entity, _)| entity),
             placement_record_index: path.placement_record_index,
             owner_record_indices: path.chain_owners,
             transform: path.transform,
@@ -3487,6 +3512,7 @@ pub(crate) fn owned_component_path_pose(
             carrier_record_index: View::u64_le_at(body, 7)?,
             role: role.to_owned(),
             legacy_identity: None,
+            legacy_entity: None,
             placement_record_index,
             owner_record_indices,
             transform,
@@ -3539,6 +3565,7 @@ fn legacy_owned_component_path_pose(
         carrier_record_index: View::u64_le_at(body, 7)?,
         role: String::new(),
         legacy_identity: Some(root.source_occurrence_identity),
+        legacy_entity: None,
         placement_record_index,
         owner_record_indices,
         transform,
@@ -3583,12 +3610,7 @@ pub(crate) fn owned_poses_match(reference: &XrefReference) -> bool {
             .any(|pose| {
                 pose.carrier_record_index == retained.carrier_record_index
                     && pose.placement_record_index == source.carrier_record_index
-                    && cross_document_carrier_matches(
-                        &pose.role,
-                        pose.legacy_identity,
-                        reference.neutron_role.as_str(),
-                        &source.frame_bytes,
-                    )
+                    && pose.names(reference.neutron_role.as_str(), &source.frame_bytes)
                     && pose.owner_record_indices == retained.owner_record_indices
                     && pose.transform
                         == retained
