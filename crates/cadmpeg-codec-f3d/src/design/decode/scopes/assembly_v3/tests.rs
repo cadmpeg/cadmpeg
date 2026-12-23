@@ -7,7 +7,9 @@ use crate::test_support::indexed_header;
 
 mod extended_tails;
 mod owner_runs;
+mod separate_joint;
 mod short_closing;
+mod skipped_wrapper_index;
 
 const OTHER_GUID: &str = "11111111-1111-1111-1111-111111111111";
 const EPS_ALIGNMENT: f64 = 1e-12;

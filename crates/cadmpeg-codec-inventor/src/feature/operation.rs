@@ -217,8 +217,16 @@ pub(crate) struct WireEdge {
 /// What partitions a body.
 #[derive(Clone)]
 pub(crate) enum SplitTool {
-    Plane { plane: FeatureId },
-    Surface { native: String },
+    Plane {
+        plane: FeatureId,
+    },
+    Surface {
+        native: String,
+    },
+    Sketch {
+        native: String,
+        curves: Vec<cadmpeg_ir::design::ids::SketchEntityId>,
+    },
 }
 
 /// What divides selected faces.
@@ -250,6 +258,12 @@ pub(crate) enum Operation {
     TrimAtPlane {
         targets: BodyOperand,
         plane: FeatureId,
+        keep: TrimSide,
+    },
+    TrimAtSketch {
+        targets: BodyOperand,
+        native: String,
+        curves: Vec<cadmpeg_ir::design::ids::SketchEntityId>,
         keep: TrimSide,
     },
     SplitBody {
@@ -386,6 +400,10 @@ pub(crate) enum Operation {
     BendWithUnreadLine {
         native: String,
         inside_radius: NonNegativeLength,
+        /// The plate of the wall that the bend joins to the sheet.
+        plate: Option<operands::UnattachedPlate>,
+        /// The bend's own relief and transition.
+        controls: Option<operands::BendControls>,
     },
     /// A flat sheet-metal plate that attaches to edges of the existing sheet.
     AttachedPlate {
@@ -544,7 +562,9 @@ impl Operation {
                 targets.resolve(bodies, Some(earlier), None);
                 tools.resolve(bodies, None, None);
             }
-            Self::TrimAtPlane { targets, .. } => targets.resolve(bodies, Some(earlier), None),
+            Self::TrimAtPlane { targets, .. } | Self::TrimAtSketch { targets, .. } => {
+                targets.resolve(bodies, Some(earlier), None);
+            }
             Self::SplitBody { targets, .. } => {
                 targets.resolve(bodies, qualified_target.then_some(earlier), None);
             }
@@ -618,6 +638,7 @@ impl Operation {
             Self::Combine { .. } => OperationFamily::Combine,
             Self::Trim { .. }
             | Self::TrimAtPlane { .. }
+            | Self::TrimAtSketch { .. }
             | Self::SplitBody { .. }
             | Self::SplitFace { .. } => OperationFamily::Split,
             Self::MoveBody { .. } => OperationFamily::TransformBodies,
@@ -679,6 +700,7 @@ impl Operation {
             Self::Combine { .. }
                 | Self::Trim { .. }
                 | Self::TrimAtPlane { .. }
+                | Self::TrimAtSketch { .. }
                 | Self::SplitBody { .. }
         )
     }
@@ -710,6 +732,9 @@ impl Operation {
             Self::TrimAtPlane {
                 targets: bodies, ..
             }
+            | Self::TrimAtSketch {
+                targets: bodies, ..
+            }
             | Self::SplitBody {
                 targets: bodies, ..
             }
@@ -732,7 +757,9 @@ impl Operation {
         use super::history_states::{BASE_TAG, DERIVED_TAG, LOFT_TAG, SPLIT_TAG};
         match self {
             Self::Combine { .. } => "combine",
-            Self::Trim { .. } | Self::TrimAtPlane { .. } => "trim_bodies",
+            Self::Trim { .. } | Self::TrimAtPlane { .. } | Self::TrimAtSketch { .. } => {
+                "trim_bodies"
+            }
             Self::SplitBody { .. } => SPLIT_TAG,
             Self::SplitFace { .. } => "split_face",
             Self::MoveBody { .. } => "move_body",

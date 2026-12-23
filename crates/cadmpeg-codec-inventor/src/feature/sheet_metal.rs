@@ -1140,9 +1140,14 @@ pub(crate) fn retained_control_losses(
                 }
                 return losses;
             }
-            Operation::BendWithUnreadLine { .. } => {
+            Operation::BendWithUnreadLine { controls, .. } => {
+                let (read, forms) = if controls.is_some() {
+                    ("inside radius and relief and transition lengths", "relief form, transition form")
+                } else {
+                    ("inside radius", "relief, transition")
+                };
                 return vec![InventorLossCode::FeatureSheetMetalBendLineUnresolved.note(format!(
-                    "Projected {} with its inside radius; the developed line, angle, fixed side, relief, transition, and attachment controls remain in native records.", node.id
+                    "Projected {} with its {read}; the developed line, angle, fixed side, {forms}, and attachment controls remain in native records.", node.id
                 ))];
             }
             Operation::AttachedPlate { .. } => (
@@ -1226,7 +1231,10 @@ pub(crate) fn relief_form_losses(
     nodes.stated().filter_map(|(node, operation)| {
         let mut losses = Vec::new();
         let (attachment, relief) = match operation {
-            super::operation::Operation::Bend(_) => (3, 4),
+            super::operation::Operation::Bend(_)
+            | super::operation::Operation::BendWithUnreadLine {
+                controls: Some(_), ..
+            } => (3, 4),
             super::operation::Operation::Contour { .. } => (4, 10),
             _ => return None,
         };

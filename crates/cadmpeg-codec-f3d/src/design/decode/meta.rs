@@ -196,6 +196,7 @@ fn insert_component_naming_space(
             context_uuid_offset,
             name: name.map(|(name, _)| name),
             name_offset,
+            body_context: None,
         },
         record,
     ));

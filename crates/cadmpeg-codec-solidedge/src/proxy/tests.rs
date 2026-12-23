@@ -397,3 +397,100 @@ fn a_whole_body_proxy_states_its_body_identifier() {
     }
     assert_eq!(super::picked_body(&body[..24]), None);
 }
+
+/// The poles of a cubic edge from (10, 0, 0) mm to (40, 0, 0) mm.
+const CUBIC: [[f64; 3]; 4] = [
+    [0.010, 0.0, 0.0],
+    [0.020, 0.005, 0.0],
+    [0.030, 0.005, 0.0],
+    [0.040, 0.0, 0.0],
+];
+const CUBIC_KNOTS: [f64; 8] = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+
+fn spline_edge_of(
+    witness: &cadmpeg_ir::design::selection::Witness,
+) -> &cadmpeg_ir::geometry::nurbs::NurbsCurve {
+    match witness.curves.as_slice() {
+        [cadmpeg_ir::geometry::InlineCurve::Nurbs(curve)] => curve,
+        other => panic!("expected one spline curve, found {other:?}"),
+    }
+}
+
+#[test]
+fn a_spline_edge_states_its_curve_and_its_ends_in_millimetres() {
+    let bytes = crate::test_support::spline_edge_record(0, &CUBIC, &CUBIC_KNOTS);
+    let witness = super::edge_witness(&bytes, 16).unwrap();
+    let curve = spline_edge_of(&witness);
+    assert_eq!((curve.degree(), curve.pole_count()), (3, 4));
+    let [start, end] = witness.endpoints.unwrap();
+    let (start, end) = (start.get(), end.get());
+    assert!((start.x - 10.0).abs() < EPS_MM && start.y.abs() < EPS_MM);
+    assert!((end.x - 40.0).abs() < EPS_MM && end.y.abs() < EPS_MM);
+}
+
+#[test]
+fn a_spline_edge_can_start_at_a_nonzero_knot() {
+    // The edge is a part of a longer curve; its knots keep their values.
+    let knots = [0.25, 0.25, 0.25, 0.25, 0.75, 0.75, 0.75, 0.75];
+    let bytes = crate::test_support::spline_edge_record(0, &CUBIC, &knots);
+    assert!(super::edge_witness(&bytes, 16).unwrap().endpoints.is_some());
+}
+
+#[test]
+fn a_spline_edge_without_known_ends_states_its_curve_only() {
+    let unclamped = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
+    let closed = [CUBIC[0], CUBIC[1], CUBIC[2], CUBIC[0]];
+    for (poles, knots) in [(&CUBIC, &unclamped), (&closed, &CUBIC_KNOTS)] {
+        let bytes = crate::test_support::spline_edge_record(0, poles, knots);
+        let witness = super::edge_witness(&bytes, 16).unwrap();
+        assert_eq!(spline_edge_of(&witness).pole_count(), 4);
+        assert!(witness.endpoints.is_none());
+    }
+}
+
+#[test]
+fn an_invalid_spline_edge_stays_unread() {
+    let whole = crate::test_support::spline_edge_record(0, &CUBIC, &CUBIC_KNOTS);
+    // The geometry class, the pole count, the flag and the knot count.
+    for (at, value) in [
+        (0, 0),
+        (17, 0),
+        (17, u32::MAX),
+        (117, 1),
+        (121, 4),
+        (121, u32::MAX),
+    ] {
+        let mut bytes = whole.clone();
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        assert!(super::edge_witness(&bytes, 16).is_none(), "{at} {value}");
+    }
+    assert!(super::edge_witness(&whole[..whole.len() - 14], 16).is_none());
+    let falling = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.5];
+    let bytes = crate::test_support::spline_edge_record(0, &CUBIC, &falling);
+    assert!(super::edge_witness(&bytes, 16).is_none());
+}
+
+#[test]
+fn a_chain_of_a_line_and_two_spline_edges_is_three_picks() {
+    let mut bytes = proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010);
+    bytes.extend(crate::test_support::spline_edge_record(
+        0,
+        &CUBIC,
+        &CUBIC_KNOTS,
+    ));
+    bytes.extend(crate::test_support::spline_edge_record(
+        0,
+        &[[0.040, 0.0, 0.0], [0.040, 0.010, 0.0]],
+        &[0.0, 0.0, 1.0, 1.0],
+    ));
+    let (picks, read) = picks_of(&bytes);
+    assert!(read);
+    let ends: Vec<_> = picks
+        .iter()
+        .map(|pick| pick.witness.as_ref().unwrap().endpoints.unwrap())
+        .collect();
+    assert_eq!(ends.len(), 3);
+    for pair in ends.windows(2) {
+        assert!((pair[0][1].get().x - pair[1][0].get().x).abs() < EPS_MM);
+    }
+}

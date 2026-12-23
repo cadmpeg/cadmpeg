@@ -426,6 +426,10 @@ pub(crate) enum SldprtLossCode {
     /// A chamfer of two distances whose dimension names give no order takes
     /// their record order as the first and the second distance.
     FeatureChamferDistanceOrderAssumed,
+    /// A chamfer of several edges states the reference face of one edge, and
+    /// the other edges take theirs on the same side of the face they share;
+    /// or the reference face rests on the flag byte of the edge alone.
+    FeatureChamferReferenceAssumed,
     /// A chamfer whose one edge vector outside its mark records repeats a
     /// reference of the records takes the edge references of the records as
     /// its edges; those references also name edges that it does not blend
@@ -565,6 +569,8 @@ pub(crate) enum SldprtLossCode {
     TopologyLoopChainCut,
     /// Current typed ownership nodes are absent from the decoded topology.
     TopologyOwnershipWithheld,
+    /// A body stream holds FACE records, and no face of it is emitted.
+    TopologyFacesNotEmitted,
     /// Invalid FACE sense uses the forward reading.
     TopologyFaceSenseInvalid,
     /// The region has both proven and unresolved shell roles.
@@ -814,6 +820,8 @@ pub(crate) enum SldprtLossCode {
     DesignSheetConvertUnread,
     /// A sheet-metal feature states its source kind, as no stored file settles its operands.
     DesignSheetKindNative,
+    /// A break corner retains native operands because its corners, size or shape are unproven.
+    DesignSheetBreakCornerUnproven,
     /// A display folder spans the folded and flat histories.
     DesignFlatPatternFolderSplit,
     /// User datums state neither what they follow nor their geometry: the
@@ -923,6 +931,9 @@ pub(crate) enum SldprtLossCode {
     DesignExtrudeDraftSenseUnread,
     /// Extrude face offsets whose sense is not established (open item DI-130).
     DesignExtrudeOffsetSenseUnread,
+    /// Features whose object names their bodies and stores feature-local body
+    /// identifiers or body paths beside them, read as naming the same bodies.
+    DesignBodySelectionAssumed,
     /// Extrudes of two directions whose second direction is blind and has no
     /// dimension, read as ending on the start plane.
     DesignExtrudeSecondDepthAssumed,
@@ -1305,6 +1316,7 @@ impl SldprtLossCode {
             Self::FeatureLoftSectionOrderAssumed => "feature.loft-section-order-assumed",
             Self::FeatureComponentSourceFormAssumed => "feature.component-source-form-assumed",
             Self::FeatureChamferDistanceOrderAssumed => "feature.chamfer-distance-order-assumed",
+            Self::FeatureChamferReferenceAssumed => "feature.chamfer-reference-assumed",
             Self::FeatureChamferRecordEdgesAssumed => "feature.chamfer-record-edges-assumed",
             Self::FeatureChamferStoppedOperandsKept => "feature.chamfer-stopped-operands-kept",
             Self::FeatureChamferSurfaceIdentityAssumed => {
@@ -1359,6 +1371,7 @@ impl SldprtLossCode {
             Self::TessellationDisplayWithoutGeometry => "tessellation.display-without-geometry",
             Self::TopologyBodyHierarchyDerived => "topology.body-hierarchy-derived",
             Self::TopologyOwnershipWithheld => "topology.ownership-withheld",
+            Self::TopologyFacesNotEmitted => "topology.faces-not-emitted",
             Self::TopologyFaceSenseInvalid => "topology.face-sense-invalid",
             Self::TopologyShellRoleUnstated => "topology.shell-role-unstated",
             Self::TopologyShellEdgeUnpaired => "topology.shell-edge-unpaired",
@@ -1485,6 +1498,7 @@ impl SldprtLossCode {
             Self::DesignSheetThicknessNameConflict => "design.sheet-thickness-name-conflict",
             Self::DesignSheetConvertUnread => "design.sheet-convert-unread",
             Self::DesignSheetKindNative => "design.sheet-kind-native",
+            Self::DesignSheetBreakCornerUnproven => "design.sheet-break-corner-unproven",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
             Self::DesignFolderDropped => "design.folder-dropped",
@@ -1518,6 +1532,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeProfileDiffers => "design.extrude-profile-differs",
             Self::DesignExtrudeDraftSenseUnread => "design.extrude-draft-sense-unread",
             Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
+            Self::DesignBodySelectionAssumed => "design.body-selection-assumed",
             Self::DesignExtrudeSecondDepthAssumed => "design.extrude-second-depth-assumed",
             Self::DesignExtrudeReversalTravelDiffers => "design.extrude-reversal-travel-differs",
             Self::DesignExtrudeTerminationUnread => "design.extrude-termination-unread",
@@ -1639,6 +1654,7 @@ impl SldprtLossCode {
             | Self::TopologyGraphNotTransferred
             | Self::SourcePreservedImageUnavailable => Severity::Blocking,
             Self::ContainerNoParasolidStream
+            | Self::TopologyFacesNotEmitted
             | Self::GeometryMeshBodyNotTransferred
             | Self::GeometryImportedBodiesNotTransferred => Severity::Error,
             Self::HistoryConstructionOrderAssumed
@@ -1764,6 +1780,7 @@ impl SldprtLossCode {
             | Self::FeatureLoftSectionOrderAssumed
             | Self::FeatureComponentSourceFormAssumed
             | Self::FeatureChamferDistanceOrderAssumed
+            | Self::FeatureChamferReferenceAssumed
             | Self::FeatureChamferRecordEdgesAssumed
             | Self::FeatureChamferStoppedOperandsKept
             | Self::FeatureChamferSurfaceIdentityAssumed
@@ -1885,6 +1902,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileDiffers
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
+            | Self::DesignBodySelectionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
             | Self::DesignExtrudeTerminationUnread
@@ -1960,6 +1978,7 @@ impl SldprtLossCode {
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
             | Self::DesignSheetKindNative
+            | Self::DesignSheetBreakCornerUnproven
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
             | Self::DesignExtrudeProfileUnchecked
@@ -2089,6 +2108,7 @@ impl SldprtLossCode {
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
             | Self::DesignSheetKindNative
+            | Self::DesignSheetBreakCornerUnproven
             | Self::DesignNativeValueOmitted
             | Self::DesignParameterReferenceUnbound => LossTaxonomy::ParametricRecordOmitted,
             Self::DesignConfigurationBodyUnplaced
@@ -2106,6 +2126,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileDiffers
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
+            | Self::DesignBodySelectionAssumed
             | Self::DesignExtrudeSecondDepthAssumed
             | Self::DesignExtrudeReversalTravelDiffers
             | Self::DesignExtrudeTerminationUnread
@@ -2169,6 +2190,7 @@ impl SldprtLossCode {
                 LossTaxonomy::TopologyGaugeSubstituted
             }
             Self::TopologyOwnershipWithheld
+            | Self::TopologyFacesNotEmitted
             | Self::TopologyShellRoleUnstated
             | Self::TopologyLoopChainCut
             | Self::TopologyFinRecordAmbiguous
@@ -2349,6 +2371,7 @@ impl SldprtLossCode {
             | Self::FeatureLoftSectionOrderAssumed
             | Self::FeatureComponentSourceFormAssumed
             | Self::FeatureChamferDistanceOrderAssumed
+            | Self::FeatureChamferReferenceAssumed
             | Self::FeatureChamferRecordEdgesAssumed
             | Self::FeatureChamferStoppedOperandsKept
             | Self::FeatureChamferSurfaceIdentityAssumed
@@ -2670,6 +2693,7 @@ mod tests {
                 "feature.loft-section-order-assumed",
                 "feature.component-source-form-assumed",
                 "feature.chamfer-distance-order-assumed",
+                "feature.chamfer-reference-assumed",
                 "feature.chamfer-record-edges-assumed",
                 "feature.chamfer-stopped-operands-kept",
                 "feature.chamfer-surface-identity-assumed",
@@ -2721,6 +2745,7 @@ mod tests {
                 "topology.body-hierarchy-derived",
                 "topology.loop-chain-cut",
                 "topology.ownership-withheld",
+                "topology.faces-not-emitted",
                 "topology.face-sense-invalid",
                 "topology.shell-role-unstated",
                 "topology.shell-edge-unpaired",
@@ -2816,6 +2841,7 @@ mod tests {
                 "design.sheet-thickness-name-conflict",
                 "design.sheet-convert-unread",
                 "design.sheet-kind-native",
+                "design.sheet-break-corner-unproven",
                 "design.flat-pattern-folder-split",
                 "design.datum-unresolved",
                 "design.folder-dropped",
@@ -2847,6 +2873,7 @@ mod tests {
                 "design.extrude-profile-differs",
                 "design.extrude-draft-sense-unread",
                 "design.extrude-offset-sense-unread",
+                "design.body-selection-assumed",
                 "design.extrude-second-depth-assumed",
                 "design.extrude-reversal-travel-differs",
                 "design.extrude-termination-unread",

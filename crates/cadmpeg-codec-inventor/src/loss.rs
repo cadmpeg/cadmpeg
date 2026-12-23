@@ -357,8 +357,21 @@ pub(crate) enum InventorLossCode {
     FeatureSplitModeOneNative,
     /// Split mode 2 operands differ from the selected-face construction.
     FeatureSplitModeTwoNative,
-    /// A surface-tool Split retains its unresolved kept side.
+    /// A sketch-tool body trim retains its unresolved kept side.
     FeatureSplitTrimSideNative,
+    /// A surface-tool body trim reads its side Boolean against the tool's
+    /// oriented normal.
+    FeatureSplitTrimSideAssumed,
+    /// A surface-tool body trim applies the segment-major-19 form to another
+    /// segment major version.
+    FeatureSplitTrimVersionAssumed,
+    /// A solid Split or body trim reads its sketch tool as the selected curves
+    /// projected along the sketch normal.
+    FeatureSplitSketchToolAssumed,
+    /// A solid Split reads more than two result bodies.
+    FeatureSplitResultCountAssumed,
+    /// A selected-face Split reads more than one face item.
+    FeatureSplitFaceCountAssumed,
     /// Selected Split faces retain their historical selector identity.
     FeatureSplitFaceSelectionNative,
     /// Selected-face Split uses the segment-major-19 control reading.
@@ -901,6 +914,11 @@ impl InventorLossCode {
             Self::FeatureSplitModeOneNative => "feature.split-mode-one-native",
             Self::FeatureSplitModeTwoNative => "feature.split-mode-two-native",
             Self::FeatureSplitTrimSideNative => "feature.split-trim-side-native",
+            Self::FeatureSplitTrimSideAssumed => "feature.split-trim-side-assumed",
+            Self::FeatureSplitTrimVersionAssumed => "feature.split-trim-version-assumed",
+            Self::FeatureSplitSketchToolAssumed => "feature.split-sketch-tool-assumed",
+            Self::FeatureSplitResultCountAssumed => "feature.split-result-count-assumed",
+            Self::FeatureSplitFaceCountAssumed => "feature.split-face-count-assumed",
             Self::FeatureSplitFaceSelectionNative => "feature.split-face-selection-native",
             Self::FeatureSplitFaceControlsAssumed => "feature.split-face-controls-assumed",
             Self::FeatureFlatPatternFixedFaceUnstated => "feature.flat-pattern-fixed-face-unstated",
@@ -1192,6 +1210,11 @@ impl InventorLossCode {
             | Self::FeatureSplitModeOneNative
             | Self::FeatureSplitModeTwoNative
             | Self::FeatureSplitTrimSideNative
+            | Self::FeatureSplitTrimSideAssumed
+            | Self::FeatureSplitTrimVersionAssumed
+            | Self::FeatureSplitSketchToolAssumed
+            | Self::FeatureSplitResultCountAssumed
+            | Self::FeatureSplitFaceCountAssumed
             | Self::FeatureSplitFaceControlsAssumed
             | Self::FeatureSplitFaceSelectionNative
             | Self::FeatureFlatPatternFixedFaceUnstated
@@ -1516,6 +1539,11 @@ mod tests {
                 "feature.split-mode-one-native",
                 "feature.split-mode-two-native",
                 "feature.split-trim-side-native",
+                "feature.split-trim-side-assumed",
+                "feature.split-trim-version-assumed",
+                "feature.split-sketch-tool-assumed",
+                "feature.split-result-count-assumed",
+                "feature.split-face-count-assumed",
                 "feature.split-face-selection-native",
                 "feature.split-face-controls-assumed",
                 "feature.body-selection-native",

@@ -1341,6 +1341,18 @@
           "kind": "namespaced",
           "value": {
             "namespace": "f3d",
+            "code": "sketch.curve-tail-construction-assumed",
+            "kind": "metadata_not_transferred"
+          }
+        },
+        "severity": "warning",
+        "message": "2 sketch curve(s) in FusionAssetName[Active]/Design1/BulkStream.dat do not store the base members that f3d.md §3.1 gives for the version of the sketch-curve base type; each keeps its construction state unread and is read as profile geometry."
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "namespace": "f3d",
             "code": "feature.form-membership-unresolved",
             "kind": "feature_history_retained"
           }

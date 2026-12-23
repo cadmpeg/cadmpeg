@@ -35,6 +35,34 @@ fn partial_connector_operands_survive_standalone_and_archive_rebinding() {
 }
 
 #[test]
+fn native_connectors_of_a_complete_scope_keep_their_joint() {
+    let complete = std::collections::BTreeSet::from(["f3d:scope#standalone".to_owned()]);
+    for mode in [JointRebind::CompleteScopes, JointRebind::All] {
+        let (model, mut joints, _) = standalone_joint_model(Vec::new());
+        for (connector, record) in joints[0].connectors.iter_mut().zip([10, 20]) {
+            connector.operand =
+                Operand::native_connector("f3d:scope#standalone".to_owned(), record);
+        }
+        let decoded = joints.clone();
+        let children = std::collections::BTreeMap::new();
+        let mut losses = Vec::new();
+        rebind_joints(
+            &mut JointRows {
+                occurrences: &model.occurrences,
+                joints: &mut joints,
+            },
+            &children,
+            &children,
+            &complete,
+            mode,
+            &mut losses,
+        );
+        assert_eq!(joints, decoded);
+        assert!(losses.is_empty());
+    }
+}
+
+#[test]
 fn partial_connector_objects_follow_their_archive_source_scope() {
     use cadmpeg_ir::document::EntityRewrite;
     let (_, mut joints, _) = standalone_joint_model(Vec::new());

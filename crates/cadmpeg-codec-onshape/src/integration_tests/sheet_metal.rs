@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sheet-metal owned quantities and refusal paths.
+use crate::loss::OnshapeLossCode;
 use crate::test_support::{fixture, review};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
@@ -312,6 +313,27 @@ fn hem_alignment_states_the_fold_placement() {
             operation["value"]["kind"]["value"]["position"], position,
             "{alignment}"
         );
+    }
+}
+
+#[test]
+fn outer_hem_alignment_charges_the_placement_assumption_once() {
+    for (alignment, position, count) in
+        [("OUTER", "at_edge", 1), ("IN_PLACE", "tangent_to_side", 0)]
+    {
+        let result = review::decode(&bundle("sheetMetalHem", rolled_hem(Some(alignment))));
+        let operation = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(
+            operation["value"]["kind"]["value"]["position"], position,
+            "{alignment}"
+        );
+        let charged = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| OnshapeLossCode::HemPlacementAssumed.matches(loss))
+            .count();
+        assert_eq!(charged, count, "{alignment}");
     }
 }
 

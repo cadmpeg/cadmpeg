@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Current poses from component paths with a legacy target element.
 
+mod owner_chain;
+
 /// A component-path carrier whose path is a legacy target and then a local
 /// element that names placement record 10.
 pub(super) fn legacy_root_component_path_carrier(
@@ -566,6 +568,7 @@ fn legacy_owned_component_path_resolves_local_chain_via_closing_run() {
             frame_bytes: parsed_of.frame_bytes.into(),
             owner_record_indices: parsed_of.owner_record_indices,
             transform: parsed_of.transform.map(|m| m.try_into().unwrap()),
+            superseded: false,
         }],
         hidden_contained: Vec::new(),
     };
