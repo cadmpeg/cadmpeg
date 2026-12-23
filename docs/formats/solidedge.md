@@ -470,6 +470,46 @@ decoder reads it as a member that no longer exists and charges
 `sketch.deleted-member-assumed`. Any other identifier that the cluster does
 not hold is an unread curve with `sketch.unread`.
 
+A second member table can follow. The second member table starts at the end of the first one:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | `u8` `1` |
+| 1 | the class identifier `{44F66D50-4DD1-11CE-BF4E-08003601C72A}` |
+| 17 | `u32` entry count `c` |
+| 21 | `c` `u32` member identifiers |
+
+The decoder reads no second table when the first 17 bytes do not match, `c` is
+more than `n`, or the entries do not fit in the object. The entries of the two
+tables pair by index up to the first entry of the second table that repeats a
+different entry of the first one. When both entries of a pair name a curve, the two
+curves have the same ends, and the decoder states the curve of the first
+table.
+
+An entry of the first table can name no profile item: its object is deleted
+or absent, or the identifier now belongs to an object of another kind. A
+profile item is a dimension or an object whose class name ends in `2d`. When
+the paired entry of the second table names a line, circle, arc or spline, the
+decoder reads that curve as the member and charges
+`sketch.current-member-assumed`. The deleted and unread readings above do not
+apply to that entry.
+
+A paired curve of the identifier `0xFFFFFFFF` can be the axis line of a
+revolved profile. The decoder states it, with the same loss, only when it is a
+line and each of its ends meets one curve end that meets no other curve end. It
+does not state a line that has the same two ends as a line of the profile. A
+paired curve of `0xFFFFFFFF` that is not stated counts as another member in
+`sketch.relations-unread`.
+A paired curve of the identifier `0xFFFFFFFD` is not a boundary curve of the
+profile. It is not stated.
+
+Another stated sketch can list a curve that the decoder takes from the second
+table. Each sketch then states a copy of the curve. The identity key of the
+copy from the second table is the identifier of its `CLSID_JProfile` object,
+`-` and the object identifier. An edit of one sketch does not change the
+other, and the decoder charges `sketch.current-member-assumed` with the number
+of these copies.
+
 ### 5.2 Profile curves
 
 A member of class `CLSID_JLine2d` is a line segment. The four `f64` at
@@ -600,8 +640,8 @@ of its own. A pattern profile with inline members starts with these fields:
 | 20 + 4·`n` | two bytes |
 
 The members are curve and hole-position objects (§5.2, §7.2). A
-`CLSID_JProfile` object lists the same objects, and more than one pattern
-profile can list them. `n` curve entries follow the two bytes, one for each
+`CLSID_JProfile` object lists the same objects, or takes them from its second
+member table (§5.1), and more than one pattern profile can list them. `n` curve entries follow the two bytes, one for each
 member in member order. The first byte of an entry is its tag, and the tag
 gives the entry size:
 

@@ -1509,7 +1509,9 @@ pub(crate) use navigator::{
 };
 
 mod profiles;
-pub(crate) use profiles::{part_body_with_profile, profile_2d_body, profile_body, ProfileFrame};
+pub(crate) use profiles::{
+    part_body_with_profile, profile_2d_body, profile_body, second_member_table, ProfileFrame,
+};
 use profiles::{put_reals, put_words};
 
 mod patterns;

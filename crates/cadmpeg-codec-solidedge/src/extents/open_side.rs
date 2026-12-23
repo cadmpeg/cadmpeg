@@ -9,47 +9,11 @@ use super::{
     double_slot, is, multi_profile_slots, Cluster, Dimension, Object, PlanarCurve, ProfileRun,
     TypeTable,
 };
+use crate::sketches::current_members::{curve_ends, EPS_ENDPOINT};
 
 const KEY: &str = "open-profile-side";
 const LEFT: &str = "left";
 const RIGHT: &str = "right";
-const EPS_ENDPOINT: f64 = 1e-6;
-
-/// The stored start and end of a curve that has them. `Ok(None)` is a curve
-/// with no end, and an error a curve whose ends are not known.
-fn ends(curve: &PlanarCurve) -> Result<Option<[(f64, f64); 2]>, ()> {
-    match curve {
-        PlanarCurve::Point(_) | PlanarCurve::Circle { .. } => Ok(None),
-        PlanarCurve::Line { start, end } => {
-            let (a, b) = (start.get(), end.get());
-            Ok(Some([(a.u, a.v), (b.u, b.v)]))
-        }
-        PlanarCurve::Arc {
-            center,
-            radius,
-            start,
-            end,
-        } => {
-            let (c, r) = (center.get(), radius.get());
-            let at = |angle: f64| (c.u + r * angle.cos(), c.v + r * angle.sin());
-            Ok(Some([at(start.get()), at(end.get())]))
-        }
-        PlanarCurve::Nurbs(spline) => {
-            // The reader takes the order from the first knot, so the start is
-            // clamped. The end pole is the curve end only for a clamped end.
-            let knots = spline.knots();
-            let poles = spline.pole_rows().raw_points();
-            let (Some(first), Some(last)) = (poles.first(), poles.last()) else {
-                return Err(());
-            };
-            if knots.get(poles.len()) != knots.last() {
-                return Err(());
-            }
-            Ok(Some([(first.u, first.v), (last.u, last.v)]))
-        }
-        _ => Err(()),
-    }
-}
 
 /// The side of the open chains of a feature.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -82,7 +46,7 @@ fn chain_side(
     let mut nodes: Vec<(f64, f64)> = Vec::new();
     let mut edges = Vec::new();
     for (key, curve) in curves {
-        let ends = match ends(curve) {
+        let ends = match curve_ends(curve) {
             Ok(Some(ends)) => ends,
             Ok(None) => continue,
             Err(()) => {
@@ -366,7 +330,7 @@ mod tests {
             )
             .unwrap(),
         );
-        assert!(ends(&spline).is_err());
+        assert!(curve_ends(&spline).is_err());
     }
 
     #[test]

@@ -39,6 +39,7 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 
+pub(crate) mod current_members;
 mod pattern_profile;
 
 /// The class of a feature stored as a part function.
@@ -241,13 +242,43 @@ fn entity_id(member: u32) -> SketchEntityId {
     )
 }
 
-/// The entity of `member` in the sketch of pattern profile `profile`. Several
-/// profiles list the same member (§5.4), so the profile is part of the key.
-fn pattern_entity_id(profile: u32, member: u32) -> SketchEntityId {
+/// The entity of `member` in the sketch of profile `profile` where several
+/// sketches can state the member (§5.1, §5.4), so the profile is part of the
+/// key.
+fn profile_entity_id(profile: u32, member: u32) -> SketchEntityId {
     SketchEntityId::compose(
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "sketch_entity"),
         IdentityKey::from(profile).dash(member),
     )
+}
+
+/// Give each entity of `current` whose identity another entity has too the
+/// identity of its own sketch, and count these entities. An item of `current`
+/// is the index of the entity, its profile and its member.
+fn separate_current_members(
+    entities: &mut [SketchEntity<Planar>],
+    current: &[(usize, u32, u32)],
+) -> usize {
+    if current.is_empty() {
+        return 0;
+    }
+    let mut seen = BTreeSet::new();
+    let shared: BTreeSet<SketchEntityId> = entities
+        .iter()
+        .filter(|entity| !seen.insert(&entity.id))
+        .map(|entity| entity.id.clone())
+        .collect();
+    let mut copies = 0;
+    for &(index, profile, member) in current {
+        if let Some(entity) = entities
+            .get_mut(index)
+            .filter(|entity| shared.contains(&entity.id))
+        {
+            entity.id = profile_entity_id(profile, member);
+            copies += 1;
+        }
+    }
+    copies
 }
 
 /// Three consecutive `f64` at `at`.
@@ -440,6 +471,8 @@ struct Profile {
     assumed_empty: usize,
     /// Entries that name a deleted object.
     deleted: usize,
+    /// The stated curves that only the second member table names.
+    current: BTreeSet<u32>,
     polynomial_assumed: usize,
     /// Arcs whose direction byte holds neither known value.
     direction_assumed: usize,
@@ -485,10 +518,10 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         .object(id)
         .ok_or_else(|| "the cluster holds no such object".to_owned())?;
     let inline = pattern_profile::members(types, &object);
-    let (frame, ids, extended_members, pattern_sources) = if let Some(ids) = inline {
+    let (frame, ids, extended_members, pattern_sources, replacements) = if let Some(ids) = inline {
         let frame = pattern_profile::frame(&object, ids.len())?;
         let sources = pattern_profile::source_profiles(cluster, types, &ids);
-        (frame, ids, false, Some(sources))
+        (frame, ids, false, Some(sources), BTreeMap::new())
     } else {
         match types.class_name(object.form, object.flags) {
             Some(PROFILE_CLASS) => {}
@@ -498,7 +531,8 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         let frame = frame(object.bytes).ok_or_else(|| "its frame does not read".to_owned())?;
         let (list, extended) = profile_list(cluster, types, &object)?;
         let ids = member_ids(&list).ok_or_else(|| "its member list does not read".to_owned())?;
-        (frame, ids, extended, None)
+        let replacements = current_members::replacements(cluster, types, &list, &ids);
+        (frame, ids, extended, None, replacements)
     };
     let mut profile = Profile {
         frame,
@@ -507,6 +541,7 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         unread: 0,
         assumed_empty: 0,
         deleted: 0,
+        current: BTreeSet::new(),
         polynomial_assumed: 0,
         direction_assumed: 0,
         extended_members,
@@ -516,10 +551,14 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
         pattern_sources,
     };
     let mut seen = BTreeSet::new();
-    for member_id in ids {
-        if member_id == NO_MEMBER {
+    let mut null_entries = Vec::new();
+    for (index, stored) in ids.into_iter().enumerate() {
+        let replacement = replacements.get(&index).copied();
+        if stored == NO_MEMBER {
+            null_entries.extend(replacement);
             continue;
         }
+        let member_id = replacement.unwrap_or(stored);
         if member_id == ASSUMED_EMPTY_MEMBER {
             profile.assumed_empty += 1;
             continue;
@@ -543,10 +582,29 @@ fn read_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Pro
                 {
                     profile.direction_assumed += 1;
                 }
+                if replacement.is_some() {
+                    profile.current.insert(member_id);
+                }
                 profile.curves.push((member_id, curve));
             }
             Member::Keypoint | Member::Other => profile.unstated += 1,
             Member::Unread => profile.unread += 1,
+        }
+    }
+    for member_id in null_entries {
+        if !seen.insert(member_id) {
+            continue;
+        }
+        // A null entry can name the axis line, which bounds the region only
+        // where it closes the profile.
+        match member(cluster, types, member_id) {
+            Member::Curve(curve @ PlanarCurve::Line { .. })
+                if current_members::joins_free_ends(&profile.curves, &curve) =>
+            {
+                profile.current.insert(member_id);
+                profile.curves.push((member_id, curve));
+            }
+            _ => profile.unstated += 1,
         }
     }
     Ok(profile)
@@ -783,6 +841,7 @@ pub(crate) fn project(
     let mut claimed = BTreeSet::new();
     let mut sketches = Vec::new();
     let mut entities = Vec::new();
+    let mut current = Vec::new();
     let mut unstated = 0_usize;
     let standalone =
         |entry: &&Listed| matches!(&entry.kind, Kind::Other(class) if class == PROFILE_CLASS);
@@ -917,6 +976,14 @@ pub(crate) fn project(
                     profile.deleted
                 )));
             }
+            if !profile.current.is_empty() {
+                losses.push(SolidEdgeLossCode::SketchCurrentMemberAssumed.note(format!(
+                    "profile object {profile_id:#x} has {} member entries that name no profile \
+                     item; the curves at the same entries of the second member table are read as \
+                     the members",
+                    profile.current.len()
+                )));
+            }
             if profile.direction_assumed > 0 {
                 losses.push(SolidEdgeLossCode::SketchArcDirectionAssumed.note(format!(
                     "profile object {profile_id:#x} has {} arcs with an unknown direction value; \
@@ -978,9 +1045,12 @@ pub(crate) fn project(
             });
             for (member_id, curve) in profile.curves {
                 ctx.charge_entities(1, "project Solid Edge sketch entity")?;
+                if profile.current.contains(&member_id) {
+                    current.push((entities.len(), profile_id, member_id));
+                }
                 entities.push(SketchEntity::<Planar> {
                     id: if profile.pattern_sources.is_some() {
-                        pattern_entity_id(profile_id, member_id)
+                        profile_entity_id(profile_id, member_id)
                     } else {
                         entity_id(member_id)
                     },
@@ -996,6 +1066,14 @@ pub(crate) fn project(
                 });
             }
         }
+    }
+    let copies = separate_current_members(&mut entities, &current);
+    if copies > 0 {
+        losses.push(SolidEdgeLossCode::SketchCurrentMemberAssumed.note(format!(
+            "{copies} curve(s) that the second member table of a profile names are curves of \
+             another stated sketch too; each sketch states a copy, and an edit of one sketch does \
+             not change the other"
+        )));
     }
     if unstated > 0 {
         losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(
