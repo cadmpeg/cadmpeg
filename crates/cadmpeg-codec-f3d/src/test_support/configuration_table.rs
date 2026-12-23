@@ -489,6 +489,7 @@ impl Natives {
                         sketches: &crate::design::sketches::Sketches::default(),
                         parameters: &parameters,
                         scope_histories: &std::collections::HashMap::new(),
+                        inactive_outputs: &std::collections::BTreeSet::new(),
                         history_owners: &std::collections::HashMap::new(),
                     },
                     &mut ir,

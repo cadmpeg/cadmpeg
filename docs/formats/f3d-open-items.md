@@ -2678,6 +2678,18 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Note.** When the consuming state is unavailable or creates a new component, the decoder falls back to the body browser node after the source creator in the bound history and charges `feature.body-tail-slot-assumed`. Otherwise, the design states the tools of such a `Combine` in the terms of the source alone, and the decoder reports `feature.design-operand-native`.
 
+### DR-4445. Owner of an operand slot that the input state omits
+
+**Question.** Which body owns a slot that an operand selects beside other slots, when the input state omits the slot and the stored topology gives it no single owning body?
+
+**Known.** `f3d.md` "**Faces of a consumed body.**" gives the owner of a slot whose edge, loop, face, shell, and region records end at one body. The operand selects its slots in the ASM state before the feature, which still holds the bodies that earlier items consumed.
+
+**Need.** An operand with slots of a kept body and of a consumed body, where the records of the consumed body change their owning body between two stored states.
+
+**Conflict.** None.
+
+**Note.** When a consumed body of the same BREP is in every stored state that holds the slot, the decoder leaves the slot out of the pick and reports `feature.consumed-body-slot-assumed`.
+
 ### DR-560. Prologue of a Combine with an expanded named tail
 
 **Question.** Does an expanded named tail select the complete operand-list prologue whenever its fixed prefix also matches the standard prologue?

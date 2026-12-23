@@ -8,6 +8,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::BodyId;
 
 use crate::design::decode::body_reference_tails::TailBodyNodes;
+use crate::history::face_resolution::historical_brep_source;
 use crate::ids::native_stream;
 use crate::records::sketch_links::current_persistent_design_links;
 
@@ -197,6 +198,13 @@ pub(super) fn creators(
             continue;
         };
         if crate::ids::document_prefix(&history.id) != crate::ids::document_prefix(&tail.tail_id) {
+            continue;
+        }
+        // The one inserted body is the body of the pair only in the history of
+        // the BREP blob that the pair names.
+        if matches!(body, StoredBody::Unread { blob, .. }
+            if blob.strip_prefix("BREP.") != historical_brep_source(&history.id))
+        {
             continue;
         }
         if history.states[index].inserted.len() == 1 {

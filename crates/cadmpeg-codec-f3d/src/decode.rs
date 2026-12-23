@@ -1570,6 +1570,7 @@ fn store_bodyless_design(
     let tails = std::mem::take(&mut design.body_history_tails);
     let parameters = std::mem::take(&mut design.parameters);
     let scope_histories = std::mem::take(&mut design.scope_histories);
+    let inactive_outputs = std::mem::take(&mut design.inactive_outputs);
     design.store(native);
     attach_design(
         ctx,
@@ -1579,6 +1580,7 @@ fn store_bodyless_design(
             sketches,
             parameters: &parameters,
             scope_histories: &scope_histories,
+            inactive_outputs: &inactive_outputs,
             history_owners: &std::collections::HashMap::new(),
         },
         ir,
@@ -2719,6 +2721,7 @@ impl<'a> F3dDecodeSession<'a> {
                     let tails = std::mem::take(&mut design.body_history_tails);
                     self.scope_histories = std::mem::take(&mut design.scope_histories);
                     self.parameters = std::mem::take(&mut design.parameters);
+                    let inactive_outputs = std::mem::take(&mut design.inactive_outputs);
                     let roots_unbound = design.configuration_roots_unbound;
                     design.store(&mut self.native);
                     attach_design(
@@ -2729,6 +2732,7 @@ impl<'a> F3dDecodeSession<'a> {
                             sketches: &self.sketches,
                             parameters: &self.parameters,
                             scope_histories: &self.scope_histories,
+                            inactive_outputs: &inactive_outputs,
                             history_owners: &self.history_owners,
                         },
                         &mut self.ir,

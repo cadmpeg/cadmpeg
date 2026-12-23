@@ -71,6 +71,7 @@ use crate::records::topology::construction::{
 };
 
 mod body_identity;
+mod consumed_slots;
 mod tail_slots;
 
 /// What the picks of a scope read beside its records.
@@ -235,6 +236,20 @@ fn resolve_inner(
     ) else {
         return Ok(BTreeSet::new());
     };
+    let consumed_slots = consumed_slots::ConsumedSlots::new(
+        &states,
+        head_consumed,
+        std::iter::once(&ir.geometry)
+            .chain(
+                ir.design
+                    .evaluations
+                    .iter()
+                    .filter(|evaluation| evaluation.scope == *scope_definition)
+                    .filter_map(|evaluation| evaluation.content.as_ref())
+                    .map(|content| &content.delta.records),
+            )
+            .collect(),
+    );
     let slots = OperandSlots::new(records, scope_histories, losses);
     let prefix = history_prefix(scope_definition.as_str());
     let tails = TailBodies::new(records, scope_histories, &prefix, body_tails, head_consumed);
@@ -284,7 +299,8 @@ fn resolve_inner(
             )
             .then_some(&identities),
             identity_creators: &identity_creators,
-            head_consumed,
+            consumed_slots: &consumed_slots,
+            assumed_consumed: std::cell::RefCell::default(),
             assumed_identity: std::cell::Cell::new(false),
             assumed_tail: std::cell::Cell::new(false),
             assumed_body: std::cell::Cell::new(false),
@@ -334,6 +350,18 @@ fn resolve_inner(
         if walker.assumed_tail.get() {
             losses.push(F3dLossCode::FeatureBodyTailSlotAssumed.note(format!(
                 "feature {}: a body browser node of its whole-body reference tail is assumed to name the one body that the transition into the state of its creating scope inserts; when the consuming state is unavailable or belongs to a new component, the pick is assumed to read that body after its creating scope",
+                feature.id
+            )));
+        }
+        let assumed_consumed = walker.assumed_consumed.take();
+        if !assumed_consumed.is_empty() {
+            let slots = assumed_consumed
+                .iter()
+                .map(i64::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            losses.push(F3dLossCode::FeatureConsumedBodySlotAssumed.note(format!(
+                "feature {}: the input state omits the slots {slots} of its operands; they are assumed to belong to a body that an earlier item consumed, and the picks name the entities of the other slots",
                 feature.id
             )));
         }
@@ -520,6 +548,7 @@ fn resolve_inner(
     } else {
         HashMap::new()
     };
+    drop(consumed_slots);
     resolve_sketch_derivation_picks(
         &mut ir.design,
         &occurrence_breps,
@@ -3128,50 +3157,6 @@ impl<'a> ScopeStates<'a> {
             })
     }
 
-    /// Whether no state in `stored` holds `(kind, slot)`, and one body of
-    /// `consumed` of the same BREP that they omit too is in every state that
-    /// holds it.
-    fn slot_left_with_body<'c>(
-        &self,
-        stored: &[&LiveState],
-        (prefix, brep_source): (&str, Option<&str>),
-        (kind, slot): (EntityKind, i64),
-        consumed: impl Iterator<Item = &'c BodyId>,
-    ) -> bool {
-        if stored.is_empty() || self.slot_entities(stored, prefix, brep_source, kind, slot) != 0 {
-            return false;
-        }
-        let mut matching = self
-            .pool
-            .slot_candidates(kind, slot)
-            .into_iter()
-            .flatten()
-            .copied()
-            .filter(|&idx| {
-                entity_matches_slot(self.pool.entity_str(kind, idx), prefix, brep_source, slot)
-            });
-        let (Some(entity), None) = (matching.next(), matching.next()) else {
-            return false;
-        };
-        let namespace = |id: &str| id.rsplit_once('#').map(|(space, _)| space.to_owned());
-        let space = namespace(self.pool.entity_str(kind, entity));
-        let holding: Vec<&LiveState> = self
-            .current_union
-            .iter()
-            .chain(self.extents.values())
-            .chain(self.evaluations.values().flatten())
-            .filter(|state| state.set(kind).contains(entity))
-            .collect();
-        !holding.is_empty()
-            && consumed
-                .filter(|body| namespace(body.as_str()) == space)
-                .filter_map(|body| self.pool.body_index.get(body).copied())
-                .any(|body| {
-                    stored.iter().all(|state| !state.bodies.contains(body))
-                        && holding.iter().all(|state| state.bodies.contains(body))
-                })
-    }
-
     /// Resolve `(kind, slot)` uniquely across every state in `stored`.
     fn match_slot(
         &self,
@@ -3913,7 +3898,10 @@ struct FeatureWalker<'a, 'b> {
     tails: &'a TailBodies<'a>,
     identities: Option<&'a body_identity::Bodies>,
     identity_creators: &'a body_identity::Creators,
-    head_consumed: &'a body_identity::HeadConsumed,
+    consumed_slots: &'a consumed_slots::ConsumedSlots<'b>,
+    /// The slots that a pick leaves out because they are assumed to belong to
+    /// a consumed body.
+    assumed_consumed: std::cell::RefCell<BTreeSet<i64>>,
     assumed_identity: std::cell::Cell<bool>,
     /// Whether a tail node bound through an assumed slot.
     assumed_tail: std::cell::Cell<bool>,
@@ -4222,17 +4210,22 @@ impl FeatureWalker<'_, '_> {
         }
         let several = slots.len() > 1;
         let mut resolved = Vec::with_capacity(slots.len());
+        let mut assumed_consumed = Vec::new();
         for slot in slots {
-            if several
-                && !self.datum_element
-                && self.states.slot_left_with_body(
+            if several && !self.datum_element {
+                match self.consumed_slots.holds(
+                    self.states,
                     stored,
                     (self.prefix, source),
                     (kind, slot),
-                    self.head_consumed.values(),
-                )
-            {
-                continue;
+                ) {
+                    Some(Exactness::Inferred) => {
+                        assumed_consumed.push(slot);
+                        continue;
+                    }
+                    Some(_) => continue,
+                    None => {}
+                }
             }
             if self.datum_element {
                 match self
@@ -4282,11 +4275,13 @@ impl FeatureWalker<'_, '_> {
         if body_assumed {
             self.assumed_body.set(true);
         }
-        let exactness = if inferred || body_assumed || self.datum_element {
-            Exactness::Inferred
-        } else {
-            Exactness::Derived
-        };
+        let exactness =
+            if inferred || body_assumed || self.datum_element || !assumed_consumed.is_empty() {
+                Exactness::Inferred
+            } else {
+                Exactness::Derived
+            };
+        self.assumed_consumed.borrow_mut().extend(assumed_consumed);
         Some((resolved, exactness))
     }
 

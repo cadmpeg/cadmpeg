@@ -33,6 +33,11 @@ const BOUNDARY_FILL_TYPE_GUID: &str = "49004167-470D-4892-B50E-5C589B1486D2";
 const BODY_PLACEMENT_TYPE_GUIDS: [&str; 2] = [PASTE_BODIES_TYPE_GUID, BODY_TO_COMPONENT_TYPE_GUID];
 const BASE_FEATURE_TYPE_GUID: &str = "D7015B81-AB4D-4C89-BED7-AA4411E1964A";
 const LOCAL_REFERENCE_LEN: usize = 11;
+/// The zero bytes between the counted GUID of a scope and its counted
+/// ordered-reference table, and those before a table of inline-typed
+/// references.
+const TABLE_ZERO_RUN: usize = 3;
+const TYPED_TABLE_ZERO_RUN: usize = 1;
 
 /// The Design entity suffix of each body whose hidden browser node a
 /// consuming scope selects, with the entity ids of the scopes that select it
@@ -118,6 +123,7 @@ pub(crate) fn mark_join_consumed_bodies(
 }
 
 /// One hidden browser node that a consuming scope selects.
+#[derive(Clone, Copy)]
 struct ConsumedNode {
     /// Entity of the consuming scope.
     scope: u64,
@@ -131,12 +137,12 @@ struct ConsumedNode {
 }
 
 /// The hidden browser nodes that consuming scopes name. An `Extrude` names
-/// them in its consumed-node run. A join `Extrude` whose runs do not read
-/// consumes its hidden participants only when another participant that it
-/// names stores hidden flag `0` or is `listed` in a Body container. A
-/// `Combine` whose runs read ends a selected body that its consumed-node run
-/// omits only where no other scope consumes the body. Each `RemoveBody` scope
-/// consumes for the item that owns it too.
+/// them in its consumed-node run. A join `Extrude` of type version `8` names
+/// its hidden participants too when another participant that it names stores
+/// hidden flag `0` or is `listed` in a Body container. A `Combine` or a join
+/// whose runs read ends a named body that its consumed-node run omits only
+/// where no other scope ends the body. Each `RemoveBody` scope consumes for
+/// the item that owns it too.
 fn consumed_nodes(
     root: View<'_>,
     meta: &MetaStream,
@@ -173,6 +179,7 @@ fn consumed_nodes(
     });
     let mut consumed = Vec::new();
     let mut joins = HashSet::new();
+    let mut runs = HashMap::<u64, Vec<u64>>::new();
     let run_of = |scope: &u64| {
         let frame = frames.get(scope)?;
         consumed_node_run(bytes.get(frame.start..frame.member_end)?, &nodes, &groups)
@@ -181,13 +188,13 @@ fn consumed_nodes(
         let Some(frame) = frames.get(&scope) else {
             continue;
         };
+        if version == EXTRUDE_TYPE_VERSION && is_join_extrude(bytes, *frame) {
+            joins.insert(scope);
+        }
         let Some(run) = run_of(&scope) else {
-            if version == EXTRUDE_TYPE_VERSION && is_join_extrude(bytes, *frame) {
-                joins.insert(scope);
-            }
             continue;
         };
-        for node in run {
+        for node in run.iter().copied() {
             let Some(references) = frames
                 .get(&node)
                 .and_then(|node| node_references(bytes, *node))
@@ -203,6 +210,7 @@ fn consumed_nodes(
                 node: browser_node(node, references.entity, references.creating_scope),
             });
         }
+        runs.insert(scope, run);
     }
     consumers.extend(joins.iter().copied());
     if consumers.is_empty() {
@@ -247,10 +255,11 @@ fn consumed_nodes(
         })
         .collect();
     let combines = entities_of(meta, |guid| COMBINE_TYPE_GUID.eq_ignore_ascii_case(guid));
-    let runs: HashMap<u64, Vec<u64>> = combines
-        .iter()
-        .filter_map(|combine| Some((*combine, run_of(combine)?)))
-        .collect();
+    runs.extend(
+        combines
+            .iter()
+            .filter_map(|combine| Some((*combine, run_of(combine)?))),
+    );
     let (kept, ended): (Vec<_>, Vec<_>) = named
         .into_iter()
         .filter(|(hidden, named)| {
@@ -262,16 +271,22 @@ fn consumed_nodes(
                 .is_some_and(|run| !run.contains(&named.record))
         });
     consumed.extend(ended);
-    let kept: Vec<_> = kept
-        .into_iter()
-        .filter(|kept| {
-            !consumed
+    let Removals { items, unowned } = removals(bytes, meta, &frames);
+    let unclaimed: Vec<_> = kept
+        .iter()
+        .filter(|omitted| {
+            let combines = kept
                 .iter()
-                .any(|other| other.entity == kept.entity && other.scope != kept.scope)
+                .filter(|other| omitted.extrude && !other.extrude);
+            !consumed.iter().chain(combines).any(|other| {
+                other.entity == omitted.entity
+                    && other.scope != omitted.scope
+                    && !unowned.contains(&other.scope)
+            })
         })
+        .copied()
         .collect();
-    consumed.extend(kept);
-    let items = removal_items(bytes, meta, &frames);
+    consumed.extend(unclaimed);
     let owned = consumed
         .iter()
         .flat_map(|named| {
@@ -292,17 +307,26 @@ fn consumed_nodes(
     Ok(consumed)
 }
 
+/// The `RemoveBody` scopes that no timeline record lists.
+#[derive(Default)]
+struct Removals {
+    /// The timeline item that owns each scope that has one owner.
+    items: HashMap<u64, BTreeSet<u64>>,
+    /// The scopes without an owner.
+    unowned: HashSet<u64>,
+}
+
 /// The timeline item that owns each `RemoveBody` scope that no timeline
 /// record lists: the one `Combine`, Boundary Fill, paste, or body-to-component
 /// record that names the scope by a same-segment reference. A scope that
 /// several of these records name has no owner. A paste or body-to-component
 /// object stands in the timeline as the `Base Feature` scope that it owns,
 /// which is given too.
-fn removal_items(
+fn removals(
     bytes: &[u8],
     meta: &MetaStream,
     frames: &HashMap<u64, PrimaryRecordFrame>,
-) -> HashMap<u64, BTreeSet<u64>> {
+) -> Removals {
     let of = |types: &[&str]| {
         entities_of(meta, |guid| {
             types.iter().any(|kind| kind.eq_ignore_ascii_case(guid))
@@ -321,7 +345,7 @@ fn removal_items(
     };
     let mut removals = of(&[REMOVE_BODY_TYPE_GUID]);
     if removals.is_empty() {
-        return HashMap::new();
+        return Removals::default();
     }
     for timeline in of(&[FEATURE_TIMELINE_TYPE_GUID]) {
         let listed = named_by(timeline);
@@ -341,20 +365,26 @@ fn removal_items(
             owners.entry(*removal).or_default().push(owner.clone());
         }
     }
-    owners
+    let items: HashMap<_, _> = owners
         .into_iter()
         .filter_map(|(removal, owners)| {
             let [owner]: [BTreeSet<u64>; 1] = owners.try_into().ok()?;
             Some((removal, owner))
         })
-        .collect()
+        .collect();
+    removals.retain(|removal| !items.contains_key(removal));
+    Removals {
+        items,
+        unowned: removals,
+    }
 }
 
 /// The browser nodes of the bodies that an `Extrude` or `Combine` scope
 /// consumes. Three counted runs end where the counted GUID of the scope
 /// starts: the created browser `nodes`, the consumed browser `nodes`, and the
-/// body-operand `groups`. `None` unless exactly one counted GUID of the scope
-/// follows three such runs.
+/// body-operand `groups`. The ordered-reference table of the scope follows
+/// the GUID. `None` unless exactly one counted GUID of the scope stands
+/// between three such runs and a table.
 fn consumed_node_run(
     record: &[u8],
     nodes: &HashSet<u64>,
@@ -365,13 +395,40 @@ fn consumed_node_run(
         .enumerate()
         .filter(|(_, count)| *count == 36_u32.to_le_bytes())
         .filter_map(|(guid_at, _)| {
-            fixed_guid_end(record, guid_at)?;
+            let guid_end = fixed_guid_end(record, guid_at)?;
+            if !reference_table_follows(record, guid_end) {
+                return None;
+            }
             let (_, groups_at) = reference_run_before(record, guid_at, groups)?;
             let (consumed, consumed_at) = reference_run_before(record, groups_at, nodes)?;
             reference_run_before(record, consumed_at, nodes)?;
             Some(consumed)
         });
     runs.next().filter(|_| runs.next().is_none())
+}
+
+/// Whether the counted ordered-reference table of a scope follows the counted
+/// GUID that ends at `guid_end`.
+fn reference_table_follows(record: &[u8], guid_end: usize) -> bool {
+    [TABLE_ZERO_RUN, TYPED_TABLE_ZERO_RUN]
+        .into_iter()
+        .any(|zeros| {
+            let Some(count_at) = guid_end.checked_add(zeros) else {
+                return false;
+            };
+            let gap = record.get(guid_end..count_at);
+            let Some(count) = View::u32_le_at(record, count_at) else {
+                return false;
+            };
+            let mut cursor = count_at + size_of::<u32>();
+            count != 0
+                && gap.is_some_and(|gap| gap.iter().all(|byte| *byte == 0))
+                && (0..count).all(|_| {
+                    take_reference(record, &mut cursor)
+                        .and_then(crate::bytes::Reference::into_local)
+                        .is_some_and(|(_, inline)| zeros == TABLE_ZERO_RUN || inline.is_some())
+                })
+        })
 }
 
 /// The counted run of local references to `members` that ends at `end`, and

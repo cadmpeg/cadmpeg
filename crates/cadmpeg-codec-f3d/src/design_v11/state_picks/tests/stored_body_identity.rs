@@ -13,6 +13,8 @@ enum TargetPair {
     Consumed,
     /// The pair is history-only, and no history head is read.
     Unread,
+    /// As `Unread`, and the only read history is of another blob.
+    OtherBlob,
 }
 
 fn fixture(ambiguous: bool, bound: bool, pair: TargetPair) -> (CadIr, Vec<LossNote>, FeatureId) {
@@ -73,6 +75,9 @@ fn fixture(ambiguous: bool, bound: bool, pair: TargetPair) -> (CadIr, Vec<LossNo
         histories: vec![tail_bodies::history(&[9], &[6, 9])],
         ..Records::default()
     };
+    if pair == TargetPair::OtherBlob {
+        records.histories[0].id = "f3d:asset/Breps.BlobParts/BREP.b.smbh:asm-history#1".into();
+    }
     let tails = [TailBodyNodes {
         tail_id: format!("{STREAM}:design-body-reference-tail#40"),
         tail_record_index: 101,
@@ -91,7 +96,7 @@ fn fixture(ambiguous: bool, bound: bool, pair: TargetPair) -> (CadIr, Vec<LossNo
     if bound {
         scope_histories.insert(
             records.design_parameter_scopes[0].id.clone(),
-            tail_bodies::HISTORY.into(),
+            records.histories[0].id.clone(),
         );
     }
     let mut head_consumed = BTreeMap::new();
@@ -160,6 +165,22 @@ fn an_uncached_body_target_names_its_single_body_creator() {
             .iter()
             .any(|loss| loss.code == F3dLossCode::FeatureBodyDesignLinkAssumed.kind()));
         assert!(unstored::pick_errors(&ir).is_empty());
+    }
+}
+
+#[test]
+fn a_history_of_another_blob_names_no_creator_of_an_unread_body() {
+    for bound in [false, true] {
+        let (ir, losses, _) = fixture(false, bound, TargetPair::OtherBlob);
+        let pick = target(&ir);
+        assert_eq!(
+            pick.target,
+            cadmpeg_ir::design::selection::PickTarget::Native { within: None }
+        );
+        assert!(pick.resolved.is_none());
+        assert!(losses
+            .iter()
+            .all(|loss| loss.code != F3dLossCode::FeatureBodyDesignLinkAssumed.kind()));
     }
 }
 
