@@ -2,8 +2,8 @@
 //! The input states of datum features and the faces that their face recipes
 //! name there.
 //!
-//! A work plane or work axis stores no history state of its own. Its face
-//! recipe is read in the state that the feature before it leaves.
+//! The face recipe of a work plane or work axis that stores no history state
+//! of its own is read in the state that the feature before it leaves.
 
 use super::face_operand_history::{
     bind_historical_recipe_reference_candidates, historical_recipe_faces,
@@ -88,7 +88,9 @@ type RecipeCandidates = (Vec<FaceId>, Vec<FaceId>);
 ///
 /// A later operation can move the reference to another face slot, so the faces
 /// of the final B-rep need not be in the input state. An operand keeps those
-/// faces where the input state is not known or names no referenced face.
+/// faces where the input state is not known, is of another B-rep, or names no
+/// referenced face. A referenced face is one that a reference of the recipe's
+/// own record matches.
 pub(crate) fn bind_datum_face_history(
     operands: &mut [DesignFaceOperand],
     scopes: &[DesignParameterScope],
@@ -155,7 +157,11 @@ pub(crate) fn bind_datum_face_history(
             for (position, record_index) in group {
                 let candidates = (|| -> Result<RecipeCandidates, CodecError> {
                     let mut referenced = Vec::new();
-                    for reference in &shared[position].recipe_references {
+                    for reference in shared[position]
+                        .recipe_references
+                        .iter()
+                        .filter(|reference| reference.design_reference == record_index)
+                    {
                         let mut reference = reference.clone();
                         bind_historical_recipe_reference_candidates(
                             &mut reference,

@@ -47,31 +47,39 @@ fn timeline(records: [u64; 2]) -> DesignFeatureTimeline {
     .unwrap()
 }
 
+fn tag(slot: i64, token: &str, reference: i64) -> AsmHistoricalPersistentSubentityTag {
+    AsmHistoricalPersistentSubentityTag {
+        entity_kind: AsmHistoricalEntityKind::Face,
+        entity_ref: slot,
+        selector: 1,
+        token: token.into(),
+        token_integer: 0,
+        design_references: vec![reference],
+        ordinal: 0,
+    }
+}
+
 /// A history whose state 4 tags face `slot` with `token` and [`REFERENCE`].
 fn history(slot: i64, token: &str) -> AsmHistory {
+    tagged_history("f3d:history", vec![tag(slot, token, i64::from(REFERENCE))])
+}
+
+/// The history `id` whose state 4 holds `tags`.
+fn tagged_history(id: &str, tags: Vec<AsmHistoricalPersistentSubentityTag>) -> AsmHistory {
     let topology = AsmHistoricalTopology {
         faces: vec![10, 11],
-        persistent_subentity_tags: vec![AsmHistoricalPersistentSubentityTag {
-            entity_kind: AsmHistoricalEntityKind::Face,
-            entity_ref: slot,
-            selector: 1,
-            token: token.into(),
-            token_integer: 0,
-            design_references: vec![i64::from(REFERENCE)],
-            ordinal: 0,
-        }]
-        .into(),
+        persistent_subentity_tags: tags.into(),
         ..AsmHistoricalTopology::default()
     };
     crate::test_support::history::history(
-        "f3d:history".into(),
+        id.into(),
         0,
         None,
         false,
         vec![(
             AsmDeltaState {
-                id: "f3d:history:state#4".into(),
-                parent: "f3d:history".into(),
+                id: format!("{id}:state#4"),
+                parent: id.into(),
                 byte_offset: 0,
                 state_id: 4,
                 version_flag: 1,
@@ -233,5 +241,50 @@ fn only_an_unresolved_simple_face_recipe_of_a_stateless_datum_reads_the_input_st
             history(10, "4"),
         );
         assert_eq!(bound.candidate_faces, [face(99)]);
+    }
+}
+
+#[test]
+fn a_face_that_only_a_reference_of_another_record_matches_is_not_selected() {
+    let other = i64::from(REFERENCE) + 1;
+    let mut operand = operand();
+    let mut reference = operand.recipe_references[0].clone();
+    reference.token = "6".into();
+    reference.design_reference = other;
+    operand.recipe_references.push(reference);
+    // Face 11 carries the recipe's record under a token of no reference.
+    let tags = vec![tag(11, "5", i64::from(REFERENCE)), tag(11, "6", other)];
+    let bound = bind(
+        operand,
+        DesignFeatureKind::WorkPlane,
+        None,
+        [100, 200],
+        tagged_history("f3d:history", tags),
+    );
+    assert_eq!(bound.candidate_faces, [face(99)]);
+}
+
+#[test]
+fn a_datum_face_recipe_keeps_its_faces_where_the_input_state_is_of_another_brep() {
+    let brep_face = |source: &str| {
+        FaceId::mint(format!("f3d:brep/{source}/entity#99")).expect("identity grammar")
+    };
+    let history = || {
+        tagged_history(
+            "f3d:BREP.first:asm-history#0",
+            vec![tag(10, "4", i64::from(REFERENCE))],
+        )
+    };
+    for (source, expected) in [("first", face(10)), ("second", brep_face("second"))] {
+        let mut operand = operand();
+        operand.candidate_faces = vec![brep_face(source)];
+        let bound = bind(
+            operand,
+            DesignFeatureKind::WorkPlane,
+            None,
+            [100, 200],
+            history(),
+        );
+        assert_eq!(bound.candidate_faces, [expected]);
     }
 }
