@@ -18,6 +18,7 @@ use crate::records::{
 use crate::records::{SketchInputKind, SketchInputLink, SketchRelationKind};
 use crate::resolved_features::stream_readings::SolidEdges;
 use crate::resolved_features::transforms::tests::marker;
+use crate::test_support::design::front_sketch;
 use crate::test_support::design::point_entity;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -530,17 +531,8 @@ fn listed_curve(id: &str, point: &str) -> crate::records::SketchInputEntity {
 /// A sketch whose frame has origin 0, normal +z and u along +x.
 fn framed_sketch(id: SketchId, lane: Option<&str>) -> Sketch {
     Sketch {
-        id,
-        name: None,
-        configuration: None,
-        placement: SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        profiles: SketchProfiles::default(),
         native_ref: lane.map(str::to_owned),
+        ..front_sketch(id)
     }
 }
 

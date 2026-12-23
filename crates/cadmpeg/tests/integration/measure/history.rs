@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use crate::binary_support::assert_refused;
 use crate::support::bare_feature;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::configuration::{
     DesignConfiguration, FeatureStateOverride, OccurrenceOverride, Overrides,
 };
@@ -32,9 +31,9 @@ use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::topology::EdgeCarrier;
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::assembly::translation;
 use serde_json::Value;
 
 const SCOPE: &str = "test:measure:product-definition#block";
@@ -239,19 +238,7 @@ fn scope_of(
 }
 
 fn configuration(key: &str, scope: &ProductDefinitionId, name: &str) -> DesignConfiguration {
-    DesignConfiguration {
-        id: id("configuration", key),
-        scope: scope.clone(),
-        name: NonBlankString::new(name),
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        unstated: None,
-        native_ref: None,
-    }
+    crate::support::configuration(id("configuration", key), scope, name)
 }
 
 fn full_content(records: Topology) -> StateContent {
@@ -675,15 +662,6 @@ fn assert_chain(body: &Value, chain: &[&str]) {
     assert_eq!(listed, chain);
 }
 
-fn translation(x: f64) -> Transform {
-    Transform::affine([
-        [1.0, 0.0, 0.0, x],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .expect("translation")
-}
-
 fn occurrence_path(occurrence: &OccurrenceId) -> OccurrencePath {
     OccurrencePath(vec![PathStep {
         occurrence: StepRef::Occurrence(occurrence.clone()),
@@ -945,10 +923,10 @@ fn an_inactive_stale_final_state_is_not_replaced_by_an_earlier_step() {
 fn configuration_poses_move_instances_and_the_occurrence() {
     let (mut ir, root, occurrence) = placed_cube();
     let mut content = current_content();
-    content
-        .delta
-        .poses
-        .insert(occurrence_path(&occurrence), Some(translation(20.0)));
+    content.delta.poses.insert(
+        occurrence_path(&occurrence),
+        Some(translation(20.0, 0.0, 0.0)),
+    );
     ir.design
         .configurations
         .push(configuration("shifted", &root, "Shifted"));
@@ -990,7 +968,7 @@ fn configuration_overrides_move_and_suppress_instances() {
     moved.overrides.occurrences.insert(
         occurrence.clone(),
         OccurrenceOverride {
-            transform: Some(translation(30.0)),
+            transform: Some(translation(30.0, 0.0, 0.0)),
             ..OccurrenceOverride::default()
         },
     );
@@ -1099,12 +1077,16 @@ fn an_evaluation_restores_occurrence_membership() {
     own(
         &mut ir,
         &root,
-        Occurrence::new(occ_a.clone(), comp_a.clone(), Some(translation(10.0))),
+        Occurrence::new(
+            occ_a.clone(),
+            comp_a.clone(),
+            Some(translation(10.0, 0.0, 0.0)),
+        ),
     );
     own(
         &mut ir,
         &root,
-        Occurrence::new(occ_b.clone(), comp_b, Some(translation(100.0))),
+        Occurrence::new(occ_b.clone(), comp_b, Some(translation(100.0, 0.0, 0.0))),
     );
     ir.model
         .occurrences

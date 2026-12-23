@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::emitted_records::field_descriptor;
 use crate::test_support::encoded_xmt;
 use crate::test_support::transmit::{counted_node, declared_node, transmit_header_of};
 use crate::xt::attribute::{
@@ -543,23 +544,10 @@ fn embedded_header() -> Vec<u8> {
     )
 }
 
-/// A non-pointer descriptor of `n_elements` elements of `data_type`.
-fn descriptor(name: &str, n_elements: u16, data_type: u8) -> Vec<u8> {
-    let mut bytes = vec![u8::try_from(name.len()).unwrap()];
-    bytes.extend(name.as_bytes());
-    bytes.extend(0u16.to_be_bytes());
-    bytes.extend((n_elements + 1).to_be_bytes());
-    bytes.extend([1, data_type]);
-    if n_elements == 1 {
-        bytes.push(1);
-    }
-    bytes
-}
-
 #[test]
 fn a_terminated_declaration_keeps_a_seventeen_flag_extent_and_its_names() {
     let mut program = vec![7, b'C', b'C', b'C', b'C', b'C', b'D', b'I'];
-    program.extend(descriptor("legal_owners", 17, b'l'));
+    program.extend(field_descriptor("legal_owners", 17, b'l'));
     program.push(b'C');
     program.push(b'Z');
     let mut fixed = encoded_xmt(1);

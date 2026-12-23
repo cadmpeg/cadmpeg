@@ -1,29 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Code-built transmit files for the codec tests.
 
+use cadmpeg_parasolid::test_support::mesh::profile;
 use cadmpeg_parasolid::test_support::transmit::{
     finish_transmit_stream, push_assembly, push_instance, push_transform, transferable_wire_stream,
     transmit_file_preamble, wrap_text_lines, InstanceNode, TRANSFERABLE_WIRE_TEXT,
 };
-use cadmpeg_parasolid::xt::encode::{write_transmit_stream, EmitterProfile, SchemaDiscriminant};
-
-/// The emitter profile of the fixture streams.
-fn profile() -> EmitterProfile<'static> {
-    EmitterProfile {
-        schema: SchemaDiscriminant::SchSw33103,
-        length_scale: 0.001,
-        body_resolution_size: 1000.0,
-        body_linear_resolution: 1.0e-8,
-        first_use_marker: Some(0xff),
-        terminator: None,
-        refused_body_kinds: &[],
-        color_attribute_family: "SDL/TYSA_COLOUR",
-        color_attribute_code: 8001,
-        product_label: "XT",
-        derived_seam_curve_prefix: None,
-        line_edge_trims: true,
-    }
-}
+use cadmpeg_parasolid::xt::encode::write_transmit_stream;
 
 /// The neutral-binary transmit stream of the 10 mm example cube.
 pub(crate) fn cube_stream() -> Vec<u8> {
@@ -101,20 +84,6 @@ pub(crate) fn assembly_file() -> Vec<u8> {
         },
     );
     transmit_file("binary", "\n", &finish_transmit_stream(stream))
-}
-
-/// A part definition stored in the file that places it.
-pub(crate) fn part(
-    id: &str,
-    bodies: Vec<cadmpeg_ir::ids::BodyId>,
-) -> cadmpeg_ir::products::ProductDefinition {
-    let mut definition = cadmpeg_ir::products::ProductDefinition::new(
-        cadmpeg_ir::ids::ProductDefinitionId::mint(id).unwrap(),
-        cadmpeg_ir::products::Storage::Embedded,
-    );
-    definition.kind = Some(cadmpeg_ir::products::ProductDefinitionKind::Part);
-    definition.bodies = bodies;
-    definition
 }
 
 /// Adds `occurrence` to the occurrences of `owner`, the root definition of

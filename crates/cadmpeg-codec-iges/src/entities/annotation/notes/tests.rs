@@ -68,12 +68,9 @@ fn presentation(annotation: &PmiAnnotation) -> &Presentation {
 
 /// The messages of the losses of `result` with the code `code`.
 fn messages(result: &DecodeResult, code: IgesLossCode) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.clone())
+    cadmpeg_test_support::losses::charged_kind(&result.report().losses, &code.kind())
+        .into_iter()
+        .map(str::to_owned)
         .collect()
 }
 

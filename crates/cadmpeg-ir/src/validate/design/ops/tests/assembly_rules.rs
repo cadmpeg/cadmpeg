@@ -6,8 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    assert_no_finding_containing, combine, empty_construction, entity, feature, hole, in_context,
-    joint, named, own_occurrences, participant, pick, split_by_tools, unread, with,
+    assert_no_finding_containing, combine, entity, feature, hole, in_context, joint, named,
+    own_occurrences, participant, pick, split_by_tools, unread, unsolved_construction, with,
 };
 use crate::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use crate::design::feature::{Driver, FeatureOperation, OperationFamily};
@@ -58,7 +58,7 @@ fn add_occurrence(ir: &mut CadIr, key: &str, prototype: &str, owner: &str) {
 fn place(key: &str, base: PlacementBase) -> FeatureOperation {
     FeatureOperation::Place(Box::new(Place {
         occurrence: id("occurrence", key),
-        placement: Some(empty_construction()),
+        placement: Some(unsolved_construction()),
         scale: None,
         base: Some(base),
         constraints: Vec::new(),

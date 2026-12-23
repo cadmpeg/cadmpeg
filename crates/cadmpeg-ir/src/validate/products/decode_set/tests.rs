@@ -8,15 +8,7 @@ use crate::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use crate::report::check::Finding;
 use crate::report::Severity;
 use crate::source_fidelity::SourceFidelity;
-
-fn source() -> crate::document::SourceMeta {
-    crate::document::SourceMeta::classified(
-        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
-            cadmpeg_core::dialect_id!("test:root"),
-        )),
-        std::collections::BTreeMap::new(),
-    )
-}
+use crate::test_support::root_file_source;
 
 fn definition(id: &str) -> ProductDefinitionId {
     id.try_into().unwrap()
@@ -25,7 +17,7 @@ fn definition(id: &str) -> ProductDefinitionId {
 /// A root file that places the component file `pin`, whose definition owns
 /// occurrence `occurrence` of an embedded part of that file.
 fn decode_set(occurrence: &str) -> CadIr {
-    let mut ir = CadIr::decoded(source());
+    let mut ir = CadIr::decoded(root_file_source());
     let mut root = ProductDefinition::root(
         definition("test:model:product-definition#root"),
         ExternalDocument::default(),
@@ -36,7 +28,7 @@ fn decode_set(occurrence: &str) -> CadIr {
         definition("test:model:product-definition#pin"),
         Storage::File {
             document: ExternalDocument::default(),
-            source: Some(source()),
+            source: Some(root_file_source()),
         },
     );
     pin.occurrences.push(occurrence.try_into().unwrap());

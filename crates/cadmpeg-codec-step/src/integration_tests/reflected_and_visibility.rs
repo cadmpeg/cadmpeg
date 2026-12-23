@@ -3,35 +3,15 @@
 
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_test_support::assembly::{part_definition, translation};
 
 use crate::loss::StepLossCode;
 use crate::parse::{parse as parse_step, Value};
 use crate::test_support::exchange::{decode_source, written_step};
+use crate::test_support::{mirror_x_with_translation, root_definition};
 use crate::StepSchema;
-
-fn unnamed_definition(id: &str, bodies: Vec<cadmpeg_ir::ids::BodyId>) -> ProductDefinition {
-    let mut definition = ProductDefinition::new(
-        ProductDefinitionId::mint(id).expect("identity grammar"),
-        Storage::Embedded,
-    );
-    definition.kind = Some(cadmpeg_ir::products::ProductDefinitionKind::Part);
-    definition.bodies = bodies;
-    definition
-}
-
-fn root_definition(id: &str, occurrences: &[&str]) -> ProductDefinition {
-    let mut definition = ProductDefinition::root(
-        ProductDefinitionId::mint(id).expect("identity grammar"),
-        ExternalDocument::default(),
-    );
-    definition.occurrences = occurrences
-        .iter()
-        .map(|occurrence| OccurrenceId::mint(*occurrence).expect("identity grammar"))
-        .collect();
-    definition
-}
 
 fn named_occurrence(id: &str, definition: &str, name: &str) -> Occurrence {
     let mut occurrence = Occurrence::new(
@@ -43,15 +23,6 @@ fn named_occurrence(id: &str, definition: &str, name: &str) -> Occurrence {
     occurrence
 }
 
-fn mirror_x_with_translation(tx: f64, ty: f64, tz: f64) -> Transform {
-    Transform::affine([
-        [-1.0, 0.0, 0.0, tx],
-        [0.0, 1.0, 0.0, ty],
-        [0.0, 0.0, 1.0, tz],
-    ])
-    .expect("finite mirror")
-}
-
 fn uniform_scale_with_translation(scale: f64, tx: f64, ty: f64, tz: f64) -> Transform {
     Transform::affine([
         [scale, 0.0, 0.0, tx],
@@ -59,15 +30,6 @@ fn uniform_scale_with_translation(scale: f64, tx: f64, ty: f64, tz: f64) -> Tran
         [0.0, 0.0, scale, tz],
     ])
     .expect("finite uniform scale")
-}
-
-fn translation(tx: f64, ty: f64, tz: f64) -> Transform {
-    Transform::affine([
-        [1.0, 0.0, 0.0, tx],
-        [0.0, 1.0, 0.0, ty],
-        [0.0, 0.0, 1.0, tz],
-    ])
-    .expect("finite translation")
 }
 
 fn losses(report: &cadmpeg_ir::report::export::ExportReport, code: StepLossCode) -> usize {
@@ -90,7 +52,7 @@ fn writer_emits_and_roundtrips_reflected_assembly_occurrence() {
                 "test:model:occurrence#left-hand-mirrored",
             ],
         ),
-        unnamed_definition("test:model:product-definition#part-0", vec![body]),
+        part_definition("test:model:product-definition#part-0", vec![body]),
     ];
     let right_hand = named_occurrence(
         "test:model:occurrence#right-hand",
@@ -194,7 +156,7 @@ fn writer_emits_and_roundtrips_uniform_scaled_similarity_occurrence_and_body() {
             "test:model:product-definition#assembly",
             &["test:model:occurrence#scaled"],
         ),
-        unnamed_definition("test:model:product-definition#part-0", vec![body]),
+        part_definition("test:model:product-definition#part-0", vec![body]),
     ];
     let mut scaled_occ = named_occurrence(
         "test:model:occurrence#scaled",
@@ -249,7 +211,7 @@ fn writer_rejects_reflected_occurrence_and_body_on_ap203_edition_1() {
             "test:model:product-definition#assembly",
             &["test:model:occurrence#mirrored"],
         ),
-        unnamed_definition("test:model:product-definition#part-0", vec![body]),
+        part_definition("test:model:product-definition#part-0", vec![body]),
     ];
     let mut mirrored = named_occurrence(
         "test:model:occurrence#mirrored",
@@ -283,7 +245,7 @@ fn writer_emits_invisibility_for_hidden_occurrences_and_respects_schema() {
                 "test:model:occurrence#hidden",
             ],
         ),
-        unnamed_definition("test:model:product-definition#part-0", vec![body]),
+        part_definition("test:model:product-definition#part-0", vec![body]),
     ];
     let mut visible = named_occurrence(
         "test:model:occurrence#visible",
@@ -436,7 +398,7 @@ fn writer_preserves_hidden_occurrence_visibility_in_instance_split_definition() 
     subassembly.kind = Some(cadmpeg_ir::products::ProductDefinitionKind::Assembly);
     subassembly.occurrences =
         vec![OccurrenceId::mint("test:model:occurrence#component").expect("identity grammar")];
-    let component_def = unnamed_definition("test:model:product-definition#component", Vec::new());
+    let component_def = part_definition("test:model:product-definition#component", Vec::new());
     ir.model.product_definitions = vec![model, subassembly, component_def];
 
     let mut first_asm = named_occurrence(

@@ -10,6 +10,7 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
 use crate::sketches::sketch_id;
 use crate::test_support::decode;
+use crate::test_support::design_errors;
 use crate::test_support::{helix_document, HelixSpec, Member2d, ProfileFrame, Slot, EXTENT_SET};
 
 /// Agreement of a computed millimetre value with the hand-computed one.
@@ -28,18 +29,6 @@ fn codes(result: &DecodeResult) -> Vec<String> {
         .losses
         .iter()
         .map(|loss| loss.code.local_code().to_owned())
-        .collect()
-}
-
-fn design_errors(result: &DecodeResult) -> Vec<String> {
-    let mut ir = result.ir().clone();
-    ir.source = None;
-    cadmpeg_ir::validate::validate_neutral(&ir)
-        .expect("validation runs")
-        .findings
-        .into_iter()
-        .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
-        .map(|finding| finding.message)
         .collect()
 }
 

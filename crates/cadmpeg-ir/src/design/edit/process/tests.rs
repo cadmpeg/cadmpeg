@@ -2,6 +2,7 @@
 //! What a design edit marks and refreshes in the process and PMI layers.
 
 use crate::test_support::bare_feature;
+use crate::test_support::driven_parameter;
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
@@ -97,22 +98,9 @@ fn length(key: u32, text: &str, refs: &[ParameterRef], value: f64) -> DesignPara
 
 fn blank_parameter(key: u32) -> DesignParameter {
     DesignParameter {
-        id: parameter_id(key),
-        scope: definition(),
-        owner: None,
-        position: None,
         name: Some(NonBlankString::new(format!("p{key}")).unwrap()),
         kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
-        unit: None,
-        definition: ParameterDefinition::Driven,
-        value: None,
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..driven_parameter(parameter_id(key), definition())
     }
 }
 

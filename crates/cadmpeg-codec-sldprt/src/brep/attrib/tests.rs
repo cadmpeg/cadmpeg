@@ -3,6 +3,7 @@
 
 use super::{Records, FACE_ID, LAST_BODY_MODIFIER};
 use cadmpeg_parasolid::test_support::emitted_records::append_definition;
+use cadmpeg_parasolid::test_support::emitted_records::append_list_instance;
 use cadmpeg_parasolid::test_support::parasolid::{
     attribute_definition, attribute_name, int_attribute, int_value,
 };
@@ -41,31 +42,6 @@ fn stream_with_list_node(payload: &[u32], face_attr: u16, list_node: u16) -> Vec
     append_definition(&mut out, FACE_ID, 15, 16);
     append_list_instance(&mut out, payload, face_attr, list_node);
     out
-}
-
-/// Serialize one payload list at `list_node` and its instance on `face_attr`
-/// at the node after it.
-fn append_list_instance(out: &mut Vec<u8>, payload: &[u32], face_attr: u16, list_node: u16) {
-    out.extend([0x00, 0x52]);
-    out.extend(
-        u32::try_from(payload.len())
-            .expect("payload length fits u32")
-            .to_be_bytes(),
-    );
-    out.extend(list_node.to_be_bytes());
-    for value in payload {
-        out.extend(value.to_be_bytes());
-    }
-    out.extend([0x00, 0x51]);
-    out.extend(4_u32.to_be_bytes());
-    out.extend((list_node + 1).to_be_bytes());
-    out.extend(0_u16.to_be_bytes());
-    out.extend((list_node + 2).to_be_bytes());
-    out.extend(16_u16.to_be_bytes());
-    out.extend(face_attr.to_be_bytes());
-    for value in [1_u16, 1, 1, 1, 1, 1, list_node, 1] {
-        out.extend(value.to_be_bytes());
-    }
 }
 
 #[test]

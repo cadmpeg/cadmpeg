@@ -17,6 +17,7 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Vector3;
 
 use crate::test_support::decode;
+use crate::test_support::design_errors;
 use crate::test_support::square;
 use crate::test_support::{
     extent_document, face_record, topology_proxy, EndLimits, Member2d, ProfileFrame, Slot, Slots,
@@ -113,18 +114,6 @@ fn is_cut(extrude: &Extrude) -> bool {
             targets: Some(Targets::Selected(selection)),
         }) if selection.picks == Picks::Unread
     )
-}
-
-fn design_errors(result: &DecodeResult) -> Vec<String> {
-    let mut ir = result.ir().clone();
-    ir.source = None;
-    cadmpeg_ir::validate::validate_neutral(&ir)
-        .expect("validation runs")
-        .findings
-        .into_iter()
-        .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
-        .map(|finding| finding.message)
-        .collect()
 }
 
 #[test]
@@ -260,14 +249,12 @@ fn through_next_protrusion_ends_at_the_next_face() {
 #[test]
 fn from_to_extent_stays_unresolved_with_its_kind() {
     let result = extrusion(EXTRUDE, 15.0, 2.0, Slot::Empty);
-    let notes: Vec<_> = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "feature.extent-unread")
-        .collect();
+    let notes = cadmpeg_test_support::losses::charged_local(
+        &result.report().losses,
+        "feature.extent-unread",
+    );
     assert_eq!(notes.len(), 1);
-    assert!(notes[0].message.contains("kind 15"), "{}", notes[0].message);
+    assert!(notes[0].contains("kind 15"), "{}", notes[0]);
 }
 
 fn between(planes: [([f64; 3], [f64; 3]); 2]) -> DecodeResult {

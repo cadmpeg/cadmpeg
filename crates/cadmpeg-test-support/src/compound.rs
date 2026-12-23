@@ -54,8 +54,15 @@ pub fn compound_fixture() -> Vec<u8> {
     file
 }
 
-/// Write one 128-byte directory entry.
-fn directory_entry(
+/// Writes the directory entry `index` of the zeroed `directory`: a black node
+/// with no sibling.
+///
+/// # Panics
+///
+/// Panics if `directory` does not hold the entry or `name` does not fit its
+/// name field.
+#[track_caller]
+pub fn directory_entry(
     directory: &mut [u8],
     index: usize,
     name: &str,

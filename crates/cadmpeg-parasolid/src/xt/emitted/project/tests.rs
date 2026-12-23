@@ -110,7 +110,7 @@ fn numerical_followup_inverse_ambiguity_is_independent_of_parameter_units() {
     }
 }
 
-fn test_nurbs_curve(
+pub(in crate::xt::emitted::project) fn test_nurbs_curve(
     degree: u32,
     knots: Vec<f64>,
     control_points: Vec<cadmpeg_ir::math::Point3>,

@@ -3,10 +3,9 @@
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_test_support::assembly::part_definition;
 
 use super::{
     part_structure, rigid_factor, InstancePart, OccurrenceAssumption, OccurrenceOmission,
@@ -14,13 +13,7 @@ use super::{
 };
 
 fn definition(name: &str, bodies: Vec<BodyId>) -> ProductDefinition {
-    let mut definition = ProductDefinition::new(
-        ProductDefinitionId::mint(format!("test:model:product#{name}")).unwrap(),
-        Storage::Embedded,
-    );
-    definition.kind = Some(ProductDefinitionKind::Part);
-    definition.bodies = bodies;
-    definition
+    part_definition(&format!("test:model:product#{name}"), bodies)
 }
 
 /// One occurrence with the occurrence whose prototype owns it, `None` for

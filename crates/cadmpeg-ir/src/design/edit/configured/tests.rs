@@ -2,6 +2,7 @@
 //! Resolution of parameters, feature states, and occurrence states under a
 //! named configuration.
 
+use crate::test_support::driven_parameter;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 
@@ -18,7 +19,6 @@ use crate::design::edit::EditError;
 use crate::design::expr::{parse, Expression, Neutral};
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use crate::design::ids::{ArrangementId, ConfigurationId, ContainerId, FeatureId, ParameterId};
-use crate::design::options::NativeOptions;
 use crate::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use crate::design::refs::{ConfigurationRef, Member};
 use crate::design::scope::{DesignScope, OccurrenceDesign};
@@ -109,22 +109,11 @@ fn parameter(
     value: ParameterValue,
 ) -> DesignParameter {
     DesignParameter {
-        id: parameter_id(key),
-        scope: scope(),
-        owner: None,
-        position: None,
         name: Some(NonBlankString::new(format!("p{key}")).unwrap()),
         kind: Some(kind),
-        unit: None,
         definition: ParameterDefinition::Expression(literal(expression)),
         value: Some(value),
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..driven_parameter(parameter_id(key), scope())
     }
 }
 

@@ -4,8 +4,10 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_test_support::model::bilinear_surface;
 
 use super::*;
+use crate::xt::emitted::project::tests::test_nurbs_curve;
 
 /// The fit sampler's smallest test parameter domain.
 const SMALL_PARAMETER_DOMAIN: f64 = 1e-12;
@@ -17,16 +19,6 @@ fn with_test_context<T>(f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("test context");
     f(&ctx)
-}
-
-fn test_nurbs_curve(
-    degree: u32,
-    knots: Vec<f64>,
-    control_points: Vec<Point3>,
-    weights: Option<Vec<f64>>,
-) -> NurbsCurve {
-    NurbsCurve::from_lanes(degree, knots, control_points, weights, false)
-        .expect("valid test NURBS curve")
 }
 
 fn test_nurbs_surface(
@@ -55,22 +47,6 @@ fn test_nurbs_surface(
         false,
     )
     .expect("valid test NURBS surface")
-}
-
-fn bilinear(domain: [f64; 2], scale: f64) -> NurbsSurface {
-    NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(1, vec![domain[0], domain[0], domain[1], domain[1]], false),
-        NurbsSurfaceAxis::new(1, vec![0., 0., 1., 1.], false),
-        NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0., 0., 0.), Point3::new(0., scale, 0.)],
-                vec![Point3::new(scale, 0., 0.), Point3::new(scale, scale, 0.)],
-            ],
-            None,
-        ),
-        false,
-    )
-    .unwrap()
 }
 
 /// The one affine line pcurve of the ruling through `point` along
@@ -565,7 +541,7 @@ fn numerical_0922_small_domain_keeps_fit_samples() {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .expect("test context");
-    let mut s = bilinear([0., 1.], 1.);
+    let mut s = bilinear_surface([0., 1.], 1.);
     s.try_map_control_points(|_, p| {
         let mut p = p.get();
         p.z = p.x * p.y;

@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_asm::sab::{Record, Token};
 
-use super::super::super::tests::record;
 use super::*;
+use cadmpeg_asm::test_support::sab::record;
 
 /// A schema-44 `INV_NMX_MATCHED_ATTRIB` attribute of qualifier `qualifier`
 /// that names the edge record `owner` for the pair (`source`, `key`).

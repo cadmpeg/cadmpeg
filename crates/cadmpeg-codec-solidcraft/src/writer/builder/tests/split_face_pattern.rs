@@ -43,7 +43,7 @@ fn push_datum(ir: &mut CadIr, name: &str, input: ConstructionInput, resolved: Pl
         ir,
         name,
         FeatureOperation::Datum(Box::new(Datum {
-            element: DatumElement::Plane(constructed_plane(vec![input], Some(resolved))),
+            element: DatumElement::Plane(construction(vec![input], Some(resolved))),
             link: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
@@ -86,7 +86,7 @@ fn push_face_split(ir: &mut CadIr, name: &str, plane: &str, face: TopoName, at: 
                     ),
                     native: None,
                 }),
-                tools: SplitTool::Plane(Box::new(constructed_plane(
+                tools: SplitTool::Plane(Box::new(construction(
                     vec![plane_input(
                         Relation::Coincident,
                         PickTarget::Datum {

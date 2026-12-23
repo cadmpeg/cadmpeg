@@ -16,11 +16,7 @@ use cadmpeg_test_support::bytes::push_lp;
 use cadmpeg_test_support::bytes::{put_u16, put_u32};
 
 fn charges(losses: &[LossNote]) -> Vec<&str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code == record_unreadable_kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(losses, &record_unreadable_kind())
 }
 
 /// A design envelope whose design metadata stream is renamed `Mde`, so that

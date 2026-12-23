@@ -4,6 +4,7 @@
 pub(crate) mod appearance;
 pub(crate) mod box_brep;
 pub(crate) mod curve_bounded;
+pub(crate) mod cylinder_on_spline;
 pub(crate) mod exchange;
 pub(crate) mod revolved_wedge;
 pub(crate) mod two_cubes;
@@ -160,4 +161,37 @@ pub(crate) fn has_loss(
                 .iter()
                 .all(|fragment| loss.message.contains(fragment))
     })
+}
+
+/// The reflection in the X axis followed by the move by (`tx`, `ty`, `tz`).
+pub(crate) fn mirror_x_with_translation(
+    tx: f64,
+    ty: f64,
+    tz: f64,
+) -> cadmpeg_ir::transform::Transform {
+    cadmpeg_ir::transform::Transform::affine([
+        [-1.0, 0.0, 0.0, tx],
+        [0.0, 1.0, 0.0, ty],
+        [0.0, 0.0, 1.0, tz],
+    ])
+    .expect("finite mirror")
+}
+
+/// The root definition `id`, stored in an external document, that places
+/// `occurrences`.
+pub(crate) fn root_definition(
+    id: &str,
+    occurrences: &[&str],
+) -> cadmpeg_ir::products::ProductDefinition {
+    let mut definition = cadmpeg_ir::products::ProductDefinition::root(
+        cadmpeg_ir::ids::ProductDefinitionId::mint(id).expect("identity grammar"),
+        cadmpeg_ir::products::ExternalDocument::default(),
+    );
+    definition.occurrences = occurrences
+        .iter()
+        .map(|occurrence| {
+            cadmpeg_ir::ids::OccurrenceId::mint(*occurrence).expect("identity grammar")
+        })
+        .collect();
+    definition
 }

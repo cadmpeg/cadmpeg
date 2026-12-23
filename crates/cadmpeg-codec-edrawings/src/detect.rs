@@ -85,10 +85,9 @@ fn leading_member(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Leading, Cod
 mod tests {
     use cadmpeg_ir::codec::Confidence;
     use cadmpeg_test_support::detection::confidence;
+    use cadmpeg_test_support::zip_fixture::stored_archive;
 
-    use crate::test_support::{
-        assembly_package, deflated_part_package, emodel, part_package, zip_of,
-    };
+    use crate::test_support::{assembly_package, deflated_part_package, emodel, part_package};
     use crate::EdrawingsCodec;
 
     #[test]
@@ -109,19 +108,19 @@ mod tests {
 
     #[test]
     fn a_leading_model_member_without_the_comment_is_medium() {
-        let bytes = zip_of(&[("eModel", b"not an HSF stream"), ("scene.xml", b"<a/>")]);
+        let bytes = stored_archive(&[("eModel", b"not an HSF stream"), ("scene.xml", b"<a/>")]);
         assert_eq!(confidence(&EdrawingsCodec, &bytes), Confidence::Medium);
     }
 
     #[test]
     fn a_model_member_after_the_first_member_is_medium() {
-        let bytes = zip_of(&[("scene.xml", b"<a/>"), ("eModel", &emodel(b"body"))]);
+        let bytes = stored_archive(&[("scene.xml", b"<a/>"), ("eModel", &emodel(b"body"))]);
         assert_eq!(confidence(&EdrawingsCodec, &bytes), Confidence::Medium);
     }
 
     #[test]
     fn a_zip_without_a_model_member_is_no() {
-        let bytes = zip_of(&[("model.ol", b"geometry"), ("readme.txt", b"text")]);
+        let bytes = stored_archive(&[("model.ol", b"geometry"), ("readme.txt", b"text")]);
         assert_eq!(confidence(&EdrawingsCodec, &bytes), Confidence::No);
     }
 

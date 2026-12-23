@@ -5,7 +5,10 @@
 //! decode produces. Both write one `SolidCraft` document. Live volumes are
 //! checked by `scripts/verify-solidcraft-cli.py`.
 
+use cadmpeg_test_support::design::construction;
+use cadmpeg_test_support::design::unread_offset;
 use cadmpeg_test_support::solidcraft::feature;
+use cadmpeg_test_support::solidcraft::rectangle;
 use std::collections::BTreeMap;
 use std::io::Cursor;
 
@@ -13,8 +16,8 @@ use cadmpeg_core::json;
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::construction::{
-    kinds, Construction, ConstructionInput, FrameValue, InputReference, InputRole, PlaneValue,
-    Relation, ScalarDimension, Subject,
+    Construction, ConstructionInput, FrameValue, InputReference, InputRole, PlaneValue, Relation,
+    ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken, Neutral, Node};
@@ -187,20 +190,6 @@ fn align(ir: &mut CadIr, sketch: &str) {
     }
 }
 
-fn constructed(
-    inputs: Vec<ConstructionInput>,
-    resolved: Option<PlaneValue>,
-) -> Construction<kinds::Plane> {
-    Construction {
-        inputs,
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved,
-        resolved_in: BTreeMap::new(),
-    }
-}
-
 fn picks(target: PickTarget) -> ConstructionInput {
     ConstructionInput {
         role: Some(InputRole {
@@ -368,7 +357,7 @@ fn acceptance(fusion: bool) -> CadIr {
         &mut ir,
         "SplitPlane",
         FeatureOperation::Datum(Box::new(Datum {
-            element: DatumElement::Plane(constructed(
+            element: DatumElement::Plane(construction(
                 vec![offset_of(split_x)],
                 Some(frame.clone()),
             )),
@@ -383,7 +372,7 @@ fn acceptance(fusion: bool) -> CadIr {
         FeatureOperation::Split(Box::new(Split {
             mode: SplitMode::ByTools {
                 targets: Some(witnessed(end_face(), witness([50.0, 20.0, 20.0]))),
-                tools: SplitTool::Plane(Box::new(constructed(
+                tools: SplitTool::Plane(Box::new(construction(
                     vec![picks(PickTarget::Datum {
                         feature: design::feature_id("SplitPlane"),
                         part: None,
@@ -542,22 +531,6 @@ fn stamp<O: cadmpeg_ir::design::selection::MemberOrder + Clone>(
     selection.picks = Picks::Named(Members::new(items).unwrap());
 }
 
-fn unread_offset(distance: Dimension<Length>) -> ConstructionInput {
-    ConstructionInput {
-        role: Some(InputRole {
-            subject: Subject::Whole,
-            relation: Relation::Offset,
-        }),
-        reference: Some(InputReference::Picks(Selection {
-            at: Anchor::Input,
-            picks: Picks::Unread,
-            native: None,
-        })),
-        value: Some(ScalarDimension::Length(distance)),
-        reversed: None,
-    }
-}
-
 fn inactive_axis() -> LinearRun {
     LinearRun {
         direction: Construction {
@@ -601,7 +574,7 @@ fn shape_like_f3d(ir: &mut CadIr) {
     let Some(ScalarDimension::Length(distance)) = plane.inputs[0].value.clone() else {
         panic!("offset");
     };
-    plane.inputs = vec![unread_offset(distance)];
+    plane.inputs = vec![unread_offset(distance, None)];
 
     let FeatureOperation::Split(split) =
         &mut design::feature(ir, "SplitFace1").definition.operation
@@ -840,32 +813,6 @@ fn document(name: &str, features: &[Value]) -> Value {
 
 fn origin_plane(name: &str) -> Value {
     json!({"type": "origin", "name": name})
-}
-
-fn rectangle(id: u64, name: &str, plane: &Value, corners: [[f64; 2]; 4]) -> Value {
-    json!({
-        "id": id,
-        "name": name,
-        "suppressed": false,
-        "type": "sketch",
-        "plane": plane,
-        "sketch": {
-            "points": [
-                {"id": "origin", "pos": [0.0, 0.0]},
-                {"id": "p1", "pos": corners[0]},
-                {"id": "p2", "pos": corners[1]},
-                {"id": "p3", "pos": corners[2]},
-                {"id": "p4", "pos": corners[3]}
-            ],
-            "curves": [
-                {"id": "c1", "type": "line", "a": 1, "b": 2},
-                {"id": "c2", "type": "line", "a": 2, "b": 3},
-                {"id": "c3", "type": "line", "a": 3, "b": 4},
-                {"id": "c4", "type": "line", "a": 4, "b": 1}
-            ],
-            "constraints": []
-        }
-    })
 }
 
 fn stepped_blind() -> Value {

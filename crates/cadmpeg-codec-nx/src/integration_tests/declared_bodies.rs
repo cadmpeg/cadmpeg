@@ -16,13 +16,10 @@ fn decode(bytes: &[u8]) -> DecodeResult {
 }
 
 fn unprojected(result: &DecodeResult) -> Vec<&str> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == NxLossCode::TopologyBodyFieldsUnprojected.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(
+        &result.report().losses,
+        &NxLossCode::TopologyBodyFieldsUnprojected.kind(),
+    )
 }
 
 /// The BODY nodes that the decode refuses, as the stream of each charge.

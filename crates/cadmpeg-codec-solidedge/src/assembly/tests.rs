@@ -562,13 +562,13 @@ fn family_places_the_occurrences_the_active_member_lists() {
 /// The notes of the occurrences on which the member record and the member
 /// storage disagree.
 fn mismatches(result: &DecodeResult) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "family.occurrence-mismatch")
-        .map(|loss| loss.message.clone())
-        .collect()
+    cadmpeg_test_support::losses::charged_local(
+        &result.report().losses,
+        "family.occurrence-mismatch",
+    )
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
 }
 
 #[test]

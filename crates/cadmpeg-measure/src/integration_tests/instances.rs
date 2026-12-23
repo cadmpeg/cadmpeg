@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Measuring every placed instance of an assembly's bodies (`--instances`).
 
+use super::occurrences::place;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
@@ -29,17 +30,6 @@ fn definition(id: ProductDefinitionId, bodies: Vec<cadmpeg_ir::ids::BodyId>) -> 
     def.kind = Some(ProductDefinitionKind::Part);
     def.bodies = bodies;
     def
-}
-
-fn place(ir: &mut CadIr, owner: &ProductDefinitionId, occurrence: Occurrence) {
-    ir.model
-        .product_definitions
-        .iter_mut()
-        .find(|def| &def.id == owner)
-        .unwrap()
-        .occurrences
-        .push(occurrence.id.clone());
-    ir.model.occurrences.push(occurrence);
 }
 
 fn assert_point(quantity: &Quantity<crate::value::Point>, expected: [f64; 3], scale: f64) {

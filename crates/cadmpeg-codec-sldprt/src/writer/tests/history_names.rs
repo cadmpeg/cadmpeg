@@ -87,11 +87,7 @@ fn write_edited_under(
 }
 
 fn charged(losses: &[LossNote], code: SldprtLossCode) -> Vec<&str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(losses, &code.kind())
 }
 
 /// Whether the reader gives up a Keywords history member.

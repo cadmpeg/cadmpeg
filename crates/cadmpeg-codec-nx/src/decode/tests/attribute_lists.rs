@@ -5,6 +5,7 @@ use crate::loss::NxLossCode;
 use crate::test_support::decode_prt;
 use crate::test_support::test_bytes::base_record;
 use crate::test_support::test_prt::prt_with_streams;
+use cadmpeg_parasolid::test_support::emitted_records::field_descriptor;
 use cadmpeg_parasolid::test_support::encoded_xmt;
 use cadmpeg_parasolid::test_support::transmit::{
     declared_node, definition_fields, transmit_header_of,
@@ -43,19 +44,6 @@ fn vertex(program: &[u8]) -> Vec<u8> {
     }
     for coordinate in [0.0f64, 0.0, 0.0] {
         bytes.extend(coordinate.to_be_bytes());
-    }
-    bytes
-}
-
-/// A non-pointer field descriptor of `n_elements` elements of `data_type`.
-fn descriptor(name: &str, n_elements: u16, data_type: u8) -> Vec<u8> {
-    let mut bytes = vec![u8::try_from(name.len()).expect("name length")];
-    bytes.extend(name.as_bytes());
-    bytes.extend(0u16.to_be_bytes());
-    bytes.extend((n_elements + 1).to_be_bytes());
-    bytes.extend([1, data_type]);
-    if n_elements == 1 {
-        bytes.push(1);
     }
     bytes
 }
@@ -114,7 +102,7 @@ fn character_fields_program() -> Vec<u8> {
     let mut program = vec![8];
     program.extend([b'C'; 7]);
     program.extend(*b"DA");
-    program.extend(descriptor("fields", 1, b'c'));
+    program.extend(field_descriptor("fields", 1, b'c'));
     program.push(b'Z');
     program
 }
@@ -122,7 +110,7 @@ fn character_fields_program() -> Vec<u8> {
 /// An `ATTRIB_DEF` schema edit that declares `legal_owners` as unsigned bytes.
 fn unsigned_owners_program() -> Vec<u8> {
     let mut program = vec![7, b'C', b'C', b'C', b'C', b'C', b'D', b'I'];
-    program.extend(descriptor("legal_owners", 14, b'u'));
+    program.extend(field_descriptor("legal_owners", 14, b'u'));
     program.extend(*b"CZ");
     program
 }

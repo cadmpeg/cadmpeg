@@ -188,6 +188,15 @@ pub(in crate::design_v11) struct Stated {
     pub(in crate::design_v11) marks: Vec<Mark>,
 }
 
+/// Whether a loss of kind `code` that `stated` charges has `text` in its
+/// message.
+pub(in crate::design_v11) fn noted_with(stated: &Stated, code: F3dLossCode, text: &str) -> bool {
+    stated
+        .losses
+        .iter()
+        .any(|loss| loss.code == code.kind() && loss.message.contains(text))
+}
+
 impl Document {
     pub(in crate::design_v11) fn new(scopes: impl Into<Vec<DesignParameterScope>>) -> Self {
         Self {

@@ -322,6 +322,7 @@ fn feature(joined: &Joined, participants: Vec<OccurrenceId>) -> Result<Feature, 
 mod tests {
     use super::*;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+    use cadmpeg_test_support::design::design_errors;
 
     use crate::record_identity::{RecordIdentity, RecordTypeId};
 
@@ -342,19 +343,6 @@ mod tests {
             kind,
             participants,
         }
-    }
-
-    fn design_errors(ir: &CadIr) -> Vec<String> {
-        cadmpeg_ir::validate::validate_neutral(ir)
-            .expect("validation")
-            .findings
-            .into_iter()
-            .filter(|finding| {
-                finding.check == cadmpeg_ir::report::check::Check::Design
-                    && finding.severity == cadmpeg_ir::report::Severity::Error
-            })
-            .map(|finding| finding.message)
-            .collect()
     }
 
     #[test]

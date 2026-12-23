@@ -3,38 +3,16 @@
 
 use super::integer_lists;
 use crate::test_support::emitted_records::append_definition;
+use crate::test_support::emitted_records::append_list_instance;
 
 /// The face identity family named by the test data.
 const FACE_ID: &str = "FACE_ID_2001";
 
-fn stream_with_list_node(payload: &[u32], face_attr: u16, list_node: u16) -> Vec<u8> {
+fn stream(payload: &[u32], face_attr: u16) -> Vec<u8> {
     let mut out = Vec::new();
     append_definition(&mut out, FACE_ID, 15, 16);
-    out.extend([0x00, 0x52]);
-    out.extend(
-        u32::try_from(payload.len())
-            .expect("payload length fits u32")
-            .to_be_bytes(),
-    );
-    out.extend(list_node.to_be_bytes());
-    for value in payload {
-        out.extend(value.to_be_bytes());
-    }
-    out.extend([0x00, 0x51]);
-    out.extend(4_u32.to_be_bytes());
-    out.extend(301_u16.to_be_bytes());
-    out.extend(0_u16.to_be_bytes());
-    out.extend(302_u16.to_be_bytes());
-    out.extend(16_u16.to_be_bytes());
-    out.extend(face_attr.to_be_bytes());
-    for value in [1_u16, 1, 1, 1, 1, 1, list_node, 1] {
-        out.extend(value.to_be_bytes());
-    }
+    append_list_instance(&mut out, payload, face_attr, 300);
     out
-}
-
-fn stream(payload: &[u32], face_attr: u16) -> Vec<u8> {
-    stream_with_list_node(payload, face_attr, 300)
 }
 
 #[test]

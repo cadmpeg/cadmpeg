@@ -541,11 +541,7 @@ fn source_tokens(parameter: &DesignParameter) -> &[ExpressionToken<ParameterRef>
 }
 
 fn messages(losses: &[LossNote], code: SldprtLossCode) -> Vec<&str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(losses, &code.kind())
 }
 
 fn design_findings(ir: &CadIr) -> Vec<Finding> {

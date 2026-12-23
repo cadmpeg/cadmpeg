@@ -2,37 +2,25 @@
 //! The links of a component pattern's chain layout: distinct pins on the
 //! geometry of the pattern's seeds.
 
+use crate::validate::design::fixture::occurrence_path;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
 
 use super::{
-    assert_finding, assert_no_finding_containing, empty_construction, entity, id, named, pick, with,
+    assert_finding, assert_no_finding_containing, entity, id, named, pick, unsolved_construction,
+    with,
 };
 use crate::design::construction::{kinds, Construction, ConstructionInput, InputReference};
 use crate::design::feature::FeatureOperation;
 use crate::design::names::NameKind;
 use crate::design::ops::assembly::ComponentPattern;
 use crate::design::ops::shared::{ChainLayout, ChainLink, ChainLinks, PatternLayout};
-use crate::design::selection::{
-    DefinitionRef, OccurrencePath, PathStep, PickContext, PickTarget, Picked, StepRef,
-};
-
-/// The path through the occurrences `keys` name.
-fn path(keys: &[&str]) -> OccurrencePath {
-    let steps = keys
-        .iter()
-        .map(|key| PathStep {
-            occurrence: StepRef::Occurrence(id("occurrence", key)),
-            configuration: None,
-        })
-        .collect();
-    OccurrencePath(steps)
-}
+use crate::design::selection::{DefinitionRef, PickContext, PickTarget, Picked};
 
 /// `picked` inside the occurrences `keys` step through.
 fn under(mut picked: Picked, keys: &[&str]) -> Picked {
-    picked.context = Some(PickContext::Occurrence(path(keys)));
+    picked.context = Some(PickContext::Occurrence(occurrence_path(keys)));
     picked
 }
 
@@ -50,7 +38,7 @@ fn through(picked: Picked) -> Construction<kinds::Axis> {
             value: None,
             reversed: None,
         }],
-        ..empty_construction()
+        ..unsolved_construction()
     }
 }
 
@@ -98,8 +86,8 @@ fn an_in_context_pin_is_judged_through_its_own_place_in_the_assembly() {
                 definition: id("definition", "assembly"),
                 configuration: None,
             },
-            own: own.map(path),
-            target: Some(path(keys)),
+            own: own.map(occurrence_path),
+            target: Some(occurrence_path(keys)),
         });
         through(picked)
     };

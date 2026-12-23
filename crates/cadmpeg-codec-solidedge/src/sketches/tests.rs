@@ -11,6 +11,7 @@ use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::units::FinitePoint2;
 
 use crate::test_support::decode;
+use crate::test_support::messages;
 use crate::test_support::pattern_profile::feature_document;
 use crate::test_support::standalone_profiles::protrusion_of_profiles;
 use crate::test_support::{
@@ -47,16 +48,6 @@ fn codes(result: &DecodeResult) -> Vec<String> {
         .losses
         .iter()
         .map(|loss| loss.code.local_code().to_owned())
-        .collect()
-}
-
-fn messages(result: &DecodeResult, code: &str) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == code)
-        .map(|loss| loss.message.clone())
         .collect()
 }
 

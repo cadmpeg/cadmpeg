@@ -2,6 +2,7 @@
 use super::standard_carriers::*;
 use super::*;
 use crate::families::consolidated::allocation::AllocationJournal;
+use crate::test_support::test_b2::uv_line_payload;
 
 fn a5_or_b2_frame(family: u8, class: u8, token: u8, payload: &[u8]) -> Vec<u8> {
     if let Ok(len) = u8::try_from(payload.len()) {
@@ -19,14 +20,6 @@ fn a5_or_b2_frame(family: u8, class: u8, token: u8, payload: &[u8]) -> Vec<u8> {
         out.extend_from_slice(payload);
         out
     }
-}
-
-fn uv_line_payload(support_ref: u8) -> Vec<u8> {
-    let mut out = vec![support_ref, 0x00, 0x00];
-    for v in [0.0_f64, 0.0, 1.0, 0.0, 0.0, 1.0] {
-        out.extend_from_slice(&v.to_le_bytes());
-    }
-    out
 }
 
 fn compact_0x20_line_payload(

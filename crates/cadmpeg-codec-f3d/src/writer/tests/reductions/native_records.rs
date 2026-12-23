@@ -19,12 +19,7 @@ const OMITTED: &str = "export/native.records-omitted";
 
 /// The messages of the `export:native.records-omitted` losses of `report`.
 fn omitted(report: &ExportReport) -> Vec<&str> {
-    report
-        .losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == OMITTED)
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged(&report.losses, OMITTED)
 }
 
 /// `report` drops no native record set whole: no Design stream and no

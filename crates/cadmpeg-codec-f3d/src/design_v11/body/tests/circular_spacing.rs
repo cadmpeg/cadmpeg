@@ -2,13 +2,6 @@
 
 use super::*;
 
-fn noted_with(stated: &Stated, code: F3dLossCode, text: &str) -> bool {
-    stated
-        .losses
-        .iter()
-        .any(|loss| loss.code == code.kind() && loss.message.contains(text))
-}
-
 /// Angles in degrees of the instances that an angular `Span` run of `count`
 /// over `span` radians places on one side of the seed, without `skipped`:
 /// periodic over a full turn, the first and the last instance at the ends of

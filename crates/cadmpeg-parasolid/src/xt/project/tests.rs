@@ -7,7 +7,7 @@ use super::{
     polyline_vertex_range, prune_unreferenced_carriers, retain_live_annotations, CurvePointCache,
     EdgeGeometryRange, EdgeRangeReading,
 };
-use crate::test_support::fixed_record::{put_f64, put_ref, put_vec3, record};
+use crate::test_support::fixed_record::{cone_record, put_f64, put_ref, put_vec3, record};
 use crate::test_support::with_decode_context;
 use crate::xt::carrier::geometry_work::GeometryWorkBudget;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
@@ -1107,18 +1107,6 @@ fn an_edge_whose_vertices_sit_in_reverse_order_on_an_open_spline_runs_against_it
     assert!(!super::open_spline_runs_from_end_to_start(
         &closed, near_end, near_start
     ));
-}
-
-fn cone_record(xmt: u16, sine: f64, cosine: f64) -> Vec<u8> {
-    let mut bytes = record(0x34, 115);
-    put_ref(&mut bytes, 2, xmt);
-    bytes[18] = b'+';
-    put_vec3(&mut bytes, 43, [0.0, 0.0, 1.0]);
-    put_f64(&mut bytes, 67, 0.001);
-    put_f64(&mut bytes, 75, sine);
-    put_f64(&mut bytes, 83, cosine);
-    put_vec3(&mut bytes, 91, [1.0, 0.0, 0.0]);
-    bytes
 }
 
 fn torus_record(xmt: u16, major: f64) -> Vec<u8> {

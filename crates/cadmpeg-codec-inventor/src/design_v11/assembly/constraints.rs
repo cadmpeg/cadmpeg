@@ -1761,6 +1761,7 @@ mod tests {
         AssemblyParameter, ParameterHolder, SUPPRESSED_FLAG, TURNED_FIRST_FLAG, TURNED_SECOND_FLAG,
     };
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy, View};
+    use cadmpeg_test_support::design::design_errors;
 
     #[test]
     fn an_explicit_angle_is_measured_across_its_reference_axis() {
@@ -1906,19 +1907,6 @@ mod tests {
         let mut node = node(kind, flags, value);
         node.sides = vec![line_side(1), line_side(2)];
         node
-    }
-
-    fn design_errors(ir: &CadIr) -> Vec<String> {
-        cadmpeg_ir::validate::validate_neutral(ir)
-            .expect("validation")
-            .findings
-            .into_iter()
-            .filter(|finding| {
-                finding.check == cadmpeg_ir::report::check::Check::Design
-                    && finding.severity == cadmpeg_ir::report::Severity::Error
-            })
-            .map(|finding| finding.message)
-            .collect()
     }
 
     #[test]

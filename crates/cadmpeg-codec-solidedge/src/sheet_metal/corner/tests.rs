@@ -62,13 +62,10 @@ fn a_close_corner_stays_native_and_keeps_its_stored_fields() {
 }
 
 fn unread(result: &DecodeResult) -> Vec<&str> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "sheet-metal.corner-field-unread")
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_local(
+        &result.report().losses,
+        "sheet-metal.corner-field-unread",
+    )
 }
 
 #[test]

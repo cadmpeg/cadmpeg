@@ -8,6 +8,7 @@
 //! `legacy_cfb_with_ug_payload` writes the payload it is given.
 
 use cadmpeg_test_support::bytes::{put_u16, put_u32};
+use cadmpeg_test_support::compound::directory_entry;
 
 pub(crate) fn legacy_cfb_with_ug_part() -> Vec<u8> {
     let description = b": TRANSMIT FILE (partition) created by test";
@@ -59,15 +60,15 @@ pub(crate) fn legacy_cfb_with_ug_payload(ug_payload: &[u8]) -> Vec<u8> {
         put_u32(directory, index * 128 + 72, FREE);
         put_u32(directory, index * 128 + 76, FREE);
     }
-    cfb_directory_entry(directory, 0, "Root Entry", 5, END, 1, 0);
-    cfb_directory_entry(directory, 1, "UG_PART", 1, END, 2, 0);
-    cfb_directory_entry(
+    directory_entry(directory, 0, "Root Entry", 5, 1, END, 0);
+    directory_entry(directory, 1, "UG_PART", 1, 2, END, 0);
+    directory_entry(
         directory,
         2,
         "UG_PART",
         2,
-        1,
         END,
+        1,
         cadmpeg_core::decode::u64_from_index(STREAM_SECTORS * SECTOR),
     );
 
@@ -131,13 +132,13 @@ pub(crate) fn legacy_cfb_with_two_streams() -> Vec<u8> {
     sector_mut(&mut file, 11).fill(0xff);
 
     let directory = sector_mut(&mut file, 0);
-    cfb_directory_entry(
+    directory_entry(
         directory,
         3,
         "Extra",
         2,
-        u32::try_from(EXTRA_FIRST_SECTOR).expect("fixture value fits u32"),
         END,
+        u32::try_from(EXTRA_FIRST_SECTOR).expect("fixture value fits u32"),
         cadmpeg_core::decode::u64_from_index(EXTRA_SECTORS * SECTOR),
     );
     put_u32(directory, 128 + 76, 3);
@@ -175,33 +176,6 @@ pub(crate) fn legacy_cfb_with_two_streams() -> Vec<u8> {
     }
     put_u32(fat, FAT_SECTOR * 4, FAT);
     file
-}
-
-fn cfb_directory_entry(
-    directory: &mut [u8],
-    index: usize,
-    name: &str,
-    object_type: u8,
-    start_sector: u32,
-    child: u32,
-    size: u64,
-) {
-    let entry = &mut directory[index * 128..(index + 1) * 128];
-    for (offset, unit) in name.encode_utf16().enumerate() {
-        put_u16(entry, offset * 2, unit);
-    }
-    put_u16(
-        entry,
-        64,
-        u16::try_from((name.encode_utf16().count() + 1) * 2).expect("fixture value fits u16"),
-    );
-    entry[66] = object_type;
-    entry[67] = 1;
-    put_u32(entry, 68, 0xffff_ffff);
-    put_u32(entry, 72, 0xffff_ffff);
-    put_u32(entry, 76, child);
-    put_u32(entry, 116, start_sector);
-    entry[120..128].copy_from_slice(&size.to_le_bytes());
 }
 
 fn sector_mut(file: &mut [u8], sector: usize) -> &mut [u8] {

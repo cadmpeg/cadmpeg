@@ -8,9 +8,9 @@ use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::topology::BodyKind;
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::test_support::round_trip::measures_agree;
+use cadmpeg_test_support::assembly::translation;
 
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, Value};
@@ -36,7 +36,7 @@ fn occurrence(name: &str, x: f64) -> Occurrence {
     let mut occurrence = Occurrence::new(
         occurrence_id(name),
         product(name, Vec::new()).id,
-        Some(translation(x)),
+        Some(translation(x, 0.0, 0.0)),
     );
     occurrence.name = Some(name.into());
     occurrence
@@ -46,15 +46,6 @@ fn occurrence_id(name: &str) -> cadmpeg_ir::ids::OccurrenceId {
     format!("test:assembly:occurrence#{name}")
         .try_into()
         .expect("occurrence identity")
-}
-
-fn translation(x: f64) -> Transform {
-    Transform::affine([
-        [1.0, 0.0, 0.0, x],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .expect("rigid translation")
 }
 
 fn assembly(claim_first: bool) -> CadIr {
@@ -182,7 +173,7 @@ fn reachable_solids(exchange: &Exchange, representation: u64) -> BTreeSet<u64> {
 fn assert_assembly(claim_first: bool, body_placement: bool) {
     let mut ir = assembly(claim_first);
     if body_placement {
-        ir.geometry.bodies[1].transform = Some(translation(40.0));
+        ir.geometry.bodies[1].transform = Some(translation(40.0, 0.0, 0.0));
     }
     for schema in [
         StepSchema::Ap203Edition1,
@@ -269,7 +260,7 @@ fn assert_assembly(claim_first: bool, body_placement: bool) {
                 .iter()
                 .find(|occurrence| occurrence.name.as_deref() == Some(name))
                 .expect("decoded child occurrence");
-            assert_eq!(occurrence.transform, Some(translation(x)));
+            assert_eq!(occurrence.transform, Some(translation(x, 0.0, 0.0)));
         }
         clear_occurrences(&mut expected);
         clear_occurrences(&mut actual);
@@ -388,7 +379,7 @@ fn solids_keep_advanced_representations_across_product_and_body_placements() {
                         ir.model.occurrences.clear();
                     }
                     if placed {
-                        ir.geometry.bodies[1].transform = Some(translation(40.0));
+                        ir.geometry.bodies[1].transform = Some(translation(40.0, 0.0, 0.0));
                     }
                     if standalone {
                         let mut point = ir.geometry.points[0].clone();

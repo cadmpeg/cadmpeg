@@ -1889,3 +1889,25 @@ pub(crate) fn older_owner_without_records() -> Vec<u8> {
     bytes.extend([0; 64]);
     bytes
 }
+
+/// The messages of the validation errors on the model `result` decodes,
+/// checked without its source.
+pub(crate) fn design_errors(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<String> {
+    let mut ir = result.ir().clone();
+    ir.source = None;
+    cadmpeg_ir::validate::validate_neutral(&ir)
+        .expect("validation runs")
+        .findings
+        .into_iter()
+        .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
+        .map(|finding| finding.message)
+        .collect()
+}
+
+/// The messages of the losses of `result` whose `family.detail` code is `code`.
+pub(crate) fn messages(result: &cadmpeg_ir::codec::DecodeResult, code: &str) -> Vec<String> {
+    cadmpeg_test_support::losses::charged_local(&result.report().losses, code)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}

@@ -10,6 +10,7 @@ use cadmpeg_ir::{
     math::{Point2, Point3},
     topology::{Edge, EdgeCarrier},
 };
+use cadmpeg_test_support::model::unit_square_surface;
 const EPS_FIT: f64 = 1e-6;
 #[test]
 fn numerical_audit_trim_domain_check_ignores_surface_knot_units() {
@@ -129,25 +130,7 @@ fn trim_error(geometry: PcurveGeometry) -> String {
 /// The finding of a trim over the unit NURBS square whose pcurve is
 /// `geometry` and whose edge runs along `curve` over `domain`.
 fn trim_refusal(geometry: PcurveGeometry, curve: &NurbsCurve, domain: [f64; 2]) -> String {
-    trim_refusal_on(&unit_square(), geometry, curve, domain)
-}
-
-/// The bilinear NURBS surface over the unit square of the xy-plane, with
-/// `(u, v)` at `(x, y)`.
-fn unit_square() -> NurbsSurface {
-    NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(1, vec![0., 0., 1., 1.], false),
-        NurbsSurfaceAxis::new(1, vec![0., 0., 1., 1.], false),
-        NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0., 0., 0.), Point3::new(0., 1., 0.)],
-                vec![Point3::new(1., 0., 0.), Point3::new(1., 1., 0.)],
-            ],
-            None,
-        ),
-        false,
-    )
-    .unwrap()
+    trim_refusal_on(&unit_square_surface(), geometry, curve, domain)
 }
 
 /// The finding of a trim over `surface` whose pcurve is `geometry` and whose
@@ -385,7 +368,7 @@ fn vertical_pcurve(offset: f64, domain: [f64; 2]) -> PcurveGeometry {
 #[test]
 fn a_trim_along_its_edge_passes_where_the_edge_samples_miss_its_samples() {
     let finding = trim_finding_on(
-        &unit_square(),
+        &unit_square_surface(),
         vertical_pcurve(0., [0., 1.]),
         [0., 1.],
         &reparameterized_edge(),
@@ -399,7 +382,7 @@ fn a_trim_beside_its_edge_misses_it_by_the_distance_to_the_closest_edge_point() 
     // At v = 0.03 the closest edge samples lie at y = 0.015625 and
     // y = 0.0375, so the closest sampled point is farther than the offset.
     let finding = trim_finding_on(
-        &unit_square(),
+        &unit_square_surface(),
         vertical_pcurve(0.01, [0.03, 0.97]),
         [0.03, 0.97],
         &reparameterized_edge(),

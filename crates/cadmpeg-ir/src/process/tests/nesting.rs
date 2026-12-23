@@ -14,6 +14,7 @@ use crate::bounds::MAX_DOCUMENT_DEPTH;
 use crate::process::cycle::Cycle;
 use crate::process::setup::{ProgramStep, Step};
 use crate::process::toolpath::Motion;
+use crate::test_support::on_a_default_thread;
 use crate::test_support::round_trip::read_desktop;
 
 fn folders(depth: usize) -> Step {
@@ -30,17 +31,6 @@ fn groups(depth: usize) -> ProgramStep {
             steps: vec![step],
         }
     })
-}
-
-/// Runs `work` on a thread whose stack is 2 MiB, the default for a spawned
-/// thread.
-fn on_a_default_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
-    std::thread::Builder::new()
-        .stack_size(2 << 20)
-        .spawn(work)
-        .unwrap()
-        .join()
-        .unwrap()
 }
 
 /// Finds the deepest nesting the reader admits, requires one level more to

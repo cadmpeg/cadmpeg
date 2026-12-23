@@ -2,7 +2,12 @@
 //! A design document that breaks no part 10 rule, and helpers that build
 //! and check variations of it.
 
+use crate::design::ops::sketch::PlanarCurve;
+use crate::design::selection::{OccurrencePath, PathStep, StepRef};
+use crate::math::Point2;
 use crate::test_support::bare_feature;
+use crate::test_support::driven_parameter;
+use crate::units::FinitePoint2;
 use cadmpeg_core::decode::{ContentScope, DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -16,7 +21,7 @@ use crate::design::evaluation::{
 };
 use crate::design::feature::{Feature, FeatureOperation, OperationFamily};
 use crate::design::ids::FeatureId;
-use crate::design::parameter::{DesignParameter, ParameterDefinition};
+use crate::design::parameter::DesignParameter;
 use crate::design::refs::{Evaluated, Member, Position};
 use crate::design::scope::DesignScope;
 use crate::design::units::ValueKind;
@@ -115,24 +120,31 @@ pub(in crate::validate) fn arrangement(key: &str, kind: ArrangementKind) -> Arra
     }
 }
 
+/// The path through the occurrences `keys` name.
+pub(in crate::validate) fn occurrence_path(keys: &[&str]) -> OccurrencePath {
+    let steps = keys.iter().map(|key| PathStep {
+        occurrence: StepRef::Occurrence(id("occurrence", key)),
+        configuration: None,
+    });
+    OccurrencePath(steps.collect())
+}
+
+pub(in crate::validate) fn point2(u: f64, v: f64) -> FinitePoint2 {
+    FinitePoint2::new(Point2 { u, v }).unwrap()
+}
+
+pub(in crate::validate) fn line(start: [f64; 2], end: [f64; 2]) -> PlanarCurve {
+    PlanarCurve::Line {
+        start: point2(start[0], start[1]),
+        end: point2(end[0], end[1]),
+    }
+}
+
 pub(crate) fn parameter(key: &str, kind: ValueKind) -> DesignParameter {
     DesignParameter {
-        id: id("parameter", key),
-        scope: id("definition", "part"),
-        owner: None,
-        position: None,
         name: Some(NonBlankString::new(key).unwrap()),
         kind: Some(kind),
-        unit: None,
-        definition: ParameterDefinition::Driven,
-        value: None,
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
+        ..driven_parameter(id("parameter", key), id("definition", "part"))
     }
 }
 

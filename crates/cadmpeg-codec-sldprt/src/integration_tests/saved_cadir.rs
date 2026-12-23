@@ -5,18 +5,15 @@
 
 use crate::test_support::tessellation::sldprt_with_body_and_display_payload;
 use std::io::Cursor;
-use std::num::NonZeroI8;
 
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::edit::Literal;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::{CadIr, RetainedSourceRecord, SourceFidelity};
+use cadmpeg_test_support::design::millimetres;
 
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
 use crate::test_support::native::sldprt_native;
@@ -101,16 +98,6 @@ fn depth(ir: &CadIr) -> ParameterId {
         .expect("design parameter")
         .id
         .clone()
-}
-
-fn millimetres(value: f64) -> Literal {
-    Literal::Number {
-        value: FiniteReal::new(value).expect("finite"),
-        unit: Unit(vec![UnitFactor {
-            symbol: UnitSymbol::Mm,
-            power: NonZeroI8::new(1).expect("power"),
-        }]),
-    }
 }
 
 #[test]

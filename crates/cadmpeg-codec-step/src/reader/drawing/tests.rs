@@ -44,13 +44,10 @@ fn retained(result: &DecodeResult, id: &str) -> bool {
 
 /// The messages of the losses that name what a drawing does not state.
 fn unstated(result: &DecodeResult) -> Vec<&str> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == StepLossCode::DrawingFactUnstated.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(
+        &result.report().losses,
+        &StepLossCode::DrawingFactUnstated.kind(),
+    )
 }
 
 #[test]

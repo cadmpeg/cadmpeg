@@ -20,6 +20,7 @@ use crate::test_support::derived::{derived_model, linear_sweep};
 use crate::test_support::intersection::{
     blend_on_laned_offset_spine, blend_on_offset_spine, OFFSET_SPINE_RADIUS,
 };
+use crate::test_support::polyline::cube_with_unbounded_polyline_edge;
 
 /// Tolerance of a coordinate a placement computes in binary64.
 const PLACED_COORDINATE_TOLERANCE: f64 = 1.0e-12;
@@ -1034,70 +1035,6 @@ fn a_shell_that_face_omission_disconnects_splits_into_connected_shells() {
             .sum::<usize>(),
         2
     );
-}
-
-/// The cube whose first edge lies on a degree-1 B-curve with no interval.
-/// The curve runs from the edge start moved back along the edge by
-/// `overhang` edge lengths to the edge end moved on by the same amount.
-fn cube_with_unbounded_polyline_edge(overhang: f64) -> CadIr {
-    use cadmpeg_ir::topology::EdgeCarrier;
-
-    let mut ir = cube();
-    let edge = &ir.geometry.edges[0];
-    let curve = edge.curve().expect("a curved edge").clone();
-    let position = |vertex: &cadmpeg_ir::ids::VertexId| {
-        let point = &ir
-            .geometry
-            .vertices
-            .iter()
-            .find(|row| row.id == *vertex)
-            .expect("the edge vertex")
-            .point;
-        ir.geometry
-            .points
-            .iter()
-            .find(|row| row.id == *point)
-            .expect("the vertex point")
-            .position()
-            .get()
-    };
-    let (start, end) = (
-        position(edge.start().unwrap()),
-        position(edge.end().unwrap()),
-    );
-    let step = [end.x - start.x, end.y - start.y, end.z - start.z].map(|axis| overhang * axis);
-    let pole = |base: Point3, sign: f64| {
-        FinitePoint3::new(Point3::new(
-            base.x + sign * step[0],
-            base.y + sign * step[1],
-            base.z + sign * step[2],
-        ))
-        .expect("a pole")
-    };
-    let finite = |values: &[f64]| {
-        values
-            .iter()
-            .map(|value| FiniteReal::new(*value).expect("a finite knot"))
-            .collect::<Vec<_>>()
-    };
-    let nurbs = NurbsCurve::from_finite_lanes(
-        1,
-        finite(&[0.0, 0.0, 1.0, 1.0]),
-        vec![pole(start, -1.0), pole(end, 1.0)],
-        None,
-        false,
-    )
-    .expect("a line segment");
-    let row = ir
-        .geometry
-        .curves
-        .iter_mut()
-        .find(|row| row.id == curve)
-        .expect("the edge curve");
-    row.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs));
-    row.parameter_range = None;
-    ir.geometry.edges[0].carrier = EdgeCarrier::Curve(curve);
-    ir
 }
 
 #[test]

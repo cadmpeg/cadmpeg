@@ -2,6 +2,7 @@
 //! The resolvers and edit helpers on small documents.
 
 use crate::test_support::bare_feature;
+use crate::test_support::driven_parameter;
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
@@ -146,22 +147,11 @@ fn parameter(
     value: Option<ParameterValue>,
 ) -> DesignParameter {
     DesignParameter {
-        id: parameter_id(key),
-        scope: definition_id(),
-        owner: None,
-        position: None,
         name: Some(NonBlankString::new(format!("p{key}")).unwrap()),
         kind: Some(kind),
-        unit: None,
         definition,
         value,
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..driven_parameter(parameter_id(key), definition_id())
     }
 }
 

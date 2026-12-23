@@ -7,9 +7,7 @@ use std::fs;
 use std::path::Path;
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::configuration::{
-    DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
-};
+use cadmpeg_ir::design::configuration::{FeatureStateOverride, ParameterOverride};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::evaluation::{
@@ -30,6 +28,7 @@ use predicates::prelude::{predicate, PredicateBooleanExt};
 use tempfile::tempdir;
 
 use crate::binary_support::{cadmpeg, report_on_stdout, run_in};
+use crate::support::configuration;
 #[cfg(feature = "step")]
 use crate::support::cube_fixture;
 use crate::support::fixture;
@@ -61,26 +60,6 @@ fn parameter(
     value: f64,
 ) -> DesignParameter {
     length_parameter(id, scope.clone(), name, definition, Some(value))
-}
-
-fn configuration(
-    id: ConfigurationId,
-    scope: &cadmpeg_ir::ids::ProductDefinitionId,
-    name: &str,
-) -> DesignConfiguration {
-    DesignConfiguration {
-        id,
-        scope: scope.clone(),
-        name: NonBlankString::new(name.to_owned()),
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        unstated: None,
-        native_ref: None,
-    }
 }
 
 /// A cube whose width parameter `w` is 20 mm and whose driven parameter `d`

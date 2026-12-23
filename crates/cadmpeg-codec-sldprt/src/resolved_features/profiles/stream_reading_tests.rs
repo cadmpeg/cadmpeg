@@ -392,11 +392,7 @@ fn second_readings(losses: &[LossNote]) -> Vec<&str> {
 }
 
 fn notes(losses: &[LossNote], code: SldprtLossCode) -> Vec<&str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(losses, &code.kind())
 }
 
 /// A sketch feature whose own marker records close a profile, bound to a

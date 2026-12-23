@@ -1,21 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests of the intersection support pcurve.
 
+use super::test_nurbs_curve;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Point3;
-
-fn test_nurbs_curve(
-    degree: u32,
-    knots: Vec<f64>,
-    control_points: Vec<Point3>,
-    weights: Option<Vec<f64>>,
-) -> NurbsCurve {
-    NurbsCurve::from_lanes(degree, knots, control_points, weights, false)
-        .expect("valid test NURBS curve")
-}
 
 #[test]
 fn an_off_contract_support_pcurve_is_cleared_and_a_matching_one_kept() {

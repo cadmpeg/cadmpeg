@@ -32,6 +32,7 @@ fn frame(connector: &JointConnector) -> &FrameValue {
 }
 use serde_json::Value;
 
+use crate::test_support::messages;
 use crate::test_support::{
     assembly_document_with_list, assembly_document_with_relations, relation_list_body,
     OccurrenceSpec, RelationSpec, SiteSpec,
@@ -415,17 +416,6 @@ fn a_document_without_a_relation_list_leaves_its_grounded_occurrence_unrelated()
     // is 2. The occurrence has state 2 and the document has no relation.
     assert_eq!(count(&result, "assembly.ground-disagrees"), 1);
     assert!(records(&result).is_empty());
-}
-
-/// The messages of the losses with `code`.
-fn messages(result: &DecodeResult, code: &str) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == code)
-        .map(|loss| loss.message.clone())
-        .collect()
 }
 
 /// The translation column of a joint frame, in millimetres.

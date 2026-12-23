@@ -93,7 +93,7 @@ where
     assert!(
         written == fixture,
         "{label}: verbatim replay produced different bytes: {}",
-        describe_byte_difference(fixture, &written)
+        describe_byte_difference("fixture", fixture, &written)
     );
     assert_eq!(
         reports_carried_source(&report),
@@ -368,15 +368,16 @@ pub fn synthesized_targets_re_decode<T: std::fmt::Debug>(
 }
 
 /// Locates the first differing byte, or the length disagreement when one side is
-/// a prefix of the other.
-fn describe_byte_difference(expected: &[u8], actual: &[u8]) -> String {
+/// a prefix of the other. `name` says what holds the expected bytes.
+#[must_use]
+pub fn describe_byte_difference(name: &str, expected: &[u8], actual: &[u8]) -> String {
     match expected
         .iter()
         .zip(actual)
         .position(|(left, right)| left != right)
     {
         Some(offset) => format!(
-            "first difference at offset {offset}: fixture 0x{:02x}, written 0x{:02x} (lengths {} and {})",
+            "first difference at offset {offset}: {name} 0x{:02x}, written 0x{:02x} (lengths {} and {})",
             expected[offset],
             actual[offset],
             expected.len(),

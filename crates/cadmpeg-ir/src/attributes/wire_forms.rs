@@ -16,6 +16,7 @@ use crate::bounds::MAX_DOCUMENT_DEPTH;
 use crate::design::dimension::ParameterRef;
 use crate::design::expr::{Constant, Expression, Neutral, Node};
 use crate::design::ids::ParameterId;
+use crate::test_support::on_a_default_thread;
 
 fn read<T: DeserializeOwned>(wire: &Value) -> Result<T, CodecError> {
     crate::design::read::from_str(&wire.to_string(), &ResourceLimits::desktop())
@@ -143,17 +144,6 @@ fn an_attribute_states_an_absent_value_as_null() {
     });
     let attribute = reads_back::<SourceAttribute>(&wire);
     assert_eq!(attribute.values[1], None);
-}
-
-/// Runs `work` on a thread whose stack is 2 MiB, the default for a spawned
-/// thread.
-fn on_a_default_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
-    std::thread::Builder::new()
-        .stack_size(2 << 20)
-        .spawn(work)
-        .unwrap()
-        .join()
-        .unwrap()
 }
 
 /// The document's depth bound (§2.5) bounds a JSON tree. One level past the

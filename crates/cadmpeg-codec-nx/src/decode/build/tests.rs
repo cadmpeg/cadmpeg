@@ -2,20 +2,8 @@
 //! Geometry decode carrier give-up contracts.
 
 use crate::test_support::decode_prt;
+use cadmpeg_parasolid::test_support::fixed_record::cone_record;
 use cadmpeg_parasolid::xt::node_kind::NodeKind;
-
-fn cone_record(xmt: u16, sine: f64, cosine: f64) -> Vec<u8> {
-    use cadmpeg_parasolid::test_support::fixed_record::{put_f64, put_ref, put_vec3, record};
-    let mut bytes = record(0x34, 115);
-    put_ref(&mut bytes, 2, xmt);
-    bytes[18] = b'+';
-    put_vec3(&mut bytes, 43, [0.0, 0.0, 1.0]);
-    put_f64(&mut bytes, 67, 0.001);
-    put_f64(&mut bytes, 75, sine);
-    put_f64(&mut bytes, 83, cosine);
-    put_vec3(&mut bytes, 91, [1.0, 0.0, 0.0]);
-    bytes
-}
 
 const TEST_PROLOGUE: &[u8] =
     b"PS\x00\x00\x00/: TRANSMIT FILE (partition) created by modeller\x00\x00\x00\x0fSCH_TEST_1_9999\x00";

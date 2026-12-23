@@ -1290,6 +1290,8 @@ mod tests {
     };
     #[cfg(feature = "nx")]
     use cadmpeg_test_support::bytes::{put_u16, put_u32};
+    #[cfg(feature = "nx")]
+    use cadmpeg_test_support::compound::directory_entry;
 
     fn read_detection_input(
         path: &Path,
@@ -1796,54 +1798,28 @@ mod tests {
             0,
             "Root Entry",
             5,
-            FREE,
             1,
+            FREE,
+            0,
         );
         directory_entry(
             &mut file[directory..directory + SECTOR],
             1,
             "UG_PART",
             1,
-            FREE,
             2,
+            FREE,
+            0,
         );
         directory_entry(
             &mut file[directory..directory + SECTOR],
             2,
             "UG_PART",
             2,
+            FREE,
             END,
-            FREE,
+            0,
         );
         file
-    }
-
-    #[cfg(feature = "nx")]
-    fn directory_entry(
-        directory: &mut [u8],
-        index: usize,
-        name: &str,
-        kind: u8,
-        start: u32,
-        child: u32,
-    ) {
-        const FREE: u32 = 0xffff_ffff;
-        let entry = &mut directory[index * 128..(index + 1) * 128];
-        let mut encoded = name.encode_utf16().collect::<Vec<_>>();
-        encoded.push(0);
-        for (offset, word) in encoded.iter().enumerate() {
-            put_u16(entry, offset * 2, *word);
-        }
-        put_u16(
-            entry,
-            64,
-            u16::try_from(encoded.len() * 2).expect("test name length fits u16"),
-        );
-        entry[66] = kind;
-        entry[67] = 1;
-        put_u32(entry, 68, FREE);
-        put_u32(entry, 72, FREE);
-        put_u32(entry, 76, child);
-        put_u32(entry, 116, start);
     }
 }

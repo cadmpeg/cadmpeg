@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::super::tests::{line_edge_records, record};
+use super::super::tests::line_edge_records;
 use super::*;
 use crate::feature::node::Node;
 use crate::feature::operation::{
@@ -7,6 +7,7 @@ use crate::feature::operation::{
     Operation, Operations,
 };
 use crate::test_support::selector::DirectSelector;
+use cadmpeg_asm::test_support::sab::record;
 use cadmpeg_ir::scalar::PositiveLength;
 
 mod ambiguity;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeMap;
+use crate::validate::design::fixture;
 use std::num::NonZeroU32;
 
 use cadmpeg_core::text::NonBlankString;
@@ -8,9 +8,7 @@ use cadmpeg_core::text::NonBlankString;
 use crate::design::dimension::Dimension;
 use crate::design::ids::ParameterId;
 use crate::design::names::NativeName;
-use crate::design::parameter::{
-    DesignParameter, Deviations, FitDeviations, LimitSide, ParameterDefinition, Tolerance,
-};
+use crate::design::parameter::{DesignParameter, Deviations, FitDeviations, LimitSide, Tolerance};
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::CadIr;
 use crate::drawings::{Drawing, DrawingDefinition, DrawingId, Sheet, Template};
@@ -45,22 +43,8 @@ fn parameter_id(key: &str) -> ParameterId {
 
 fn design_parameter(key: &str, kind: ValueKind) -> DesignParameter {
     DesignParameter {
-        id: parameter_id(key),
         scope: ProductDefinitionId::mint("test:model:definition#part").expect("valid identity"),
-        owner: None,
-        position: None,
-        name: Some(NonBlankString::new(key).expect("nonblank name")),
-        kind: Some(kind),
-        unit: None,
-        definition: ParameterDefinition::Driven,
-        value: None,
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
+        ..fixture::parameter(key, kind)
     }
 }
 

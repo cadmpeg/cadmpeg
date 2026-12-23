@@ -1170,7 +1170,7 @@ mod tests {
     };
     use cadmpeg_ir::design::refs::Member;
     use cadmpeg_ir::design::scope::DesignScope;
-    use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+    use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol, ValueKind};
     use cadmpeg_ir::ids::ProductDefinitionId;
     use cadmpeg_ir::scalar::FiniteReal;
     use cadmpeg_ir::{CadIr, ProductDefinition, Storage};
@@ -2126,22 +2126,14 @@ mod tests {
         expression: Expression,
     ) -> DesignParameter {
         DesignParameter {
-            id: parameter_id(side, key),
-            scope: definition_id(side, "part"),
-            owner: None,
-            position: None,
-            name: Some(NonBlankString::new(name).unwrap()),
-            kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
             unit: Some(unit),
-            definition: ParameterDefinition::Expression(expression),
-            value: Some(ParameterValue::Number(real(cache))),
-            display: None,
-            tolerance: None,
-            decimals: None,
-            comment: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
+            ..cadmpeg_test_support::design::length_parameter(
+                parameter_id(side, key),
+                definition_id(side, "part"),
+                name,
+                ParameterDefinition::Expression(expression),
+                Some(cache),
+            )
         }
     }
 

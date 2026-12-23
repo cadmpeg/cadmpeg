@@ -41,13 +41,10 @@ fn member_and_two_references(member: Vec<u8>) -> crate::container::Scan<'static>
 }
 
 fn unreadable(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<&str> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(
+        &result.report().losses,
+        &cadmpeg_ir::unknown::part::record_unreadable_kind(),
+    )
 }
 
 #[test]

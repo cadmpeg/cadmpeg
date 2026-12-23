@@ -24,8 +24,7 @@ pub mod replay;
 pub mod sequence;
 pub mod test_pmarks;
 pub mod transmit;
-#[cfg(test)]
-pub(crate) mod wavy;
+pub mod wavy;
 pub mod world;
 pub mod xt_nodes;
 

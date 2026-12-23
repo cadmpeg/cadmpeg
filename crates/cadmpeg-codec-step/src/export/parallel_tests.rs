@@ -5,10 +5,7 @@ use std::collections::HashSet;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
-use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-use cadmpeg_ir::geometry::nurbs::{
-    NurbsCurve, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
-};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles,
 };
@@ -34,6 +31,7 @@ use cadmpeg_ir::CadIr;
 use super::{write_step_outcome_with_workers, write_step_outcome_with_workers_and_pole_budget};
 use crate::loss::StepLossCode;
 use crate::options::{StepSchema, StepWriteOptions};
+use crate::test_support::cylinder_on_spline::attach_cylinder_on_spline_edge;
 use crate::test_support::write_context;
 
 fn write_with_workers(
@@ -499,120 +497,13 @@ fn linear_nurbs_curve(axis: Vector3, span_count: usize) -> NurbsCurve {
     NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false).unwrap()
 }
 
-fn attach_early_intersection_edge(ir: &mut CadIr) {
-    ir.tolerances.linear = cadmpeg_ir::scalar::PositiveLength::new(1.0e-5).unwrap();
-    let grid = [-2.0, -2.0 / 3.0, 2.0 / 3.0, 2.0];
-    let spline = NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
-        NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
-        NurbsSurfaceLanes::new(
-            grid.iter()
-                .map(|&x| {
-                    grid.iter()
-                        .map(|&y| Point3::new(x, y, 0.3 * x * y))
-                        .collect()
-                })
-                .collect(),
-            None,
-        ),
-        false,
-    )
-    .unwrap();
-    let cylinder = CylinderSurface::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        1.0,
-    )
-    .unwrap();
-    let mut add_surface = |name: &str, geometry: SolvedSurfaceGeometry| {
-        let id = SurfaceId::mint(name).unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: id.clone(),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
-        id
-    };
-    let cyl_id = add_surface(
-        "test:model:surface#approx-cylinder",
-        SolvedSurfaceGeometry::Cylinder(cylinder),
-    );
-    let spline_id = add_surface(
-        "test:model:surface#approx-spline",
-        SolvedSurfaceGeometry::Nurbs(spline),
-    );
-    let segments = 8_u32;
-    let on_both = |i: u32| {
-        let t = 0.3 + 1.6 * f64::from(i) / f64::from(segments);
-        Point3::new(t.cos(), t.sin(), 0.15 * (2.0 * t).sin())
-    };
-    let mut knots = vec![0.0];
-    knots.extend((0..=segments).map(f64::from));
-    knots.push(f64::from(segments));
-    let chart =
-        NurbsCurve::from_lanes(1, knots, (0..=segments).map(on_both).collect(), None, false)
-            .unwrap();
-    let curve_id = CurveId::mint("test:model:curve#approx-intersection").unwrap();
-    let proc_id = ProceduralCurveId::mint("test:model:procedural-curve#approx").unwrap();
-    let side = |surface| IntcurveSupportSide {
-        surface: Some(surface),
-        pcurve: None,
-    };
-    let context = IntcurveSupportContext::try_new(
-        [side(cyl_id), side(spline_id)],
-        [0.0, f64::from(segments)],
-        [Vec::new(), Vec::new(), Vec::new()],
-    )
-    .unwrap();
-    ir.geometry.procedural_curves.push(ProceduralCurve::new(
-        proc_id.clone(),
-        ProceduralCurveDefinition::Intersection {
-            context,
-            asm: None,
-            cache: None,
-        },
-    ));
-    ir.geometry.curves.push(Curve {
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Procedural {
-            construction: proc_id,
-            cache: Some(SolvedCurveGeometry::Nurbs(chart)),
-        },
-        parameter_range: None,
-        source_object: None,
-    });
-    let edge = &mut ir.geometry.edges[0];
-    edge.set_curve(Some(curve_id)).unwrap();
-    edge.set_param_range(Some(
-        ParameterInterval::new([0.0, f64::from(segments)]).unwrap(),
-    ));
-    let ends: Vec<_> = edge.vertices().cloned().collect();
-    for (vertex_id, point) in ends.iter().zip([on_both(0), on_both(segments)]) {
-        let point_id = ir
-            .geometry
-            .vertices
-            .iter()
-            .find(|v| v.id == *vertex_id)
-            .unwrap()
-            .point
-            .clone();
-        ir.geometry
-            .points
-            .iter_mut()
-            .find(|p| p.id == point_id)
-            .unwrap()
-            .set_position(FinitePoint3::new(point).unwrap());
-    }
-}
-
 /// Ensures multi-worker STEP export preserves the exact serial interleaving of
 /// `Approximator` surface and curve sampling when the shared pole budget is
 /// exhausted across a model with >= 64 faces.
 #[test]
 fn approximator_budget_order_matches_serial_with_multiple_workers() {
     let mut ir = multi_region_shared_carriers_ir(17, false);
-    attach_early_intersection_edge(&mut ir);
+    attach_cylinder_on_spline_edge(&mut ir, "approx");
 
     let mut add_line_curve = |tag: &str, axis: Vector3, spans: usize| {
         let cid = CurveId::mint(format!("test:model:curve#sum_{tag}")).unwrap();
@@ -1290,7 +1181,7 @@ fn self_contained_regions_with_intersections_surfaces_and_helices_match_1t_and_1
     let mut ir = cadmpeg_ir::CadIr::empty();
     append_self_contained_cubes(&mut ir, 0, 20);
     // Attach an exact intersection edge on cube 0 (self-contained!).
-    attach_early_intersection_edge(&mut ir);
+    attach_cylinder_on_spline_edge(&mut ir, "approx");
 
     // Attach an unsolved helix curve on cube 1 (self-contained!).
     let helix_cid = CurveId::mint("test:model:curve#self_contained_helix").unwrap();

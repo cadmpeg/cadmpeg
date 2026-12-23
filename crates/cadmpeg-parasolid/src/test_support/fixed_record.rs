@@ -65,3 +65,18 @@ pub fn fin_record(xmt: u16, pointers: [u16; 7], sense: u8) -> Vec<u8> {
     fin[22] = sense;
     fin
 }
+
+/// A type-52 cone record about +Z from the origin, with reference +X and a
+/// radius of 1 mm.
+#[must_use]
+pub fn cone_record(xmt: u16, sine: f64, cosine: f64) -> Vec<u8> {
+    let mut bytes = record(0x34, 115);
+    put_ref(&mut bytes, 2, xmt);
+    bytes[18] = b'+';
+    put_vec3(&mut bytes, 43, [0.0, 0.0, 1.0]);
+    put_f64(&mut bytes, 67, 0.001);
+    put_f64(&mut bytes, 75, sine);
+    put_f64(&mut bytes, 83, cosine);
+    put_vec3(&mut bytes, 91, [1.0, 0.0, 0.0]);
+    bytes
+}

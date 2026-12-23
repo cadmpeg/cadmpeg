@@ -355,14 +355,12 @@ fn profile_without_hole_positions_stays_unresolved() {
 fn unknown_hole_type_stays_unresolved_and_names_the_feature() {
     let result = hole_with(props(9, 0.004), 16.0, 1.0, &[[0.0, 0.0]], &[]);
     assert!(names_profile(&result));
-    let notes: Vec<_> = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "feature.dressup-unread")
-        .collect();
+    let notes = cadmpeg_test_support::losses::charged_local(
+        &result.report().losses,
+        "feature.dressup-unread",
+    );
     assert_eq!(notes.len(), 1);
-    assert!(notes[0].message.contains("0xa"), "{}", notes[0].message);
+    assert!(notes[0].contains("0xa"), "{}", notes[0]);
 }
 
 #[test]

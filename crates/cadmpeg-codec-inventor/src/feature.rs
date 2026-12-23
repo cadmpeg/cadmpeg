@@ -6055,13 +6055,8 @@ pub(crate) mod tests {
     }
 
     fn utf16(value: &str) -> Vec<u8> {
-        let units = value.encode_utf16().collect::<Vec<_>>();
-        let mut bytes = (u32::try_from(units.len()).expect("fixture value fits u32"))
-            .to_le_bytes()
-            .to_vec();
-        for unit in units {
-            bytes.extend_from_slice(&unit.to_le_bytes());
-        }
+        let mut bytes = Vec::new();
+        cadmpeg_test_support::bytes::push_lp_utf16(&mut bytes, value);
         bytes
     }
 

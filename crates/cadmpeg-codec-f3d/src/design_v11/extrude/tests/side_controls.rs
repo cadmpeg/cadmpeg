@@ -39,12 +39,7 @@ fn controlled(sides: u32) -> DesignExtrudeScope {
 }
 
 fn messages(stated: &Stated) -> Vec<&str> {
-    stated
-        .losses
-        .iter()
-        .filter(|loss| loss.code == ASSUMED.kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(&stated.losses, &ASSUMED.kind())
 }
 
 fn keeps_the_word(stated: &Stated) -> bool {

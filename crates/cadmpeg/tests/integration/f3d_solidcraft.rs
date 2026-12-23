@@ -3,17 +3,17 @@
 use cadmpeg_test_support::solidcraft;
 #[cfg(feature = "step")]
 use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::binary_support::cadmpeg;
+use crate::support::configuration;
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides, ParameterOverride};
+use cadmpeg_ir::design::configuration::ParameterOverride;
 use cadmpeg_ir::design::construction::{
     ConstructionInput, InputReference, InputRole, Relation, Subject,
 };
@@ -295,26 +295,6 @@ fn emit_public_f3d_vertical_slice() {
 fn configuration_id(key: &str) -> ConfigurationId {
     ConfigurationId::try_from(format!("test:solidcraft-edit:configuration#{key}"))
         .unwrap_or_else(|error| panic!("configuration {key}: {error:?}"))
-}
-
-fn configuration(
-    id: ConfigurationId,
-    scope: &cadmpeg_ir::ids::ProductDefinitionId,
-    name: &str,
-) -> DesignConfiguration {
-    DesignConfiguration {
-        id,
-        scope: scope.clone(),
-        name: NonBlankString::new(name.to_owned()),
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        unstated: None,
-        native_ref: None,
-    }
 }
 
 fn millimeters(value: f64) -> Expression {

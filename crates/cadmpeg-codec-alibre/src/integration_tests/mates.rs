@@ -164,13 +164,13 @@ fn joints(result: &DecodeResult) -> Vec<&Joint> {
 
 /// The unresolved-constraint losses of a decode.
 fn unresolved(result: &DecodeResult) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == AlibreLossCode::AssemblyConstraintUnresolved.kind())
-        .map(|loss| loss.message.clone())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(
+        &result.report().losses,
+        &AlibreLossCode::AssemblyConstraintUnresolved.kind(),
+    )
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
 }
 
 /// The selection that a connector picks through.
