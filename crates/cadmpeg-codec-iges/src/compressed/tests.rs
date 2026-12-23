@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::{code_count, decode, global_with_version_flag, only_match};
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use super::{normalize, parse_data_entity, parse_directory_record};
 use crate::loss::IgesLossCode;
 use crate::test_support::test_curves_and_surfaces::{point_file, point_file_with_global};
-use crate::test_support::{global_with_version_flag, only_match};
 use crate::IgesCodec;
 use crate::IgesVersion;
 use cadmpeg_core::dialect::Admission;
@@ -452,9 +452,7 @@ fn compressed_ascii_classifies_into_its_own_representation_row() {
     // The registry states Compressed ASCII at IGES 5.3, so a compressed file at
     // flag 11 names that row rather than the Fixed ASCII one it normalizes to.
     let source = compressed_points_file();
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(source.clone()), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode(source.clone());
 
     let matched = only_match(decoded.report().dialects());
     assert_eq!(matched.dialect().as_str(), "iges:5.3-compressed-ascii");
@@ -479,9 +477,7 @@ fn compressed_ascii_at_a_version_with_no_row_classifies_into_the_totality_row() 
     // IGES 3.0 specification would witness them. A compressed file at flag 4
     // therefore satisfies no row, which is the totality row's whole purpose.
     let source = compressed_points_file_with_global(&global_with_version_flag("4"));
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(source.clone()), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode(source.clone());
 
     let matched = only_match(decoded.report().dialects());
     assert_eq!(matched.dialect().as_str(), "iges:unknown");
@@ -492,11 +488,7 @@ fn compressed_ascii_at_a_version_with_no_row_classifies_into_the_totality_row() 
     assert_eq!(matched.declared()["representation"], "compressed-ascii");
     assert_eq!(matched.declared()["version_flag"], "4");
     assert_eq!(matched.declared()["effective_version"], "3.0");
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::IgesLossCode::SourceDialectUnverified.kind()));
+    assert!(code_count(decoded.report(), IgesLossCode::SourceDialectUnverified) > 0);
 
     let summary = IgesCodec
         .inspect(

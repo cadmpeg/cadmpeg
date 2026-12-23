@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::{decode, strict_rejection};
 use std::io::Cursor;
 
 use cadmpeg_core::CodecError;
@@ -218,9 +219,7 @@ fn global_hollerith_values_reject_non_printable_ascii() {
             .expect("sender product");
         bytes[product + 5] = byte;
 
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(bytes);
         assert!(!result
             .ir()
             .source
@@ -275,19 +274,14 @@ fn a_twenty_seventh_global_field_decodes_with_the_noncanonical_framing_loss() {
         1
     );
 
-    let error = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes),
-            &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
-        )
-        .unwrap_err();
-    match error {
-        cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection } => assert_eq!(
-            rejection.loss().code.to_string(),
-            IgesLossCode::GlobalNoncanonicalFraming.kind().to_string()
-        ),
-        other => panic!("expected a shared-gate strict refusal, got {other:?}"),
-    }
+    let rejection = strict_rejection(
+        bytes,
+        &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
+    );
+    assert_eq!(
+        rejection.loss().code.to_string(),
+        IgesLossCode::GlobalNoncanonicalFraming.kind().to_string()
+    );
 }
 
 #[test]

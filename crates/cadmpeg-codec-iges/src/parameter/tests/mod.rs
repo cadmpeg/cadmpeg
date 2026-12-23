@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::directory::DirectoryEntry;
+use crate::test_support::{directory_target, iges_arena};
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 
@@ -15,7 +16,6 @@ use super::TrailingPointerAnalysis;
 use super::TrailingPointerGroups;
 use crate::card::scan;
 use crate::card::Section;
-use crate::test_support::directory_target;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 
 mod advanced_entity_boundaries;
@@ -257,7 +257,7 @@ fn assert_sole_groups(
 /// The `association_links` of the native entity `id`.
 #[track_caller]
 fn association_links(result: &cadmpeg_ir::codec::DecodeResult, id: &str) -> serde_json::Value {
-    result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
+    iges_arena(result, "entities")
         .iter()
         .find(|record| record.id() == id)
         .unwrap()

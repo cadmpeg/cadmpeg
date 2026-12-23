@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::test_lookups::coedge_by_id;
+use crate::test_support::{
+    assert_resolution_bracket, code_count, decode, mentions, reported_count, reports_text,
+    source_tag,
+};
 use std::io::Cursor;
 
 use cadmpeg_core::decode::DecodeArena;
@@ -248,13 +253,7 @@ fn decode_reports_a_pcurve_support_check_over_the_blend_limit() {
             IgesLossCode::BoundaryPcurveOutsideSupportDomain
         )));
         if face_kept {
-            let coedge = result
-                .ir()
-                .geometry
-                .coedges
-                .iter()
-                .find(|coedge| coedge.id.as_str() == "iges:model:coedge#D9:0:0")
-                .expect("trimmed boundary coedge");
+            let coedge = coedge_by_id(result.ir(), "iges:model:coedge#D9:0:0");
             assert!(coedge.pcurves.is_empty());
         }
     }
@@ -291,12 +290,7 @@ fn decode_checks_a_pcurve_shared_by_many_faces_like_a_single_reference() {
             .report()
             .losses
             .iter()
-            .filter(|loss| {
-                loss.provenance
-                    .as_ref()
-                    .and_then(|provenance| provenance.tag.as_deref())
-                    == Some(tag.as_str())
-            })
+            .filter(|loss| source_tag(loss) == Some(tag.as_str()))
             .map(|loss| format!("{:?} {}", loss.code, loss.message))
             .collect::<Vec<_>>();
         messages.sort();
@@ -335,18 +329,21 @@ fn decode_checks_a_pcurve_shared_by_many_faces_like_a_single_reference() {
     }
 }
 
+/// A polynomial, non-periodic NURBS pcurve.
+fn nurbs_pcurve(degree: u32, knots: Vec<f64>, points: Vec<Point2>) -> PcurveGeometry {
+    PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::from_lanes(degree, knots, points, None, false)
+            .expect("valid test pcurve"),
+    }
+}
+
 #[test]
 fn pcurve_bounds_keep_a_wide_finite_knot_span() {
-    let geometry = PcurveGeometry::Nurbs {
-        nurbs: PcurveNurbs::from_lanes(
-            1,
-            vec![-f64::MAX, -f64::MAX, f64::MAX, f64::MAX],
-            vec![Point2::new(0.0, 0.0), Point2::new(1.0, 1.0)],
-            None,
-            false,
-        )
-        .unwrap(),
-    };
+    let geometry = nurbs_pcurve(
+        1,
+        vec![-f64::MAX, -f64::MAX, f64::MAX, f64::MAX],
+        vec![Point2::new(0.0, 0.0), Point2::new(1.0, 1.0)],
+    );
     assert!(pcurve_within_declared_bounds(
         &geometry,
         [-f64::MAX, f64::MAX],
@@ -357,16 +354,11 @@ fn pcurve_bounds_keep_a_wide_finite_knot_span() {
 
 #[test]
 fn pcurve_bounds_use_the_active_nurbs_subrange() {
-    let geometry = PcurveGeometry::Nurbs {
-        nurbs: PcurveNurbs::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
-            None,
-            false,
-        )
-        .expect("valid test pcurve"),
-    };
+    let geometry = nurbs_pcurve(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
+    );
     let bounds = Some([Some(0.2), Some(0.8), None, None]);
 
     assert!(pcurve_within_declared_bounds(
@@ -385,23 +377,18 @@ fn pcurve_bounds_use_the_active_nurbs_subrange() {
 
 #[test]
 fn pcurve_bounds_handle_a_full_multiplicity_internal_knot() {
-    let geometry = PcurveGeometry::Nurbs {
-        nurbs: PcurveNurbs::from_lanes(
-            2,
-            vec![0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0],
-            vec![
-                Point2::new(2.0, 0.0),
-                Point2::new(2.0, 0.0),
-                Point2::new(2.0, 0.0),
-                Point2::new(0.2, 0.0),
-                Point2::new(0.3, 0.0),
-                Point2::new(0.4, 0.0),
-            ],
-            None,
-            false,
-        )
-        .expect("valid test pcurve"),
-    };
+    let geometry = nurbs_pcurve(
+        2,
+        vec![0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0],
+        vec![
+            Point2::new(2.0, 0.0),
+            Point2::new(2.0, 0.0),
+            Point2::new(2.0, 0.0),
+            Point2::new(0.2, 0.0),
+            Point2::new(0.3, 0.0),
+            Point2::new(0.4, 0.0),
+        ],
+    );
     let bounds = Some([Some(0.0), Some(1.0), None, None]);
 
     assert!(pcurve_within_declared_bounds(
@@ -420,16 +407,11 @@ fn pcurve_bounds_handle_a_full_multiplicity_internal_knot() {
 
 #[test]
 fn pcurve_bounds_keep_partial_domains_and_periodic_seams() {
-    let geometry = PcurveGeometry::Nurbs {
-        nurbs: PcurveNurbs::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point2::new(0.5, 0.3), Point2::new(0.5, 2.0)],
-            None,
-            false,
-        )
-        .expect("valid test pcurve"),
-    };
+    let geometry = nurbs_pcurve(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point2::new(0.5, 0.3), Point2::new(0.5, 2.0)],
+    );
 
     assert!(pcurve_within_declared_bounds(
         &geometry,
@@ -473,60 +455,43 @@ fn source_parameter_interval_must_reach_each_finite_support_bound() {
 
 #[test]
 fn decode_reports_an_out_of_domain_alternate_for_model_preferred_type_142() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(subrange_nurbs_surface_boundary_file(2)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(subrange_nurbs_surface_boundary_file(2));
     assert!(result
         .ir()
         .geometry
         .faces
         .iter()
         .any(|face| face.id.as_str() == "iges:model:face#D9"));
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| { loss.code == IgesLossCode::BoundaryPcurveOutsideSupportDomain.kind() }));
-    let coedge = result
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .find(|coedge| coedge.id.as_str() == "iges:model:coedge#D9:0:0")
-        .expect("trimmed boundary coedge");
+    assert!(
+        code_count(
+            result.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ) > 0
+    );
+    let coedge = coedge_by_id(result.ir(), "iges:model:coedge#D9:0:0");
     assert!(coedge.pcurves.is_empty());
 }
 
 #[test]
 fn decode_rejects_an_out_of_domain_parameter_preferred_type_142() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(subrange_nurbs_surface_boundary_file(3)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(subrange_nurbs_surface_boundary_file(3));
     assert!(!result
         .ir()
         .geometry
         .faces
         .iter()
         .any(|face| face.id.as_str() == "iges:model:face#D9"));
-    assert!(result.report().losses.iter().any(|loss| {
-        crate::test_support::reports(loss, IgesLossCode::BoundaryPcurveOutsideSupportDomain)
-    }));
+    assert!(
+        reported_count(
+            result.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ) > 0
+    );
 }
 
 #[test]
 fn decode_admits_pcurve_whose_source_intervals_reach_support_bounds() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(subrange_nurbs_surface_boundary_file_with_source_precision()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(subrange_nurbs_surface_boundary_file_with_source_precision());
 
     assert!(
         result
@@ -538,18 +503,14 @@ fn decode_admits_pcurve_whose_source_intervals_reach_support_bounds() {
         "losses={:#?}",
         result.report().losses
     );
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| { loss.code == IgesLossCode::BoundaryPcurveOutsideSupportDomain.kind() }));
-    let coedge = result
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .find(|coedge| coedge.id.as_str() == "iges:model:coedge#D9:0:0")
-        .expect("trimmed boundary coedge");
+    assert_eq!(
+        code_count(
+            result.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ),
+        0
+    );
+    let coedge = coedge_by_id(result.ir(), "iges:model:coedge#D9:0:0");
     assert_eq!(coedge.pcurves.len(), 1);
 }
 
@@ -1054,15 +1015,11 @@ fn a_trimmed_cylinder_with_no_boundary_is_a_partial_face_with_no_loop() {
 
 #[test]
 fn decode_rejects_a_nonzero_implicit_outer_boundary_pointer() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(parameter_domain_trimmed_surface_file("144,1,0,0,3;")),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    assert!(result.report().losses.iter().any(|loss| loss
-        .message
-        .contains("outer-boundary pointer is neither zero nor omitted")));
+    let result = decode(parameter_domain_trimmed_surface_file("144,1,0,0,3;"));
+    assert!(mentions(
+        result.report(),
+        "outer-boundary pointer is neither zero nor omitted"
+    ));
 }
 
 #[test]
@@ -1194,16 +1151,11 @@ fn linear_boundary_relationship_rejects_a_self_intersecting_outer_boundary() {
 
 #[test]
 fn decode_rejects_a_linear_type_144_inner_boundary_outside_the_outer() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_plane_with_boundaries_and_inner(
-                "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
-                "106,1,5,0,0.75,0.25,1.25,0.25,1.25,0.75,0.75,0.75,0.75,0.25;",
-                "144,1,1,1,7,13;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(trimmed_plane_with_boundaries_and_inner(
+        "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
+        "106,1,5,0,0.75,0.25,1.25,0.25,1.25,0.75,0.75,0.75,0.75,0.25;",
+        "144,1,1,1,7,13;",
+    ));
 
     assert!(!result
         .ir()
@@ -1211,36 +1163,26 @@ fn decode_rejects_a_linear_type_144_inner_boundary_outside_the_outer() {
         .faces
         .iter()
         .any(|face| face.id.as_str() == "iges:model:face#D15"));
-    assert!(result.report().losses.iter().any(|loss| {
-        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
-            && loss
-                .message
-                .contains("trimmed-surface boundary loops are not simple")
-    }));
+    assert!(reports_text(
+        result.report(),
+        IgesLossCode::GeometryNotProjected,
+        "trimmed-surface boundary loops are not simple"
+    ));
 }
 
 #[test]
 fn decode_rejects_a_trimmed_surface_pointer_to_a_non_type_142_entity() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_plane_with_boundaries(
-                "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
-                "144,1,1,1,5,13;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(trimmed_plane_with_boundaries(
+        "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
+        "144,1,1,1,5,13;",
+    ));
     assert!(!result
         .ir()
         .geometry
         .faces
         .iter()
         .any(|face| face.id.as_str() == "iges:model:face#D15"));
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)));
+    assert!(reported_count(result.report(), IgesLossCode::GeometryNotProjected) > 0);
 }
 
 #[test]
@@ -1318,34 +1260,22 @@ fn decode_brackets_curve_on_surface_carrier_agreement_at_the_global_resolution()
         let shifted_one = 1.0 + shift.parse::<f64>().unwrap();
         let shifted_outer =
             format!("106,1,5,0,{shift},0,{shifted_one},0,{shifted_one},1,{shift},1,{shift},0;");
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(trimmed_plane_with_inner_loop_and_outer_pcurve(
-                    &shifted_outer,
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
-        assert_eq!(
-            result
-                .ir()
-                .geometry
-                .faces
-                .iter()
-                .any(|face| face.id.as_str() == "iges:model:face#D15"),
+        let result = decode(trimmed_plane_with_inner_loop_and_outer_pcurve(
+            &shifted_outer,
+        ));
+        let holds_carrier = result
+            .ir()
+            .geometry
+            .faces
+            .iter()
+            .any(|face| face.id.as_str() == "iges:model:face#D15");
+        assert_resolution_bracket(
+            &result,
+            holds_carrier,
+            "carriers disagree beyond the minimum resolution",
             decoded,
-            "{shift}"
+            shift,
         );
-        assert_eq!(
-            result.report().losses.iter().any(|loss| loss
-                .message
-                .contains("carriers disagree beyond the minimum resolution")),
-            !decoded,
-            "{shift}"
-        );
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
 
@@ -1465,13 +1395,7 @@ fn decode_retains_agreeing_pcurves_when_type_141_prefers_model_curves() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
 
-    let coedge = result
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .find(|coedge| coedge.id.as_str() == "iges:model:coedge#D11:0:0")
-        .expect("model-preferred boundary coedge");
+    let coedge = coedge_by_id(result.ir(), "iges:model:coedge#D11:0:0");
     assert_eq!(coedge.pcurves.len(), 2);
     assert!(
         result.report().losses.is_empty(),
@@ -1486,32 +1410,20 @@ fn decode_retains_agreeing_pcurves_when_type_141_prefers_model_curves() {
 fn decode_brackets_type_141_pcurve_agreement_at_the_global_resolution() {
     for (shift, decoded) in [("0.000999", true), ("0.001001", false)] {
         let shifted = format!("126,1,1,1,0,1,0,0,0,1,1,1,1,{shift},0,0,1,1,0,0,1,0,0,1;");
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(multi_pcurve_boundary_file_with_first_pcurve(&shifted)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
-        assert_eq!(
-            result
-                .ir()
-                .geometry
-                .bodies
-                .iter()
-                .any(|body| body.id.as_str() == "iges:model:body#D11"),
+        let result = decode(multi_pcurve_boundary_file_with_first_pcurve(&shifted));
+        let holds_carrier = result
+            .ir()
+            .geometry
+            .bodies
+            .iter()
+            .any(|body| body.id.as_str() == "iges:model:body#D11");
+        assert_resolution_bracket(
+            &result,
+            holds_carrier,
+            "curve-on-surface carriers disagree beyond the minimum resolution",
             decoded,
-            "{shift}"
+            shift,
         );
-        assert_eq!(
-            result.report().losses.iter().any(|loss| loss
-                .message
-                .contains("curve-on-surface carriers disagree beyond the minimum resolution")),
-            !decoded,
-            "{shift}"
-        );
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
 
@@ -1586,13 +1498,7 @@ fn decode_preserves_ordered_loop_pcurve_collection_and_isoparametric_flags() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let coedge = result
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .find(|coedge| coedge.id.as_str() == "iges:model:coedge#D27:D23:0")
-        .unwrap();
+    let coedge = coedge_by_id(result.ir(), "iges:model:coedge#D27:D23:0");
     assert_eq!(coedge.pcurves.len(), 2);
     assert_eq!(coedge.pcurves[0].isoparametric, Some(true));
     assert_eq!(coedge.pcurves[1].isoparametric, Some(false));
@@ -1623,32 +1529,20 @@ fn decode_preserves_ordered_loop_pcurve_collection_and_isoparametric_flags() {
 fn decode_brackets_explicit_loop_pcurve_agreement_at_the_global_resolution() {
     for (shift, decoded) in [("0.000999", true), ("0.001001", false)] {
         let shifted = format!("126,1,1,1,0,1,0,0,0,1,1,1,1,{shift},0,0,0.5,0,0,0,1,0,0,1;");
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(explicit_multi_pcurve_loop_file_with_first_pcurve(&shifted)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
-        assert_eq!(
-            result
-                .ir()
-                .geometry
-                .bodies
-                .iter()
-                .any(|body| body.id.as_str() == "iges:model:body#D27"),
+        let result = decode(explicit_multi_pcurve_loop_file_with_first_pcurve(&shifted));
+        let holds_carrier = result
+            .ir()
+            .geometry
+            .bodies
+            .iter()
+            .any(|body| body.id.as_str() == "iges:model:body#D27");
+        assert_resolution_bracket(
+            &result,
+            holds_carrier,
+            "loop edge-use pcurves disagree with the edge vertices",
             decoded,
-            "{shift}"
+            shift,
         );
-        assert_eq!(
-            result.report().losses.iter().any(|loss| loss
-                .message
-                .contains("loop edge-use pcurves disagree with the edge vertices")),
-            !decoded,
-            "{shift}"
-        );
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-        assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
 

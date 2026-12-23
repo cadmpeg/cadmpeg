@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::test_support::{
+    assert_lossless, assert_valid_model, decode, first_nurbs_curve, mentions, nurbs_curve_at,
+    reported_count, reports_text, strict_rejection, GLOBAL_V4_0, GLOBAL_V5_0,
+};
 use cadmpeg_test_support::wire;
-
-use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
 use crate::directory::UseFlag;
 
@@ -90,80 +92,53 @@ fn presentation_copious_forms_require_the_annotation_use_flag() {
 
 #[test]
 fn decode_skips_a_copious_tuple_count_over_its_projection_limit() {
-    let decoded = IgesCodec
-        .decode(
-            &mut Cursor::new(copious_data_file(12, b"106,2,1000001;", "00000000")),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode(copious_data_file(12, b"106,2,1000001;", "00000000"));
 
     assert!(decoded.ir().geometry.curves.is_empty());
-    assert!(decoded.report().losses.iter().any(|loss| {
-        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
-            && loss.message.contains("tuple count exceeds 1000000")
-    }));
+    assert!(reports_text(
+        decoded.report(),
+        IgesLossCode::GeometryNotProjected,
+        "tuple count exceeds 1000000"
+    ));
 }
 
 #[test]
 fn decode_rejects_presentation_copious_forms_without_annotation_use_flag() {
-    let globals = [
-        b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;".as_slice(),
-        b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;".as_slice(),
-    ];
+    let globals = [GLOBAL_V4_0, GLOBAL_V5_0];
     for global in globals {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(owned_test_file_with_global(
-                    &[OwnedTestEntity {
-                        entity_type: 106,
-                        form: 40,
-                        label: "WITNESS".into(),
-                        status: "00000000",
-                        parameters: "106,1,3,0,0,0,1,0,2,0;".into(),
-                    }],
-                    global,
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(owned_test_file_with_global(
+            &[OwnedTestEntity::new(
+                106,
+                40,
+                "WITNESS",
+                "00000000",
+                "106,1,3,0,0,0,1,0,2,0;",
+            )],
+            global,
+        ));
 
         assert!(result.ir().geometry.curves.is_empty());
-        assert!(result.report().losses.iter().any(|loss| {
-            crate::test_support::reports(loss, IgesLossCode::EntityNotProjected)
-                && loss
-                    .message
-                    .contains("Type 106 presentation forms require Entity Use Flag 01")
-        }));
+        assert!(reports_text(
+            result.report(),
+            IgesLossCode::EntityNotProjected,
+            "Type 106 presentation forms require Entity Use Flag 01"
+        ));
     }
 }
 
 #[test]
 fn decode_projects_copious_linear_paths_with_segment_parameters() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(copious_data_file(
-                12,
-                b"106,2,3,0,0,0,1,0,0,1,2,0;",
-                "00000000",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(copious_data_file(
+        12,
+        b"106,2,3,0,0,0,1,0,0,1,2,0;",
+        "00000000",
+    ));
 
-    let Some(SolvedCurveGeometry::Nurbs(path)) = result.ir().geometry.curves[0].geometry.solved()
-    else {
-        panic!("expected a degree-one path carrier");
-    };
+    let path = first_nurbs_curve(&result);
     assert_eq!(path.degree(), 1);
     assert_eq!(path.knots().as_slice(), [0.0, 0.0, 1.0, 2.0, 2.0]);
     assert_eq!(
-        cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            path,
-            1.5
-        )
-        .ok()
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        nurbs_curve_at(path, 1.5).ok(),
         Some(cadmpeg_ir::math::Point3::new(1.0, 1.0, 0.0))
     );
     assert_eq!(
@@ -172,9 +147,8 @@ fn decode_projects_copious_linear_paths_with_segment_parameters() {
             .map(cadmpeg_ir::units::FiniteVector::get),
         Some([0.0, 2.0])
     );
-    assert!(result.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]
@@ -218,78 +192,54 @@ fn v4_one_tuple_linear_path_is_projected_as_its_authored_point() {
 
 #[test]
 fn v5_one_tuple_linear_path_keeps_the_later_minimum() {
-    let global_v5 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file_with_global(
-                &[OwnedTestEntity {
-                    entity_type: 106,
-                    form: 11,
-                    label: "V5PATH".into(),
-                    status: "00000000",
-                    parameters: "106,1,1,0,3,4;".into(),
-                }],
-                global_v5,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file_with_global(
+        &[OwnedTestEntity::new(
+            106,
+            11,
+            "V5PATH",
+            "00000000",
+            "106,1,1,0,3,4;",
+        )],
+        GLOBAL_V5_0,
+    ));
 
     assert!(result.ir().geometry.points.is_empty());
     assert!(result.ir().geometry.curves.is_empty());
-    assert!(result.report().losses.iter().any(|loss| {
-        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
-            && loss
-                .message
-                .contains("linear paths require at least 2 tuple(s)")
-    }));
+    assert!(reports_text(
+        result.report(),
+        IgesLossCode::GeometryNotProjected,
+        "linear paths require at least 2 tuple(s)"
+    ));
 }
 
 #[test]
 fn decode_preserves_coincident_segments_in_a_copious_linear_path() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(copious_data_file(
-                12,
-                b"106,2,4,0,0,0,0,0,0,1,0,0,1,1,0;",
-                "00000000",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(copious_data_file(
+        12,
+        b"106,2,4,0,0,0,0,0,0,1,0,0,1,1,0;",
+        "00000000",
+    ));
 
-    let Some(SolvedCurveGeometry::Nurbs(path)) = result.ir().geometry.curves[0].geometry.solved()
-    else {
-        panic!("expected a degree-one path carrier");
-    };
+    let path = first_nurbs_curve(&result);
     assert_eq!(path.control_points()[0], path.control_points()[1]);
-    assert!(result.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]
 fn decode_preserves_crossing_segments_in_a_copious_linear_path() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(copious_data_file(
-                12,
-                b"106,2,4,0,0,0,1,1,0,0,1,0,1,0,0;",
-                "00000000",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(copious_data_file(
+        12,
+        b"106,2,4,0,0,0,1,1,0,0,1,0,1,0,0;",
+        "00000000",
+    ));
 
-    let Some(SolvedCurveGeometry::Nurbs(path)) = result.ir().geometry.curves[0].geometry.solved()
-    else {
-        panic!("expected a degree-one path carrier");
-    };
+    let path = first_nurbs_curve(&result);
     assert_eq!(path.control_points().len(), 4);
     assert!(path.control_points()[1].x > path.control_points()[0].x);
     assert!(path.control_points()[1].y > path.control_points()[0].y);
     assert!(path.control_points()[3].x > path.control_points()[0].x);
-    assert!(result.report().losses.is_empty());
+    assert_lossless(&result);
 }
 
 #[test]
@@ -341,21 +291,16 @@ fn a_form_63_gap_under_a_zero_minimum_resolution_is_undecoded() {
     // Field 19 is zero, so the file states no coincidence tolerance for the
     // closure to break.
     let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.0,1000.0,6Hauthor,3Horg,8,0,0H;";
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file_with_global(
-                &[OwnedTestEntity {
-                    entity_type: 106,
-                    form: 63,
-                    label: "PATH".into(),
-                    status: "00000000",
-                    parameters: "106,1,4,0,0,0,1,0,0,1,0.001,0;".into(),
-                }],
-                global,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file_with_global(
+        &[OwnedTestEntity::new(
+            106,
+            63,
+            "PATH",
+            "00000000",
+            "106,1,4,0,0,0,1,0,0,1,0.001,0;",
+        )],
+        global,
+    ));
     assert!(result.ir().geometry.curves.is_empty());
     assert!(
         result.report().losses.iter().any(|loss| {
@@ -371,23 +316,14 @@ fn a_form_63_gap_under_a_zero_minimum_resolution_is_undecoded() {
 
 #[test]
 fn decode_rejects_a_form_63_non_endpoint_duplicate() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(copious_data_file(
-                63,
-                b"106,1,5,0,0,0,1,0,1,1,1,0,0,0;",
-                "00000000",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(copious_data_file(
+        63,
+        b"106,1,5,0,0,0,1,0,1,1,1,0,0,0;",
+        "00000000",
+    ));
 
     assert!(result.ir().geometry.curves.is_empty());
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("coincident non-endpoint points")));
+    assert!(mentions(result.report(), "coincident non-endpoint points"));
 }
 
 #[test]
@@ -396,19 +332,10 @@ fn decode_rejects_form_63_self_intersections_without_duplicate_points() {
         b"106,1,5,0,0,0,1,1,0,1,1,0,0,0;".as_slice(),
         b"106,1,4,0,0,0,2,0,1,0,0,0;".as_slice(),
     ] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(copious_data_file(63, parameters, "00000000")),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(copious_data_file(63, parameters, "00000000"));
 
         assert!(result.ir().geometry.curves.is_empty());
-        assert!(result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)));
+        assert!(reported_count(result.report(), IgesLossCode::GeometryNotProjected) > 0);
     }
 }
 
@@ -532,12 +459,8 @@ fn strict_decode_refuses_an_unusable_required_copious_geometry_record() {
 
     let mut options = DecodeOptions::default();
     options.strictness.pinned = true;
-    match IgesCodec.decode(&mut Cursor::new(bytes), &options) {
-        Err(cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection }) => {
-            crate::test_support::assert_given_up(rejection.loss(), ("entity", 1));
-        }
-        other => panic!("expected a strict refusal, got {other:?}"),
-    }
+    let rejection = strict_rejection(bytes, &options);
+    crate::test_support::assert_given_up(rejection.loss(), ("entity", 1));
 }
 
 #[test]

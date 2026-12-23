@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::source_tag;
+use crate::test_support::test_neutral_topology::{
+    add_curve, add_edge, add_point, add_vertex, x_axis_line,
+};
 use cadmpeg_core::decode::{DecodePolicy, ResourceDimension};
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
-use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{Edge, Point, Vertex};
+use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::IgesLossCode;
@@ -50,79 +52,27 @@ fn csg_boolean_tree_validation_refuses_recursion() {
 fn profile_closure_rejects_conflicting_edge_occurrences() {
     let curve_id = CurveId::mint("iges:model:curve#D1").expect("identity grammar");
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
-    });
-    ir.geometry.points.extend([
-        Point::new(
-            PointId::mint("test:model:point#closed-point").expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                .expect("a finite position is a point"),
-            None,
-        ),
-        Point::new(
-            PointId::mint("test:model:point#open-point").expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
-                .expect("a finite position is a point"),
-            None,
-        ),
-    ]);
-    ir.geometry.vertices.extend([
-        Vertex {
-            id: VertexId::mint("test:model:vertex#closed-start").expect("identity grammar"),
-            point: PointId::mint("test:model:point#closed-point").expect("identity grammar"),
-            tolerance: None,
-        },
-        Vertex {
-            id: VertexId::mint("test:model:vertex#closed-end").expect("identity grammar"),
-            point: PointId::mint("test:model:point#closed-point").expect("identity grammar"),
-            tolerance: None,
-        },
-        Vertex {
-            id: VertexId::mint("test:model:vertex#open-start").expect("identity grammar"),
-            point: PointId::mint("test:model:point#closed-point").expect("identity grammar"),
-            tolerance: None,
-        },
-        Vertex {
-            id: VertexId::mint("test:model:vertex#open-end").expect("identity grammar"),
-            point: PointId::mint("test:model:point#open-point").expect("identity grammar"),
-            tolerance: None,
-        },
-    ]);
-    ir.geometry.edges.extend([
-        Edge {
-            id: EdgeId::mint("test:model:edge#closed-occurrence").expect("identity grammar"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                Some(curve_id.clone()),
-                Some([0.0, 1.0]),
-            )
-            .unwrap(),
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                VertexId::mint("test:model:vertex#closed-start").expect("identity grammar"),
-                VertexId::mint("test:model:vertex#closed-end").expect("identity grammar"),
-            )),
-            tolerance: None,
-        },
-        Edge {
-            id: EdgeId::mint("test:model:edge#open-occurrence").expect("identity grammar"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), Some([0.0, 1.0]))
-                .unwrap(),
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
-                VertexId::mint("test:model:vertex#open-start").expect("identity grammar"),
-                VertexId::mint("test:model:vertex#open-end").expect("identity grammar"),
-            )),
-            tolerance: None,
-        },
-    ]);
+    add_curve(&mut ir, &curve_id, x_axis_line());
+    add_point(&mut ir, "closed-point", Point3::new(0.0, 0.0, 0.0));
+    add_point(&mut ir, "open-point", Point3::new(1.0, 0.0, 0.0));
+    add_vertex(&mut ir, "closed-start", "closed-point");
+    add_vertex(&mut ir, "closed-end", "closed-point");
+    add_vertex(&mut ir, "open-start", "closed-point");
+    add_vertex(&mut ir, "open-end", "open-point");
+    add_edge(
+        &mut ir,
+        "closed-occurrence",
+        &curve_id,
+        [0.0, 1.0],
+        ["closed-start", "closed-end"],
+    );
+    add_edge(
+        &mut ir,
+        "open-occurrence",
+        &curve_id,
+        [0.0, 1.0],
+        ["open-start", "open-end"],
+    );
 
     assert_eq!(super::profile_closed(&ir, 1, EPS_PROFILE_CLOSURE), None);
 }
@@ -406,11 +356,7 @@ fn decode_requires_direct_brep_operand_for_boolean_form_one() {
                     .unwrap();
                 return format!("directory_entry:{name}");
             }
-            loss.provenance
-                .as_ref()
-                .and_then(|provenance| provenance.tag.as_deref())
-                .unwrap()
-                .to_owned()
+            source_tag(loss).unwrap().to_owned()
         })
         .collect::<BTreeSet<_>>();
     assert_eq!(

@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::directory::UseFlag;
+use crate::test_support::{
+    assert_lossless, assert_single_loss, assert_valid_model, code_has_text, decode,
+    directory_target, first_nurbs_curve, mentions, nurbs_curve_at, reports_text, GLOBAL_V4_0,
+    GLOBAL_V5_0,
+};
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
@@ -15,6 +20,19 @@ use super::{
     is_finite_nonzero_vector, normal_matches_plane, validate_declared_transform_frame,
     DeclaredInterval, DeclaredTransformFrameError, PlanarPairBudget,
 };
+
+/// The circle carrier of the first curve of `result`.
+#[track_caller]
+fn first_circle(
+    result: &cadmpeg_ir::codec::DecodeResult,
+) -> &cadmpeg_ir::geometry::analytic::CircleCurve {
+    let Some(SolvedCurveGeometry::Circle(circle)) =
+        result.ir().geometry.curves[0].geometry.solved()
+    else {
+        panic!("expected a circle carrier");
+    };
+    circle
+}
 
 #[test]
 fn planar_pair_budget_refuses_an_item_without_spending_its_pairs() {
@@ -139,26 +157,10 @@ fn plane_normal_match_uses_direction_on_both_sides() {
 
 fn transform_entry(sequence: u32, transform: i64) -> crate::directory::DirectoryEntry {
     crate::directory::DirectoryEntry {
-        source_offset: 0,
-        source_length: Some(160),
-        sequence,
-        entity_type: 124,
         parameter_start: 0,
-        structure: 0,
-        line_font: Some(0),
-        level: Some(0),
-        view: Some(0),
         transform,
-        label_display: Some(0),
-        status_padding_recovered: false,
-        status: crate::directory::SourceStatus::from_codes([0, 0, 0, 0]),
-        line_weight: Some(0),
-        color: Some(0),
         parameter_line_count: 0,
-        form: 0,
-        reserved: [[b' '; 8]; 2],
-        label: [b' '; 8],
-        subscript: Some(0),
+        ..directory_target(sequence, 124)
     }
 }
 
@@ -192,38 +194,34 @@ fn point_display_symbol_targets_follow_the_declared_dialect() {
 
 #[test]
 fn entity_use_flag_six_is_admitted_only_by_the_later_profile() {
-    let global_v4 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
-    let global_v5 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
     let file = |global: &[u8]| {
         owned_test_file_with_global(
-            &[OwnedTestEntity {
-                entity_type: 116,
-                form: 0,
-                label: "CONSTR".into(),
-                status: "00000600",
-                parameters: "116,1,2,3,0;".into(),
-            }],
+            &[OwnedTestEntity::new(
+                116,
+                0,
+                "CONSTR",
+                "00000600",
+                "116,1,2,3,0;",
+            )],
             global,
         )
     };
 
-    let v4 = IgesCodec
-        .decode(&mut Cursor::new(file(global_v4)), &DecodeOptions::default())
-        .unwrap();
+    let v4 = decode(file(GLOBAL_V4_0));
     assert!(v4.ir().geometry.points.is_empty());
-    assert!(v4.report().losses.iter().any(|loss| {
-        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
-            && loss.message.contains("Entity Use Flag 06 is outside")
-    }));
+    assert!(reports_text(
+        v4.report(),
+        IgesLossCode::GeometryNotProjected,
+        "Entity Use Flag 06 is outside"
+    ));
 
-    let v5 = IgesCodec
-        .decode(&mut Cursor::new(file(global_v5)), &DecodeOptions::default())
-        .unwrap();
+    let v5 = decode(file(GLOBAL_V5_0));
     assert_eq!(v5.ir().geometry.points.len(), 1);
-    assert!(!v5.report().losses.iter().any(|loss| {
-        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
-            && loss.message.contains("Entity Use Flag 06 is outside")
-    }));
+    assert!(!reports_text(
+        v5.report(),
+        IgesLossCode::GeometryNotProjected,
+        "Entity Use Flag 06 is outside"
+    ));
 }
 
 #[test]
@@ -298,82 +296,63 @@ fn base_geometry_use_flag_follows_the_declared_dialect() {
 
 #[test]
 fn decode_retains_geometry_with_a_zero_v4_line_font() {
-    const GLOBAL_V4: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file_with_global(
-                &[OwnedTestEntity {
-                    entity_type: 110,
-                    form: 0,
-                    label: "LINE".into(),
-                    status: "00000000",
-                    parameters: "110,0,0,0,1,0,0;".into(),
-                }],
-                GLOBAL_V4,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file_with_global(
+        &[OwnedTestEntity::new(
+            110,
+            0,
+            "LINE",
+            "00000000",
+            "110,0,0,0,1,0,0;",
+        )],
+        GLOBAL_V4_0,
+    ));
 
     assert_eq!(result.ir().geometry.curves.len(), 1);
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::DirectoryMetadataNoncanonical.kind()
-            && loss
-                .message
-                .contains("Line Font must be nonzero for this IGES 4.0 geometry entity")
-    }));
+    assert!(code_has_text(
+        result.report(),
+        IgesLossCode::DirectoryMetadataNoncanonical,
+        "Line Font must be nonzero for this IGES 4.0 geometry entity"
+    ));
 }
 
 #[test]
 fn decode_applies_v4_base_geometry_use_flag_03_by_dialect() {
-    let global_v4 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
-    let global_v5 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file_with_global_and_line_fonts(
-                &[OwnedTestEntity {
-                    entity_type: 110,
-                    form: 0,
-                    label: "LINE".into(),
-                    status: "00000300",
-                    parameters: "110,0,0,0,1,0,0;".into(),
-                }],
-                global_v4,
-                &[(1, 1)],
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file_with_global_and_line_fonts(
+        &[OwnedTestEntity::new(
+            110,
+            0,
+            "LINE",
+            "00000300",
+            "110,0,0,0,1,0,0;",
+        )],
+        GLOBAL_V4_0,
+        &[(1, 1)],
+    ));
 
     assert!(result.ir().geometry.curves.is_empty());
-    assert!(result.report().losses.iter().any(|loss| {
-        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
-            && loss.message.contains(
-                "Entity Use Flag 03 is outside the IGES 4.0 base geometry values 00, 01, 02, and 05",
-            )
-    }));
+    assert!(reports_text(
+        result.report(),
+        IgesLossCode::GeometryNotProjected,
+        "Entity Use Flag 03 is outside the IGES 4.0 base geometry values 00, 01, 02, and 05",
+    ));
 
-    let later = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file_with_global_and_line_fonts(
-                &[OwnedTestEntity {
-                    entity_type: 110,
-                    form: 0,
-                    label: "LINE".into(),
-                    status: "00000300",
-                    parameters: "110,0,0,0,1,0,0;".into(),
-                }],
-                global_v5,
-                &[(1, 1)],
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let later = decode(owned_test_file_with_global_and_line_fonts(
+        &[OwnedTestEntity::new(
+            110,
+            0,
+            "LINE",
+            "00000300",
+            "110,0,0,0,1,0,0;",
+        )],
+        GLOBAL_V5_0,
+        &[(1, 1)],
+    ));
     assert_eq!(later.ir().geometry.curves.len(), 1);
-    assert!(!later.report().losses.iter().any(|loss| {
-        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
-            && loss.message.contains("base geometry values")
-    }));
+    assert!(!reports_text(
+        later.report(),
+        IgesLossCode::GeometryNotProjected,
+        "base geometry values"
+    ));
 }
 
 #[test]
@@ -609,26 +588,20 @@ fn type125_flash_is_admitted_in_v4_and_v5() {
 
 #[test]
 fn type125_form0_without_defining_entity_reports_display_loss() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&[OwnedTestEntity {
-                entity_type: 125,
-                form: 0,
-                label: "FLASH".into(),
-                status: "00000000",
-                parameters: "125,1,2,0,0,0;".into(),
-            }])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file(&[OwnedTestEntity::new(
+        125,
+        0,
+        "FLASH",
+        "00000000",
+        "125,1,2,0,0,0;",
+    )]));
 
     assert_eq!(result.ir().geometry.points.len(), 1);
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::DisplayDataNotProjected.kind()
-            && loss
-                .message
-                .contains("Type 125 Form 0 has no defining entity pointer")
-    }));
+    assert!(code_has_text(
+        result.report(),
+        IgesLossCode::DisplayDataNotProjected,
+        "Type 125 Form 0 has no defining entity pointer"
+    ));
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
@@ -765,19 +738,10 @@ fn decode_preserves_rational_bspline_weights_and_multiplicities() {
 
 #[test]
 fn decode_recovers_a_rational_declaration_with_equal_weights() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(equal_weight_rational_nurbs_curve_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(equal_weight_rational_nurbs_curve_file());
 
     assert_eq!(result.ir().geometry.curves.len(), 1);
-    assert_eq!(result.report().losses.len(), 1);
-    assert_eq!(
-        result.report().losses[0].code,
-        IgesLossCode::SplineClaimRecovered.kind()
-    );
+    assert_single_loss(&result, IgesLossCode::SplineClaimRecovered);
 }
 
 #[test]
@@ -918,50 +882,29 @@ fn type_123_accepts_a_finite_non_unit_direction() {
         direction.fields().unwrap()["components"],
         cadmpeg_core::json!([2.0, -3.0, 4.0])
     );
-    assert_eq!(result.report().losses.len(), 1);
-    assert_eq!(
-        result.report().losses[0].code,
-        IgesLossCode::EntityRetainedUnprojected.kind()
-    );
+    assert_single_loss(&result, IgesLossCode::EntityRetainedUnprojected);
 }
 
 #[test]
 fn decode_treats_type_126_periodic_flag_as_evaluation_metadata() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(polynomial_nurbs_curve_file(
-                b"126,2,2,1,0,1,1,0,0,0,1,1,1,1,1,1,0,0,0,1,1,0,2,0,0,0,1,0,0,1;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(polynomial_nurbs_curve_file(
+        b"126,2,2,1,0,1,1,0,0,0,1,1,1,1,1,1,0,0,0,1,1,0,2,0,0,0,1,0,0,1;",
+    ));
 
     assert_eq!(result.ir().geometry.curves.len(), 1);
-    assert!(result.report().losses.is_empty());
-    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = result.ir().geometry.curves[0].geometry.solved()
-    else {
-        panic!("expected a NURBS carrier");
-    };
+    assert_lossless(&result);
+    let nurbs = first_nurbs_curve(&result);
     assert!(!nurbs.periodic());
 }
 
 #[test]
 fn decode_recovers_type_126_without_required_normal_fields() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(polynomial_nurbs_curve_file(
-                b"126,1,1,1,0,1,0,0,0,1,1,1,1,0,0,0,2,0,0,0,1;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(polynomial_nurbs_curve_file(
+        b"126,1,1,1,0,1,0,0,0,1,1,1,1,0,0,0,2,0,0,0,1;",
+    ));
 
     assert_eq!(result.ir().geometry.curves.len(), 1);
-    assert_eq!(result.report().losses.len(), 1);
-    assert_eq!(
-        result.report().losses[0].code,
-        IgesLossCode::SplineClaimRecovered.kind()
-    );
+    assert_single_loss(&result, IgesLossCode::SplineClaimRecovered);
 }
 
 #[test]
@@ -997,30 +940,16 @@ fn decode_accepts_omitted_type_126_normal_for_nonplanar_v4_and_v5() {
 
 #[test]
 fn decode_projects_a_bounded_polynomial_bspline_curve() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(nurbs_curve_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(nurbs_curve_file());
 
-    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = result.ir().geometry.curves[0].geometry.solved()
-    else {
-        panic!("expected a NURBS carrier");
-    };
+    let nurbs = first_nurbs_curve(&result);
     assert_eq!(nurbs.degree(), 1);
     assert_eq!(nurbs.knots().as_slice(), [0.0, 0.0, 1.0, 1.0]);
     assert_eq!(nurbs.control_points().len(), 2);
     assert_eq!(nurbs.weights(), None);
     assert!(!nurbs.periodic());
     assert_eq!(
-        cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            nurbs,
-            0.5
-        )
-        .ok()
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        nurbs_curve_at(nurbs, 0.5).ok(),
         Some(cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0))
     );
     assert_eq!(
@@ -1029,38 +958,23 @@ fn decode_projects_a_bounded_polynomial_bspline_curve() {
             .map(cadmpeg_ir::units::FiniteVector::get),
         Some([0.0, 1.0])
     );
-    assert!(result.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]
 fn decode_projects_a_degree_zero_polynomial_bspline_curve() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(polynomial_nurbs_curve_file(
-                b"126,0,0,0,1,1,0,0,1,1,1,2,3,0,1;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(polynomial_nurbs_curve_file(
+        b"126,0,0,0,1,1,0,0,1,1,1,2,3,0,1;",
+    ));
 
-    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = result.ir().geometry.curves[0].geometry.solved()
-    else {
-        panic!("expected a NURBS carrier");
-    };
+    let nurbs = first_nurbs_curve(&result);
     assert_eq!(nurbs.degree(), 0);
     assert_eq!(nurbs.knots().as_slice(), [0.0, 1.0]);
     assert_eq!(nurbs.control_points().len(), 1);
     assert_eq!(nurbs.weights(), None);
     assert_eq!(
-        cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-            nurbs,
-            0.5
-        )
-        .ok()
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        nurbs_curve_at(nurbs, 0.5).ok(),
         Some(cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0))
     );
     assert_eq!(
@@ -1069,9 +983,8 @@ fn decode_projects_a_degree_zero_polynomial_bspline_curve() {
             .map(cadmpeg_ir::units::FiniteVector::get),
         Some([0.0, 1.0])
     );
-    assert!(result.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]
@@ -1152,11 +1065,7 @@ fn decode_projects_a_counterclockwise_circular_arc() {
         .unwrap();
 
     assert_eq!(result.ir().geometry.curves.len(), 1);
-    let Some(SolvedCurveGeometry::Circle(circle_curve)) =
-        result.ir().geometry.curves[0].geometry.solved()
-    else {
-        panic!("expected a circle carrier");
-    };
+    let circle_curve = first_circle(&result);
     let center = circle_curve.center().get();
     let axis = circle_curve.frame().axis().as_raw();
     let ref_direction = circle_curve.frame().reference().as_raw();
@@ -1187,30 +1096,16 @@ fn decode_projects_a_counterclockwise_circular_arc() {
 
 #[test]
 fn decode_accepts_rounded_transformed_circular_arc_frame() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(transformed_circular_arc_file(
-                b"124,1.0000049,0,0,0,0,1,0,0,0,0,1,0;",
-                b"100,0,0,0,1,0,0,1;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(transformed_circular_arc_file(
+        b"124,1.0000049,0,0,0,0,1,0,0,0,0,1,0;",
+        b"100,0,0,0,1,0,0,1;",
+    ));
 
-    let Some(SolvedCurveGeometry::Circle(circle_curve)) =
-        result.ir().geometry.curves[0].geometry.solved()
-    else {
-        panic!("expected a circle carrier");
-    };
+    let circle_curve = first_circle(&result);
     let radius = circle_curve.radius().get();
     assert!((radius - 1.0).abs() < EPS_RADIUS_COMPARISON);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]
@@ -1240,95 +1135,61 @@ fn decode_gives_up_transform_roundoff_beyond_its_declared_precision_as_undecoded
 
 #[test]
 fn decode_applies_declared_double_precision_to_transform_coefficients() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(transformed_circular_arc_file(
-                b"124,.8D0,-.6000001D0,0,0,.6D0,.8D0,0,0,0,0,1,0;",
-                b"100,0,0,0,1,0,0,1;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(transformed_circular_arc_file(
+        b"124,.8D0,-.6000001D0,0,0,.6D0,.8D0,0,0,0,0,1,0;",
+        b"100,0,0,0,1,0,0,1;",
+    ));
 
     assert!(result.ir().geometry.curves.is_empty());
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("not orthonormal within its declared numeric precision")
-    }));
+    assert!(mentions(
+        result.report(),
+        "not orthonormal within its declared numeric precision"
+    ));
 }
 
 #[test]
 fn decode_canonicalizes_a_rounded_left_handed_transform() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(transformed_circular_arc_file_with_form(
-                1,
-                b"124,.7071068,-.7071068,0,0,.7071068,.7071068,0,0,0,0,-1,0;",
-                b"100,0,0,0,1,0,0,1;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(transformed_circular_arc_file_with_form(
+        1,
+        b"124,.7071068,-.7071068,0,0,.7071068,.7071068,0,0,0,0,-1,0;",
+        b"100,0,0,0,1,0,0,1;",
+    ));
 
-    let Some(SolvedCurveGeometry::Circle(circle_curve)) =
-        result.ir().geometry.curves[0].geometry.solved()
-    else {
-        panic!("expected a circle carrier");
-    };
+    let circle_curve = first_circle(&result);
     let axis = circle_curve.frame().axis().as_raw();
     let radius = circle_curve.radius().get();
     assert_eq!(*axis, cadmpeg_ir::math::Vector3::new(0.0, -0.0, 1.0));
     assert_eq!(radius, 1.0);
-    assert!(result.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]
 fn decode_accepts_arc_endpoints_within_model_resolution() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(transformed_circular_arc_file(
-                b"124,1,0,0,0,0,1,0,0,0,0,1,0;",
-                b"100,0,0,0,16,0,0,16.000999;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(transformed_circular_arc_file(
+        b"124,1,0,0,0,0,1,0,0,0,0,1,0;",
+        b"100,0,0,0,16,0,0,16.000999;",
+    ));
 
-    let Some(SolvedCurveGeometry::Circle(circle_curve)) =
-        result.ir().geometry.curves[0].geometry.solved()
-    else {
-        panic!("expected a circle carrier");
-    };
+    let circle_curve = first_circle(&result);
     let radius = circle_curve.radius().get();
     assert!((radius - 16.0).abs() < EPS_RADIUS_COMPARISON);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]
 fn decode_rejects_arc_endpoints_beyond_model_resolution() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(transformed_circular_arc_file(
-                b"124,1,0,0,0,0,1,0,0,0,0,1,0;",
-                b"100,0,0,0,16,0,0,16.001001;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(transformed_circular_arc_file(
+        b"124,1,0,0,0,0,1,0,0,0,0,1,0;",
+        b"100,0,0,0,16,0,0,16.001001;",
+    ));
 
     assert!(result.ir().geometry.curves.is_empty());
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("arc start and terminate points have different radii")
-    }));
+    assert!(mentions(
+        result.report(),
+        "arc start and terminate points have different radii"
+    ));
 }
 
 #[test]
@@ -1520,13 +1381,12 @@ fn decode_reports_transform_translation_overflow_after_inch_scaling() {
         b"100,0,0,0,1,0,0,1;",
         global,
     );
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     assert!(result.ir().geometry.curves.is_empty());
-    assert!(result.report().losses.iter().any(|loss| loss
-        .message
-        .contains("non-finite coefficients after length scaling")));
+    assert!(mentions(
+        result.report(),
+        "non-finite coefficients after length scaling"
+    ));
 }
 
 mod ownership;
@@ -1535,9 +1395,7 @@ mod lexical_recovery;
 
 #[test]
 fn decode_wraps_a_free_line_in_one_body_region_and_shell() {
-    let result = IgesCodec
-        .decode(&mut Cursor::new(line_file(0)), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(line_file(0));
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(result.ir().geometry.regions.len(), 1);
     assert_eq!(result.ir().geometry.shells.len(), 1);
@@ -1616,27 +1474,19 @@ fn type126_parallel_staging_matches_serial_and_refuses_deterministically() {
     let mut entities = Vec::with_capacity(72);
     for i in 0..72 {
         let z = f64::from(i);
-        entities.push(OwnedTestEntity {
-            entity_type: 126,
-            form: 0,
-            label: format!("C{i}"),
-            status: "00000000",
-            parameters: format!(
-                "126,1,1,0,0,1,0,0.0,0.0,1.0,1.0,1.0,1.0,0.0,0.0,{z},1.0,0.0,{z},0.0,1.0;"
-            ),
-        });
+        entities.push(OwnedTestEntity::new(
+            126,
+            0,
+            &format!("C{i}"),
+            "00000000",
+            format!("126,1,1,0,0,1,0,0.0,0.0,1.0,1.0,1.0,1.0,0.0,0.0,{z},1.0,0.0,{z},0.0,1.0;"),
+        ));
     }
     let bytes = owned_test_file(&entities);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes.clone());
     assert_eq!(result.ir().geometry.curves.len(), 72);
     assert_eq!(result.ir().geometry.edges.len(), 72);
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    assert_lossless(&result);
 
     // Hit max_entities inside the parallel Type 126 pass (past chunk 0 of 32 curves).
     // Directory parse charges 72 entities; each Type 126 curve charges 6 entities.

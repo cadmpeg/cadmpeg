@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::test_support::{assert_lossless, assert_valid_model, decode};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
 use std::io::Cursor;
@@ -359,15 +360,10 @@ fn decode_applies_the_scale_relative_standard_position_gate() {
 
 #[test]
 fn decode_canonicalizes_ellipse_arc_seam_noise() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(conic_arc_file(
-                0,
-                b"104,0.25,0,1,0,0,-1,0,2,-0.0000000000001,0,1;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(conic_arc_file(
+        0,
+        b"104,0.25,0,1,0,0,-1,0,2,-0.0000000000001,0,1;",
+    ));
 
     assert_eq!(
         result.ir().geometry.edges[0]
@@ -375,21 +371,15 @@ fn decode_canonicalizes_ellipse_arc_seam_noise() {
             .map(|range| range[0]),
         Some(0.0)
     );
-    assert!(result.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_lossless(&result);
+    assert_valid_model(result.ir());
 }
 
 #[test]
 fn conic_classification_preserves_common_coefficient_scale() {
     for coefficient in ["1D-200", "1", "1D200"] {
         let parameters = format!("104,{coefficient},0,{coefficient},0,0,-{coefficient},0,1,0,0,1;");
-        let decoded = IgesCodec
-            .decode(
-                &mut Cursor::new(conic_arc_file(1, parameters.as_bytes())),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let decoded = decode(conic_arc_file(1, parameters.as_bytes()));
         assert_eq!(
             decoded.ir().geometry.curves.len(),
             1,
@@ -412,12 +402,7 @@ fn parabola_projection_preserves_common_large_coefficient_scale() {
         b"104,1D308,0,0,0,-1D308,0,0,1,1,-1,1;".as_slice(),
         b"104,0,0,1D308,-1D308,0,0,0,1,1,1,-1;".as_slice(),
     ] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(conic_arc_file(3, parameters)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(conic_arc_file(3, parameters));
         assert_eq!(
             result.ir().geometry.curves.len(),
             1,
@@ -430,7 +415,7 @@ fn parabola_projection_preserves_common_large_coefficient_scale() {
             panic!("expected parabola")
         };
         assert_eq!(parabola.focal_distance().get(), 0.25);
-        assert!(result.report().losses.is_empty());
+        assert_lossless(&result);
         assert!(cadmpeg_ir::validate_neutral(result.ir())
             .expect("validate the neutral model")
             .is_ok());

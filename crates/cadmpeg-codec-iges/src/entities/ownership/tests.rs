@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::decode;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 use cadmpeg_ir::SourceGeometryRole;
 
@@ -98,27 +99,13 @@ fn declared_counts_cannot_make_support_scanning_escape_the_primary_span() {
 #[test]
 fn unreadable_owner_flag_keeps_its_readable_support_pointer() {
     use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
     for claim in ["1E999", "bad", "3Hbad"] {
         let bytes = owned_test_file(&[
-            OwnedTestEntity {
-                entity_type: 108,
-                form: 0,
-                label: "PLANE".into(),
-                status: "00000000",
-                parameters: "108,0,0,1,0,0,0,0,0,0;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 144,
-                form: 0,
-                label: "OWNER".into(),
-                status: "00000000",
-                parameters: format!("144,1,{claim},0;"),
-            },
+            OwnedTestEntity::new(108, 0, "PLANE", "00000000", "108,0,0,1,0,0,0,0,0,0;"),
+            OwnedTestEntity::new(144, 0, "OWNER", "00000000", format!("144,1,{claim},0;")),
         ]);
-        let result = crate::IgesCodec
-            .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(bytes);
         assert_eq!(result.ir().geometry.surfaces.len(), 1);
         assert_eq!(
             result.ir().geometry.surfaces[0]

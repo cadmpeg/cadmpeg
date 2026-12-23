@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::{
+    assert_lossless, assert_only_code, decode, iges_arena, strict_rejection,
+};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -14,27 +17,18 @@ use crate::IgesCodec;
 #[test]
 fn decode_general_note_defaulted_final_string_claims_no_trailing_property_group() {
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 212,
-            form: 0,
-            label: "NOTE".into(),
-            status: "00000200",
-            parameters: "212,2,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA,0,1,3;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 406,
-            form: 7,
-            label: "PROP".into(),
-            status: "00000200",
-            parameters: "406,1,1HX;".into(),
-        },
+        OwnedTestEntity::new(
+            212,
+            0,
+            "NOTE",
+            "00000200",
+            "212,2,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA,0,1,3;",
+        ),
+        OwnedTestEntity::new(406, 7, "PROP", "00000200", "406,1,1HX;"),
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let entity = &native.arenas()["entities"][0];
-    let annotation = &native.arenas()["annotations"][0];
+    let result = decode(bytes);
+    let entity = &iges_arena(&result, "entities")[0];
+    let annotation = &iges_arena(&result, "annotations")[0];
 
     assert!(entity.fields().unwrap()["property_links"][0].is_null());
     assert_eq!(annotation.fields().unwrap()["declared_string_count"], 2);
@@ -226,10 +220,8 @@ fn decode_v5_general_note_one_blank_string_as_null() {
 #[test]
 fn decode_general_note_preserves_non_simple_form() {
     let bytes = note_file_with_form(212, 7, general_note_parameters(2, &["TOP", "BOTTOM"], 0));
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
-    let annotation = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"][0];
+    let result = decode(bytes);
+    let annotation = &iges_arena(&result, "annotations")[0];
 
     assert_eq!(annotation.fields().unwrap()["form"], 7);
     assert_eq!(
@@ -308,10 +300,8 @@ fn decode_general_note_keeps_primary_projection_when_trailing_groups_are_invalid
     let primary = general_note_parameters(1, &["ALPHA"], 0);
     let parameters = format!("{},1,2;", primary.trim_end_matches(';'));
     let bytes = note_file_with_form(212, 7, parameters);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
-    let annotation = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"][0];
+    let result = decode(bytes);
+    let annotation = &iges_arena(&result, "annotations")[0];
 
     assert_eq!(annotation.fields().unwrap()["form"], 7);
     assert_eq!(
@@ -336,10 +326,8 @@ fn decode_general_note_keeps_primary_projection_when_trailing_groups_are_invalid
 #[test]
 fn decode_general_note_defaulted_final_string_keeps_every_declared_string() {
     let bytes = note_file(212, general_note_parameters(2, &["ALPHA"], 5));
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
-    let annotation = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"][0];
+    let result = decode(bytes);
+    let annotation = &iges_arena(&result, "annotations")[0];
     let fields = annotation.fields().unwrap();
     let strings = fields["strings"].as_array().unwrap();
 
@@ -351,24 +339,14 @@ fn decode_general_note_defaulted_final_string_keeps_every_declared_string() {
     );
     assert_eq!(strings[1]["declared_character_count"], 0);
     assert!(strings[1]["text"].is_null());
-    assert!(
-        result
-            .report()
-            .losses
-            .iter()
-            .all(|loss| loss.code == IgesLossCode::NoteWidthNotStated.kind()),
-        "{:#?}",
-        result.report().losses
-    );
+    assert_only_code(&result, IgesLossCode::NoteWidthNotStated);
 }
 
 #[test]
 fn decode_new_general_note_defaulted_final_string_agrees_with_the_neutral_projection() {
     let bytes = note_file(213, new_general_note_parameters(2, &["TOL!"], 9));
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
-    let annotation = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"][0];
+    let result = decode(bytes);
+    let annotation = &iges_arena(&result, "annotations")[0];
     let fields = annotation.fields().unwrap();
     let strings = fields["strings"].as_array().unwrap();
 
@@ -380,11 +358,7 @@ fn decode_new_general_note_defaulted_final_string_agrees_with_the_neutral_projec
     );
     assert_eq!(strings[1]["text"]["declared_character_count"], 0);
     assert!(strings[1]["text"]["text"].is_null());
-    assert!(
-        result.report().losses.is_empty(),
-        "{:#?}",
-        result.report().losses
-    );
+    assert_lossless(&result);
 }
 
 #[test]
@@ -393,10 +367,8 @@ fn decode_general_note_surplus_tokens_read_the_declared_strings_and_refuse_the_s
     let complete = ["ALPHA"];
     let declared = complete.len();
     let bytes = note_file(212, general_note_parameters(declared, &complete, 2));
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
-    let annotation = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"][0];
+    let result = decode(bytes);
+    let annotation = &iges_arena(&result, "annotations")[0];
     let fields = annotation.fields().unwrap();
     let strings = fields["strings"].as_array().unwrap();
 
@@ -458,16 +430,11 @@ fn decode_new_general_note_overdeclared_count_reads_no_string_and_charges_the_lo
 
     let mut strict = DecodeOptions::default();
     strict.strictness.pinned = true;
-    let error = IgesCodec
-        .decode(&mut Cursor::new(bytes), &strict)
-        .unwrap_err();
-    match error {
-        cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection } => assert_eq!(
-            rejection.loss().code.to_string(),
-            IgesLossCode::ParameterCountOverdeclared.kind().to_string()
-        ),
-        other => panic!("expected a strict refusal, got {other:?}"),
-    }
+    let rejection = strict_rejection(bytes, &strict);
+    assert_eq!(
+        rejection.loss().code.to_string(),
+        IgesLossCode::ParameterCountOverdeclared.kind().to_string()
+    );
 }
 
 #[test]

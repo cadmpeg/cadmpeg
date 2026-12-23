@@ -1,11 +1,11 @@
 use crate::loss::IgesLossCode;
 use crate::native::tests::assert_overdeclared_contract;
 use crate::native::tests::code_count;
-use crate::test_support::decode;
 use crate::test_support::test_owned::{
     append_tetrahedral_shell, explicit_void_solid_file, owned_test_file,
     owned_test_file_with_structures, OwnedTestEntity,
 };
+use crate::test_support::{decode, iges_arena};
 
 /// The fields of the first record of the native `arena`.
 #[track_caller]
@@ -13,9 +13,7 @@ fn first_fields(
     result: &cadmpeg_ir::codec::DecodeResult,
     arena: &str,
 ) -> serde_json::Map<String, serde_json::Value> {
-    result.ir().native.namespace_any("iges").unwrap().arenas()[arena][0]
-        .fields()
-        .unwrap()
+    iges_arena(result, arena)[0].fields().unwrap()
 }
 
 fn overdeclared_site(

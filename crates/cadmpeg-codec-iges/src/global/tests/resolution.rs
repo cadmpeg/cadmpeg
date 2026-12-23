@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::decode;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -298,19 +299,16 @@ fn readable_numeric_capabilities_are_retained_separately_from_projection_precisi
     );
 }
 
-#[test]
-fn an_absent_maximum_line_width_decodes_in_salvage_and_strict_modes() {
-    let bytes = point_file_with_field(16, "");
+/// Asserts that the point file with `value` in Global field `field` keeps its
+/// point and reports one `code` loss, in salvage and in strict mode.
+#[track_caller]
+fn assert_one_loss_in_salvage_and_strict_modes(field: usize, value: &str, code: IgesLossCode) {
+    let bytes = point_file_with_field(field, value);
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes.clone());
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert_eq!(result.report().losses.len(), 1, "{:#?}", result.report());
-    assert_eq!(
-        report_code_count(result.report(), IgesLossCode::LineWeightScaleUnavailable),
-        1
-    );
+    assert_eq!(report_code_count(result.report(), code), 1);
 
     let strict = IgesCodec
         .decode(
@@ -318,10 +316,12 @@ fn an_absent_maximum_line_width_decodes_in_salvage_and_strict_modes() {
             &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
         )
         .unwrap();
-    assert_eq!(
-        report_code_count(strict.report(), IgesLossCode::LineWeightScaleUnavailable),
-        1
-    );
+    assert_eq!(report_code_count(strict.report(), code), 1);
+}
+
+#[test]
+fn an_absent_maximum_line_width_decodes_in_salvage_and_strict_modes() {
+    assert_one_loss_in_salvage_and_strict_modes(16, "", IgesLossCode::LineWeightScaleUnavailable);
 }
 
 #[test]
@@ -410,27 +410,10 @@ fn a_negative_minimum_resolution_decodes_with_the_semantic_context_loss() {
 
 #[test]
 fn a_malformed_generation_date_decodes_in_salvage_and_strict_modes() {
-    let bytes = point_file_with_field(17, "15H20261314.000000");
-
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
-    assert_eq!(result.ir().geometry.points.len(), 1);
-    assert_eq!(result.report().losses.len(), 1, "{:#?}", result.report());
-    assert_eq!(
-        report_code_count(result.report(), IgesLossCode::GlobalMetadataFieldUnusable),
-        1
-    );
-
-    let strict = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes),
-            &strict_options(cadmpeg_core::decode::DecodeDepth::Design),
-        )
-        .unwrap();
-    assert_eq!(
-        report_code_count(strict.report(), IgesLossCode::GlobalMetadataFieldUnusable),
-        1
+    assert_one_loss_in_salvage_and_strict_modes(
+        17,
+        "15H20261314.000000",
+        IgesLossCode::GlobalMetadataFieldUnusable,
     );
 }
 
