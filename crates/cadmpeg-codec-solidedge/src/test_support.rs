@@ -593,6 +593,8 @@ pub(crate) enum Member2d {
     Deleted,
     /// The identifier of the member at this earlier index, listed again.
     Repeat(usize),
+    /// The identifier of a member object that another profile group stores.
+    Shared(u32),
     /// A hole position by x and y.
     Hole([f64; 2]),
     /// A spline by its poles and its knots with their multiplicities.
@@ -638,10 +640,14 @@ pub(crate) fn profile_group(
             ids.push(ids[*earlier]);
             continue;
         }
+        if let Member2d::Shared(id) = member {
+            ids.push(*id);
+            continue;
+        }
         let id = first_member + u32::try_from(index).unwrap();
         ids.push(id);
         let (form, body) = match member {
-            Member2d::None | Member2d::AssumedEmpty | Member2d::Repeat(_) => {
+            Member2d::None | Member2d::AssumedEmpty | Member2d::Repeat(_) | Member2d::Shared(_) => {
                 panic!("handled above")
             }
             Member2d::Line(values) => (8, curve_body(&values[..], 42)),
