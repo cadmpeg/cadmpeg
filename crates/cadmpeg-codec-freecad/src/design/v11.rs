@@ -51,6 +51,7 @@ use crate::native::joint::JointRecord;
 use crate::native::{ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord};
 use crate::product::{ProductNodes, UnresolvedLink};
 
+mod bindings;
 mod component_mirror;
 mod joints;
 mod native_values;
@@ -216,6 +217,12 @@ pub(crate) fn project(
         &definition,
         &body_containers,
         &features,
+        objects,
+        properties,
+        losses,
+    );
+    bindings::charge_unheld(
+        [&document.read.parameters, &joints.parameters],
         objects,
         properties,
         losses,
