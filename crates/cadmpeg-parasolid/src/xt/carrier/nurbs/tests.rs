@@ -19,9 +19,10 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::math::{Point2, Point3};
 
-use self::fixtures::{
-    bspline_partition_stream, extended_bspline_surface_stream, put_f64, put_ref, record,
-    FixtureLayout,
+use self::fixtures::FIXTURE_LAYOUT;
+use crate::test_support::fixed_record::{put_f64, put_ref, record};
+use crate::test_support::fixed_streams::{
+    bspline_partition_stream, extended_bspline_surface_stream,
 };
 
 use super::{CarrierRefusal, Curve, Pcurve, Surface};
@@ -147,51 +148,56 @@ fn assert_same_pcurves(actual: &[Pcurve], expected: &[Pcurve]) {
     }
 }
 
-fn surfaces(bytes: &[u8]) -> (Vec<Surface>, Vec<CarrierRefusal>) {
-    let graph = Graph::parse(bytes, &FixtureLayout);
-    let lanes = super::scanned_lanes(&FixtureLayout.nurbs(), bytes, &graph);
+/// The carriers that `decode` reads from the scanned lanes of `bytes`, with its
+/// refusals.
+fn scanned<T>(
+    bytes: &[u8],
+    decode: impl FnOnce(&Graph, &super::Lanes<'_>, &mut Vec<CarrierRefusal>) -> Vec<T>,
+) -> (Vec<T>, Vec<CarrierRefusal>) {
+    let graph = Graph::parse(bytes, &FIXTURE_LAYOUT);
+    let lanes = super::scanned_lanes(&FIXTURE_LAYOUT.nurbs(), bytes, &graph);
     let mut refusals = Vec::new();
-    let surfaces = super::decode_surfaces(
-        &graph,
-        &lanes.arrays,
-        &lanes.surface_payloads,
-        &lanes.surface_descriptors,
-        &mut refusals,
-    );
-    (surfaces, refusals)
+    let carriers = decode(&graph, &lanes, &mut refusals);
+    (carriers, refusals)
+}
+
+fn surfaces(bytes: &[u8]) -> (Vec<Surface>, Vec<CarrierRefusal>) {
+    scanned(bytes, |graph, lanes, refusals| {
+        super::decode_surfaces(
+            graph,
+            &lanes.arrays,
+            &lanes.surface_payloads,
+            &lanes.surface_descriptors,
+            refusals,
+        )
+    })
 }
 
 fn curves(bytes: &[u8]) -> (Vec<Curve>, Vec<CarrierRefusal>) {
-    let graph = Graph::parse(bytes, &FixtureLayout);
-    let lanes = super::scanned_lanes(&FixtureLayout.nurbs(), bytes, &graph);
-    let mut refusals = Vec::new();
-    let curves = super::decode_curves(
-        &graph,
-        &lanes.arrays,
-        &lanes.curve_payloads,
-        &lanes.curve_descriptors,
-        &mut refusals,
-    );
-    (curves, refusals)
+    scanned(bytes, decode_curve_lanes)
 }
 
 fn pcurves(bytes: &[u8]) -> (Vec<Pcurve>, Vec<CarrierRefusal>) {
-    let graph = Graph::parse(bytes, &FixtureLayout);
-    let lanes = super::scanned_lanes(&FixtureLayout.nurbs(), bytes, &graph);
-    let mut refusals = Vec::new();
-    let pcurves = super::decode_pcurves(
-        &graph,
+    scanned(bytes, decode_curve_lanes)
+}
+
+fn decode_curve_lanes<T: super::BCurveCarrier>(
+    graph: &Graph,
+    lanes: &super::Lanes<'_>,
+    refusals: &mut Vec<CarrierRefusal>,
+) -> Vec<T> {
+    super::decode_b_curves(
+        graph,
         &lanes.arrays,
         &lanes.curve_payloads,
         &lanes.curve_descriptors,
-        &mut refusals,
-    );
-    (pcurves, refusals)
+        refusals,
+    )
 }
 
 fn assert_shared_parse_matches_standalone(stream: &[u8]) {
-    let graph = Graph::parse(stream, &FixtureLayout);
-    let shared = super::parse_with_graph(&FixtureLayout, stream, &graph);
+    let graph = Graph::parse(stream, &FIXTURE_LAYOUT);
+    let shared = super::parse_with_graph(&FIXTURE_LAYOUT, stream, &graph);
     assert_same_surfaces(&shared.surfaces, &surfaces(stream).0);
     assert_same_curves(&shared.curves, &curves(stream).0);
     assert_same_pcurves(&shared.pcurves, &pcurves(stream).0);
@@ -857,7 +863,7 @@ fn nurbs_compact_curve_descriptor_survives_a_status_prefix_collision() {
         .position(|window| window == [0, 136, 0, 40])
         .expect("curve descriptor");
     let (_, parsed, _) =
-        super::curve_descriptor_at(&FixtureLayout.nurbs(), &stream, descriptor, true).unwrap();
+        super::curve_descriptor_at(&FIXTURE_LAYOUT.nurbs(), &stream, descriptor, true).unwrap();
     assert!(matches!(
         parsed.references,
         super::CurveDescriptorReferences::Compact(_)
@@ -1039,9 +1045,11 @@ fn nurbs_low_nonnull_identities_resolve_owned_carriers() {
     put_ref(&mut bytes, curve_desc + 24, 6);
     put_ref(&mut bytes, curve_desc + 27, 7);
     assert!(surface_payload_at(&bytes, surface_data).is_some());
-    assert!(super::surface_descriptor_at(&FixtureLayout.nurbs(), &bytes, surface_desc).is_some());
+    assert!(super::surface_descriptor_at(&FIXTURE_LAYOUT.nurbs(), &bytes, surface_desc).is_some());
     assert!(curve_payload_at(&bytes, curve_data).is_some());
-    assert!(super::curve_descriptor_at(&FixtureLayout.nurbs(), &bytes, curve_desc, true).is_some());
+    assert!(
+        super::curve_descriptor_at(&FIXTURE_LAYOUT.nurbs(), &bytes, curve_desc, true).is_some()
+    );
     assert_eq!(surfaces(&bytes).0.len(), 1);
     assert_eq!(curves(&bytes).0.len(), 1);
 }
@@ -1345,8 +1353,8 @@ fn declared_surface(dimension: u16, rational: bool, values: &[f64]) -> Vec<u8> {
 }
 
 fn unresolved_families(stream: &[u8]) -> Vec<&'static str> {
-    let graph = Graph::parse(stream, &FixtureLayout);
-    super::parse_with_graph(&FixtureLayout, stream, &graph)
+    let graph = Graph::parse(stream, &FIXTURE_LAYOUT);
+    super::parse_with_graph(&FIXTURE_LAYOUT, stream, &graph)
         .unresolved_controls
         .iter()
         .map(|carrier| carrier.family)
@@ -1485,7 +1493,7 @@ fn nurbs_surface_reads_an_inline_control_value_node() {
     }
 
     let (xmt, descriptor, inline, end) =
-        super::surface_descriptor_at(&FixtureLayout.nurbs(), &bytes, 0)
+        super::surface_descriptor_at(&FIXTURE_LAYOUT.nurbs(), &bytes, 0)
             .expect("the descriptor is admitted");
     assert_eq!(xmt, 20);
     assert_eq!(descriptor.vertices, Some(21));

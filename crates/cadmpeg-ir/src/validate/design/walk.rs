@@ -15,6 +15,27 @@
 //! impls of the selection, construction, expression, and dimension types
 //! themselves.
 
+/// Implements [`Walk`] for each listed type. An entry states the type's fields,
+/// or its variants, as the patterns that destructure it: the walk visits every
+/// name a pattern binds, in written order, and `_` skips a field. That order
+/// decides the order of the findings, so do not sort the names.
+///
+/// `scoped` first records the definition whose design scope the value's `scope`
+/// names.
+macro_rules! collect_fields {
+    (@scoped $value:ident, $into:ident) => {
+        $into.scope(&$value.scope);
+    };
+    ($($shape:ident $type:ty $(, $scoped:ident)? $(where $param:ident $(: $bound:path)?)?
+        { $($body:tt)* })*) => {$(
+        impl<$($param $(: $bound)?)?> Walk for $type {
+            fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
+                $(collect_fields!(@$scoped self, into);)?
+                crate::walk_bound::walk_bound!(self, into, $shape { $($body)* })
+            }
+        }
+    )*};
+}
 mod assembly;
 mod body;
 mod datum;
@@ -415,38 +436,16 @@ impl<K: Viewed> Walk for Construction<K> {
     }
 }
 
-impl Walk for ConstructionInput {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            role: _,
-            reference,
-            value,
-            reversed: _,
-        } = self;
-        value.walk(into)?;
-        reference.walk(into)
-    }
-}
-
-impl Walk for InputReference {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Picks(selection) => selection.walk(into),
-            Self::Built(construction) => construction.walk(into),
-        }
-    }
-}
-
-impl Walk for AnyConstruction {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Point(construction) => construction.walk(into),
-            Self::Direction(construction) => construction.walk(into),
-            Self::Axis(construction) => construction.walk(into),
-            Self::Plane(construction) => construction.walk(into),
-            Self::Frame(construction) => construction.walk(into),
-            Self::Curve(construction) => construction.walk(into),
-        }
+collect_fields! {
+    struct ConstructionInput { role: _, value, reference, reversed: _ }
+    enum InputReference { Picks(selection), Built(construction) }
+    enum AnyConstruction {
+        Point(construction),
+        Direction(construction),
+        Axis(construction),
+        Plane(construction),
+        Frame(construction),
+        Curve(construction),
     }
 }
 
@@ -533,55 +532,18 @@ impl Walk for PostStep {
     }
 }
 
-impl Walk for ScalarDimension {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Length(f0) => f0.walk(into),
-            Self::Angle(f0) => f0.walk(into),
-            Self::Ratio(f0) => f0.walk(into),
-            Self::Uv { u, v } => {
-                u.walk(into)?;
-                v.walk(into)?;
-                Ok(())
-            }
-            Self::Position { x, y, z } => {
-                x.walk(into)?;
-                y.walk(into)?;
-                z.walk(into)?;
-                Ok(())
-            }
-            Self::Components { x, y, z } => {
-                x.walk(into)?;
-                y.walk(into)?;
-                z.walk(into)?;
-                Ok(())
-            }
-            Self::PlaneEquation { a, b, c, d } => {
-                a.walk(into)?;
-                b.walk(into)?;
-                c.walk(into)?;
-                d.walk(into)?;
-                Ok(())
-            }
-            Self::ParameterRatio(f0) => f0.walk(into),
-        }
+collect_fields! {
+    enum ScalarDimension {
+        Length(f0),
+        Angle(f0),
+        Ratio(f0),
+        Uv { u, v },
+        Position { x, y, z },
+        Components { x, y, z },
+        PlaneEquation { a, b, c, d },
+        ParameterRatio(f0),
     }
-}
-
-impl Walk for Propagation {
-    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        match self {
-            Self::Connected {
-                continuity: _,
-                angle,
-                gap,
-            } => {
-                angle.walk(into)?;
-                gap.walk(into)
-            }
-            Self::Off | Self::Minimal | Self::Native(_) => Ok(()),
-        }
-    }
+    enum Propagation { Connected { continuity: _, angle, gap }, Off, Minimal, Native(_) }
 }
 
 impl<T: Bound> Walk for Dimension<T> {

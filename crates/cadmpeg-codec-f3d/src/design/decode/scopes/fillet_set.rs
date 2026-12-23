@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fillet set lists named by the prefix of a parameter-owned `Fillet` scope.
 
+use super::shared_frames::distinct_marked_references;
 use super::shared_frames::marked_record_reference;
+use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::ids::native_stream;
 use crate::layout::fillet_scope_prologue as prologue;
 use crate::layout::fillet_set_asymmetric as asymmetric;
-use crate::layout::fillet_set_chordal as chordal;
 use crate::layout::fillet_set_compact_constant as compact;
-use crate::layout::fillet_set_constant as constant;
+use crate::layout::fillet_set_current_flags as flags;
 use crate::layout::fillet_set_short_constant as short;
-use crate::layout::fillet_set_variable as variable;
-use crate::layout::fillet_set_weighted_offsets as weighted;
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::records::feature::fillet_set::{
     DesignFilletMidpointOwners, DesignFilletSet, DesignFilletSetLaw, DesignFilletSetList,
@@ -27,7 +26,6 @@ use crate::records::topology::fillet::{DesignFilletRadiusGroup, DesignFilletRadi
 use cadmpeg_core::decode::View;
 
 const INDEXED_HEADER_LEN: usize = 11;
-const REFERENCE_LEN: usize = 11;
 const ENTITY_GUID_CODE_UNITS: u32 = 36;
 const CURRENT_FLAG_RUN_TAIL: [u8; 11] = [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 const COMPACT_FLAG_RUN_HEAD: [u8; 2] = [1, 1];
@@ -36,7 +34,7 @@ const PADDING_LEN: usize = 4;
 
 /// The fillet set list of `scope`, admitted when the prefix, every set frame,
 /// and every owner reference match their forms, and whether the third byte of
-/// its compact flag run is nonzero.
+/// its compact flag run or a padding byte of a current set frame is nonzero.
 pub(super) fn fillet_set_list(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -60,14 +58,14 @@ pub(super) fn fillet_set_list(
     };
     let count = View::u32_le_at(frame, cursor)?;
     cursor += 4;
-    let set_references = references(frame, &mut cursor, count)?;
+    let set_references = distinct_marked_references(frame, &mut cursor, count)?;
     let compatibility = View::u32_le_at(frame, cursor)?;
     if compatibility > 1 || (compatibility == 1 && count != 1) {
         return None;
     }
     cursor += 4;
     let rolling_ball = *frame.get(cursor)?;
-    let mut third_flag_is_set = false;
+    let mut padding_assumed = false;
     let form = if matches!(rolling_ball, 0 | 1)
         && frame.get(cursor + 1..cursor + 1 + CURRENT_FLAG_RUN_TAIL.len())? == CURRENT_FLAG_RUN_TAIL
     {
@@ -77,7 +75,7 @@ pub(super) fn fillet_set_list(
         .get(cursor..cursor + COMPACT_FLAG_RUN_LEN)?
         .starts_with(&COMPACT_FLAG_RUN_HEAD)
     {
-        third_flag_is_set = *frame.get(cursor + COMPACT_FLAG_RUN_HEAD.len())? != 0;
+        padding_assumed = *frame.get(cursor + COMPACT_FLAG_RUN_HEAD.len())? != 0;
         cursor += COMPACT_FLAG_RUN_LEN;
         DesignFilletSetListForm::Compact
     } else {
@@ -87,7 +85,7 @@ pub(super) fn fillet_set_list(
         return None;
     }
     cursor += 4;
-    let group_references = references(frame, &mut cursor, count)?;
+    let group_references = distinct_marked_references(frame, &mut cursor, count)?;
     if View::u32_le_at(frame, cursor)? != ENTITY_GUID_CODE_UNITS {
         return None;
     }
@@ -103,7 +101,7 @@ pub(super) fn fillet_set_list(
         {
             return None;
         }
-        let (set, ordinal) = fillet_set(
+        let (set, ordinal, set_padding) = fillet_set(
             bytes,
             records,
             (set_record_index, count),
@@ -113,12 +111,11 @@ pub(super) fn fillet_set_list(
             parameter_owners,
         )?;
         if set.group_record_index != group_record_index
-            || (compatibility == 1)
-                != (matches!(set.law, DesignFilletSetLaw::Asymmetric { .. })
-                    && set.tangency_weight_owner_record_index.is_none())
+            || (compatibility == 1) != set.has_implicit_ordinal()
         {
             return None;
         }
+        padding_assumed |= set_padding;
         sets.push(set);
         ordinals.push(ordinal);
     }
@@ -131,126 +128,242 @@ pub(super) fn fillet_set_list(
             rolling_ball_corner: rolling_ball == 1,
             sets,
         },
-        third_flag_is_set,
+        padding_assumed,
     ))
 }
 
-/// `count` consecutive marked references from `cursor`, each distinct.
-fn references(frame: &[u8], cursor: &mut usize, count: u32) -> Option<Vec<u32>> {
-    let count = usize::try_from(count).ok()?;
-    if count > frame.len() / REFERENCE_LEN {
+/// A set with a stored ordinal, as its frame stores it.
+struct StoredSet {
+    len: usize,
+    group_record_index: u32,
+    law: DesignFilletSetLaw,
+    tangency_weight_owner_record_index: u32,
+    tangent_chain: bool,
+    curvature_continuity: bool,
+    ordinal: u32,
+    /// Whether padding whose meaning is open holds a nonzero byte.
+    padding_holds_bytes: bool,
+}
+
+/// A nullable reference of a current set frame.
+#[derive(Clone, Copy)]
+enum Nullable {
+    Absent,
+    Record(u32),
+}
+
+impl Nullable {
+    fn record(self) -> Option<u32> {
+        match self {
+            Self::Absent => None,
+            Self::Record(record) => Some(record),
+        }
+    }
+}
+
+/// Reads the members of a current set frame in stored order.
+struct Members<'a>(View<'a>);
+
+impl Members<'_> {
+    fn zeros(&mut self, len: usize) -> Option<()> {
+        self.0
+            .take(len)?
+            .iter()
+            .all(|byte| *byte == 0)
+            .then_some(())
+    }
+
+    /// A marked reference, or the zero byte of an absent one.
+    fn reference(&mut self) -> Option<Nullable> {
+        match self.0.u8()? {
+            0 => return Some(Nullable::Absent),
+            1 => {}
+            _ => return None,
+        }
+        let target = self.0.u32_le()?;
+        self.zeros(MARKED_REFERENCE_LEN - 5)?;
+        Some(Nullable::Record(target))
+    }
+
+    fn run(&mut self) -> Option<Vec<u32>> {
+        let stored = self.0.u32_le()?;
+        let count = self
+            .0
+            .counted(u64::from(stored), MARKED_REFERENCE_LEN)?
+            .get();
+        (0..count).map(|_| self.reference()?.record()).collect()
+    }
+
+    /// Whether four padding bytes hold a value.
+    fn padding(&mut self) -> Option<bool> {
+        Some(self.0.take(PADDING_LEN)?.iter().any(|byte| *byte != 0))
+    }
+}
+
+fn current_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
+    let mut view = View::over_retained(bytes);
+    view.seek(start)?;
+    let head = view.take(flags::LEN)?;
+    if head[flags::ZERO_RUN_10..flags::TWO_OFFSETS] != [0; 10] || head[flags::ZERO_BYTE] != 0 {
         return None;
     }
-    let mut out = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for _ in 0..count {
-        let value = marked_record_reference(frame, *cursor)?;
-        if !seen.insert(value) {
-            return None;
+    let flag = |at: usize| match head[at] {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    };
+    let two_offsets = flag(flags::TWO_OFFSETS)?;
+    let chordal = flag(flags::CHORDAL)?;
+    let constant = flag(flags::CONSTANT)?;
+    let reversed = flag(flags::OFFSET_REVERSAL)?;
+    let curvature_continuity = flag(flags::CURVATURE_CONTINUITY)?;
+    let tangent_chain = flag(flags::TANGENT_CHAIN)?;
+    let mut members = Members(view);
+    let chord = members.reference()?.record();
+    let group_record_index = members.reference()?.record()?;
+    members.zeros(1)?;
+    let offsets = [members.reference()?.record(), members.reference()?.record()];
+    members.zeros(4)?;
+    let positions = members.run()?;
+    members.zeros(4)?;
+    let radii = members.run()?;
+    members.zeros(4)?;
+    let radius = members.reference()?.record();
+    let mut padding_holds_bytes = members.padding()?;
+    let ordinal = members.0.u32_le()?;
+    let tangency_weight_owner_record_index = members.reference()?.record()?;
+    padding_holds_bytes |= members.padding()?;
+    let law = match (
+        [two_offsets, chordal, constant],
+        chord,
+        offsets,
+        radii.as_slice(),
+        radius,
+    ) {
+        ([false, false, true], None, [None, None], [], Some(radius_owner_record_index)) => {
+            DesignFilletSetLaw::Constant {
+                radius_owner_record_index,
+            }
         }
-        out.push(value);
-        *cursor += REFERENCE_LEN;
-    }
-    Some(out)
-}
-
-/// Radius law a set form stores at its law-owner offset.
-#[derive(Clone, Copy)]
-enum LawRole {
-    Radius,
-    ChordLength,
-}
-
-impl LawRole {
-    fn source_kind(self) -> &'static str {
-        match self {
-            Self::Radius => "Radius",
-            Self::ChordLength => "ChordLen",
+        ([false, true, false], Some(chord_length_owner_record_index), [None, None], [], None) => {
+            DesignFilletSetLaw::Chordal {
+                chord_length_owner_record_index,
+            }
         }
+        ([true, false, false], None, [Some(one), Some(two)], [], None) => {
+            DesignFilletSetLaw::Asymmetric {
+                offset_one_owner_record_index: one,
+                offset_two_owner_record_index: two,
+                reversed,
+            }
+        }
+        ([false, false, false], None, [None, None], [first, last, middle @ ..], None)
+            if middle.len() == positions.len() =>
+        {
+            DesignFilletSetLaw::Variable {
+                start_radius_owner_record_index: *first,
+                end_radius_owner_record_index: *last,
+                middle: middle
+                    .iter()
+                    .zip(&positions)
+                    .map(|(radius, position)| DesignFilletMidpointOwners {
+                        radius_owner_record_index: *radius,
+                        position_owner_record_index: *position,
+                    })
+                    .collect(),
+            }
+        }
+        _ => return None,
+    };
+    let variable = matches!(law, DesignFilletSetLaw::Variable { .. });
+    if (reversed && !two_offsets) || (!variable && !positions.is_empty()) {
+        return None;
     }
+    let end = members.0.position();
+    lp_ascii_filtered_view(bytes, end, 3..=3, u8::is_ascii_digit)?;
+    Some(StoredSet {
+        len: end.checked_sub(start)?,
+        group_record_index,
+        law,
+        tangency_weight_owner_record_index,
+        tangent_chain,
+        curvature_continuity,
+        ordinal,
+        padding_holds_bytes,
+    })
 }
 
-/// Byte layout of one fillet set form.
-struct SetForm {
-    len: usize,
-    marker: usize,
-    tangent_chain: usize,
-    curvature: Option<usize>,
-    group: usize,
-    law: (usize, LawRole),
-    ordinal: usize,
-    tangency_weight: usize,
-    /// Fields that the writer leaves unset.
-    padding: &'static [usize],
-}
-
-const SET_FORMS: [SetForm; 3] = [
-    SetForm {
-        len: constant::LEN,
-        marker: constant::FORM_MARKER,
-        tangent_chain: constant::TANGENT_CHAIN,
-        curvature: Some(constant::CURVATURE_CONTINUITY),
-        group: constant::EDGE_GROUP_REFERENCE,
-        law: (constant::RADIUS_OWNER_REFERENCE, LawRole::Radius),
-        ordinal: constant::SET_ORDINAL,
-        tangency_weight: constant::TANGENCY_WEIGHT_OWNER_REFERENCE,
-        padding: &[],
-    },
-    SetForm {
-        len: chordal::LEN,
-        marker: chordal::FORM_MARKER,
-        tangent_chain: chordal::FLAG,
-        curvature: None,
-        group: chordal::EDGE_GROUP_REFERENCE,
-        law: (chordal::CHORD_LENGTH_OWNER_REFERENCE, LawRole::ChordLength),
-        ordinal: chordal::SET_ORDINAL,
-        tangency_weight: chordal::TANGENCY_WEIGHT_OWNER_REFERENCE,
-        padding: &[],
-    },
-    SetForm {
-        len: compact::LEN,
-        marker: compact::FORM_MARKER,
-        tangent_chain: compact::FLAG,
-        curvature: None,
-        group: compact::EDGE_GROUP_REFERENCE,
-        law: (compact::RADIUS_OWNER_REFERENCE, LawRole::Radius),
-        ordinal: compact::SET_ORDINAL,
-        tangency_weight: compact::TANGENCY_WEIGHT_OWNER_REFERENCE,
-        padding: &[
-            compact::RADIUS_OWNER_PADDING,
-            compact::TANGENCY_WEIGHT_OWNER_PADDING,
-        ],
-    },
-];
-
-impl SetForm {
-    /// Whether every byte outside the named and unset fields of `frame` is
-    /// zero.
-    fn unnamed_bytes_are_zero(&self, frame: &[u8]) -> bool {
-        let fields = [
-            (0, INDEXED_HEADER_LEN),
-            (self.marker, 1),
-            (self.tangent_chain, 1),
-            (
-                self.curvature.unwrap_or(0),
-                usize::from(self.curvature.is_some()),
-            ),
-            (self.group, REFERENCE_LEN),
-            (self.law.0, REFERENCE_LEN),
-            (self.ordinal, 4),
-            (self.tangency_weight, REFERENCE_LEN),
-        ];
-        frame.iter().enumerate().all(|(at, byte)| {
-            *byte == 0
-                || fields
-                    .iter()
-                    .any(|(start, width)| (*start..start + width).contains(&at))
-                || self
-                    .padding
-                    .iter()
-                    .any(|start| (*start..start + PADDING_LEN).contains(&at))
+/// Whether the owners of a set are distinct and each owns a parameter of the
+/// kind that its place in the set requires.
+fn owners_hold(
+    law: &DesignFilletSetLaw,
+    weight: Option<u32>,
+    scope: &DesignParameterScope,
+    parameters: &[DesignParameter],
+    parameter_owners: &[DesignParameterOwner],
+) -> bool {
+    let mut named = std::collections::HashSet::new();
+    law.owner_roles()
+        .chain(weight.map(|owner| (owner, "TangencyWeight")))
+        .all(|(owner, kind)| {
+            named.insert(owner)
+                && owned_source_kind(scope, owner, parameters, parameter_owners) == Some(kind)
         })
+}
+
+/// The compact constant form, with its stored ordinal. The fields that the
+/// writer leaves unset can hold any bytes.
+fn compact_constant_set(bytes: &[u8], start: usize) -> Option<StoredSet> {
+    let end = start.checked_add(compact::LEN)?;
+    let frame = bytes.get(start..end)?;
+    lp_ascii_filtered_view(bytes, end, 3..=3, u8::is_ascii_digit)?;
+    let fields = [
+        (0, INDEXED_HEADER_LEN),
+        (compact::FORM_MARKER, 1),
+        (compact::FLAG, 1),
+        (compact::EDGE_GROUP_REFERENCE, MARKED_REFERENCE_LEN),
+        (compact::RADIUS_OWNER_REFERENCE, MARKED_REFERENCE_LEN),
+        (compact::RADIUS_OWNER_PADDING, PADDING_LEN),
+        (compact::SET_ORDINAL, 4),
+        (
+            compact::TANGENCY_WEIGHT_OWNER_REFERENCE,
+            MARKED_REFERENCE_LEN,
+        ),
+        (compact::TANGENCY_WEIGHT_OWNER_PADDING, PADDING_LEN),
+    ];
+    if frame[compact::FORM_MARKER] != 1
+        || frame.iter().enumerate().any(|(at, byte)| {
+            *byte != 0
+                && !fields
+                    .iter()
+                    .any(|(field, width)| (*field..field + width).contains(&at))
+        })
+    {
+        return None;
     }
+    let tangent_chain = match frame[compact::FLAG] {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    Some(StoredSet {
+        len: compact::LEN,
+        group_record_index: marked_record_reference(frame, compact::EDGE_GROUP_REFERENCE)?,
+        law: DesignFilletSetLaw::Constant {
+            radius_owner_record_index: marked_record_reference(
+                frame,
+                compact::RADIUS_OWNER_REFERENCE,
+            )?,
+        },
+        tangency_weight_owner_record_index: marked_record_reference(
+            frame,
+            compact::TANGENCY_WEIGHT_OWNER_REFERENCE,
+        )?,
+        tangent_chain,
+        curvature_continuity: false,
+        ordinal: View::u32_le_at(frame, compact::SET_ORDINAL)?,
+        padding_holds_bytes: false,
+    })
 }
 
 /// Whether `ordinals` holds each of `0..ordinals.len()` exactly once and is
@@ -276,60 +389,46 @@ fn fillet_set(
     scope: &DesignParameterScope,
     parameters: &[DesignParameter],
     parameter_owners: &[DesignParameterOwner],
-) -> Option<(DesignFilletSet, u32)> {
+) -> Option<(DesignFilletSet, u32, bool)> {
     let [start] = records.offsets(record_index) else {
         return None;
     };
     let start = *start;
-    let simple = SET_FORMS.iter().filter_map(|form| {
-        let end = start.checked_add(form.len)?;
-        let frame = bytes.get(start..end)?;
-        lp_ascii_filtered_view(bytes, end, 3..=3, u8::is_ascii_digit)?;
-        if frame.get(form.marker) != Some(&1)
-            || !matches!(frame.get(form.tangent_chain), Some(0 | 1))
-            || form
-                .curvature
-                .is_some_and(|at| !matches!(frame.get(at), Some(0 | 1)))
-            || View::u32_le_at(frame, form.ordinal)? >= count
-            || !form.unnamed_bytes_are_zero(frame)
-        {
-            return None;
-        }
-        let owner = |at: usize, source_kind: &str| {
-            let owner = marked_record_reference(frame, at)?;
-            (owned_source_kind(scope, owner, parameters, parameter_owners)? == source_kind)
-                .then_some(owner)
-        };
-        let law_owner = owner(form.law.0, form.law.1.source_kind())?;
-        let law = match form.law.1 {
-            LawRole::ChordLength => DesignFilletSetLaw::Chordal {
-                chord_length_owner_record_index: law_owner,
-            },
-            LawRole::Radius => DesignFilletSetLaw::Constant {
-                radius_owner_record_index: law_owner,
-            },
-        };
-        let ordinal = View::u32_le_at(frame, form.ordinal)?;
+    let stored = [
+        current_set(bytes, start).map(|set| (Some(set.curvature_continuity), set)),
+        compact_constant_set(bytes, start).map(|set| (None, set)),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|(_, set)| {
+        set.ordinal < count
+            && owners_hold(
+                &set.law,
+                Some(set.tangency_weight_owner_record_index),
+                scope,
+                parameters,
+                parameter_owners,
+            )
+    })
+    .filter_map(|(curvature_continuity, set)| {
         Some((
             DesignFilletSet {
                 record_index,
                 byte_offset: u64::try_from(start).ok()?,
-                frame_length: u64::try_from(form.len).ok()?,
-                group_record_index: marked_record_reference(frame, form.group)?,
-                law,
-                tangency_weight_owner_record_index: Some(owner(
-                    form.tangency_weight,
-                    "TangencyWeight",
-                )?),
-                tangent_chain: Some(frame.get(form.tangent_chain) == Some(&1)),
-                curvature_continuity: form.curvature.map(|at| frame.get(at) == Some(&1)),
+                frame_length: u64::try_from(set.len).ok()?,
+                group_record_index: set.group_record_index,
+                law: set.law,
+                tangency_weight_owner_record_index: Some(set.tangency_weight_owner_record_index),
+                tangent_chain: Some(set.tangent_chain),
+                curvature_continuity,
             },
-            ordinal,
+            set.ordinal,
+            set.padding_holds_bytes,
         ))
     });
-    let extended = (count == 1)
+    let unweighted = (count == 1)
         .then(|| {
-            extended_set(
+            unweighted_offsets_set(
                 bytes,
                 start,
                 record_index,
@@ -339,7 +438,7 @@ fn fillet_set(
             )
         })
         .flatten()
-        .map(|set| (set, 0));
+        .map(|set| (set, 0, false));
     let short = compact_ordinal.into_iter().filter_map(|ordinal| {
         short_constant_set(
             bytes,
@@ -349,9 +448,9 @@ fn fillet_set(
             parameters,
             parameter_owners,
         )
-        .map(|set| (set, ordinal))
+        .map(|set| (set, ordinal, false))
     });
-    let mut matches = simple.chain(extended).chain(short);
+    let mut matches = stored.chain(unweighted).chain(short);
     let set = matches.next()?;
     matches.next().is_none().then_some(set)
 }
@@ -408,7 +507,8 @@ fn short_constant_set(
     })
 }
 
-fn extended_set(
+/// The two-offset form without a tangency weight.
+fn unweighted_offsets_set(
     bytes: &[u8],
     start: usize,
     record_index: u32,
@@ -417,43 +517,26 @@ fn extended_set(
     owners: &[DesignParameterOwner],
 ) -> Option<DesignFilletSet> {
     let window_end = start
-        .checked_add(variable::LEN + INDEXED_HEADER_LEN)?
+        .checked_add(asymmetric::LEN + INDEXED_HEADER_LEN)?
         .min(bytes.len());
     let window = bytes.get(start..window_end)?;
-    let len = next_indexed_record_offset(window, INDEXED_HEADER_LEN)?;
-    let frame = window.get(..len)?;
-    let ((group_record_index, law, weight), tangent_chain) = match frame.len() {
-        asymmetric::LEN => (asymmetric_set(frame)?, None),
-        weighted::LEN => {
-            let (set, tangent_chain) = weighted_offsets_set(frame)?;
-            (set, Some(tangent_chain))
-        }
-        variable::LEN => (variable_set(frame)?, None),
-        _ => return None,
-    };
-    let mut named = std::collections::HashSet::new();
-    if !law
-        .owner_roles()
-        .chain(weight.map(|owner| (owner, "TangencyWeight")))
-        .all(|(owner, kind)| {
-            named.insert(owner) && owned_source_kind(scope, owner, parameters, owners) == Some(kind)
-        })
-    {
+    if next_indexed_record_offset(window, INDEXED_HEADER_LEN)? != asymmetric::LEN {
         return None;
     }
-    Some(DesignFilletSet {
+    let (group_record_index, law) = asymmetric_set(&window[..asymmetric::LEN])?;
+    owners_hold(&law, None, scope, parameters, owners).then_some(DesignFilletSet {
         record_index,
         byte_offset: u64::try_from(start).ok()?,
-        frame_length: u64::try_from(frame.len()).ok()?,
+        frame_length: u64::try_from(asymmetric::LEN).ok()?,
         group_record_index,
         law,
-        tangency_weight_owner_record_index: weight,
-        tangent_chain,
+        tangency_weight_owner_record_index: None,
+        tangent_chain: None,
         curvature_continuity: None,
     })
 }
 
-fn asymmetric_set(frame: &[u8]) -> Option<SetFields> {
+fn asymmetric_set(frame: &[u8]) -> Option<(u32, DesignFilletSetLaw)> {
     use asymmetric as layout;
     let zero_runs = [
         (layout::ZERO_RUN_10_AT_11, layout::FORM_MARKER),
@@ -485,106 +568,6 @@ fn asymmetric_set(frame: &[u8]) -> Option<SetFields> {
             )?,
             reversed: false,
         },
-        None,
-    ))
-}
-
-/// Edge group record, law and tangency weight owner record of a fillet set.
-type SetFields = (u32, DesignFilletSetLaw, Option<u32>);
-
-fn weighted_offsets_set(frame: &[u8]) -> Option<(SetFields, bool)> {
-    use weighted as layout;
-    let zero_runs = [
-        (layout::ZERO_RUN_10_AT_11, layout::FORM_MARKER),
-        (layout::ZERO_RUN_3_AT_23, layout::FLAG),
-        (layout::ZERO_RUN_2_AT_27, layout::EDGE_GROUP_REFERENCE),
-        (layout::ZERO_RUN_1_AT_40, layout::OFFSET_ONE_OWNER_REFERENCE),
-        (
-            layout::ZERO_RUN_29_AT_63,
-            layout::TANGENCY_WEIGHT_OWNER_REFERENCE,
-        ),
-        (layout::ZERO_RUN_4_AT_103, layout::LEN),
-    ];
-    if frame.get(layout::FORM_MARKER) != Some(&layout::FORM_MARKER_VALUE)
-        || !zero_runs
-            .iter()
-            .all(|&(start, end)| frame[start..end].iter().all(|&byte| byte == 0))
-    {
-        return None;
-    }
-    let tangent_chain = match frame.get(layout::FLAG)? {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
-    let set = (
-        marked_record_reference(frame, layout::EDGE_GROUP_REFERENCE)?,
-        DesignFilletSetLaw::Asymmetric {
-            offset_one_owner_record_index: marked_record_reference(
-                frame,
-                layout::OFFSET_ONE_OWNER_REFERENCE,
-            )?,
-            offset_two_owner_record_index: marked_record_reference(
-                frame,
-                layout::OFFSET_TWO_OWNER_REFERENCE,
-            )?,
-            reversed: match frame.get(layout::DISTANCE_REVERSAL)? {
-                0 => false,
-                1 => true,
-                _ => return None,
-            },
-        },
-        Some(marked_record_reference(
-            frame,
-            layout::TANGENCY_WEIGHT_OWNER_REFERENCE,
-        )?),
-    );
-    Some((set, tangent_chain))
-}
-
-fn variable_set(frame: &[u8]) -> Option<SetFields> {
-    use variable as layout;
-    let zero_runs = [
-        (layout::ZERO_RUN_18_AT_11, layout::EDGE_GROUP_REFERENCE),
-        (layout::ZERO_RUN_7_AT_40, layout::MIDPOINT_PARAMETER_COUNT),
-        (layout::ZERO_RUN_4_AT_73, layout::RADIUS_COUNT),
-        (
-            layout::ZERO_RUN_13_AT_125,
-            layout::TANGENCY_WEIGHT_OWNER_REFERENCE,
-        ),
-        (layout::ZERO_RUN_4_AT_149, layout::LEN),
-    ];
-    if View::u32_le_at(frame, layout::MIDPOINT_PARAMETER_COUNT)?
-        != layout::MIDPOINT_PARAMETER_COUNT_VALUE
-        || View::u32_le_at(frame, layout::RADIUS_COUNT)? != layout::RADIUS_COUNT_VALUE
-        || !zero_runs
-            .iter()
-            .all(|&(start, end)| frame[start..end].iter().all(|&byte| byte == 0))
-    {
-        return None;
-    }
-    let owner = |at| marked_record_reference(frame, at);
-    Some((
-        marked_record_reference(frame, layout::EDGE_GROUP_REFERENCE)?,
-        DesignFilletSetLaw::Variable {
-            start_radius_owner_record_index: owner(layout::START_RADIUS_OWNER_REFERENCE)?,
-            end_radius_owner_record_index: owner(layout::END_RADIUS_OWNER_REFERENCE)?,
-            middle: [
-                DesignFilletMidpointOwners {
-                    radius_owner_record_index: owner(layout::MIDDLE_RADIUS_ONE_OWNER_REFERENCE)?,
-                    position_owner_record_index: owner(
-                        layout::MIDPOINT_PARAMETER_ONE_OWNER_REFERENCE,
-                    )?,
-                },
-                DesignFilletMidpointOwners {
-                    radius_owner_record_index: owner(layout::MIDDLE_RADIUS_TWO_OWNER_REFERENCE)?,
-                    position_owner_record_index: owner(
-                        layout::MIDPOINT_PARAMETER_TWO_OWNER_REFERENCE,
-                    )?,
-                },
-            ],
-        },
-        Some(owner(layout::TANGENCY_WEIGHT_OWNER_REFERENCE)?),
     ))
 }
 
@@ -622,7 +605,7 @@ pub(crate) fn fillet_set_matches_radius_group(
     group: &DesignFilletRadiusGroup,
     owned_parameter: impl Fn(u32) -> Option<u32>,
 ) -> bool {
-    let law = match (set.law, &group.law) {
+    let law = match (&set.law, &group.law) {
         (
             DesignFilletSetLaw::Constant {
                 radius_owner_record_index,
@@ -630,7 +613,7 @@ pub(crate) fn fillet_set_matches_radius_group(
             DesignFilletRadiusLaw::Constant {
                 radius_parameter_record_index,
             },
-        ) => owned_parameter(radius_owner_record_index) == Some(*radius_parameter_record_index),
+        ) => owned_parameter(*radius_owner_record_index) == Some(*radius_parameter_record_index),
         (
             DesignFilletSetLaw::Chordal {
                 chord_length_owner_record_index,
@@ -639,7 +622,7 @@ pub(crate) fn fillet_set_matches_radius_group(
                 chord_length_parameter_record_index,
             },
         ) => {
-            owned_parameter(chord_length_owner_record_index)
+            owned_parameter(*chord_length_owner_record_index)
                 == Some(*chord_length_parameter_record_index)
         }
         (
@@ -653,9 +636,9 @@ pub(crate) fn fillet_set_matches_radius_group(
                 offset_two_parameter_record_index,
             },
         ) => {
-            owned_parameter(offset_one_owner_record_index)
+            owned_parameter(*offset_one_owner_record_index)
                 == Some(*offset_one_parameter_record_index)
-                && owned_parameter(offset_two_owner_record_index)
+                && owned_parameter(*offset_two_owner_record_index)
                     == Some(*offset_two_parameter_record_index)
         }
         (
@@ -670,9 +653,9 @@ pub(crate) fn fillet_set_matches_radius_group(
                 middle: assigned_middle,
             },
         ) => {
-            owned_parameter(start_radius_owner_record_index)
+            owned_parameter(*start_radius_owner_record_index)
                 == Some(*start_radius_parameter_record_index)
-                && owned_parameter(end_radius_owner_record_index)
+                && owned_parameter(*end_radius_owner_record_index)
                     == Some(*end_radius_parameter_record_index)
                 && middle.len() == assigned_middle.len()
                 && middle.iter().zip(assigned_middle).all(|(owners, row)| {

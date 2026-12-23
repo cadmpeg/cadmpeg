@@ -2,16 +2,16 @@
 //! End-to-end contracts for NX assembly placement frames and their neutral
 //! occurrences.
 
-use std::io::Cursor;
+use crate::test_support::decode_prt;
+use crate::test_support::nx_arena;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, Storage};
 use serde_json::Value;
 
 use crate::loss::NxLossCode;
 use crate::test_support::test_om::offset_only_indexed_om_section;
 use crate::test_support::test_prt::prt_with_named_payloads;
-use crate::NxCodec;
 
 const FRAME_UUID: &str = "01234567-89ab-cdef-0123-456789abcdef";
 const PROTOTYPE: &str = "pin";
@@ -65,9 +65,7 @@ fn placement_with_translation(uuid: &str, translation: [f64; 3]) -> Vec<u8> {
 }
 
 fn decode(file: Vec<u8>) -> DecodeResult {
-    NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap()
+    decode_prt(file)
 }
 
 fn has_loss(result: &DecodeResult, code: NxLossCode) -> bool {
@@ -101,11 +99,8 @@ fn prototype_document<'r>(
 }
 
 fn native_counts(result: &DecodeResult) -> (usize, usize) {
-    let namespace = result.ir().native.namespace_any("nx").unwrap();
-    let placements: Vec<Value> = namespace.arena_as("assembly_placements").unwrap();
-    let uses: Vec<Value> = namespace
-        .arena_as("fast_load_component_occurrences")
-        .unwrap();
+    let placements: Vec<Value> = nx_arena(result.ir(), "assembly_placements");
+    let uses: Vec<Value> = nx_arena(result.ir(), "fast_load_component_occurrences");
     (placements.len(), uses.len())
 }
 

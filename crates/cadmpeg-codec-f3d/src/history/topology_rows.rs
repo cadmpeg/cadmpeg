@@ -12,6 +12,8 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
 use std::collections::{BTreeMap, HashMap};
 
+type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+
 /// Smallest radial slope of a cone row, and the largest departure of its
 /// cross-section ratio from one.
 const EPS_CONE_SLOPE: f64 = 1.0e-9;
@@ -226,7 +228,7 @@ pub(super) fn historical_topology(
             })
         })
         .collect::<Vec<_>>();
-    let mut blend_radii = HashMap::new();
+    let mut blend_radii = FastMap::default();
     for (owner, procedural) in &brep.procedural_surfaces {
         let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Blend(
             definition_payload,
@@ -354,7 +356,7 @@ pub(super) fn historical_topology(
         .collect::<Vec<_>>();
     surface_axes.sort_by_key(|a| a.surface);
 
-    let mut regions_by_body = HashMap::<&str, Vec<&str>>::new();
+    let mut regions_by_body = FastMap::<&str, Vec<&str>>::default();
     for region in &brep.regions {
         regions_by_body
             .entry(region.body.as_str())
@@ -374,7 +376,7 @@ pub(super) fn historical_topology(
             );
         }
     }
-    let mut faces_by_shell = HashMap::<&str, Vec<&str>>::new();
+    let mut faces_by_shell = FastMap::<&str, Vec<&str>>::default();
     for face in &brep.faces {
         faces_by_shell
             .entry(face.shell.as_str())
@@ -391,7 +393,7 @@ pub(super) fn historical_topology(
             );
         }
     }
-    let mut ring_neighbors = HashMap::new();
+    let mut ring_neighbors = FastMap::default();
     for loop_ in &brep.loops {
         let ring = loop_.coedges();
         for (ordinal, coedge) in ring.iter().enumerate() {
@@ -685,21 +687,21 @@ pub(crate) fn historical_topology_with_tags(
 /// The persistent design links attached to the bodies of `brep`.
 pub(super) fn body_design_links(
     brep: &cadmpeg_asm::brep::AsmBrep,
-) -> Result<Vec<crate::records::sketch_links::PersistentDesignLink>, cadmpeg_core::CodecError> {
+) -> Result<Vec<crate::brep::BodyLinkGroup>, cadmpeg_core::CodecError> {
     let mut links = Vec::new();
     for attribute in &brep.attributes {
-        links.extend(crate::brep::persistent_design_links(attribute)?);
+        links.extend(crate::brep::body_link_groups(attribute)?);
     }
     Ok(links)
 }
 
 /// The highest-ordinal persistent design link of each body, in body order.
 pub(super) fn last_body_design_links(
-    links: &[crate::records::sketch_links::PersistentDesignLink],
+    groups: &[crate::brep::BodyLinkGroup],
 ) -> Vec<crate::history_records::AsmHistoricalBodyDesignLink> {
-    let mut last = BTreeMap::<i64, &crate::records::sketch_links::PersistentDesignLink>::new();
-    for link in links {
-        let cadmpeg_ir::attributes::AttributeTarget::Body(body) = &link.target else {
+    let mut last = BTreeMap::<i64, &crate::brep::BodyLinkGroup>::new();
+    for group in groups {
+        let cadmpeg_ir::attributes::AttributeTarget::Body(body) = &group.link.target else {
             continue;
         };
         let Some(body) = stable_ref(body.as_str()) else {
@@ -707,18 +709,19 @@ pub(super) fn last_body_design_links(
         };
         last.entry(body)
             .and_modify(|previous| {
-                if link.ordinal > previous.ordinal {
-                    *previous = link;
+                if group.link.ordinal > previous.link.ordinal {
+                    *previous = group;
                 }
             })
-            .or_insert(link);
+            .or_insert(group);
     }
     last.into_iter()
         .map(
-            |(body, link)| crate::history_records::AsmHistoricalBodyDesignLink {
+            |(body, group)| crate::history_records::AsmHistoricalBodyDesignLink {
                 body,
-                design_id: link.design_id.as_str().to_owned(),
-                design_reference: link.design_reference,
+                design_id: group.link.design_id.as_str().to_owned(),
+                design_reference: group.link.design_reference,
+                length_assumed: !group.states_length,
             },
         )
         .collect()

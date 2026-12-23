@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) enum ChamferResultKind {
     Cone,
     Plane,
+    Ruled,
 }
 
 /// Order of support-0 and support-1 contacts on the transverse result axis.
@@ -77,6 +78,7 @@ pub(crate) struct ChamferParameters {
 impl ChamferParameters {
     pub(crate) fn decode(controls: [u8; 6], scalars: [FiniteReal; 2]) -> Option<Self> {
         let result_kind = match controls[0] {
+            0x01 => ChamferResultKind::Ruled,
             0x05 => ChamferResultKind::Cone,
             0x09 => ChamferResultKind::Plane,
             _ => return None,

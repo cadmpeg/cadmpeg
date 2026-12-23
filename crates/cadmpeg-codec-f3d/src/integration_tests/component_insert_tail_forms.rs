@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `Component Insert` frames outside the generation map: the decoder's
+//! reading of each and the native validator's check of that reading.
+
+use cadmpeg_core::decode::u64_from_index;
+
+use crate::records::feature::scope::DesignParameterScope;
+use crate::test_support::component_insert_frames::{
+    compact_carrier, compact_carrier_matrix_at, exact, fixture, generic_carrier,
+    shifted_matrix_carrier, tail_form, typed_fixture, Form, Head, IDENTITY, ROLE, SHIFTED_MATRIX,
+    TRANSFORM,
+};
+
+/// Whether the native validator rejects `scope` with `construction` as an
+/// invalid paired frame; the relation record is at `relation_at`.
+fn paired_frame_rejected(
+    mut scope: DesignParameterScope,
+    construction: crate::records::feature::assembly_features::DesignComponentInsertConstruction,
+    relation_at: u64,
+) -> bool {
+    use crate::records::decal::DesignRecordHeader;
+    if let crate::records::feature::scope::DesignScopePayloadMut::ComponentInsert(slot) =
+        scope.payload_mut()
+    {
+        slot.construction = Some(construction);
+    }
+    let stream = "f3d:Design/BulkStream.dat";
+    let scope_id = scope.id.clone();
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    {
+        let mut native = crate::test_support::native_fixture::f3d_native_mut(&mut ir);
+        native.design_record_headers.extend([
+            DesignRecordHeader {
+                id: format!("{stream}:design-record-header#20"),
+                record_index: 20,
+                class_tag: "304".to_owned().try_into().unwrap(),
+                byte_offset: relation_at,
+            },
+            DesignRecordHeader {
+                id: format!("{stream}:design-record-header#30"),
+                record_index: 30,
+                class_tag: scope.class_tag.clone(),
+                byte_offset: scope.byte_offset(),
+            },
+        ]);
+        native.design_parameter_scopes.push(scope);
+    }
+    let findings = crate::test_support::with_decode_context(|ctx| {
+        crate::validate::validate_native(ctx, &ir).unwrap()
+    });
+    findings.iter().any(|finding| {
+        finding.entity.as_deref() == Some(scope_id.as_str())
+            && finding.message == "Fusion Design parameter scope has an invalid paired frame"
+    })
+}
+
+#[test]
+fn each_tail_form_decodes_and_validates_as_its_frame() {
+    let shifted_transform = crate::layout::component_insert_matrix_scope_404_prefix::TRANSFORM;
+    let ten_zero_transform = crate::layout::component_insert_scope_283_262_385::TRANSFORM;
+    for (carrier, relation_length, form, frame_length, read_as, transform_at) in [
+        (
+            compact_carrier(2, TRANSFORM),
+            57,
+            SHIFTED_MATRIX,
+            403,
+            393,
+            Some(shifted_transform),
+        ),
+        (
+            shifted_matrix_carrier(),
+            58,
+            Form {
+                tail: 78,
+                ..SHIFTED_MATRIX
+            },
+            394,
+            404,
+            Some(shifted_transform),
+        ),
+        (
+            generic_carrier(),
+            57,
+            Form {
+                head: Head::TenZero,
+                tail: 76,
+                ..SHIFTED_MATRIX
+            },
+            384,
+            395,
+            Some(ten_zero_transform),
+        ),
+        (
+            crate::test_support::component_insert_fixture::identity_insert_carrier(ROLE, 10),
+            58,
+            Form {
+                matrix: false,
+                tail: 78,
+                ..SHIFTED_MATRIX
+            },
+            266,
+            276,
+            None,
+        ),
+    ] {
+        let relation_at = u64_from_index(carrier.len());
+        let (bytes, scope, scope_at) = fixture(&carrier, relation_length, form);
+        assert_eq!(scope.canonical_name_frame_length(), Some(frame_length));
+        assert!(exact(&bytes, &scope).is_none());
+        let (construction, entry) = tail_form(&bytes, &scope).expect("tail form");
+        assert_eq!((entry.frame_length, entry.read_as), (frame_length, read_as));
+        assert_eq!(construction.relation_record_index, 20);
+        assert_eq!(construction.carrier_record_index, 10);
+        assert_eq!(construction.occurrence_identity, Some(IDENTITY));
+        assert_eq!(construction.neutron_role, ROLE);
+        assert_eq!(
+            construction.transform_offset(),
+            transform_at.map(|at| u64_from_index(scope_at + at))
+        );
+        if frame_length == 403 {
+            assert_eq!(
+                construction.carrier_transform_offset(),
+                Some(u64_from_index(compact_carrier_matrix_at(&carrier)))
+            );
+        }
+        assert!(!paired_frame_rejected(scope, construction, relation_at));
+    }
+    for (marked, matrix, carrier_matrix, frame_length) in [
+        (true, true, Some(TRANSFORM), 588),
+        (false, false, None, 456),
+        (true, false, None, 460),
+    ] {
+        let (bytes, scope) = typed_fixture(marked, matrix, carrier_matrix, 30);
+        assert_eq!(scope.canonical_name_frame_length(), Some(frame_length));
+        assert!(exact(&bytes, &scope).is_none());
+        let (construction, entry) = tail_form(&bytes, &scope).expect("typed tail form");
+        assert_eq!(
+            (entry.frame_length, entry.read_as),
+            (
+                frame_length,
+                crate::records::feature::assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH
+            )
+        );
+        assert_eq!(construction.neutron_role, ROLE);
+        assert_eq!(construction.occurrence_identity, Some(IDENTITY));
+        assert_eq!(construction.transform_offset().is_some(), matrix);
+        let relation_at = usize::try_from(scope.byte_offset()).unwrap() - 177 - 11;
+        assert!(!paired_frame_rejected(
+            scope,
+            construction,
+            u64_from_index(relation_at)
+        ));
+    }
+}
+
+#[test]
+fn each_tail_form_refuses_another_head_and_another_placement() {
+    let untyped = [
+        (compact_carrier(2, TRANSFORM), 57, SHIFTED_MATRIX),
+        (
+            shifted_matrix_carrier(),
+            58,
+            Form {
+                tail: 78,
+                ..SHIFTED_MATRIX
+            },
+        ),
+        (
+            generic_carrier(),
+            57,
+            Form {
+                head: Head::TenZero,
+                tail: 76,
+                ..SHIFTED_MATRIX
+            },
+        ),
+        (
+            crate::test_support::component_insert_fixture::identity_insert_carrier(ROLE, 10),
+            58,
+            Form {
+                matrix: false,
+                tail: 78,
+                ..SHIFTED_MATRIX
+            },
+        ),
+    ];
+    for (carrier, relation_length, form) in untyped {
+        let relation_at = u64_from_index(carrier.len());
+        let (bytes, scope, scope_at) = fixture(&carrier, relation_length, form);
+        // Another head with the same stored lengths.
+        let mut other_head = bytes.clone();
+        other_head[scope_at + 20] ^= 1;
+        assert!(tail_form(&other_head, &scope).is_none());
+        // A construction whose scope matrix stands elsewhere, or that states
+        // a placement the frame does not have, fails validation.
+        let (mut construction, _) = tail_form(&bytes, &scope).unwrap();
+        match construction.placement.as_mut() {
+            Some(placement) => placement.scope.offset += 1,
+            None => {
+                construction.placement = Some(
+                    crate::records::feature::assembly_features::DesignComponentInsertMatrix {
+                        scope: crate::records::identity::Located {
+                            value: TRANSFORM.try_into().unwrap(),
+                            offset: scope.byte_offset() + 50,
+                        },
+                        carrier_offset: None,
+                    },
+                );
+            }
+        }
+        assert!(paired_frame_rejected(scope, construction, relation_at));
+    }
+    for (marked, matrix, carrier_matrix) in [
+        (true, true, Some(TRANSFORM)),
+        (false, false, None),
+        (true, false, None),
+    ] {
+        let (bytes, scope) = typed_fixture(marked, matrix, carrier_matrix, 30);
+        let relation_at = u64_from_index(usize::try_from(scope.byte_offset()).unwrap() - 177 - 11);
+        let (mut construction, _) = tail_form(&bytes, &scope).unwrap();
+        if matrix {
+            construction.placement = None;
+        } else {
+            construction.placement = Some(
+                crate::records::feature::assembly_features::DesignComponentInsertMatrix {
+                    scope: crate::records::identity::Located {
+                        value: TRANSFORM.try_into().unwrap(),
+                        offset: scope.byte_offset() + 90,
+                    },
+                    carrier_offset: None,
+                },
+            );
+        }
+        assert!(paired_frame_rejected(scope, construction, relation_at));
+    }
+}
+
+#[test]
+fn a_typed_reading_needs_no_carrier_matrix_or_one_after_the_role() {
+    let (bytes, scope) = typed_fixture(true, true, Some(TRANSFORM), 30);
+    let relation_at = u64_from_index(usize::try_from(scope.byte_offset()).unwrap() - 177 - 11);
+    let (mut construction, form) = tail_form(&bytes, &scope).unwrap();
+    assert!(!paired_frame_rejected(
+        scope.clone(),
+        construction.clone(),
+        relation_at
+    ));
+    let role = construction.neutron_role_offset;
+    let matrix = construction.placement.as_mut().unwrap();
+    matrix.carrier_offset = Some(role - 1);
+    assert!(!form.admits(&scope, &construction));
+    assert!(paired_frame_rejected(scope, construction, relation_at));
+}

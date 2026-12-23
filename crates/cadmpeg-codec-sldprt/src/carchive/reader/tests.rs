@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::test_support::recursion_depth_policy;
 use cadmpeg_core::decode::test_support::service_decode_context;
 
 #[test]
@@ -53,6 +54,31 @@ fn a_pattern_axis_tail_belongs_to_the_open_pattern() {
     assert!(reader.pattern_seeds[0].axis_line);
 }
 
+/// Gives `reader` a plane object at 20, that index `7` names, and one at 300.
+fn hold_two_planes(
+    reader: &mut Reader<'_>,
+    earlier: Option<u32>,
+    in_place: Option<u32>,
+) -> [PlaneObject; 2] {
+    let planes = [
+        PlaneObject {
+            start: 20,
+            end: 180,
+            feature: earlier,
+        },
+        PlaneObject {
+            start: 300,
+            end: 420,
+            feature: in_place,
+        },
+    ];
+    reader.positions.insert(7, planes[0].start);
+    for plane in planes {
+        reader.plane_objects.insert(plane.start, plane);
+    }
+    planes
+}
+
 /// An `sgSketch` plane pointer records the `moCompRefPlane_c` object it
 /// names: written in place at the pointer, or read earlier for a
 /// back-reference (`sldprt.md` §2.3).
@@ -61,19 +87,7 @@ fn sketch_plane_pointers_name_their_plane_object() {
     let ctx = service_decode_context();
     let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
     let plane = || -> Arc<str> { PLANE_CLASS.into() };
-    let earlier = PlaneObject {
-        start: 20,
-        end: 180,
-        feature: Some(2),
-    };
-    let in_place = PlaneObject {
-        start: 300,
-        end: 420,
-        feature: None,
-    };
-    reader.positions.insert(7, 20);
-    reader.plane_objects.insert(20, earlier);
-    reader.plane_objects.insert(300, in_place);
+    let [earlier, in_place] = hold_two_planes(&mut reader, Some(2), None);
     reader.positions.insert(8, 40);
     let snapshot = reader.snapshot();
     for (site, pointer, named) in [
@@ -187,19 +201,7 @@ fn pattern_mirror_plane_pointers_resolve_inline_and_back_ref_planes() {
     let ctx = service_decode_context();
     let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
     let plane = || -> Arc<str> { PLANE_CLASS.into() };
-    let earlier = PlaneObject {
-        start: 20,
-        end: 180,
-        feature: Some(4),
-    };
-    let in_place = PlaneObject {
-        start: 300,
-        end: 420,
-        feature: Some(5),
-    };
-    reader.positions.insert(7, 20);
-    reader.plane_objects.insert(20, earlier);
-    reader.plane_objects.insert(300, in_place);
+    let [earlier, in_place] = hold_two_planes(&mut reader, Some(4), Some(5));
     reader.open.push(("moMirrorPattern_c".into(), 100));
     reader.note_pattern_seeds(&Ptr::Obj {
         class: "suObList".into(),
@@ -291,17 +293,12 @@ fn a_short_fillet_end_names_the_chamfer_open_at_the_stop() {
 #[test]
 fn a_swallowed_depth_stop_cannot_register_objects_or_resolve_later_tags() {
     use crate::test_support::carchive::inline_declaration;
-    use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceLimits};
+    use cadmpeg_core::decode::DecodeArena;
 
     for tag in [vec![1, 0x80], inline_declaration("moNodeName_c")] {
         let mut bytes = tag;
         bytes.extend([2, 0]);
-        let policy = DecodePolicy {
-            limits: ResourceLimits {
-                max_recursion_depth: 0,
-                ..ResourceLimits::desktop()
-            },
-        };
+        let policy = recursion_depth_policy(0);
         let arena = DecodeArena::new();
         let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
         let known = HashMap::from([(1, Arc::from("moNodeName_c"))]);

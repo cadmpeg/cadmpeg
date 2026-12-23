@@ -33,6 +33,7 @@ serde_json.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
+cadmpeg-test-features.workspace = true
 cadmpeg-parasolid = { workspace = true, features = ["test-support"] }
 
 # Test-only golden harness and round-trip helpers.

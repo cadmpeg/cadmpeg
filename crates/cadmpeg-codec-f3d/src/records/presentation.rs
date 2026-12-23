@@ -37,6 +37,9 @@ pub(crate) const BODY_PRESENTATION_TYPE_GUID: &str = "D3937028-C20C-4E65-B010-94
 pub(crate) const BODY_PRESENTATION_BASE_TYPE_GUID: &str = "63D6AD42-466A-40B7-9CCD-EB21BC500EF6";
 pub(crate) const BODY_PRESENTATION_TYPE_VERSION: u32 = 19;
 
+/// Type GUID of the Protein asset manager.
+pub(crate) const PROTEIN_ASSET_MANAGER_TYPE_GUID: &str = "2C54F6D6-5C2B-4C4A-89A2-2AB486EF152D";
+
 /// Stable Design type of the B-rep container referenced by a body
 /// presentation.
 pub(crate) const BREP_CONTAINER_TYPE_GUID: &str = "CD57BC48-50EC-47DC-975A-FB6DEA72F4DA";

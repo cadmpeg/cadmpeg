@@ -228,7 +228,7 @@ fn inputs(
     out
 }
 
-impl<'ir> Writer<'ir> {
+impl<'ir> Writer<'ir, '_> {
     fn shader(&mut self, name: &str, head: &[String], inputs: &[Input], output: &str) {
         self.prim_head("def Shader", name, &[]);
         self.out.open();

@@ -29,20 +29,38 @@ fn every_curve_arrangement_joins_collinear_runs_and_t_junctions() {
     // divider that ends on the one-piece bottom line, with a profile table
     // that knows only the outline.
     let sketch_id = SketchId::mint("synthetic:test:id#collinear-plate").unwrap();
-    let line = |id: &str, start: (f64, f64), end: (f64, f64)| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch_id.clone(),
-            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
-        )
-    };
     let entities = vec![
-        line("synthetic:test:id#bottom", (0.0, 0.0), (10.0, 0.0)),
-        line("synthetic:test:id#right", (10.0, 0.0), (10.0, 4.0)),
-        line("synthetic:test:id#top-right", (10.0, 4.0), (5.0, 4.0)),
-        line("synthetic:test:id#top-left", (5.0, 4.0), (0.0, 4.0)),
-        line("synthetic:test:id#left", (0.0, 4.0), (0.0, 0.0)),
-        line("synthetic:test:id#divider", (5.0, 4.0), (5.0, 0.0)),
+        line_entity(
+            &sketch_id,
+            "synthetic:test:id#bottom",
+            (0.0, 0.0),
+            (10.0, 0.0),
+        ),
+        line_entity(
+            &sketch_id,
+            "synthetic:test:id#right",
+            (10.0, 0.0),
+            (10.0, 4.0),
+        ),
+        line_entity(
+            &sketch_id,
+            "synthetic:test:id#top-right",
+            (10.0, 4.0),
+            (5.0, 4.0),
+        ),
+        line_entity(
+            &sketch_id,
+            "synthetic:test:id#top-left",
+            (5.0, 4.0),
+            (0.0, 4.0),
+        ),
+        line_entity(&sketch_id, "synthetic:test:id#left", (0.0, 4.0), (0.0, 0.0)),
+        line_entity(
+            &sketch_id,
+            "synthetic:test:id#divider",
+            (5.0, 4.0),
+            (5.0, 0.0),
+        ),
     ];
     let outline = ["bottom", "right", "top-right", "top-left", "left"]
         .iter()
@@ -155,7 +173,7 @@ fn sweep_candidate_pairs_matches_brute_force_overlapping_order() {
 }
 
 #[test]
-fn cached_atomic_and_trimmed_regions_keep_work_charge_parity() {
+fn cached_atomic_regions_charge_one_build() {
     let (sketch, entities, _, _) = super::coincident_circle_arc_arrangement();
     let tol = ARRANGEMENT_FACE_TEST_TOLERANCE;
     let work_first = super::local_profile_work();
@@ -195,6 +213,6 @@ fn cached_atomic_and_trimmed_regions_keep_work_charge_parity() {
         assert_eq!(first_len, uncached.len());
         assert_eq!(second_len, uncached.len());
         assert_eq!(first_consumed, work_first.arrangement.consumed());
-        assert_eq!(second_consumed, first_consumed);
+        assert_eq!(second_consumed, 0);
     });
 }

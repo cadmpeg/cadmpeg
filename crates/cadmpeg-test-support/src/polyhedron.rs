@@ -30,6 +30,16 @@ macro_rules! polyhedron_id {
     };
 }
 
+/// The cross product by the plain formula, without the exact fallback of
+/// [`Vector3::cross`].
+pub fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
 /// One solid body whose planar faces are rings of corner indices, each
 /// counterclockwise about the outward normal.
 ///

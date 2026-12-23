@@ -204,6 +204,10 @@ record, the `objects` arena, and the `entries` records that a model asset names;
 states this. Its native validation checks object identity and dependencies and the digests of the
 kept entries.
 
+A `Design` decode whose caller reads no `fcstd` records keeps the same records, and each `properties`
+record that the model or the stub of a given-up part names. A decode that keeps no
+`physical_ledger` names the `document` record as the container of an archive entry that it gives up.
+
 Serialized Python and extension payloads are inert bytes. Reading, inspecting, validating,
 diffing, and exporting never executes or imports them.
 
@@ -770,8 +774,9 @@ select a spreadsheet carrier.
 The native `product_nodes` arena retains groups, parts, link groups, and placed link objects exactly
 as application records. Product dispatch uses the exact runtime registry: `Assembly::AssemblyObject`,
 `Assembly::AssemblyLink`, and `App::Part` are parts, `App::DocumentObjectGroup` is a group,
-`App::LinkGroup` is a link group, and `App::Link` and `App::LinkElement` are occurrences. Other runtime types remain native and do
-not enter the product arena. CADIR components separate reusable definitions from occurrences.
+`App::LinkGroup` is a link group, and `App::Link` and `App::LinkElement` are occurrences. A `Draft`
+array and a mirrored product are arrays (kind `array`) where the file proves their copies. Other
+runtime types remain native and do not enter the product arena. CADIR components separate reusable definitions from occurrences.
 Ordered container membership resolves to component or occurrence ids, and each link-array element
 becomes its own occurrence with a stable array index, scale, local transform, and transform
 resolved through its containing components exactly once. An assembly's members include its
@@ -969,6 +974,46 @@ an occurrence. For an active array, the transform order is
 scalar placement, scalar scale, element placement, element scale, and the linked prototype placement
 when `LinkTransform` enables it. A scalar link applies scalar placement and scalar scale before the
 linked prototype placement. Nonuniform scale does not commute with rotation or translation.
+
+A `Draft` array is a `Part::FeaturePython` whose `App::PropertyPythonObject` `Proxy` names class
+`Array` of module `draftobjects.array` or class `PointArray` of module `draftobjects.pointarray`.
+`Base` is an `App::PropertyLink` to the copied object, and `Count` is an `App::PropertyInteger`,
+the number of copies. The array states its copies in one of two carriers:
+
+- An array that links its base stores no `Shape`. `PlacementList[i]` is the full placement of copy
+  `i` in the frame of the array. It replaces the placement of the base: the first entry of a new
+  array is equal to that placement. `ScaleList`, `VisibilityList`, and `LinkTransform` have their
+  link-array meaning.
+- An array that copies the shape of its base stores no placement in `PlacementList`. Its `Shape`
+  is a forward compound whose children are forward uses of one shape. The location of each child
+  is a factor chain that starts with the placement of the base and the inverse of that placement,
+  and the remaining factors move the copy. The chain proves that the shape is in the frame of the
+  base, and the composed location is the full placement of the copy. For a base at the identity, a
+  child location needs no such pair. The root location of the compound is the placement of the
+  array.
+
+The product definition of an array has kind `link_group` and no bodies. It places each copy as an
+occurrence of the definition of the base, and an occurrence at the placement of the array places
+the definition. An array of an array places the definition of the inner array. The stored `Shape`
+repeats the copies and is not transferred. The GUI visibility of the array applies to the
+occurrence of the array and not to the copies. The design states a `PlaceSet` of the copies, or a
+`Place` for one copy. `ArrayType`, the numbers, and the intervals of the array stay in the native
+properties.
+
+An array whose copies the file does not prove emits `feature.array-copies-unstated`, which names
+the reason. Its stored shape stays where it has one. The reasons are: `Fuse` or `ExpandArray` is
+true; `Base` is absent, in another document, a link, a datum, or a member of a `PartDesign::Body`;
+`Count` is absent or different from the number of placements; the array stores both carriers or
+neither; a value does not read; the stored compound does not have the form above; another object
+takes the stored shape as an operand; the chain of bases returns to the array; or the base is
+such an array and stores no shape.
+
+A `Part::Mirroring` whose `Source` is an `App::Part`, an assembly, or an array of its own container
+is a mirrored product where `MirrorPlane` selects nothing, `Placement` is the identity, and no
+object takes its shape as an operand. Its definition places one occurrence of the source, whose
+transform is the reflection across the plane of `Base` and `Normal` composed with the placement of
+the source. The native record states the reflection as a half turn about the normal and a scale of
+minus one on each axis. The stored `Shape` repeats that occurrence and is not transferred.
 
 The native namespace extends occurrences with ordered link-array element placements and
 scale vectors. Each side entry begins with a little-endian element count followed by either all
@@ -1205,11 +1250,12 @@ and sketch frame axes (`H_Axis`, `V_Axis`, `N_Axis`) project as `Principal`,
 `Datum` part, and `SketchFrame` picks when dependency order permits. When no
 stored state holds a native edge or face pick, the selection keeps its anchor
 and carries fallback `Witness` geometry from the referenced shape payload when
-available. An unresolved selection keeps its
+available. The witness is in the coordinates of that shape: the locations of the
+edge or the face apply to its curve or surface. An unresolved selection keeps its
 source property. A free feature
 outside a body retains the GUI visibility of its own `Shape`.
 
-An axis link to an `App::Line` resolves to the local X axis of the line's placement, which is the line's base direction (1, 0, 0). The origin lines X_Axis, Y_Axis, and Z_Axis carry the identity placement and the 120-degree rotations about (1, 1, 1) and (1, -1, 1) that carry X onto Y and Z. A `PartDesign::Line` resolves to the local Z axis of its placement.
+An axis link to an `App::Line` resolves to the local X axis of the line's placement, which is the line's base direction (1, 0, 0). The origin lines X_Axis, Y_Axis, and Z_Axis carry the identity placement and the 120-degree rotations about (1, 1, 1) and (1, -1, 1) that carry X onto Y and Z. A `PartDesign::Line` resolves to the local Z axis of its placement. The name of the linked object is not significant: a document with several bodies numbers each origin's lines (`Z_Axis012`), and the link resolves through the placement of the object it names. A sketch link resolves `H_Axis`, `V_Axis`, and `N_Axis` to the X, Y, and Z axes of the sketch placement. The decoder does not yet resolve a construction-line selector (`Axis0`), an edge selector, or a link to an edge of a feature. A linear pattern with such a direction keeps the selection and charges `feature.operand-not-transferred` for the pattern direction.
 Revolution and groove operations retain their linked profile, explicit base point and axis,
 one-angle or two-angle extent, and additive or subtractive effect. Fillet operations retain a
 constant radius, and chamfers distinguish equal-distance, two-distance, and distance-angle laws.
@@ -1302,7 +1348,10 @@ values whose indices `0` and `1` mean Extent and Spacing. LinearPattern `Mode2` 
 indices for its second direction. Extent divides the total `Length` or `Angle` across the gaps;
 Spacing uses each explicit per-gap value, then a repeating multi-value `SpacingPattern`, then
 the `Offset` fallback. The suffixed properties provide the same rules for the second linear
-direction. An absent `Mode` means Extent. An absent `Mode2` means Extent when `Occurrences2` is
+direction. A PolarPattern in Extent mode whose `Angle` is 360 degrees divides the turn into
+`Occurrences` gaps, so no instance repeats the first; it projects as a fit of the count into
+the whole turn, and the native option `fcstd:Angle` holds the angle. Below 360 degrees the angle is the span from the first instance to the last,
+divided into `Occurrences` minus one gaps. An absent `Mode` means Extent. An absent `Mode2` means Extent when `Occurrences2` is
 greater than one; a persisted Mode2 has no effect when that occurrence count is one. Linear and
 polar `Occurrences` use an `App::PropertyIntegerConstraint` carrier with direct `Integer` values
 and absent defaults `2` and `3`, respectively. Their `Reversed` carrier is an
@@ -2362,7 +2411,9 @@ operands and whether section edges use approximation. Each operand must resolve 
 persisted link; invalid orientation values and incomplete operands remain attributable native
 operations.
 
-Standalone Part mirror operations retain their single source shape and the resolved model-space
+A Part mirror of a product (§9) is a `MirrorComponents` whose seed is the occurrence of the source,
+whose plane is the plane of `Base` and `Normal`, and whose result is the reflected occurrence.
+Other standalone Part mirror operations retain their single source shape and the resolved model-space
 plane as an origin and unit normal. When present, the native plane, face, or circle selection that
 supplied that resolved plane remains attached for attribution and dependency recovery. A missing
 source or zero-length normal leaves the operation attributable and native.

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::expr::format_unit;
 use cadmpeg_ir::CadIr;
 use cadmpeg_registry::InputCatalog;
 use clap::Args;
@@ -13,8 +14,8 @@ use serde::Serialize;
 use super::semantic::{self, scope_choices, Cell, ScopeChoice, Table};
 use crate::application::refusal::ApplicationError;
 use crate::design_projection::{
-    driver_text, expression_text, kind_text, project, unit_text, value_json, value_text,
-    DesignIndex, ProjectedParameter,
+    driver_text, expression_text, kind_text, project, value_json, value_text, DesignIndex,
+    ProjectedParameter,
 };
 
 const HEADER: &[&str] = &[
@@ -96,7 +97,7 @@ fn row(ir: &CadIr, choice: &ScopeChoice, parameter: &ProjectedParameter<'_>) -> 
         Cell::optional(record.name.as_ref().map(NonBlankString::as_str)),
         Cell::optional(parameter.owner.clone()),
         Cell::optional(record.kind.as_ref().map(kind_text)),
-        Cell::optional(unit.map(unit_text)),
+        Cell::optional(unit.map(format_unit)),
         Cell::text(driver_text(
             &record.definition,
             parameter.expression.as_ref(),

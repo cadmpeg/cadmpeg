@@ -4,6 +4,7 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::assets::AssetContent;
+use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, TimelineMarker};
@@ -15,7 +16,7 @@ use cadmpeg_ir::scalar::{FiniteReal, Fraction, Length, PositiveLength};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::body::{construction, Source, MM_PER_CM};
+use super::body::{Source, MM_PER_CM};
 use crate::loss::F3dLossCode;
 use crate::records::decal::DesignDecalPlacement;
 
@@ -158,10 +159,12 @@ fn place(
             "the stored normal is not parallel to the product of the stored axes, and the axes are read as stored (DR-484)",
         );
     }
-    source.assume(
-        F3dLossCode::DecalPlacementOrientationAssumed,
-        "the stored normal is read as the outward face normal for the image frame (DR-484)",
-    );
+    if !stored.outward_normal {
+        source.assume(
+            F3dLossCode::DecalPlacementOrientationAssumed,
+            "the stored normal is read as the outward face normal for the image frame (DR-484)",
+        );
+    }
     if stored.flag_bytes[1..].contains(&1) {
         source.assume(
             F3dLossCode::DecalPlacementOrientationAssumed,
@@ -213,7 +216,7 @@ fn place(
         source.unstated("the size of the image");
     }
     Some(DecalPlacement {
-        frame: construction(
+        frame: Construction::new(
             Vec::new(),
             Some(FrameValue {
                 origin: FinitePoint3::new(Point3::new(origin[0], origin[1], origin[2]))?,

@@ -12,6 +12,8 @@ use crate::layout::{
 };
 use crate::psm::{Cluster, TypeTable};
 
+pub(crate) mod older;
+
 /// The object class that holds the body records.
 const OWNER_CLASS: &str = "CLSID_JMPartOwner";
 /// The record kind of a design body.
@@ -37,10 +39,14 @@ pub(crate) struct DesignBody {
 /// The design body record of a document whose body records state one design
 /// body. `None` where no record set reads, or where more than one does.
 pub(crate) fn sole_design_body(cluster: &Cluster<'_>, types: &TypeTable) -> Option<DesignBody> {
+    let older_form = types.has_legacy_feature_storage();
     let mut sets = cluster
         .objects()
         .filter(|object| types.class_name(object.form, object.flags) == Some(OWNER_CLASS))
-        .filter_map(|object| records(object.bytes));
+        .filter_map(|object| {
+            records(object.bytes)
+                .or_else(|| older_form.then(|| older::records(object.bytes)).flatten())
+        });
     let found = sets.next()?;
     if sets.next().is_some() {
         return None;
@@ -49,20 +55,38 @@ pub(crate) fn sole_design_body(cluster: &Cluster<'_>, types: &TypeTable) -> Opti
     Some(body)
 }
 
-/// The design body records of one owner object. The entry table starts one
-/// byte later for each further eight entries, and the record count follows it.
-/// `None` unless the counted records end at [`END`].
-fn records(bytes: &[u8]) -> Option<Vec<DesignBody>> {
+/// The offset after the entry table of an owner object. The table starts one
+/// byte later for each further eight entries.
+fn table_end(bytes: &[u8]) -> Option<usize> {
     let entries = usize::try_from(View::u32_le_at(bytes, owner::ENTRY_COUNT)?).ok()?;
-    let count_at = entries
+    entries
         .checked_mul(entry::LEN)?
         .checked_add(owner::LEN)?
         .checked_add(
             entries
                 .checked_sub(1)
                 .map_or(0, |rest| rest / ENTRIES_PER_BLOCK_BYTE),
-        )?
-        .checked_add(record_count::RECORD_COUNT)?;
+        )
+}
+
+/// The feature object identifiers of the counted list at `at`, and the offset
+/// after the list.
+fn feature_list(bytes: &[u8], at: usize) -> Option<(BTreeSet<u32>, usize)> {
+    let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
+    let list = at.checked_add(4)?;
+    if count > bytes.len().checked_sub(list)? / 4 {
+        return None;
+    }
+    let features = (0..count)
+        .map(|index| View::u32_le_at(bytes, list + index * 4))
+        .collect::<Option<_>>()?;
+    Some((features, list.checked_add(count.checked_mul(4)?)?))
+}
+
+/// The design body records of one owner object. The record count follows the
+/// entry table. `None` unless the counted records end at [`END`].
+fn records(bytes: &[u8]) -> Option<Vec<DesignBody>> {
+    let count_at = table_end(bytes)?.checked_add(record_count::RECORD_COUNT)?;
     let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
     let mut at = count_at.checked_add(4)?;
     if count == 0 || count > bytes.len().checked_sub(at)? / (record::LEN + tail::LEN) {
@@ -90,30 +114,15 @@ fn record_at(bytes: &[u8], at: usize) -> Option<(Option<DesignBody>, usize)> {
         return None;
     }
     let creator = View::u32_le_at(bytes, start.checked_add(tail::FEATURE)?)?;
-    let count = usize::try_from(View::u32_le_at(
-        bytes,
-        start.checked_add(tail::FEATURE_COUNT)?,
-    )?)
-    .ok()?;
-    let list = start.checked_add(tail::LEN)?;
-    if count > bytes.len().checked_sub(list)? / 4 {
-        return None;
-    }
-    let end = list.checked_add(count.checked_mul(4)?)?;
+    let (features, end) = feature_list(bytes, start.checked_add(tail::FEATURE_COUNT)?)?;
     let value = usize::try_from(View::u32_le_at(bytes, end)?).ok()?;
     let mut next = end.checked_add(4)?;
     if form & NAMED != 0 {
         // The name, then the body ordinal.
         next = next.checked_add(value.checked_mul(2)?)?.checked_add(4)?;
     }
-    let design = if head.get(record::KIND) == Some(&KIND_DESIGN) {
-        let features = (0..count)
-            .map(|index| View::u32_le_at(bytes, list + index * 4))
-            .collect::<Option<BTreeSet<_>>>()?;
-        Some(DesignBody { creator, features })
-    } else {
-        None
-    };
+    let design =
+        (head.get(record::KIND) == Some(&KIND_DESIGN)).then_some(DesignBody { creator, features });
     Some((design, next))
 }
 

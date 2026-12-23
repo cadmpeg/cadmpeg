@@ -199,46 +199,55 @@ fn metadata_node(feature: &Feature, features: &[Feature], roles: &HistoryRoles<'
 mod tests {
     use super::*;
     use crate::records::{Feature, FeatureInputName, FeatureSource};
+    use crate::test_support::history::bare_feature;
+    use crate::test_support::history::bare_lane;
 
     fn feature(name: &str, source: u32, ordinal: u32) -> Feature {
         Feature {
-            id: name.into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
             source_id: FeatureSource::from_value(source),
             ordinal,
-            name: name.into(),
             kind: "Custom".into(),
-            input_class: None,
-            suppressed: false,
-            parameters: std::collections::BTreeMap::default(),
-            dimension_properties: std::collections::BTreeMap::default(),
-            properties: std::collections::BTreeMap::default(),
-            text: None,
-            content: Vec::new(),
+            ..bare_feature(name)
         }
     }
 
+    /// The losses that `assign` charges as it orders `history`.
+    fn assigned(
+        history: &mut FeatureHistory,
+        lanes: &[FeatureInputLane],
+        classes: &HashMap<u32, String>,
+        active: Option<usize>,
+    ) -> Vec<LossNote> {
+        let mut losses = Vec::new();
+        assign(
+            std::slice::from_mut(history),
+            lanes,
+            classes,
+            &mut losses,
+            active,
+        );
+        losses
+    }
+
+    fn feature_names(history: &FeatureHistory) -> Vec<&str> {
+        history
+            .features
+            .iter()
+            .map(|feature| feature.name.as_str())
+            .collect()
+    }
+
     fn history() -> FeatureHistory {
-        FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: std::collections::BTreeMap::default(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![
-                feature("Mirror", 338, 0),
-                feature("unmatched", 99, 1),
-                feature("Sketch", 34, 2),
-                feature("Boss", 35, 3),
-            ],
-        }
+        crate::test_support::history::history(vec![
+            feature("Mirror", 338, 0),
+            feature("unmatched", 99, 1),
+            feature("Sketch", 34, 2),
+            feature("Boss", 35, 3),
+        ])
     }
 
     fn lane(values: &[&str]) -> FeatureInputLane {
         FeatureInputLane {
-            id: "sldprt:feature-input:resolved-features#0".into(),
             configuration: Some("0".into()),
             names: values
                 .iter()
@@ -252,17 +261,7 @@ mod tests {
                     value: (*value).into(),
                 })
                 .collect(),
-            native_payload: Vec::new().into(),
-            classes: Vec::new(),
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane("sldprt:feature-input:resolved-features#0")
         }
     }
 
@@ -274,22 +273,13 @@ mod tests {
             .retain(|feature| feature.name != "unmatched");
         let mut active = lane(&["Boss", "Sketch", "Mirror"]);
         active.configuration = Some("1".into());
-        let mut losses = Vec::new();
-        assign(
-            std::slice::from_mut(&mut history),
+        let losses = assigned(
+            &mut history,
             &[lane(&["Mirror", "Sketch", "Boss"]), active.clone(), active],
             &HashMap::new(),
-            &mut losses,
             Some(1),
         );
-        assert_eq!(
-            history
-                .features
-                .iter()
-                .map(|feature| feature.name.as_str())
-                .collect::<Vec<_>>(),
-            ["Boss", "Sketch", "Mirror"]
-        );
+        assert_eq!(feature_names(&history), ["Boss", "Sketch", "Mirror"]);
         assert!(losses.is_empty());
     }
 
@@ -297,12 +287,10 @@ mod tests {
     fn established_scene_metadata_keeps_its_source_slot() {
         let mut history = history();
         history.features[1].input_class = Some("moAmbientLight_c".into());
-        let mut losses = Vec::new();
-        assign(
-            std::slice::from_mut(&mut history),
+        let losses = assigned(
+            &mut history,
             &[lane(&["Sketch", "Boss", "Mirror"])],
             &HashMap::new(),
-            &mut losses,
             Some(0),
         );
         assert_eq!(history.features[1].id, "unmatched");
@@ -313,14 +301,7 @@ mod tests {
     fn empty_roster_reports_every_feature() {
         let mut history = history();
         let original = history.clone();
-        let mut losses = Vec::new();
-        assign(
-            std::slice::from_mut(&mut history),
-            &[lane(&[])],
-            &HashMap::new(),
-            &mut losses,
-            Some(0),
-        );
+        let losses = assigned(&mut history, &[lane(&[])], &HashMap::new(), Some(0));
         assert_eq!(history, original);
         assert_eq!(losses.len(), 1);
         assert!(losses[0]
@@ -332,12 +313,10 @@ mod tests {
     fn conflicting_rosters_keep_source_order() {
         let mut history = history();
         let original = history.clone();
-        let mut losses = Vec::new();
-        assign(
-            std::slice::from_mut(&mut history),
+        let losses = assigned(
+            &mut history,
             &[lane(&["Boss", "Mirror"]), lane(&["Mirror", "Boss"])],
             &HashMap::new(),
-            &mut losses,
             Some(0),
         );
         assert_eq!(history, original);
@@ -348,12 +327,10 @@ mod tests {
     fn shared_name_claims_keep_their_slots() {
         let mut history = history();
         history.features[1].name = "Mirror".into();
-        let mut losses = Vec::new();
-        assign(
-            std::slice::from_mut(&mut history),
+        let losses = assigned(
+            &mut history,
             &[lane(&["Sketch", "Boss", "Mirror"])],
             &HashMap::new(),
-            &mut losses,
             Some(0),
         );
         assert_eq!(history.features[0].id, "Mirror");
@@ -366,14 +343,7 @@ mod tests {
         for count in 0..=1 {
             let mut history = history();
             history.features.truncate(count);
-            let mut losses = Vec::new();
-            assign(
-                std::slice::from_mut(&mut history),
-                &[],
-                &HashMap::new(),
-                &mut losses,
-                None,
-            );
+            let losses = assigned(&mut history, &[], &HashMap::new(), None);
             assert!(losses.is_empty());
         }
     }
@@ -393,36 +363,10 @@ mod tests {
                 value: value.into(),
             })
             .collect();
-        let lane = FeatureInputLane {
-            id: "sldprt:feature-input:resolved-features#0".into(),
-            configuration: Some("0".into()),
-            names,
-            native_payload: Vec::new().into(),
-            classes: Vec::new(),
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
-        };
-        let mut losses = Vec::new();
-        assign(
-            std::slice::from_mut(&mut history),
-            &[lane],
-            &HashMap::new(),
-            &mut losses,
-            Some(0),
-        );
+        let lane = FeatureInputLane { names, ..lane(&[]) };
+        let losses = assigned(&mut history, &[lane], &HashMap::new(), Some(0));
         assert_eq!(
-            history
-                .features
-                .iter()
-                .map(|feature| feature.name.as_str())
-                .collect::<Vec<_>>(),
+            feature_names(&history),
             ["Sketch", "unmatched", "Boss", "Mirror"]
         );
         assert_eq!(losses.len(), 1);
@@ -435,14 +379,7 @@ mod tests {
     fn missing_stream_retains_order_with_named_loss() {
         let mut history = history();
         let original = history.clone();
-        let mut losses = Vec::new();
-        assign(
-            std::slice::from_mut(&mut history),
-            &[],
-            &HashMap::new(),
-            &mut losses,
-            Some(0),
-        );
+        let losses = assigned(&mut history, &[], &HashMap::new(), Some(0));
         assert_eq!(history, original);
         assert_eq!(losses.len(), 1);
     }
@@ -450,20 +387,14 @@ mod tests {
     #[test]
     fn scene_classed_nodes_keep_their_slots_without_loss() {
         let mut history = history();
-        let mut losses = Vec::new();
-        assign(
-            std::slice::from_mut(&mut history),
+        let losses = assigned(
+            &mut history,
             &[lane(&["Sketch", "Boss", "Mirror"])],
             &HashMap::from([(99, "moDirectionLight_c".to_owned())]),
-            &mut losses,
             Some(0),
         );
         assert_eq!(
-            history
-                .features
-                .iter()
-                .map(|feature| feature.name.as_str())
-                .collect::<Vec<_>>(),
+            feature_names(&history),
             ["Sketch", "unmatched", "Boss", "Mirror"]
         );
         assert!(losses.is_empty());
@@ -473,12 +404,10 @@ mod tests {
     fn classed_features_without_a_roster_record_charge_the_loss() {
         let mut history = history();
         history.features[1].input_class = Some("moExtrusion_c".into());
-        let mut losses = Vec::new();
-        assign(
-            std::slice::from_mut(&mut history),
+        let losses = assigned(
+            &mut history,
             &[lane(&["Sketch", "Boss", "Mirror"])],
             &HashMap::from([(99, "moDirectionLight_c".to_owned())]),
-            &mut losses,
             Some(0),
         );
         assert_eq!(losses.len(), 1);
@@ -493,25 +422,16 @@ mod tests {
         history
             .features
             .retain(|feature| feature.name != "unmatched");
-        let mut losses = Vec::new();
-        assign(
-            std::slice::from_mut(&mut history),
+        let losses = assigned(
+            &mut history,
             &[
                 lane(&["Boss", "Sketch", "Mirror"]),
                 lane(&["Boss", "Sketch", "Mirror"]),
             ],
             &HashMap::new(),
-            &mut losses,
             None,
         );
-        assert_eq!(
-            history
-                .features
-                .iter()
-                .map(|feature| feature.name.as_str())
-                .collect::<Vec<_>>(),
-            ["Boss", "Sketch", "Mirror"]
-        );
+        assert_eq!(feature_names(&history), ["Boss", "Sketch", "Mirror"]);
         assert_eq!(losses.len(), 1);
         assert!(losses[0].message.contains("follows the Config-0 roster"));
     }
@@ -522,12 +442,10 @@ mod tests {
         let original = history.clone();
         let mut other = lane(&["Boss", "Sketch", "Mirror"]);
         other.configuration = Some("1".into());
-        let mut losses = Vec::new();
-        assign(
-            std::slice::from_mut(&mut history),
+        let losses = assigned(
+            &mut history,
             &[lane(&["Boss", "Sketch", "Mirror"]), other],
             &HashMap::new(),
-            &mut losses,
             None,
         );
         assert_eq!(history, original);
@@ -539,12 +457,10 @@ mod tests {
     fn one_construction_feature_needs_no_order_assumption() {
         let mut history = history();
         history.features.truncate(2);
-        let mut losses = Vec::new();
-        assign(
-            std::slice::from_mut(&mut history),
+        let losses = assigned(
+            &mut history,
             &[],
             &HashMap::from([(338, "moAmbientLight_c".to_owned())]),
-            &mut losses,
             None,
         );
         assert!(losses.is_empty());
@@ -566,12 +482,10 @@ mod tests {
             cut,
             feature("Boss2", 31, 3),
         ];
-        let mut losses = Vec::new();
-        assign(
-            std::slice::from_mut(&mut history),
+        let losses = assigned(
+            &mut history,
             &[lane(&["Boss1", "Cut", "Boss2"])],
             &HashMap::new(),
-            &mut losses,
             Some(0),
         );
         assert_eq!(losses.len(), 1);
@@ -584,20 +498,14 @@ mod tests {
     fn metadata_with_a_roster_record_follows_the_roster() {
         let mut history = history();
         history.features[0].input_class = Some("moAmbientLight_c".into());
-        let mut losses = Vec::new();
-        assign(
-            std::slice::from_mut(&mut history),
+        let losses = assigned(
+            &mut history,
             &[lane(&["Sketch", "Mirror", "Boss", "unmatched"])],
             &HashMap::new(),
-            &mut losses,
             Some(0),
         );
         assert_eq!(
-            history
-                .features
-                .iter()
-                .map(|feature| feature.name.as_str())
-                .collect::<Vec<_>>(),
+            feature_names(&history),
             ["Sketch", "Mirror", "Boss", "unmatched"]
         );
         assert!(losses.is_empty());

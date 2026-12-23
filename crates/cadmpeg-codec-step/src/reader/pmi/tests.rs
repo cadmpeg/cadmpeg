@@ -6,18 +6,20 @@
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_test_support::EditableDecodeResult;
 
+use crate::test_support::assert_retains_source;
+use crate::test_support::has_loss;
+use crate::test_support::retains_record_number;
+
 const EPS_PMI_NUMERIC: f64 = 1.0e-12;
 
 use std::fmt::Write as _;
-use std::io::Cursor;
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::DecodeOptions;
 
-use crate::export::write_step;
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::{decode_inline, decode_inline_result};
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::{StepSchema, StepWriteOptions};
 
 fn entities(
     targets: &[cadmpeg_ir::references::InstanceTarget<cadmpeg_ir::pmi::PmiTarget>],
@@ -35,6 +37,18 @@ mod shared_walks;
 mod source_text;
 mod words;
 
+/// The PMI annotation that record `#id` states.
+fn annotation(
+    result: &cadmpeg_ir::codec::DecodeResult,
+    id: u64,
+) -> &cadmpeg_ir::pmi::PmiAnnotation {
+    let id = format!("step:presentation:pmi#{id}");
+    let mut annotations = result.ir().model.pmi.iter();
+    annotations
+        .find(|annotation| annotation.id.as_str() == id)
+        .expect("annotation")
+}
+
 #[test]
 pub(crate) fn decode_transfers_ap242_semantic_pmi() {
     use cadmpeg_ir::design::parameter::{FitDeviations, Tolerance};
@@ -43,9 +57,7 @@ pub(crate) fn decode_transfers_ap242_semantic_pmi() {
     };
 
     let bytes = include_bytes!("../../../tests/fixtures/ap242_semantic_pmi.p21");
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode AP242 semantic PMI");
+    let result = decode_source(bytes);
     let mut result = EditableDecodeResult::from(result);
 
     assert_eq!(result.ir().model.pmi.len(), 5);
@@ -54,11 +66,7 @@ pub(crate) fn decode_transfers_ap242_semantic_pmi() {
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::MetadataStringInvalid.kind()));
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("PLUS_MINUS_TOLERANCE #26")));
+    assert!(!reports_loss(result.report(), "PLUS_MINUS_TOLERANCE #26"));
     let dimension = result
         .ir()
         .model
@@ -123,8 +131,7 @@ pub(crate) fn decode_transfers_ap242_semantic_pmi() {
             ..
         } if magnitude.get().value.get() == 0.05 && magnitude.get().quantity == PmiQuantity::Length
     ));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
     let semantic = dimension.id.clone();
     result.ir_mut().model.pmi.push(cadmpeg_ir::PmiAnnotation {
         unstated: None,
@@ -144,14 +151,7 @@ pub(crate) fn decode_transfers_ap242_semantic_pmi() {
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     });
-    let mut output = Vec::new();
-    let report = write_step(
-        result.ir(),
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write semantic PMI");
+    let (output, report) = written_step(result.ir(), StepSchema::Ap242Edition3);
     let reduced = report
         .losses
         .iter()
@@ -167,9 +167,7 @@ pub(crate) fn decode_transfers_ap242_semantic_pmi() {
         ),
         "{reduced:#?}"
     );
-    let roundtrip = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode written semantic PMI");
+    let roundtrip = decode_source(output);
     assert_eq!(roundtrip.ir().model.pmi.len(), result.ir().model.pmi.len());
     assert!(roundtrip.ir().model.pmi.iter().any(|annotation| matches!(
         &annotation.definition,
@@ -358,10 +356,10 @@ fn complex_dimension_inherits_kind_targets_and_nominal_value() {
             cadmpeg_core::text::NonBlankString::new("#6").expect("nonempty source identity")
         )]
     );
-    assert!(!result.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("preserved 1 MEASURE_REPRESENTATION_ITEM instance")
-    }));
+    assert!(!reports_loss(
+        result.report(),
+        "preserved 1 MEASURE_REPRESENTATION_ITEM instance"
+    ));
 }
 
 #[test]
@@ -387,10 +385,10 @@ fn dimensional_characteristic_selects_the_named_nominal_measure() {
             if relation.dimension == DimensionKind::Size
                 && relation.literal_nominal().is_some_and(|value| value.quantity == PmiQuantity::Length && (value.value.get() - 12.0).abs() < EPS_PMI_NUMERIC)
     )));
-    assert!(!result.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("unnamed measure values; the nominal is ambiguous")
-    }));
+    assert!(!reports_loss(
+        result.report(),
+        "unnamed measure values; the nominal is ambiguous"
+    ));
 }
 
 #[test]
@@ -418,11 +416,7 @@ fn step_dimension_rejects_incompatible_tolerance_quantities_as_malformed() {
 fn dimensional_nominal_selection_ignores_set_order_and_rejects_ambiguity() {
     use cadmpeg_ir::pmi::PmiDefinition;
 
-    let decode = |bytes: &[u8]| {
-        StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode AP-02 nominal-selection witness")
-    };
+    let decode = |bytes: &[u8]| decode_source(bytes);
     let nominal = |result: &cadmpeg_ir::codec::DecodeResult| {
         result.ir().model.pmi.iter().find_map(|annotation| {
             let PmiDefinition::Dimension(relation) = &annotation.definition else {
@@ -438,24 +432,18 @@ fn dimensional_nominal_selection_ignores_set_order_and_rejects_ambiguity() {
     ));
     assert_eq!(nominal(&named_first), Some(12.0));
     assert_eq!(nominal(&named_reordered), Some(12.0));
-    assert!(!named_first
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("nominal is ambiguous")));
-    assert!(!named_reordered
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("nominal is ambiguous")));
+    assert!(!reports_loss(named_first.report(), "nominal is ambiguous"));
+    assert!(!reports_loss(
+        named_reordered.report(),
+        "nominal is ambiguous"
+    ));
 
     let unnamed_single = decode(include_bytes!("tests/data/ap02_unnamed_single.p21"));
     assert_eq!(nominal(&unnamed_single), Some(7.5));
-    assert!(!unnamed_single
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("nominal is ambiguous")));
+    assert!(!reports_loss(
+        unnamed_single.report(),
+        "nominal is ambiguous"
+    ));
 
     let unnamed_first = decode(include_bytes!(
         "tests/data/ap02_unnamed_ambiguous_first.p21"
@@ -466,10 +454,10 @@ fn dimensional_nominal_selection_ignores_set_order_and_rejects_ambiguity() {
     assert_eq!(nominal(&unnamed_first), None);
     assert_eq!(nominal(&unnamed_reordered), None);
     for result in [&unnamed_first, &unnamed_reordered] {
-        assert!(result.report().losses.iter().any(|loss| {
-            loss.message
-                .contains("unnamed measure values; the nominal is ambiguous")
-        }));
+        assert!(reports_loss(
+            result.report(),
+            "unnamed measure values; the nominal is ambiguous"
+        ));
     }
 }
 
@@ -477,17 +465,12 @@ fn dimensional_nominal_selection_ignores_set_order_and_rejects_ambiguity() {
 fn complex_geometric_tolerance_reads_its_inherited_magnitude() {
     use cadmpeg_ir::pmi::{GeometricToleranceKind, PmiDefinition, PmiQuantity};
 
-    let source = String::from_utf8(
-        include_bytes!("../../../tests/fixtures/ap242_semantic_pmi.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
+    let source = include_str!("../../../tests/fixtures/ap242_semantic_pmi.p21")
     .replace(
         "#12=FLATNESS_TOLERANCE('surface flatness','',#11,#6,#8);",
         "#12=(FLATNESS_TOLERANCE() GEOMETRIC_TOLERANCE('surface flatness','',#11,#6) GEOMETRIC_TOLERANCE_WITH_DEFINED_AREA_UNIT(.CIRCULAR.,$) GEOMETRIC_TOLERANCE_WITH_DEFINED_UNIT(#11));",
     );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode complex geometric tolerance");
+    let result = decode_source(source);
     let tolerance = result
         .ir()
         .model
@@ -521,21 +504,13 @@ fn complex_geometric_tolerance_reads_its_inherited_magnitude() {
         &Some(cadmpeg_ir::pmi::modifiers::DefinedAreaUnit::Circular)
     );
     assert!(defined_area_second_unit.is_none());
-    let mut output = Vec::new();
-    write_step(
-        result.ir(),
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write complex geometric tolerance units");
-    let output = String::from_utf8(output).expect("STEP output is UTF-8");
+    let output = written_step(result.ir(), StepSchema::Ap242Edition3).0;
     assert!(output.contains("GEOMETRIC_TOLERANCE_WITH_DEFINED_UNIT"));
     assert!(output.contains("GEOMETRIC_TOLERANCE_WITH_DEFINED_AREA_UNIT"));
-    assert!(!result.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("FLATNESS_TOLERANCE+GEOMETRIC_TOLERANCE")
-    }));
+    assert!(!reports_loss(
+        result.report(),
+        "FLATNESS_TOLERANCE+GEOMETRIC_TOLERANCE"
+    ));
 }
 
 #[test]
@@ -557,9 +532,7 @@ fn a_tolerance_without_a_read_magnitude_keeps_the_rest() {
                 "#12=(FLATNESS_TOLERANCE() GEOMETRIC_TOLERANCE('surface flatness','',{magnitude},#6) {mixin});"
             ),
         );
-        let result = StepCodec::default()
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
-            .expect("decode a tolerance with no magnitude");
+        let result = decode_source(source);
         let mut annotations = result.ir().model.pmi.iter();
         let tolerance = annotations
             .find(|annotation| annotation.name.as_deref() == Some("surface flatness"))
@@ -575,10 +548,11 @@ fn a_tolerance_without_a_read_magnitude_keeps_the_rest() {
             "{magnitude} {mixin}"
         );
         assert!(!tolerance.targets.is_empty(), "{magnitude} {mixin}");
-        let reported = result.report().losses.iter().any(|loss| {
-            loss.code == StepLossCode::PmiToleranceMagnitudeUnread.kind()
-                && loss.message.contains("#12")
-        });
+        let reported = has_loss(
+            &result.report().losses,
+            StepLossCode::PmiToleranceMagnitudeUnread.kind(),
+            &["#12"],
+        );
         assert_eq!(reported, unread, "{magnitude} {mixin}");
     }
 }
@@ -587,17 +561,12 @@ fn a_tolerance_without_a_read_magnitude_keeps_the_rest() {
 fn complex_geometric_tolerance_uses_the_leaf_not_a_tolerance_mixin() {
     use cadmpeg_ir::pmi::{GeometricToleranceKind, PmiDefinition};
 
-    let source = String::from_utf8(
-        include_bytes!("../../../tests/fixtures/ap242_semantic_pmi.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
+    let source = include_str!("../../../tests/fixtures/ap242_semantic_pmi.p21")
     .replace(
         "#12=FLATNESS_TOLERANCE('surface flatness','',#11,#6,#8);",
         "#12=(FAKE_TOLERANCE() FLATNESS_TOLERANCE() GEOMETRIC_TOLERANCE('surface flatness','',#11,#6));",
     );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode complex geometric tolerance with mixin");
+    let result = decode_source(source);
     let tolerance = result
         .ir()
         .model
@@ -618,11 +587,7 @@ fn complex_geometric_tolerance_uses_the_leaf_not_a_tolerance_mixin() {
 fn geometric_tolerance_kind_uses_exact_leaf_and_retains_abstract_base_opaque() {
     use cadmpeg_ir::pmi::{GeometricToleranceKind, PmiDefinition, PmiQuantity};
 
-    let decode = |bytes| {
-        StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode geometric tolerance witness")
-    };
+    let decode = |bytes| decode_source(bytes);
     let canonical = decode(include_bytes!(
         "tests/data/ap03_geometric_tolerance_canonical.p21"
     ));
@@ -669,12 +634,10 @@ fn geometric_tolerance_kind_uses_exact_leaf_and_retains_abstract_base_opaque() {
                 .count(),
             1
         );
-        assert!(result
-            .ir()
-            .native_unknowns("step")
-            .expect("STEP unknown records")
-            .iter()
-            .any(|record| record.id.as_str() == "step:data:geometric_tolerance#13"));
+        assert!(retains_record(
+            result.ir(),
+            "step:data:geometric_tolerance#13"
+        ));
     }
     assert!(!canonical
         .report()
@@ -693,16 +656,11 @@ fn supported_geometric_tolerance_kinds_emit_matching_leaf_entities() {
     use cadmpeg_ir::ids::PmiId;
     use cadmpeg_ir::pmi::{GeometricToleranceKind, PmiDefinition};
 
-    let base = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!(
-                "../../../tests/fixtures/ap242_semantic_pmi.p21"
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode geometric tolerance template")
-        .into_parts()
-        .0;
+    let base = decode_source(include_bytes!(
+        "../../../tests/fixtures/ap242_semantic_pmi.p21"
+    ))
+    .into_parts()
+    .0;
     let template = base
         .model
         .pmi
@@ -804,15 +762,7 @@ fn supported_geometric_tolerance_kinds_emit_matching_leaf_entities() {
         modifiers.clear();
         ir.model.pmi.push(annotation);
 
-        let mut output = Vec::new();
-        write_step(
-            &ir,
-            &mut output,
-            StepSchema::Ap242Edition3,
-            &StepWriteOptions::default(),
-        )
-        .expect("write geometric tolerance leaf");
-        let output = String::from_utf8(output).expect("STEP output is UTF-8");
+        let output = written_step(&ir, StepSchema::Ap242Edition3).0;
         assert!(output.contains(entity), "kind {ordinal} emitted:\n{output}");
     }
 }
@@ -821,11 +771,7 @@ fn supported_geometric_tolerance_kinds_emit_matching_leaf_entities() {
 fn annotation_text_requires_one_reachable_carrier() {
     use cadmpeg_ir::pmi::PmiDefinition;
 
-    let decode = |bytes: &[u8]| {
-        StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode annotation text witness")
-    };
+    let decode = |bytes: &[u8]| decode_source(bytes);
     let single = decode(include_bytes!("tests/data/ap04_single_text.p21"));
     let PmiDefinition::Presentation(presentation) = &single.ir().model.pmi[0].definition else {
         panic!("single text annotation has the wrong definition")
@@ -837,12 +783,7 @@ fn annotation_text_requires_one_reachable_carrier() {
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::PresentationAnnotationTextUnordered.kind()));
-    assert!(!single
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown records")
-        .iter()
-        .any(|record| record.id.as_str().ends_with("#1")));
+    assert!(!retains_record_number(single.ir(), 1));
 
     let first = decode(include_bytes!("tests/data/ap04_composite_text_first.p21"));
     let reordered = decode(include_bytes!(
@@ -854,19 +795,14 @@ fn annotation_text_requires_one_reachable_carrier() {
         };
         let text = &presentation.text;
         assert!(text.is_none());
-        assert!(result.report().losses.iter().any(|loss| {
-            loss.code == StepLossCode::PresentationAnnotationTextUnordered.kind()
-                && loss.message.contains("2 reachable text carriers")
-        }));
-        let unknowns = result
-            .ir()
-            .native_unknowns("step")
-            .expect("STEP unknown records");
+        assert!(has_loss(
+            &result.report().losses,
+            StepLossCode::PresentationAnnotationTextUnordered.kind(),
+            &["2 reachable text carriers"]
+        ));
         for id in [1, 2, 3] {
             assert!(
-                unknowns
-                    .iter()
-                    .any(|record| record.id.as_str().ends_with(&format!("#{id}"))),
+                retains_record_number(result.ir(), id),
                 "ambiguous text carrier #{id} was not retained"
             );
         }
@@ -877,11 +813,7 @@ fn annotation_text_requires_one_reachable_carrier() {
 fn composite_presentation_placement_does_not_depend_on_set_order() {
     use cadmpeg_ir::pmi::PmiDefinition;
 
-    let decode = |bytes: &[u8]| {
-        StepCodec::default()
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode composite placement witness")
-    };
+    let decode = |bytes: &[u8]| decode_source(bytes);
     let first = decode(include_bytes!(
         "tests/data/ap12_composite_placement_first.p21"
     ));
@@ -896,19 +828,14 @@ fn composite_presentation_placement_does_not_depend_on_set_order() {
         let placement = presentation.at_transform();
         assert!(text.is_none());
         assert!(placement.is_none());
-        assert!(result.report().losses.iter().any(|loss| {
-            loss.code == StepLossCode::PresentationAnnotationPlacementAmbiguous.kind()
-                && loss.message.contains("2 reachable placement carriers")
-        }));
-        let unknowns = result
-            .ir()
-            .native_unknowns("step")
-            .expect("STEP unknown records");
+        assert!(has_loss(
+            &result.report().losses,
+            StepLossCode::PresentationAnnotationPlacementAmbiguous.kind(),
+            &["2 reachable placement carriers"]
+        ));
         for id in [11, 12, 13] {
             assert!(
-                unknowns
-                    .iter()
-                    .any(|record| record.id.as_str().ends_with(&format!("#{id}"))),
+                retains_record_number(result.ir(), id),
                 "ambiguous presentation carrier #{id} was not retained"
             );
         }
@@ -921,14 +848,9 @@ fn associated_curve_placement_does_not_create_presentation_ambiguity() {
 
     const EPS_PLACEMENT_COORDINATE: f64 = 1.0e-12;
 
-    let result = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!(
-                "tests/data/ap12_associated_curve_placement.p21"
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode associated-curve placement witness");
+    let result = decode_source(include_bytes!(
+        "tests/data/ap12_associated_curve_placement.p21"
+    ));
     let PmiDefinition::Presentation(presentation) = &result.ir().model.pmi[0].definition else {
         panic!("associated-curve annotation has the wrong definition")
     };
@@ -954,17 +876,11 @@ fn associated_curve_placement_does_not_create_presentation_ambiguity() {
 fn coaxiality_tolerance_decodes_and_writes_as_a_native_leaf() {
     use cadmpeg_ir::pmi::{GeometricToleranceKind, PmiDefinition};
 
-    let source = String::from_utf8(
-        include_bytes!("../../../tests/fixtures/ap242_semantic_pmi.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
-    .replace(
+    let source = include_str!("../../../tests/fixtures/ap242_semantic_pmi.p21").replace(
         "#12=FLATNESS_TOLERANCE('surface flatness','',#11,#6,#8);",
         "#12=COAXIALITY_TOLERANCE('coaxiality','',#11,#6,#8);",
     );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode coaxiality tolerance");
+    let result = decode_source(source);
     let tolerance = result
         .ir()
         .model
@@ -979,34 +895,20 @@ fn coaxiality_tolerance_decodes_and_writes_as_a_native_leaf() {
             ..
         }
     ));
-    let mut output = Vec::new();
-    write_step(
-        result.ir(),
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write coaxiality tolerance");
-    assert!(String::from_utf8(output)
-        .expect("STEP output is UTF-8")
-        .contains("COAXIALITY_TOLERANCE"));
+    let output = written_step(result.ir(), StepSchema::Ap242Edition3).0;
+    assert!(output.contains("COAXIALITY_TOLERANCE"));
 }
 
 #[test]
 fn complex_geometric_tolerance_links_its_inherited_datum_system() {
     use cadmpeg_ir::pmi::{GeometricToleranceKind, PmiDefinition};
 
-    let source = String::from_utf8(
-        include_bytes!("../../../tests/fixtures/ap242_semantic_pmi.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
+    let source = include_str!("../../../tests/fixtures/ap242_semantic_pmi.p21")
     .replace(
         "#12=FLATNESS_TOLERANCE('surface flatness','',#11,#6,#8);",
         "#12=(GEOMETRIC_TOLERANCE('surface flatness','',#11,#6) GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE((#8)) GEOMETRIC_TOLERANCE_WITH_MODIFIERS((.MAXIMUM_MATERIAL_REQUIREMENT.,.FREE_STATE.)) FLATNESS_TOLERANCE());",
     );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode complex geometric tolerance datum system");
+    let result = decode_source(source);
     let tolerance = result
         .ir()
         .model
@@ -1038,8 +940,7 @@ fn complex_geometric_tolerance_links_its_inherited_datum_system() {
         .pmi
         .iter()
         .any(|annotation| matches!(annotation.definition, PmiDefinition::DatumSystem { .. })));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 
     let mut output = Vec::new();
     let report = crate::export::write_step(
@@ -1056,9 +957,7 @@ fn complex_geometric_tolerance_links_its_inherited_datum_system() {
     let output = String::from_utf8(output).expect("STEP output is UTF-8");
     assert!(output.contains("GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE"));
     assert!(output.contains("GEOMETRIC_TOLERANCE_WITH_MODIFIERS"));
-    let roundtrip = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode written complex geometric tolerance");
+    let roundtrip = decode_source(output);
     let tolerance = roundtrip
         .ir()
         .model
@@ -1081,9 +980,7 @@ pub(crate) fn decode_transfers_ap242_presentation_pmi() {
     use cadmpeg_ir::pmi::PmiDefinition;
 
     let bytes = include_bytes!("../../../tests/fixtures/ap242_presentation_pmi.p21");
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode AP242 presentation PMI");
+    let result = decode_source(bytes);
 
     assert_eq!(result.ir().model.pmi.len(), 1);
     let PmiDefinition::Presentation(presentation) = &result.ir().model.pmi[0].definition else {
@@ -1096,24 +993,14 @@ pub(crate) fn decode_transfers_ap242_presentation_pmi() {
     assert_eq!(transform.rows()[0][3], 10.0);
     assert_eq!(transform.rows()[1][3], 20.0);
     assert_eq!(transform.rows()[2][3], 30.0);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 
-    let mut output = Vec::new();
-    let report = write_step(
-        result.ir(),
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write presentation PMI");
+    let (output, report) = written_step(result.ir(), StepSchema::Ap242Edition3);
     assert!(!report
         .losses
         .iter()
         .any(|loss| loss.message.contains("PMI annotation")));
-    let roundtrip = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode written presentation PMI");
+    let roundtrip = decode_source(output);
     assert_eq!(roundtrip.ir().model.pmi.len(), 1);
     assert!(matches!(
         &roundtrip.ir().model.pmi[0].definition,
@@ -1141,18 +1028,12 @@ fn annotation_occurrence_with_leader_line_visibility_is_transferred() {
         .find(|annotation| annotation.name.as_deref() == Some("hidden placeholder"))
         .expect("placeholder occurrence is presentation PMI");
     assert_eq!(annotation.visible, Some(false));
-    assert!(!result.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::DecodeWarning.kind()
-            && loss
-                .message
-                .contains("INVISIBILITY #2 targets unsupported item #1")
-    }));
-    assert!(!result
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown records")
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:invisibility#2"));
+    assert!(!has_loss(
+        &result.report().losses,
+        StepLossCode::DecodeWarning.kind(),
+        &["INVISIBILITY #2 targets unsupported item #1"]
+    ));
+    assert!(!retains_record(result.ir(), "step:data:invisibility#2"));
 }
 
 #[test]
@@ -1169,30 +1050,21 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;
 ";
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("omit the bounded empty instance and its PMI dependent");
+    let result = decode_source(source);
     let result = EditableDecodeResult::from(result);
     assert!(result.ir().model.pmi.is_empty());
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
-            && loss.message.contains("expected name")
-    }));
-    let retained = result
-        .ir()
-        .native_unknowns("step")
-        .expect("retained source");
-    for bytes in [
-        b"#5=();".as_slice(),
-        b"#10=ANNOTATION_OCCURRENCE('',(),#5);",
-    ] {
-        assert!(retained.iter().any(|record| {
-            result
-                .source_fidelity()
-                .retained_record(record.id.as_str())
-                .is_some_and(|source| source.data() == Some(bytes))
-        }));
-    }
+    assert!(has_loss(
+        &result.report().losses,
+        cadmpeg_ir::unknown::part::record_unreadable_kind(),
+        &["expected name"]
+    ));
+    assert_retains_source(
+        &result,
+        &[
+            b"#5=();".as_slice(),
+            b"#10=ANNOTATION_OCCURRENCE('',(),#5);",
+        ],
+    );
 }
 
 #[test]
@@ -1291,16 +1163,11 @@ pub(crate) fn ap242_dimension_kinds_emit_concrete_schema_entities() {
         GeometricToleranceKind, PmiDefinition, PmiDimensionKind as DimensionKind,
     };
 
-    let mut ir = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!(
-                "../../../tests/fixtures/ap242_semantic_pmi.p21"
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode semantic PMI")
-        .into_parts()
-        .0;
+    let mut ir = decode_source(include_bytes!(
+        "../../../tests/fixtures/ap242_semantic_pmi.p21"
+    ))
+    .into_parts()
+    .0;
     let template = ir
         .model
         .pmi
@@ -1353,22 +1220,15 @@ pub(crate) fn ap242_dimension_kinds_emit_concrete_schema_entities() {
     };
     ir.model.pmi.push(unsupported);
 
-    let mut output = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write dimensions");
-    let text = String::from_utf8(output.clone()).unwrap();
+    let (text, report) = written_step(&ir, StepSchema::Ap242Edition3);
     assert!(!text.contains("DIAMETER_SIZE"));
     assert!(!text.contains("RADIUS_SIZE"));
     assert!(!text.contains(" = GEOMETRIC_TOLERANCE("));
     assert!(text.contains(",'diameter')"));
     assert!(text.contains(",'radius')"));
     let (exchange, diagnostics) =
-        crate::test_support::with_service_context(&output, crate::parse::parse_inner).unwrap();
+        crate::test_support::with_service_context(text.as_bytes(), crate::parse::parse_inner)
+            .unwrap();
     assert!(diagnostics.is_empty());
     let location = exchange
         .records()
@@ -1395,16 +1255,11 @@ pub(crate) fn common_datum_compartment_round_trips_as_one_precedence() {
     use cadmpeg_ir::ids::PmiId;
     use cadmpeg_ir::pmi::{DatumReference, PmiDefinition};
 
-    let mut ir = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!(
-                "../../../tests/fixtures/ap242_semantic_pmi.p21"
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode semantic PMI")
-        .into_parts()
-        .0;
+    let mut ir = decode_source(include_bytes!(
+        "../../../tests/fixtures/ap242_semantic_pmi.p21"
+    ))
+    .into_parts()
+    .0;
     let datum_a = ir
         .model
         .pmi
@@ -1440,21 +1295,11 @@ pub(crate) fn common_datum_compartment_round_trips_as_one_precedence() {
             modifiers: vec![cadmpeg_ir::pmi::modifiers::DatumModifier::LeastMaterialRequirement],
         },
     ];
-    let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(&ir);
 
-    let mut output = Vec::new();
-    write_step(
-        &ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write common datum");
-    assert!(String::from_utf8_lossy(&output).contains("COMMON_DATUM_LIST(("));
-    let roundtrip = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode common datum");
+    let output = written_step(&ir, StepSchema::Ap242Edition3).0;
+    assert!(output.contains("COMMON_DATUM_LIST(("));
+    let roundtrip = decode_source(output);
     assert!(roundtrip.ir().model.pmi.iter().any(|annotation| matches!(
         &annotation.definition,
         PmiDefinition::DatumSystem { references }
@@ -1553,22 +1398,12 @@ fn complex_datum_names_use_the_inherited_shape_aspect_name() {
 fn complex_datum_reads_identification_from_its_named_partial() {
     use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
 
-    let canonical = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!(
-                "tests/data/ap01_complex_datum_canonical.p21"
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode canonical complex datum");
-    let reordered = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!(
-                "tests/data/ap01_complex_datum_reordered.p21"
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode reordered complex datum");
+    let canonical = decode_source(include_bytes!(
+        "tests/data/ap01_complex_datum_canonical.p21"
+    ));
+    let reordered = decode_source(include_bytes!(
+        "tests/data/ap01_complex_datum_reordered.p21"
+    ));
 
     let datum = canonical
         .ir()
@@ -1674,7 +1509,9 @@ fn simple_datum_referenced_tolerance_links_its_datum_system() {
     ));
 }
 
+use crate::test_support::exchange::{decode_source, written_step};
 use crate::test_support::pmi_limits::LIMIT_DIMENSION;
+use crate::test_support::{assert_valid, reports_loss, retains_record};
 
 fn limit_dimension(result: &cadmpeg_ir::codec::DecodeResult) -> (f64, f64, f64) {
     use cadmpeg_ir::design::parameter::Tolerance;
@@ -1762,15 +1599,12 @@ fn geometric_item_usage_adds_typed_topology_targets_to_pmi() {
     const EPS_POINT_COORDINATE: f64 = 1.0e-12;
 
     let source =
-        String::from_utf8(include_bytes!("../../../tests/fixtures/ap203_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
+        include_str!("../../../tests/fixtures/ap203_sheet.p21")
             .replace(
                 "ENDSEC;\nEND-ISO-10303-21;",
                 "#38=PRODUCT_DEFINITION_SHAPE('PMI shape','',$);\n#39=SHAPE_ASPECT('dimension feature','',#38,.T.);\n#40=SHAPE_ASPECT('geometric feature','',#38,.T.);\n#41=DIMENSIONAL_SIZE(#39,'diameter');\n#42=SHAPE_ASPECT_RELATIONSHIP('','',#39,#40);\n#43=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#40,#32,#29);\n#44=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#39,#32,#6);\n#45=DATUM_TARGET('datum target','circle',#38,.F.,'A');\n#46=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#45,#32,#29);\n#47=SHAPE_ASPECT('datum basis','DATUM TARGET',#38,.T.);\n#48=FEATURE_FOR_DATUM_TARGET_RELATIONSHIP('','',#47,#45);\n#49=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#47,#32,#29);\n#50=CARTESIAN_POINT('isolated PMI point',(1.,2.,3.));\n#51=SHAPE_ASPECT('point feature','',#38,.T.);\n#52=DIMENSIONAL_SIZE(#51,'point dimension');\n#53=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#51,#32,#50);\n#54=SHAPE_ASPECT('curve feature','',#38,.T.);\n#55=DIMENSIONAL_SIZE(#54,'curve dimension');\n#56=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#54,#32,#16);\n#1000=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n#1001=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(12.0),#1000);\n#1002=SHAPE_DIMENSION_REPRESENTATION('nominal',(#1001),$);\n#1003=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#41,#1002);\n#1004=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#52,#1002);\n#1005=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#55,#1002);\nENDSEC;\nEND-ISO-10303-21;",
             );
-    let result = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode geometric item usage");
+    let result = decode_source(source);
     let dimension = result
         .ir()
         .model
@@ -1869,25 +1703,16 @@ fn geometric_item_usage_adds_typed_topology_targets_to_pmi() {
         .into()
     ));
 
-    let mut output = Vec::new();
-    let report = write_step(
-        result.ir(),
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write geometric item usage");
+    let (output, report) = written_step(result.ir(), StepSchema::Ap242Edition3);
     assert!(!report
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::PmiAnnotationNotWritten.kind()));
-    let output_text = String::from_utf8_lossy(&output);
+    let output_text = &output;
     assert!(output_text.contains("GEOMETRIC_ITEM_SPECIFIC_USAGE"));
     assert!(output_text.contains("DATUM_TARGET("));
     assert!(output_text.contains("FEATURE_FOR_DATUM_TARGET_RELATIONSHIP"));
-    let roundtrip = StepCodec::default()
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode written geometric item usage");
+    let roundtrip = decode_source(output);
     let roundtripped_dimension = roundtrip
         .ir()
         .model
@@ -1964,25 +1789,18 @@ fn nonfinite_pmi_placement_omits_records_and_retains_source() {
     let result = EditableDecodeResult::from(result);
     assert!(result.ir().geometry.points.is_empty());
     assert!(result.ir().model.pmi.is_empty());
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-            && loss.message.contains("finite binary64 range")
-    }));
-    let retained = result
-        .ir()
-        .native_unknowns("step")
-        .expect("retained source");
-    for bytes in [
-        b"#1=CARTESIAN_POINT('',(1E400,0.,0.));".as_slice(),
-        b"#4=AXIS2_PLACEMENT_3D('text placement',#1,#2,#3);",
-        b"#5=TEXT_LITERAL_WITH_ASSOCIATED_CURVES('note',#4,'left',.RIGHT.,$,());",
-        b"#6=ANNOTATION_TEXT_OCCURRENCE('annotation',(),#5);",
-    ] {
-        assert!(retained.iter().any(|record| {
-            result
-                .source_fidelity()
-                .retained_record(record.id.as_str())
-                .is_some_and(|source| source.data() == Some(bytes))
-        }));
-    }
+    assert!(has_loss(
+        &result.report().losses,
+        cadmpeg_ir::unknown::part::record_undecoded_kind(),
+        &["finite binary64 range"]
+    ));
+    assert_retains_source(
+        &result,
+        &[
+            b"#1=CARTESIAN_POINT('',(1E400,0.,0.));".as_slice(),
+            b"#4=AXIS2_PLACEMENT_3D('text placement',#1,#2,#3);",
+            b"#5=TEXT_LITERAL_WITH_ASSOCIATED_CURVES('note',#4,'left',.RIGHT.,$,());",
+            b"#6=ANNOTATION_TEXT_OCCURRENCE('annotation',(),#5);",
+        ],
+    );
 }

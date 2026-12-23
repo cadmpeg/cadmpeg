@@ -67,20 +67,6 @@ pub(crate) fn properties() -> Vec<PmDcFeatureProperty> {
     .collect()
 }
 
-fn edit_property(
-    record: &mut PmDcFeatureProperty,
-    edit: impl FnOnce(&mut crate::feature::PmDcFeaturePropertyPayload),
-) {
-    let mut payload = (**record).clone();
-    edit(&mut payload);
-    *record = Located::new(
-        payload,
-        record.identity.type_id.clone(),
-        record.identity.segment_token.clone(),
-        record.identity.record_ordinal,
-    );
-}
-
 fn reason(source: &PmDcFeature, properties: &[PmDcFeatureProperty]) -> NativeReason {
     admission(source, |ordinal| {
         properties
@@ -107,7 +93,7 @@ fn coil_refusals_pin_the_loss_code_and_first_unresolved_operand() {
         0,
     );
     let mut operation = properties();
-    edit_property(&mut operation[0], |payload| {
+    operation[0].edit(|payload| {
         payload.kind = PmDcFeaturePropertyKind::Enumeration {
             family: PmDcFeatureEnumFamily::PartOperation,
             type_value: 5,
@@ -188,7 +174,7 @@ fn coil_prefix_checks_record_identity_type_version_and_controls() {
                 0 => properties[slot].identity.segment_token = cadmpeg_ir::identity_key!("other"),
                 1 => properties[slot].identity.record_ordinal += 10,
                 2 => properties[slot].identity.type_id = RecordTypeId::from_bytes([0x42; 16]),
-                _ => edit_property(&mut properties[slot], |payload| {
+                _ => properties[slot].edit(|payload| {
                     payload.save_version_major += 1;
                 }),
             }
@@ -204,7 +190,7 @@ fn coil_prefix_checks_record_identity_type_version_and_controls() {
     }
     for state in [0, 1] {
         let mut properties = properties();
-        edit_property(&mut properties[2], |payload| {
+        properties[2].edit(|payload| {
             let PmDcFeaturePropertyKind::WorkAxis { state: actual, .. } = &mut payload.kind else {
                 panic!("axis")
             };
@@ -214,7 +200,7 @@ fn coil_prefix_checks_record_identity_type_version_and_controls() {
     }
     for change in 0..8 {
         let mut properties = properties();
-        edit_property(&mut properties[2], |payload| {
+        properties[2].edit(|payload| {
             let PmDcFeaturePropertyKind::WorkAxis {
                 entity_flags,
                 values,
@@ -324,7 +310,7 @@ fn coil_prefix_checks_reference_qualifiers_and_parameter_forms() {
             );
         }
         let mut properties = properties();
-        edit_property(&mut properties[slot], |payload| {
+        properties[slot].edit(|payload| {
             payload.kind = PmDcFeaturePropertyKind::Boolean {
                 name: String::new(),
                 name_value: 0,
@@ -349,7 +335,7 @@ fn coil_prefix_checks_reference_qualifiers_and_parameter_forms() {
         (PmDcFeatureEnumFamily::PartOperation, 5, 4),
     ] {
         let mut properties = properties();
-        edit_property(&mut properties[0], |payload| {
+        properties[0].edit(|payload| {
             payload.kind = PmDcFeaturePropertyKind::Enumeration {
                 family,
                 type_value,
@@ -391,7 +377,7 @@ fn coil_prefix_checks_patch_marker_count_and_member_references() {
             packed.into_iter().map(PmDcReference::from_packed).collect(),
         )
         .expect("patch");
-        edit_property(&mut properties[1], |payload| {
+        properties[1].edit(|payload| {
             payload.kind = PmDcFeaturePropertyKind::References {
                 family: PmDcFeatureReferenceFamily::BoundaryPatch,
                 items,

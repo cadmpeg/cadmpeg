@@ -3,30 +3,18 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::analytic::CircleCurve;
-use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::geometry::Curve;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 
+use crate::test_support::circle_curve;
 use crate::topology::{HalfEdgeId, Side};
 
-fn circle_curve(id: u32, range: Option<[f64; 2]>) -> Curve {
+fn unit_circle_curve(id: u32, range: Option<[f64; 2]>) -> Curve {
     Curve {
-        id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("curve id"),
         parameter_range: range.map(|range| {
             IncreasingParameterInterval::new(range).expect("increasing parameter range")
         }),
-        source_object: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            CircleCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-            )
-            .expect("unit circle"),
-        )),
+        ..circle_curve(id, [0.0, 0.0, 0.0], 1.0, [1.0, 0.0, 0.0])
     }
 }
 
@@ -47,10 +35,10 @@ fn complementary_semicircle_range_is_proved_from_partner() {
         ],
     ));
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(circle_curve(10, None));
+    ir.geometry.curves.push(unit_circle_curve(10, None));
     ir.geometry
         .curves
-        .push(circle_curve(11, Some([0.0, std::f64::consts::PI])));
+        .push(unit_circle_curve(11, Some([0.0, std::f64::consts::PI])));
     let model_curves = crate::decode::uniqueness::NumberedIdentityPositions::new(
         ir.geometry.curves.iter().map(|curve| curve.id.as_str()),
         "creo:visibgeom:curve#",

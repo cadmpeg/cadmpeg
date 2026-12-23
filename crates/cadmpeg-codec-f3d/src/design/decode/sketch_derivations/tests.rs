@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::optional_reference;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{
@@ -22,13 +23,7 @@ fn header(out: &mut Vec<u8>, class_tag: &str, record_index: u32) {
 
 /// A local reference to `target`, inline-typed with `guid` when given.
 fn reference(out: &mut Vec<u8>, target: u32, guid: Option<&str>) {
-    out.push(1);
-    out.extend_from_slice(&u64::from(target).to_le_bytes());
-    if let Some(guid) = guid {
-        out.extend_from_slice(&36u32.to_le_bytes());
-        out.extend_from_slice(guid.as_bytes());
-    }
-    out.extend_from_slice(&[0; 2]);
+    optional_reference(out, u64::from(target), guid);
 }
 
 /// The form of a synthetic derivation record.

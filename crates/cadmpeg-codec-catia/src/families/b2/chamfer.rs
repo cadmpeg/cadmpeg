@@ -19,19 +19,17 @@ pub(crate) struct B2Chamfer {
 
 pub(crate) fn records(bytes: &[u8]) -> Vec<B2Chamfer> {
     let mut records = Vec::new();
-    let Some(last) = bytes.len().checked_sub(5) else {
+    let (Some(last), Some(classes)) = (bytes.len().checked_sub(5), bytes.get(2..)) else {
         return records;
     };
-    for pos in 0..last {
+    for pos in memchr::memchr_iter(0x3b, classes).take_while(|pos| *pos < last) {
         let Some(width) = bytes[pos]
             .checked_sub(0xb1)
             .filter(|width| (1..=3).contains(width))
         else {
             continue;
         };
-        if !matches!(bytes.get(pos + 1), Some(0x03 | 0x13 | 0x83))
-            || bytes.get(pos + 2) != Some(&0x3b)
-        {
+        if !matches!(bytes.get(pos + 1), Some(0x03 | 0x13 | 0x83)) {
             continue;
         }
         let start = pos + 4 + usize::from(width);
@@ -163,6 +161,7 @@ pub(crate) fn parameter_positions(
     let result_class = match construction.parameters.result_kind {
         ChamferResultKind::Cone => 0x29,
         ChamferResultKind::Plane => 0x27,
+        ChamferResultKind::Ruled => return output,
     };
     if !records_are_contiguous(window)
         || window
