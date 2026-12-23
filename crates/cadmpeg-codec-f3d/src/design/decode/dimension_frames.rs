@@ -10,6 +10,7 @@ use crate::design::construction_recipe_family_name_len;
 use crate::design::decode::meta::{
     asset_settings_registration, decode_types, stream_types_by_class_tag, AssetSettingsRegistration,
 };
+use crate::design::decode::scopes::position::has_no_references;
 use crate::design::decode::text::design_record_id;
 use crate::ids::native_stream;
 use crate::layout::design_parameter_wide_expression_trailer as wide_trailer;
@@ -2195,21 +2196,19 @@ fn companion_interval_passes(parameter: &DesignParameter) -> bool {
         && parameter.expression_trailer_length() == Some(u64_from_index(wide_trailer::LEN))
 }
 
-/// Whether the record of `scope` ends a companion interval. A Position scope
-/// without ordered references does not (f3d-open-items.md DR-4471).
-fn ends_companion_interval(scope: &DesignParameterScope) -> bool {
-    scope.kind().as_str() != super::scopes::position::KIND || !scope.reference_members().is_empty()
-}
-
 /// Record offsets that end the byte interval a parameter companion owns,
 /// indexed by stream.
 pub(crate) struct CompanionBounds<'a> {
     /// Scope record index of the first owner with each (stream, record index).
     owner_scopes: HashMap<(&'a str, u32), u32>,
-    /// Sorted offsets of owner, parameter and scope records.
+    /// Sorted offsets of owner and parameter records, and of the scope records
+    /// that are not in `passed_scopes`.
     record_offsets: HashMap<&'a str, Vec<usize>>,
     /// Offsets of the parameters that a companion interval passes.
     passed_parameters: HashMap<&'a str, HashSet<usize>>,
+    /// Offsets of the Position scopes without ordered references, which every
+    /// interval passes (f3d-open-items.md DR-4471).
+    passed_scopes: HashMap<&'a str, HashSet<usize>>,
     /// Record headers that a scope lists as a reference member, sorted by
     /// offset.
     member_headers: HashMap<&'a str, Vec<(usize, MemberOf)>>,
@@ -2249,7 +2248,7 @@ impl<'a> CompanionBounds<'a> {
             .chain(
                 scopes
                     .iter()
-                    .filter(|scope| ends_companion_interval(scope))
+                    .filter(|scope| !has_no_references(scope))
                     .map(|scope| (scope.id.as_str(), scope.byte_offset())),
             )
         {
@@ -2259,6 +2258,15 @@ impl<'a> CompanionBounds<'a> {
         }
         for offsets in record_offsets.values_mut() {
             offsets.sort_unstable();
+        }
+        let mut passed_scopes = HashMap::<_, HashSet<usize>>::new();
+        for scope in scopes.iter().filter(|scope| has_no_references(scope)) {
+            if let (Some(stream), Ok(offset)) = (
+                native_stream(&scope.id),
+                usize::try_from(scope.byte_offset()),
+            ) {
+                passed_scopes.entry(stream).or_default().insert(offset);
+            }
         }
         let mut member_of = HashMap::new();
         for scope in scopes {
@@ -2295,12 +2303,13 @@ impl<'a> CompanionBounds<'a> {
             owner_scopes,
             record_offsets,
             passed_parameters,
+            passed_scopes,
             member_headers,
         }
     }
 
-    /// The bytes after `byte_offset` up to the next owner,
-    /// parameter, or scope record of `stream`.
+    /// The bytes after `byte_offset` up to the next owner, parameter, or scope
+    /// record of `stream`, past the scopes of `passed_scopes`.
     pub(crate) fn after_record(&self, stream: &str, byte_offset: u64) -> Option<(usize, usize)> {
         let offsets = self.record_offsets.get(stream)?;
         let next = offsets.partition_point(|&offset| u64_from_index(offset) <= byte_offset);
@@ -2311,7 +2320,7 @@ impl<'a> CompanionBounds<'a> {
     /// The byte interval `companion` owns: from its payload to the next owner,
     /// parameter, or scope record, or to the next reference member of a scope
     /// other than the companion's owning scope. The interval passes the
-    /// parameters of `passed_parameters`.
+    /// parameters of `passed_parameters` and the scopes of `passed_scopes`.
     pub(super) fn interval(
         &self,
         companion: &DesignParameterCompanion,
@@ -2356,8 +2365,27 @@ impl<'a> CompanionBounds<'a> {
         companion: &DesignParameterCompanion,
         stream_length: usize,
     ) -> bool {
+        self.interval_passes(&self.passed_parameters, companion, stream_length)
+    }
+
+    /// Whether the interval of `companion` passes a Position scope without
+    /// ordered references.
+    pub(super) fn interval_passes_a_position(
+        &self,
+        companion: &DesignParameterCompanion,
+        stream_length: usize,
+    ) -> bool {
+        self.interval_passes(&self.passed_scopes, companion, stream_length)
+    }
+
+    fn interval_passes(
+        &self,
+        passed: &HashMap<&'a str, HashSet<usize>>,
+        companion: &DesignParameterCompanion,
+        stream_length: usize,
+    ) -> bool {
         native_stream(companion.id())
-            .and_then(|stream| self.passed_parameters.get(stream))
+            .and_then(|stream| passed.get(stream))
             .zip(self.interval(companion, stream_length))
             .is_some_and(|(passed, (start, end))| {
                 passed.iter().any(|offset| (start..end).contains(offset))

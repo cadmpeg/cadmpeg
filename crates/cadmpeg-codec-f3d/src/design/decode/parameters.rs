@@ -2395,6 +2395,31 @@ pub(crate) fn companions_past_a_parameter<S: std::hash::BuildHasher>(
     companions: &[DesignParameterCompanion],
     inputs: &ParameterCompanionInputs<'_, S>,
 ) -> std::collections::BTreeMap<String, usize> {
+    companions_past(
+        companions,
+        inputs,
+        CompanionBounds::interval_passes_a_parameter,
+    )
+}
+
+/// The number of companions of each stream scope whose interval passes a
+/// Position scope without ordered references (f3d-open-items.md DR-4471).
+pub(crate) fn companions_past_a_position<S: std::hash::BuildHasher>(
+    companions: &[DesignParameterCompanion],
+    inputs: &ParameterCompanionInputs<'_, S>,
+) -> std::collections::BTreeMap<String, usize> {
+    companions_past(
+        companions,
+        inputs,
+        CompanionBounds::interval_passes_a_position,
+    )
+}
+
+fn companions_past<S: std::hash::BuildHasher>(
+    companions: &[DesignParameterCompanion],
+    inputs: &ParameterCompanionInputs<'_, S>,
+    passes: impl Fn(&CompanionBounds<'_>, &DesignParameterCompanion, usize) -> bool,
+) -> std::collections::BTreeMap<String, usize> {
     let bounds = CompanionBounds::new(
         inputs.parameters,
         inputs.owners,
@@ -2409,7 +2434,7 @@ pub(crate) fn companions_past_a_parameter<S: std::hash::BuildHasher>(
         if inputs
             .stream_lengths
             .get(stream)
-            .is_some_and(|&length| bounds.interval_passes_a_parameter(companion, length))
+            .is_some_and(|&length| passes(&bounds, companion, length))
         {
             *counts.entry(stream.to_owned()).or_insert(0) += 1;
         }

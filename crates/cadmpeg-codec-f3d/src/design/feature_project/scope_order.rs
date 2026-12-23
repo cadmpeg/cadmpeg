@@ -4,6 +4,7 @@
 use crate::design::feature_project::reverse_normal;
 use crate::design::feature_project::thread_companions;
 
+use crate::design::decode::scopes::position::has_no_references;
 use crate::design::design_feature_family;
 use crate::ids;
 use crate::ids::native_stream;
@@ -49,12 +50,25 @@ pub(crate) fn authored_scope_ordinals_per_stream<'a>(
     Ok(out)
 }
 
+/// The scopes that state an order in a stream without a timeline. A Position
+/// without ordered references does not disturb the order of the other scopes.
+fn without_unlisted_positions<'a>(
+    scopes: &[&'a DesignParameterScope],
+) -> Vec<&'a DesignParameterScope> {
+    scopes
+        .iter()
+        .copied()
+        .filter(|scope| !has_no_references(scope))
+        .collect()
+}
+
 pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     scopes: &[&'a DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
 ) -> Result<ScopeOrder<'a>, CodecError> {
     let mut out = HashMap::new();
     let mut datum_envelopes = HashMap::new();
+    let ordered_without_timeline = without_unlisted_positions(scopes);
     let Some(first_scope) = scopes.first().copied() else {
         return Ok(ScopeOrder::default());
     };
@@ -101,6 +115,10 @@ pub(crate) fn authored_scope_ordinals_for_stream<'a>(
     }
     stream_timelines.sort_by_key(|left| left.source_ordinal);
     if stream_timelines.is_empty() {
+        let scopes = ordered_without_timeline.as_slice();
+        let Some(first_scope) = scopes.first().copied() else {
+            return Ok(ScopeOrder::default());
+        };
         let first_family = design_feature_family(&first_scope.kind());
         let homogeneous = scopes.iter().all(|scope| {
             first_family.map_or_else(

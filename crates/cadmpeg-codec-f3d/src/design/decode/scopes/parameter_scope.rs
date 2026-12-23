@@ -1639,7 +1639,8 @@ pub(crate) fn has_duplicate_scope_keys(scopes: &[DesignParameterScope]) -> bool 
 /// companion suppression flag, it takes the flags of the latest earlier
 /// envelope that stores them before its own start. Groups are resolved in record order,
 /// so their notes and the first unresolved group are the same on every decode.
-/// An unresolved group remains an error.
+/// An unresolved group remains an error, except that its Position envelopes
+/// without ordered references are not decoded and leave the choice to the rest.
 pub(crate) fn admit_history_bound_scope_variants(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scopes: &mut Vec<DesignParameterScope>,
@@ -1773,9 +1774,25 @@ pub(crate) fn admit_history_bound_scope_variants(
                 later
             }
             _ => {
-                return Err(CodecError::Malformed(
-                    "Design scope record identity has unresolved duplicate envelopes".into(),
+                let mut others = indices
+                    .iter()
+                    .copied()
+                    .filter(|index| !super::position::has_no_references(&scopes[*index]));
+                let other = others.next();
+                let left_out = indices.len() - usize::from(other.is_some());
+                if others.next().is_some() || left_out == 0 {
+                    return Err(CodecError::Malformed(
+                        "Design scope record identity has unresolved duplicate envelopes".into(),
+                    ));
+                }
+                superseded.tail_flags.push(format!(
+                    "{left_out} duplicate envelope(s) of Position record {} without ordered references were not decoded: no envelope is selected.",
+                    scopes[*first].record_index
                 ));
+                for index in indices {
+                    admitted[*index] = Some(*index) == other;
+                }
+                continue;
             }
         };
         for index in indices {
@@ -1896,7 +1913,7 @@ pub(crate) struct SupersededScopeEnvelopes {
     /// effective preceding history state.
     pub(crate) primary_indexed: usize,
     /// One note for each record whose envelopes differ only in their tail
-    /// state bytes or lane flags.
+    /// state bytes or lane flags, or whose Position envelopes were not decoded.
     pub(crate) tail_flags: Vec<String>,
 }
 

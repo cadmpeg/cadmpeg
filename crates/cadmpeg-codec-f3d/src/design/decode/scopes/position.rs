@@ -24,6 +24,12 @@ const OPERATION_BASE_TYPE_GUID: &str = "A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB";
 pub(crate) const KIND: &str = "Position";
 pub(super) const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
+/// Whether `scope` is a Position with an empty ordered-reference table. Its
+/// record bounds no other record and has no place without a timeline.
+pub(crate) fn has_no_references(scope: &DesignParameterScope) -> bool {
+    scope.kind().as_str() == KIND && scope.reference_members().is_empty()
+}
+
 pub(super) fn registered(
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,

@@ -2924,6 +2924,14 @@ fn extend_related_design_records(
             "{count} parameter companion(s) in {stream} keep the records after a parameter with the null owner in their payload (f3d-open-items.md DR-4322)."
         )));
     }
+    for (stream, count) in crate::design::decode::parameters::companions_past_a_position(
+        &design.design_parameter_companions,
+        &companion_inputs,
+    ) {
+        profile_losses.push(F3dLossCode::ParameterCompanionPayloadAssumed.note(format!(
+            "{count} parameter companion(s) in {stream} keep the records after a Position scope without ordered references in their payload (f3d-open-items.md DR-4471)."
+        )));
+    }
     design.design_parameter_companions =
         crate::design::decode::parameters::bind_parameter_companion_payloads(
             std::mem::take(&mut design.design_parameter_companions),

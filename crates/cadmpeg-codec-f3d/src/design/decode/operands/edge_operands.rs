@@ -6,6 +6,7 @@ use super::recipe_operands::{parse_edge_operand, parse_vertex_recipe};
 use crate::container::ContainerScan;
 use crate::design::decode::dimension_frames::bind_recipe_reference_candidates;
 use crate::design::decode::record::{recover, DesignRecord};
+use crate::design::decode::scopes::position::has_no_references;
 use crate::design::decode::text::design_record_id;
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::ids::native_stream;
@@ -24,6 +25,31 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::Cause;
 use std::collections::{HashMap, HashSet};
+
+/// The sorted offsets of the records of each stream that end the operand of a
+/// terminal group member. A Position without ordered references does not.
+fn bounding_offsets<'a>(
+    headers: &'a [DesignRecordHeader],
+    scopes: &'a [DesignParameterScope],
+) -> HashMap<&'a str, Vec<u64>> {
+    let passed: HashSet<_> = scopes
+        .iter()
+        .filter(|scope| has_no_references(scope))
+        .filter_map(|scope| Some((native_stream(&scope.id)?, scope.byte_offset())))
+        .collect();
+    let mut offsets: HashMap<&str, Vec<u64>> = HashMap::new();
+    for header in headers {
+        if let Some(stream) = native_stream(&header.id) {
+            if !passed.contains(&(stream, header.byte_offset)) {
+                offsets.entry(stream).or_default().push(header.byte_offset);
+            }
+        }
+    }
+    for offsets in offsets.values_mut() {
+        offsets.sort_unstable();
+    }
+    offsets
+}
 
 /// Decode edge-recipe operand frames named by edge-selecting feature scopes.
 pub(crate) fn decode_edge_operands(
@@ -73,18 +99,7 @@ pub(crate) fn decode_edge_operands(
             ));
         }
     }
-    let mut stream_offsets: HashMap<&str, Vec<u64>> = HashMap::new();
-    for header in record_headers {
-        if let Some(stream) = native_stream(&header.id) {
-            stream_offsets
-                .entry(stream)
-                .or_default()
-                .push(header.byte_offset);
-        }
-    }
-    for offsets in stream_offsets.values_mut() {
-        offsets.sort_unstable();
-    }
+    let stream_offsets = bounding_offsets(record_headers, scopes);
     let mut out = Vec::new();
     for scope in scopes
         .iter()
@@ -509,4 +524,48 @@ pub(crate) fn decode_edge_identity_operands(
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bounding_offsets;
+    use crate::records::decal::DesignRecordHeader;
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use crate::records::identity::ReferenceRun;
+
+    #[test]
+    fn a_position_without_references_does_not_end_a_terminal_member() {
+        let header = |record_index: u32, byte_offset: u64| DesignRecordHeader {
+            id: format!("f3d:stream:design-record-header#{byte_offset}"),
+            record_index,
+            class_tag: "300".to_owned().try_into().unwrap(),
+            byte_offset,
+        };
+        let headers = [header(3, 900), header(2, 500), header(1, 100)];
+        for (kind, members, expected) in [
+            ("Position", Vec::new(), vec![100, 900]),
+            ("Position", vec![7], vec![100, 500, 900]),
+            ("Extrude", Vec::new(), vec![100, 500, 900]),
+        ] {
+            let mut scope = DesignParameterScope::empty(
+                "f3d:stream:design-parameter-scope#500",
+                DesignFeatureKind::native(kind),
+                2,
+            );
+            scope
+                .try_edit(|draft| {
+                    draft.byte_offset = 500;
+                    draft.reference_count_offset = 509;
+                    draft.reference_members = ReferenceRun::unlocated(members);
+                    draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
+                    draft.layout_fixture_frame();
+                })
+                .unwrap();
+            assert_eq!(
+                bounding_offsets(&headers, &[scope])["f3d:stream"],
+                expected,
+                "{kind}"
+            );
+        }
+    }
 }
