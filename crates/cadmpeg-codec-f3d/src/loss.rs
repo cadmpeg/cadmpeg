@@ -688,12 +688,14 @@ pub(crate) enum F3dLossCode {
     FeatureBaseFeatureSuffixRunOrderAssumed,
     /// A Base Feature whose only body entity suffix no body-map pair names takes the one body that the state after it adds.
     FeatureBaseFeatureStateBodyAssumed,
-    /// The third byte of a compact Fillet flag run is nonzero and is read as padding.
+    /// The third byte of a compact Fillet flag run or the padding of a current Fillet set frame is nonzero and is read as padding.
     FeatureFilletPaddingAssumed,
     /// Stored variable Fillet midpoint pairs are read in increasing edge position.
     FeatureFilletMidpointOrderAssumed,
-    /// The support face of each offset of a two-offset Fillet set, and the byte that reverses them, are read under an assumption.
+    /// The support face of each offset of a two-offset Fillet set without a reversal byte is read under an assumption.
     FeatureFilletOffsetSideAssumed,
+    /// The curvature-continuity flag of a two-offset Fillet set does not state its section.
+    FeatureFilletSetFlagAssumed,
     /// Equal-radius blend edges fill unresolved members in stable-slot order;
     /// the endpoint clauses of the member recipes allow several orders.
     FeatureFilletMemberEdgeOrderAssumed,
@@ -2113,6 +2115,7 @@ impl F3dLossCode {
             Self::FeatureFilletPaddingAssumed => "feature.fillet-padding-assumed",
             Self::FeatureFilletMidpointOrderAssumed => "feature.fillet-midpoint-order-assumed",
             Self::FeatureFilletOffsetSideAssumed => "feature.fillet-offset-side-assumed",
+            Self::FeatureFilletSetFlagAssumed => "feature.fillet-set-flag-assumed",
             Self::FeatureFilletMemberEdgeOrderAssumed => "feature.fillet-member-edge-order-assumed",
             Self::FeatureFilletSetInputUnresolved => "feature.fillet-set-input-unresolved",
             Self::HoleStandardSizingAssumed => "feature.hole-standard-sizing-assumed",
@@ -3101,6 +3104,7 @@ impl F3dLossCode {
             | Self::FeatureFilletMemberEdgeOrderAssumed
             | Self::FeatureFilletMidpointOrderAssumed
             | Self::FeatureFilletOffsetSideAssumed
+            | Self::FeatureFilletSetFlagAssumed
             | Self::FeatureFilletSetInputUnresolved
             | Self::ThreadFullLengthAssumed
             | Self::ThreadModeledFlagAssumed
@@ -3811,6 +3815,7 @@ impl F3dLossCode {
             | Self::FeatureFilletMemberEdgeOrderAssumed
             | Self::FeatureFilletMidpointOrderAssumed
             | Self::FeatureFilletOffsetSideAssumed
+            | Self::FeatureFilletSetFlagAssumed
             | Self::FeatureFilletSetInputUnresolved
             | Self::ThreadFullLengthAssumed
             | Self::ThreadModeledFlagAssumed
@@ -4696,6 +4701,7 @@ mod tests {
                 "feature.fillet-padding-assumed",
                 "feature.fillet-midpoint-order-assumed",
                 "feature.fillet-offset-side-assumed",
+                "feature.fillet-set-flag-assumed",
                 "feature.fillet-member-edge-order-assumed",
                 "feature.fillet-set-input-unresolved",
                 "feature.hole-standard-sizing-assumed",
