@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::records::feature::assembly::DesignAssemblyAlignment;
 use crate::records::feature::motion_link::DesignLinkedRotations;
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::feature::scope_joint::{Operand, OperandContainer};
@@ -102,4 +103,21 @@ fn motion_link_binds_the_projected_revolute_joints_in_record_order() {
         ]
     );
     assert_eq!(coupling.scope, scopes[2].id);
+
+    let [first, second, scope] = scopes;
+    let mut separate = DesignParameterScope::empty(&first.id, DesignFeatureKind::Assemble, 90);
+    let mut alignment = DesignAssemblyAlignment::try_new(0.0, [0.0; 3], Vec::new(), None).unwrap();
+    alignment.joint_reference = Some(Located {
+        value: 23,
+        offset: 0,
+    });
+    if let DesignScopePayloadMut::Assemble(slot) = separate.payload_mut() {
+        *slot = Some(alignment);
+    }
+    joints.remove(coupling_id.as_str());
+    let mut scopes = [separate, second, scope];
+    assert_eq!(project(&scopes, &motions, &paths, &mut joints), (1, 0));
+    joints.remove(coupling_id.as_str());
+    scopes[0].assembly_alignment_mut().unwrap().joint_reference = None;
+    assert_eq!(project(&scopes, &motions, &paths, &mut joints), (0, 1));
 }

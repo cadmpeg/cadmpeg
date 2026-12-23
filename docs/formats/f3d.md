@@ -3316,6 +3316,17 @@ One rotation is a revolute joint and one translation a slider. A rotation with a
 
 A joint record stores, in order: the parent run, the property block, the version fields, and the six slots. The parent run is the presence byte `1`, a u32 count, and that many references, each followed by a u32. Version `3` stores the u32 joint ordinal as its version field, version `4` the ordinal and one byte, and versions `5` and `6` none. A motion record stores, in order: the parent run, the property block, the u32 joint ordinal in version `2`, a u32 count and that many references to child records, one for each filled slot, six bytes in version `2` or four in version `3`, and the six slots. A property of type `StrongRefMetaType` has a reference as its value, and a property of another type eight bytes. A reference in these runs can carry a context token: `u8 1`, the u64 target, `u8 1`, the u64 token, `u8 0`, the LP-ASCII 36 type GUID, and `u8 0`.
 
+After the six slots, a version-5 joint record stores the u32 kind code, one u32, one zero byte, the u32 connector count `2`, and the two connectors. A connector stores an identity flag byte, `0` or `1`, a row-major 4×4 f64 frame when that byte is `0`, a u32 occurrence count, that many references to local occurrence records, and one more reference. The occurrence records of a connector hold the keys of its operand path, one for each key in path order. The list of a root path is empty.
+
+A version-3 `Assemble` scope can reference a joint record at another index than the one before the scope. The scope takes its operand paths, and the motion and limits of that joint record, when all of these conditions hold:
+
+- The joint record has type version 5 and no property, and the occurrence lists of its two connectors are those of the two operand paths of the scope, in connector order. At least one list is not empty.
+- No other `Assemble` or `As-built` scope references the joint record, and the record at the index after it is not such a scope.
+- The two flag bytes of the scope tail are `00 00`, or `01 00` in a suppressed scope.
+- Each path that is not a root path leads through all its keys to a projected occurrence.
+
+Another scope with a joint record at another index is open (DR-250). Its connectors keep their frames without an occurrence, and the decoder reports `assembly.connector-operands-assumed` and `assembly.motion-binding-assumed`.
+
 A freedom entry stores, in order: the lock byte, an LP-UTF16 expression, an f64, a u32 word, the u32 freedom code, and an f64 value. The first f64 is the maximum of a rotation whose limits are enabled, in radians, and π in every other entry. The word is `3` in an entry whose freedom is not driven; the expression is then empty and the value `0`. The word is `2` in an entry whose freedom is driven by the expression, and the value is the driven coordinate in radians or centimetres. The word can also be `1`, with an empty expression and a value (DR-94).
 
 A version-3 motion record of type `8C188F11-5D1B-4E1C-8E87-AF7214CA3C83`
