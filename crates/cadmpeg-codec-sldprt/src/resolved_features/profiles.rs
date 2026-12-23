@@ -140,6 +140,9 @@ pub(crate) struct ExactProfiles {
     face_refs: HashMap<String, Vec<crate::carchive::reader::WalkedFaceReference>>,
     plane_face_refs: HashMap<String, HashMap<usize, Vec<usize>>>,
     end_specs: HashMap<String, Vec<crate::carchive::reader::WalkedEndSpec>>,
+    /// The lists of the edge references of each lane, by the place of their
+    /// marker.
+    edge_refs: HashMap<String, HashMap<u64, Vec<Vec<u32>>>>,
     /// The `moFromEndSpec_c` objects that start at a face, by lane id.
     starts: HashMap<String, Vec<crate::carchive::reader::WalkedStart>>,
     /// The length dimensions that the stream of each lane and its `Config-N` stream measure.
@@ -214,6 +217,20 @@ impl ExactProfiles {
     /// The length dimensions that the streams of the lane `lane` measure.
     pub(crate) fn measured_lengths(&self, lane: &str) -> &[super::setbacks::MeasuredLength] {
         self.measured_lengths.get(lane).map_or(&[], Vec::as_slice)
+    }
+
+    /// Keep the lists of the edge references that the walk of the lane `lane`
+    /// read, each with the place of its marker.
+    pub(crate) fn insert_edge_refs(&mut self, lane: &str, refs: Vec<(usize, Vec<Vec<u32>>)>) {
+        let refs = refs.into_iter();
+        let by_marker = refs.map(|(marker, lists)| (u64_from_index(marker), lists));
+        self.edge_refs.insert(lane.to_owned(), by_marker.collect());
+    }
+
+    /// The lists of the edge reference of the lane `lane` whose marker stands
+    /// at `marker`.
+    pub(crate) fn edge_ref(&self, lane: &str, marker: u64) -> Option<&Vec<Vec<u32>>> {
+        self.edge_refs.get(lane)?.get(&marker)
     }
 
     /// Keep the `moEndSpec_c` objects the walk of the lane `lane` read, in stream order.

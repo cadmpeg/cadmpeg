@@ -272,6 +272,8 @@ fn ended(dimensions: &[(&'static str, &str)], termination: Option<Termination>) 
                 travel: None,
                 start_offset: None,
                 start_face: None,
+                start_entity: None,
+                second: None,
             },
         );
     })
@@ -363,6 +365,8 @@ fn an_extrude_that_starts_off_its_profile_plane_states_no_origin() {
                     travel: None,
                     start_offset: None,
                     start_face: None,
+                    start_entity: None,
+                    second: None,
                 },
             );
         });
@@ -390,6 +394,8 @@ fn an_offset_start_takes_the_side_of_its_dimension_span() {
                         span: Some(span),
                     }),
                     start_face: None,
+                    start_entity: None,
+                    second: None,
                 },
             );
         });
@@ -422,6 +428,8 @@ fn an_offset_start_without_a_span_states_no_origin() {
                     span: None,
                 }),
                 start_face: None,
+                start_entity: None,
+                second: None,
             },
         );
     });
@@ -459,6 +467,8 @@ fn a_face_start_takes_its_face_as_the_origin() {
                     travel: Some([0.0, 0.0, 1.0]),
                     start_offset: None,
                     start_face: face,
+                    start_entity: None,
+                    second: None,
                 },
             );
         })
@@ -521,6 +531,8 @@ fn each_termination_states_its_limit() {
         &[],
         Some(Termination::ToVertex {
             reference: "vertex".into(),
+            entity: None,
+            foreign: None,
             point: None,
         }),
     );
@@ -533,6 +545,8 @@ fn each_termination_states_its_limit() {
         &[],
         Some(Termination::ToVertex {
             reference: "vertex".into(),
+            entity: None,
+            foreign: None,
             point: Some([0.0625, 0.125, 0.5]),
         }),
     );
@@ -551,6 +565,8 @@ fn each_termination_states_its_limit() {
         &[],
         Some(Termination::ToVertex {
             reference: "vertex".into(),
+            entity: None,
+            foreign: None,
             point: Some([0.5, -0.25, 0.125]),
         }),
     );
@@ -863,6 +879,8 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
                     travel: None,
                     start_offset: None,
                     start_face: None,
+                    start_entity: None,
+                    second: None,
                 },
             );
         });
@@ -909,6 +927,8 @@ fn the_flag_sets_the_first_side_of_a_two_direction_cut() {
                     travel: None,
                     start_offset: None,
                     start_face: None,
+                    start_entity: None,
+                    second: None,
                 },
             );
         });
@@ -949,6 +969,8 @@ fn a_cut_with_no_side_reads_no_side() {
                         travel: None,
                         start_offset: None,
                         start_face: None,
+                        start_entity: None,
+                        second: None,
                     },
                 );
             });
@@ -984,6 +1006,8 @@ fn the_stored_travel_sets_the_side_of_a_cut() {
                         travel: Some(travel),
                         start_offset: None,
                         start_face: None,
+                        start_entity: None,
+                        second: None,
                     },
                 );
             },
@@ -1130,6 +1154,8 @@ fn a_cut_travels_by_its_face_its_caps_its_travel_and_its_flag() {
                         travel,
                         start_offset: None,
                         start_face: None,
+                        start_entity: None,
+                        second: None,
                     },
                 );
             },
@@ -1179,6 +1205,8 @@ fn the_flag_of_a_cut_on_an_inward_sketch_states_the_other_side() {
                         travel: None,
                         start_offset: None,
                         start_face: None,
+                        start_entity: None,
+                        second: None,
                     },
                 );
                 assert!(!stated.sketches.is_empty());
@@ -1223,6 +1251,8 @@ fn the_end_spec_states_a_cut_of_the_outside() {
                         travel: None,
                         start_offset: None,
                         start_face: None,
+                        start_entity: None,
+                        second: None,
                     },
                 );
             },
@@ -1263,6 +1293,8 @@ fn the_stored_travel_sets_the_first_side_of_a_two_direction_extrude() {
                         travel: Some(travel),
                         start_offset: None,
                         start_face: None,
+                        start_entity: None,
+                        second: None,
                     },
                 );
             },
@@ -1333,6 +1365,8 @@ fn the_solid_still_contradicts_the_stored_travel_of_a_one_direction_join() {
                         travel: Some(travel),
                         start_offset: None,
                         start_face: None,
+                        start_entity: None,
+                        second: None,
                     },
                 );
             },
@@ -1388,6 +1422,8 @@ fn the_caps_still_confirm_the_first_side_over_a_stored_travel() {
                     travel: Some([0.0, 0.0, 1.0]),
                     start_offset: None,
                     start_face: None,
+                    start_entity: None,
+                    second: None,
                 },
             );
         },
@@ -1432,6 +1468,8 @@ fn the_solid_settles_no_direction_of_a_configuration() {
                 travel: None,
                 start_offset: None,
                 start_face: None,
+                start_entity: None,
+                second: None,
             },
         );
         Read::new(

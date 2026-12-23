@@ -5882,6 +5882,9 @@ pub(crate) fn compskent(r: &mut Reader<'_>) -> Res<V> {
     let id = r.u32()?;
     let stamp = r.u32()?;
     let handle = r.ptr(None)?;
+    if handle.class() == Some("sgPointHandle") {
+        r.note_sketch_point(id);
+    }
     if r.st.sk.handle_units() {
         // An entry of a dimension handle's entity list ends with a u32.
         let word = r.u32()?;
