@@ -257,7 +257,7 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | File | Tool | Method |
 | --- | --- | --- |
 | `split_face_line_on_face.f3d` | Line at `x = 15 mm` across the face, in a Sketch on the face | Surface intersection |
-| `split_face_closest_point.f3d` | Circle of radius `5 mm` in a Sketch `20 mm` above `XY` | Closest point |
+| `split_face_inclined_circle.f3d` | Circle of radius `5 mm` about `(20, 15, 15) mm`, in a Sketch inclined `30°` to the face about a line parallel to `X` | Surface intersection without tool extension; the new face is an ellipse of `90.69 mm²`, from `y = 12.113249 mm` to `y = 23.660254 mm` |
 
 ### Fillet edges
 

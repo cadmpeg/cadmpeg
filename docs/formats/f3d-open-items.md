@@ -1540,16 +1540,6 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 **Note.** The operand takes the slot on which the operands with its recipe identity agree, and reports `history.body-recipe-history-inferred` with the histories of these operands.
 
-### DR-4065G. `SplitFace` surface intersection with a Sketch curve off the face
-
-**Question.** Which surface does a `SplitFace` scope with the surface-intersection method cut with when its tool-group member selects a Sketch curve that does not lie on the target face?
-
-**Known.** `f3d.md` §3.1 "A `SplitFace` scope stores its u32 ordered-reference count" gives the split by a curve on the target face and the projection of a curve with the other methods.
-
-**Need.** Saves of `SplitFace` with the surface-intersection method and a circle on a Sketch plane that is offset from the target face, once parallel to it and once inclined, with the resulting faces.
-
-**Note.** The tool stays the Sketch curve, and the decoder reports `feature.split-tool-face-unresolved`.
-
 ### DR-4065H. `CoilPrimitive` placement selection identity
 
 **Question.** Which record confirms that a `CoilPrimitive` placement selection's sole persistent identity names a registered origin plane rather than a construction plane or planar face?
