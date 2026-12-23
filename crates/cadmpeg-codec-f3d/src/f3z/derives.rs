@@ -22,7 +22,7 @@ use serde::Deserialize;
 
 use super::F3zSession;
 use crate::design::decode::external_derive::{
-    decode_external_derives, DesignExternalDerive, EXTERNAL_DERIVE_TYPE,
+    decode_external_derives, DesignExternalDerive, EXTERNAL_DERIVE_KIND,
 };
 use crate::loss::F3dLossCode;
 use crate::xref::message_name;
@@ -312,7 +312,7 @@ fn link_timeline_item(features: &mut [Feature], record_index: u32, source: &SetS
         if !kind
             .as_str()
             .strip_prefix("f3d:")
-            .is_some_and(|name| name.eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE))
+            .is_some_and(|name| name == EXTERNAL_DERIVE_KIND)
         {
             continue;
         }

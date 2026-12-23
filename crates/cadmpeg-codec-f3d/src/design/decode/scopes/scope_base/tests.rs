@@ -124,6 +124,7 @@ fn each_version_set_selects_its_own_members() {
         Stored {
             typed: true,
             associated: &[Some(9)],
+            closing: Some(9),
             flags: [1, 1],
             ..PLAIN
         },
@@ -191,6 +192,39 @@ fn a_block_ends_its_record_and_keeps_its_fixed_members() {
         let changed = Stored { duration, ..PLAIN };
         assert_eq!(Block::read(&changed.bytes(versions), form), None);
     }
+    let long = "x".repeat(super::TEXT_UNITS + 1);
+    for (name, changed) in [
+        (
+            "a long label",
+            Stored {
+                label: &long,
+                ..PLAIN
+            },
+        ),
+        (
+            "a long name",
+            Stored {
+                kind: &long,
+                ..PLAIN
+            },
+        ),
+        (
+            "a control character",
+            Stored {
+                label: "a\u{7}",
+                ..PLAIN
+            },
+        ),
+        (
+            "a reference to no record",
+            Stored {
+                members: &[0],
+                ..PLAIN
+            },
+        ),
+    ] {
+        assert_eq!(Block::read(&changed.bytes(versions), form), None, "{name}");
+    }
     let mut longer = bytes.clone();
     longer.push(0);
     assert_eq!(Block::read(&longer, form), None);
@@ -239,6 +273,8 @@ fn a_timeline_item_states_the_history_of_its_block() {
     const RECORD: u32 = 700;
     let histories = |versions: [u32; 3], base: &'static str, body: &[u8]| {
         let mut archive = RecordArchive::new();
+        archive.append((CLASS, 3), 9, &[0; 4], &[]);
+        archive.append((TARGET_TYPE, 1), 13, &[0; 4], &[]);
         archive.append((CLASS, 3), RECORD, body, &[]);
         archive.derive(CLASS, base);
         for (guid, version) in [SCOPE, EVALUATION, ITEM].into_iter().zip(versions) {
@@ -266,17 +302,19 @@ fn a_timeline_item_states_the_history_of_its_block() {
     let history = |state| DesignTimelineItemHistory {
         record_index: u64::from(RECORD),
         state,
-        associated_records: vec![9, 13],
+        associated_scopes: vec![9],
         previous_state: Some(4),
     };
+    fn flagged<'a>(stored: &Stored<'a>) -> Stored<'a> {
+        Stored {
+            flags: [1, 0],
+            ..stored.clone()
+        }
+    }
     for versions in VERSIONS {
         let read = |stored: &Stored<'_>| histories(versions, SCOPE, &stored.bytes(versions));
         assert_eq!(read(&stored), [history(Some(5))]);
         assert_eq!(read(&null), [history(None)]);
-        let flagged = |stored: &Stored<'_>| Stored {
-            flags: [1, 0],
-            ..stored.clone()
-        };
         assert!(read(&flagged(&stored)).is_empty());
         assert_eq!(read(&flagged(&null)), [history(None)]);
         assert!(histories(versions, MIDDLE, &null.bytes(versions)).is_empty());

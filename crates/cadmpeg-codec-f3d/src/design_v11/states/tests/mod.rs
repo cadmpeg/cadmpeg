@@ -271,6 +271,7 @@ fn rolled_back(record: u64, state: i64) -> Tails<'static> {
             previous: None,
             flags: Some(flags),
             history: None,
+            of_item: false,
         },
     )])
 }
@@ -321,6 +322,7 @@ fn stateless_tails(records: &[u64]) -> Tails<'static> {
                     previous: None,
                     flags: None,
                     history: None,
+                    of_item: false,
                 },
             )
         })
@@ -1211,6 +1213,7 @@ fn a_state_that_several_histories_store_lies_in_the_history_its_scope_binds() {
         previous: Some(3),
         flags: None,
         history,
+        of_item: false,
     };
     assert_eq!(
         bind(&histories, &tail(Some("f3d:Breps/BREP.y:asm-history")), 5),

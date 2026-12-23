@@ -34,7 +34,7 @@
 //! the walk places has an evaluation of the state after it, whose base is
 //! the state after the next later such item, and `Current` at the scope's
 //! current position for the last of them. An item that stores no state id
-//! and creates, moves, or re-owns occurrences changes no history: its
+//! and creates, removes, moves, or re-owns occurrences changes no history: its
 //! evaluation holds the state that each history has at it, and a loss
 //! names it. The evaluations before it take the current poses and
 //! membership, and a loss names them. Another item that stores no state id
@@ -175,6 +175,8 @@ pub(crate) struct Tail<'a> {
     pub(crate) flags: Option<DesignScopeTailFlags>,
     /// The ASM history that the item's parameter scope binds.
     pub(crate) history: Option<&'a str>,
+    /// The fields are of the record of an item without a parameter scope.
+    pub(crate) of_item: bool,
 }
 
 /// The scope tails of the timeline items, keyed by stream and record index.
@@ -1558,7 +1560,7 @@ fn emitted_planned(planned: &[Planned], entries: &[Entry<'_>], out: &[Evaluation
 }
 
 /// The loss of the items of `emitted` that store no history state and
-/// create, move, or re-own occurrences, if any: the walk gives each the
+/// create, remove, move, or re-own occurrences, if any: the walk gives each the
 /// state that every history holds at it.
 fn holding(
     definition: &ProductDefinitionId,
@@ -1642,7 +1644,7 @@ fn placed(
 }
 
 /// The loss of the evaluations of `emitted` that lie before an item of
-/// `entries` that moves, creates, or re-owns occurrences, if any: they take
+/// `entries` that moves, creates, removes, or re-owns occurrences, if any: they take
 /// the current poses and occurrence membership.
 fn poses_assumed(
     definition: &ProductDefinitionId,
@@ -1670,7 +1672,7 @@ fn poses_assumed(
         .map(|entry| entry.feature.as_str())
         .collect::<BTreeSet<_>>();
     Some(F3dLossCode::HistoryStatePosesAssumed.note(format!(
-        "scope {definition}: the states after features {} take the current occurrence poses and membership: features {} after them move, create, or re-own occurrences, and the decoder reads no earlier pose or membership.",
+        "scope {definition}: the states after features {} take the current occurrence poses and membership: features {} after them move, create, remove, or re-own occurrences, and the decoder reads no earlier pose or membership.",
         join(features),
         join(after)
     )))
@@ -2437,7 +2439,13 @@ impl<'r> Reader<'r, '_> {
             return Ok(None);
         };
         let (stateless, role) = eligibility(self.ir, feature, configuration)?;
-        let tail = self.tails.get(&(stream.as_str(), *record)).copied();
+        // A null state in the record of another item leaves it an item
+        // without a scope tail, which can take a state no item stores.
+        let tail = self
+            .tails
+            .get(&(stream.as_str(), *record))
+            .copied()
+            .filter(|tail| !tail.of_item || tail.state.is_some() || role == Role::Existence);
         let role = role.settled(tail.map(|tail| tail.state.is_some()));
         let stateless = stateless || role == Role::Inert;
         let deleted_in = tail

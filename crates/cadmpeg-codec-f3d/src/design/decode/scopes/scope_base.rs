@@ -69,6 +69,8 @@ impl BlockForm {
 pub(in crate::design::decode) struct ItemBlocks<'a> {
     bytes: &'a [u8],
     form: Option<BlockForm>,
+    /// The records of those types.
+    records: HashSet<u64>,
     /// The start and the member end of each record.
     frames: HashMap<u64, (usize, usize)>,
 }
@@ -78,10 +80,10 @@ impl<'a> ItemBlocks<'a> {
     /// gives no record extents.
     pub(in crate::design::decode) fn new(meta: &MetaStream, bytes: &'a [u8]) -> Self {
         let form = BlockForm::of(&meta.types);
+        let records = scope_records(&meta.types);
         let frames = form
             .and_then(|_| primary_record_frames(meta, bytes.len()).ok())
             .map(|frames| {
-                let records = scope_records(&meta.types);
                 frames
                     .into_iter()
                     .filter(|frame| records.contains(&frame.entity_id))
@@ -92,6 +94,7 @@ impl<'a> ItemBlocks<'a> {
         Self {
             bytes,
             form,
+            records,
             frames,
         }
     }
@@ -116,10 +119,10 @@ impl<'a> ItemBlocks<'a> {
                 Some(DesignTimelineItemHistory {
                     record_index: item.value,
                     state: block.state,
-                    associated_records: block
+                    associated_scopes: block
                         .associated
                         .into_iter()
-                        .filter(|record| named.insert(*record))
+                        .filter(|record| self.records.contains(record) && named.insert(*record))
                         .collect(),
                     previous_state: block.previous_state,
                 })

@@ -24,12 +24,12 @@ fn item_tail(
     items: &[u64],
     (state, associated): (Option<u32>, &[u64]),
     scopes: Vec<DesignParameterScope>,
-) -> (Option<i64>, Option<i64>, Option<String>) {
+) -> Option<(Option<i64>, Option<i64>, Option<String>)> {
     let timeline = timeline(STREAM, 0, items)
         .with_item_histories(vec![DesignTimelineItemHistory {
             record_index: ITEM,
             state,
-            associated_records: associated.to_vec(),
+            associated_scopes: associated.to_vec(),
             previous_state: Some(3),
         }])
         .unwrap();
@@ -48,8 +48,8 @@ fn item_tail(
         ..Records::default()
     };
     let read = |tails: crate::design_v11::states::Tails<'_>| {
-        let tail = tails[&(STREAM, ITEM)];
-        (tail.state, tail.previous, tail.history.map(str::to_owned))
+        let tail = tails.get(&(STREAM, ITEM))?;
+        Some((tail.state, tail.previous, tail.history.map(str::to_owned)))
     };
     let first = read(crate::design_v11::state_tails(
         &records,
@@ -65,33 +65,41 @@ fn item_tail(
 fn an_item_without_a_state_takes_the_state_of_the_one_scope_it_owns() {
     let owned = || base_feature(20, Some(7));
     let previous = owned().previous_history_state_id();
-    let of_scope = (Some(7), previous, Some("history of 20".to_owned()));
-    let none = (None, Some(3), None);
+    let of_scope = Some((Some(7), previous, Some("history of 20".to_owned())));
+    let own = Some((None, Some(3), None));
     assert_eq!(item_tail(&[ITEM], (None, &[20]), vec![owned()]), of_scope);
     let creation = base_feature(30, None);
     assert_eq!(
-        item_tail(&[ITEM], (None, &[30, 20, 40]), vec![owned(), creation]),
+        item_tail(&[ITEM], (None, &[30, 20]), vec![owned(), creation.clone()]),
         of_scope
     );
+    assert_eq!(item_tail(&[ITEM], (None, &[30]), vec![creation]), own);
+    assert_eq!(item_tail(&[ITEM, 20], (None, &[20]), vec![owned()]), own);
+    assert_eq!(item_tail(&[ITEM], (None, &[]), vec![owned()]), own);
+}
+
+#[test]
+fn an_item_of_several_stateful_scopes_or_an_unread_scope_has_no_tail() {
+    let owned = || base_feature(20, Some(7));
     let second = base_feature(30, Some(8));
     assert_eq!(
         item_tail(&[ITEM], (None, &[20, 30]), vec![owned(), second]),
-        none
+        None
     );
-    assert_eq!(item_tail(&[ITEM, 20], (None, &[20]), vec![owned()]), none);
-    assert_eq!(item_tail(&[ITEM], (None, &[]), vec![owned()]), none);
+    assert_eq!(item_tail(&[ITEM], (None, &[20, 40]), vec![owned()]), None);
+    assert_eq!(item_tail(&[ITEM], (None, &[40]), vec![]), None);
 }
 
 #[test]
 fn an_item_keeps_the_state_that_it_or_its_scope_stores() {
     assert_eq!(
         item_tail(&[ITEM], (Some(6), &[20]), vec![base_feature(20, Some(7))]),
-        (Some(6), Some(3), None)
+        Some((Some(6), Some(3), None))
     );
     let own = base_feature(10, Some(9));
     let previous = own.previous_history_state_id();
     assert_eq!(
         item_tail(&[ITEM], (None, &[20]), vec![own, base_feature(20, Some(7))]),
-        (Some(9), previous, Some("history of 10".to_owned()))
+        Some((Some(9), previous, Some("history of 10".to_owned())))
     );
 }

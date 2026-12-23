@@ -14,6 +14,7 @@ fn tail(state: i64, history: Option<&'static str>) -> Tail<'static> {
         previous: Some(state - 1),
         flags: None,
         history,
+        of_item: false,
     }
 }
 

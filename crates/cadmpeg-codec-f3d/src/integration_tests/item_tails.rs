@@ -11,18 +11,28 @@ const SCOPE: &str = "A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB";
 const EVALUATION: &str = "E8BDB9D4-2E39-405C-B05E-E2206AD3F125";
 const ITEM: &str = "A0A15D26-1F3B-4120-A3F1-9CDDA189AB74";
 const REMOVE_INSTANCE: &str = "D3DC9613-9714-4DBE-99C4-0A76DB3327F1";
+const EXTERNAL_DERIVE: &str = "8ACBA2E5-5A4C-4438-8351-276DE96E6982";
+const PCB: &str = "B0EEF272-DF39-419E-905C-38FDB5032817";
+const BASE_FEATURE: &str = "428956BD-9A5B-462C-82AF-52C5305D22F7";
 const RECORD: u32 = 700;
+/// A scope record that the decoder does not read.
+const UNREAD: u32 = 650;
 
-/// The members of a removal of an occurrence, whose scope block stores no
-/// history state, for the versions 4, 3 and 2 of its base types.
-fn removal() -> Vec<u8> {
+/// The members of an item that stores no history state and associates the
+/// records `associated`, for the versions 4, 3 and 2 of its base types.
+fn item(kind: &str, associated: &[u32]) -> Vec<u8> {
     let mut bytes = vec![0; 19];
     lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
     bytes.extend_from_slice(&[0; 7]);
     bytes.extend_from_slice(&u32::MAX.to_le_bytes());
-    lp_utf16(&mut bytes, "RemoveInstance");
+    lp_utf16(&mut bytes, kind);
     bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 15]);
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.extend_from_slice(&u32::try_from(associated.len()).unwrap().to_le_bytes());
+    for record in associated {
+        push_reference_u64(&mut bytes, u64::from(*record));
+    }
+    bytes.extend_from_slice(&[0; 3]);
     push_reference_u64(&mut bytes, 40);
     bytes.push(0);
     bytes.extend_from_slice(&u32::MAX.to_le_bytes());
@@ -32,42 +42,80 @@ fn removal() -> Vec<u8> {
     push_reference_u64(&mut bytes, 41);
     bytes.extend_from_slice(&[1, 0, 0]);
     push_reference_u64(&mut bytes, 42);
-    bytes.extend_from_slice(&[0, 0]);
+    if associated.is_empty() {
+        bytes.push(0);
+    } else {
+        push_reference_u64(&mut bytes, u64::from(RECORD));
+    }
+    bytes.push(0);
     bytes
 }
 
-fn unread_states(record: &[u8]) -> Vec<String> {
+/// The messages of `history.state-unread` and `history.state-held` in the
+/// decode of a design whose one timeline item has the type `class` and the
+/// members `record`.
+fn state_losses(class: &'static str, record: &[u8]) -> [Vec<String>; 2] {
     let mut archive = RecordArchive::new();
-    archive.append((REMOVE_INSTANCE, 3), RECORD, record, &[]);
+    archive.append((BASE_FEATURE, 1), UNREAD, &[0; 4], &[]);
+    archive.append((class, 3), RECORD, record, &[]);
     for (guid, version) in [(SCOPE, 4), (EVALUATION, 3), (ITEM, 2)] {
         archive.class(guid, version, &[]);
     }
     for (guid, base) in [
-        (REMOVE_INSTANCE, SCOPE),
+        (BASE_FEATURE, SCOPE),
+        (class, SCOPE),
         (SCOPE, EVALUATION),
         (EVALUATION, ITEM),
     ] {
         archive.derive(guid, base);
     }
-    super::decode(archive.finish(&synthetic_geometry_smbh(), RECORD))
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == F3dLossCode::HistoryStateUnread.kind())
-        .map(|loss| loss.message.clone())
-        .collect()
+    let decoded = super::decode(archive.finish(&synthetic_geometry_smbh(), RECORD));
+    [
+        F3dLossCode::HistoryStateUnread,
+        F3dLossCode::HistoryStateHeld,
+    ]
+    .map(|code| {
+        decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == code.kind())
+            .map(|loss| loss.message.clone())
+            .collect()
+    })
+}
+
+fn assert_unread(losses: &[Vec<String>; 2]) {
+    let [unread, held] = losses;
+    assert_eq!((unread.len(), held.len()), (1, 0), "{losses:?}");
+    assert!(
+        unread[0].contains("its scope tail is not read"),
+        "{losses:?}"
+    );
 }
 
 #[test]
-fn a_removal_of_an_occurrence_with_a_null_state_leaves_no_state_unread() {
-    let record = removal();
-    assert_eq!(unread_states(&record), Vec::<String>::new());
-    let mut longer = record;
-    longer.push(0);
-    let unread = unread_states(&longer);
-    assert_eq!(unread.len(), 1, "{unread:?}");
-    assert!(
-        unread[0].contains("its scope tail is not read"),
-        "{unread:?}"
-    );
+fn a_removal_or_an_external_derive_with_a_null_state_holds_every_history() {
+    for (class, kind, associated) in [
+        (REMOVE_INSTANCE, "RemoveInstance", &[][..]),
+        (EXTERNAL_DERIVE, "ExternalDerived", &[RECORD][..]),
+    ] {
+        let record = item(kind, associated);
+        let [unread, held] = state_losses(class, &record);
+        assert_eq!((unread.len(), held.len()), (0, 1), "{kind}: {unread:?}");
+        let mut longer = record;
+        longer.push(0);
+        assert_unread(&state_losses(class, &longer));
+    }
+}
+
+#[test]
+fn a_derive_that_owns_an_unread_scope_keeps_its_state_unread() {
+    let record = item("ExternalDerived", &[RECORD, UNREAD]);
+    assert_unread(&state_losses(EXTERNAL_DERIVE, &record));
+}
+
+#[test]
+fn another_item_with_a_null_state_stays_an_item_without_a_scope_tail() {
+    assert_unread(&state_losses(PCB, &item("PCB", &[RECORD])));
 }

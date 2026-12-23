@@ -1151,6 +1151,7 @@ impl<'a> StateTailsIndex<'a> {
                     previous: scope.previous_history_state_id(),
                     flags: scope.tail_flags,
                     history: histories.get(&scope.id).map(String::as_str),
+                    of_item: false,
                 },
             );
         }
@@ -1160,8 +1161,9 @@ impl<'a> StateTailsIndex<'a> {
 }
 
 /// Add the history states of the timeline items without a parameter scope. An
-/// item with no state id takes the tail of the one scope that it associates
-/// with itself, that is no item, and that stores a state id.
+/// item with no state id takes the tail of the one scope that it owns and
+/// that stores a state id. It has no tail where it owns several, or a scope
+/// that the decoder does not read.
 fn add_item_tails<'a>(tails: &mut states::Tails<'a>, timelines: &'a [DesignFeatureTimeline]) {
     let listed = timeline_items(timelines);
     for timeline in timelines {
@@ -1169,20 +1171,29 @@ fn add_item_tails<'a>(tails: &mut states::Tails<'a>, timelines: &'a [DesignFeatu
             continue;
         };
         for item in timeline.item_histories() {
-            let mut stated = item
-                .associated_records
-                .iter()
-                .map(|record| (stream, *record))
-                .filter(|key| item.state.is_none() && !listed.contains(key))
-                .filter_map(|key| tails.get(&key).copied())
-                .filter(|tail| tail.state.is_some());
-            let owned = stated.next().filter(|_| stated.next().is_none());
-            let tail = owned.unwrap_or(states::Tail {
+            let own = states::Tail {
                 state: item.state.map(i64::from),
                 previous: item.previous_state.map(i64::from),
                 flags: None,
                 history: None,
-            });
+                of_item: true,
+            };
+            let owned = item
+                .associated_scopes
+                .iter()
+                .map(|record| (stream, *record))
+                .filter(|key| own.state.is_none() && !listed.contains(key))
+                .map(|key| tails.get(&key).copied())
+                .collect::<Option<Vec<_>>>();
+            let Some(owned) = owned else {
+                continue;
+            };
+            let mut stated = owned.into_iter().filter(|tail| tail.state.is_some());
+            let tail = match (stated.next(), stated.next()) {
+                (None, _) => own,
+                (Some(owned), None) => owned,
+                (Some(_), Some(_)) => continue,
+            };
             tails.entry((stream, item.record_index)).or_insert(tail);
         }
     }
@@ -1236,6 +1247,7 @@ pub(crate) fn state_tails<'a>(
                         .and_then(|histories| histories.get(&scope.id))
                         .or_else(|| histories.and_then(|histories| histories.get(&scope.id)))
                         .map(String::as_str),
+                    of_item: false,
                 },
             ))
         })

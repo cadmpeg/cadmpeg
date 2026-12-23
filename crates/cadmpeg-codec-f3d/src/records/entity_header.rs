@@ -487,9 +487,9 @@ pub(crate) struct DesignTimelineItemHistory {
         deserialize_with = "deserialize_item_state"
     )]
     pub(crate) state: Option<u32>,
-    /// The other records that the block of the item associates with it.
+    /// The other scope records that the block of the item associates with it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) associated_records: Vec<u64>,
+    pub(crate) associated_scopes: Vec<u64>,
     /// The state before the item.
     #[serde(
         default,

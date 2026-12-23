@@ -39,7 +39,7 @@ fn feature_timeline_item_histories_name_items_in_item_order() {
             r#"{wire},"item_histories":{histories}}}"#
         ))
     };
-    let stated = r#"[{"record_index":101,"associated_records":[7],"previous_state":4},{"record_index":102,"state":5}]"#;
+    let stated = r#"[{"record_index":101,"associated_scopes":[7],"previous_state":4},{"record_index":102,"state":5}]"#;
     let record = with(stated).unwrap();
     assert_eq!(record.item_histories()[0].previous_state, Some(4));
     assert_eq!(record.item_histories()[1].state, Some(5));

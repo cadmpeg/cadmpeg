@@ -840,11 +840,11 @@ pub(crate) enum F3dLossCode {
     /// An evaluation keeps the current state's name of an entity whose
     /// record it changes.
     HistoryStateNameInherited,
-    /// An evaluation before an unread timeline item that moves, creates, or
-    /// re-owns occurrences takes the current poses and occurrence membership.
+    /// An evaluation before an unread timeline item that moves, creates,
+    /// removes, or re-owns occurrences takes the current poses and occurrence membership.
     HistoryStatePosesAssumed,
-    /// The state after a timeline item that creates, moves, or re-owns
-    /// occurrences and stores no history state is taken to be the state of
+    /// The state after a timeline item that creates, removes, moves, or
+    /// re-owns occurrences and stores no history state is taken to be the state of
     /// each history at the item, which no assembly item changes.
     HistoryStateHeld,
     /// The state after a timeline item is taken from the chain of the

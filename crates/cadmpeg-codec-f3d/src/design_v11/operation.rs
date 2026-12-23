@@ -4,7 +4,7 @@
 
 use cadmpeg_ir::design::feature::{OperationFamily, TimelineMarker};
 
-use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
+use crate::design::decode::external_derive::{EXTERNAL_DERIVE_KIND, EXTERNAL_DERIVE_TYPE};
 use crate::records::feature::scope::DesignFeatureKind as Kind;
 
 /// The family that a source kind establishes, or the native kind of one whose
@@ -44,7 +44,7 @@ const ITEM_TYPES: &[(&str, &str, Option<TimelineMarker>)] = &[
         "RemoveInstance",
         None,
     ),
-    (EXTERNAL_DERIVE_TYPE, "ExternalDerived", None),
+    (EXTERNAL_DERIVE_TYPE, EXTERNAL_DERIVE_KIND, None),
 ];
 
 /// The family of a timeline item with no scope record, from its record's type
