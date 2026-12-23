@@ -22,7 +22,7 @@ use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
 use super::vertex_recipes::{recipe_reference_common_vertex, vertex_recipe_candidate};
 use crate::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded, take_reference};
 use crate::container::ContainerScan;
-use crate::design::decode::body_reference_tails::decode_stream_selection_nodes;
+use crate::design::decode::body_reference_tails::{decode_stream_selection_nodes, SelectionNodes};
 use crate::design::decode::meta::{
     metadata_for_bulk_stream, scan_unambiguous_design_primary_frames,
 };
@@ -150,6 +150,8 @@ pub(crate) fn resolve_sketch_derivation_sources(
         /// The state of the body that a recipe selection names, as a history
         /// index and a state index.
         body_state: Option<(usize, usize)>,
+        /// The flag byte of a recipe selection.
+        flag: bool,
         siblings: Vec<(usize, usize)>,
         compact_occurrence_records: Option<Vec<u32>>,
         kind: JobKind<'r>,
@@ -275,13 +277,16 @@ pub(crate) fn resolve_sketch_derivation_sources(
                 .any(|state| state.state_id == state_id)
     };
     // Whether the source of a recipe is a match outside the state of the body
-    // that its selection names. A single history leaves no choice.
+    // that its selection names, or the selection sets its flag byte. A single
+    // history leaves no choice.
     let history_assumed = |job: &PreparedJob<'_>, history_index: usize, state_id: i64| -> bool {
-        let confirmed = job.body_state.is_some_and(|(body_history, body_state)| {
+        let named = job.body_state.is_some_and(|(body_history, body_state)| {
             body_history == history_index
                 && inputs.histories[body_history].states()[body_state].state_id == state_id
         });
-        matches!(job.kind, JobKind::Recipe { .. }) && inputs.histories.len() > 1 && !confirmed
+        matches!(job.kind, JobKind::Recipe { .. })
+            && inputs.histories.len() > 1
+            && (job.flag || !named)
     };
 
     let mut recipes_by_stream: HashMap<&str, Vec<&ConstructionRecipe>> = HashMap::new();
@@ -329,8 +334,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
     let mut offsets_cache: HashMap<&str, Option<Arc<IndexedRecordOffsets>>> = HashMap::new();
     let mut primary_by_key_cache: HashMap<&str, HashMap<u32, String>> = HashMap::new();
     let mut meta_types_cache: HashMap<&str, Option<Vec<(String, u32)>>> = HashMap::new();
-    let mut body_nodes_cache: HashMap<&str, HashMap<u64, Vec<DesignCombineBodyNode>>> =
-        HashMap::new();
+    let mut body_nodes_cache: HashMap<&str, HashMap<u64, SelectionNodes>> = HashMap::new();
     let mut jobs: Vec<PreparedJob<'_>> = Vec::new();
 
     for (derivation_index, derivation) in derivations.iter_mut().enumerate() {
@@ -459,7 +463,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
             continue;
         };
         let primary = state_of(preceding_scope_id, state_id);
-        let node = body_nodes_cache
+        let selection = body_nodes_cache
             .entry(stream)
             .or_insert_with(|| {
                 metadata_for_bulk_stream(scan, &entry.name)
@@ -468,8 +472,11 @@ pub(crate) fn resolve_sketch_derivation_sources(
                     .and_then(|meta| decode_stream_selection_nodes(&meta, bytes).ok())
                     .unwrap_or_default()
             })
-            .get(&u64::from(member_index))
-            .and_then(|nodes| <[DesignCombineBodyNode; 1]>::try_from(nodes.as_slice()).ok());
+            .get(&u64::from(member_index));
+        let flag = selection.is_some_and(|selection| selection.flag);
+        let node = selection.and_then(|selection| {
+            <[DesignCombineBodyNode; 1]>::try_from(selection.nodes.as_slice()).ok()
+        });
         let body_state = node
             .filter(|_| member_guid.eq_ignore_ascii_case(RECIPE_SELECTION_GUID))
             .and_then(|[node]| {
@@ -547,6 +554,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
                 primary,
                 entering: entering.map(|(history_index, _)| history_index),
                 body_state,
+                flag,
                 siblings,
                 compact_occurrence_records,
                 kind: JobKind::Body {
@@ -603,6 +611,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
             primary,
             entering: entering.map(|(history_index, _)| history_index),
             body_state,
+            flag,
             siblings,
             compact_occurrence_records,
             kind: JobKind::Recipe {
@@ -2432,8 +2441,9 @@ mod tests {
     const COPY_SCOPE: u32 = 1450;
 
     /// A design whose one projection group selects the edge with the token `7`
-    /// of the record 700, on the body that `BODY_SCOPE` creates.
-    fn projected_edge_archive() -> Vec<u8> {
+    /// of the record 700, on the body that `BODY_SCOPE` creates. The selection
+    /// stores the flag byte `flag`.
+    fn projected_edge_archive(flag: u8) -> Vec<u8> {
         use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
         const COMPANION: (&str, u32) = ("6CCF41D5-40BE-48ED-A834-18F3EAED6C57", 1);
         let words = |out: &mut Vec<u8>, words: &[u32]| {
@@ -2455,7 +2465,7 @@ mod tests {
         );
 
         let mut selection = vec![0; 11];
-        selection.push(1);
+        selection.push(flag);
         push_reference_u64(&mut selection, u64::from(SELECTION + 3));
         words(&mut selection, &[1]);
         lp_utf16(&mut selection, "11111111-2222-3333-4444-555555555555");
@@ -2493,6 +2503,7 @@ mod tests {
     /// state 5 of the body and the state 9 of its mirrored copy to `histories`:
     /// its blob, its state, and whether its history is assumed.
     fn projected_edge_source(
+        flag: u8,
         scopes: &[u32],
         histories: &[AsmHistory],
     ) -> Option<(String, i64, bool)> {
@@ -2597,7 +2608,7 @@ mod tests {
             );
             Some((source.brep_source?, source.state_id, source.history_assumed))
         };
-        crate::test_support::zip_fixture::with_scan(&projected_edge_archive(), scan_source)
+        crate::test_support::zip_fixture::with_scan(&projected_edge_archive(flag), scan_source)
     }
 
     #[test]
@@ -2608,28 +2619,44 @@ mod tests {
         crate::test_support::history::edit(&mut unmatched, 0, |topology, _| {
             topology.persistent_subentity_tags.clear();
         });
-        let on_body = Some(("body.smbh".to_owned(), 5, false));
+        let on_body = |assumed| Some(("body.smbh".to_owned(), 5, assumed));
         let on_copy = |assumed| Some(("copy.smbh".to_owned(), 9, assumed));
 
         let all = [BODY_SCOPE, COPY_SCOPE, SKETCH];
         let histories = [body.clone(), copy.clone()];
-        assert_eq!(projected_edge_source(&all, &histories), on_body);
+        assert_eq!(projected_edge_source(0, &all, &histories), on_body(false));
         // The body is the last changed one.
         let body_last = [COPY_SCOPE, BODY_SCOPE, SKETCH];
-        assert_eq!(projected_edge_source(&body_last, &histories), on_body);
+        assert_eq!(
+            projected_edge_source(0, &body_last, &histories),
+            on_body(false)
+        );
+        // The flag byte keeps the source and marks it as assumed.
+        assert_eq!(projected_edge_source(1, &all, &histories), on_body(true));
+        assert_eq!(
+            projected_edge_source(1, &body_last, &histories),
+            on_body(true)
+        );
+        assert_eq!(
+            projected_edge_source(1, &[BODY_SCOPE, SKETCH], &histories[..1]),
+            on_body(false)
+        );
         // The history of the body holds no match.
         let histories = [unmatched, copy.clone()];
-        assert_eq!(projected_edge_source(&all, &histories), on_copy(true));
-        assert_eq!(projected_edge_source(&body_last, &histories), on_copy(true));
+        assert_eq!(projected_edge_source(0, &all, &histories), on_copy(true));
+        assert_eq!(
+            projected_edge_source(0, &body_last, &histories),
+            on_copy(true)
+        );
         // No scope creates the body, with two histories and with one.
         let without_creator = [COPY_SCOPE, SKETCH];
         let histories = [body, copy.clone()];
         assert_eq!(
-            projected_edge_source(&without_creator, &histories),
+            projected_edge_source(0, &without_creator, &histories),
             on_copy(true)
         );
         assert_eq!(
-            projected_edge_source(&without_creator, &[copy]),
+            projected_edge_source(0, &without_creator, &[copy]),
             on_copy(false)
         );
     }

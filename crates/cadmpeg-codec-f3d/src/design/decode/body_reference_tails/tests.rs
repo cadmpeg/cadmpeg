@@ -117,14 +117,14 @@ fn a_recipe_selection_names_its_body_node_in_the_versions_whose_layout_is_known(
             let visited = |selects: fn(&SegmentTypeData) -> bool| {
                 let mut found = Vec::new();
                 let root = View::over_retained(&bytes);
-                for_each_selection(root, &meta, &frames, selects, |_, nodes| {
-                    found.extend_from_slice(nodes);
+                for_each_selection(root, &meta, &frames, selects, |_, stored, nodes| {
+                    found.extend(nodes.iter().map(|node| (*node, stored)));
                 });
                 found
             };
             assert_eq!(
                 visited(is_recipe_selection_type).first().copied(),
-                expected,
+                expected.map(|node| (node, flag == 1)),
                 "version {version}, {zeros} zero bytes, flag {flag}, nested {nested}"
             );
             assert!(visited(is_selection_type).is_empty());
