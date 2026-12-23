@@ -118,11 +118,17 @@ enum Producer {
     Ambiguous,
 }
 
+/// The number of copies that a Move/Copy Body adds.
+pub(super) fn body_copies(record: &crate::records::Feature) -> Option<u32> {
+    record.properties.get("Copies")?.trim().parse().ok()
+}
+
 /// How a feature copies or offsets the faces whose hops its own hops wrap
 /// (`docs/formats/sldprt.md` §5).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Copies {
-    Mirror,
+    MirrorPattern,
+    MirrorBody,
     /// A linear pattern, and whether it has a second direction.
     Linear {
         second: bool,
@@ -137,14 +143,15 @@ enum Copies {
 impl Copies {
     fn of(record: &crate::records::Feature) -> Option<Self> {
         Some(match record.input_class.as_deref()? {
-            "moMirrorPattern_c" | "moMirrorSolid_c" => Self::Mirror,
+            "moMirrorPattern_c" => Self::MirrorPattern,
+            "moMirrorSolid_c" => Self::MirrorBody,
             "moLPattern_c" => Self::Linear {
                 second: ["D2", "D4"]
                     .iter()
                     .any(|name| record.parameters.contains_key(*name)),
             },
             "moCirPattern_c" => Self::Circular,
-            "moMoveCopyBody_c" => Self::Steps,
+            "moMoveCopyBody_c" if body_copies(record).is_some_and(|count| count > 0) => Self::Steps,
             "moShell_c" => Self::Offsets,
             _ => return None,
         })
@@ -155,7 +162,8 @@ impl Copies {
     fn instance(self, code: u32, words: &[u32]) -> Option<InstanceIndex> {
         let index = |value: u32| i32::try_from(value).ok();
         let coordinates = match (self, code, words) {
-            (Self::Mirror, code::MIRROR_PATTERN | code::INDIRECT, []) => vec![1],
+            (Self::MirrorPattern, code::MIRROR_PATTERN, [])
+            | (Self::MirrorBody, code::INDIRECT, []) => vec![1],
             (Self::Linear { second: true }, code::LINEAR_PATTERN, &[first, second]) => {
                 vec![index(first)?, index(second)?]
             }
@@ -604,8 +612,11 @@ mod tests {
         let two = Copies::Linear { second: true };
         let one = Copies::Linear { second: false };
         for (copies, code, words, instance) in [
-            (Copies::Mirror, 59, &[][..], Some(vec![1])),
-            (Copies::Mirror, 56, &[], Some(vec![1])),
+            (Copies::MirrorPattern, 59, &[][..], Some(vec![1])),
+            (Copies::MirrorBody, 56, &[], Some(vec![1])),
+            // A hop of one mirror class that a feature of the other writes.
+            (Copies::MirrorPattern, 56, &[], None),
+            (Copies::MirrorBody, 59, &[], None),
             (two, 57, &[2, 0], Some(vec![2, 0])),
             (one, 57, &[2, 0], Some(vec![2])),
             (one, 57, &[2, 1], None),

@@ -3896,7 +3896,7 @@ name of the wrapped list:
 | Code | Class | Own words | Feature | Design name (CADIR §5.7) |
 |---:|---|---|---|---|
 | 52 | `moCirPatternSurfIdRep_c` | instance *k* | `moCirPattern_c` | `Instance` `[k]` of *n* |
-| 53 | `moCopySurfIdRep_c` | step *k* | `moMoveCopyBody_c` | `Instance` `[k]` of *n* |
+| 53 | `moCopySurfIdRep_c` | step *k* | `moMoveCopyBody_c` whose `Copies` is not zero | `Instance` `[k]` of *n* |
 | 56 | `moIndirectSurfIdRep_c` | none | `moMirrorSolid_c` | `Instance` `[1]` of *n* |
 | 57 | `moLPatternSurfIdRep_c` | *i*, *j* | `moLPattern_c` | `Instance` `[i, j]` of *n*, or `[i]` for a pattern of one direction |
 | 59 | `moMirPatternSurfIdRep_c` | none | `moMirrorPattern_c` | `Instance` `[1]` of *n* |
