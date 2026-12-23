@@ -540,6 +540,77 @@ fn scene_fully_tagged_paths_bind_through_complete_occurrence_chains() {
 }
 
 #[test]
+fn scene_rows_inside_an_unread_document_are_not_lost_overrides() {
+    use cadmpeg_ir::products::{ExternalDocument, Storage};
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.model.occurrences = vec![
+        occurrence("f3d:test:occurrence#link", Some("link")),
+        occurrence("f3d:test:occurrence#local", Some("local")),
+        occurrence("f3d:test:occurrence#twin-a", Some("twin-a")),
+        occurrence("f3d:test:occurrence#twin-b", Some("twin-b")),
+    ];
+    place(&mut ir, &[None, None, None, None]);
+    for index in [0, 2, 3] {
+        let prototype = ir.model.occurrences[index].prototype.clone();
+        ir.model
+            .product_definitions
+            .iter_mut()
+            .find(|definition| definition.id == prototype)
+            .unwrap()
+            .storage = Storage::External(ExternalDocument::default());
+    }
+    let sources = Sources::from([
+        (record("link"), [3, 17]),
+        (record("local"), [3, 19]),
+        (record("twin-a"), [3, 21]),
+        (record("twin-b"), [3, 21]),
+    ]);
+    // Inside the link: one and two levels deeper.
+    let mut world = encoded(&[3, 17, 3, 29]);
+    world.extend(encoded(&[3, 17, 3, 29, 3, 31]));
+    // Lost: under a read definition, under a shared path, under no
+    // occurrence, and in a mixed tagged path.
+    world.extend(encoded(&[3, 19, 3, 29]));
+    world.extend(encoded(&[3, 21, 3, 29]));
+    world.extend(encoded(&[3, 23, 3, 29]));
+    world.extend(crate::test_support::scene::override_row_tagged(
+        &[3, 17, 3, 29],
+        2,
+    ));
+    let (rows, mut losses) = decode(&world);
+    assert_eq!(rows.len(), 6);
+    ir.native
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
+        .set_arena(&ctx, "display_poses", &rows)
+        .unwrap();
+    bind(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &mut ir,
+        &sources,
+        &BTreeMap::new(),
+        &mut losses,
+    )
+    .unwrap();
+    let rows: Vec<DisplayPose> = ir
+        .native
+        .namespace_any("f3d")
+        .unwrap()
+        .arena_as_for_decode(&ctx, "display_poses")
+        .unwrap();
+    assert!(rows
+        .iter()
+        .all(|row| row.binding == SceneBinding::Unbound {}));
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, F3dLossCode::SceneOverrideUnbound.kind());
+    assert!(losses[0].message.starts_with("4 display override"));
+}
+
+#[test]
 fn scene_shared_definition_paths_keep_each_insertion_and_original_occurrence() {
     for tagged_from in [0, 4] {
         let arena = DecodeArena::new();

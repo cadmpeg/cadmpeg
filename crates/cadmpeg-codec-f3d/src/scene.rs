@@ -12,6 +12,7 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, ParseError, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;
@@ -320,6 +321,14 @@ pub(crate) fn bind(
         .map(|record| (record.id.as_str(), record))
         .collect::<BTreeMap<_, _>>();
     let parents = &expanded.parents;
+    let unread_definitions = expanded
+        .definitions
+        .iter()
+        .filter(|definition| matches!(definition.storage, Storage::External(_)))
+        .map(|definition| definition.id.as_str())
+        .collect::<BTreeSet<_>>();
+    // Paths of the occurrences that place a document this decode did not read.
+    let mut unread_paths = BTreeSet::<Vec<u64>>::new();
     let mut paths = BTreeMap::<Vec<u64>, Option<OccurrenceId>>::new();
     for occurrence in &expanded.occurrences {
         let Some(target) = expanded.occurrence_of.get(&occurrence.id) else {
@@ -363,6 +372,9 @@ pub(crate) fn bind(
         }
         if valid && !chain.is_empty() {
             let path = chain.into_iter().rev().flatten().collect::<Vec<_>>();
+            if unread_definitions.contains(occurrence.prototype.as_str()) {
+                unread_paths.insert(path.clone());
+            }
             paths
                 .entry(path)
                 .and_modify(|id| *id = None)
@@ -386,7 +398,11 @@ pub(crate) fn bind(
                 SceneBinding::Ambiguous {}
             }
             None => {
-                unbound += 1;
+                // A row inside an unread document displays nothing the model
+                // holds, so it is not a lost override.
+                if !continues_unread(&record.path.0, &paths, &unread_paths) {
+                    unbound += 1;
+                }
                 SceneBinding::Unbound {}
             }
         };
@@ -401,6 +417,20 @@ pub(crate) fn bind(
         .own_mut(token)
         .set_arena(ctx, "display_poses", &rows)?;
     Ok(())
+}
+
+/// Whether `path` continues inside a document that was not read: its longest
+/// leading run of pairs that is an occurrence path names exactly one occurrence,
+/// and that occurrence places the unread document.
+fn continues_unread(
+    path: &[u64],
+    paths: &BTreeMap<Vec<u64>, Option<OccurrenceId>>,
+    unread_paths: &BTreeSet<Vec<u64>>,
+) -> bool {
+    (1..path.len() / 2)
+        .rev()
+        .find_map(|pairs| paths.get_key_value(&path[..pairs * 2]))
+        .is_some_and(|(prefix, occurrence)| occurrence.is_some() && unread_paths.contains(prefix))
 }
 
 pub(crate) fn validate(
