@@ -40,7 +40,7 @@ impl Stored<'_> {
         match target {
             None => bytes.push(0),
             Some(target) => {
-                optional_reference(bytes, u64::from(target), self.typed.then_some(TARGET_TYPE))
+                optional_reference(bytes, u64::from(target), self.typed.then_some(TARGET_TYPE));
             }
         }
     }

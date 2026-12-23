@@ -109,9 +109,7 @@ fn read_at(bytes: &[u8], at: usize, key_zeros: usize) -> Option<(Option<u32>, Ve
         return None;
     }
     cursor.zeros(key_zeros)?;
-    for _ in 0..cursor.word()? {
-        cursor.reference()?;
-    }
+    cursor.references()?;
     let state = cursor.word()?;
     cursor.text(0..=TEXT_UNITS)?;
     if cursor.word()? == 0 {
@@ -119,10 +117,7 @@ fn read_at(bytes: &[u8], at: usize, key_zeros: usize) -> Option<(Option<u32>, Ve
     }
     cursor.zeros(4)?;
     cursor.text(0..=TEXT_UNITS)?;
-    let mut associated = Vec::new();
-    for _ in 0..cursor.word()? {
-        associated.extend(cursor.reference()?);
-    }
+    let associated = cursor.references()?;
     (cursor.at == bytes.len()).then_some(((state != u32::MAX).then_some(state), associated))
 }
 
@@ -156,13 +151,18 @@ impl<'a> Cursor<'a> {
         (!text.chars().any(char::is_control)).then_some(text)
     }
 
-    /// A nullable reference to a record of the segment.
-    fn reference(&mut self) -> Option<Option<u64>> {
-        match take_reference(self.bytes, &mut self.at)? {
-            Reference::Null => Some(None),
-            Reference::Local { target, .. } => (target != 0).then_some(Some(target)),
-            _ => None,
+    /// A counted list of nullable references to records of the segment: the
+    /// targets of those that are not null.
+    fn references(&mut self) -> Option<Vec<u64>> {
+        let mut targets = Vec::new();
+        for _ in 0..self.word()? {
+            match take_reference(self.bytes, &mut self.at)? {
+                Reference::Null => {}
+                Reference::Local { target, .. } if target != 0 => targets.push(target),
+                _ => return None,
+            }
         }
+        Some(targets)
     }
 }
 

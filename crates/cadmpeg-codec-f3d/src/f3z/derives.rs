@@ -309,11 +309,7 @@ fn link_timeline_item(features: &mut [Feature], record_index: u32, source: &SetS
         else {
             continue;
         };
-        if !kind
-            .as_str()
-            .strip_prefix("f3d:")
-            .is_some_and(|name| name == EXTERNAL_DERIVE_KIND)
-        {
+        if kind.as_str().strip_prefix("f3d:") != Some(EXTERNAL_DERIVE_KIND) {
             continue;
         }
         feature.definition.operation = FeatureOperation::Stored {
