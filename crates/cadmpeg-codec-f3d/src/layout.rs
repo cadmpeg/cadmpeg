@@ -3168,8 +3168,10 @@ pub(crate) mod typed_reference_box_primitive_1295_frame {
 pub(crate) mod compact_loft_operation_prefix {
     /// Offset of `zero_run_10` (`bytes[10]`). Spec §3.1.
     pub(crate) const ZERO_RUN_10: usize = 11;
-    /// Offset of `one_run_4` (`bytes[4]`). Spec §3.1.
-    pub(crate) const ONE_RUN_4: usize = 21;
+    /// Offset of `flags` (`bytes[3]`). Spec §3.1.
+    pub(crate) const FLAGS: usize = 21;
+    /// Offset of `merge_tangent_edges` (`u8`). Spec §3.1.
+    pub(crate) const MERGE_TANGENT_EDGES: usize = 24;
     /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
     pub(crate) const OPERATION: usize = 25;
     /// Offset of `zero_flag` (`u8`). Spec §3.1.
@@ -3208,8 +3210,10 @@ pub(crate) mod standard_loft_operation_prefix {
     pub(crate) const PRESENCE: usize = 20;
     /// Offset of `zero_run_4` (`bytes[4]`). Spec §3.1.
     pub(crate) const ZERO_RUN_4: usize = 21;
-    /// Offset of `flags` (`bytes[4]`). Spec §3.1.
+    /// Offset of `flags` (`bytes[3]`). Spec §3.1.
     pub(crate) const FLAGS: usize = 25;
+    /// Offset of `merge_tangent_edges` (`u8`). Spec §3.1.
+    pub(crate) const MERGE_TANGENT_EDGES: usize = 28;
     /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
     pub(crate) const OPERATION: usize = 29;
     /// Offset of `marked_reference` (`u8`). Spec §3.1.
@@ -3237,11 +3241,13 @@ pub(crate) mod loft_rail_list_trailer {
 /// Spec §3.1. Record length 12 B.
 ///
 /// ```text
-/// Offsets are relative to the first byte of the Loft scope body. A reference follows the head at offset 12.
+/// Offsets are relative to the first byte of an end condition of the Loft scope body. A reference follows the head at offset 12.
 /// ```
 pub(crate) mod loft_scope_body_head {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 12;
+    /// Offset of `third_word` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const THIRD_WORD: usize = 8;
 }
 
 /// Byte offsets for the `three_flag_standard_loft_operation_prefix` record.
@@ -7131,6 +7137,46 @@ pub(crate) mod placement_indexed_prefix {
     pub(crate) const LEN: usize = 21;
     /// Offset of `zero_prefix` (`bytes[10]`). Spec §3.1.
     pub(crate) const ZERO_PREFIX: usize = 11;
+}
+
+/// Byte offsets for the `surface_ruled_scope_header` record.
+///
+/// Spec §Assembly operands. Record length 21 B.
+///
+/// ```text
+/// Offsets are relative to the primary indexed header.
+/// ```
+pub(crate) mod surface_ruled_scope_header {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 21;
+    /// Offset of `zero_run` (`bytes[9]`). Spec §Assembly operands.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `property_flag` (`u8`). Spec §Assembly operands.
+    pub(crate) const PROPERTY_FLAG: usize = 20;
+}
+
+/// Byte offsets for the `surface_ruled_controls` record.
+///
+/// Spec §Assembly operands. Record length 29 B.
+///
+/// ```text
+/// Offsets are relative to the end of the SurfaceRuled scope header.
+/// ```
+pub(crate) mod surface_ruled_controls {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 29;
+    /// Offset of `alternate_face` (`u8`). Spec §Assembly operands.
+    pub(crate) const ALTERNATE_FACE: usize = 0;
+    /// Offset of `mitered_corner` (`u8`). Spec §Assembly operands.
+    pub(crate) const MITERED_CORNER: usize = 1;
+    /// Offset of `zero_byte` (`u8`). Spec §Assembly operands.
+    pub(crate) const ZERO_BYTE: usize = 2;
+    /// Offset of `angle_owner_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const ANGLE_OWNER_REFERENCE: usize = 3;
+    /// Offset of `distance_owner_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const DISTANCE_OWNER_REFERENCE: usize = 14;
+    /// Offset of `ruled_type` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const RULED_TYPE: usize = 25;
 }
 
 /// Byte offsets for the `surface_extend_scope_prologue` record.
@@ -11327,8 +11373,6 @@ pub(crate) mod assembly_version_five_scope {
     pub(crate) const SECOND_MATRIX: usize = 277;
     /// Stated value of `angle_zeros` (`bytes[2]`). Spec §Assembly operands.
     pub(crate) const ANGLE_ZEROS_VALUE: [u8; 2] = [0x00, 0x00];
-    /// Stated value of `tail_separator` (`bytes[1]`). Spec §Assembly operands.
-    pub(crate) const TAIL_SEPARATOR_VALUE: [u8; 1] = [0x00];
 }
 
 /// Byte offsets for the `assembly_wide_null_matrix_locator` record.

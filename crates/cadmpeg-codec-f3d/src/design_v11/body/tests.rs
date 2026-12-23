@@ -1613,6 +1613,7 @@ fn face_at(slot: i64, z: f64) -> DesignInputEntity {
             ..Witness::default()
         },
         reversed: false,
+        plain_edge: false,
     }
 }
 
@@ -1732,6 +1733,7 @@ pub(in crate::design_v11) fn edge_at(slot: i64, interior: FinitePoint3) -> Desig
             ..Witness::default()
         },
         reversed: false,
+        plain_edge: false,
     }
 }
 

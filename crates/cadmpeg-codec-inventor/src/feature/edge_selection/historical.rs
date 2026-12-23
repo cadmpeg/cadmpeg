@@ -601,50 +601,36 @@ fn join_input_states(
     Ok(())
 }
 
-/// The input-state edges of a part and the record-wide edges of the pairs that
-/// the input-state join did not resolve.
-struct Joins {
-    state: HashMap<(String, u32), SelectedEdge>,
-    record: HashMap<(String, u32), SelectedEdge>,
+/// The joins that a loss reads its input edges from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EdgeJoin {
+    /// The input-state join.
+    State,
+    /// The record-wide join, for the pairs the input-state join did not
+    /// resolve.
+    Record,
+    /// Both joins.
+    Either,
 }
 
-impl Joins {
-    fn of(inventory: &crate::feature::FeatureInventory) -> Self {
-        let input_state = inventory.edge_inputs.input_state.borrow();
-        let state = input_state
-            .iter()
-            .map(|(key, edge)| (key.clone(), edge.clone()))
-            .collect::<HashMap<_, _>>();
-        let record = inventory
-            .edge_inputs
-            .historical
-            .iter()
-            .filter(|(key, _)| !state.contains_key(*key))
-            .map(|(key, edge)| (key.clone(), edge.clone()))
-            .collect::<HashMap<_, _>>();
-        Self { state, record }
-    }
-
-    /// The ids of the input edges that `assumed` holds of, from the
-    /// input-state join when `from_state` is `Some(true)`, from the
-    /// record-wide join when it is `Some(false)`, and from both otherwise.
-    fn ids(
-        &self,
-        from_state: Option<bool>,
-        assumed: impl Fn(&SelectedEdge) -> bool,
-    ) -> HashSet<HistoricalEdgeId> {
-        let state = self.state.iter().filter(|(_, edge)| assumed(edge));
-        let record = self.record.iter().filter(|(_, edge)| assumed(edge));
-        let edges = match from_state {
-            Some(true) => state.collect::<Vec<_>>(),
-            Some(false) => record.collect(),
-            None => state.chain(record).collect(),
-        };
-        edges
-            .into_iter()
-            .filter_map(|((token, source), _)| edge_id(token, *source).ok())
-            .collect()
-    }
+/// The ids of the input edges of `join` that `assumed` holds of.
+fn joined_ids(
+    inventory: &crate::feature::FeatureInventory,
+    join: EdgeJoin,
+    assumed: impl Fn(&SelectedEdge) -> bool,
+) -> HashSet<HistoricalEdgeId> {
+    let input_state = inventory.edge_inputs.input_state.borrow();
+    let state = input_state.iter().filter(|_| join != EdgeJoin::Record);
+    let record = inventory
+        .edge_inputs
+        .historical
+        .iter()
+        .filter(|(key, _)| join != EdgeJoin::State && !input_state.contains_key(*key));
+    state
+        .chain(record)
+        .filter(|(_, edge)| assumed(edge))
+        .filter_map(|((token, source), _)| edge_id(token, *source).ok())
+        .collect()
 }
 
 /// The number of features that name one of `ids` as an input edge.
@@ -669,7 +655,7 @@ pub(super) fn pieces_losses(
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let count = features_selecting(
         operations,
-        &Joins::of(inventory).ids(Some(true), |edge| edge.owners > 1),
+        &joined_ids(inventory, EdgeJoin::State, |edge| edge.owners > 1),
     );
     if count == 0 {
         Vec::new()
@@ -688,7 +674,7 @@ pub(super) fn ambiguous_owner_losses(
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let count = features_selecting(
         operations,
-        &Joins::of(inventory).ids(Some(false), |edge| edge.owners > 1),
+        &joined_ids(inventory, EdgeJoin::Record, |edge| edge.owners > 1),
     );
     if count == 0 {
         Vec::new()
@@ -705,7 +691,7 @@ pub(super) fn fitted_losses(
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let count = features_selecting(
         operations,
-        &Joins::of(inventory).ids(None, |edge| edge.fitted),
+        &joined_ids(inventory, EdgeJoin::Either, |edge| edge.fitted),
     );
     if count == 0 {
         Vec::new()
@@ -722,7 +708,7 @@ pub(super) fn qualifier_losses(
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     match features_selecting(
         operations,
-        &Joins::of(inventory).ids(None, |edge| edge.qualifier_assumed),
+        &joined_ids(inventory, EdgeJoin::Either, |edge| edge.qualifier_assumed),
     ) {
         0 => Vec::new(),
         count => vec![crate::loss::InventorLossCode::FeatureEdgeMatchQualifierAssumed.note(format!("{count} feature(s) select an input edge through a matching attribute whose last integer is not zero; the selection assumes that the qualifier does not change the matched edge."))],
