@@ -2,7 +2,6 @@
 //! Complete edge/use/support/vertex identities from backward allocation distances.
 
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
 
 use cadmpeg_core::CodecError;
 
@@ -57,7 +56,7 @@ fn record(records: &[ZeroEntityRecordIdentity], ordinal: u32) -> Option<&ZeroEnt
 /// Admit only a complete bijection between loop members, side uses, and incidences.
 pub(crate) fn parse(
     data: &[u8],
-    range: Range<usize>,
+    framed: &[records::ZeroEntityRecord],
     runs: &[ZeroEntitySupportRun],
 ) -> Result<Option<AllocationTopology>, CodecError> {
     macro_rules! exact {
@@ -68,13 +67,13 @@ pub(crate) fn parse(
             }
         };
     }
-    let strides = records::zero_entity_edge_strides_in_range(data, range.clone());
+    let strides = records::zero_entity_edge_strides_from_records(data, framed);
     if strides.is_empty() {
         return Ok(None);
     }
-    let inventory = records::zero_entity_record_inventory_in_range(data, range.clone());
-    let pairs = records::zero_entity_oriented_use_pairs_in_range(data, range.clone());
-    let incidences = records::zero_entity_vertex_incidences_in_range(data, range);
+    let inventory = records::zero_entity_record_inventory_from_records(framed);
+    let pairs = records::zero_entity_oriented_use_pairs_from_records(data, framed);
+    let incidences = records::zero_entity_vertex_incidences_from_records(data, framed);
     if pairs.len() != strides.len() || incidences.is_empty() {
         return Ok(None);
     }
