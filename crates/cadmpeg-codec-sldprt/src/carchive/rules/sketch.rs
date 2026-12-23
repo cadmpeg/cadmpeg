@@ -289,7 +289,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::super::reader::{
-    bad, GlyphOutline, Ptr, Reader, Res, Stop, TextSize, WalkedCharFormat, WalkedText, V,
+    bad, GlyphOutline, Ptr, Reader, Res, Stop, TextSize, WalkedCharFormat, WalkedCharacter,
+    WalkedText, V,
 };
 use super::feature::dimension::SPATIAL_DIM_HANDLE;
 use super::feature::{before_named_string, is_handle_block_version, FIRST_BLOCK_CONTAINER_VERSION};
@@ -8651,6 +8652,7 @@ pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
                 .map(|format| format.outline.clone())
                 .unwrap_or_default()
         }),
+        characters: Vec::new(),
         at,
         content: kind.clone(),
         position: [x, y, z],
@@ -8664,16 +8666,20 @@ pub(crate) fn dimtext(reader: &mut Reader<'_>) -> Res<V> {
         return Err(bad("text character count"));
     }
     if mask != 0 {
-        for _ in 0..mask * 3 {
-            reader.f64()?;
-        }
+        let mut positions = Vec::new();
         for _ in 0..mask {
-            reader.u32()?;
+            positions.push([reader.f64()?, reader.f64()?, reader.f64()?]);
         }
-        // Per character: a unit vector at right angles to its baseline
-        // (three f64).
-        for _ in 0..mask * 3 {
-            reader.f64()?;
+        let mut loops = Vec::new();
+        for _ in 0..mask {
+            loops.push(reader.u32()?);
+        }
+        for (position, loops) in positions.into_iter().zip(loops) {
+            text.characters.push(WalkedCharacter {
+                position,
+                loops,
+                normal: [reader.f64()?, reader.f64()?, reader.f64()?],
+            });
         }
         reader.u32()?;
         reader.expect_zeros(4, "text flags 0")?;
@@ -8857,6 +8863,15 @@ fn outlines(r: &mut Reader<'_>) -> Res<(V, GlyphOutline)> {
     Ok((
         V::map([
             ("loops", V::from(n)),
+            (
+                "closed_loops",
+                outline
+                    .closed_loop_count()
+                    .map(i64::try_from)
+                    .transpose()
+                    .map_err(|_| bad("closed loop count exceeds i64"))?
+                    .map_or(V::None, V::Int),
+            ),
             (
                 "segments",
                 V::Int(i64::try_from(s).map_err(|_| bad("segment count exceeds i64"))?),

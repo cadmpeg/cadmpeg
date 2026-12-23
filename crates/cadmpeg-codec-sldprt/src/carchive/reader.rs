@@ -478,10 +478,62 @@ pub(crate) struct GlyphOutline {
     pub(crate) points: Vec<[f64; 3]>,
 }
 
+impl GlyphOutline {
+    pub(crate) fn closed_loop_count(&self) -> Option<usize> {
+        let mut segment = 0usize;
+        let mut point = 0usize;
+        let mut closed = 0usize;
+        for count in &self.loop_segment_counts {
+            let mut first = None;
+            let mut previous = None;
+            let mut connected = *count != 0;
+            for _ in 0..*count {
+                self.segment_kinds.get(segment)?;
+                let count = usize::try_from(*self.segment_point_counts.get(segment)?).ok()?;
+                if count < 2 {
+                    return None;
+                }
+                let end = point.checked_add(count)?;
+                let points = self.points.get(point..end)?;
+                if points.iter().flatten().any(|value| !value.is_finite()) {
+                    return None;
+                }
+                let start = points[0];
+                if previous.is_some_and(|previous| previous != start) {
+                    connected = false;
+                }
+                first.get_or_insert(start);
+                previous = points.last().copied();
+                point = end;
+                segment += 1;
+            }
+            closed += usize::from(connected && first == previous);
+        }
+        (segment == self.segment_kinds.len()
+            && segment == self.segment_point_counts.len()
+            && point == self.points.len())
+        .then_some(closed)
+    }
+}
+
+/// The placement of one character of a text on a path. Coordinates are in
+/// native metres.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct WalkedCharacter {
+    /// The sketch point its outline points are offsets from.
+    pub(crate) position: [f64; 3],
+    /// The number of outline loops it owns.
+    pub(crate) loops: u32,
+    /// The unit vector at right angles to its baseline.
+    pub(crate) normal: [f64; 3],
+}
+
 /// A `moDimText_c` object the walk read to its end (§2.3).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedText {
     pub(crate) outline: Arc<GlyphOutline>,
+    /// Its characters, for a text on a path; empty for another text.
+    pub(crate) characters: Vec<WalkedCharacter>,
     /// Where its tag starts.
     pub(crate) at: usize,
     /// The text.
@@ -2184,3 +2236,64 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod glyph_outline_tests {
+    use super::GlyphOutline;
+
+    #[test]
+    fn a_text_outline_checks_each_loop_without_assigning_segment_semantics() {
+        let a = [0.0, 0.0, 0.0];
+        let b = [1.0, 0.0, 0.0];
+        let c = [0.25, 0.25, 0.0];
+        let d = [0.5, 0.25, 0.0];
+        let outline = GlyphOutline {
+            loop_segment_counts: vec![2, 2],
+            segment_kinds: vec![1, 2, 1, 2],
+            segment_point_counts: vec![2, 3, 2, 4],
+            points: vec![
+                a,
+                b,
+                b,
+                [0.5, 1.0, 0.0],
+                a,
+                c,
+                d,
+                d,
+                [0.5, 0.5, 0.0],
+                [0.25, 0.5, 0.0],
+                c,
+            ],
+        };
+        assert_eq!(outline.closed_loop_count(), Some(2));
+        let shared = std::sync::Arc::new(outline);
+        assert!(std::sync::Arc::ptr_eq(&shared, &shared.clone()));
+        let mut open = shared.as_ref().clone();
+        open.points[4] = b;
+        assert_eq!(open.closed_loop_count(), Some(1));
+        open.points.pop();
+        assert_eq!(open.closed_loop_count(), None);
+    }
+
+    #[test]
+    fn a_rotated_text_outline_preserves_loop_connectivity() {
+        let a = [3.0, 4.0, 0.0];
+        let b = [3.0, 5.0, 0.0];
+        let outline = GlyphOutline {
+            loop_segment_counts: vec![2],
+            segment_kinds: vec![1, 2],
+            segment_point_counts: vec![2, 3],
+            points: vec![a, b, b, [2.0, 5.0, 0.0], a],
+        };
+        assert_eq!(outline.closed_loop_count(), Some(1));
+        let mut invalid = outline.clone();
+        invalid.points[3][0] = f64::NAN;
+        assert_eq!(invalid.closed_loop_count(), None);
+        let mut surplus = outline.clone();
+        surplus.points.push(a);
+        assert_eq!(surplus.closed_loop_count(), None);
+        let mut disconnected = outline;
+        disconnected.points[2] = a;
+        assert_eq!(disconnected.closed_loop_count(), Some(0));
+    }
+}
