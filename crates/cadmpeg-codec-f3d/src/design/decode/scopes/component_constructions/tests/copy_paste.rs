@@ -120,7 +120,7 @@ fn copy_paste_matrices_keep_their_source_locations() {
             (vec![sourced_first.clone()], true, false),
             (vec![sourced, sourced_first], false, false),
         ] {
-            let occurrences = [&candidates[..], &[placed.clone()]].concat();
+            let occurrences = [&candidates[..], std::slice::from_ref(&placed)].concat();
             let mut losses = Vec::new();
             let beside = exact_copy_paste_component_operation(
                 &bytes,
