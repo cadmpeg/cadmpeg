@@ -2025,6 +2025,8 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 **Need.** A producer-generated radial TSM must retain a deleted domain slot at `p` and map a live element with raw slot `q > p`. The raw-slot prediction is `q`; the compact-index prediction after one deletion is `q-1`. Saving must preserve the deleted slot to separate these predictions. A controlled radial export with a nondefault sweep must establish the sweep-to-angle rule.
 
+**Note.** Pairs without a neutral correspondence report `tspline.radial-map-unresolved`.
+
 ### SM-02. Unfold controls and Refold association
 
 **Question.** Which authored controls establish the Unfold selection slots, all-bends flag, settings-reference layout and Refold source association?
@@ -5242,12 +5244,12 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Conflict.** None.
 
-### DR-4065Q. Untyped T-spline record kinds and unresolved radial symmetry pairs
+### DR-4065Q. Untyped T-spline record kinds
 
-**Question.** What are the binary layout and semantics of untyped T-spline cage records such as `105isolate`, and how do radial symmetry pair identifiers map unambiguously to cage topology?
+**Question.** What are the fields and semantics of untyped T-spline cage records such as `105isolate`?
 
-**Known.** When parsing `.tsm` cages inside `TSplines.BlobParts`, the decoder encounters record kinds without typed semantics (including `105isolate`) and retains them untyped. Radial symmetry records can also carry identifiers that match no unambiguous pair of cage topology elements.
+**Known.** When parsing `.tsm` cages inside `TSplines.BlobParts`, the decoder encounters record kinds without typed semantics (including `105isolate`) and retains them untyped. A cage whose symmetry is cleared has no `105` record.
 
-**Need.** Controlled Form saves that enable and disable `Isolate` on a T-spline body and that apply radial symmetry across odd and even fold counts, comparing the raw `.tsm` record stream bytes before and after each change.
+**Need.** A Form save of a T-spline body with a mirror symmetry and Isolate Symmetry on one face pair, compared with the save before the change.
 
-**Note.** Untyped records report `tspline.record-untyped` and unresolved radial correspondences report `tspline.radial-map-unresolved`.
+**Note.** Untyped records report `tspline.record-untyped`.
