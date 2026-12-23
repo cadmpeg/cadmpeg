@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::detached_legacy_sketch_tests::project_compact;
 use crate::design_read::nodes::Node;
-use crate::design_read::sketches::{Sketch, SketchEntity};
+use crate::design_read::sketches::Sketch;
 use crate::records::{FeatureHistory, FeatureInputLane};
 
 /// The compact rectangle fixture with a sketch region whose chain cells name
@@ -34,47 +35,11 @@ fn set_marker_coordinates(lane: &mut FeatureInputLane, coordinates_m: [[f64; 2];
     }
 }
 
-/// The nodes, sketches, entities and losses that the compact projection of
-/// `lane` gives.
-fn project_compact(
-    history: &FeatureHistory,
-    lane: &FeatureInputLane,
-    feature: Node,
-) -> (
-    [Node; 1],
-    Vec<Sketch>,
-    Vec<SketchEntity>,
-    Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &lane.native_payload,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
-    let mut features = [feature];
-    let mut sketches = Vec::new();
-    let mut entities = Vec::new();
-    let mut losses = Vec::new();
-    super::project_compact_sketch_profiles(
-        &ctx,
-        &mut features,
-        &mut sketches,
-        &mut entities,
-        std::slice::from_ref(history),
-        std::slice::from_ref(lane),
-        &mut losses,
-    )
-    .unwrap();
-    (features, sketches, entities, losses)
-}
-
 #[test]
 fn compact_cycle_projection_orders_closed_cycle() {
     // These paired region and chain addresses form four edges in a closed cycle.
     let (history, lane, feature) = region_cycle_fixture([2u16, 1, 4, 3]);
-    let expected = project_compact(&history, &lane, feature);
+    let expected = project_compact(&history, &lane, &feature);
     assert_eq!(expected.1.len(), 1);
     assert_eq!(expected.2.len(), 4);
     assert_eq!(expected.1[0].profiles[0].len(), 4);
@@ -100,7 +65,7 @@ fn compact_cycle_projection_keeps_a_crossing_profile_and_notes_it() {
         &mut lane,
         [[0.0, 0.0], [0.007, 0.011], [0.0, 0.011], [0.007, 0.0]],
     );
-    let expected = project_compact(&history, &lane, feature);
+    let expected = project_compact(&history, &lane, &feature);
     assert_eq!(expected.1.len(), 1);
     assert_eq!(expected.2.len(), 4);
     // The record states the segments and their join order; the crossing is a
@@ -197,7 +162,7 @@ fn compact_cycle_projection_admits_a_simple_closed_trapezoid() {
         &mut lane,
         [[0.0, 0.0], [0.009, 0.0], [0.006, 0.013], [0.002, 0.013]],
     );
-    let expected = project_compact(&history, &lane, feature);
+    let expected = project_compact(&history, &lane, &feature);
     assert_eq!(expected.1.len(), 1);
     assert_eq!(expected.2.len(), 4);
     assert_eq!(expected.1[0].profiles.len(), 1);
@@ -212,7 +177,7 @@ fn compact_cycle_projection_uses_rectangle_fallback_for_incomplete_lines() {
         &mut lane,
         [[0.0, 0.0], [0.007, 0.011], [0.0, 0.011], [0.007, 0.0]],
     );
-    let expected = project_compact(&history, &lane, feature);
+    let expected = project_compact(&history, &lane, &feature);
     assert_eq!(expected.1.len(), 1);
     assert_eq!(expected.2.len(), 4);
     assert_eq!(expected.1[0].profiles.len(), 1);

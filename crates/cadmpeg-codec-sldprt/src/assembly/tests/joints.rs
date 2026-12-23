@@ -195,26 +195,29 @@ const FACE_SIDES: [(&str, &[&str]); 2] = [
     ("", &["Sub-2@Earlier", "moEndFaceSurfIdRep_c,40,1,0,"]),
 ];
 
-#[test]
-fn a_face_mate_whose_alignment_word_does_not_read_picks_its_two_faces() {
-    let decoded = applied_mates(mate_list("moMateCoincident", 7, 2, &FACE_SIDES));
-    assert_eq!(face_joint(&decoded).alignment, None);
-    let codes = local_codes(&decoded);
+/// Asserts that `decoded` charges the faces of its joint as unresolved, charges
+/// no unresolved connector and notes that `unread` does not read.
+#[track_caller]
+fn assert_faces_picked_beside_unread(decoded: &cadmpeg_ir::codec::Decoded, unread: &str) {
+    let codes = local_codes(decoded);
     let code = |code: SldprtLossCode| code.kind().local_code().to_string();
     assert!(codes.contains(&code(SldprtLossCode::AssemblyJointFacesUnresolved)));
     assert!(codes.contains(&code(SldprtLossCode::AssemblyMateUnread)));
     assert!(!codes.contains(&code(SldprtLossCode::AssemblyMateConnectorUnresolved)));
-    let unread = decoded
+    let note = decoded
         .body
         .losses
         .iter()
         .find(|loss| loss.code == SldprtLossCode::AssemblyMateUnread.kind())
-        .expect("the unread alignment");
-    assert!(
-        unread.message.contains("Coincident1: alignment"),
-        "{}",
-        unread.message
-    );
+        .expect("the unread mate");
+    assert!(note.message.contains(unread), "{}", note.message);
+}
+
+#[test]
+fn a_face_mate_whose_alignment_word_does_not_read_picks_its_two_faces() {
+    let decoded = applied_mates(mate_list("moMateCoincident", 7, 2, &FACE_SIDES));
+    assert_eq!(face_joint(&decoded).alignment, None);
+    assert_faces_picked_beside_unread(&decoded, "Coincident1: alignment");
 }
 
 #[test]
@@ -227,19 +230,5 @@ fn a_distance_face_mate_whose_value_does_not_read_picks_its_two_faces() {
             limits: None
         }
     );
-    let codes = local_codes(&decoded);
-    let code = |code: SldprtLossCode| code.kind().local_code().to_string();
-    assert!(codes.contains(&code(SldprtLossCode::AssemblyJointFacesUnresolved)));
-    assert!(!codes.contains(&code(SldprtLossCode::AssemblyMateConnectorUnresolved)));
-    let unread = decoded
-        .body
-        .losses
-        .iter()
-        .find(|loss| loss.code == SldprtLossCode::AssemblyMateUnread.kind())
-        .expect("the unread distance");
-    assert!(
-        unread.message.contains("Coincident1: distance"),
-        "{}",
-        unread.message
-    );
+    assert_faces_picked_beside_unread(&decoded, "Coincident1: distance");
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::carchive::declaration;
+use crate::test_support::carchive::{declaration, part_named_at};
 use crate::test_support::container::{make_block, outer_header, scan};
 
 use super::*;
@@ -23,13 +23,7 @@ fn end_count(payload: &[u8], resolved_count: Option<u32>) -> i64 {
 /// name tag `04 80 ff fe ff` puts the name class at 4 and the map's first
 /// index at 2: the part takes 2 and 3, the name class 4 and 5, the object 6.
 fn named_part() -> Vec<u8> {
-    let mut stream = declaration("moPart_c");
-    stream.extend_from_slice(&[0, 0]);
-    stream.extend(declaration("moNodeName_c"));
-    stream.extend_from_slice(&[0xff, 0xfe, 0xff, 0x01, b'A', 0]);
-    stream.extend_from_slice(&tag(4));
-    stream.extend_from_slice(&[0xff, 0xfe, 0xff, 0x01, b'B', 0]);
-    stream
+    part_named_at(4)
 }
 
 #[test]
@@ -259,18 +253,6 @@ fn a_resolved_features_stream_that_opens_with_a_declaration_carries_no_count() {
     block.extend_from_slice(&[0, 0]);
     block.extend(declaration("moSensorFolder_c"));
     assert_eq!(resolved_count(&block), Some(7));
-}
-
-/// `moPart_c` and `moNodeName_c` declared, then one more name object whose
-/// tag names `name_index`.
-fn part_named_at(name_index: u16) -> Vec<u8> {
-    let mut stream = declaration("moPart_c");
-    stream.extend_from_slice(&[0, 0]);
-    stream.extend(declaration("moNodeName_c"));
-    stream.extend_from_slice(&[0xff, 0xfe, 0xff, 0x01, b'A', 0]);
-    stream.extend_from_slice(&tag(name_index));
-    stream.extend_from_slice(&[0xff, 0xfe, 0xff, 0x01, b'B', 0]);
-    stream
 }
 
 #[test]

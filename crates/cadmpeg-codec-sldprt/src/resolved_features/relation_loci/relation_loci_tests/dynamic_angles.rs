@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    dimension_parameter, dynamic_relation, marker, typed_relation_definition, unmarked_definition,
+    dimension_parameter, dynamic_relation, marked_definition, marker, unmarked_definition,
 };
 use crate::design_read::parameters::ParameterValue;
 use crate::design_read::relations::{SketchConstraintDefinitionInput, SketchLocus};
@@ -42,10 +42,6 @@ fn dynamic_angle_disambiguates_one_marker_scoped_line_by_angle() {
         Point2::new(0.0, 1.0),
     );
     let markers = [first_marker, second_marker, first_start, first_end];
-    let markers_by_id = markers
-        .iter()
-        .map(|marker| (marker.id(), marker))
-        .collect::<HashMap<_, _>>();
     let loci_by_marker = HashMap::from([(
         "second-marker".into(),
         vec![SketchLocus::Entity(second_line.id().clone())],
@@ -59,16 +55,14 @@ fn dynamic_angle_disambiguates_one_marker_scoped_line_by_angle() {
     );
 
     assert_eq!(
-        typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
+        marked_definition(
             &relation,
-            Some(&parameter),
+            &parameter,
             &sketch,
             &[first_line.clone(), alternate_line, second_line.clone()],
-            &markers_by_id,
-            &loci_by_marker,
-        )
-        .unwrap(),
+            &markers,
+            &loci_by_marker
+        ),
         Some(SketchConstraintDefinitionInput::Angle {
             first: first_line.id().clone(),
             second: second_line.id().clone(),
@@ -165,10 +159,6 @@ fn dynamic_angle_repairs_one_resolved_line_from_the_profile_roster() {
     );
     let known_marker = marker("known-marker", 0, 10, SketchInputKind::LineOrCircle, None);
     let markers = [known_marker];
-    let markers_by_id = markers
-        .iter()
-        .map(|marker| (marker.id(), marker))
-        .collect::<HashMap<_, _>>();
     let loci_by_marker = HashMap::from([(
         "known-marker".into(),
         vec![SketchLocus::Entity(known.id().clone())],
@@ -181,16 +171,14 @@ fn dynamic_angle_repairs_one_resolved_line_from_the_profile_roster() {
     );
 
     assert_eq!(
-        typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
+        marked_definition(
             &relation,
-            Some(&parameter),
+            &parameter,
             &sketch,
             &[known.clone(), partner.clone(), unrelated],
-            &markers_by_id,
-            &loci_by_marker,
-        )
-        .unwrap(),
+            &markers,
+            &loci_by_marker
+        ),
         Some(SketchConstraintDefinitionInput::Angle {
             first: known.id().clone(),
             second: partner.id().clone(),

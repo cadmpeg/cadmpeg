@@ -8,7 +8,8 @@ use crate::writer::Held;
 
 const MEMBER: &str = "docProps/ISolidWorksInformation.xml";
 const XML:&[u8]=br#"<p:Properties xmlns:p="http://schemas.openxmlformats.org/officeDocument/2006/SolidworksInformation-properties" xmlns:v="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes" SW_UnitsLinear="0"><propertySection fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}"><property pid="2" name="bounding_envelope"><v:lpstr/></property><property pid="3" name="SavedName"><v:r8>-0.0</v:r8></property></propertySection></p:Properties>"#;
-fn fixture() -> EditableDecodeResult {
+/// The envelope fixture with the carrier `member` of block type `type_id`.
+fn carrier_fixture(type_id: u32, member: &str, xml: &[u8]) -> EditableDecodeResult {
     let original = sldprt_with_body_and_envelope(&triangle_body());
     let scan = crate::test_support::container::scan(&original);
     let mut bytes = crate::test_support::container::outer_header();
@@ -19,10 +20,13 @@ fn fixture() -> EditableDecodeResult {
             &block.payload,
         ));
     }
-    bytes.extend(make_block(0x43, MEMBER, XML));
+    bytes.extend(make_block(type_id, member, xml));
     decode(crate::test_support::container::native_envelope_fixture(
         &bytes,
     ))
+}
+fn fixture() -> EditableDecodeResult {
+    carrier_fixture(0x43, MEMBER, XML)
 }
 
 #[test]
@@ -361,20 +365,7 @@ const UNIT_MIRROR: &str = "sldprt:metadata:source_linear_unit_code#";
 
 /// The envelope fixture with a configuration carrier that holds a unit code.
 fn configuration_carrier_fixture() -> EditableDecodeResult {
-    let original = sldprt_with_body_and_envelope(&triangle_body());
-    let scan = crate::test_support::container::scan(&original);
-    let mut bytes = crate::test_support::container::outer_header();
-    for block in &scan.blocks {
-        bytes.extend(make_block(
-            block.type_id,
-            block.section.name().unwrap(),
-            &block.payload,
-        ));
-    }
-    bytes.extend(make_block(0x44, CONFIG_MEMBER, CONFIG_XML));
-    decode(crate::test_support::container::native_envelope_fixture(
-        &bytes,
-    ))
+    carrier_fixture(0x44, CONFIG_MEMBER, CONFIG_XML)
 }
 
 fn attribute_ids(decoded: &EditableDecodeResult, prefix: &str) -> Vec<String> {

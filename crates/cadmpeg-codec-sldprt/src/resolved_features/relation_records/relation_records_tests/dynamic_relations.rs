@@ -7,23 +7,12 @@ use super::{
     FeatureInputScalar, FeatureInputScalarRole, NativeOperandTag,
 };
 use crate::records::FeatureInputRelationInstance;
-
-fn sketch_marker(
-    id: &str,
-    ordinal: u32,
-    offset: u64,
-    kind: crate::records::SketchInputKind,
-    coordinates_m: Option<[f64; 2]>,
-) -> crate::records::SketchInputEntity {
-    let mut marker = crate::records::SketchInputEntity::new(id, "lane", ordinal, offset, kind);
-    marker.feature_ref = Some("sketch".into());
-    marker.coordinates_m = coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-    marker
-}
+use crate::test_support::sketch_records::unstated_marker;
 
 fn relation_marker() -> crate::records::SketchInputEntity {
-    sketch_marker(
+    unstated_marker(
         "relation",
+        "sketch",
         0,
         1,
         crate::records::SketchInputKind::Relation(crate::records::SketchRelationKind::Distance),
@@ -40,8 +29,9 @@ fn point_markers(
         .iter()
         .zip((first_ordinal..).zip((10..).step_by(10)))
         .map(|((id, coordinates_m), (ordinal, offset))| {
-            sketch_marker(
+            unstated_marker(
                 id,
+                "sketch",
                 ordinal,
                 offset,
                 crate::records::SketchInputKind::Point,

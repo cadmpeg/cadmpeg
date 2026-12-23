@@ -152,6 +152,18 @@ pub(crate) fn toleranced_and_integer_parameters_stream(integer: u32, toleranced:
     stream
 }
 
+/// `moPart_c` and `moNodeName_c` declared, then one more name object whose
+/// tag names `name_index`.
+pub(crate) fn part_named_at(name_index: u16) -> Vec<u8> {
+    let mut stream = declaration("moPart_c");
+    stream.extend_from_slice(&[0, 0]);
+    stream.extend(declaration("moNodeName_c"));
+    stream.extend_from_slice(&[0xff, 0xfe, 0xff, 0x01, b'A', 0]);
+    stream.extend_from_slice(&tag(name_index));
+    stream.extend_from_slice(&[0xff, 0xfe, 0xff, 0x01, b'B', 0]);
+    stream
+}
+
 /// `Contents/Config-0`: `moPart_c` and `moNodeName_c` take indices 2 and 4,
 /// one name object takes 6, and `moLengthParameter_c` takes 7, so the map ends
 /// at 9.
@@ -165,12 +177,7 @@ pub(crate) fn config_object_stream_declaring(class: &str) -> Vec<u8> {
     // The walk reads the `swVersion` fallback from offset 22.
     let mut stream = vec![0; 22];
     stream.extend_from_slice(&17_000_u32.to_le_bytes());
-    stream.extend(declaration("moPart_c"));
-    stream.extend_from_slice(&[0, 0]);
-    stream.extend(declaration("moNodeName_c"));
-    stream.extend_from_slice(&[0xff, 0xfe, 0xff, 0x01, b'A', 0]);
-    stream.extend_from_slice(&tag(4));
-    stream.extend_from_slice(&[0xff, 0xfe, 0xff, 0x01, b'B', 0]);
+    stream.extend(part_named_at(4));
     stream.extend(declaration(class));
     stream
 }

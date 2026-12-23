@@ -5360,6 +5360,7 @@ mod detached_legacy_sketch_tests {
         Feature, FeatureHistory, FeatureInputClass, FeatureInputRelationFamily,
         FeatureInputRelationInstance,
     };
+    use crate::test_support::design::project_marker_sketches;
     use crate::test_support::history::bare_feature;
     use crate::test_support::history::bare_lane;
     use crate::test_support::history::history;
@@ -5412,44 +5413,9 @@ mod detached_legacy_sketch_tests {
         }
     }
 
-    /// The marker-backed sketches that `history` and `lane` give `features`.
-    fn project_markers(
-        features: &mut [Node],
-        history: &FeatureHistory,
-        lane: &FeatureInputLane,
-    ) -> (Vec<Sketch>, Vec<SketchEntity>) {
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .expect("profile fixture fits service policy");
-        let mut sketches = Vec::new();
-        let mut sketch_entities = Vec::new();
-        project_marker_backed_sketches(
-            &ctx,
-            features,
-            &mut sketches,
-            MarkerSketchEntities {
-                projected: &mut sketch_entities,
-                held: &mut HeldMarkerGeometry::default(),
-                texts: &mut Vec::new(),
-            },
-            crate::resolved_features::profiles::MarkerSources {
-                histories: std::slice::from_ref(history),
-                lanes: std::slice::from_ref(lane),
-                solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
-            },
-            &mut Vec::new(),
-        )
-        .expect("marker profile projection fits service policy");
-        (sketches, sketch_entities)
-    }
-
     /// Projects the compact sketch profiles of `history` and `lane` over a copy
     /// of `node`. Returns that node, the sketches, their entities and the losses.
-    fn project_compact(
+    pub(super) fn project_compact(
         history: &FeatureHistory,
         lane: &FeatureInputLane,
         node: &Node,
@@ -5976,7 +5942,8 @@ mod detached_legacy_sketch_tests {
         let expected_sketch = SketchId::mint("sldprt:model:sketch#markers:1:30").unwrap();
         let neutral_feature = sketch_node("synthetic:test:id#neutral", "empty", "feature");
         let mut features = vec![neutral_feature];
-        let (sketches, sketch_entities) = project_markers(&mut features, &history, &lane);
+        let (sketches, sketch_entities) =
+            project_marker_sketches(&mut features, &history, std::slice::from_ref(&lane));
 
         assert_eq!(sketches.len(), 1);
         assert_eq!(sketches[0].id, expected_sketch);
@@ -6161,7 +6128,8 @@ mod detached_legacy_sketch_tests {
         };
         let neutral_feature = sketch_node("synthetic:test:id#neutral", "empty", "feature");
         let mut features = vec![neutral_feature];
-        let (sketches, _) = project_markers(&mut features, &history, &lane);
+        let (sketches, _) =
+            project_marker_sketches(&mut features, &history, std::slice::from_ref(&lane));
 
         assert!(sketches.is_empty());
         assert!(matches!(&features[0].role, Role::Sketch(None)));
@@ -6192,7 +6160,8 @@ mod detached_legacy_sketch_tests {
         let neutral_feature = sketch_node("synthetic:test:id#neutral", "point", "feature");
         for _ in 0..32 {
             let mut features = vec![neutral_feature.clone()];
-            let (sketches, sketch_entities) = project_markers(&mut features, &history, &lane);
+            let (sketches, sketch_entities) =
+                project_marker_sketches(&mut features, &history, std::slice::from_ref(&lane));
 
             assert_eq!(sketches.len(), 1);
             assert_eq!(sketch_entities.len(), 1);

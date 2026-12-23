@@ -90,6 +90,30 @@ fn length_parameter(value: f64) -> Parameter {
     )
 }
 
+/// The definition of `relation` in a sketch with the sketch `markers`, of which
+/// `loci_by_marker` places some.
+#[track_caller]
+fn marked_definition(
+    relation: &FeatureInputRelationInstance,
+    parameter: &Parameter,
+    sketch: &SketchId,
+    entities: &[SketchEntity],
+    markers: &[SketchInputEntity],
+    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+) -> Option<SketchConstraintDefinitionInput> {
+    let markers_by_id = markers.iter().map(|marker| (marker.id(), marker)).collect();
+    typed_relation_definition(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        relation,
+        Some(parameter),
+        sketch,
+        entities,
+        &markers_by_id,
+        loci_by_marker,
+    )
+    .unwrap()
+}
+
 /// The definition of `relation` in a sketch whose operands name no marker.
 #[track_caller]
 fn unmarked_definition(
@@ -98,16 +122,7 @@ fn unmarked_definition(
     sketch: &SketchId,
     entities: &[SketchEntity],
 ) -> Option<SketchConstraintDefinitionInput> {
-    typed_relation_definition(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        relation,
-        Some(parameter),
-        sketch,
-        entities,
-        &HashMap::new(),
-        &HashMap::new(),
-    )
-    .unwrap()
+    marked_definition(relation, parameter, sketch, entities, &[], &HashMap::new())
 }
 
 fn circle_entity(id: &str, sketch: &SketchId, center: Point2, radius: f64) -> SketchEntity {
@@ -323,10 +338,6 @@ fn dynamic_point_line_relation_uses_curve_marker_ordinal() {
         Point2::new(0.0, 0.0),
         Point2::new(10.0, 0.0),
     );
-    let markers_by_id = markers
-        .iter()
-        .map(|marker| (marker.id(), marker))
-        .collect::<HashMap<_, _>>();
     let loci_by_marker = HashMap::from([
         (
             "point-marker".into(),
@@ -343,16 +354,14 @@ fn dynamic_point_line_relation_uses_curve_marker_ordinal() {
     ]);
     let relation = dynamic_relation(FeatureInputRelationFamily::PointLineDistance, [0, 1]);
     let parameter = length_parameter(1.0);
-    let definition = typed_relation_definition(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
+    let definition = marked_definition(
         &relation,
-        Some(&parameter),
+        &parameter,
         &sketch,
         &[point.clone(), first_line.clone(), second_line.clone()],
-        &markers_by_id,
+        &markers,
         &loci_by_marker,
-    )
-    .unwrap();
+    );
 
     assert_eq!(
         definition,
@@ -531,10 +540,6 @@ fn point_line_relation_prefers_materialized_point_over_ambiguous_fallback() {
         Point2::new(0.0, 0.0),
         Point2::new(20.0, 0.0),
     );
-    let markers_by_id = markers
-        .iter()
-        .map(|marker| (marker.id(), marker))
-        .collect::<HashMap<_, _>>();
     let loci_by_marker = HashMap::from([(
         "second-curve-marker".into(),
         vec![SketchLocus::Entity(line.id().clone())],
@@ -543,16 +548,14 @@ fn point_line_relation_prefers_materialized_point_over_ambiguous_fallback() {
     let parameter = length_parameter(1.0);
 
     assert_eq!(
-        typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
+        marked_definition(
             &relation,
-            Some(&parameter),
+            &parameter,
             &sketch,
             &[point.clone(), unrelated_point, line.clone()],
-            &markers_by_id,
-            &loci_by_marker,
-        )
-        .unwrap(),
+            &markers,
+            &loci_by_marker
+        ),
         Some(SketchConstraintDefinitionInput::DistanceLoci {
             first: SketchLocus::Entity(point.id().clone()),
             second: SketchLocus::Entity(line.id().clone()),
@@ -592,10 +595,6 @@ fn dynamic_line_relation_requires_exact_curve_dimension() {
         Point2::new(0.0, 0.0),
         Point2::new(10.0, 0.0),
     );
-    let markers_by_id = markers
-        .iter()
-        .map(|marker| (marker.id(), marker))
-        .collect::<HashMap<_, _>>();
     let loci_by_marker = HashMap::from([
         (
             "first-curve-marker".into(),
@@ -610,32 +609,28 @@ fn dynamic_line_relation_requires_exact_curve_dimension() {
     let entities = [first_line.clone(), second_line.clone()];
 
     assert_eq!(
-        typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
+        marked_definition(
             &relation,
-            Some(&length_parameter(10.0)),
+            &length_parameter(10.0),
             &sketch,
             &entities,
-            &markers_by_id,
-            &loci_by_marker,
-        )
-        .unwrap(),
+            &markers,
+            &loci_by_marker
+        ),
         Some(SketchConstraintDefinitionInput::Distance {
             entities: vec![first_line.id().clone(), second_line.id().clone()],
             parameter: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
         })
     );
     assert_eq!(
-        typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
+        marked_definition(
             &relation,
-            Some(&length_parameter(9.0)),
+            &length_parameter(9.0),
             &sketch,
             &entities,
-            &markers_by_id,
-            &loci_by_marker,
-        )
-        .unwrap(),
+            &markers,
+            &loci_by_marker
+        ),
         None
     );
 }
@@ -659,26 +654,20 @@ fn dynamic_point_relation_accepts_model_coordinate_quantization() {
         marker("first-marker", 0, 10, SketchInputKind::Point, None),
         marker("second-marker", 1, 20, SketchInputKind::Point, None),
     ];
-    let markers_by_id = markers
-        .iter()
-        .map(|marker| (marker.id(), marker))
-        .collect::<HashMap<_, _>>();
     let mut relation = dynamic_relation(FeatureInputRelationFamily::PointPointDistance, [0, 1]);
     relation.operands[0].entity_ref = Some("first-marker".into());
     relation.operands[1].entity_ref = Some("second-marker".into());
     let parameter = length_parameter(1.202_017_165);
 
     assert_eq!(
-        typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
+        marked_definition(
             &relation,
-            Some(&parameter),
+            &parameter,
             &sketch,
             &[first.clone(), second.clone()],
-            &markers_by_id,
-            &HashMap::new(),
-        )
-        .unwrap(),
+            &markers,
+            &HashMap::new()
+        ),
         Some(SketchConstraintDefinitionInput::DistanceLoci {
             first: SketchLocus::Entity(first.id().clone()),
             second: SketchLocus::Entity(second.id().clone()),
@@ -688,16 +677,14 @@ fn dynamic_point_relation_accepts_model_coordinate_quantization() {
 
     let rejected_parameter = length_parameter(1.202_017_195);
     assert_eq!(
-        typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
+        marked_definition(
             &relation,
-            Some(&rejected_parameter),
+            &rejected_parameter,
             &sketch,
             &[first.clone(), second.clone()],
-            &markers_by_id,
-            &HashMap::new(),
-        )
-        .unwrap(),
+            &markers,
+            &HashMap::new()
+        ),
         None
     );
 
@@ -781,10 +768,6 @@ fn dynamic_point_distance_disambiguates_marker_scoped_points_by_distance() {
         second_near_marker,
         second_other_marker,
     ];
-    let markers_by_id = markers
-        .iter()
-        .map(|marker| (marker.id(), marker))
-        .collect::<HashMap<_, _>>();
     let loci_by_marker = HashMap::from([(
         "first-marker".into(),
         vec![SketchLocus::Start(first_edge.id().clone())],
@@ -802,16 +785,14 @@ fn dynamic_point_distance_disambiguates_marker_scoped_points_by_distance() {
     let relation = dynamic_relation(FeatureInputRelationFamily::PointPointDistance, [2, 3]);
 
     assert_eq!(
-        typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
+        marked_definition(
             &relation,
-            Some(&length_parameter(140.0)),
+            &length_parameter(140.0),
             &sketch,
             &entities,
-            &markers_by_id,
-            &loci_by_marker,
-        )
-        .unwrap(),
+            &markers,
+            &loci_by_marker
+        ),
         Some(SketchConstraintDefinitionInput::DistanceLoci {
             first: first_locus.clone(),
             second: second_locus.clone(),
@@ -824,16 +805,14 @@ fn dynamic_point_distance_disambiguates_marker_scoped_points_by_distance() {
         [2, 3],
     );
     assert_eq!(
-        typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
+        marked_definition(
             &horizontal,
-            Some(&length_parameter(140.0)),
+            &length_parameter(140.0),
             &sketch,
             &entities,
-            &markers_by_id,
-            &loci_by_marker,
-        )
-        .unwrap(),
+            &markers,
+            &loci_by_marker
+        ),
         Some(SketchConstraintDefinitionInput::HorizontalDistance {
             first: first_locus.clone(),
             second: second_locus.clone(),
@@ -846,16 +825,14 @@ fn dynamic_point_distance_disambiguates_marker_scoped_points_by_distance() {
         [2, 3],
     );
     assert_eq!(
-        typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
+        marked_definition(
             &vertical,
-            Some(&length_parameter(0.0)),
+            &length_parameter(0.0),
             &sketch,
             &entities,
-            &markers_by_id,
-            &loci_by_marker,
-        )
-        .unwrap(),
+            &markers,
+            &loci_by_marker
+        ),
         Some(SketchConstraintDefinitionInput::VerticalDistance {
             first: first_locus,
             second: second_locus,
@@ -1037,10 +1014,6 @@ fn dynamic_point_distance_uses_a_unique_arc_center_carrier() {
         .with_native_ref(Some(point_marker.id().to_string()));
     let arc = half_circle_arc("synthetic:test:id#arc", &sketch, Point2::new(0.0, 52.0));
     let markers = [point_marker, arc_marker, wrapper_marker];
-    let markers_by_id = markers
-        .iter()
-        .map(|marker| (marker.id(), marker))
-        .collect::<HashMap<_, _>>();
     let loci_by_marker = HashMap::from([(
         "arc-marker".into(),
         vec![SketchLocus::Entity(arc.id().clone())],
@@ -1049,16 +1022,14 @@ fn dynamic_point_distance_uses_a_unique_arc_center_carrier() {
     let parameter = length_parameter(52.0);
 
     assert_eq!(
-        typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
+        marked_definition(
             &relation,
-            Some(&parameter),
+            &parameter,
             &sketch,
             &[point.clone(), arc.clone()],
-            &markers_by_id,
-            &loci_by_marker,
-        )
-        .unwrap(),
+            &markers,
+            &loci_by_marker
+        ),
         Some(SketchConstraintDefinitionInput::DistanceLoci {
             first: SketchLocus::Entity(point.id().clone()),
             second: SketchLocus::Center(arc.id().clone()),
@@ -1100,10 +1071,6 @@ fn dynamic_point_distance_rejects_ambiguous_arc_centers() {
         Point2::new(0.0, 53.0),
     );
     let markers = [point_marker, first_marker, second_marker, wrapper_marker];
-    let markers_by_id = markers
-        .iter()
-        .map(|marker| (marker.id(), marker))
-        .collect::<HashMap<_, _>>();
     let loci_by_marker = HashMap::from([
         (
             "first-arc".into(),
@@ -1117,16 +1084,14 @@ fn dynamic_point_distance_rejects_ambiguous_arc_centers() {
     let relation = dynamic_relation(FeatureInputRelationFamily::PointPointDistance, [0, 4]);
 
     assert_eq!(
-        typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
+        marked_definition(
             &relation,
-            Some(&length_parameter(52.0)),
+            &length_parameter(52.0),
             &sketch,
             &[point, first_arc, second_arc],
-            &markers_by_id,
-            &loci_by_marker,
-        )
-        .unwrap(),
+            &markers,
+            &loci_by_marker
+        ),
         None
     );
 }
@@ -1159,23 +1124,17 @@ fn dynamic_point_line_relation_disambiguates_marker_scoped_lines_by_distance() {
     );
     alternate_line.endpoint_refs = vec!["line-start".into()];
     let markers = [point_marker, line_marker, line_start, line_end];
-    let markers_by_id = markers
-        .iter()
-        .map(|marker| (marker.id(), marker))
-        .collect::<HashMap<_, _>>();
     let relation = dynamic_relation(FeatureInputRelationFamily::PointLineDistance, [0, 1]);
 
     assert_eq!(
-        typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
+        marked_definition(
             &relation,
-            Some(&length_parameter(2.0)),
+            &length_parameter(2.0),
             &sketch,
             &[point.clone(), first_line, alternate_line.clone()],
-            &markers_by_id,
-            &HashMap::new(),
-        )
-        .unwrap(),
+            &markers,
+            &HashMap::new()
+        ),
         Some(SketchConstraintDefinitionInput::DistanceLoci {
             first: SketchLocus::Entity(point.id().clone()),
             second: SketchLocus::Entity(alternate_line.id().clone()),
@@ -1231,10 +1190,6 @@ fn dynamic_line_distance_disambiguates_two_marker_scoped_line_sets() {
         second_start,
         second_end,
     ];
-    let markers_by_id = markers
-        .iter()
-        .map(|marker| (marker.id(), marker))
-        .collect::<HashMap<_, _>>();
     let relation = dynamic_relation(FeatureInputRelationFamily::LineLineDistance, [0, 1]);
     let entities = vec![
         first_line,
@@ -1244,32 +1199,28 @@ fn dynamic_line_distance_disambiguates_two_marker_scoped_line_sets() {
     ];
 
     assert_eq!(
-        typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
+        marked_definition(
             &relation,
-            Some(&length_parameter(2.0)),
+            &length_parameter(2.0),
             &sketch,
             &entities,
-            &markers_by_id,
-            &HashMap::new(),
-        )
-        .unwrap(),
+            &markers,
+            &HashMap::new()
+        ),
         Some(SketchConstraintDefinitionInput::Distance {
             entities: vec![first_alternate.id().clone(), second_line.id().clone()],
             parameter: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
         })
     );
     assert_eq!(
-        typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
+        marked_definition(
             &relation,
-            Some(&length_parameter(3.0)),
+            &length_parameter(3.0),
             &sketch,
             &entities,
-            &markers_by_id,
-            &HashMap::new(),
-        )
-        .unwrap(),
+            &markers,
+            &HashMap::new()
+        ),
         None
     );
 }
@@ -1374,21 +1325,13 @@ fn dynamic_line_distance_does_not_bypass_explicit_operands() {
     );
 
     let known_marker = marker("known-marker", 0, 10, SketchInputKind::LineOrCircle, None);
-    let markers_by_id = HashMap::from([(known_marker.id(), &known_marker)]);
     let loci_by_marker = HashMap::from([(
         known_marker.id().to_string(),
         vec![SketchLocus::Entity(first.id().clone())],
     )]);
     relation.operands[0].entity_ref = Some(known_marker.id().to_string());
     assert!(matches!(
-        typed_relation_definition(&cadmpeg_core::decode::test_support::service_decode_context(),
-            &relation,
-            Some(&length_parameter(2.0)),
-            &sketch,
-            &[first, second],
-            &markers_by_id,
-            &loci_by_marker,
-        ).unwrap(),
+        marked_definition(&relation, &length_parameter(2.0), &sketch, &[first, second], std::slice::from_ref(&known_marker), &loci_by_marker),
         Some(SketchConstraintDefinitionInput::Distance { entities, .. })
             if entities == vec![SketchEntityId::mint("synthetic:test:id#first-line").unwrap(), SketchEntityId::mint("synthetic:test:id#second-line").unwrap()]
     ));
@@ -1405,10 +1348,6 @@ fn authoritative_line_distance_requires_defined_parallel_supports() {
         marker("first-marker", 0, 0, SketchInputKind::LineOrCircle, None),
         marker("second-marker", 1, 1, SketchInputKind::LineOrCircle, None),
     ];
-    let markers_by_id = markers
-        .iter()
-        .map(|marker| (marker.id(), marker))
-        .collect::<HashMap<_, _>>();
     let mut relation = dynamic_relation(FeatureInputRelationFamily::LineLineDistance, [0, 1]);
     for (operand, marker) in relation.operands.iter_mut().zip(&markers) {
         operand.kind = FeatureInputOperandKind::E1;
@@ -1441,16 +1380,14 @@ fn authoritative_line_distance_requires_defined_parallel_supports() {
                 vec![SketchLocus::Entity(second.id().clone())],
             ),
         ]);
-        let result = typed_relation_definition(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
+        let result = marked_definition(
             &relation,
-            Some(&length_parameter(expected)),
+            &length_parameter(expected),
             &sketch,
             &[first.clone(), second.clone()],
-            &markers_by_id,
+            &markers,
             &loci,
-        )
-        .unwrap();
+        );
         if admitted {
             assert!(
                 matches!(result, Some(SketchConstraintDefinitionInput::Distance { entities, .. })

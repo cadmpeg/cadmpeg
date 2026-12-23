@@ -11,23 +11,20 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::Literal;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SpatialCurve};
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
-use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
+use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::Design;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::export::{ExportReport, WritePath};
 use cadmpeg_ir::report::strictness::Strictness;
-use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{CadIr, SourceFidelity};
@@ -36,9 +33,9 @@ use serde_json::Value;
 use crate::test_support::cadir::round_trip;
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
 use crate::test_support::history::{resolved_feature_classes_with_ids, resolved_feature_objects};
-use crate::test_support::is_edit_dropped;
 use crate::test_support::nist::{ftc_06, ftc_08};
 use crate::test_support::parasolid::triangle_body;
+use crate::test_support::{is_edit_dropped, set_parameter};
 use crate::SldprtCodec;
 
 const EPS_VALUE: f64 = 1.0e-9;
@@ -176,22 +173,6 @@ fn carried(ir: &CadIr, source: &DecodeResult) -> (ExportReport, DecodeResult) {
     (report, written)
 }
 
-fn set(ir: &mut CadIr, parameter: &ParameterId, value: f64, symbol: UnitSymbol) {
-    ir.edit(&Strictness::default())
-        .unwrap()
-        .set_dimension(
-            parameter,
-            Literal::Number {
-                value: FiniteReal::new(value).unwrap(),
-                unit: Unit(vec![UnitFactor {
-                    symbol,
-                    power: std::num::NonZeroI8::new(1).unwrap(),
-                }]),
-            },
-        )
-        .unwrap();
-}
-
 fn number(parameter: &DesignParameter) -> f64 {
     match parameter.value {
         Some(ParameterValue::Number(number)) => number.get(),
@@ -219,7 +200,7 @@ fn a_parameter_edit_of_a_nist_part_is_written_and_nothing_else_changes() {
     for source in [ftc_06(), ftc_08()] {
         let mut ir = source.ir().clone();
         let edited = extrusion_length(&ir).clone();
-        set(&mut ir, &edited.id, number(&edited) + 1.0, UnitSymbol::Mm);
+        set_parameter(&mut ir, &edited.id, number(&edited) + 1.0, UnitSymbol::Mm);
         let (report, _) = carried(&ir, source);
         assert!(
             report
@@ -446,7 +427,7 @@ fn an_edit_of_a_parameter_without_a_bound_scalar_is_written() {
     let mut ir = source.ir().clone();
     let offset = owned_parameter(&ir, "Boss-Extrude1", "D19").clone();
     assert_eq!(offset.native_ref, None);
-    set(&mut ir, &offset.id, number(&offset) + 1.0, UnitSymbol::Mm);
+    set_parameter(&mut ir, &offset.id, number(&offset) + 1.0, UnitSymbol::Mm);
     carried(&ir, &source);
 }
 
@@ -551,7 +532,7 @@ fn a_configuration_rename_beside_a_manifest_is_named() {
     let source = specimen("corpus/sldprt/Pair1/plane_front_blind.SLDPRT");
     let mut ir = source.ir().clone();
     let depth = owned_parameter(&ir, "Boss-Extrude1", "D1").id.clone();
-    set(&mut ir, &depth, 12.0, UnitSymbol::Mm);
+    set_parameter(&mut ir, &depth, 12.0, UnitSymbol::Mm);
     let edited = ir.clone();
     ir.design.configurations[0].name = Some(nonblank_literal!("Renamed"));
     let path = format!(
@@ -624,7 +605,7 @@ fn edits_its_driver(source: &DecodeResult) {
         .unwrap()
         .id
         .clone();
-    set(&mut ir, &width, 6.0, UnitSymbol::Mm);
+    set_parameter(&mut ir, &width, 6.0, UnitSymbol::Mm);
     let (report, bytes) = write(&ir, source.source_fidelity());
     assert_eq!(dropped(&report), Vec::<&str>::new());
     let written = decode(bytes);
@@ -684,7 +665,7 @@ fn a_full_revolve_made_partial_is_written() {
     );
     let mut ir = source.ir().clone();
     let angle = owned_parameter(&ir, "Turn", "D1").id.clone();
-    set(&mut ir, &angle, 172.0, UnitSymbol::Deg);
+    set_parameter(&mut ir, &angle, 172.0, UnitSymbol::Deg);
     let (report, bytes) = write(&ir, source.source_fidelity());
     assert_eq!(dropped(&report), Vec::<&str>::new());
     let written = decode(bytes);
@@ -706,7 +687,7 @@ fn an_edited_value_is_stated_in_the_unit_of_the_edit() {
     );
     let mut ir = source.ir().clone();
     let depth = owned_parameter(&ir, "Boss", "Depth").id.clone();
-    set(&mut ir, &depth, 2.0, UnitSymbol::In);
+    set_parameter(&mut ir, &depth, 2.0, UnitSymbol::In);
     let (_, written) = carried(&ir, &source);
     assert!((number(owned_parameter(written.ir(), "Boss", "Depth")) - 50.8).abs() < EPS_VALUE);
     let native = crate::test_support::native::sldprt_native(written.ir());
@@ -725,7 +706,7 @@ fn an_edited_value_keeps_the_display_sign_of_its_record() {
     let mut ir = source.ir().clone();
     for (name, value) in [("Radius", 2.0), ("Diameter", 4.0)] {
         let id = owned_parameter(&ir, "Sketch1", name).id.clone();
-        set(&mut ir, &id, value, UnitSymbol::Mm);
+        set_parameter(&mut ir, &id, value, UnitSymbol::Mm);
     }
     let (_, written) = carried(&ir, &source);
     let native = crate::test_support::native::sldprt_native(written.ir());
@@ -743,7 +724,7 @@ fn an_edit_without_a_stored_record_is_named_beside_a_written_one() {
     );
     let mut ir = source.ir().clone();
     let depth = owned_parameter(&ir, "Boss", "Depth").id.clone();
-    set(&mut ir, &depth, 20.0, UnitSymbol::Mm);
+    set_parameter(&mut ir, &depth, 20.0, UnitSymbol::Mm);
     ir.design
         .parameters
         .iter_mut()
@@ -777,7 +758,7 @@ fn a_design_edit_precedes_a_native_edit_of_the_same_field() {
         }
     });
     let depth = owned_parameter(&ir, "Boss", "Depth").id.clone();
-    set(&mut ir, &depth, 20.0, UnitSymbol::Mm);
+    set_parameter(&mut ir, &depth, 20.0, UnitSymbol::Mm);
     let (report, bytes) = write(&ir, source.source_fidelity());
     assert!(
         matches!(report.write_path(), WritePath::Patched { .. }),

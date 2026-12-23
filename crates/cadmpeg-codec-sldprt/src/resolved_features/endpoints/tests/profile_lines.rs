@@ -73,15 +73,19 @@ fn legacy_140_relation_payload(endpoints: [u16; 2]) -> Vec<u8> {
     payload
 }
 
-/// A marker of the feature `"feature"`: a point where it has coordinates, else a
-/// curve.
-fn roster_marker(id: &str, offset: u64, coordinates_m: Option<[f64; 2]>) -> SketchInputEntity {
+/// A marker of `feature`: a point where it has coordinates, else a curve.
+fn roster_marker(
+    id: &str,
+    feature: &str,
+    offset: u64,
+    coordinates_m: Option<[f64; 2]>,
+) -> SketchInputEntity {
     let kind = if coordinates_m.is_some() {
         SketchInputKind::Point
     } else {
         SketchInputKind::LineOrCircle
     };
-    lane_marker(id, "feature", 0, offset, kind, coordinates_m)
+    lane_marker(id, feature, 0, offset, kind, coordinates_m)
 }
 
 #[test]
@@ -489,20 +493,8 @@ fn extended_compact_construction_line_distinguishes_direct_ids_from_roster_indic
         Some([8, 2])
     );
     payload[56..60].copy_from_slice(&[0x01, 0x00, 0x00, 0x00]);
-    let entity = |id: &str, offset, coordinates_m: Option<[f64; 2]>| {
-        lane_marker(
-            id,
-            "sketch",
-            0,
-            offset,
-            if coordinates_m.is_some() {
-                SketchInputKind::Point
-            } else {
-                SketchInputKind::LineOrCircle
-            },
-            coordinates_m,
-        )
-    };
+    let entity =
+        |id: &str, offset, coordinates_m| roster_marker(id, "sketch", offset, coordinates_m);
     let curve = entity("curve", 0, None);
     let first = entity("first", 10, Some([1.0, 2.0]));
     let second = entity("second", 20, Some([3.0, 4.0]));
@@ -944,20 +936,8 @@ fn legacy_compact_marker84_profile_line_uses_zero_based_point_roster() {
     payload[72..76].copy_from_slice(&[0x00, 0x00, 0x02, 0x00]);
     payload[80..84].copy_from_slice(&7u32.to_le_bytes());
     payload[84..].copy_from_slice(LEGACY_SKETCH_MARKER);
-    let entity = |id: &str, offset, coordinates_m: Option<[f64; 2]>| {
-        lane_marker(
-            id,
-            "sketch",
-            0,
-            offset,
-            if coordinates_m.is_some() {
-                SketchInputKind::Point
-            } else {
-                SketchInputKind::LineOrCircle
-            },
-            coordinates_m,
-        )
-    };
+    let entity =
+        |id: &str, offset, coordinates_m| roster_marker(id, "sketch", offset, coordinates_m);
     let curve = entity("curve", 0, None);
     let first = entity("first", 10, Some([0.0, 0.0]));
     let second = entity("second", 20, Some([1.0, 0.0]));
@@ -1003,20 +983,8 @@ fn extended_compact_marker84_profile_line_uses_zero_based_geometry_roster() {
     payload[72..76].copy_from_slice(&[0x00, 0x00, 0x02, 0x00]);
     payload[80..84].copy_from_slice(&7u32.to_le_bytes());
     payload[84..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
-    let entity = |id: &str, offset, coordinates_m: Option<[f64; 2]>| {
-        lane_marker(
-            id,
-            "sketch",
-            0,
-            offset,
-            if coordinates_m.is_some() {
-                SketchInputKind::Point
-            } else {
-                SketchInputKind::LineOrCircle
-            },
-            coordinates_m,
-        )
-    };
+    let entity =
+        |id: &str, offset, coordinates_m| roster_marker(id, "sketch", offset, coordinates_m);
     let curve = entity("curve", 0, None);
     let first = entity("first", 10, Some([0.0, 0.0]));
     let second = entity("second", 20, Some([1.0, 0.0]));
@@ -1143,10 +1111,10 @@ fn legacy_104_profile_line_uses_zero_based_point_roster() {
     payload[offset + 100..offset + 104].copy_from_slice(&30u32.to_le_bytes());
     payload[offset + 104..].copy_from_slice(LEGACY_SKETCH_MARKER);
 
-    let curve = roster_marker("curve", u64_from_index(offset), None);
-    let first = roster_marker("first", 10, Some([0.0, 0.0]));
-    let second = roster_marker("second", 20, Some([1.0, 0.0]));
-    let third = roster_marker("third", 30, Some([1.0, 1.0]));
+    let curve = roster_marker("curve", "feature", u64_from_index(offset), None);
+    let first = roster_marker("first", "feature", 10, Some([0.0, 0.0]));
+    let second = roster_marker("second", "feature", 20, Some([1.0, 0.0]));
+    let third = roster_marker("third", "feature", 30, Some([1.0, 1.0]));
     let markers = [&curve, &first, &second, &third];
 
     assert_eq!(
@@ -1214,10 +1182,10 @@ fn legacy_state_one_profile_line_uses_zero_based_point_roster() {
     payload[offset + 100..offset + 104].copy_from_slice(&42u32.to_le_bytes());
     payload[offset + 104..].copy_from_slice(LEGACY_SKETCH_MARKER);
 
-    let curve = roster_marker("curve", u64_from_index(offset), None);
-    let first = roster_marker("first", 10, Some([0.0, 0.0]));
-    let second = roster_marker("second", 20, Some([1.0, 0.0]));
-    let third = roster_marker("third", 30, Some([1.0, 1.0]));
+    let curve = roster_marker("curve", "feature", u64_from_index(offset), None);
+    let first = roster_marker("first", "feature", 10, Some([0.0, 0.0]));
+    let second = roster_marker("second", "feature", 20, Some([1.0, 0.0]));
+    let third = roster_marker("third", "feature", 30, Some([1.0, 1.0]));
     let markers = [&curve, &first, &second, &third];
 
     assert!(legacy_state_one_profile_line_uses_point_roster(
@@ -1347,10 +1315,10 @@ fn legacy_state_one_84_profile_line_uses_zero_based_point_roster() {
     payload[offset + 80..offset + 84].copy_from_slice(&42u32.to_le_bytes());
     payload[offset + 84..].copy_from_slice(LEGACY_SKETCH_MARKER);
 
-    let curve = roster_marker("curve", u64_from_index(offset), None);
-    let first = roster_marker("first", 10, Some([0.0, 0.0]));
-    let second = roster_marker("second", 20, Some([1.0, 0.0]));
-    let third = roster_marker("third", 30, Some([1.0, 1.0]));
+    let curve = roster_marker("curve", "feature", u64_from_index(offset), None);
+    let first = roster_marker("first", "feature", 10, Some([0.0, 0.0]));
+    let second = roster_marker("second", "feature", 20, Some([1.0, 0.0]));
+    let third = roster_marker("third", "feature", 30, Some([1.0, 1.0]));
     let markers = [&curve, &first, &second, &third];
 
     for selector in [[0x00, 0x00, 0x44, 0x00], [0x00, 0x00, 0x84, 0x00]] {
@@ -1413,10 +1381,10 @@ fn extended_state_one_84_profile_line_uses_one_based_point_roster() {
     payload[offset + 80..offset + 84].copy_from_slice(&42u32.to_le_bytes());
     payload[offset + 84..].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
 
-    let curve = roster_marker("curve", u64_from_index(offset), None);
-    let first = roster_marker("first", 10, Some([0.0, 0.0]));
-    let second = roster_marker("second", 20, Some([1.0, 0.0]));
-    let third = roster_marker("third", 30, Some([1.0, 1.0]));
+    let curve = roster_marker("curve", "feature", u64_from_index(offset), None);
+    let first = roster_marker("first", "feature", 10, Some([0.0, 0.0]));
+    let second = roster_marker("second", "feature", 20, Some([1.0, 0.0]));
+    let third = roster_marker("third", "feature", 30, Some([1.0, 1.0]));
     let markers = [&curve, &first, &second, &third];
 
     assert!(extended_state_one_84_profile_line_uses_point_roster(

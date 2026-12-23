@@ -133,3 +133,41 @@ pub(crate) fn front_sketch(id: SketchId) -> Sketch {
         native_ref: None,
     }
 }
+
+/// The marker-backed sketches that `history` and `lanes` give `nodes`.
+pub(crate) fn project_marker_sketches(
+    nodes: &mut [crate::design_read::nodes::Node],
+    history: &crate::records::FeatureHistory,
+    lanes: &[crate::records::FeatureInputLane],
+) -> (Vec<Sketch>, Vec<SketchEntity>) {
+    use crate::resolved_features::profiles::{
+        project_marker_backed_sketches, HeldMarkerGeometry, MarkerSketchEntities, MarkerSources,
+    };
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .expect("fixture fits service policy");
+    let mut sketches = Vec::new();
+    let mut entities = Vec::new();
+    project_marker_backed_sketches(
+        &ctx,
+        nodes,
+        &mut sketches,
+        MarkerSketchEntities {
+            projected: &mut entities,
+            held: &mut HeldMarkerGeometry::default(),
+            texts: &mut Vec::new(),
+        },
+        MarkerSources {
+            histories: std::slice::from_ref(history),
+            lanes,
+            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+        },
+        &mut Vec::new(),
+    )
+    .expect("marker projection fits service policy");
+    (sketches, entities)
+}

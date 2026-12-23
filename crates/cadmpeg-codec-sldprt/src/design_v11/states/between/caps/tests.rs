@@ -9,7 +9,7 @@ use cadmpeg_ir::design::names::{NameEntry, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::Boolean;
 use cadmpeg_ir::design::refs::EntityRef;
-use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, SketchRegion};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::topology::LoopBoundary;
@@ -137,6 +137,21 @@ fn boss(ir: &CadIr) -> &Feature {
         .unwrap()
 }
 
+/// The region that the only pick of `picks` names.
+#[track_caller]
+fn sole_region<O: MemberOrder + std::fmt::Debug>(picks: &Picks<O>) -> &SketchRegion {
+    let Picks::Named(picks) = picks else {
+        panic!("named picks");
+    };
+    let [pick] = picks.as_slice() else {
+        panic!("one region: {picks:?}");
+    };
+    let PickTarget::SketchRegion { region, .. } = &pick.target else {
+        panic!("a region pick: {:?}", pick.target);
+    };
+    region
+}
+
 #[test]
 fn the_caps_of_an_extrusion_in_its_state_pick_the_regions_they_bound() {
     // The cube's 10 mm square and a strip beside it that the extrusion
@@ -165,15 +180,7 @@ fn the_caps_of_an_extrusion_in_its_state_pick_the_regions_they_bound() {
         .regions(boss, &state)
         .unwrap()
         .expect("the caps bound one region");
-    let Picks::Named(picks) = &picks.picks else {
-        panic!("named picks");
-    };
-    let [pick] = picks.as_slice() else {
-        panic!("one region: {picks:?}");
-    };
-    let PickTarget::SketchRegion { region, .. } = &pick.target else {
-        panic!("a region pick: {:?}", pick.target);
-    };
+    let region = sole_region(&picks.picks);
     assert_eq!(region.outer.len(), 4);
     assert!(region.holes.is_empty());
 
@@ -219,15 +226,7 @@ fn the_side_faces_of_an_extrusion_in_its_state_pick_the_regions_their_curves_bou
         .regions(boss, &state)
         .unwrap()
         .expect("the side curves bound one region");
-    let Picks::Named(picks) = &picks.picks else {
-        panic!("named picks");
-    };
-    let [pick] = picks.as_slice() else {
-        panic!("one region: {picks:?}");
-    };
-    let PickTarget::SketchRegion { region, .. } = &pick.target else {
-        panic!("a region pick: {:?}", pick.target);
-    };
+    let region = sole_region(&picks.picks);
     assert_eq!(region.outer.len(), 4);
 
     // Side curves that name no curve of the sketch pick nothing.

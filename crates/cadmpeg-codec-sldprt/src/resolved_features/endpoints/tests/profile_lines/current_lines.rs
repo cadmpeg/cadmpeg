@@ -1,13 +1,13 @@
 //! Current compact profile-line records.
 
-use crate::records::SketchInputKind;
+use super::roster_marker;
 use crate::resolved_features::endpoints::{
     coordinate_roster_endpoint_offset, current_compact_104_indexed_line_endpoint_indices,
     current_compact_104_profile_line, current_direct_92_profile_line_endpoint_indices,
     roster_curve_endpoint_markers,
 };
 use crate::resolved_features::SKETCH_MARKER;
-use crate::test_support::sketch_records::{lane_marker, marker_payload};
+use crate::test_support::sketch_records::marker_payload;
 
 #[test]
 fn current_compact_104_line_indexes_coordinate_markers() {
@@ -49,20 +49,8 @@ fn current_compact_84_line_falls_back_to_zero_based_point_roster() {
     payload[80..84].copy_from_slice(&2u32.to_le_bytes());
     payload[84..].copy_from_slice(SKETCH_MARKER);
 
-    let entity = |id: &str, offset, object_index, coordinates_m: Option<[f64; 2]>| {
-        lane_marker(
-            id,
-            "sketch",
-            0,
-            offset,
-            if coordinates_m.is_some() {
-                SketchInputKind::Point
-            } else {
-                SketchInputKind::LineOrCircle
-            },
-            coordinates_m,
-        )
-        .with_test_identity(object_index, None)
+    let entity = |id: &str, offset, object_index, coordinates_m| {
+        roster_marker(id, "sketch", offset, coordinates_m).with_test_identity(object_index, None)
     };
     let curve = entity("curve", 0, Some(1), None);
     let first = entity("first", 10, Some(10), Some([0.0, 0.0]));

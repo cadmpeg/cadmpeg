@@ -1204,29 +1204,28 @@ fn bounded_cylindrical_trim_selects_between_coincident_supports() {
     assert_mesh_bound_to(&ir, lower);
 }
 
-#[test]
-fn chordal_cylindrical_mesh_records_measured_support_deflection() {
+/// Asserts that a mesh a chord inside the cylindrical patch face `label`, with
+/// the vertex `normals`, binds to that face and records the chord deflection.
+#[track_caller]
+fn assert_chordal_cylinder_mesh_binds(label: &str, normals: [Vector3; 3]) {
     let mut ir = model_with_body();
-    let face = add_cylindrical_patch_face(&mut ir, "chordal", 0.0, 1.0);
+    let face = add_cylindrical_patch_face(&mut ir, label, 0.0, 1.0);
     set_shell_faces(&mut ir, std::slice::from_ref(&face));
     let deflection = 0.1;
+    let mesh = format!("synthetic:test:tessellation#{label}-mesh");
     ir.model.tessellations.push(triangle_mesh(
-        "synthetic:test:tessellation#chordal-mesh",
+        &mesh,
         vec![
             Point3::new(5.0 - deflection, 0.0, 0.25),
             Point3::new(0.0, 5.0 - deflection, 0.25),
             Point3::new(5.0 - deflection, 0.0, 0.75),
         ],
-        vec![
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        ],
+        normals.to_vec(),
     ));
 
     assert_eq!(
         assign_unique_surface_owners!(&mut ir).unwrap(),
-        vec!["synthetic:test:tessellation#chordal-mesh"]
+        vec![mesh.as_str()]
     );
     assert_eq!(ir.model.tessellations[0].of.faces(), vec![face]);
     assert!(ir.model.tessellations[0]
@@ -1235,33 +1234,27 @@ fn chordal_cylindrical_mesh_records_measured_support_deflection() {
 }
 
 #[test]
-fn chordal_cylindrical_mesh_uses_unique_trim_when_normals_disagree() {
-    let mut ir = model_with_body();
-    let face = add_cylindrical_patch_face(&mut ir, "inconsistent-normals", 0.0, 1.0);
-    set_shell_faces(&mut ir, std::slice::from_ref(&face));
-    let deflection = 0.1;
-    ir.model.tessellations.push(triangle_mesh(
-        "synthetic:test:tessellation#inconsistent-normals-mesh",
-        vec![
-            Point3::new(5.0 - deflection, 0.0, 0.25),
-            Point3::new(0.0, 5.0 - deflection, 0.25),
-            Point3::new(5.0 - deflection, 0.0, 0.75),
+fn chordal_cylindrical_mesh_records_measured_support_deflection() {
+    assert_chordal_cylinder_mesh_binds(
+        "chordal",
+        [
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
         ],
-        vec![
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        ],
-    ));
-
-    assert_eq!(
-        assign_unique_surface_owners!(&mut ir).unwrap(),
-        vec!["synthetic:test:tessellation#inconsistent-normals-mesh"]
     );
-    assert_eq!(ir.model.tessellations[0].of.faces(), vec![face]);
-    assert!(ir.model.tessellations[0]
-        .chordal_deflection()
-        .is_some_and(|value| (value.get() - deflection).abs() <= f64::EPSILON * 128.0));
+}
+
+#[test]
+fn chordal_cylindrical_mesh_uses_unique_trim_when_normals_disagree() {
+    assert_chordal_cylinder_mesh_binds(
+        "inconsistent-normals",
+        [
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        ],
+    );
 }
 
 #[test]

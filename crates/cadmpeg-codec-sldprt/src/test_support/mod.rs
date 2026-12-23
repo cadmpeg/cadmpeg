@@ -319,10 +319,21 @@ pub(crate) fn is_edit_dropped(kind: &cadmpeg_ir::report::loss::LossKind) -> bool
 /// editor.
 pub(crate) fn set_dimension(ir: &mut CadIr, name: &str, value: f64, unit: UnitSymbol) {
     let parameter = design::parameter(ir, name).id.clone();
+    set_parameter(ir, &parameter, value, unit);
+}
+
+/// Sets `parameter` of `ir` to `value` in `unit` through the design editor.
+#[track_caller]
+pub(crate) fn set_parameter(
+    ir: &mut CadIr,
+    parameter: &cadmpeg_ir::design::ids::ParameterId,
+    value: f64,
+    unit: UnitSymbol,
+) {
     ir.edit(&cadmpeg_ir::report::strictness::Strictness::default())
         .unwrap()
         .set_dimension(
-            &parameter,
+            parameter,
             cadmpeg_ir::design::edit::Literal::Number {
                 value: cadmpeg_ir::scalar::FiniteReal::new(value).expect("a finite value"),
                 unit: Unit(vec![UnitFactor {
