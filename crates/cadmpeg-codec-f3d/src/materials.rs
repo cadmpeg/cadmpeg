@@ -2062,8 +2062,10 @@ fn collect_body_appearances(
     if bodies.is_empty() && occurrences.is_empty() {
         return Ok(out);
     }
-    let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes);
+    let stream_nodes = crate::design::decode::body::scanned_browser_nodes(bytes);
+    let nodes = crate::design::decode::body::named_node_entities(&stream_nodes);
     let mut stream_strings = None;
+    let mut unnamed_set = Vec::new();
     let mut owned = BTreeSet::new();
     for frame in crate::metastream::primary_record_frames(metadata, bytes.len())? {
         if let Some(version) = bodies.get(&frame.entity_id) {
@@ -2088,16 +2090,24 @@ fn collect_body_appearances(
                 continue;
             };
             out.stored.push(frame.entity_id);
-            if library != crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID
-                || record_node_candidate(&record, visual, &nodes) != Some(frame.entity_id)
-            {
-                continue;
-            }
+            let unnamed = *version < crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION
+                && names_no_node(&record, &stream_nodes);
+            let given = match library {
+                APPEARANCE_LIBRARY_ID if unnamed => &mut unnamed_set,
+                crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID
+                    if unnamed
+                        || record_node_candidate(&record, visual, &nodes)
+                            == Some(frame.entity_id) =>
+                {
+                    &mut out.material
+                }
+                _ => continue,
+            };
             if let Ok(token) = DesignVisualToken::try_from(record[visual].1.clone()) {
                 if !settled {
                     out.version_assumed.push((frame.entity_id, token.clone()));
                 }
-                out.material.push((frame.entity_id, token));
+                given.push((frame.entity_id, token));
             }
         } else if occurrences.contains(&frame.entity_id) {
             let strings = stream_strings.get_or_insert_with(|| lp_utf16_strings(bytes));
@@ -2112,6 +2122,13 @@ fn collect_body_appearances(
         }
     }
     out.owner_assumed.retain(|given| !owned.contains(given));
+    let named = out
+        .set
+        .iter()
+        .map(|(entity, _)| *entity)
+        .collect::<BTreeSet<_>>();
+    unnamed_set.retain(|(entity, _)| !named.contains(entity));
+    out.set.extend(unnamed_set);
     Ok(out)
 }
 
@@ -2189,6 +2206,17 @@ fn stored_appearance(strings: &[(usize, String)]) -> Option<(usize, &str)> {
     let visual = library.checked_sub(1)?;
     (after_material || (at_end && names_guid(&strings[visual].1)))
         .then(|| (visual, strings[library].1.as_str()))
+}
+
+/// Whether no string of one body-presentation record is the GUID of a browser
+/// node of its stream. The body-map pair of the record then names its body.
+fn names_no_node(
+    strings: &[(usize, String)],
+    stream_nodes: &std::collections::HashMap<String, Option<u64>>,
+) -> bool {
+    strings
+        .iter()
+        .all(|(_, value)| !stream_nodes.contains_key(&value.to_ascii_lowercase()))
 }
 
 /// Whether a record in which [`stored_appearance`] finds no visual token

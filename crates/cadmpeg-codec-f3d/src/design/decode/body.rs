@@ -1549,21 +1549,34 @@ fn typed_browser_node_hidden_flags_from_parts(
 ///
 /// The GUID is the stable join between browser presentation records; the
 /// adjacent entity suffix joins the node back to the Design body map.
+#[cfg(test)]
 pub(crate) fn scanned_browser_node_entities(bytes: &[u8]) -> HashMap<String, u64> {
-    let mut entities = HashMap::new();
-    let mut ambiguous = std::collections::HashSet::new();
+    named_node_entities(&scanned_browser_nodes(bytes))
+}
+
+/// The entity suffix of each browser-node GUID that names one entity.
+pub(crate) fn named_node_entities(nodes: &HashMap<String, Option<u64>>) -> HashMap<String, u64> {
+    nodes
+        .iter()
+        .filter_map(|(guid, entity)| Some((guid.clone(), (*entity)?)))
+        .collect()
+}
+
+/// The entity suffix of each browser-node GUID of one Design stream, and none
+/// for a GUID that several entities have.
+pub(crate) fn scanned_browser_nodes(bytes: &[u8]) -> HashMap<String, Option<u64>> {
+    let mut nodes = HashMap::new();
     for record in scan_browser_node_identities(bytes) {
-        let key = record.guid.to_ascii_lowercase();
-        if let Some(previous) = entities.get(&key) {
-            if *previous != record.entity_suffix && !ambiguous.contains(&key) {
-                ambiguous.insert(key);
-            }
-        } else {
-            entities.insert(key, record.entity_suffix);
-        }
+        nodes
+            .entry(record.guid.to_ascii_lowercase())
+            .and_modify(|entity| {
+                if *entity != Some(record.entity_suffix) {
+                    *entity = None;
+                }
+            })
+            .or_insert(Some(record.entity_suffix));
     }
-    entities.retain(|guid, _| !ambiguous.contains(guid));
-    entities
+    nodes
 }
 
 #[derive(Debug)]
