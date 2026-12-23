@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Base Features whose bodies a later timeline item consumes (§5.10).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::edit::state_view::{EvaluationResolver, ResolvedState};
+use cadmpeg_ir::design::evaluation::StateBase;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
-use cadmpeg_ir::design::ids::{EvaluationId, FeatureId};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
@@ -19,6 +19,7 @@ use cadmpeg_ir::CadIr;
 use super::super::state_picks::refresh_native_loss;
 use super::super::states::Scope;
 use super::UNREAD_BODIES;
+use crate::history_records::fast_map::{FastBuildHasher, FastMap, FastSet};
 use crate::loss::F3dLossCode;
 
 /// The body that the body-map pairs of each `(stream, entity suffix)` select,
@@ -166,7 +167,7 @@ fn consumed_results(
         else {
             continue;
         };
-        let states = states.get_or_insert_with(|| States::new(ctx, ir, scope));
+        let states = states.get_or_insert_with(|| BodyStates::new(ctx, ir, scope));
         let selected = suffixes
             .iter()
             .map(|suffix| pairs.get(&(stream.clone(), *suffix)))
@@ -225,27 +226,39 @@ fn suffixes(operation: &FeatureOperation) -> Option<Vec<u64>> {
 /// Whether the state directly after the member at `at`, in each configuration
 /// that stores one, holds every one of `bodies`,
 /// and the latest stated state before it holds none.
-fn contributes(states: &mut States<'_, '_>, at: usize, bodies: &BTreeSet<&BodyId>) -> bool {
-    let held = |state: &ResolvedState| {
-        state
-            .records()
-            .bodies
+fn contributes(states: &mut BodyStates<'_, '_>, at: usize, bodies: &BTreeSet<&BodyId>) -> bool {
+    let held = |state: &FastSet<&str>| {
+        bodies
             .iter()
-            .filter(|body| bodies.contains(&body.id))
+            .filter(|body| state.contains(body.as_str()))
             .count()
     };
-    let Some(after) = states.after(at) else {
-        return false;
-    };
-    if after.is_empty() || after.iter().any(|state| held(state) != bodies.len()) {
+    let after = states.after_indices(at);
+    if after.is_empty() {
         return false;
     }
-    for before in (0..at).rev() {
-        match states.after(before) {
-            None => return false,
-            Some(states) if states.is_empty() => {}
-            Some(states) => return states.iter().all(|state| held(state) == 0),
+    for eval_idx in after {
+        let Some(state) = states.resolve(eval_idx) else {
+            return false;
+        };
+        if held(state) != bodies.len() {
+            return false;
         }
+    }
+    for before in (0..at).rev() {
+        let earlier = states.after_indices(before);
+        if earlier.is_empty() {
+            continue;
+        }
+        for eval_idx in earlier {
+            let Some(state) = states.resolve(eval_idx) else {
+                return false;
+            };
+            if held(state) != 0 {
+                return false;
+            }
+        }
+        return true;
     }
     true
 }
@@ -253,25 +266,18 @@ fn contributes(states: &mut States<'_, '_>, at: usize, bodies: &BTreeSet<&BodyId
 /// The one body that the state directly after the member at `at` holds and
 /// the latest stated state before it does not: the result of a Base Feature
 /// with one body entity suffix that no body-map pair names.
-fn inserted_body(states: &mut States<'_, '_>, at: usize) -> Option<BodyId> {
-    let held = |state: &ResolvedState| {
-        state
-            .records()
-            .bodies
-            .iter()
-            .map(|body| body.id.clone())
-            .collect::<BTreeSet<_>>()
-    };
-    let after = states.after(at)?;
-    let [after] = after.as_slice() else {
+fn inserted_body(states: &mut BodyStates<'_, '_>, at: usize) -> Option<BodyId> {
+    let after = states.after_indices(at);
+    let [after_idx] = after.as_slice() else {
         return None;
     };
-    let mut inserted = held(after);
+    let mut inserted: BTreeSet<&str> = states.resolve(*after_idx)?.iter().copied().collect();
     for before in (0..at).rev() {
-        let earlier = states.after(before)?;
-        if let [state] = earlier.as_slice() {
-            for body in held(state) {
-                inserted.remove(&body);
+        let earlier = states.after_indices(before);
+        if let [before_idx] = earlier.as_slice() {
+            let state = states.resolve(*before_idx)?;
+            for body in state {
+                inserted.remove(*body);
             }
             break;
         }
@@ -280,50 +286,303 @@ fn inserted_body(states: &mut States<'_, '_>, at: usize) -> Option<BodyId> {
         }
     }
     let mut inserted = inserted.into_iter();
-    inserted.next().filter(|_| inserted.next().is_none())
+    let only = inserted.next().filter(|_| inserted.next().is_none())?;
+    BodyId::mint(only.to_owned()).ok()
 }
 
-/// The stored states of a scope, resolved by one session that shares their
-/// chain.
-struct States<'a, 'c> {
+const BODY_STATE_CACHE_LIMIT: usize = 64;
+
+#[derive(Clone, Copy)]
+enum ChainRoot {
+    Empty,
+    Current {
+        scope_idx: usize,
+        current_idx: usize,
+    },
+}
+
+#[derive(Clone, Copy)]
+enum ChainOutcome {
+    Ready {
+        depth: Option<u64>,
+        root: ChainRoot,
+        parent: Option<usize>,
+    },
+    Error,
+}
+
+#[derive(Clone, Copy)]
+enum MetaSlot {
+    Unvisited,
+    Visiting(usize),
+    Done(ChainOutcome),
+}
+
+/// Body-only resolver for a scope's stored states.
+///
+/// Mirrors `EvaluationResolver`'s chain, cycle, missing-target, and depth
+/// checks while tracking only live body identities across `StateDelta`s.
+struct BodyStates<'a, 'c> {
     ctx: &'a DecodeContext<'c>,
+    ir: &'a CadIr,
     scope: &'a Scope,
-    /// The evaluations with content of the state after each feature.
-    evaluations: BTreeMap<&'a FeatureId, Vec<&'a EvaluationId>>,
-    resolver: EvaluationResolver<'a>,
+    /// Evaluation indices with content of the state after each feature.
+    evaluations: BTreeMap<&'a FeatureId, Vec<usize>>,
+    eval_by_id: FastMap<&'a str, usize>,
+    scope_by_id: FastMap<&'a str, usize>,
+    meta: Vec<MetaSlot>,
+    geom_bodies: FastSet<&'a str>,
+    cached: FastMap<usize, FastSet<&'a str>>,
+    cache_order: VecDeque<usize>,
 }
 
-impl<'a, 'c> States<'a, 'c> {
+impl<'a, 'c> BodyStates<'a, 'c> {
     fn new(ctx: &'a DecodeContext<'c>, ir: &'a CadIr, scope: &'a Scope) -> Self {
         let mut evaluations = BTreeMap::<_, Vec<_>>::new();
-        for evaluation in &ir.design.evaluations {
+        let mut eval_by_id = FastMap::with_capacity_and_hasher(
+            ir.design.evaluations.len(),
+            FastBuildHasher::default(),
+        );
+        for (index, evaluation) in ir.design.evaluations.iter().enumerate() {
+            eval_by_id.entry(evaluation.id.as_str()).or_insert(index);
             if evaluation.scope != scope.definition || evaluation.content.is_none() {
                 continue;
             }
             if let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of {
-                evaluations.entry(feature).or_default().push(&evaluation.id);
+                evaluations.entry(feature).or_default().push(index);
             }
         }
+        let mut scope_by_id =
+            FastMap::with_capacity_and_hasher(ir.design.scopes.len(), FastBuildHasher::default());
+        for (index, s) in ir.design.scopes.iter().enumerate() {
+            scope_by_id.entry(s.definition.as_str()).or_insert(index);
+        }
+        let mut geom_bodies =
+            FastSet::with_capacity_and_hasher(ir.geometry.bodies.len(), FastBuildHasher::default());
+        for body in &ir.geometry.bodies {
+            geom_bodies.insert(body.id.as_str());
+        }
+        let meta = vec![MetaSlot::Unvisited; ir.design.evaluations.len()];
         Self {
             ctx,
+            ir,
             scope,
             evaluations,
-            resolver: ir.evaluation_resolver(),
+            eval_by_id,
+            scope_by_id,
+            meta,
+            geom_bodies,
+            cached: FastMap::with_hasher(FastBuildHasher::default()),
+            cache_order: VecDeque::new(),
         }
     }
 
-    /// The stored states after the member at `at`, or `None` where one of
-    /// them does not resolve.
-    fn after(&mut self, at: usize) -> Option<Vec<ResolvedState>> {
+    /// Indices of stored-state evaluations after the member at `at`.
+    fn after_indices(&self, at: usize) -> Vec<usize> {
         let Member::Feature(feature) = &self.scope.members[at] else {
-            return Some(Vec::new());
+            return Vec::new();
         };
-        let limits = &self.ctx.policy().limits;
-        let mut resolved = Vec::new();
-        for id in self.evaluations.get(feature).into_iter().flatten() {
-            resolved.push(self.resolver.resolve(id, limits).ok()?);
+        self.evaluations.get(feature).cloned().unwrap_or_default()
+    }
+
+    fn ensure_meta(&mut self, start_idx: usize) {
+        enum Propagate {
+            Root(ChainRoot),
+            TailError,
+            Cycle(usize),
+            FromDone(ChainOutcome),
         }
-        Some(resolved)
+        if matches!(self.meta[start_idx], MetaSlot::Done(_)) {
+            return;
+        }
+        let mut path = Vec::new();
+        let mut cur = start_idx;
+        let outcome = loop {
+            match self.meta[cur] {
+                MetaSlot::Done(done) => break Propagate::FromDone(done),
+                MetaSlot::Visiting(cycle_pos) => break Propagate::Cycle(cycle_pos),
+                MetaSlot::Unvisited => {}
+            }
+            let evaluation = &self.ir.design.evaluations[cur];
+            let Some(content) = &evaluation.content else {
+                self.meta[cur] = MetaSlot::Done(ChainOutcome::Error);
+                break Propagate::TailError;
+            };
+            let pos = path.len();
+            self.meta[cur] = MetaSlot::Visiting(pos);
+            path.push(cur);
+            match &content.base {
+                StateBase::Empty => break Propagate::Root(ChainRoot::Empty),
+                StateBase::Current(at) => {
+                    if let Some((scope_idx, current_idx)) =
+                        self.find_current_state(&evaluation.scope, at)
+                    {
+                        break Propagate::Root(ChainRoot::Current {
+                            scope_idx,
+                            current_idx,
+                        });
+                    }
+                    break Propagate::TailError;
+                }
+                StateBase::Evaluation(base) => {
+                    if let Some(&base_idx) = self.eval_by_id.get(base.as_str()) {
+                        cur = base_idx;
+                    } else {
+                        break Propagate::TailError;
+                    }
+                }
+            }
+        };
+
+        let n = path.len();
+        match outcome {
+            Propagate::Root(root) => {
+                for (i, &idx) in path.iter().enumerate() {
+                    let depth = u64::try_from(n - i).ok();
+                    let parent = path.get(i + 1).copied();
+                    self.meta[idx] = MetaSlot::Done(ChainOutcome::Ready {
+                        depth,
+                        root,
+                        parent,
+                    });
+                }
+            }
+            Propagate::TailError => {
+                for &idx in &path {
+                    self.meta[idx] = MetaSlot::Done(ChainOutcome::Error);
+                }
+            }
+            Propagate::Cycle(cycle_pos) => {
+                for &idx in &path[cycle_pos..n] {
+                    self.meta[idx] = MetaSlot::Done(ChainOutcome::Error);
+                }
+                for &idx in &path[..cycle_pos] {
+                    self.meta[idx] = MetaSlot::Done(ChainOutcome::Error);
+                }
+            }
+            Propagate::FromDone(done) => {
+                for (i, &idx) in path.iter().enumerate() {
+                    let dist = u64::try_from(n - i).ok();
+                    self.meta[idx] = MetaSlot::Done(match done {
+                        ChainOutcome::Ready { depth, root, .. } => ChainOutcome::Ready {
+                            depth: dist.zip(depth).and_then(|(a, b)| a.checked_add(b)),
+                            root,
+                            parent: Some(path.get(i + 1).copied().unwrap_or(cur)),
+                        },
+                        ChainOutcome::Error => ChainOutcome::Error,
+                    });
+                }
+            }
+        }
+    }
+
+    fn find_current_state(
+        &self,
+        scope: &cadmpeg_ir::ids::ProductDefinitionId,
+        at: &Position,
+    ) -> Option<(usize, usize)> {
+        let &scope_idx = self.scope_by_id.get(scope.as_str())?;
+        let current_idx = self.ir.design.scopes[scope_idx]
+            .current
+            .iter()
+            .position(|entry| &entry.at == at)?;
+        Some((scope_idx, current_idx))
+    }
+
+    fn load_root(&self, root: ChainRoot) -> FastSet<&'a str> {
+        match root {
+            ChainRoot::Empty => FastSet::with_hasher(FastBuildHasher::default()),
+            ChainRoot::Current {
+                scope_idx,
+                current_idx,
+            } => {
+                let current = &self.ir.design.scopes[scope_idx].current[current_idx];
+                let mut bodies = FastSet::with_capacity_and_hasher(
+                    current.bodies.len(),
+                    FastBuildHasher::default(),
+                );
+                for id in &current.bodies {
+                    let key = id.as_str();
+                    if self.geom_bodies.contains(key) {
+                        bodies.insert(key);
+                    }
+                }
+                bodies
+            }
+        }
+    }
+
+    fn resolve(&mut self, target_idx: usize) -> Option<&FastSet<&'a str>> {
+        self.ensure_meta(target_idx);
+        let limit = self.ctx.policy().limits.max_state_chain_depth;
+        let root = match self.meta[target_idx] {
+            MetaSlot::Done(ChainOutcome::Ready {
+                depth: Some(depth),
+                root,
+                ..
+            }) if depth <= limit => root,
+            _ => return None,
+        };
+        if self.cached.contains_key(&target_idx) {
+            return self.cached.get(&target_idx);
+        }
+
+        let mut suffix = Vec::new();
+        let mut cur = Some(target_idx);
+        let mut bodies = loop {
+            let Some(idx) = cur else {
+                break self.load_root(root);
+            };
+            if let Some(hit) = self.cached.get(&idx) {
+                break hit.clone();
+            }
+            let MetaSlot::Done(ChainOutcome::Ready { parent, .. }) = self.meta[idx] else {
+                return None;
+            };
+            suffix.push(idx);
+            cur = parent;
+        };
+
+        for eval_idx in suffix.into_iter().rev() {
+            let content = self.ir.design.evaluations[eval_idx].content.as_ref()?;
+            if !bodies.is_empty() {
+                for removed in &content.delta.removed {
+                    bodies.remove(record_ref_id(removed));
+                }
+            }
+            for body in &content.delta.records.bodies {
+                bodies.insert(body.id.as_str());
+            }
+        }
+
+        if self.cached.len() >= BODY_STATE_CACHE_LIMIT {
+            if let Some(oldest) = self.cache_order.pop_front() {
+                self.cached.remove(&oldest);
+            }
+        }
+        self.cache_order.push_back(target_idx);
+        Some(self.cached.entry(target_idx).or_insert(bodies))
+    }
+}
+
+fn record_ref_id(reference: &cadmpeg_ir::design::refs::RecordRef) -> &str {
+    use cadmpeg_ir::design::refs::RecordRef;
+    match reference {
+        RecordRef::Body(id) => id.as_str(),
+        RecordRef::Region(id) => id.as_str(),
+        RecordRef::Shell(id) => id.as_str(),
+        RecordRef::Face(id) => id.as_str(),
+        RecordRef::Loop(id) => id.as_str(),
+        RecordRef::Coedge(id) => id.as_str(),
+        RecordRef::Edge(id) => id.as_str(),
+        RecordRef::Vertex(id) => id.as_str(),
+        RecordRef::Point(id) => id.as_str(),
+        RecordRef::Surface(id) => id.as_str(),
+        RecordRef::Curve(id) => id.as_str(),
+        RecordRef::Subd(id) => id.as_str(),
+        RecordRef::Pcurve(id) => id.as_str(),
+        RecordRef::ProceduralSurface(id) => id.as_str(),
+        RecordRef::ProceduralCurve(id) => id.as_str(),
     }
 }
 

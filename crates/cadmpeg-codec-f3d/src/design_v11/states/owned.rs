@@ -179,7 +179,7 @@ impl<'a> Items<'a> {
 
     /// What `read` gives with these states, once it reads each history that
     /// they lie in and that no earlier reading left unread. `read` returns
-    /// also why a history that only owned states bind is not read. `None`
+    /// also why a history that owned states bind is not read. `None`
     /// where [`MAX_OWNED_READINGS`] readings do not suffice.
     pub(super) fn settle<T>(
         mut self,

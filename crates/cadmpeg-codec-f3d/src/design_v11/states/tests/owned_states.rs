@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use super::super::owned::{Items, Owned};
 use super::super::{
-    keeps, open_after, unread_owned, with_owned, Attempt, Part, PreparedScope,
-    PreparedScopeProjection, OWNED_STATES_RESERVE,
+    contradicted_owned, keeps, open_after, plan_histories, unread_owned, with_owned, Attempt, Part,
+    PreparedScope, PreparedScopeProjection, OWNED_STATES_RESERVE,
 };
 use super::*;
 use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
@@ -170,7 +170,7 @@ const CROSSED: [Stored; 4] = [
 /// The evaluations of a timeline in which the item `x` owns the state that
 /// the later item `l` commits, and the item `y` owns the state of a history
 /// that no other item commits to. The items take these states where `taken`
-/// holds.
+/// holds. The history of `l` then stops at `x`.
 fn crossed(taken: bool) -> Outcome {
     let design = design(&["f", "x", "l", "y", "z"], "z", Vec::new());
     let item = |part: Part| {
@@ -284,9 +284,14 @@ fn offer(
 
 #[test]
 fn a_reading_that_gains_one_state_and_loses_another_is_refused() {
-    let (without, with) = (crossed(false), crossed(true));
+    let (without, mut with) = (crossed(false), crossed(true));
     assert_eq!(stated(&without.evaluations), [&after("l"), &after("f")]);
-    assert_eq!(stated(&with.evaluations), [&after("y"), &after("l")]);
+    assert_eq!(
+        stated(&with.evaluations),
+        [&after("y"), &after("l"), &after("f")]
+    );
+    assert!(keeps(&without.evaluations, &with.evaluations));
+    with.evaluations.pop();
     assert!(!keeps(&without.evaluations, &with.evaluations));
     let (kept, left) = offer(without, with, (3, Some(0)));
     assert_eq!(stated(&kept), [&after("l"), &after("f")]);
@@ -301,7 +306,7 @@ fn a_reading_that_keeps_each_state_is_taken_where_the_decode_keeps_a_reserve() {
         base
     };
     let (kept, left) = offer(base(), crossed(true), (8, Some(0)));
-    assert_eq!(stated(&kept), [&after("y"), &after("l")]);
+    assert_eq!(stated(&kept), [&after("y"), &after("l"), &after("f")]);
     assert_eq!(left, 56);
     for (cost, owed) in [
         (9, Some(0)),
@@ -336,13 +341,30 @@ fn the_readings_of_a_scope_end_at_a_fixed_number() {
 }
 
 #[test]
-fn an_owned_state_that_a_later_item_does_not_follow_stops_the_plan() {
+fn an_owned_state_that_a_later_item_does_not_follow_stops_its_history() {
     let design = design(&["a", "pcb", "c"], "c", Vec::new());
     let mut kinds = kinds();
     kinds[2] = bound(1, 4, Some(2));
     let (entries, _) = walk(&design, kinds, &STORED);
-    let plan = plan_of(&entries, &STORED);
-    assert!(plan.stop.is_some(), "{plan:#?}");
+    let (plan, stopped) = plan_histories(
+        &entries,
+        &heads(&histories(&STORED)),
+        &["BREP.x", "BREP.y", "BREP.z"],
+        &[BTreeSet::new(), BTreeSet::new(), BTreeSet::new()],
+    );
+    assert_eq!(
+        plan.planned
+            .iter()
+            .map(|item| (item.entry, item.targets.clone()))
+            .collect::<Vec<_>>(),
+        [(0, vec![Some(3), None, Some(7)])],
+        "the other component of the item is absent before it"
+    );
+    assert_eq!(plan.stop.unwrap().features, [feature_id("pcb")]);
+    assert_eq!(stopped.keys().copied().collect::<Vec<_>>(), [1]);
+    assert_eq!(contradicted_owned(&entries, &stopped), stopped);
+    let elsewhere = BTreeMap::from([(0, "a contradiction".to_owned())]);
+    assert!(contradicted_owned(&entries, &elsewhere).is_empty());
 }
 
 #[test]
