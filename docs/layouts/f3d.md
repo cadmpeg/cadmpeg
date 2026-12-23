@@ -773,9 +773,9 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Offsets are relative to the primary indexed header |
 | 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | In the shifted form, offsets 11 through 19 are zero |
-| 20 | 1 | `head` | `u8` | little | spec | offset 20 is `1`, offset 21 is a Boolean, offsets 22 through 24 are zero · value `1` |
-| 21 | 1 | `head_flag` | `u8` | little | spec | offset 20 is `1`, offset 21 is a Boolean, offsets 22 through 24 are zero |
-| 22 | 3 | `zero_run_3` | `bytes[3]` | little | spec | offset 20 is `1`, offset 21 is a Boolean, offsets 22 through 24 are zero |
+| 20 | 1 | `head` | `u8` | little | spec | offset 20 is `1`, offset 21 is a Boolean, and offsets 22 through 24 are zero · value `1` |
+| 21 | 1 | `head_flag` | `u8` | little | spec | offset 20 is `1`, offset 21 is a Boolean, and offsets 22 through 24 are zero |
+| 22 | 3 | `zero_run_3` | `bytes[3]` | little | spec | offset 20 is `1`, offset 21 is a Boolean, and offsets 22 through 24 are zero |
 | 25 | 1 | `option_flag` | `u8` | little | spec | The shifted compact prefix stores a Boolean at offset 25 |
 | 26 | 1 | `second_option_flag` | `u8` | little | spec | The shifted cornered prefix stores a Boolean at offset 25 and a Boolean at offset 26 |
 

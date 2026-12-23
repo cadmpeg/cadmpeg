@@ -2211,7 +2211,7 @@ name = "head"
 offset = 20
 type = "u8"
 source = "spec"
-anchor = "offset 20 is `1`, offset 21 is a Boolean, offsets 22 through 24 are zero"
+anchor = "offset 20 is `1`, offset 21 is a Boolean, and offsets 22 through 24 are zero"
 value = 1
 
 [[record.field]]
@@ -2219,14 +2219,14 @@ name = "head_flag"
 offset = 21
 type = "u8"
 source = "spec"
-anchor = "offset 20 is `1`, offset 21 is a Boolean, offsets 22 through 24 are zero"
+anchor = "offset 20 is `1`, offset 21 is a Boolean, and offsets 22 through 24 are zero"
 
 [[record.field]]
 name = "zero_run_3"
 offset = 22
 type = "bytes[3]"
 source = "spec"
-anchor = "offset 20 is `1`, offset 21 is a Boolean, offsets 22 through 24 are zero"
+anchor = "offset 20 is `1`, offset 21 is a Boolean, and offsets 22 through 24 are zero"
 
 [[record.field]]
 name = "option_flag"
