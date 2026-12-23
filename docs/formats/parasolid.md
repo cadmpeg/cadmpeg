@@ -1493,8 +1493,12 @@ them, and its profile and direction state it without a FACE. A support
 construction of another kind that no FACE carries states no ruling extent, and
 the blend then has no solved surface.
 
-A solved cache of the blend surface is fitted to these sections. Where a
-station beyond the FACE's vertex span has no support foot, ball centre, or
+A solved cache of the blend surface is fitted to these sections. Several
+FACEs can lie on one BLEND_SURF, for example the two images of a mirrored
+feature. They have one cache, so its span covers the vertices of all of them,
+and each test below against FACE vertices applies to all of them. A cache that
+spans one of these FACEs can lie far from another. Where a
+station beyond that vertex span has no support foot, ball centre, or
 radius contact, the fit uses the vertex span without an added margin. The cache
 runs along the spine in `u`, which is the spine parameter `t`, and across
 each section in `v`, from the contact on the first serialized support at
