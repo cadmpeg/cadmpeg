@@ -16,6 +16,7 @@ use crate::records::feature::fixed_parameters::{
     DesignFixedExtrudeDistance, DesignFixedExtrudeScalar,
 };
 use crate::records::feature::scope::DesignParameterScope;
+use crate::test_support::work_plane::{paired_record, scope_named, write_matrix};
 
 #[test]
 fn class_322_261_work_plane_332_byte_frame_decodes_its_matrix_only_for_that_pair() {
@@ -25,32 +26,10 @@ fn class_322_261_work_plane_332_byte_frame_decodes_its_matrix_only_for_that_pair
         [0.0, 0.0, 1.0, 4.0],
         [0.0, 0.0, 0.0, 1.0],
     ];
-    let mut bytes = vec![0; work_plane_class_322_332::LEN];
-    bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
-    bytes[4..7].copy_from_slice(b"322");
-    bytes[7..11].copy_from_slice(&85u32.to_le_bytes());
-    for (ordinal, value) in transform.into_iter().flatten().enumerate() {
-        let at = work_plane_class_322_332::MATRIX + ordinal * 8;
-        bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"261");
-    bytes.extend_from_slice(&85u32.to_le_bytes());
+    let mut bytes = paired_record(work_plane_class_322_332::LEN, b"322", b"261", 85);
+    write_matrix(&mut bytes, work_plane_class_322_332::MATRIX, transform);
 
-    let mut scope = DesignParameterScope::empty(
-        "f3d:test:scope#322",
-        crate::records::feature::scope::DesignFeatureKind::WorkPlane,
-        1,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![85]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    let scope = scope_named("f3d:test:scope#322", 1, vec![85]);
     let (decoded, _) = exact_work_plane_frame(
         &bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
@@ -87,32 +66,10 @@ fn legacy_work_plane_class_350_frame_decodes_its_matrix() {
         [0.0, 0.0, 1.0, -1.5],
         [0.0, 0.0, 0.0, 1.0],
     ];
-    let mut bytes = vec![0; work_plane_337::LEN];
-    bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
-    bytes[4..7].copy_from_slice(b"350");
-    bytes[7..11].copy_from_slice(&76u32.to_le_bytes());
-    for (ordinal, value) in transform.into_iter().flatten().enumerate() {
-        let at = work_plane_337::MATRIX + ordinal * 8;
-        bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"258");
-    bytes.extend_from_slice(&76u32.to_le_bytes());
+    let mut bytes = paired_record(work_plane_337::LEN, b"350", b"258", 76);
+    write_matrix(&mut bytes, work_plane_337::MATRIX, transform);
 
-    let mut scope = DesignParameterScope::empty(
-        "f3d:test:scope#1",
-        crate::records::feature::scope::DesignFeatureKind::WorkPlane,
-        1,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![76]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    let scope = scope_named("f3d:test:scope#1", 1, vec![76]);
     let (decoded, _) = exact_work_plane_frame(
         &bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
@@ -139,32 +96,10 @@ fn legacy_work_plane_class_400_frame_decodes_its_matrix() {
         [-1.0, 0.0, 0.0, 0.75],
         [0.0, 0.0, 0.0, 1.0],
     ];
-    let mut bytes = vec![0; 345];
-    bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
-    bytes[4..7].copy_from_slice(b"400");
-    bytes[7..11].copy_from_slice(&72u32.to_le_bytes());
-    for (ordinal, value) in transform.into_iter().flatten().enumerate() {
-        let at = 49 + ordinal * 8;
-        bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"262");
-    bytes.extend_from_slice(&72u32.to_le_bytes());
+    let mut bytes = paired_record(345, b"400", b"262", 72);
+    write_matrix(&mut bytes, 49, transform);
 
-    let mut scope = DesignParameterScope::empty(
-        "f3d:test:scope#1",
-        crate::records::feature::scope::DesignFeatureKind::WorkPlane,
-        1,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![72]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    let scope = scope_named("f3d:test:scope#1", 1, vec![72]);
     let (decoded, _) = exact_work_plane_frame(
         &bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
@@ -178,7 +113,8 @@ fn legacy_work_plane_class_400_frame_decodes_its_matrix() {
 
 #[test]
 fn legacy_move_transform_classes_use_the_shared_253_byte_envelope() {
-    let row = super::move_transform_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
+    let row =
+        crate::design::test_support::fusion_segment_type("84E6245F-1CDC-4FB8-8048-163A85FAD3F0", 2);
     let class_types = super::move_transform_types(&row, &[393, 293, 451, 442, 447, 456]);
     let mut bytes = Vec::new();
     let classes: [(&str, u32); 6] = [
@@ -223,10 +159,7 @@ fn legacy_move_transform_classes_use_the_shared_253_byte_envelope() {
             .try_edit(|draft| {
                 draft.reference_members =
                     crate::records::identity::ReferenceRun::unlocated(vec![record_index]);
-                draft.layout_fixture_references();
-                draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                draft.layout_fixture_tail();
+                draft.layout_fixture_frame();
             })
             .unwrap();
         let decoded = crate::design::decode::scopes::direct_face::exact_move_operation(
@@ -325,9 +258,7 @@ fn direct_work_axis_carriers_project_both_admitted_generations() {
                     carrier_record_index,
                     support_record_index,
                 ]);
-                draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-                draft.layout_fixture_references();
-                draft.layout_fixture_tail();
+                draft.layout_fixture_in_frame();
             })
             .unwrap();
         let construction = super::read_work_axis(&bytes, &scope);
@@ -355,17 +286,11 @@ fn fixed_extrude_owners_follow_parameter_source_kind_before_lane_ordinal() {
     let mut bytes = Vec::new();
     let append_scalar = |bytes: &mut Vec<u8>, record_index: u32, ordinal: u8, value: f64| {
         let start = bytes.len();
-        let mut frame = vec![0; 104];
-        frame[0..4].copy_from_slice(&3u32.to_le_bytes());
-        frame[4..7].copy_from_slice(b"277");
-        frame[7..11].copy_from_slice(&record_index.to_le_bytes());
+        let mut frame = paired_record(104, b"277", b"261", record_index);
         frame[24] = 1;
         frame[25..29].copy_from_slice(&scope_record_index.to_le_bytes());
         frame[35] = ordinal;
         frame[40..48].copy_from_slice(&value.to_le_bytes());
-        frame.extend_from_slice(&3u32.to_le_bytes());
-        frame.extend_from_slice(b"261");
-        frame.extend_from_slice(&record_index.to_le_bytes());
         bytes.extend_from_slice(&frame);
         start
     };
@@ -431,10 +356,7 @@ fn fixed_extrude_owners_follow_parameter_source_kind_before_lane_ordinal() {
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![80, 82]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     if let crate::records::feature::scope::DesignScopePayloadMut::Extrude(slot) =

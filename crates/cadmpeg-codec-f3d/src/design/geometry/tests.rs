@@ -38,6 +38,15 @@ use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
 const EPS_ARRANGEMENT_SESSION: f64 = 1.0e-7;
 
+fn line_entity(sketch: &SketchId, id: &str, start: (f64, f64), end: (f64, f64)) -> SketchEntity {
+    SketchEntity::new(
+        SketchEntityId::mint(id).expect("fixture edge ID"),
+        sketch.clone(),
+        SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
+            .expect("valid line geometry"),
+    )
+}
+
 #[test]
 fn subdivision_count_requires_positive_target_error() {
     let work = local_profile_work();
@@ -56,27 +65,35 @@ fn positive_radius(value: f64) -> PositiveLength {
     PositiveLength::try_from(value).unwrap()
 }
 
-#[test]
-fn profile_polyline_keeps_finite_samples_in_a_wide_nurbs_domain() {
-    let sketch_id = SketchId::mint("synthetic:test:id#wide-profile").unwrap();
-    let curve = PcurveNurbs::from_lanes(
+/// The linear NURBS from `(0, 0)` to `(1, 0)` over `[low, high]`.
+fn unit_segment_nurbs(low: f64, high: f64) -> PcurveNurbs {
+    PcurveNurbs::from_lanes(
         1,
-        vec![-f64::MAX, -f64::MAX, f64::MAX, f64::MAX],
+        vec![low, low, high, high],
         vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
         None,
         false,
     )
-    .unwrap();
+    .unwrap()
+}
+
+/// The profile polyline of the whole of [`unit_segment_nurbs`].
+fn unit_segment_polyline(name: &str, low: f64, high: f64) -> Vec<Point2> {
     let entity = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#wide-profile-curve").unwrap(),
-        sketch_id,
-        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)),
+        SketchEntityId::mint(format!("synthetic:test:id#{name}-curve")).unwrap(),
+        SketchId::mint(format!("synthetic:test:id#{name}")).unwrap(),
+        SketchGeometry::Curve(PlanarCurve::Nurbs(unit_segment_nurbs(low, high))),
     );
-    let points = crate::test_support::with_decode_context(|decode_ctx| {
-        super::profile_use_polyline(&entity, [-f64::MAX, f64::MAX], false, 0.01, decode_ctx)
+    crate::test_support::with_decode_context(|decode_ctx| {
+        super::profile_use_polyline(&entity, [low, high], false, 0.01, decode_ctx)
     })
     .unwrap()
-    .expect("finite wide NURBS profile samples");
+    .expect("finite NURBS profile samples")
+}
+
+#[test]
+fn profile_polyline_keeps_finite_samples_in_a_wide_nurbs_domain() {
+    let points = unit_segment_polyline("wide-profile", -f64::MAX, f64::MAX);
     assert_eq!(points.first(), Some(&Point2::new(0.0, 0.0)));
     assert_eq!(points.last(), Some(&Point2::new(1.0, 0.0)));
     assert!(points.iter().all(Point2::is_finite));
@@ -84,14 +101,7 @@ fn profile_polyline_keeps_finite_samples_in_a_wide_nurbs_domain() {
 
 #[test]
 fn certified_nurbs_tubes_cover_a_wide_finite_parameter_span() {
-    let curve = PcurveNurbs::from_lanes(
-        1,
-        vec![-f64::MAX, -f64::MAX, f64::MAX, f64::MAX],
-        vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
-        None,
-        false,
-    )
-    .expect("wide finite NURBS pcurve");
+    let curve = unit_segment_nurbs(-f64::MAX, f64::MAX);
     let tubes = crate::test_support::with_decode_context(|decode_ctx| {
         super::certified_nurbs_tubes(&curve, 0.5, &local_profile_work(), decode_ctx)
     })
@@ -112,26 +122,8 @@ fn certified_nurbs_tubes_cover_a_wide_finite_parameter_span() {
 
 #[test]
 fn profile_polyline_keeps_a_finite_midpoint_near_the_float_limit() {
-    let sketch_id = SketchId::mint("synthetic:test:id#high-domain-profile").unwrap();
     let lower = f64::MAX * 0.5;
-    let curve = PcurveNurbs::from_lanes(
-        1,
-        vec![lower, lower, f64::MAX, f64::MAX],
-        vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
-        None,
-        false,
-    )
-    .unwrap();
-    let entity = SketchEntity::new(
-        SketchEntityId::mint("synthetic:test:id#high-domain-profile-curve").unwrap(),
-        sketch_id,
-        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)),
-    );
-    let points = crate::test_support::with_decode_context(|decode_ctx| {
-        super::profile_use_polyline(&entity, [lower, f64::MAX], false, 0.01, decode_ctx)
-    })
-    .unwrap()
-    .expect("finite midpoint near the float limit");
+    let points = unit_segment_polyline("high-domain-profile", lower, f64::MAX);
     assert_eq!(points.first(), Some(&Point2::new(0.0, 0.0)));
     assert_eq!(points.last(), Some(&Point2::new(1.0, 0.0)));
     assert!(points.iter().any(|point| point.u > 0.0 && point.u < 1.0));
@@ -1109,21 +1101,34 @@ fn unbranched_closed_sketch_components_project_as_ordered_profiles() {
 #[test]
 fn branched_line_graph_projects_each_bounded_face() {
     let sketch = SketchId::mint("f3d:model:sketch#branched-profile").unwrap();
-    let line = |id: &str, start: (f64, f64), end: (f64, f64)| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch.clone(),
-            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
-        )
-    };
     let entities = vec![
-        line("synthetic:test:id#bottom-left", (0.0, 0.0), (1.0, 0.0)),
-        line("synthetic:test:id#bottom-right", (1.0, 0.0), (2.0, 0.0)),
-        line("synthetic:test:id#right", (2.0, 0.0), (2.0, 1.0)),
-        line("synthetic:test:id#top-right", (2.0, 1.0), (1.0, 1.0)),
-        line("synthetic:test:id#top-left", (1.0, 1.0), (0.0, 1.0)),
-        line("synthetic:test:id#left", (0.0, 1.0), (0.0, 0.0)),
-        line("synthetic:test:id#divider", (1.0, 0.0), (1.0, 1.0)),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#bottom-left",
+            (0.0, 0.0),
+            (1.0, 0.0),
+        ),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#bottom-right",
+            (1.0, 0.0),
+            (2.0, 0.0),
+        ),
+        line_entity(&sketch, "synthetic:test:id#right", (2.0, 0.0), (2.0, 1.0)),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#top-right",
+            (2.0, 1.0),
+            (1.0, 1.0),
+        ),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#top-left",
+            (1.0, 1.0),
+            (0.0, 1.0),
+        ),
+        line_entity(&sketch, "synthetic:test:id#left", (0.0, 1.0), (0.0, 0.0)),
+        line_entity(&sketch, "synthetic:test:id#divider", (1.0, 0.0), (1.0, 1.0)),
     ];
 
     let profiles = crate::test_support::with_decode_context(|decode_ctx| {
@@ -1140,22 +1145,55 @@ fn branched_line_graph_projects_each_bounded_face() {
 #[test]
 fn branched_line_graph_with_a_shared_corner_projects_bounded_faces() {
     let sketch = SketchId::mint("f3d:model:sketch#shared-corner-profile").unwrap();
-    let line = |id: &str, start: (f64, f64), end: (f64, f64)| {
-        SketchEntity::new(
-            SketchEntityId::mint(id).unwrap(),
-            sketch.clone(),
-            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
-        )
-    };
     let entities = vec![
-        line("synthetic:test:id#outer-bottom", (0.0, 0.0), (31.0, 0.0)),
-        line("synthetic:test:id#outer-right", (31.0, 0.0), (31.0, 47.0)),
-        line("synthetic:test:id#outer-top", (31.0, 47.0), (0.0, 47.0)),
-        line("synthetic:test:id#outer-left", (0.0, 47.0), (0.0, 0.0)),
-        line("synthetic:test:id#inner-top", (0.0, 47.0), (9.0, 47.0)),
-        line("synthetic:test:id#inner-right", (9.0, 47.0), (9.0, 41.0)),
-        line("synthetic:test:id#inner-bottom", (9.0, 41.0), (0.0, 41.0)),
-        line("synthetic:test:id#inner-left", (0.0, 41.0), (0.0, 47.0)),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#outer-bottom",
+            (0.0, 0.0),
+            (31.0, 0.0),
+        ),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#outer-right",
+            (31.0, 0.0),
+            (31.0, 47.0),
+        ),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#outer-top",
+            (31.0, 47.0),
+            (0.0, 47.0),
+        ),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#outer-left",
+            (0.0, 47.0),
+            (0.0, 0.0),
+        ),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#inner-top",
+            (0.0, 47.0),
+            (9.0, 47.0),
+        ),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#inner-right",
+            (9.0, 47.0),
+            (9.0, 41.0),
+        ),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#inner-bottom",
+            (9.0, 41.0),
+            (0.0, 41.0),
+        ),
+        line_entity(
+            &sketch,
+            "synthetic:test:id#inner-left",
+            (0.0, 41.0),
+            (0.0, 47.0),
+        ),
     ];
 
     let profiles = crate::test_support::with_decode_context(|decode_ctx| {
@@ -1508,26 +1546,24 @@ fn sketch_arrangement_faces_within_local_work_reports_no_loss() {
     assert!(work.losses().is_empty());
 }
 
-#[test]
-fn arrangement_cycle_scan_skips_when_its_work_count_overflows() {
+/// `count` edges of one entity that close into a ring.
+fn ring_edges(count: usize) -> Vec<super::SketchArrangementEdge> {
     let entity = SketchEntityId::mint("synthetic:test:id#ring").unwrap();
-    let boundary = crate::design::profiles::SketchProfileBoundaryUse {
-        entity,
-        parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
-            0.0, 1.0,
-        ])
-        .unwrap(),
-        reversed: false,
-    };
-    let mut edges: Vec<_> = (0..3)
+    let boundary = forward_boundary_use(entity, [0.0, 1.0]);
+    (0..count)
         .map(|index| super::SketchArrangementEdge {
-            nodes: [index, (index + 1) % 3],
+            nodes: [index, (index + 1) % count],
             boundary: boundary.clone(),
             entity: 0,
             polyline: Vec::new(),
             coincident: Vec::new(),
         })
-        .collect();
+        .collect()
+}
+
+#[test]
+fn arrangement_cycle_scan_skips_when_its_work_count_overflows() {
+    let mut edges = ring_edges(3);
     assert_eq!(super::arrangement_cycle_work(edges.len(), usize::MAX), None);
     // An unlimited counter shows the overflow, not the limit, ends the scan.
     let budget = WorkBudget::new(usize::MAX);
@@ -1541,24 +1577,7 @@ fn arrangement_cycle_scan_skips_when_its_work_count_overflows() {
 
 #[test]
 fn arrangement_ring_cycle_scan_skips_past_local_budget() {
-    let entity = SketchEntityId::mint("synthetic:test:id#ring").unwrap();
-    let boundary = crate::design::profiles::SketchProfileBoundaryUse {
-        entity,
-        parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
-            0.0, 1.0,
-        ])
-        .unwrap(),
-        reversed: false,
-    };
-    let mut edges: Vec<_> = (0..500)
-        .map(|index| super::SketchArrangementEdge {
-            nodes: [index, (index + 1) % 500],
-            boundary: boundary.clone(),
-            entity: 0,
-            polyline: Vec::new(),
-            coincident: Vec::new(),
-        })
-        .collect();
+    let mut edges = ring_edges(500);
     let budget = cadmpeg_core::decode::WorkBudget::new(1);
     crate::test_support::with_decode_context(|ctx| {
         super::arrangement_retain_cycle_edges(&mut edges, 500, &budget, ctx).unwrap();
@@ -1608,6 +1627,20 @@ fn arrangement_focus_keeps_only_curves_with_connected_boxes() {
     assert!(super::arrangement_focus(&sketch, &entities, &focus, 1.0e-7).is_none());
 }
 
+fn forward_boundary_use(
+    entity: SketchEntityId,
+    parameter_range: [f64; 2],
+) -> crate::design::profiles::SketchProfileBoundaryUse {
+    crate::design::profiles::SketchProfileBoundaryUse {
+        entity,
+        parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
+            parameter_range,
+        )
+        .unwrap(),
+        reversed: false,
+    }
+}
+
 fn boundary_overlap_entity(name: &str, geometry: SketchGeometry) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
@@ -1625,14 +1658,7 @@ fn coincident_line_boundary_requires_positive_length_overlap() {
         )
     };
     let carrier = line("carrier", 0.0, 2.0);
-    let boundary = crate::design::profiles::SketchProfileBoundaryUse {
-        entity: carrier.id().clone(),
-        parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
-            0.25, 0.75,
-        ])
-        .unwrap(),
-        reversed: false,
-    };
+    let boundary = forward_boundary_use(carrier.id().clone(), [0.25, 0.75]);
     let entities = [carrier];
     for (name, start, end, expected) in [
         ("reversed", 1.25, 0.75, true),
@@ -1661,15 +1687,7 @@ fn coincident_circle_boundary_checks_center_radius_and_arc_length() {
         )
     };
     let carrier = circle("carrier", 0.0, 2.0);
-    let boundary = crate::design::profiles::SketchProfileBoundaryUse {
-        entity: carrier.id().clone(),
-        parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
-            0.0,
-            std::f64::consts::FRAC_PI_2,
-        ])
-        .unwrap(),
-        reversed: false,
-    };
+    let boundary = forward_boundary_use(carrier.id().clone(), [0.0, std::f64::consts::FRAC_PI_2]);
     let entities = [carrier];
     for (name, center, radius, expected) in [
         ("coincident", 0.0, 2.0, true),
@@ -1729,21 +1747,14 @@ fn profile_bounds_keep_the_tolerance_band_of_rational_curves() {
 #[test]
 fn boundary_and_outside_witness_points_leave_region_selection_unresolved() {
     let sketch_id = SketchId::mint("synthetic:test:id#witness-negatives").unwrap();
-    let line = |name: &str, a: (f64, f64), b: (f64, f64)| {
-        SketchEntity::new(
-            SketchEntityId::mint(name).unwrap(),
-            sketch_id.clone(),
-            SketchGeometry::line(Point2::new(a.0, a.1), Point2::new(b.0, b.1)).unwrap(),
-        )
-    };
     let entities = vec![
-        line("synthetic:test:id#l0", (0.0, 0.0), (2.0, 0.0)),
-        line("synthetic:test:id#l1", (2.0, 0.0), (2.0, 2.0)),
-        line("synthetic:test:id#l2", (2.0, 2.0), (0.0, 2.0)),
-        line("synthetic:test:id#l3", (0.0, 2.0), (0.0, 0.0)),
-        line("synthetic:test:id#l4", (2.0, 0.0), (4.0, 0.0)),
-        line("synthetic:test:id#l5", (4.0, 0.0), (4.0, 2.0)),
-        line("synthetic:test:id#l6", (4.0, 2.0), (2.0, 2.0)),
+        line_entity(&sketch_id, "synthetic:test:id#l0", (0.0, 0.0), (2.0, 0.0)),
+        line_entity(&sketch_id, "synthetic:test:id#l1", (2.0, 0.0), (2.0, 2.0)),
+        line_entity(&sketch_id, "synthetic:test:id#l2", (2.0, 2.0), (0.0, 2.0)),
+        line_entity(&sketch_id, "synthetic:test:id#l3", (0.0, 2.0), (0.0, 0.0)),
+        line_entity(&sketch_id, "synthetic:test:id#l4", (2.0, 0.0), (4.0, 0.0)),
+        line_entity(&sketch_id, "synthetic:test:id#l5", (4.0, 0.0), (4.0, 2.0)),
+        line_entity(&sketch_id, "synthetic:test:id#l6", (4.0, 2.0), (2.0, 2.0)),
     ];
     let sketch = Sketch {
         id: sketch_id,

@@ -64,28 +64,10 @@ fn analytic_payload(values: [f64; 12]) -> Vec<u8> {
 
 #[test]
 fn unreadable_curve_geometry_keeps_its_identity_and_sibling_geometry() {
-    use crate::design::test_support::{design_type, primary_record};
-    use crate::test_support::lp_ascii;
-
     let curve = |index: u32, start: f64, referenced: bool| {
-        let mut bytes = Vec::new();
-        lp_ascii(&mut bytes, "256");
-        bytes.extend_from_slice(&index.to_le_bytes());
-        bytes.extend_from_slice(&[0; 9]);
-        bytes.push(1);
-        bytes.extend_from_slice(&2u32.to_le_bytes());
-        for (name, value) in [
-            ("crv_primary_id", u64::from(index)),
-            ("crv_secondary_id", 0),
-        ] {
-            lp_ascii(&mut bytes, name);
-            lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
+        let mut bytes = curve_record_head("256", index, u64::from(index));
         if referenced {
-            bytes.push(1);
-            bytes.extend_from_slice(&900u32.to_le_bytes());
-            bytes.extend_from_slice(&[0; 6]);
+            crate::test_support::push_marked_reference(&mut bytes, 900);
         }
         for value in [start, 0.0, 0.0, 2.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] {
             bytes.extend_from_slice(&value.to_le_bytes());
@@ -96,27 +78,7 @@ fn unreadable_curve_geometry_keeps_its_identity_and_sibling_geometry() {
         let mut bytes = curve(41, f64::MAX, referenced);
         let sibling_start = bytes.len();
         bytes.extend_from_slice(&curve(42, 1.0, referenced));
-        let meta = crate::metastream::MetaStream {
-            types: vec![design_type(
-                "DCA267ED-D615-4934-B64F-AD805E8003E2",
-                None,
-                2,
-                "Geometry",
-                vec![41, 42],
-            )],
-            records: vec![primary_record(41, 0), primary_record(42, sibling_start)],
-            secondary_records: Vec::new(),
-        };
-        let mut losses = Vec::new();
-        let mut given_up = Vec::new();
-        let curves = super::super::decode_sketch_curve_identities_from_stream(
-            &bytes,
-            &meta,
-            "Design/BulkStream.dat",
-            &mut losses,
-            &mut given_up,
-        )
-        .unwrap();
+        let (curves, losses, given_up) = decode_two_curves(&bytes, sibling_start, [41, 42]);
         assert!(given_up.is_empty());
         assert_eq!(curves.len(), 2);
         assert_eq!(curves[0].record_index, 41);
@@ -134,24 +96,42 @@ fn unreadable_curve_geometry_keeps_its_identity_and_sibling_geometry() {
     }
 }
 
-/// A curve record whose primary id is `index`.
-fn curve_record(index: u32) -> Vec<u8> {
+/// The 133-byte head of a sketch curve record: its indexed header and its two
+/// curve identity properties.
+pub(super) fn curve_record_head(class_tag: &str, record_index: u32, primary_id: u64) -> Vec<u8> {
     use crate::test_support::lp_ascii;
 
     let mut bytes = Vec::new();
-    lp_ascii(&mut bytes, "256");
-    bytes.extend_from_slice(&index.to_le_bytes());
+    lp_ascii(&mut bytes, class_tag);
+    bytes.extend_from_slice(&record_index.to_le_bytes());
     bytes.extend_from_slice(&[0; 9]);
     bytes.push(1);
     bytes.extend_from_slice(&2u32.to_le_bytes());
-    for (name, value) in [
-        ("crv_primary_id", u64::from(index)),
-        ("crv_secondary_id", 0),
-    ] {
+    for (name, value) in [("crv_primary_id", primary_id), ("crv_secondary_id", 0)] {
         lp_ascii(&mut bytes, name);
         lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
         bytes.extend_from_slice(&value.to_le_bytes());
     }
+    bytes
+}
+
+/// The twelve values of an arc payload that decodes as a circular arc.
+const ARC_VALUES: [f64; 12] = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0];
+
+/// Two point references, the two-opaque-byte planar tail, and the byte that
+/// states a fixed line.
+fn push_fixed_line_tail(bytes: &mut Vec<u8>) {
+    for reference in [10u32, 11] {
+        crate::test_support::push_marked_reference(bytes, reference);
+    }
+    bytes.extend_from_slice(&[0, 0, 1, 7, 8, 9, 0]);
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.push(0);
+}
+
+/// A curve record whose primary id is `index`.
+fn curve_record(index: u32) -> Vec<u8> {
+    let mut bytes = curve_record_head("256", index, u64::from(index));
     for value in [
         1.0f64, 0.0, 0.0, 2.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
     ] {
@@ -160,31 +140,33 @@ fn curve_record(index: u32) -> Vec<u8> {
     bytes
 }
 
-/// Decodes two curve records stored back to back under the entity ids
-/// `first` and `second`.
-fn decode_two_curves(
-    bytes: &[u8],
-    sibling_start: usize,
-    [first, second]: [u64; 2],
-) -> (
+type DecodedCurves = (
     Vec<super::super::SketchCurveIdentity>,
     Vec<cadmpeg_ir::report::loss::LossNote>,
     Vec<crate::design::decode::record::GivenUpFrame>,
-) {
+);
+
+/// Decodes the curve records of one type at `records`, given as entity ids and
+/// record offsets.
+pub(super) fn decode_curve_records(
+    bytes: &[u8],
+    (guid, version, module): (&str, u32, &str),
+    records: &[(u64, usize)],
+) -> DecodedCurves {
     use crate::design::test_support::{design_type, primary_record};
 
     let meta = crate::metastream::MetaStream {
         types: vec![design_type(
-            "DCA267ED-D615-4934-B64F-AD805E8003E2",
+            guid,
             None,
-            2,
-            "Geometry",
-            vec![first, second],
+            version,
+            module,
+            records.iter().map(|&(entity, _)| entity).collect(),
         )],
-        records: vec![
-            primary_record(first, 0),
-            primary_record(second, sibling_start),
-        ],
+        records: records
+            .iter()
+            .map(|&(entity, offset)| primary_record(entity, offset))
+            .collect(),
         secondary_records: Vec::new(),
     };
     let mut losses = Vec::new();
@@ -198,6 +180,20 @@ fn decode_two_curves(
     )
     .unwrap();
     (curves, losses, given_up)
+}
+
+/// Decodes two curve records stored back to back under the entity ids
+/// `first` and `second`.
+fn decode_two_curves(
+    bytes: &[u8],
+    sibling_start: usize,
+    [first, second]: [u64; 2],
+) -> DecodedCurves {
+    decode_curve_records(
+        bytes,
+        ("DCA267ED-D615-4934-B64F-AD805E8003E2", 2, "Geometry"),
+        &[(first, 0), (second, sibling_start)],
+    )
 }
 
 #[test]
@@ -224,25 +220,15 @@ fn a_curve_construction_flag_stays_within_its_primary_frame() {
 
 #[test]
 fn a_fixed_line_tail_states_fixed_only_after_a_unit_auxiliary_normal() {
-    let fixed_tail = |bytes: &mut Vec<u8>| {
-        for reference in [10u32, 11] {
-            bytes.push(1);
-            bytes.extend_from_slice(&reference.to_le_bytes());
-            bytes.extend_from_slice(&[0; 6]);
-        }
-        bytes.extend_from_slice(&[0, 0, 1, 7, 8, 9, 0]);
-        bytes.extend_from_slice(&1u32.to_le_bytes());
-        bytes.push(0);
-    };
     let mut bytes = curve_record(41);
-    fixed_tail(&mut bytes);
+    push_fixed_line_tail(&mut bytes);
     let sibling_start = bytes.len();
     let mut compact = curve_record(42);
     compact.truncate(133);
     for value in [1.0f64, 0.0, 0.0, 2.0, 0.0, 0.0, 1.0, 0.0, 0.0] {
         compact.extend_from_slice(&value.to_le_bytes());
     }
-    fixed_tail(&mut compact);
+    push_fixed_line_tail(&mut compact);
     bytes.extend_from_slice(&compact);
     let (curves, losses, _) = decode_two_curves(&bytes, sibling_start, [41, 42]);
     assert!(matches!(
@@ -264,49 +250,16 @@ fn a_fixed_line_tail_states_fixed_only_after_a_unit_auxiliary_normal() {
 
 #[test]
 fn a_two_reference_arc_tail_with_the_fixed_line_byte_states_no_fixed_line() {
-    use crate::design::test_support::{design_type, primary_record};
-    use crate::test_support::lp_ascii;
-
-    let mut bytes = Vec::new();
-    lp_ascii(&mut bytes, "256");
-    bytes.extend_from_slice(&41u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 9]);
-    bytes.push(1);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    for (name, value) in [("crv_primary_id", 41u64), ("crv_secondary_id", 0)] {
-        lp_ascii(&mut bytes, name);
-        lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
+    let mut bytes = curve_record_head("256", 41, 41);
+    for value in ARC_VALUES {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    for value in [
-        0.0f64, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0,
-    ] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    for reference in [10u32, 11] {
-        bytes.push(1);
-        bytes.extend_from_slice(&reference.to_le_bytes());
-        bytes.extend_from_slice(&[0; 6]);
-    }
-    bytes.extend_from_slice(&[0, 0, 1, 7, 8, 9, 0]);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    bytes.push(0);
-    let (guid, version, module) = super::super::CURRENT_SKETCH_CIRCULAR_TYPE;
-    let meta = crate::metastream::MetaStream {
-        types: vec![design_type(guid, None, version, module, vec![41])],
-        records: vec![primary_record(41, 0)],
-        secondary_records: Vec::new(),
-    };
-    let mut losses = Vec::new();
-    let mut given_up = Vec::new();
-    let curves = super::super::decode_sketch_curve_identities_from_stream(
+    push_fixed_line_tail(&mut bytes);
+    let (curves, losses, _) = decode_curve_records(
         &bytes,
-        &meta,
-        "Design/BulkStream.dat",
-        &mut losses,
-        &mut given_up,
-    )
-    .unwrap();
+        super::super::CURRENT_SKETCH_CIRCULAR_TYPE,
+        &[(41, 0)],
+    );
     let [arc] = curves.as_slice() else {
         panic!("one curve: {curves:#?}");
     };
@@ -1019,7 +972,6 @@ fn decode_ellipse_record_in(
     Vec<crate::records::sketch_geometry::SketchCurveIdentity>,
     Vec<cadmpeg_ir::report::loss::LossKind>,
 ) {
-    use crate::design::test_support::{design_type, primary_record};
     use crate::test_support::lp_ascii;
 
     let mut bytes = Vec::new();
@@ -1039,35 +991,13 @@ fn decode_ellipse_record_in(
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     if form == EllipseForm::Referenced {
-        bytes.push(1);
-        bytes.extend_from_slice(&7u32.to_le_bytes());
-        bytes.extend_from_slice(&[0; 6]);
+        crate::test_support::push_marked_reference(&mut bytes, 7);
     }
     for value in CLOCKWISE_FULL_ELLIPSE {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     bytes.extend_from_slice(tail);
-    let meta = crate::metastream::MetaStream {
-        types: vec![design_type(
-            SKETCH_ELLIPSE_TYPE.0,
-            None,
-            SKETCH_ELLIPSE_TYPE.1,
-            SKETCH_ELLIPSE_TYPE.2,
-            vec![9],
-        )],
-        records: vec![primary_record(9, 0)],
-        secondary_records: Vec::new(),
-    };
-    let mut losses = Vec::new();
-    let mut given_up = Vec::new();
-    let curves = super::super::decode_sketch_curve_identities_from_stream(
-        &bytes,
-        &meta,
-        "Design/BulkStream.dat",
-        &mut losses,
-        &mut given_up,
-    )
-    .unwrap();
+    let (curves, losses, given_up) = decode_curve_records(&bytes, SKETCH_ELLIPSE_TYPE, &[(9, 0)]);
     assert!(given_up.is_empty());
     let codes = losses.iter().map(|loss| loss.code.clone()).collect();
     (curves, codes)
@@ -1579,23 +1509,8 @@ fn an_inline_typed_tail_that_ends_before_its_flag_byte_is_not_read() {
 
 #[test]
 fn an_inline_typed_tail_on_an_arc_record_is_not_read() {
-    use crate::design::test_support::{design_type, primary_record};
-    use crate::test_support::lp_ascii;
-
-    let mut bytes = Vec::new();
-    lp_ascii(&mut bytes, "256");
-    bytes.extend_from_slice(&41u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 9]);
-    bytes.push(1);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    for (name, value) in [("crv_primary_id", 41u64), ("crv_secondary_id", 0)] {
-        lp_ascii(&mut bytes, name);
-        lp_ascii(&mut bytes, "IntrinsicMetaTypeuint64");
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    for value in [
-        0.0f64, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0,
-    ] {
+    let mut bytes = curve_record_head("256", 41, 41);
+    for value in ARC_VALUES {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     let diagonal = TypedTail {
@@ -1606,22 +1521,11 @@ fn an_inline_typed_tail_on_an_arc_record_is_not_read() {
         &diagonal,
         crate::design::decode::sketch::SKETCH_POINT_TYPE_GUID,
     ));
-    let (guid, version, module) = super::super::CURRENT_SKETCH_CIRCULAR_TYPE;
-    let meta = crate::metastream::MetaStream {
-        types: vec![design_type(guid, None, version, module, vec![41])],
-        records: vec![primary_record(41, 0)],
-        secondary_records: Vec::new(),
-    };
-    let mut losses = Vec::new();
-    let mut given_up = Vec::new();
-    let curves = super::super::decode_sketch_curve_identities_from_stream(
+    let (curves, losses, _) = decode_curve_records(
         &bytes,
-        &meta,
-        "Design/BulkStream.dat",
-        &mut losses,
-        &mut given_up,
-    )
-    .unwrap();
+        super::super::CURRENT_SKETCH_CIRCULAR_TYPE,
+        &[(41, 0)],
+    );
     let [arc] = curves.as_slice() else {
         panic!("one curve: {curves:#?}");
     };

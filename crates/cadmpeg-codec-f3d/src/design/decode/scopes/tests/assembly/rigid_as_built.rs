@@ -356,6 +356,16 @@ fn assert_compact_slider(
     assert!(project(&[], &model_occurrences).joints.is_empty());
 }
 
+/// The nil GUID, an empty reference table, no history state and the
+/// `As-built` kind.
+fn push_as_built_kind_without_references(bytes: &mut Vec<u8>) {
+    push_lp_utf16(bytes, "00000000-0000-0000-0000-000000000000");
+    bytes.extend_from_slice(&[0; 3]);
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+    push_lp_utf16(bytes, "As-built");
+}
+
 fn push_ordinary_tail(bytes: &mut Vec<u8>, additional_reference: bool, wide_field: bool) {
     bytes.extend_from_slice(&1_u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 15]);
@@ -389,12 +399,7 @@ fn rigid_as_built_stream() -> Vec<u8> {
     push_marked(&mut bytes, 64);
     push_marked(&mut bytes, 67);
     push_marked(&mut bytes, 9);
-    push_lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
-    bytes.extend_from_slice(&[0; 3]);
-    // The empty reference table, then the history state and the kind.
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
-    push_lp_utf16(&mut bytes, "As-built");
+    push_as_built_kind_without_references(&mut bytes);
     push_ordinary_tail(&mut bytes, false, false);
     assert_eq!(bytes.len(), 257);
     push_header(&mut bytes, b"262", 10);
@@ -653,11 +658,7 @@ fn three_member_rigid_group_stream() -> Vec<u8> {
     push_marked(&mut bytes, 67);
     push_marked(&mut bytes, 73);
     push_marked(&mut bytes, 9);
-    push_lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
-    bytes.extend_from_slice(&[0; 3]);
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
-    push_lp_utf16(&mut bytes, "As-built");
+    push_as_built_kind_without_references(&mut bytes);
     push_ordinary_tail(&mut bytes, false, false);
     assert_eq!(bytes.len(), 268);
     push_header(&mut bytes, b"264", 10);
@@ -774,11 +775,7 @@ fn typed_rigid_group_stream() -> Vec<u8> {
     for index in [64, 67, 73, 9] {
         reference(&mut bytes, index);
     }
-    push_lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
-    bytes.extend_from_slice(&[0; 3]);
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
-    push_lp_utf16(&mut bytes, "As-built");
+    push_as_built_kind_without_references(&mut bytes);
     bytes.extend_from_slice(&1_u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 15]);
     reference(&mut bytes, 80);
@@ -1429,11 +1426,7 @@ fn five_member_rigid_group_zero_tag_reaches_scope_reader() {
         push_marked(&mut bytes, member);
     }
     push_marked(&mut bytes, 851);
-    push_lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
-    bytes.extend_from_slice(&[0; 3]);
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
-    push_lp_utf16(&mut bytes, "As-built");
+    push_as_built_kind_without_references(&mut bytes);
     bytes.extend_from_slice(&1_u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 15]);
     push_marked(&mut bytes, 873);
@@ -1851,11 +1844,7 @@ fn expanded_rigid_groups_read_null_construction_member_frames() {
             push_marked(&mut bytes, 64 + 3 * ordinal);
         }
         push_marked(&mut bytes, 9);
-        push_lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
-        bytes.extend([0; 3]);
-        bytes.extend(0_u32.to_le_bytes());
-        bytes.extend(u32::MAX.to_le_bytes());
-        push_lp_utf16(&mut bytes, "As-built");
+        push_as_built_kind_without_references(&mut bytes);
         push_ordinary_tail(&mut bytes, true, true);
         assert_eq!(
             bytes.len(),

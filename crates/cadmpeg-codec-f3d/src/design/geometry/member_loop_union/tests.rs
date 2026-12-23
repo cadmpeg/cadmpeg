@@ -362,12 +362,14 @@ fn divided_half_annuli() -> (Sketch, Vec<SketchEntity>) {
     (sketch, entities)
 }
 
-fn half_annulus(
+/// The regions of a program that uses the leading `entities` in order, one for
+/// each `(reversed, fields)` member.
+fn resolve_members<const N: usize>(
     sketch: &Sketch,
     entities: &[SketchEntity],
-    members: [(bool, [u32; 2]); 4],
+    members: [(bool, [u32; 2]); N],
 ) -> Option<Vec<SketchProfileRegion>> {
-    let program = entities[..4]
+    let program = entities
         .iter()
         .zip(members)
         .map(|(entity, (reversed, fields))| {
@@ -415,7 +417,7 @@ fn circle_use_midpoints(regions: &[SketchProfileRegion], circles: &[&SketchEntit
 fn traversal_directions_select_one_of_two_half_annuli_with_the_named_curves() {
     let (sketch, entities) = divided_half_annuli();
     let circles = [entities[0].id(), entities[2].id()];
-    let upper = half_annulus(
+    let upper = resolve_members(
         &sketch,
         &entities,
         [
@@ -433,7 +435,7 @@ fn traversal_directions_select_one_of_two_half_annuli_with_the_named_curves() {
         .iter()
         .all(|angle| *angle > 0.0 && *angle < std::f64::consts::PI));
 
-    let lower = half_annulus(
+    let lower = resolve_members(
         &sketch,
         &entities,
         [
@@ -455,7 +457,7 @@ fn traversal_directions_select_one_of_two_half_annuli_with_the_named_curves() {
 #[test]
 fn circle_piece_words_that_name_the_other_half_annulus_stay_native() {
     let (sketch, entities) = divided_half_annuli();
-    assert!(half_annulus(
+    assert!(resolve_members(
         &sketch,
         &entities,
         [
@@ -1102,30 +1104,7 @@ fn divided_half_disk() -> (Sketch, Vec<SketchEntity>) {
 /// directions and piece words select.
 fn half_disk_quarter(members: [(bool, [u32; 2]); 3]) -> Option<Vec<SketchProfileRegion>> {
     let (sketch, entities) = divided_half_disk();
-    let program = entities
-        .iter()
-        .zip(members)
-        .map(|(entity, (reversed, fields))| {
-            (
-                SketchEntityUse {
-                    entity: entity.id().clone(),
-                    reversed,
-                },
-                fields,
-            )
-        })
-        .collect::<Vec<_>>();
-    crate::test_support::with_decode_context(|ctx| {
-        resolve(
-            &sketch,
-            &entities,
-            &program,
-            LOOP_UNION_TOLERANCE,
-            &ProfileGeometryWork::new(),
-            ctx,
-        )
-    })
-    .unwrap()
+    resolve_members(&sketch, &entities, members)
 }
 
 /// The arc interval of the one region in `regions`.

@@ -23,13 +23,8 @@ fn fixed_guid_scan_matches_decoded_relaxed_guid_validation() {
         "é0000000-0000-0000-0000-000000000000",
         "short",
     ] {
-        let mut bytes = u32::try_from(value.encode_utf16().count())
-            .unwrap()
-            .to_le_bytes()
-            .to_vec();
-        for code_unit in value.encode_utf16() {
-            bytes.extend_from_slice(&code_unit.to_le_bytes());
-        }
+        let mut bytes = Vec::new();
+        crate::test_support::lp_utf16(&mut bytes, value);
         let prior = crate::bytes::lp_utf16_bounded(&bytes, 0, 36..=36)
             .and_then(|(guid, end)| crate::bytes::is_guid_relaxed(&guid).then_some(end));
         assert_eq!(
@@ -84,9 +79,7 @@ fn named_solid_primitives_bind_ordered_parameter_owners() {
             draft.frame_length = u64_from_index(bytes.len());
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![20, 21, 22, 23, 24]);
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     let box_owners = vec![
@@ -127,10 +120,7 @@ fn named_solid_primitives_bind_ordered_parameter_owners() {
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![30, 31]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let cylinder_owners = vec![owner(13, 30, 0, 0.7), owner(13, 31, 1, 3.0)];
@@ -257,10 +247,7 @@ fn shifted_cylinder_primitives_bind_exact_generation_frames() {
                 draft.byte_offset = 0;
                 draft.reference_count_offset = draft.byte_offset + 9;
                 draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-                draft.layout_fixture_references();
-                draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                draft.layout_fixture_tail();
+                draft.layout_fixture_frame();
             })
             .unwrap();
         scope.class_tag =

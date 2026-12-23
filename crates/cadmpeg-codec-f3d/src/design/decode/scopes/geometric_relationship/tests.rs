@@ -368,9 +368,7 @@ fn scope_over(members: &[u32]) -> DesignParameterScope {
             draft.frame_length = 600;
             draft.reference_count_offset = 9;
             draft.reference_members = ReferenceRun::unlocated(members.to_vec());
-            draft.paired_byte_offset = 600;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     scope

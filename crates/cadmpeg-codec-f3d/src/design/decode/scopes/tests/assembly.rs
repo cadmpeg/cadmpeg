@@ -37,9 +37,7 @@ fn assembly_operand_paths_follow_ordered_locator_envelopes() {
         .try_edit(|draft| {
             draft.frame_length = 637;
             draft.reference_members = ReferenceRun::unlocated(vec![50, 51, 52, 53]);
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     scope.paired_class_tag = DesignClassTag::try_from("259".to_owned()).unwrap();
@@ -500,10 +498,7 @@ fn assembly_operand_paths_follow_ordered_locator_envelopes() {
                 values.push(99);
                 ReferenceRun::unlocated(values)
             };
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert_eq!(
@@ -695,10 +690,7 @@ fn legacy_class_388_266_assembly_uses_its_interleaved_owner_grammar() {
                     .chain([1_034])
                     .collect(),
             );
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let owners = (0..28)
@@ -1199,9 +1191,7 @@ fn as_built_alignment_uses_locator_frames_and_parameter_owner_lanes() {
         .try_edit(|draft| {
             draft.frame_length = 399;
             draft.reference_members = ReferenceRun::unlocated(vec![50, 51, 52, 53]);
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     scope.paired_class_tag = DesignClassTag::try_from("262".to_owned()).unwrap();

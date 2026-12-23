@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{guid_text, parse_frame, DesignExternalDerive};
+use crate::test_support::occurrence_reference;
 
 const ASSET: &str = "11111111-2222-3333-4444-555555555555";
 const COMPONENT_TYPE: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
@@ -13,17 +14,6 @@ fn utf16(text: &str) -> Vec<u8> {
     for unit in text.bytes() {
         bytes.extend_from_slice(&[unit, 0]);
     }
-    bytes
-}
-
-fn external(target: u64, key: u64, type_guid: &str) -> Vec<u8> {
-    let mut bytes = vec![1];
-    bytes.extend_from_slice(&target.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&key.to_le_bytes());
-    bytes.push(0);
-    bytes.extend_from_slice(&36u32.to_le_bytes());
-    bytes.extend_from_slice(type_guid.as_bytes());
     bytes
 }
 
@@ -49,7 +39,7 @@ fn frame(index: u32, results: &[u64]) -> Vec<u8> {
     }
     bytes.push(0);
     bytes.extend_from_slice(&utf16(ASSET));
-    bytes.extend_from_slice(&external(3, 77, COMPONENT_TYPE));
+    bytes.extend_from_slice(&occurrence_reference(3, 77, COMPONENT_TYPE));
     bytes.push(0);
     bytes.extend_from_slice(&utf16("source"));
     bytes.extend_from_slice(&utf16("source"));
@@ -57,7 +47,7 @@ fn frame(index: u32, results: &[u64]) -> Vec<u8> {
         bytes.extend_from_slice(&reference(target));
     }
     bytes.extend_from_slice(&1u32.to_le_bytes());
-    bytes.extend_from_slice(&external(275, 77, BODY_TYPE));
+    bytes.extend_from_slice(&occurrence_reference(275, 77, BODY_TYPE));
     bytes.extend_from_slice(&[0xff; 4]);
     bytes.extend_from_slice(&utf16("ExternalDerived"));
     bytes.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0]);
@@ -93,7 +83,7 @@ fn derive_record_splits_its_source_elements_by_type() {
         .position(|window| window == [0xff; 4])
         .unwrap();
     let mut tail = bytes.split_off(at);
-    bytes.extend_from_slice(&external(276, 77, SKETCH_TYPE));
+    bytes.extend_from_slice(&occurrence_reference(276, 77, SKETCH_TYPE));
     bytes.append(&mut tail);
     let derive = parse_frame(&bytes, 202).unwrap();
     assert_eq!(derive.source_targets, vec![275, 276]);

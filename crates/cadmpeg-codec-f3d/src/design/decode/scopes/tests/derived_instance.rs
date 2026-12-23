@@ -482,11 +482,7 @@ fn decoded_multiple_sources_share_their_component_record_definition() {
         .try_into()
         .unwrap();
     let construction = read(&bytes, &scope, &occurrences).unwrap();
-    if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
-        scope.payload_mut()
-    {
-        *slot = Some(construction);
-    }
+    set_construction(&mut scope, construction);
     let projection = project(&scope, &occurrences, &[], &BTreeSet::new());
     assert_eq!(projection.definitions.len(), 1);
     assert_eq!(projection.occurrences.len(), 2);
@@ -496,13 +492,7 @@ fn decoded_multiple_sources_share_their_component_record_definition() {
     );
     assert!(projection.losses.iter().any(|loss| loss.code
         == crate::loss::F3dLossCode::FeatureDerivedInstanceDefinitionUnresolved.kind()));
-    let paths = crate::design::components::paths::LocalOccurrencePaths::new(
-        &occurrences,
-        &[],
-        &projection.definitions,
-        &projection.occurrences,
-        std::slice::from_ref(&scope),
-    );
+    let paths = local_paths(&occurrences, &projection, std::slice::from_ref(&scope));
     let mut held = [scope.clone()];
     assert!(crate::design::components::placed::tests::placed(
         &mut held,
@@ -528,20 +518,10 @@ fn one_missing_source_keeps_the_known_occurrence_and_all_source_matrices() {
         .unwrap()
         .carrier
         .is_none());
-    if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
-        scope.payload_mut()
-    {
-        *slot = Some(construction);
-    }
+    set_construction(&mut scope, construction);
     let projection = project(&scope, &occurrences[..1], &[], &BTreeSet::new());
     assert_eq!(projection.occurrences.len(), 1);
-    let paths = crate::design::components::paths::LocalOccurrencePaths::new(
-        &occurrences[..1],
-        &[],
-        &projection.definitions,
-        &projection.occurrences,
-        std::slice::from_ref(&scope),
-    );
+    let paths = local_paths(&occurrences[..1], &projection, std::slice::from_ref(&scope));
     let mut held = [scope.clone()];
     let losses = crate::design::components::placed::tests::placed(
         &mut held,
@@ -581,11 +561,7 @@ fn source_pose_disagreement_and_omission_have_separate_losses() {
     ] {
         let (bytes, mut scope, occurrences) = fixture(&placements, Some(context), false);
         let construction = read(&bytes, &scope, &occurrences).unwrap();
-        if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
-            scope.payload_mut()
-        {
-            *slot = Some(construction);
-        }
+        set_construction(&mut scope, construction);
         let projection = project(&scope, &occurrences, &[], &BTreeSet::new());
         assert_eq!(projection.occurrences.len(), 1);
         assert_eq!(
@@ -609,11 +585,7 @@ fn source_pose_disagreement_and_omission_have_separate_losses() {
 fn partial_component_definition_retains_explicit_body_membership() {
     let (bytes, mut scope, occurrences) = fixture(&[(700, Some(IDENTITY))], None, false);
     let construction = read(&bytes, &scope, &occurrences).unwrap();
-    if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
-        scope.payload_mut()
-    {
-        *slot = Some(construction);
-    }
+    set_construction(&mut scope, construction);
     let mut ownership = 1u32.to_le_bytes().to_vec();
     for (target, guid) in [
         (42u64, "D3937028-C20C-4E65-B010-94AD418A5C20"),
@@ -646,20 +618,10 @@ fn ambiguous_occurrence_identity_retains_an_unresolved_component_selection() {
     let (bytes, mut scope, mut occurrences) = fixture(&[(700, None), (701, None)], None, false);
     occurrences[1].occurrence_guid = occurrences[0].occurrence_guid.clone();
     let construction = read(&bytes, &scope, &occurrences).unwrap();
-    if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
-        scope.payload_mut()
-    {
-        *slot = Some(construction);
-    }
+    set_construction(&mut scope, construction);
     let projection = project(&scope, &occurrences, &[], &BTreeSet::new());
     assert!(projection.occurrences.is_empty());
-    let paths = crate::design::components::paths::LocalOccurrencePaths::new(
-        &occurrences,
-        &[],
-        &projection.definitions,
-        &projection.occurrences,
-        std::slice::from_ref(&scope),
-    );
+    let paths = local_paths(&occurrences, &projection, std::slice::from_ref(&scope));
     let mut held = [scope.clone()];
     let losses = crate::design::components::placed::tests::placed(
         &mut held,
@@ -699,6 +661,31 @@ fn repeated_relation_order_stays_distinct_from_the_auxiliary_pairs() {
             .collect::<Vec<_>>(),
         [701, 700]
     );
+}
+
+fn set_construction(
+    scope: &mut DesignParameterScope,
+    construction: DesignDerivedInstanceConstruction,
+) {
+    if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
+        scope.payload_mut()
+    {
+        *slot = Some(construction);
+    }
+}
+
+fn local_paths(
+    occurrences: &[DesignComponentOccurrence],
+    projection: &crate::design::components::LocalComponentProjection,
+    scopes: &[DesignParameterScope],
+) -> crate::design::components::paths::LocalOccurrencePaths {
+    crate::design::components::paths::LocalOccurrencePaths::new(
+        occurrences,
+        &[],
+        &projection.definitions,
+        &projection.occurrences,
+        scopes,
+    )
 }
 
 fn project(
@@ -811,20 +798,10 @@ fn typed_source_sets_project_all_decoded_occurrences() {
     let (bytes, mut scope, occurrences) =
         reference_fixture(&[(701, None), (700, Some(IDENTITY))], None, false, true);
     let decoded = read(&bytes, &scope, &occurrences).unwrap();
-    if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
-        scope.payload_mut()
-    {
-        *slot = Some(decoded);
-    }
+    set_construction(&mut scope, decoded);
     let projection = project(&scope, &occurrences, &[], &BTreeSet::new());
     assert_eq!(projection.occurrences.len(), 2);
-    let paths = crate::design::components::paths::LocalOccurrencePaths::new(
-        &occurrences,
-        &[],
-        &projection.definitions,
-        &projection.occurrences,
-        std::slice::from_ref(&scope),
-    );
+    let paths = local_paths(&occurrences, &projection, std::slice::from_ref(&scope));
     let mut held = [scope.clone()];
     assert!(crate::design::components::placed::tests::placed(
         &mut held,
@@ -865,11 +842,7 @@ fn a_conflicting_placement_reference_type_uses_the_carrier_with_a_loss() {
     bytes[89..125].copy_from_slice(b"11111111-2222-4333-8444-555555555555");
     let decoded = read(&bytes, &scope, &occurrences).unwrap();
     assert_eq!(decoded.placements[0].placement.value(), matrix);
-    if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
-        scope.payload_mut()
-    {
-        *slot = Some(decoded);
-    }
+    set_construction(&mut scope, decoded);
     let projection = project(&scope, &occurrences, &[], &BTreeSet::new());
     assert_eq!(projection.occurrences.len(), 1);
     assert_eq!(
@@ -948,11 +921,7 @@ fn centimetre_overflow_retains_native_membership_and_can_use_a_finite_carrier() 
         }
         let construction = read(&bytes, &scope, &occurrences).unwrap();
         assert_eq!(construction.placements[0].placement.value()[0][3], 1.0e308);
-        if let crate::records::feature::scope::DesignScopePayloadMut::DerivedInstance(slot) =
-            scope.payload_mut()
-        {
-            *slot = Some(construction);
-        }
+        set_construction(&mut scope, construction);
         let mut components = BTreeMap::new();
         if current {
             use crate::design::decode::components::{ComponentDefinition, StreamComponents};
@@ -1003,13 +972,7 @@ fn centimetre_overflow_retains_native_membership_and_can_use_a_finite_carrier() 
             .losses
             .iter()
             .any(|loss| loss.code == code.kind()));
-        let paths = crate::design::components::paths::LocalOccurrencePaths::new(
-            &occurrences,
-            &[],
-            &projection.definitions,
-            &projection.occurrences,
-            &[],
-        );
+        let paths = local_paths(&occurrences, &projection, &[]);
         let mut held = [scope.clone()];
         let losses = crate::design::components::placed::tests::placed(
             &mut held,

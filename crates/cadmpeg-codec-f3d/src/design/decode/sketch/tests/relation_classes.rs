@@ -10,10 +10,19 @@ use crate::records::sketch_relations::{SketchPatternDefinition, SketchPatternDir
 use crate::test_support::push_reference_u64;
 use cadmpeg_core::serde_erase::json;
 
+/// The class-298 design record header of `record_index`.
+fn relation_header(record_index: u32) -> crate::records::decal::DesignRecordHeader {
+    crate::records::decal::DesignRecordHeader {
+        id: format!("f3d:BulkStream.dat:design-record-header#{record_index}"),
+        record_index,
+        class_tag: "298".to_owned().try_into().unwrap(),
+        byte_offset: 0,
+    }
+}
+
 #[test]
 fn skipped_relations_of_a_known_class_give_up_their_frames_and_keep_their_sibling() {
     use crate::design::decode::sketch::{decode_sketch_relation_or_give_up, RELATION_TYPE_GUID};
-    use crate::records::decal::DesignRecordHeader;
 
     // A truncated frame and a frame with nonzero padding of a known class
     // admit no relation and each give up its frame; the readable relation
@@ -32,12 +41,7 @@ fn skipped_relations_of_a_known_class_give_up_their_frames_and_keep_their_siblin
         (8, relation_record(&[(300, 0)], &[], 201, 1, &[300])),
     ] {
         payload[7..11].copy_from_slice(&index.to_le_bytes());
-        let header = DesignRecordHeader {
-            id: format!("f3d:BulkStream.dat:design-record-header#{index}"),
-            record_index: index,
-            class_tag: "298".to_owned().try_into().unwrap(),
-            byte_offset: 0,
-        };
+        let header = relation_header(index);
         decode_sketch_relation_or_give_up(
             &mut records,
             "BulkStream.dat",
@@ -66,15 +70,9 @@ fn skipped_relations_of_a_known_class_give_up_their_frames_and_keep_their_siblin
 #[test]
 fn unknown_relation_class_is_skipped_without_a_loss() {
     use crate::design::decode::sketch::decode_sketch_relation_or_give_up;
-    use crate::records::decal::DesignRecordHeader;
 
     let payload = relation_record(&[(300, 0)], &[], 201, 1, &[300]);
-    let header = DesignRecordHeader {
-        id: "f3d:BulkStream.dat:design-record-header#7".to_owned(),
-        record_index: 7,
-        class_tag: "298".to_owned().try_into().unwrap(),
-        byte_offset: 0,
-    };
+    let header = relation_header(7);
     let mut records = Vec::new();
     let mut given_up = Vec::new();
     decode_sketch_relation_or_give_up(
@@ -145,7 +143,6 @@ fn a_relation_reads_its_final_byte_of_zero_or_one() {
 #[test]
 fn a_relation_with_final_byte_one_is_admitted_and_counted() {
     use crate::design::decode::sketch::{decode_sketch_relation_or_give_up, RELATION_TYPE_GUID};
-    use crate::records::decal::DesignRecordHeader;
 
     let mut records = Vec::new();
     let mut given_up = Vec::new();
@@ -154,12 +151,7 @@ fn a_relation_with_final_byte_one_is_admitted_and_counted() {
         let mut payload = relation_record(&[(300, 0)], &[], 201, 1, &[300]);
         payload[7..11].copy_from_slice(&index.to_le_bytes());
         *payload.last_mut().unwrap() = final_byte;
-        let header = DesignRecordHeader {
-            id: format!("f3d:BulkStream.dat:design-record-header#{index}"),
-            record_index: index,
-            class_tag: "298".to_owned().try_into().unwrap(),
-            byte_offset: 0,
-        };
+        let header = relation_header(index);
         decode_sketch_relation_or_give_up(
             &mut records,
             "BulkStream.dat",
@@ -258,17 +250,11 @@ fn a_stream_with_final_byte_one_relations_names_the_assumption_once() {
 #[test]
 fn a_given_up_relation_is_not_counted_for_its_final_byte() {
     use crate::design::decode::sketch::{decode_sketch_relation_or_give_up, RELATION_TYPE_GUID};
-    use crate::records::decal::DesignRecordHeader;
 
     let mut payload = relation_record(&[(300, 0)], &[], 201, 1, &[300]);
     *payload.last_mut().unwrap() = 1;
     payload.push(5);
-    let header = DesignRecordHeader {
-        id: "f3d:BulkStream.dat:design-record-header#7".to_owned(),
-        record_index: 7,
-        class_tag: "298".to_owned().try_into().unwrap(),
-        byte_offset: 0,
-    };
+    let header = relation_header(7);
     let mut records = Vec::new();
     let mut given_up = Vec::new();
     let mut final_ones = 0;
@@ -298,12 +284,11 @@ fn push_absent_reference(out: &mut Vec<u8>) {
     out.push(0);
 }
 
-/// A relation record: the header, the paired member run, an empty property
-/// block, `class_members`, `ParentNode`, the u64 mask, the return run, and
-/// the trailing zero byte. The record ends where the parse must end.
-fn relation_record(
+/// The relation record layout around `body`: the header, the member run,
+/// `body`, `ParentNode`, the u64 mask and the return run.
+pub(super) fn relation_frame(
     members: &[(u32, u32)],
-    class_members: &[u8],
+    body: &[u8],
     owner: u32,
     mask: u64,
     returns: &[u32],
@@ -323,8 +308,7 @@ fn relation_record(
         push_reference_u64(&mut out, u64::from(*reference));
         out.extend_from_slice(&ordinal.to_le_bytes());
     }
-    out.push(0);
-    out.extend_from_slice(class_members);
+    out.extend_from_slice(body);
     push_reference_u64(&mut out, u64::from(owner));
     out.extend_from_slice(&mask.to_le_bytes());
     out.extend_from_slice(
@@ -335,6 +319,21 @@ fn relation_record(
     for reference in returns {
         push_reference_u64(&mut out, u64::from(*reference));
     }
+    out
+}
+
+/// A relation record: a paired member run, an empty property block,
+/// `class_members`, and the trailing zero byte. The record ends where the
+/// parse must end.
+fn relation_record(
+    members: &[(u32, u32)],
+    class_members: &[u8],
+    owner: u32,
+    mask: u64,
+    returns: &[u32],
+) -> Vec<u8> {
+    let body = [&[0], class_members].concat();
+    let mut out = relation_frame(members, &body, owner, mask, returns);
     out.push(0);
     out
 }

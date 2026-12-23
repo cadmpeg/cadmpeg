@@ -328,48 +328,14 @@ fn record_zero_assumed_states_the_axis_and_charges_its_loss() {
     );
 }
 
-/// An archive with one design stream holding `bulk` and a `MetaStream` whose
-/// type table lists `AssetSettings` with `entities`, or no such row for
-/// `None`.
-fn registered_archive(bulk: &[u8], entities: Option<&[u64]>) -> Vec<u8> {
-    use std::io::{Cursor, Write};
-    let types = entities
-        .map(|ids| {
-            vec![(
-                crate::design::decode::meta::ASSET_SETTINGS_TYPE_GUID,
-                "",
-                18,
-                "CommonData",
-                ids,
-            )]
-        })
-        .unwrap_or_default();
-    let meta = crate::test_support::streams_fixture::design_metastream(&types);
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(
-        "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat",
-        stored,
-    )
-    .unwrap();
-    zip.write_all(bulk).unwrap();
-    zip.start_file(
-        "FusionAssetName[Active]/FusionDesignSegmentType1/MetaStream.dat",
-        stored,
-    )
-    .unwrap();
-    zip.write_all(&meta).unwrap();
-    zip.finish().unwrap().into_inner()
-}
-
 #[test]
 fn the_document_reads_the_record_that_its_type_table_registers() {
     let bulk = later_record_stream(4, Y_UP_PAIR, Y_UP_PAIR);
     let read = |entities: Option<&[u64]>| {
-        crate::test_support::zip_fixture::with_scan(&registered_archive(&bulk, entities), |scan| {
-            super::decode_document_up_axis(scan)
-        })
+        crate::test_support::zip_fixture::with_scan(
+            &crate::test_support::zip_fixture::registered_archive(&bulk, entities),
+            super::decode_document_up_axis,
+        )
     };
     assert_eq!(read(Some(&[4])), UpAxisRead::Stated(UpAxis::Y));
     assert_eq!(read(None), UpAxisRead::RecordUnreadable);

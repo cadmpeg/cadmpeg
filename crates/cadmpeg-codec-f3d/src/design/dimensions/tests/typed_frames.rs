@@ -4,6 +4,7 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
 
+use super::millimetre_parameter;
 use super::project_dimension_constraints;
 use crate::design::dimensions::DimensionConstraintInputs;
 use crate::design::sketches::SketchConstraint;
@@ -11,10 +12,8 @@ use crate::design::sketches::{SketchConstraintDefinition, SketchEntity, SketchGe
 use crate::design::test_support::{annotation_frame, AnnotationFrameSpec};
 use crate::record_ids::neutral_sketch_id;
 use crate::records::dimensions::DesignDimensionAnnotationFrame;
-use crate::records::identity::Located;
 use crate::records::parameters::{
-    DesignParameter, DesignParameterCompanion, DesignParameterDiscriminator, DesignParameterDraft,
-    DesignParameterOwner, DesignParameterOwnerWire, DesignParameterSource,
+    DesignParameter, DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
 };
 use crate::records::references::DesignClassTag;
 use crate::records::sketch_geometry::{
@@ -55,34 +54,7 @@ fn placement() -> DesignSketchPlacement {
 
 /// A 10 mm diameter dimension `d2`.
 fn parameter() -> DesignParameter {
-    DesignParameter::try_from(DesignParameterDraft {
-        id: format!("{STREAM}:design-parameter#{PARAMETER}"),
-        byte_offset: 0,
-        class_tag: class_tag("305"),
-        record_index: PARAMETER,
-        source_ordinal: 2,
-        source: DesignParameterSource::new(
-            "Diameter Dimension-2".into(),
-            Some(21),
-            Some(Located {
-                value: DesignParameterDiscriminator::Code0,
-                offset: 22,
-            }),
-        )
-        .unwrap(),
-        expression: "10 mm".into(),
-        expression_offset: 40,
-        source_kind_offset: 60,
-        unit: Some(crate::records::identity::RecordedValue {
-            value: "mm".into(),
-            offset: 70,
-        }),
-        name: "d2".into(),
-        name_offset: 80,
-        evaluated_value: 1.0,
-        evaluated_value_offset: 90,
-    })
-    .unwrap()
+    millimetre_parameter(2, "Diameter Dimension-2", "10 mm", "d2", 1.0)
 }
 
 fn owner() -> DesignParameterOwner {

@@ -49,6 +49,35 @@ pub(crate) fn indexed_record_offsets_for_test(
     crate::metastream::IndexedRecordOffsets::build(bytes)
 }
 
+/// The parameter scope `record_index` of class `class_tag` at `byte_offset`.
+pub(crate) fn parse_scope_record(
+    bytes: &[u8],
+    record_index: u32,
+    class_tag: &str,
+    byte_offset: usize,
+) -> Option<crate::records::feature::scope::DesignParameterScope> {
+    crate::design::decode::scopes::parameter_scope::parse_parameter_scope(
+        bytes,
+        &indexed_record_offsets_for_test(bytes),
+        record_index,
+        &class_tag.to_owned().try_into().unwrap(),
+        u64_from_index(byte_offset),
+    )
+    .unwrap()
+}
+
+/// A `Fusion` segment type row of the design metadata stream.
+pub(crate) fn fusion_segment_type(
+    guid: &str,
+    version: u32,
+) -> crate::records::entity_header::SegmentType {
+    crate::records::entity_header::SegmentType::try_new(
+        "f3d:Design/MetaStream.dat:design-type#0".into(),
+        design_type(guid, None, version, "Fusion", vec![]),
+    )
+    .unwrap()
+}
+
 pub(crate) fn legacy_symmetric_extrude_scope(
     scope: crate::records::feature::scope::DesignParameterScope,
     references: [u32; 5],
@@ -387,10 +416,7 @@ pub(crate) fn name_scope_references(
     scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(members);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .expect("the scope fixture admits its extended reference table");
 }
@@ -468,6 +494,118 @@ pub(crate) fn annotation_frame(
     } else {
         DesignDimensionAnnotationFrame::try_new(draft).unwrap()
     }
+}
+
+/// A `BaseFeature` scope of `frame_length` bytes whose one-entry reference
+/// table names `metadata_record`. `classes` are the class tag and the paired
+/// class tag.
+pub(crate) fn base_feature_scope(
+    id: &str,
+    record_index: u32,
+    classes: (&str, &str),
+    kind_offset: usize,
+    frame_length: usize,
+    metadata_record: u32,
+) -> crate::records::feature::scope::DesignParameterScope {
+    use crate::records::references::DesignClassTag;
+
+    let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
+        id,
+        crate::records::feature::scope::DesignFeatureKind::BaseFeature,
+        record_index,
+    );
+    scope.class_tag = DesignClassTag::try_from(classes.0.to_owned()).unwrap();
+    scope.paired_class_tag = DesignClassTag::try_from(classes.1.to_owned()).unwrap();
+    scope
+        .try_edit(|draft| {
+            draft.frame_length = u64_from_index(frame_length);
+            draft.kind_offset = u64_from_index(kind_offset);
+            draft.paired_byte_offset = u64_from_index(frame_length);
+            draft.reference_members =
+                crate::records::identity::ReferenceRun::unlocated(vec![metadata_record]);
+            draft.reference_count_offset =
+                draft.kind_offset - 12 - 11 * u64_from_index(draft.reference_members.len());
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    scope
+}
+
+/// A result-body frame of `body_count` bodies with entities `101..`, passive
+/// references `201..`, metadata record 301 and results `401..`, and its scope.
+pub(crate) fn base_feature_result_body_frame(
+    body_count: usize,
+    id: &str,
+    record_index: u32,
+    classes: (&str, &str),
+) -> (
+    Vec<u8>,
+    crate::records::feature::scope::DesignParameterScope,
+) {
+    let count = u32::try_from(body_count).expect("fixture value fits u32");
+    let frame_length = 262 + 52 * body_count;
+    let mut bytes = vec![0u8; frame_length];
+    bytes[19] = 1;
+    bytes[20..24].copy_from_slice(&(2 * count).to_le_bytes());
+    let mut cursor = 24;
+    for base in [101u64, 201] {
+        for ordinal in 0..u64::from(count) {
+            bytes[cursor] = 1;
+            bytes[cursor + 1..cursor + 9].copy_from_slice(&(base + ordinal).to_le_bytes());
+            cursor += 15;
+        }
+    }
+    bytes[cursor] = 1;
+    bytes[cursor + 7..cursor + 11].copy_from_slice(&count.to_le_bytes());
+    cursor += 11;
+    for ordinal in 0..count {
+        crate::test_support::write_marked_reference(&mut bytes, cursor, 201 + ordinal);
+        cursor += 11;
+    }
+    cursor += 1;
+    bytes[cursor] = 1;
+    bytes[cursor + 1..cursor + 9].copy_from_slice(&301u64.to_le_bytes());
+    cursor += 11;
+    bytes[cursor..cursor + 4].copy_from_slice(&count.to_le_bytes());
+    cursor += 4;
+    for ordinal in 0..count {
+        crate::test_support::write_marked_reference(&mut bytes, cursor, 401 + ordinal);
+        cursor += 11;
+    }
+    assert!(cursor <= frame_length);
+    let scope = base_feature_scope(
+        id,
+        record_index,
+        classes,
+        frame_length - 102,
+        frame_length,
+        301,
+    );
+    (bytes, scope)
+}
+
+/// The history-state lanes of a named scope tail: three marked lanes that share
+/// one ordinal. The first lane stores the preceding state and repeats the epoch.
+pub(crate) fn push_named_tail_lanes(
+    bytes: &mut Vec<u8>,
+    [first, second, third]: [u8; 3],
+    ordinal: u64,
+    previous: u32,
+    epoch: u32,
+) {
+    bytes.extend_from_slice(&[1, first]);
+    bytes.extend_from_slice(&ordinal.to_le_bytes());
+    bytes.extend_from_slice(&[0; 2]);
+    bytes.extend_from_slice(&previous.to_le_bytes());
+    bytes.extend_from_slice(&epoch.to_le_bytes());
+    bytes.extend_from_slice(&0.25f64.to_le_bytes());
+    bytes.extend_from_slice(&epoch.to_le_bytes());
+    bytes.extend_from_slice(&[1, second]);
+    bytes.extend_from_slice(&ordinal.to_le_bytes());
+    bytes.extend_from_slice(&[0, 1, 0, 0, 1, third]);
+    bytes.extend_from_slice(&ordinal.to_le_bytes());
+    bytes.extend_from_slice(&[0; 3]);
 }
 
 pub(crate) mod typed_dimension_frame;

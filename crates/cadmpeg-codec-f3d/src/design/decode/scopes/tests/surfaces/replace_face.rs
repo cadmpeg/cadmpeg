@@ -44,6 +44,33 @@ fn read(bytes: &[u8]) -> Option<DesignReplaceFaceOperation> {
         .unwrap()
 }
 
+/// `original` does not read with one byte edit, with `u32::MAX` in a group
+/// count, truncated, or followed by one more byte.
+#[track_caller]
+fn assert_rejects_every_corruption(
+    original: Vec<u8>,
+    byte_edits: &[(usize, u8)],
+    count_offsets: [usize; 2],
+    truncations: &[usize],
+) {
+    for &(at, value) in byte_edits {
+        let mut bytes = original.clone();
+        bytes[at] = value;
+        assert!(read(&bytes).is_none(), "offset {at}");
+    }
+    for at in count_offsets {
+        let mut bytes = original.clone();
+        bytes[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(read(&bytes).is_none(), "count at {at}");
+    }
+    for &end in truncations {
+        assert!(read(&original[..end]).is_none(), "end {end}");
+    }
+    let mut bytes = original;
+    bytes.push(0);
+    assert!(read(&bytes).is_none());
+}
+
 #[test]
 fn replacement_prefix_preserves_boolean_and_both_ordered_group_runs() {
     for control in [0, 1] {
@@ -106,60 +133,40 @@ fn replacement_flagged_prefix_requires_flag_padding_bounds_and_closed_identity()
     let mut original = prefix(0, &[44], &[50]);
     original[20] = 1;
     original.splice(21..21, 0u32.to_le_bytes());
-    for (at, value) in [
-        (19, 1),
-        (20, 2),
-        (25, 2),
-        (30, 0),
-        (35, 1),
-        (45, 0),
-        (56, 35),
-        (61, 1),
-        (132, 1),
-    ] {
-        let mut bytes = original.clone();
-        bytes[at] = value;
-        assert!(read(&bytes).is_none(), "offset {at}");
-    }
-    for at in [26, 41] {
-        let mut bytes = original.clone();
-        bytes[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(read(&bytes).is_none());
-    }
-    for end in [20, 24, 25, 29, 40, 44, 55, 59, 131, 134] {
-        assert!(read(&original[..end]).is_none());
-    }
-    original.push(0);
-    assert!(read(&original).is_none());
+    assert_rejects_every_corruption(
+        original,
+        &[
+            (19, 1),
+            (20, 2),
+            (25, 2),
+            (30, 0),
+            (35, 1),
+            (45, 0),
+            (56, 35),
+            (61, 1),
+            (132, 1),
+        ],
+        [26, 41],
+        &[20, 24, 25, 29, 40, 44, 55, 59, 131, 134],
+    );
 }
 
 #[test]
 fn replacement_prefix_requires_bounded_counts_marked_references_and_closed_identity() {
-    let original = prefix(0, &[44], &[50]);
-    for (at, value) in [
-        (11, 1),
-        (21, 2),
-        (26, 0),
-        (31, 1),
-        (41, 0),
-        (46, 1),
-        (52, 35),
-        (57, 1),
-        (128, 1),
-    ] {
-        let mut bytes = original.clone();
-        bytes[at] = value;
-        assert!(read(&bytes).is_none(), "offset {at}");
-    }
-    for at in [22, 37] {
-        let mut bytes = original.clone();
-        bytes[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(read(&bytes).is_none());
-    }
-    for end in [25, 36, 40, 51, 55, 127, 130] {
-        assert!(read(&original[..end]).is_none());
-    }
-    let mut bytes = original;
-    bytes.push(0);
-    assert!(read(&bytes).is_none());
+    assert_rejects_every_corruption(
+        prefix(0, &[44], &[50]),
+        &[
+            (11, 1),
+            (21, 2),
+            (26, 0),
+            (31, 1),
+            (41, 0),
+            (46, 1),
+            (52, 35),
+            (57, 1),
+            (128, 1),
+        ],
+        [22, 37],
+        &[25, 36, 40, 51, 55, 127, 130],
+    );
 }

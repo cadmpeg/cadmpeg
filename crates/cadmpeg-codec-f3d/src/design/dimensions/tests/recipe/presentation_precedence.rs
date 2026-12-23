@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::presentation_frame;
 use super::{
     neutral_sketch_id, ConstructionRecipeKind, DesignDimensionRecipeRecord,
     DesignParameterCompanion, DesignSketchPlacement, Point2, SketchConstraintDefinition,
     SketchCurveIdentity, SketchEntity, SketchEntityId, SketchGeometry,
 };
 use crate::design::dimensions::project_dimension_constraints;
-use crate::records::dimensions::{
-    DesignDimensionPresentationFrame, DesignDimensionPresentationOperand,
-};
+use crate::records::dimensions::DesignDimensionPresentationFrame;
 
 const STREAM: &str = "f3d:A";
 
@@ -36,30 +35,14 @@ fn curve(record_index: u32) -> SketchCurveIdentity {
 }
 
 fn frame(operands: [u32; 2]) -> DesignDimensionPresentationFrame {
+    let id = format!("{STREAM}:design-dimension-presentation-frame#90");
     DesignDimensionPresentationFrame {
-        id: format!("{STREAM}:design-dimension-presentation-frame#90"),
-        byte_offset: 0,
-        class_tag: class("289"),
         record_index: 90,
-        frame_length: 0,
-        operands: operands
-            .into_iter()
-            .map(|record_index| DesignDimensionPresentationOperand {
-                geometry_record_index: std::num::NonZeroU32::new(record_index).unwrap(),
-                geometry_reference_offset: 0,
-                role: 0,
-                role_offset: 0,
-            })
-            .collect(),
-        presentation_bytes: Vec::new().into(),
-        presentation_byte_offset: 0,
-        paired_class_tag: class("291"),
-        paired_byte_offset: 0,
         owner_reference: 100,
-        owner_reference_offset: 0,
         governing_owner_record_index: 21,
         governing_parameter_record_index: 20,
         governing_companion_record_index: 22,
+        ..presentation_frame(id, operands)
     }
 }
 
