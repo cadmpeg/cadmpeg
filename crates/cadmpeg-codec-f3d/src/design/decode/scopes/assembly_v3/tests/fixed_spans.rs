@@ -171,16 +171,19 @@ const NO_RUN: Option<&[u32]> = Some(&[]);
 
 #[test]
 fn a_version_three_scope_of_a_fixed_span_states_its_facing() {
-    for (span, mut fixture) in [
-        (627, fixed_span(true, false, true)),
-        (633, fixed_span(false, true, true)),
-        (637, fixed_span(true, true, true)),
-        (692, table_scope("Assemble", [true, false], 9, 4, 0, NO_RUN)),
-        (
-            732,
-            table_scope("Assemble", [false, false], 13, 8, 4, NO_RUN),
-        ),
-    ] {
+    let cases: [(_, fn() -> Fixture); 5] = [
+        (627, || fixed_span(true, false, true)),
+        (633, || fixed_span(false, true, true)),
+        (637, || fixed_span(true, true, true)),
+        (692, || {
+            table_scope("Assemble", [true, false], 9, 4, 0, NO_RUN)
+        }),
+        (732, || {
+            table_scope("Assemble", [false, false], 13, 8, 4, NO_RUN)
+        }),
+    ];
+    for (span, fixture) in cases {
+        let mut fixture = fixture();
         assert_eq!(fixture.scope.frame_length(), span);
         let facing_at = if matches!(span, 633 | 732) { 21 } else { 25 };
         for (byte, facing) in [
