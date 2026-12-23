@@ -501,6 +501,8 @@ struct Histories {
     decoded: Vec<AsmHistory>,
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
     unbound: usize,
+    #[cfg(test)]
+    forked: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -607,6 +609,20 @@ fn decode_histories(
             end_idx
         };
         let wave_len = wave_end - wave_start;
+        if wave_len == 1 {
+            // A fan-out runs no fork for a single item.
+            histories.read(
+                ctx,
+                scan,
+                &breps[wave_start..wave_end],
+                &mut budget,
+                &snapshots,
+                workers,
+            )?;
+            committed = wave_end;
+            wave_start = wave_end;
+            continue;
+        }
         let mut order: Vec<usize> = (wave_start..wave_end).collect();
         order.sort_by_key(|&index| (std::cmp::Reverse(breps[index].uncompressed_len), index));
         let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(wave_len)));
@@ -680,6 +696,10 @@ fn decode_histories(
             let (run, _, _) = fork.value;
             histories.decoded.extend(run.decoded);
             histories.given_up.extend(run.given_up);
+            #[cfg(test)]
+            {
+                histories.forked += 1;
+            }
             committed += 1;
         }
         wave_start = wave_end;
@@ -702,6 +722,7 @@ mod tests {
         body_map_fixture::f3d_with_breps_and_design, history_stream::DesignScale,
         with_decode_context, zip_fixture::with_scan,
     };
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
     #[test]
     fn history_runs_preserve_order_and_retry_at_the_serial_limits() {
@@ -809,6 +830,52 @@ mod tests {
             ] {
                 for workers in [2, 4, 8, 16] {
                     assert_eq!(&read(workers, budget), expected);
+                }
+            }
+            // Uncompressed lengths that place a one-stream wave before, between
+            // and after the light streams.
+            let heavy = super::HEAVY_HISTORY_BYTES;
+            for (lens, forked) in [
+                ([heavy, 1, 1], 2),
+                ([1, 1, heavy], 2),
+                ([1, heavy, 1], 0),
+                ([heavy, heavy, heavy], 0),
+                ([1, 1, 1], 3),
+            ] {
+                let arena = DecodeArena::new();
+                let policy = DecodePolicy::default();
+                let (ctx, root) =
+                    DecodeContext::from_root_bytes(&archive, &arena, &policy).unwrap();
+                let mut weighed = container::scan(&ctx, root).unwrap();
+                for (brep, len) in weighed.breps.iter_mut().zip(lens) {
+                    brep.uncompressed_len = len;
+                }
+                let run = with_decode_context(|ctx| {
+                    decode_histories(ctx, &weighed, full, 4, &[]).unwrap()
+                });
+                assert_eq!(run.forked, forked, "{lens:?}");
+                for (budget, expected) in [
+                    (full, &serial),
+                    (exact, &serial),
+                    (short_work, &short),
+                    (short_bytes, &last_skipped),
+                    (one, &at_limit),
+                    (no_work, &limited),
+                    (no_bytes, &skipped),
+                ] {
+                    with_decode_context(|ctx| {
+                        let run = decode_histories(ctx, &weighed, budget, 4, &[]).unwrap();
+                        assert_eq!(
+                            &(
+                                run.decoded,
+                                run.unbound,
+                                ctx.retained_allowance(),
+                                run.given_up.len(),
+                            ),
+                            expected,
+                            "{lens:?}"
+                        );
+                    });
                 }
             }
             crate::history::discard_projection_caches(&mut serial.0);
@@ -957,6 +1024,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         decoded: asm_histories,
         given_up: history_given_up,
         unbound: unbound_histories,
+        #[cfg(test)]
+            forked: _,
     } = history_res?;
     design.asm_histories = asm_histories;
     crate::history::scope_identities::bind(
