@@ -105,6 +105,7 @@ mod ownership;
 mod parallel;
 mod pmi;
 mod representations;
+mod sphere_frame;
 mod validation_properties;
 mod wire;
 
@@ -1560,6 +1561,7 @@ impl<'a> Builder<'a> {
             pcurve_period_shifts: FastMap::default(),
             implicit_outer_bounds: FastMap::default(),
             seam_rings: FastMap::default(),
+            turned_spheres: FastMap::default(),
             collapsed_curveless_coedges: BTreeSet::new(),
             zero_area_faces: BTreeSet::new(),
             omitted_prototype_bodies: FastSet::default(),
@@ -1716,6 +1718,7 @@ impl<'a> Builder<'a> {
             .tables
             .collapsed_curveless_coedges_parallel(self.context, workers, &support_feet)?;
         self.tables.zero_area_faces = self.tables.find_zero_area_faces();
+        self.tables.turned_spheres = sphere_frame::turned_spheres(&self.tables);
         Ok(())
     }
 
