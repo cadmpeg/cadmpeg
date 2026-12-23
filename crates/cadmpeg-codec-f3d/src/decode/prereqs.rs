@@ -337,7 +337,12 @@ fn read(
             (result, losses)
         });
         let naming_spaces = scan_on!(8, || {
-            crate::design::decode::meta::decode_component_naming_spaces(scan)
+            let mut decoded = crate::design::decode::meta::decode_component_naming_spaces(scan)?;
+            crate::design::decode::component_contexts::attach_body_contexts(
+                scan,
+                &mut decoded.spaces,
+            )?;
+            Ok::<_, CodecError>(decoded)
         });
         let body_members = scan_on!(9, || crate::design::decode::body::decode_body_members(scan));
         let occurrences = if workers > 1 {

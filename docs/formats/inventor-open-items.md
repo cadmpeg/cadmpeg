@@ -512,14 +512,6 @@ A 34-property Cut with both sheet Booleans false and a distance extent can omit 
 
 **Need.** The reference each control selects, and a stored-solid check that the copies follow from it, over at least three distinct designs and two releases.
 
-### DE-51. Parameter-driven instance counts
-
-**Question.** How does a neutral linear pattern bind a count that a parameter drives?
-
-**Known.** Section 13.6 defines the count binding record. A direction count whose integer variable a binding record references is driven by a parameter of type `264d8790d011f8d10008cabc0663dc09`. Such a parameter is dimensionless, its model value equals the count, and its identity is stable. The neutral count dimension binds a parameter of integer kind, and this decoder states every Inventor parameter as a quantity, so the count is stated as its value and the parameter identity is retained as the native option `inventor:count-parameter`.
-
-**Need.** A neutral statement that a count dimension may bind a dimensionless quantity whose value is integral, or a parameter kind that a count admits. Then state the count as that parameter and drop the native option.
-
 ### DE-54. Loft construction controls beyond the positional form
 
 **Question.** What do the loft construction controls state: the mapped-point record of slot 8 and how its points pair, the area-loft records of slots 11 and 12 under slot-10 value 2, the section conditions with enumeration values 1 and 2, and the closed-loop Boolean of slot 9 on a solid loft?

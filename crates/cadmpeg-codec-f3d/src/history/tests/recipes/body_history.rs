@@ -311,7 +311,7 @@ fn charged_sole_body_case(
     .unwrap();
     (
         operands[0].resolved_body_slot,
-        losses.into_iter().map(|loss| loss.code).collect(),
+        losses.into_iter().map(|(_, loss)| loss.code).collect(),
     )
 }
 
@@ -586,7 +586,10 @@ fn identity_slots(
         BindingHistories::Shared(&histories),
     )
     .unwrap();
-    (operands.map(|operand| operand.resolved_body_slot), losses)
+    (
+        operands.map(|operand| operand.resolved_body_slot),
+        losses.into_iter().map(|(_, loss)| loss).collect(),
+    )
 }
 
 #[test]
@@ -837,7 +840,7 @@ fn charged_case(
     (
         operands[0].resolved_body_slot,
         operands[0].disputed_body_slot,
-        losses.into_iter().map(|loss| loss.code).collect(),
+        losses.into_iter().map(|(_, loss)| loss.code).collect(),
     )
 }
 
