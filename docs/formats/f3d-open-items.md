@@ -320,11 +320,13 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### DR-09A. Sheet-metal settings compatibility and override encoding
 
-**Question.** What is the Hem Tangent bend-position code, what do the compatibility values `1` and `4` encode, what does the version-3 rule-reference suffix encode, and how do the settings mask bits, optional slots, and override bundle tails map to independent rule controls?
+**Question.** Which form does the Hem form word `5` store, does a Hem store the form word `0`, which operation frame does a Hem before version 7 store, what do the compatibility values `1` and `4` of a Hem encode, what does the version-3 rule-reference suffix encode, and how do the settings mask bits, optional slots, and override bundle tails map to independent rule controls?
 
-**Known.** `f3d.md` §3.1 "The common Hem controls start" defines Adjacent code `3`, Flip `0`/`1`, the two null legacy references, and the form-specific owner layouts. "The common sheet-metal settings carrier" defines the versioned optional-reference runs, typed rule and presentation links, feature owner, paired header, and context. Mask `4` with slot 1 reaches BendRadius; mask `240` with slot 2 reaches BendWidth, BendDepth, and BendRemnant. The version-3 rule-reference suffix is `00 00` or `01 00 00`; its byte form remains native. Those joins do not assign each mask bit a meaning or define the suffix control, remaining slots, and bundle tails.
+**Known.** `f3d.md` §3.1 "The common Hem controls start" defines the bend-position codes, Flip `0`/`1`, the two null references and the compatibility values. The form words `1`, `2`, `3`, `4` and `6` name an open, a rolled, a double, a teardrop and a flat hem. An open Hem whose gap equals the sheet thickness `t`, and a flat Hem, insert two coaxial cylinders parallel to the selected edge with radii `r0` and `r0 + t`; `2r0` is `t` in that open Hem and smaller than `t` in the flat Hem. "The common sheet-metal settings carrier" defines the versioned optional-reference runs, typed rule and presentation links, feature owner, paired header, and context. Mask `4` with slot 1 reaches BendRadius; mask `240` with slot 2 reaches BendWidth, BendDepth, and BendRemnant. The version-3 rule-reference suffix is `00 00` or `01 00 00`; its byte form remains native. Those joins do not assign each mask bit a meaning or define the suffix control, remaining slots, and bundle tails.
 
-**Need.** A controlled Tangent Hem and one-control-at-a-time rule overrides must separate the bend-position code, compatibility lanes, individual mask bits, and optional slots. Paired controls must distinguish the two version-3 rule-reference suffix forms. A complete bundle grammar must account for each byte after the verified owner prefixes before a writer generates those bundles.
+**Need.** A rope Hem must show its form word and its owners. A Hem saved before version 7 must show the bytes after its form word, and a save with the form word `0` its form. One-control-at-a-time rule overrides must separate the compatibility lanes, individual mask bits, and optional slots. Paired controls must distinguish the two version-3 rule-reference suffix forms. A complete bundle grammar must account for each byte after the verified owner prefixes before a writer generates those bundles.
+
+**Note.** The decoder reads a Hem before version 7 in the layout of the reference-framed `EdgeFlange` of those versions, without the control code after the f64. A frame that does not close in the grammar of its version is read at the places of that earlier layout with one result record, when it runs `494 + S` bytes to the paired header with a gap and a length or a radius and an angle, or `515 + S` bytes with a gap, a length and a radius. Its other bytes stay unread. Both readings report `feature.hem-earlier-frame-assumed`. For the form word `0`, and in such an assumed frame for a form word that names no form of the owners, it takes a rolled or a teardrop form from the owners. It takes a Hem that owns a gap and a length alone as open when `2r0 = t` and as flat when `2r0 < t`. It reports `feature.hem-form-assumed`.
 
 ### DR-12. Placement `refType` values
 
@@ -3635,21 +3637,21 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 ### DR-315. Offset-21 Boolean of the compact, marked, and counted Shell prefixes
 
-**Question.** Which `Shell` option does the Boolean at primary-header offset 21 of the compact, marked, and counted prefixes store?
+**Question.** Which `Shell` option does the Boolean at primary-header offset 21 of the compact, marked, and counted prefixes store, and do the three prefixes store the same option there?
 
-**Known.** `f3d.md` §3.1 "One of four prefixes precedes the slots" defines the four prefixes. The byte is `0` or `1`. The present wall slot sets the wall direction: inside-slot scopes with either value of the byte add their walls inside the kept faces. The cornered prefix stores the tangent-chain Boolean at the same offset. The decoder stores the byte and its offset in the `prefix_flag` field of the native `Shell` operation and reports `feature.shell-prefix-flag-assumed` with the value and offset for each such scope.
+**Known.** `f3d.md` §3.1 "One of four prefixes precedes the slots" defines the four prefixes. The byte is `0` or `1`. The present wall slot sets the wall direction: inside-slot scopes with either value of the byte add their walls inside the kept faces. The cornered prefix stores the tangent-chain Boolean at the same offset. In the candidate reading of DR-625, the marked prefix stores the option of the compact Boolean at offset 25. The decoder stores the byte and its offset in the `prefix_flag` field of the native `Shell` operation and reports `feature.shell-prefix-flag-assumed` with the value and offset for each such scope.
 
-**Need.** Controlled saves of one `Shell` in each prefix that change only the tangent-chain option, and saves that change only the corner type, with the byte compared across each pair.
+**Need.** Controlled saves of one `Shell` in each prefix that change only the tangent-chain option, and saves that change only the corner type, with the byte compared across each pair. A save of the marked and of the counted prefix in which the byte is `1`.
 
 **Conflict.** None.
 
-### DR-316. Auxiliary references of the counted Shell prefix
+### DR-316. Auxiliary references of the marked and counted Shell prefixes
 
-**Question.** What do the counted auxiliary references after the wall slots of the counted `Shell` prefix name, and do they change the walls?
+**Question.** What do the counted auxiliary references after the wall slots of the marked and counted `Shell` prefixes name, and do they change the walls?
 
-**Known.** `f3d.md` §3.1 "In the counted prefix" defines the count and the eleven-byte marked references, which are outside the ordered reference table. Each referenced record stores a 36-code-unit LP-UTF16 GUID, a marked reference, and a marked reference to the owning `Shell` scope. The decoder keeps their record indices in `auxiliary_references`, projects the `Shell` from its wall slot and face group, and reports `feature.shell-auxiliary-references-native`.
+**Known.** `f3d.md` §3.1 "One of four prefixes precedes the slots" defines the count and the marked references, which are outside the ordered reference table. Each record that a counted prefix references stores a 36-code-unit LP-UTF16 GUID, a marked reference, and a marked reference to the owning `Shell` scope. The decoder keeps their record indices in `auxiliary_references`, projects the `Shell` from its wall slot and face group, and reports `feature.shell-auxiliary-references-native`.
 
-**Need.** Controlled saves of one `Shell` with zero, one, and two auxiliary references, with the result bodies, that show the user action which adds each reference.
+**Need.** Controlled saves of one `Shell` with zero, one, and two auxiliary references, in the marked and in the counted prefix, with the result bodies and the referenced records, that show the user action which adds each reference.
 
 **Conflict.** None.
 
@@ -3683,17 +3685,17 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Note.** `feature.surface-untrim-negative-extension-assumed` retains a negative scalar as signed neutral extension. `feature.surface-untrim-extension-unresolved` preserves the parsed frame when its scalar owner does not resolve uniquely. `feature.design-operand-omitted` reports a value whose millimetre conversion overflows.
 
-### DR-625. Counted Shell prefix byte and partial envelopes
+### DR-625. Option bytes of the marked and counted Shell prefixes, and partial envelopes
 
-**Question.** Which option does the counted Shell prefix byte select, and which fields preserve the wall-slot direction when that byte is nonzero or the envelope tail is incomplete?
+**Question.** Which options do the byte at offset 25 of the marked and counted Shell prefixes and the counted prefix byte at offset 26 select, and which fields preserve the wall-slot direction when the counted prefix byte is nonzero or the envelope tail is incomplete? What selects one or three zero bytes after the counted GUID of a scope with typed references, and can the cornered and counted prefixes store one?
 
-**Known.** The counted prefix has a byte between its fixed marked prefix and its aligned optional wall references. The references can join finite positive wall scalars independently of the prefix byte. The scalar owner and its source location remain available. The zero-byte form has inside-first slots.
+**Known.** The counted prefix has a byte between its fixed marked prefix and its aligned optional wall references. The references can join finite positive wall scalars independently of the prefix byte. The scalar owner and its source location remain available. The zero-byte form has inside-first slots. The byte at offset 25 is `0` or `1` in both prefixes. A candidate reading goes by position: the counted prefix stores the two Booleans of the cornered prefix four bytes later, so offset 25 is the tangent-chain Boolean and offset 26 the corner Boolean, and offset 25 of the marked prefix is the offset-21 Boolean of the compact prefix. No save proves it: a new `Shell` with rounded corners uses the cornered prefix, also after an edit of its thickness, of the timeline position, of its suppression, or of a feature before it.
 
-**Need.** Controlled saves varying that byte and the inside and outside walls separately, with complete prefix, auxiliary-reference, group and GUID runs.
+**Need.** Controlled saves of the marked and counted prefixes in which the byte at offset 25 and the byte at offset 26 each change, among them saves that vary the tangent chain, the corner type, and the inside and outside walls separately, with complete prefix, auxiliary-reference, group and GUID runs.
 
 **Conflict.** None.
 
-**Note.** A nonzero counted-prefix byte emits `feature.shell-slot-order-assumed`. Decoded counted shells project to `FeatureOperation::Shell`; partial Shell projection reports `feature.native-value-omitted`. Unresolved values and selections remain in `shell:source` with their references and byte locations.
+**Note.** A nonzero counted-prefix byte emits `feature.shell-slot-order-assumed`. The decoder does not apply the candidate reading: the note of `feature.shell-prefix-flag-assumed` gives the bytes at offsets 25 and 26, the native `Shell` operation does not store them, and the neutral `Shell` states no corner type and no tangent chain from them. A cornered or counted scope with one zero byte after the counted GUID stays native. Decoded counted shells project to `FeatureOperation::Shell`; partial Shell projection reports `feature.native-value-omitted`. Unresolved values and selections remain in `shell:source` with their references and byte locations.
 
 ### DR-4386. Selected faces of a stored tangent chain
 
