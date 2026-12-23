@@ -155,7 +155,7 @@ The `ResultIN` field of a feature selects a member that the same body lists befo
 
 **Need.** Saves of one part that differ in one control: a part with one user feature instance in its main body, then the same part with a second instance of the same template. Compare the segments of each `UdfFeature` payload with the entity token of each `Assemble` record whose tool is that instance's body.
 
-### DI-44. Limit kinds of compact features
+### DI-4565. Limit kinds of compact features
 
 **Question.** Which limit does each `PrismLimitType` value other than zero and one state, and which limit does each `HoleLimitType` value other than zero and one state?
 
@@ -163,7 +163,7 @@ The `ResultIN` field of a feature selects a member that the same body lists befo
 
 **Need.** One saved part with six pads and six holes that use each limit of the feature dialog. Compare the stored value with the limit of each feature.
 
-### DI-45. Senses of compact feature operands
+### DI-4565A. Senses of compact feature operands
 
 **Question.** Which sense do the turn of a revolve, the angle of a rotation, the distance of a translation, the angle of a draft, the directions of a pattern, and the sides of a wall thickness have?
 
@@ -171,7 +171,7 @@ The `ResultIN` field of a feature selects a member that the same body lists befo
 
 **Need.** One saved part with a shaft of 90 degrees, a drafted pad, a rectangular pattern, a shell with two unequal offsets, and a stiffener on one side of its profile, then a second save that reverses each of them. Compare the two solids with the stored values.
 
-### DI-46. Values of a hole recess
+### DI-4565B. Values of a hole recess
 
 **Question.** Which value gives the diameter of a counterbore? Does the `Mode` one of a `HoleCounterSunkType` record state the depth and the diameter of the cone? At which end of a tapered hole is the bore `Diameter`? Which other classes can the record of a recess have?
 
@@ -179,7 +179,7 @@ The `ResultIN` field of a feature selects a member that the same body lists befo
 
 **Need.** One saved part with one counterbored hole, one countersunk hole of each countersink mode, one counterdrilled hole, and one tapered hole with its diameter at each end, then a second save with a larger counterbore diameter. Compare the values with the two solids.
 
-### DI-47. Units of area, volume, mass, and density values
+### DI-4565C. Units of area, volume, mass, and density values
 
 **Question.** In which unit does a named value of the type `AREA`, `VOLUME`, `MASS`, or `DENSITY` store its number, and which other quantity types do named values have?
 
@@ -187,7 +187,7 @@ The `ResultIN` field of a feature selects a member that the same body lists befo
 
 **Need.** A saved part with one user parameter of each quantity type, each with a value that the save states in a known unit.
 
-### DI-48. Limits of a selected edge or face
+### DI-4565D. Limits of a selected edge or face
 
 **Question.** Which part of an edge or a face do the lists `_Limits`, `_BeginLimits`, and `_EndLimits` select?
 
@@ -195,7 +195,7 @@ The `ResultIN` field of a feature selects a member that the same body lists befo
 
 **Need.** One saved part with a pad whose top edge a slot cuts in two, and a fillet on one of the two parts, then a second save with the fillet on the other part. Compare the two lists.
 
-### DI-49. Name nodes without a reading
+### DI-4565E. Name nodes without a reading
 
 **Question.** What do these nodes of a name mean: the letter `T`, an integer key of a feature without a stored result, a numbered key of a feature other than a pad, a pocket, or a pattern, the key of a `UserPattern`, and the null identity in the first group of a record tree? Do the assumed forms of `catia.md` §7.7 have the elements that the table gives? Which child of a node with several children generates the entity? Which element of a sketch does a node of the sketch without a key, and with a child, name?
 
@@ -203,7 +203,7 @@ The `ResultIN` field of a feature selects a member that the same body lists befo
 
 **Need.** One saved part with a rib along a path of two lines, a pad of a sketch with two projected edges, a user pattern of three points, a rectangular pattern whose seed is its second instance, and a shell. Compare the naming report with the faces of the solid.
 
-### DI-50. Definitions of datums and lines
+### DI-4565F. Definitions of datums and lines
 
 **Question.** Do the definitions of planes, points, and lines other than a `GSMPlaneOffset` from a plane or from a face of a body, `GSMLinePtPt` without extensions, and a `GSMPointCoord` in the frame of the part have the meaning that `catia.md` §7.3.3 gives? Which side does the angle of a `GSMPlaneAngle` have? Which side does the distance of a `GSMPlaneOffset` from another surface have? What do the direction and the length of a `GSMPointOnSurface` measure, and which value of `OnCurveType` selects each measure of a `GSMPointOnCurve`? Where does a `GSMPointBetween` lie with the value one of `Orientation` or with a `Support` curve? Which point do `Direction2` and `Direction3` of a `GSMExtremum` select, and does the value negative one of `ExtremumType` state the minimum? What does `RefAxisSystem` define in an `AxisSystem`? Which sense does an axis of an `AxisSystem` that selects a point have? Which of the points of a `GSMPointTangent` with more than one does the element select? What is the parameter of a vertex on a spline in a tagged group? Which value tells that the normal of a sketch with `SupportElts` is opposite to that of its plane?
 
@@ -211,7 +211,7 @@ The `ResultIN` field of a feature selects a member that the same body lists befo
 
 **Need.** One saved part with one element of each definition, all shown, whose references are other elements of the part, then a second save with each `Orientation` reversed, and a point on a spline at each of its ends. Compare the symbols and the stored geometry with the definitions.
 
-### DI-51. Sides of split, trimmed, offset, and parallel elements
+### DI-4565G. Sides of split, trimmed, offset, and parallel elements
 
 **Question.** Which side does the `Orientation` property of a `GSMSplit`, a `GSMOffset`, and a `GSMCurvePar`, the `SplitType` property of a `Split`, and each number of the `OrientationPrevious` and `OrientationNext` properties of a `GSMTrim` state?
 
@@ -219,7 +219,7 @@ The `ResultIN` field of a feature selects a member that the same body lists befo
 
 **Need.** One saved part with an extruded surface that a plane, a second surface, and two tools split, an offset of that surface, a parallel curve on it, a trim of three surfaces, and a solid that a plane splits, then a second save that reverses each side. Compare the results.
 
-### DI-52. Element roles and mode numbers of surface, wireframe, and transform features
+### DI-4565H. Element roles and mode numbers of surface, wireframe, and transform features
 
 **Question.** Which role does each element of a surface, wireframe, or transform feature have, what does each stored mode number state, and does a transform of a solid replace that solid?
 
@@ -227,7 +227,7 @@ The `ResultIN` field of a feature selects a member that the same body lists befo
 
 **Need.** One saved part with a blend and a fill of each continuity, a loft of each coupling, a swept line and a swept circle of each mode, a curve through points with a tangent, and a translation of the solid of its own body. Compare each stored number with the option of its dialog, and compare the solid before and after the translation. The part also needs a face fillet with a hold curve, a user pattern without an anchor, a nearest piece whose reference element lies near a second piece, and a user feature with two inputs of one kind.
 
-### DI-53. Law of a variable ribbon
+### DI-4565I. Law of a variable ribbon
 
 **Question.** Which law does the property `Variation` of a `VarEdgeRibbon` record give to the radius between two points?
 
@@ -235,7 +235,7 @@ The `ResultIN` field of a feature selects a member that the same body lists befo
 
 **Need.** One saved part with one variable fillet that has a radius of 2 mm at one end of an edge and of 5 mm at the other end, then a second save with the other variation. Compare the two blend faces at the middle of the edge.
 
-### DI-54. Propagation of an extract or a boundary
+### DI-4565J. Propagation of an extract or a boundary
 
 **Question.** Which continuity do the values 1 and 2 of `ExtractType` in a `GSMExtract` record and of `TypeExtrapol` in a `GSMBoundary` record add to the selected element, and what does the value 0 of `TypeExtrapol` select?
 
@@ -243,7 +243,7 @@ The `ResultIN` field of a feature selects a member that the same body lists befo
 
 **Need.** One saved part with a surface of three strips, of which the second is tangent to the first and the third meets the second at an angle, and one extract of the first strip and one boundary of its edge for each value. Compare the results.
 
-### DI-55. Geometry of a stored result
+### DI-4565K. Geometry of a stored result
 
 **Question.** Which record holds the geometry of a `GSMMonoDim`, a `GSMZeroDim`, or a `Solid` record that a later feature changes? Which record joins a solid to a `Solid` record where no naming report lists its faces?
 
@@ -251,7 +251,7 @@ The `ResultIN` field of a feature selects a member that the same body lists befo
 
 **Need.** One saved part with an isolated curve, an isolated point, and an imported solid that a pocket changes, then a second save with the pocket deleted. Compare the tags of the report with the records of the geometry streams.
 
-### DI-56. Sense and first face of a thread
+### DI-4565L. Sense and first face of a thread
 
 **Question.** Which sense does each value of the property `SensThread` state, and which end of the cylinder does `FaceLimit` select?
 
@@ -259,7 +259,7 @@ The `ResultIN` field of a feature selects a member that the same body lists befo
 
 **Need.** One saved part with one right-hand and one left-hand thread, each shorter than its cylinder, then a second save with the direction of each thread reversed. Compare the values and the selected faces.
 
-### DI-57. Mode numbers and values of sheet-metal features
+### DI-4565M. Mode numbers and values of sheet-metal features
 
 **Question.** What does each number of `NewWallOnEdge_LengthCotation`, `PredefinedFlange_LengthType`, `NewWallOnEdge_Type`, `Flange_Type`, `Wall_Position`, and `ChamferType` state? Which width do nonzero `NewWallOnEdge_WidthOffset1` and `NewWallOnEdge_WidthOffset2` give? Which side do `CATSmCutOutOrientation`, `CATSmCutOutSide`, `Punch_Orientation`, and the orientations of a `CATSmd_Bend` and a `CATSm_FlatBend` select? Which record gives the relief at the end of a bend, and which one places a bridge?
 
@@ -472,7 +472,7 @@ The two groups match a tessellation chord tolerance that differs between documen
 
 **Need.** A stored or derived per-file tolerance replaces the smaller-excess rule with a containment test, and removes the loss that rule records.
 
-### SN-49. Owned-patch extrusion directrix range forms
+### SN-4565D. Owned-patch extrusion directrix range forms
 
 **Question.** Which range lead and pcurve support does a class-`24`/`25` owned-patch extrusion directrix store?
 
@@ -516,7 +516,7 @@ The two groups match a tessellation chord tolerance that differs between documen
 
 **Need.** We must know the inline-body production that starts a binary64 field. Without it, the identity path stays ambiguous and the graph remains outside the modeling scope.
 
-### OS-17. Remaining object-stream surface classes
+### OS-4565. Remaining object-stream surface classes
 
 **Question.** Which directrix or profile does a `b5 03 2c` or `b5 03 2d` record name in the forms below, and which chart does it have?
 
@@ -550,7 +550,7 @@ The two groups match a tessellation chord tolerance that differs between documen
 
 **Need.** We must identify an active branch before interpreting its continuation fields. Establish the knot remap, reversal, and restriction for descending or changed active limits before admitting new chart-changing forms.
 
-### E5-12. Tied feature-stage face rosters
+### E5-4565. Tied feature-stage face rosters
 
 **Question.** When two or more class-`0x01` bodies have face rosters of equal maximum length and no stored coordinates select one, which body is the result body?
 
@@ -558,7 +558,7 @@ The two groups match a tessellation chord tolerance that differs between documen
 
 **Need.** A save whose tied rosters have different shapes and that stores a display mesh, a face color list, or a mass property of the visible body. Compare each roster with that stored state.
 
-### E5-14. Class-`0xd4` surface references
+### E5-4565A. Class-`0xd4` surface references
 
 **Question.** Does a result face whose surface is a class-`0xd4` record lie on the class-`0xe7` surface that record names?
 
@@ -566,7 +566,7 @@ The two groups match a tessellation chord tolerance that differs between documen
 
 **Need.** Saves of a part whose class-`0xd4` faces have stored vertices or a stored display mesh. Compare the face vertices and mesh with the named class-`0xe7` surface.
 
-### E5-18. Curve-support correspondence programs that match no production
+### E5-4565B. Curve-support correspondence programs that match no production
 
 **Question.** What parameter correspondence does a curve support state when its mode-`3` or `5` program fails a numeric check, or when it has more than one co-facet?
 
@@ -574,7 +574,7 @@ The two groups match a tessellation chord tolerance that differs between documen
 
 **Need.** A save of a body whose edge stores such a support, with a point feature on that edge at a stated ratio of its length. Compare the point parameter on both facet pcurves with the stored limits, sites, scale, and offset of the support.
 
-### E5-19. Edge and face record tails
+### E5-4565C. Edge and face record tails
 
 **Question.** What do the flags, the word, and the attribute of a class-`0xff` edge tail state, and what does the byte `01` at the end of a class-`0x00` face state when a body names that face?
 
@@ -582,7 +582,7 @@ The two groups match a tessellation chord tolerance that differs between documen
 
 **Need.** Saves of one body that differ in one edge or face property, such as a tangent-edge tolerance or an edge color. Compare the tails of the changed records.
 
-### E5-20. Rare surface and pcurve record forms
+### E5-4565D. Rare surface and pcurve record forms
 
 **Question.** What do the E5 surface and pcurve forms that report `geometry.e5-form-assumed` state, and what do the unread forms state?
 
@@ -590,7 +590,7 @@ The two groups match a tessellation chord tolerance that differs between documen
 
 **Need.** For a reported form, a save whose stored vertices or display mesh lie on a face of that form. For an unread form, a save whose stored vertices or display mesh lie on the face. Compare the lifted edge ends and the display mesh with the face.
 
-### E5-21. Early geometry records of the first generation
+### E5-4565E. Early geometry records of the first generation
 
 **Question.** What are the payload fields of the classes `0c`, `a0`, `c0`, `c1`, and `d3` in the oldest big-endian geometry stream, whose header text starts with `CGA-V2R1`?
 
@@ -608,7 +608,7 @@ The two groups match a tessellation chord tolerance that differs between documen
 
 **Need.** CATShape and CGR still need an admission decision for tessellation. The assumed placement of a legacy instance has no direct check: save a product with one such instance and a constraint between it and a second, moved instance, and compare the stored connectors at the frame of the assembly. A product container that declares neither `CATProdCont` nor `CATMechProdCont` and whose `Data` stream does not identify a product still transfers no structure.
 
-### CN-08. Connections of a product that do not transfer
+### CN-4565B. Connections of a product that do not transfer
 
 **Question.** What do the connections state that `assembly.constraints-not-transferred` counts, and which stored value marks a constraint that is not updated or that is broken?
 
@@ -616,7 +616,7 @@ The two groups match a tessellation chord tolerance that differs between documen
 
 **Need.** A product with one fix constraint relative to the assembly and one constraint of type 14, saved again after a component is moved without an update and after one element of a constraint is deleted. Compare the constraint records, their value records, and their attributes between the saves.
 
-### CN-13. Relation of the constraint types 6, 9, 15, and 17
+### CN-4565G. Relation of the constraint types 6, 9, 15, and 17
 
 **Question.** Is type 6 a coincidence of two curved faces, is type 9 a tangency at a point, is type 15 a perpendicularity, and is type 17 a tangency along a circle?
 
@@ -624,7 +624,7 @@ The two groups match a tessellation chord tolerance that differs between documen
 
 **Need.** A product with one updated constraint of each of the four types, and a type-6 constraint between two cylinders of equal radius and one between two cylinders of different radii.
 
-### CN-09. Rank of the color of a component
+### CN-4565C. Rank of the color of a component
 
 **Question.** Does the color of a component override the colors inside it where the mask of its `VPAsm` value names the color, and yield to them where the mask does not?
 
@@ -632,7 +632,7 @@ The two groups match a tessellation chord tolerance that differs between documen
 
 **Need.** A product that places one colored part two times, with a color on each instance and the inheritance of that color set on one instance only. Compare the mask of the two records with the displayed colors of the two instances.
 
-### CN-10. Frame of the position of a nested instance
+### CN-4565D. Frame of the position of a nested instance
 
 **Question.** Is the `_Position` of a nested instance a position in the frame of the component that directly holds the instance, or in the frame of the root product?
 
@@ -640,7 +640,7 @@ The two groups match a tessellation chord tolerance that differs between documen
 
 **Need.** A product with a flexible sub-assembly that is moved and turned, with one component of the sub-assembly moved and constrained to a component of the root product. Compare the two connectors in the frame of the root product under each reading.
 
-### CN-11. Parameters of another document
+### CN-4565E. Parameters of another document
 
 **Question.** Which component of a product holds the parameter that an input or output with a descriptor names in a formula or another relation?
 
@@ -648,7 +648,7 @@ The two groups match a tessellation chord tolerance that differs between documen
 
 **Need.** A product and its component documents where a formula of the product drives a parameter of a part. Find the record of the product or of the part that relates the identity of the container to the identity of the document.
 
-### CN-12. Activation states of zero
+### CN-4565F. Activation states of zero
 
 **Question.** Does the number 0 in `_ComponentActivationState` leave an instance out of the product, and does the number 0 in `_ActivateBOM` leave it out of the bill of materials?
 
@@ -656,7 +656,7 @@ The two groups match a tessellation chord tolerance that differs between documen
 
 **Need.** A product with two instances of one part, saved again after one instance is deactivated, and saved a third time after the other is removed from the bill of materials. Compare the two attributes.
 
-### CN-06. `CATDocumentProperty` part number, nomenclature, and revision
+### CN-4565. `CATDocumentProperty` part number, nomenclature, and revision
 
 **Question.** Which bytes of the `CATDocumentProperty` stream store `PartNumber`, `Nomenclature`, and `Revision`?
 
@@ -672,7 +672,7 @@ The two groups match a tessellation chord tolerance that differs between documen
 
 **Need.** A frozen coexistence fixture must pin the E5 route selection and its golden snapshots before the precedence rule counts as covered. The documented precedence and the single-variant witnesses leave the coexistence branch uncovered.
 
-### CN-07. Geometry with no selectable store and no coherent E5 walk
+### CN-4565A. Geometry with no selectable store and no coherent E5 walk
 
 **Question.** Which form does the geometry have in a file that matches no family?
 
@@ -742,7 +742,7 @@ stored endpoint relation.
 
 **Need.** Compare standard plane pocket floors and antipodal cylindrical bosses across opposing body orientations to establish any remaining unparsed orientation field.
 
-### SN-44. Indexed visualization attribute words
+### SN-4565. Indexed visualization attribute words
 
 **Question.** What do the finite binary32 words in an indexed visualization attribute prefix represent?
 
@@ -750,7 +750,7 @@ stored endpoint relation.
 
 **Need.** A stored use of those words that is stable across releases, checked against a coordinate or a scalar already decoded from the same table.
 
-### SN-45. Vertex-pool handles without an edge table
+### SN-4565A. Vertex-pool handles without an edge table
 
 **Question.** Which rank maps a facet handle to a vertex-pool row when the store has no edge table?
 
@@ -758,7 +758,7 @@ stored endpoint relation.
 
 **Need.** One handle-to-row map must reproduce the stored trim frame on every in-pool chain and must close each face boundary before those handles select vertex coordinates.
 
-### SN-46. Inline point runs after an FBB group
+### SN-4565B. Inline point runs after an FBB group
 
 **Question.** Which boundary and which curves does a counted table of `03 <n> 01` inline point runs describe when its store does not state them?
 
@@ -766,7 +766,7 @@ stored endpoint relation.
 
 **Need.** A save whose point-run store has no display triangles, or whose triangles do not bind every row. A save in which the tag of a spline `52` row names a stored curve, compared with the samples of its edge row. A save whose freeform core names a carrier that no stored face or alias resolves. A save of a cone of known half-angle, to find the field that states it in such a record.
 
-### SN-51. Runs of a standard display boundary that no edge row states
+### SN-4565E. Runs of a standard display boundary that no edge row states
 
 **Question.** Which edge row does a run of a display boundary use when no row stores its points, and how do the rows of a face join when two of its boundaries meet at one position?
 
@@ -774,7 +774,7 @@ stored endpoint relation.
 
 **Need.** Save a part with a face whose boundary touches itself at a vertex that its display mesh does not reach, and compare the rows of the face with its two boundaries. Save a part with two rows between the same two vertices whose display points differ from both rows. Save a part with two adjacent faces that are too small to tessellate, and compare the directions of their boundaries with the surface normals. Save further designs whose repeated-owner rows have a second run with other entries, whose bodies touch at a point, and whose faces are too small to tessellate, and compare the selected uses with the stored visualization mesh.
 
-### SN-52. Weighted lift of a class-`5e` incidence span
+### SN-4565F. Weighted lift of a class-`5e` incidence span
 
 **Question.** Does the standard weighted lift of a class-`5e` edge use the start and end incidence stations as the 3D cache interval?
 
@@ -782,7 +782,7 @@ stored endpoint relation.
 
 **Need.** A save whose class-`5e` edge has an incidence span narrower than its map's active interval and a stored vertex at each end. Compare the lifted endpoints of both intervals with those vertices.
 
-### SN-54. Section between surface records and support rows
+### SN-4565G. Section between surface records and support rows
 
 **Question.** What does the section between the last surface record and the first `0x60` row store when the `SurfacicReps` header states a face count?
 
@@ -790,7 +790,7 @@ stored endpoint relation.
 
 **Need.** Save one part in the form with this section and in the form without it, and compare the coordinates in the section with the stored edge polylines and the curve records.
 
-### SN-55. Remaining profiles and rails of standard freeform faces
+### SN-4565H. Remaining profiles and rails of standard freeform faces
 
 **Question.** Which curve of a class-`25` sampled map is the profile of a swept surface when the two curves have different parameters? What is the parameter of a class-`10` curve? How far does the section of a class-`32` rolling ball continue past its rails?
 
@@ -798,11 +798,11 @@ stored endpoint relation.
 
 **Need.** Save a revolution of a rounded edge whose two adjacent faces give different parameters to the edge, and compare the surface with the stored vertices. Save the extrusion of an ellipse arc with known semi-axes, and compare the limits with the stored vertices. Save a rolling ball with a loop past one rail, and compare the V limits of the class-`62` loop with the angle of the stored vertices.
 
-### SN-48. Surfacic-rep face mesh
+### SN-4565C. Surfacic-rep face mesh
 
 **Question.** Which records state the triangle vertices and indices of an inner-body-without-directory surfacic-rep face mesh, and which bytes complete a declared trim chain that does not close?
 
-**Known.** A standard face run states its display triangles in the trim chain of §5.3. Coordinates come from the indexed visualization-point table of §5.4.2. When the standard and FBB walks do not close, §5.4.2 also admits one display walk on delimiter `10 14 04 ff ff 00 00 00` and charges `geometry.display-mesh-delimiter-assumed`. A compact face-mesh node of §5.4.3 stores the see-body coordinates and the upfront `50` and `51` face records, including a one-byte count, color `b0`, and a `51` record that omits the color header. Those three forms charge `geometry.display-mesh-compact-form-assumed`. A declared trim chain is §5.4.4: a closed `count()` visualization-point table, the marker `00 <form> 02 0a`, a `count()` of §5.3 trim packets, and handles that index that table. Every store layout uses it, and §5.4.2 gives the chain of a face run. An E5 part reads the same production from the file image when exactly one trim chain has as many packets as transferred faces, or when the file stores one closed table and one following one-packet trim chain for each transferred face, and charges `geometry.display-mesh-surfacic-form-assumed`. An inner-body-without-directory store catalogues `SceneGraph` and `MainDataStream`. That `MainDataStream` holds no closed §5.4.2 table and no `00 <form> 02 0a` trim chain. It holds no compact face-mesh node whose count after `ff ff 02 00` is a positive multiple of 3, and no `02 00 33 32` face record. A `ff ff 02 00 01` token whose walk does not close is ordinary data. Display coordinates, when present, occupy counted XYZ polyline records headed `ff 03 01 00 01 52`, or line records that store sag, angle, `a5 d4 68 53`, kind `01`, and `02 00 33 36` followed by two XYZ endpoints. Those records store no triangle index block. A declared trim chain that does not close at the declared packet count, a mesh that fails the topology check of §5.4.4, and a mesh that leaves the surface of a transferred face it covers, emit no tessellation. A chain can fail to close because a strip packet stores fewer primitive lengths than it declares, or because a frame vector leaves the unit gate of §5.3. When a stored `05 08 01` vertex misses the complete reading, the decode keeps no surfacic tessellation. When a face run or an earlier walk emits a tessellation, a declared chain that is not on that run stays unread. FBB face runs of §5.1 belong to the standard nested spine. A part whose face run is not inside the stream the display walk reads, and a part that stores a body and no visualization table, no compact face-mesh node, and no point-run table, keep no display mesh. An inner-body part without a nested directory stores no `SurfacicReps` stream. Its declared outer `CGMGeom` stream can hold uncompressed class-`5b` sheet groups whose faces are the three principal planes through the origin, bounded by a thin stored box or unbounded, and sometimes further planes. Those sheets are reference planes, not the part body. The same complex occurs as one `b5 03` run of class-`27` planes, class-`5f` faces, class-`62` loops, and class-`5e` edges. The freeform route transfers that run only when another admitted carrier keeps the route active. The planes remain reference planes. A consolidated class-`5f` run that is not this complex stays unassembled (OS-17).
+**Known.** A standard face run states its display triangles in the trim chain of §5.3. Coordinates come from the indexed visualization-point table of §5.4.2. When the standard and FBB walks do not close, §5.4.2 also admits one display walk on delimiter `10 14 04 ff ff 00 00 00` and charges `geometry.display-mesh-delimiter-assumed`. A compact face-mesh node of §5.4.3 stores the see-body coordinates and the upfront `50` and `51` face records, including a one-byte count, color `b0`, and a `51` record that omits the color header. Those three forms charge `geometry.display-mesh-compact-form-assumed`. A declared trim chain is §5.4.4: a closed `count()` visualization-point table, the marker `00 <form> 02 0a`, a `count()` of §5.3 trim packets, and handles that index that table. Every store layout uses it, and §5.4.2 gives the chain of a face run. An E5 part reads the same production from the file image when exactly one trim chain has as many packets as transferred faces, or when the file stores one closed table and one following one-packet trim chain for each transferred face, and charges `geometry.display-mesh-surfacic-form-assumed`. An inner-body-without-directory store catalogues `SceneGraph` and `MainDataStream`. That `MainDataStream` holds no closed §5.4.2 table and no `00 <form> 02 0a` trim chain. It holds no compact face-mesh node whose count after `ff ff 02 00` is a positive multiple of 3, and no `02 00 33 32` face record. A `ff ff 02 00 01` token whose walk does not close is ordinary data. Display coordinates, when present, occupy counted XYZ polyline records headed `ff 03 01 00 01 52`, or line records that store sag, angle, `a5 d4 68 53`, kind `01`, and `02 00 33 36` followed by two XYZ endpoints. Those records store no triangle index block. A declared trim chain that does not close at the declared packet count, a mesh that fails the topology check of §5.4.4, and a mesh that leaves the surface of a transferred face it covers, emit no tessellation. A chain can fail to close because a strip packet stores fewer primitive lengths than it declares, or because a frame vector leaves the unit gate of §5.3. When a stored `05 08 01` vertex misses the complete reading, the decode keeps no surfacic tessellation. When a face run or an earlier walk emits a tessellation, a declared chain that is not on that run stays unread. FBB face runs of §5.1 belong to the standard nested spine. A part whose face run is not inside the stream the display walk reads, and a part that stores a body and no visualization table, no compact face-mesh node, and no point-run table, keep no display mesh. An inner-body part without a nested directory stores no `SurfacicReps` stream. Its declared outer `CGMGeom` stream can hold uncompressed class-`5b` sheet groups whose faces are the three principal planes through the origin, bounded by a thin stored box or unbounded, and sometimes further planes. Those sheets are reference planes, not the part body. The same complex occurs as one `b5 03` run of class-`27` planes, class-`5f` faces, class-`62` loops, and class-`5e` edges. The freeform route transfers that run only when another admitted carrier keeps the route active. The planes remain reference planes. A consolidated class-`5f` run that is not this complex stays unassembled (OS-4565).
 
 **Need.** Save an inner-body-without-directory part whose display stores triangle indices, and compare the coordinate block and the following index records with the displayed triangles. Save a part whose declared trim chain does not close, and compare the packet at the stop with the displayed face.
 
@@ -906,7 +906,7 @@ model-space vertices to identify the map and permitted continuation.
 
 **Need.** Establish the incidence semantics independently before admitting other station combinations or choosing one lift as exact.
 
-### DF-01. Fitted non-exact directrix, profile, and lift curves
+### DF-4565. Fitted non-exact directrix, profile, and lift curves
 
 **Question.** Which exact neutral curve form or parameterization represents a circle or curved-support pcurve directrix of a `b2 03 2c` extrusion, a non-`0f` curved-support or circular profile of a `b2 03 2d` revolution, or a non-linear pcurve lift on a `b5 03` NURBS surface?
 

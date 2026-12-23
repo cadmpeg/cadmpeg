@@ -156,7 +156,7 @@ current levels require those matrices and representative fixtures.
   meshes show, and a mesh with a group of no decoded face stay unresolved.
 - An inner-body-without-directory store emits no display tessellation. Its
   `MainDataStream` stores no closed visualization-point table, no walked
-  compact face-mesh node, and no triangle index block (SN-48). The
+  compact face-mesh node, and no triangle index block (SN-4565C). The
   consolidated reference-plane complex of §3.2 is not transferred as the
   part body.
 
@@ -542,7 +542,7 @@ current levels require those matrices and representative fixtures.
   that its tag names when that surface holds the display triangles of the face;
   otherwise it keeps its loops and reports
   `geometry.face-local-freeform-not-transferred`. A point-run table that no
-  reading closes stays unresolved (SN-46).
+  reading closes stays unresolved (SN-4565B).
 - An E5 result face whose surface is a class-`0xd4` record uses the class-`0xe7` surface named by that record's counted reference and reports `geometry.e5-referenced-nurbs`.
 - A standard freeform face whose tag equals a class-`0x00` face id takes the analytic or class-`0xe7` surface that face names when that surface decodes.
 - E5 plane carriers store a unit orthogonal frame in the class-`0xc8` record.

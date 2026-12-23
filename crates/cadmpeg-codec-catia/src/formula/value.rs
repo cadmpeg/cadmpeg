@@ -46,7 +46,7 @@ impl ValueType {
     }
 
     /// Whether the unit of the stored number is an assumption (open item
-    /// DI-47).
+    /// DI-4565C).
     pub(super) const fn assumes_unit(self) -> bool {
         matches!(self, Self::Area | Self::Volume | Self::Mass | Self::Density)
     }

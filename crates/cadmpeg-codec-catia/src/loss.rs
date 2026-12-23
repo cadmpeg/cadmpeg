@@ -121,13 +121,13 @@ pub(crate) enum CatiaLossCode {
     /// A transferred rolling-ball fit uses adjusted rail points.
     GeometryRollingBallRailsAdjusted,
     /// An extrusion or revolution directrix curve without an exact neutral form
-    /// was fitted as a degree-5 NURBS curve within its stated tolerance (DF-01).
+    /// was fitted as a degree-5 NURBS curve within its stated tolerance (DF-4565).
     GeometryDirectrixCurveFitted,
     /// A collapsed rolling-ball station takes its angle from its chord.
     GeometryRollingBallAngleAssumed,
     /// A rolling-ball jet is read from the `u32le` form of its record.
     GeometryRollingBallWideFormAssumed,
-    /// A swept surface takes its profile from the target curve of a sampled map (SN-55).
+    /// A swept surface takes its profile from the target curve of a sampled map (SN-4565H).
     GeometrySampledMapProfileAssumed,
     /// A face uses the class-`3d` copy of a base surface.
     GeometrySurfaceCopyAssumed,
@@ -141,7 +141,7 @@ pub(crate) enum CatiaLossCode {
     GeometryUnresolvedCarriers,
     /// No B-rep geometry was transferred for this storage variant.
     GeometryBrepNotTransferred,
-    /// The part stores no boundary representation (CN-07).
+    /// The part stores no boundary representation (CN-4565A).
     GeometryBrepAbsent,
     /// Standard points remain separate from the wire edge endpoints.
     TopologyStandardPointsUnlinked,
@@ -173,7 +173,7 @@ pub(crate) enum CatiaLossCode {
     TopologySurfaceRosterSequentialAssumed,
     /// The face roster is the raw `00 33` analytic-prefix signature order.
     TopologySurfaceRosterSignatureAssumed,
-    /// Detected FBB face rows were not emitted as a B-rep boundary graph (SN-51).
+    /// Detected FBB face rows were not emitted as a B-rep boundary graph (SN-4565E).
     TopologyBoundaryGraphNotEmitted,
     /// Candidate FBB face rows were withheld from the standard topology population.
     TopologyFbbRowsWithheld,
@@ -188,7 +188,7 @@ pub(crate) enum CatiaLossCode {
     /// E5 carriers decoded, but the reference graph did not close.
     TopologyE5GraphUnclosed,
     /// The stored result coordinates do not select one of the E5 face rosters
-    /// (E5-12).
+    /// (E5-4565).
     ///
     /// The longest roster is the result, or the last of several in record order.
     TopologyE5StageTie,
@@ -199,7 +199,7 @@ pub(crate) enum CatiaLossCode {
     /// The other faces transfer. The count is the number of missing faces.
     TopologyE5FaceUnread,
     /// The carrier record of a transferred E5 face has no reading, or its
-    /// p-curves have no position on it (E5-20).
+    /// p-curves have no position on it (E5-4565D).
     ///
     /// The face keeps its loops, edges, and vertices on an unknown surface. The
     /// count is the number of these faces.
@@ -207,7 +207,7 @@ pub(crate) enum CatiaLossCode {
     /// A class-`0xf4` face uses the surface named by its carrier reference.
     /// The record stores no evaluated offset, and the face is transferred on that surface.
     GeometryE5ReferencedCarrier,
-    /// An edge has a curve that the store holds only as samples (SN-46), or no section that
+    /// An edge has a curve that the store holds only as samples (SN-4565B), or no section that
     /// its adjacent surfaces resolve, and is the polyline of its display points.
     GeometryPointRunEdgeSampled,
     /// An edge without display points is the line or the section arc nearest to its chord, or the
@@ -216,10 +216,10 @@ pub(crate) enum CatiaLossCode {
     /// An edge has no 3D curve, because no stored curve, section, or display points resolve.
     GeometryEdgeCurveNotTransferred,
     /// The cone of a point-run face is fitted to two display vertices, because
-    /// its record stores no half-angle (SN-46).
+    /// its record stores no half-angle (SN-4565B).
     GeometryPointRunConeFitted,
     /// A class-`0xd4` face uses the class-`0xe7` surface named by its reference.
-    /// The record stores no evaluated offset, and the face is transferred on that surface (E5-14).
+    /// The record stores no evaluated offset, and the face is transferred on that surface (E5-4565A).
     GeometryE5ReferencedNurbs,
     /// Complete B5 topology transfers under an inferred face-orientation and body-kind gauge.
     TopologyB5GaugeSubstituted,
@@ -267,22 +267,22 @@ pub(crate) enum CatiaLossCode {
     TopologyFaceBoundaryUnstated,
     /// A closed manifold owned-patch shell was promoted to solid without a body-kind enum.
     TopologyClosedShellSolidInferred,
-    /// A row that repeats one face has no opposite run through its points on another face (SN-51).
+    /// A row that repeats one face has no opposite run through its points on another face (SN-4565E).
     TopologyRepeatedOwnerSlotInferred,
-    /// Vertex fans told stored vertices with one coordinate apart (SN-51).
+    /// Vertex fans told stored vertices with one coordinate apart (SN-4565E).
     TopologyCoincidentVertexFanInferred,
     /// A visualization-point entry selected a stored vertex within the widened 1.5e-2 mm tolerance.
     TopologyTableVertexToleranceRelaxed,
-    /// A trim packet without handles was read as a face without display triangles (SN-51).
+    /// A trim packet without handles was read as a face without display triangles (SN-4565E).
     TopologyEmptyTrimPacketAssumed,
     /// A face boundary closes in both directions and no stored use directs it,
-    /// so it runs with its first edge row (SN-51).
+    /// so it runs with its first edge row (SN-4565E).
     TopologyBoundaryDirectionAssumed,
     /// The edge rows and the display boundary of a face do not close, so the
-    /// face states no loop (SN-51).
+    /// face states no loop (SN-4565E).
     TopologyStoredBoundaryOpen,
     /// A boundary run took the only edge row between its ends, although the
-    /// points between the ends differ (SN-51).
+    /// points between the ends differ (SN-4565E).
     TopologyBoundaryRunRowInferred,
     /// Outer declarations do not select one physically contained object graph.
     HistoryModelingScopeUnresolved,
@@ -303,7 +303,7 @@ pub(crate) enum CatiaLossCode {
     /// A formula that reads or drives a parameter of another document does not
     /// transfer. Another relation that names one has no link to it, and a value
     /// that repeats one transfers without the link.
-    /// Open item CN-11.
+    /// Open item CN-4565E.
     HistoryExternalParameterUnlinked,
     /// Inactive formulas do not drive their outputs and do not transfer.
     HistoryFormulasInactive,
@@ -311,7 +311,7 @@ pub(crate) enum CatiaLossCode {
     /// their expression without a check against the stored value.
     HistoryFormulasUnchecked,
     /// The stored number of an `AREA`, `VOLUME`, `MASS`, or `DENSITY` value is
-    /// read in units of the metre and the kilogram. Open item DI-47 records
+    /// read in units of the metre and the kilogram. Open item DI-4565C records
     /// the evidence.
     HistoryParameterUnitAssumed,
     /// The stored value of a named parameter has no reading. The parameter
@@ -359,10 +359,10 @@ pub(crate) enum CatiaLossCode {
     /// A Boolean feature has no stated body tool.
     DesignBooleanToolUnread,
     /// A stored solid is the one solid of the part, which no record joins to it.
-    /// Open item DI-55.
+    /// Open item DI-4565K.
     DesignStoredResultAssumed,
     /// A stored result names no body, because the part transfers no body of the
-    /// state right after it. Open item DI-55.
+    /// state right after it. Open item DI-4565K.
     DesignStoredResultUnlinked,
     /// Features that no stated set lists are members of the part's group.
     DesignFeaturesUngrouped,
@@ -390,46 +390,46 @@ pub(crate) enum CatiaLossCode {
     /// A compact sketch still holds a ConstraintDYS record that did not transfer.
     DesignSketchConstraintsUnstated,
     /// A limit kind other than a length is read as the last material, as a
-    /// selected element, or as the stored depth of a hole. Open item DI-44.
+    /// selected element, or as the stored depth of a hole. Open item DI-4565.
     DesignLimitKindAssumed,
     /// A limit of a kind with no reading transfers as its stored kind, and an
-    /// end without a limit as unread. Open item DI-44.
+    /// end without a limit as unread. Open item DI-4565.
     DesignLimitUnread,
     /// The size of an edge set of a fillet or a chamfer is not read in full, or
     /// a variable ribbon has the size of the constant one before it.
-    /// Open item DI-53.
+    /// Open item DI-4565I.
     DesignBlendSizeUnread,
     /// A feature transfers without operands, because reading its operand lists
     /// or operand records exceeded the read budget.
     DesignOperandsUnread,
     /// The sense of a partial turn, a direction along an element, a rotation, a
     /// translation, a draft angle, or a pattern direction is assumed. Open item
-    /// DI-45.
+    /// DI-4565A.
     DesignOperandSenseAssumed,
-    /// The side on which a wall thickness lies is assumed. Open item DI-45.
+    /// The side on which a wall thickness lies is assumed. Open item DI-4565A.
     DesignThicknessSideAssumed,
     /// A counterbore transfers by its stored diameter and depth, a counterdrill
     /// also by the angle of its cone, a countersink by the two values that its
     /// mode names, and a taper by half of its stored angle, without a link to
-    /// that angle. Open item DI-46.
+    /// that angle. Open item DI-4565B.
     DesignHoleRecessAssumed,
-    /// The recess of a hole has no reading. Open item DI-46.
+    /// The recess of a hole has no reading. Open item DI-4565B.
     DesignHoleRecessUnread,
     /// A thread has an assumed right-hand sense, and a thread feature starts at
-    /// its limit face. Open item DI-56.
+    /// its limit face. Open item DI-4565L.
     DesignThreadReadingAssumed,
     /// A stored mode number, a bend angle, or the role of a value of a
-    /// sheet-metal feature has an assumed reading. Open item DI-57.
+    /// sheet-metal feature has an assumed reading. Open item DI-4565M.
     DesignSheetMetalReadingAssumed,
     /// A selection of an edge or a face transfers without the stored limits
-    /// that select a part of it. Open item DI-48.
+    /// that select a part of it. Open item DI-4565D.
     DesignPickLimitsUnread,
     /// A face or a selection keeps its native name, because its stored name
-    /// has a part without a known meaning. Open item DI-49.
+    /// has a part without a known meaning. Open item DI-4565E.
     DesignNamesUnstated,
     /// The name of a face or of a selection leaves out a part of the stored
     /// name, or the name of a selection has a form with an assumed reading.
-    /// Open item DI-49.
+    /// Open item DI-4565E.
     DesignNameFormAssumed,
     /// A feature selects an element of another document, which stays native.
     DesignPickExternal,
@@ -437,21 +437,21 @@ pub(crate) enum CatiaLossCode {
     /// set is a current state without a transferred body.
     DesignResultUntransferred,
     /// An extract or a boundary has an assumed continuity of the elements that
-    /// extend its selection. Open item DI-54.
+    /// extend its selection. Open item DI-4565J.
     DesignPropagationAssumed,
     /// The definition or the position of a point, a plane, an axis system, or a
-    /// line has an assumed reading. Open item DI-50.
+    /// line has an assumed reading. Open item DI-4565F.
     DesignDatumDefinitionAssumed,
     /// Neither the definition of a point, a plane, an axis system, or a line,
     /// nor a sketch on it, nor its display, nor its stored geometry gives its
     /// position.
     DesignDatumUnplaced,
     /// The piece that a split surface keeps, or the side of an offset surface
-    /// or curve, is assumed. Open item DI-51.
+    /// or curve, is assumed. Open item DI-4565G.
     DesignSurfaceSideAssumed,
     /// A stored mode number, or the role of an element, transfers under an
     /// assumed reading.
-    /// Open item DI-52.
+    /// Open item DI-4565H.
     DesignSurfaceReadingAssumed,
     /// A stored material name has no reading, or its owner is not the part or a
     /// transferred body, or a named material lacks its stored density,
@@ -500,7 +500,7 @@ pub(crate) enum CatiaLossCode {
     /// is not read.
     ///
     /// The content is an edge attribute, a nonzero edge word, or a nonzero
-    /// face byte (E5-19). The references and the sense of the record are read,
+    /// face byte (E5-4565C). The references and the sense of the record are read,
     /// and the edge or face is transferred.
     TopologyE5RecordTailUnread,
     /// A transferred E5 result reaches a mode-5 support whose sample count is `u32le`.
@@ -514,10 +514,10 @@ pub(crate) enum CatiaLossCode {
     ///
     /// The support keeps its facet references. The edge takes its curve from
     /// its occurrence pcurve, and no parameter map is stated between the
-    /// facets (E5-18). The body is transferred.
+    /// facets (E5-4565B). The body is transferred.
     GeometryE5SupportProgramUnread,
     /// An early geometry stream holds a record whose class has no known field
-    /// layout in that stream form (E5-21), or bytes after its last readable
+    /// layout in that stream form (E5-4565E), or bytes after its last readable
     /// record that are not the stream trailer. The other records are read.
     GeometryE5EarlyRecordUnread,
     /// A transferred E5 result reaches a NURBS record in a form with an
@@ -538,7 +538,7 @@ pub(crate) enum CatiaLossCode {
     /// than five references, a class-`0xd6` result that is not a plane, a
     /// class-`0xd8` record with maximal limits wider than its section limits or
     /// with knots wider than its spine range, and a class-`0x98` or class-`0x9b`
-    /// p-curve (E5-20). The count is the number of faces and p-curves. The
+    /// p-curve (E5-4565D). The count is the number of faces and p-curves. The
     /// faces are transferred, and every edge end on them agrees with its
     /// shared vertex.
     GeometryE5FormAssumed,
@@ -600,7 +600,7 @@ pub(crate) enum CatiaLossCode {
     /// A connection between components of a product was not transferred.
     ///
     /// `docs/formats/catia.md` §3.7.9. Charged once with the number of
-    /// connections. The open remainder is CN-08.
+    /// connections. The open remainder is CN-4565B.
     AssemblyConstraintsNotTransferred,
     /// A transferred constraint names an attribute that this decode does not
     /// read.
@@ -613,19 +613,19 @@ pub(crate) enum CatiaLossCode {
     /// transfer.
     ///
     /// `docs/formats/catia.md` §3.7.6. Charged once with the number of
-    /// connections. The open remainder is CN-08.
+    /// connections. The open remainder is CN-4565B.
     AssemblyFeatureInputsNotTransferred,
     /// The relation of a constraint type is assumed.
     ///
     /// `docs/formats/catia.md` §3.7.7. Charged once with the number of
     /// constraints. The joint transfers with the stored type number. Open item
-    /// CN-13.
+    /// CN-4565G.
     AssemblyConstraintKindAssumed,
     /// The stored geometry of a picked element has no reading.
     ///
     /// `docs/formats/catia.md` §3.7.8. Charged once with the number of
     /// elements. The connector names the element without its geometry. The
-    /// open remainder is CN-08.
+    /// open remainder is CN-4565B.
     AssemblyConnectorGeometryUnread,
     /// The outward sense of a picked face is assumed.
     ///
@@ -641,13 +641,13 @@ pub(crate) enum CatiaLossCode {
     ///
     /// `docs/formats/catia.md` §7.4. Charged once with the number of colors. A
     /// color that its record passes to the content overrides the colors in the
-    /// content, and another one yields to them. Open item CN-09.
+    /// content, and another one yields to them. Open item CN-4565C.
     AssemblyComponentColorRankAssumed,
     /// The position of an instance inside a component transfers in the frame of
     /// the component.
     ///
     /// `docs/formats/catia.md` §3.7.4. Charged once with the number of
-    /// positions. Open item CN-10.
+    /// positions. Open item CN-4565D.
     AssemblyNestedPlacementAssumed,
     /// An instance inside a component states a position, a show state, or an
     /// activation state that does not transfer.
@@ -661,7 +661,7 @@ pub(crate) enum CatiaLossCode {
     /// product or of the bill of materials.
     ///
     /// `docs/formats/catia.md` §3.7.2. Charged once with the number of
-    /// instances. Open item CN-12.
+    /// instances. Open item CN-4565F.
     AssemblyActivationAssumed,
     /// A component instance of an older product stores no position.
     ///
@@ -697,7 +697,7 @@ pub(crate) enum CatiaLossCode {
     ///
     /// `docs/formats/catia.md` §5.4.2. The mesh is emitted.
     GeometryDisplayMeshDelimiterAssumed,
-    /// The curve of a standard edge misses its stored vertices (SN-52).
+    /// The curve of a standard edge misses its stored vertices (SN-4565F).
     ///
     /// The edge keeps the curve and states the miss as its tolerance, or keeps
     /// the curve without a parameter range.
@@ -710,7 +710,7 @@ pub(crate) enum CatiaLossCode {
     /// A surfacic visualization table admits no held display mesh.
     ///
     /// `docs/formats/catia.md` §5.4.4. The surfacic tessellation is omitted.
-    /// Open item SN-48 records the unread remainder.
+    /// Open item SN-4565C records the unread remainder.
     GeometryDisplayMeshSurfacicUnreadable,
 }
 }
