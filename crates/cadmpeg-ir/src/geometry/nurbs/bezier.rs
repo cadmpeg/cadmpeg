@@ -253,7 +253,11 @@ pub fn boundaries_within_resolution(
         1.0 / 3.0_f64.sqrt(),
     ]);
     let threshold = threshold.finish();
+    let coefficients = value!((0..=degree)
+        .map(|i| binomial(degree, i))
+        .collect::<Option<Vec<_>>>());
     for index in 0..=product_degree {
+        let divisor = value!(binomial(product_degree, index));
         let mut cross: [ExactSignedSum; 3] = std::array::from_fn(|_| ExactSignedSum::default());
         // A control pair contributes when its indices sum to the product index.
         for (first_index, first_control) in first.iter().enumerate() {
@@ -263,9 +267,7 @@ pub fn boundaries_within_resolution(
             let Some(second_control) = second.get(second_index) else {
                 continue;
             };
-            let coefficient = value!(binomial(degree, first_index))
-                * value!(binomial(degree, second_index))
-                / value!(binomial(product_degree, index));
+            let coefficient = coefficients[first_index] * coefficients[second_index] / divisor;
             if !coefficient.is_finite() {
                 return None;
             }

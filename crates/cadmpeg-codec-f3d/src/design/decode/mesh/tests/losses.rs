@@ -14,7 +14,7 @@ fn note(code: &str, message: &str) -> Vec<(String, String)> {
     vec![(code.to_owned(), message.to_owned())]
 }
 
-fn replace_frame(
+pub(super) fn replace_frame(
     graph: &mut SyntheticMeshGraph,
     type_guid: &str,
     entity_id: u64,

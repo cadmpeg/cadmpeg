@@ -83,9 +83,12 @@ fn payload_side_files(
         return Ok(Vec::new());
     }
     if property.type_name == EXACT_SHAPE_TYPE {
-        return Ok(crate::brep::direct_shape_entry(ctx, property)?
-            .into_iter()
-            .collect());
+        return match crate::brep::direct_shape_entry(ctx, property) {
+            Ok(entry) => Ok(entry.into_iter().collect()),
+            // The shape read names the carrier that it cannot read.
+            Err(error) if crate::brep::pipeline::costs_one_shape(&error) => Ok(Vec::new()),
+            Err(error) => Err(error),
+        };
     }
     Ok(crate::application_geometry::payload_entry(ctx, property)?
         .into_iter()

@@ -570,7 +570,10 @@ fn type_scalars_from_archive(
         std::mem::take(&mut walk.plane_face_refs),
         std::mem::take(&mut walk.known_tags),
     );
+    exact.insert_sweeps(&lane.id, std::mem::take(&mut walk.sweeps));
+    exact.insert_threads(&lane.id, std::mem::take(&mut walk.threads));
     exact.insert_end_specs(&lane.id, std::mem::take(&mut walk.end_specs));
+    exact.insert_starts(&lane.id, std::mem::take(&mut walk.starts));
     exact.insert_long_tags(&lane.id, std::mem::take(&mut walk.long_tags));
     exact.insert_walk_stop(&lane.id, walk.stop());
     if walk.status == crate::carchive::Status::End {

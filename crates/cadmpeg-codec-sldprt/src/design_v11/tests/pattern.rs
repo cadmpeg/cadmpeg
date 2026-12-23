@@ -268,7 +268,7 @@ fn the_segment_of_an_axis_line_is_the_built_reference_of_a_circular_axis() {
         axis_reference: Some(88),
         ..Stored::default()
     };
-    let dimensions = [("D1", "6"), ("D3", "360°")];
+    let dimensions = [("D1", "6"), ("D3", "360°"), ("D9", "2mm")];
     pattern("moCirPattern_c", &dimensions, stored, |pattern, _, _| {
         let PatternLayout::Circular(layout) = &pattern.layout else {
             panic!("the layout is circular");
@@ -344,6 +344,10 @@ fn a_full_turn_spreads_the_count_of_a_circular_pattern_over_the_turn() {
                 }
             );
             assert_eq!(pattern.instances, PatternInstances::Implicit(Vec::new()));
+            let options = pattern.native_options.iter().collect::<Vec<_>>();
+            assert!(matches!(options.as_slice(),
+                [(name, NativeOption::Angle(Dimension::Parameter(angle)))]
+                    if name.as_str() == "sldprt:D3" && *angle == parameter("D3")));
         },
     );
 }

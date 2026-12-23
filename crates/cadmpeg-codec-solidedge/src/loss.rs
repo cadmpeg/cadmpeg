@@ -65,6 +65,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureKindUnknown,
     FeaturePartCopyAssumed,
     FeaturePartCopyUnread,
+    FeatureBooleanTargetAssumed,
     FeatureRollbackUnread,
     FeatureFolderUnread,
     FeatureFolderNameUnread,
@@ -76,6 +77,8 @@ pub(crate) enum SolidEdgeLossCode {
     SketchPolynomialAssumed,
     SketchArcDirectionAssumed,
     SketchDeletedMemberAssumed,
+    SketchPatternProfileAssumed,
+    SketchPatternLinkNotTransferred,
     FeatureExtentUnread,
     FeatureRevolveSenseAssumed,
     FeatureProfileSideAssumed,
@@ -358,6 +361,10 @@ impl SolidEdgeLossCode {
             Self::FeaturePartCopyAssumed => {
                 ("feature.part-copy-assumed", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::FeatureBooleanTargetAssumed => (
+                "feature.boolean-target-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::FeaturePartCopyUnread => {
                 ("feature.part-copy-unread", LossTaxonomy::RecordNotTyped)
             }
@@ -571,6 +578,14 @@ impl SolidEdgeLossCode {
             Self::SketchEmptyMemberAssumed => (
                 "sketch.empty-member-assumed",
                 LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SketchPatternProfileAssumed => (
+                "sketch.pattern-profile-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SketchPatternLinkNotTransferred => (
+                "sketch.pattern-link-not-transferred",
+                LossTaxonomy::FeatureHistoryRetained,
             ),
             Self::SketchStandaloneAssumed => {
                 ("sketch.standalone-assumed", LossTaxonomy::DecodeDiagnostic)
