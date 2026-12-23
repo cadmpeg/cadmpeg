@@ -592,6 +592,34 @@ source = "spec"
 anchor = "| 300 | `u32` `0x10`, `u32` `0x80000000`, `u32` identifier of the plane |"
 
 [[record]]
+name = "pattern_profile"
+note = "The fixed part of a pattern profile with inline members. The repeated count, the curve entries and the frame follow the members."
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/pattern_profile.rs"
+section = "5.4"
+anchor = "A pattern profile with inline members starts with these fields:"
+size = 20
+
+[[record.gap]]
+offset = 0
+size = 12
+note = "§5.4 states no field before the member count."
+
+[[record.field]]
+name = "member_count"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | `u32` member count `n` |"
+
+[[record.field]]
+name = "first_member"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "| 16 | `n` `u32` member identifiers |"
+
+[[record]]
 name = "profile_2d"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
