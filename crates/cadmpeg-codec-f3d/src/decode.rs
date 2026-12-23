@@ -3053,7 +3053,7 @@ fn standalone(
         ctx,
         token,
         &mut decoded.ir,
-        &decoded.joints,
+        &mut decoded.joints,
         &operation_protected,
         &std::collections::BTreeMap::new(),
         &mut decoded.body.losses,

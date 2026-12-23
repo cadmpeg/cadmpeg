@@ -332,9 +332,9 @@ pub(crate) enum F3dLossCode {
     /// Rigid groups whose component has no path to each member: the member
     /// paths start at the scope's definition and the component is left out.
     AssemblyRigidGroupComponentOmitted,
-    /// Rigid groups that connect the origin of a component that several
-    /// occurrences place, where no single one of them holds other members: the
-    /// occurrence with the identity pose is assumed, or the origin is no anchor.
+    /// Rigid groups that connect the origin of a component whose occurrence is
+    /// open: several place it and no single one of them holds other members, or
+    /// none places it.
     AssemblyRigidGroupOriginUnplaced,
     /// Projected Design assembly joints whose motion record stores a
     /// suppression, a lock, or a light bulb that is off, which the assembly

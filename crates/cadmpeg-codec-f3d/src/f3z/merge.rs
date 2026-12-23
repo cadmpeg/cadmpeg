@@ -370,7 +370,7 @@ impl MergeSession<'_, '_> {
             self.ctx,
             self.session.token,
             parent_ir,
-            &self.joints,
+            &mut self.joints,
             &self.operation_protected,
             self.instance_scopes,
             &mut parent_report.losses,
@@ -3800,6 +3800,7 @@ mod tests {
     mod linked_members;
     mod occurrence;
     mod operation_poses;
+    mod rigid_groups;
     mod unplaced;
 
     use super::define_member;
