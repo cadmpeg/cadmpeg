@@ -2899,7 +2899,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Conflict.** None.
 
-**Note.** The decoder keeps both target groups in the native construction and projects a two-sided extent whose two terminations are unresolved.
+**Note.** The decoder states both targets as native options and projects a two-sided extent whose two terminations are unread.
 
 ### DR-172. Paired-locus dimension owner binding
 

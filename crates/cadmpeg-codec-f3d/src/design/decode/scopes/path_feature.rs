@@ -2,7 +2,8 @@
 //! Exact path-feature construction scopes.
 
 use super::fixed_parameters::{
-    referenced_revolve_angle_owner, to_object_revolve_owner, unique_revolve_angle_owner,
+    referenced_revolve_angle_owner, to_object_revolve_owner, two_sides_revolve_angle_owner,
+    unique_revolve_angle_owner,
 };
 use super::parameter_scope::parameter_scope_payload_length;
 use super::shared_frames::exact_fixed_scalar;
@@ -19,6 +20,7 @@ use crate::layout::marked_to_object_revolve_prologue as marked_to_object;
 use crate::layout::marker_one_revolve_prologue as revolve;
 use crate::layout::referenced_angle_revolve_prologue as referenced_revolve;
 use crate::layout::six_lane_sweep_controls as six_lane_sweep;
+use crate::layout::sketch_revolve_scope_frame as revolve_frame;
 use crate::layout::standard_loft_operation_prefix as standard_loft;
 use crate::layout::standard_sweep_prologue as standard_sweep;
 use crate::layout::three_flag_compact_loft_operation_prefix as three_flag_compact_loft;
@@ -41,6 +43,39 @@ use cadmpeg_core::decode::View;
 /// Byte length of a marked record reference: marker `1`, the u32 record
 /// index, and six zero bytes.
 const MARKED_REFERENCE_LEN: usize = 11;
+
+/// Growth of a marked `Revolve` frame where an optional reference slot holds a
+/// reference in place of its null byte.
+const FILLED_SLOT_GROWTH: usize = MARKED_REFERENCE_LEN - 1;
+
+/// Token-independent frame length of a marked `Revolve` scope that makes new
+/// bodies, less the node references of its result bodies after the first one.
+/// `filled_slots` optional reference slots before the node count hold a
+/// reference. Another scope keeps its frame length.
+fn one_body_frame_length(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+    filled_slots: usize,
+) -> Option<u64> {
+    let length = parameter_scope_payload_length(scope)?;
+    let further_nodes = || {
+        let start = usize::try_from(scope.byte_offset()).ok()?;
+        let operation = extrude_operation_at(bytes, start + revolve::OPERATION)?;
+        let count_at =
+            start + revolve_frame::RESULT_BODY_NODE_COUNT + filled_slots * FILLED_SLOT_GROWTH;
+        let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
+        let further = u64::try_from(count.checked_sub(1)?.checked_mul(MARKED_REFERENCE_LEN)?)
+            .ok()
+            .filter(|further| *further < length)?;
+        (operation == DesignExtrudeOperation::NewBody
+            && bytes.get(start + revolve::MARKER) == Some(&1)
+            && (0..count).all(|node| {
+                marked_record_reference(bytes, count_at + 4 + node * MARKED_REFERENCE_LEN).is_some()
+            }))
+        .then_some(further)
+    };
+    Some(length - further_nodes().unwrap_or(0))
+}
 
 /// Prologue spelling of a to-object `Revolve` scope.
 #[derive(Clone, Copy)]
@@ -72,7 +107,7 @@ fn two_sided_revolve_construction(
         (0, 1) => false,
         _ => return None,
     };
-    if parameter_scope_payload_length(scope) != Some(372)
+    if one_body_frame_length(bytes, scope, 1) != Some(372)
         || scope.reference_members().len() != 7
         || bytes.get(start + two_sided_revolve::MARKER) != Some(&1)
         || View::u32_le_at(bytes, start + two_sided_revolve::ZERO_VALUE) != Some(0)
@@ -97,10 +132,13 @@ fn two_sided_revolve_construction(
     let angle_record_index =
         marked_record_reference(bytes, start + two_sided_revolve::ANGLE_REFERENCE_MARKER)?;
     let angle = unique_revolve_angle_owner(scope, parameter_owners, Some(angle_record_index), 0)?;
-    let opposite =
-        unique_revolve_angle_owner(scope, parameter_owners, Some(opposite_record_index), 1)?;
+    let opposite = two_sides_revolve_angle_owner(scope, parameter_owners, opposite_record_index)?;
     // Symmetric mirrors one angle; both owners then hold the same value.
     if symmetric && angle.evaluated_value() != opposite.evaluated_value() {
+        return None;
+    }
+    // A negative side-two angle ends side two within the travel of side one.
+    if angle.evaluated_value().get() + opposite.evaluated_value().get() <= 0.0 {
         return None;
     }
     let operation_offset = start + two_sided_revolve::OPERATION;
@@ -116,7 +154,7 @@ fn two_sided_revolve_construction(
             opposite_angle: None,
             second_side: Some(path_features::DesignRevolveSecondSide {
                 symmetric,
-                angle: cadmpeg_ir::scalar::PositiveAngle::new(opposite.evaluated_value().get())?,
+                angle: cadmpeg_ir::scalar::NonZeroAngle::new(opposite.evaluated_value().get())?,
                 angle_record_index: opposite_record_index,
                 angle_offset: opposite.evaluated_value_offset(),
             }),
@@ -187,7 +225,8 @@ pub(super) fn referenced_revolve_reference_loss(
                 scope.id
             )));
     }
-    let length = parameter_scope_payload_length(scope)?;
+    let stored_length = parameter_scope_payload_length(scope)?;
+    let length = one_body_frame_length(bytes, scope, 0)?;
     construction.solid?;
     let operation = construction
         .operation_offset
@@ -204,7 +243,7 @@ pub(super) fn referenced_revolve_reference_loss(
         && usize::try_from(operation).ok() == Some(referenced_revolve::OPERATION)
     {
         return Some(crate::loss::F3dLossCode::FeatureRevolveLayoutAssumed.note(format!(
-            "Revolve scope {} reads its {length}-byte frame with the referenced-angle prefix and its exact angle-owner reference; the shorter frame is assumed to use the same operation, angle, and solid fields.",
+            "Revolve scope {} reads its {stored_length}-byte frame with the referenced-angle prefix and its exact angle-owner reference; the shorter frame is assumed to use the same operation, angle, and solid fields.",
             scope.id
         )));
     }
@@ -216,7 +255,7 @@ pub(super) fn referenced_revolve_reference_loss(
     };
     let target = tail_second_reference(bytes, scope)?;
     Some(crate::loss::F3dLossCode::FeatureRevolveLayoutAssumed.note(format!(
-        "Revolve scope {} stores a second tail reference with target {target} in its {length}-byte referenced-angle frame; the decoder reads the other fields at the {base_length}-byte offsets (DR-657).",
+        "Revolve scope {} stores a second tail reference with target {target} in its {stored_length}-byte referenced-angle frame; the decoder reads the other fields at the {base_length}-byte offsets (DR-657).",
         scope.id
     )))
 }
@@ -240,7 +279,7 @@ fn referenced_angle_revolve_construction(
         return None;
     }
     let (operation, project_axis, solid, zero_flags, angle_reference) = match (
-        parameter_scope_payload_length(scope)?,
+        one_body_frame_length(bytes, scope, 0)?,
         scope.reference_members().len(),
     ) {
         (length, count)
@@ -402,8 +441,14 @@ fn to_object_revolve_construction(
     if design_feature_family(&scope.kind())? != DesignFeatureFamily::Revolve {
         return None;
     }
+    // The side-one target reference fills one slot, and a side-two target
+    // reference another one.
+    let filled_slots = match bytes.get(start + marked_to_object::SIDE_TWO_TARGET) {
+        Some(1) => 2,
+        _ => 1,
+    };
     let (prologue, two_sided, boolean) = match (
-        parameter_scope_payload_length(scope)?,
+        one_body_frame_length(bytes, scope, filled_slots)?,
         scope.reference_members().len(),
     ) {
         (383, 8) => (ToObjectPrologue::Marked, false, false),
@@ -539,11 +584,12 @@ pub(super) fn marker_one_revolve_assumed_length(
 ) -> Option<u64> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let length = parameter_scope_payload_length(scope)?;
+    let one_body_length = one_body_frame_length(bytes, scope, 0)?;
     if matches!(
         design_feature_family(&scope.kind()),
         Some(DesignFeatureFamily::Revolve)
     ) && marker_one_revolve_prologue(bytes, scope, start)
-        && !matches!(length, 345 | 355 | 367 | 351)
+        && !matches!(one_body_length, 345 | 355 | 367 | 351)
         && !referenced_boolean_revolve_frame(length, scope.reference_members().len())
     {
         Some(length)

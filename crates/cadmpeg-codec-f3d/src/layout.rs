@@ -5321,6 +5321,18 @@ pub(crate) mod sketch_extrude_boolean_scope_frame {
     pub(crate) const OPERATION_FIELDS: usize = 28;
 }
 
+/// Byte offsets for the `sketch_revolve_scope_frame` record.
+///
+/// Spec §Records of a sketch-driven Revolve. Record length 287 B.
+///
+/// ```text
+/// Offsets are relative to the scope's primary indexed header. The feature item tail starts at offset 287.
+/// ```
+pub(crate) mod sketch_revolve_scope_frame {
+    /// Offset of `result_body_node_count` (`u32`, little-endian). Spec §Records of a sketch-driven Revolve.
+    pub(crate) const RESULT_BODY_NODE_COUNT: usize = 93;
+}
+
 /// Byte offsets for the `early_distance_extrude_absent_prefix` record.
 ///
 /// Spec §3.1. Record length 34 B.
