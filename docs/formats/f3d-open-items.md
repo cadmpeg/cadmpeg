@@ -1728,15 +1728,15 @@ The first closing reference run identifies a direct contained child by its local
 
 ### DR-4329. Owner of the feature kinds without a component readback
 
-**Question.** Is the component that the owner collection of a scope names the component of the feature for every scope kind?
+**Question.** Is the component that the owner collection of a scope names the component of the feature for every scope kind? In a Design stream that registers a component whose naming space has no context binding, does the root definition stand for the one bound component, and does the stored-frame group hold the bodies of the component without a binding?
 
-**Known.** `f3d.md` "Owner of a scope" gives the reference. The kinds `Arrange`, `As-built`, `Assemble`, `Base Feature`, `C-Pattern`, `Chamfer`, `CoilPrimitive`, `Combine`, `CopyPaste`, `CopyPasteBodies`, `CutPaste`, `CutPasteBodies`, `DeleteFace`, `Draft`, `Extrude`, `Fillet`, `GeometricRelationship`, `JointOrigin`, `Loft`, `Mirror`, `MotionLink`, `Move`, `OffsetFaces`, `Pipe`, `R-Pattern`, `RemoveBody`, `Revolve`, `Sketch`, `Split`, `Sweep`, `Thread` and `WorkPlane` have that component. The decoder applies the rule to every kind. For another kind, it charges `scope.owner-kind-assumed` where the last component stored before the scope is a different one, where an output body of the feature is not a body of that component, or where the history that the feature changes belongs to another component.
+**Known.** `f3d.md` "Owner of a scope" gives the reference. The kinds `Arrange`, `As-built`, `Assemble`, `Base Feature`, `C-Pattern`, `Chamfer`, `CoilPrimitive`, `Combine`, `CopyPaste`, `CopyPasteBodies`, `CutPaste`, `CutPasteBodies`, `DeleteFace`, `Draft`, `Extrude`, `Fillet`, `GeometricRelationship`, `JointOrigin`, `Loft`, `Mirror`, `MotionLink`, `Move`, `OffsetFaces`, `Pipe`, `R-Pattern`, `RemoveBody`, `Revolve`, `Sketch`, `Split`, `Sweep`, `Thread` and `WorkPlane` have that component. The decoder applies the rule to every kind. For another kind, it charges `scope.owner-kind-assumed` where the last component stored before the scope is a different one, where an output body of the feature is not a body of that component, or where the history that the feature changes belongs to another component. A component definition record can bind no component naming space, and its component can have no product definition.
 
-**Need.** The parent component of features of the other kinds, in designs where another component is stored last before the scope, holds the output bodies, or owns the history that the feature changes.
+**Need.** The parent component of features of the other kinds, in designs where another component is stored last before the scope, holds the output bodies, or owns the history that the feature changes. A design whose stream registers a component without a context binding, with the root component and the parent component of each feature and body.
 
 **Conflict.** None.
 
-**Note.** A scope whose owner collection has no context directly before it takes the last component stored before it, or the component that owns the bodies that it makes or changes, and charges `scope.owner-position-assumed`.
+**Note.** A scope whose owner collection has no context directly before it takes the last component stored before it, or the component that owns the bodies that it makes or changes, and charges `scope.owner-position-assumed`. A scope that names a component without a product definition takes the stored-frame group that holds every output body, and charges `scope.owner-unresolved`. A feature of the one bound component takes the root definition, and `assembly.component-naming-space-unbound` names that assumption.
 
 ### DR-110. Version-4 rigid-group member locators
 

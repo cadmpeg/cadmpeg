@@ -105,7 +105,9 @@ pub(crate) enum F3dLossCode {
     OperationPoseVersionAssumed,
     /// The pose of a table of an unsettled form that names containing occurrences is read in the root component frame, and the stored placement does not confirm it.
     OperationPoseFrameAssumed,
-    /// A scope namespace has no unique neutral product definition.
+    /// A scope namespace has no unique neutral product definition. The group of
+    /// fallback-owned bodies that holds every output body of the scope is assumed
+    /// to own its feature where the scope names a component without a definition.
     ScopeOwnerUnresolved,
     /// Scopes whose owner collection names no single component: their features
     /// take the last component stored before them, or the one that owns the
@@ -286,7 +288,8 @@ pub(crate) enum F3dLossCode {
     /// definition states.
     ComponentPropertiesUnplaced,
     /// Registered component entities with no context-UUID binding in this
-    /// document; their naming spaces are dropped.
+    /// document; their naming spaces are dropped, and the root definition is
+    /// assumed to stand for the one bound component of a stream.
     ComponentNamingSpaceUnbound,
     ComponentReferenceContextAssumed,
     /// An empty-path root frame has no decoded component-definition reference.

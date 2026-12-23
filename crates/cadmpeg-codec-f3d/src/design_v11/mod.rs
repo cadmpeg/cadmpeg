@@ -100,9 +100,8 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use self::records::Records;
 use crate::design::features;
-use crate::history::scope_graph::sole_component;
+use crate::history::scope_graph::bound_component;
 use crate::loss::F3dLossCode;
-use crate::records::entity_header::SegmentType;
 use crate::records::feature::derived_base::derived_base_result_scopes;
 use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::DesignParameterScope;
@@ -455,7 +454,6 @@ pub(crate) fn project_with_states(
             let owner = owning_definition(
                 &ir.model.product_definitions,
                 &records.design_component_naming_spaces,
-                &records.design_types,
                 feature.scope,
             )?;
             Some((feature.id.clone(), owner))
@@ -465,7 +463,6 @@ pub(crate) fn project_with_states(
         scope_records,
         &records.design_body_bindings,
         &records.design_component_naming_spaces,
-        &records.design_types,
         &ir.model.product_definitions,
     );
     // Joint projection needs the component assignments before parameter
@@ -1345,7 +1342,6 @@ fn joint_inputs<'a>(
                     owner: owning_definition(
                         &model.product_definitions,
                         &records.design_component_naming_spaces,
-                        &records.design_types,
                         scope,
                     )
                     .and_then(|owner| {
@@ -1423,7 +1419,6 @@ fn unstated_components<'a>(
     scopes: &'a [crate::records::feature::scope::DesignParameterScope],
     bindings: &[crate::records::bodies::DesignBodyBinding],
     naming_spaces: &[DesignComponentNamingSpace],
-    types: &[SegmentType],
     definitions: &[ProductDefinition],
 ) -> BTreeSet<&'a str> {
     scopes
@@ -1435,7 +1430,7 @@ fn unstated_components<'a>(
             )
         })
         .filter(|scope| {
-            !owning_definition(definitions, naming_spaces, types, scope).is_some_and(|owner| {
+            !owning_definition(definitions, naming_spaces, scope).is_some_and(|owner| {
                 bound_base_bodies(scope, bindings)
                     .is_some_and(|bodies| held_by(&bodies, &owner, definitions))
             })
@@ -1672,12 +1667,12 @@ fn host<T>(scopes: &BTreeMap<String, T>, placers: &Placers, prefix: &str) -> Str
 
 /// The definition of `definitions` that the feature of `scope` belongs to. The
 /// definition of a document holds what its root component holds where the two
-/// are one definition: a document whose Design stream registers one component.
-/// Another root document names no component.
+/// are one definition: a document whose Design stream binds the naming space of
+/// one component. `ComponentNamingSpaceUnbound` names the assumption where the
+/// stream registers another component. Another root document names no component.
 fn owning_definition(
     definitions: &[ProductDefinition],
     naming_spaces: &[DesignComponentNamingSpace],
-    types: &[SegmentType],
     scope: &DesignParameterScope,
 ) -> Option<ProductDefinitionId> {
     let prefix = crate::ids::document_prefix(crate::ids::native_stream(&scope.id)?);
@@ -1688,7 +1683,7 @@ fn owning_definition(
             .then(|| id.clone())
             .or_else(|| scope_definition(definitions, prefix)),
         DesignScopeOwner::Document
-            if prefix.is_empty() && sole_component(naming_spaces, types, &scope.id).is_none() =>
+            if prefix.is_empty() && bound_component(naming_spaces, &scope.id).is_none() =>
         {
             None
         }

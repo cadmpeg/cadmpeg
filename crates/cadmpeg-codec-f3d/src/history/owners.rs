@@ -306,7 +306,7 @@ pub(crate) fn attach(
             .owner_record_index()
             .and_then(|owner| owners.get(&(native_stream(&record.id), owner)))
             .map_or(record.record_index, |owner| owner.scope_record_index());
-        resolve(native, &sources, losses, &record.id, record_index);
+        resolve(native, &sources, losses, &record.id, record_index, None);
     }
     Ok(())
 }
@@ -443,11 +443,23 @@ fn read(
         .iter()
         .map(|feature| feature.scope)
         .collect::<BTreeSet<_>>();
+    let groups = features
+        .iter()
+        .filter_map(|feature| Some((feature.scope, stored_frame_group(native, sources, feature)?)))
+        .collect::<HashMap<_, _>>();
     let mut owners = timeline
         .into_iter()
         .map(|position| {
             let scope = &native.design_parameter_scopes[position];
-            let owner = resolve(native, sources, losses, &scope.id, scope.record_index);
+            let group = groups.get(&position).copied();
+            let owner = resolve(
+                native,
+                sources,
+                losses,
+                &scope.id,
+                scope.record_index,
+                group,
+            );
             (position, owner)
         })
         .collect::<HashMap<_, _>>();
@@ -822,14 +834,44 @@ fn is_joint_scope(native: &F3dNative, id: &str) -> bool {
         .any(|scope| scope.id == id && component_context::is_joint(scope))
 }
 
+/// The group of fallback-owned bodies that holds every output body of `feature`,
+/// where the scope names a component definition record without a naming space and
+/// is no joint or rigid group. The body that an `UnStitch` consumes takes no part.
+fn stored_frame_group<'a>(
+    native: &F3dNative,
+    sources: &Sources<'a>,
+    feature: &Owned,
+) -> Option<&'a ProductDefinitionId> {
+    let scope = &native.design_parameter_scopes[feature.scope];
+    let unbound = matches!(
+        sources.components.get(&scope.id),
+        Some(StoredOwner::Unbound(_))
+    );
+    if !unbound || feature.outputs.is_empty() || component_context::is_joint(scope) {
+        return None;
+    }
+    sources
+        .definitions
+        .iter()
+        .filter(|definition| crate::ids::is_stored_frame_group(&definition.id))
+        .find(|definition| {
+            feature.outputs.iter().all(|body| {
+                feature.consumed.as_ref() == Some(body) || definition.bodies.contains(body)
+            })
+        })
+        .map(|definition| &definition.id)
+}
+
 /// The definition of the component definition record `record`, which binds no
-/// naming space, as the owner of the scope `id`.
+/// naming space, as the owner of the scope `id`; without one, the assumed
+/// `group`.
 fn unbound_owner(
     native: &F3dNative,
     sources: &Sources<'_>,
     losses: &mut Vec<LossNote>,
     id: &str,
     record: u32,
+    group: Option<&ProductDefinitionId>,
 ) -> Option<ProductDefinitionId> {
     let owner = native_stream(id)
         .map(|stream| crate::ids::neutral_component_record_id(stream, u64::from(record)))
@@ -840,28 +882,33 @@ fn unbound_owner(
                 .any(|definition| definition.id == *owner)
         });
     if owner.is_none() {
-        let reading = if is_joint_scope(native, id) {
+        let reading = if let Some(group) = group {
+            format!("The stored-frame group {group} that holds every output body is assumed to own its feature.")
+        } else if is_joint_scope(native, id) {
             "A connector without an occurrence path is read in the definition of the design."
+                .to_owned()
         } else {
-            "Its feature leaves the component out, except a Sketch feature whose sketch a collection lists."
+            "Its feature leaves the component out, except a Sketch feature whose sketch a collection lists.".to_owned()
         };
         losses.push(F3dLossCode::ScopeOwnerUnresolved.note(format!(
             "Scope {id} product ownership unresolved: its owner collection names the component definition record {record}, which has no component naming space and no product definition. {reading}"
         )));
     }
-    owner
+    owner.or_else(|| group.cloned())
 }
 
 /// The definition that owns the record `record_index` named `id`: for a scope,
 /// that of the component whose owner collection lists it. For another record,
 /// and for a scope that names none and is no joint or rigid group, it is that of
-/// the last component stored before the record.
+/// the last component stored before the record. `group` is the owner that a scope
+/// takes where the component that it names has no definition.
 fn resolve(
     native: &F3dNative,
     sources: &Sources<'_>,
     losses: &mut Vec<LossNote>,
     id: &str,
     record_index: u32,
+    group: Option<&ProductDefinitionId>,
 ) -> Option<ProductDefinitionId> {
     let namespace = ScopeHistoryGraph::component_namespace_at(
         id,
@@ -876,7 +923,7 @@ fn resolve(
         (
             Some(StoredOwner::Unbound(record)),
             Some(ComponentHistoryNamespace::Component(_)) | None,
-        ) => return unbound_owner(native, sources, losses, id, *record),
+        ) => return unbound_owner(native, sources, losses, id, *record, group),
         (
             Some(StoredOwner::Unnamed),
             position @ (Some(ComponentHistoryNamespace::Component(_)) | None),

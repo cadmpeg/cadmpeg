@@ -434,6 +434,65 @@ fn a_feature_of_a_component_without_a_naming_space_does_not_take_the_bound_one()
     }
 }
 
+/// A feature that names a component without a naming space and without a
+/// definition takes the stored-frame group that holds every output body. The
+/// bodies of a bound component do not give it an owner, and neither does a joint
+/// follow the group.
+#[test]
+fn a_feature_of_a_component_without_a_definition_takes_the_group_of_its_outputs() {
+    let bound = definition(&space(10, "11111111-1111-1111-1111-111111111111")).id;
+    let grouped = |id: String| ProductDefinitionId::mint(id).unwrap();
+    let stream = grouped("f3d:Design/BulkStream.dat:product-definition#stored-frame".into());
+    let component = grouped(format!("{bound}/stored-frame"));
+    let unresolved = F3dLossCode::ScopeOwnerUnresolved;
+    let settled = vec![unresolved.kind()];
+    let open = vec![unresolved.kind(), F3dLossCode::ScopeOwnerKindAssumed.kind()];
+    for (kind, group, holders, owner, codes) in [
+        (DesignFeatureKind::Extrude, &stream, [1, 1], true, &settled),
+        (
+            DesignFeatureKind::Extrude,
+            &component,
+            [1, 1],
+            true,
+            &settled,
+        ),
+        (DesignFeatureKind::Web, &stream, [1, 1], true, &open),
+        (DesignFeatureKind::Extrude, &stream, [0, 0], false, &settled),
+        (DesignFeatureKind::Extrude, &stream, [0, 1], false, &settled),
+        (
+            DesignFeatureKind::Assemble,
+            &stream,
+            [1, 1],
+            false,
+            &settled,
+        ),
+    ] {
+        let mut document = partly_bound(kind.clone());
+        for id in [&bound, group] {
+            let mut definition = definition(&space(10, "11111111-1111-1111-1111-111111111111"));
+            definition.id = id.clone();
+            document.definitions.push(definition);
+        }
+        let outputs = ["a", "b"].map(body);
+        for (output, holder) in outputs.iter().zip(holders) {
+            document.definitions[holder].bodies.push(output.clone());
+        }
+        document.scope(20).output_bodies = outputs.to_vec();
+        let id = document.scope(20).id.clone();
+        document.components.insert(id, StoredOwner::Unbound(31));
+        let (owned, losses) = document.read();
+        let case = format!("{kind:?} {group} {holders:?}");
+        assert_eq!(owned[0].owner.as_ref(), owner.then_some(group), "{case}");
+        assert_eq!(owned[0].outputs, outputs, "{case}");
+        assert_eq!(crate::test_support::loss_codes(&losses), *codes, "{case}");
+        assert_eq!(
+            losses[0].message.contains("is assumed to own its feature"),
+            owner,
+            "{case}"
+        );
+    }
+}
+
 /// A definition record without a naming space is told apart from an owner
 /// collection that names no component, unless a naming space of the stream has no
 /// known definition record.

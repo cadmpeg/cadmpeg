@@ -14,11 +14,10 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::records::recipes::DesignComponentNamingSpace;
 use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 
-/// The component of `naming_spaces` in the stream of the scope `id`, where the
-/// stream registers no other component in `types`.
-pub(crate) fn sole_component(
+/// The component of `naming_spaces` in the stream of the scope `id`, where all
+/// are those of one component.
+pub(crate) fn bound_component(
     naming_spaces: &[DesignComponentNamingSpace],
-    types: &[SegmentType],
     id: &str,
 ) -> Option<u64> {
     let mut components = naming_spaces
@@ -26,9 +25,20 @@ pub(crate) fn sole_component(
         .filter(|space| native_stream(&space.id) == native_stream(id))
         .map(|space| space.component_record_index);
     let first = components.next()?;
-    (components.all(|component| component == first)
-        && !registers_other_component(types, native_stream(id)?, first))
-    .then_some(first)
+    components
+        .all(|component| component == first)
+        .then_some(first)
+}
+
+/// The bound component of the stream of the scope `id`, where the stream
+/// registers no other component in `types`.
+pub(crate) fn sole_component(
+    naming_spaces: &[DesignComponentNamingSpace],
+    types: &[SegmentType],
+    id: &str,
+) -> Option<u64> {
+    let component = bound_component(naming_spaces, id)?;
+    (!registers_other_component(types, native_stream(id)?, component)).then_some(component)
 }
 
 /// Result of following one scope's preceding state through internal scopes.
