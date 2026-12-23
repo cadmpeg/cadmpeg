@@ -23,16 +23,6 @@ pub(crate) fn object_ref(bytes: &[u8], position: &mut usize, extended: bool) -> 
     Some(value)
 }
 
-/// Reads a compact unsigned integer at `*position`, advancing past it.
-///
-/// See [`Cursor::compact_uint`] for the encoding.
-pub(crate) fn compact_uint(bytes: &[u8], position: &mut usize) -> Option<u32> {
-    let mut cursor = Cursor::new_at(bytes, *position)?;
-    let value = cursor.compact_uint()?;
-    *position = cursor.position();
-    Some(value)
-}
-
 /// Reads a count-prefixed reference list: a lead byte `0x80 + count` followed
 /// by `count` reference tokens of the given `extended` dialect.
 ///

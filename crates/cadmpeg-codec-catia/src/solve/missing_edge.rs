@@ -325,35 +325,21 @@ pub(crate) fn edge_port_identities(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Option<Vec<[u32; 2]>>, CodecError> {
-    if let Some(identities) = standard_edge_port_identities(ctx, bytes, false)? {
-        Ok(Some(identities))
-    } else {
-        Ok(fbb_edge_port_identities(bytes, false))
-    }
+    solver_ports(ctx, bytes, false)
 }
 
-/// Select endpoint identities from every row's terminal handles in the
-/// file-global trim-handle namespace.
-fn global_edge_port_identities(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-) -> Result<Option<Vec<[u32; 2]>>, CodecError> {
-    if let Some(identities) = standard_edge_port_identities(ctx, bytes, true)? {
-        Ok(Some(identities))
-    } else {
-        Ok(fbb_edge_port_identities(bytes, true))
-    }
-}
-
+/// Select endpoint identities for the topology solver. `global` reads every
+/// row's terminal handles in the file-global trim-handle namespace; otherwise
+/// the selection is conservative.
 pub(super) fn solver_ports(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     global: bool,
 ) -> Result<Option<Vec<[u32; 2]>>, CodecError> {
-    if global {
-        global_edge_port_identities(ctx, bytes)
+    if let Some(identities) = standard_edge_port_identities(ctx, bytes, global)? {
+        Ok(Some(identities))
     } else {
-        edge_port_identities(ctx, bytes)
+        Ok(fbb_edge_port_identities(bytes, global))
     }
 }
 
@@ -430,7 +416,7 @@ impl StandardMeshCache {
             return Ok(cached.clone());
         }
         let computed = match self.analysis(ctx, bytes)? {
-            Some(analysis) => match global_edge_port_identities(ctx, bytes)? {
+            Some(analysis) => match solver_ports(ctx, bytes, true)? {
                 Some(local_ports) => mesh_edge_ports(analysis, &local_ports)?,
                 None => None,
             },
@@ -1507,8 +1493,13 @@ pub(crate) fn resolve_standard_duplicate_edge_faces(
         return Ok(None);
     };
     let face_count = face_run.face_count();
-    let context =
-        StandardMeshBoundaryContext::parse_with_cache(ctx, bytes, serialized, Some(cache))?;
+    let context = StandardMeshBoundaryContext::parse_ports_with_cache(
+        ctx,
+        bytes,
+        serialized,
+        false,
+        Some(cache),
+    )?;
     unique_duplicate_face_assignment(serialized, allowed_faces, face_count, |assignment| {
         if let Some(base) = context.as_ref() {
             let Some(context) = base.with_edge_faces(ctx, assignment)? else {
@@ -1516,10 +1507,14 @@ pub(crate) fn resolve_standard_duplicate_edge_faces(
             };
             Ok(standard_mesh_boundary_assignments_from_context(ctx, &context, None)?.is_some())
         } else {
-            Ok(
-                standard_mesh_boundary_assignments_with_cache(ctx, bytes, assignment, None, cache)?
-                    .is_some(),
-            )
+            Ok(standard_mesh_boundary_assignments_with_cache(
+                ctx,
+                bytes,
+                assignment,
+                None,
+                Some(cache),
+            )?
+            .is_some())
         }
     })
 }
@@ -1600,21 +1595,13 @@ pub(super) struct StandardMeshBoundaryContext {
 }
 
 impl StandardMeshBoundaryContext {
+    #[cfg(test)]
     fn parse(
         ctx: &DecodeContext<'_>,
         bytes: &[u8],
         edge_faces: &[[usize; 2]],
     ) -> Result<Option<Self>, CodecError> {
         Self::parse_ports_with_cache(ctx, bytes, edge_faces, false, None)
-    }
-
-    fn parse_with_cache(
-        ctx: &DecodeContext<'_>,
-        bytes: &[u8],
-        edge_faces: &[[usize; 2]],
-        cache: Option<&StandardMeshCache>,
-    ) -> Result<Option<Self>, CodecError> {
-        Self::parse_ports_with_cache(ctx, bytes, edge_faces, false, cache)
     }
 
     pub(super) fn parse_ports_with_cache(
@@ -3039,7 +3026,7 @@ fn standard_mesh_missing_edge_assignments_with_cache(
     cache: Option<&StandardMeshCache>,
 ) -> Result<Option<Vec<Vec<Vec<MeshEdgePlacementCandidate>>>>, CodecError> {
     let Some(context) =
-        StandardMeshBoundaryContext::parse_with_cache(ctx, bytes, edge_faces, cache)?
+        StandardMeshBoundaryContext::parse_ports_with_cache(ctx, bytes, edge_faces, false, cache)?
     else {
         return Ok(None);
     };
@@ -3099,10 +3086,7 @@ pub(crate) fn standard_mesh_boundary_assignments(
     edge_faces: &[[usize; 2]],
     edge_candidates: Option<&[Vec<[usize; 2]>]>,
 ) -> Result<Option<Vec<Vec<MeshFaceBoundaryAssignment>>>, CodecError> {
-    let Some(context) = StandardMeshBoundaryContext::parse(ctx, bytes, edge_faces)? else {
-        return Ok(None);
-    };
-    standard_mesh_boundary_assignments_from_context(ctx, &context, edge_candidates)
+    standard_mesh_boundary_assignments_with_cache(ctx, bytes, edge_faces, edge_candidates, None)
 }
 
 fn standard_mesh_boundary_assignments_with_cache(
@@ -3110,10 +3094,10 @@ fn standard_mesh_boundary_assignments_with_cache(
     bytes: &[u8],
     edge_faces: &[[usize; 2]],
     edge_candidates: Option<&[Vec<[usize; 2]>]>,
-    cache: &StandardMeshCache,
+    cache: Option<&StandardMeshCache>,
 ) -> Result<Option<Vec<Vec<MeshFaceBoundaryAssignment>>>, CodecError> {
     let Some(context) =
-        StandardMeshBoundaryContext::parse_with_cache(ctx, bytes, edge_faces, Some(cache))?
+        StandardMeshBoundaryContext::parse_ports_with_cache(ctx, bytes, edge_faces, false, cache)?
     else {
         return Ok(None);
     };
@@ -3500,7 +3484,7 @@ pub(crate) fn standard_mesh_prune_endpoint_candidates_with_cache(
     }
     let mut candidates = edge_candidates.to_vec();
     let Some(mut faces) =
-        standard_mesh_boundary_assignments_with_cache(ctx, bytes, edge_faces, None, cache)?
+        standard_mesh_boundary_assignments_with_cache(ctx, bytes, edge_faces, None, Some(cache))?
     else {
         return Ok(None);
     };

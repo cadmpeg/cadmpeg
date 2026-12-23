@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{components, identity, plans, SheetLine};
+use super::{components, plans, SheetLine};
 use crate::decode::ModelingGraphScope;
 use crate::native::CatiaNative;
+use crate::wire::source_frame::identity;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::Point2;
 

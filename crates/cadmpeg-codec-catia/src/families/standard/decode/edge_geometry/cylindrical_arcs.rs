@@ -1871,11 +1871,13 @@ fn circle_bounds_gaps(
     let r = circle.radius().get();
     let reference = *circle.frame().reference().as_raw();
     let tangent = circle.frame().axis().as_raw().cross(reference);
-    bounds.iter().fold((0.0_f64, 0.0_f64), |(raw, adm), b| {
-        let (r_gap, a_gap) =
-            arc_bounds::branch_bounds_gap(center, reference.scale(r), tangent.scale(r), ordered, b);
-        (raw.max(r_gap), adm.max(a_gap))
-    })
+    arc_bounds::branch_bounds_gaps(
+        center,
+        reference.scale(r),
+        tangent.scale(r),
+        ordered,
+        bounds,
+    )
 }
 
 fn circle_bounds_excess(
@@ -1896,10 +1898,7 @@ fn ellipse_bounds_gaps(
     let tangent = ellipse.frame().axis().as_raw().cross(reference);
     let cosine = reference.scale(ellipse.major_radius().get());
     let sine = tangent.scale(ellipse.minor_radius().get());
-    bounds.iter().fold((0.0_f64, 0.0_f64), |(raw, adm), b| {
-        let (r_gap, a_gap) = arc_bounds::branch_bounds_gap(center, cosine, sine, ordered, b);
-        (raw.max(r_gap), adm.max(a_gap))
-    })
+    arc_bounds::branch_bounds_gaps(center, cosine, sine, ordered, bounds)
 }
 
 fn ellipse_bounds_excess(
@@ -2300,20 +2299,25 @@ fn same_distinct_unordered_pair(a: [Point3; 2], b: [Point3; 2]) -> bool {
         || (a[0].distance(b[1]) <= tol && a[1].distance(b[0]) <= tol)
 }
 
+/// The angle on `target` that faces the midpoint of `range` on `known`.
+fn facing_angle(known: &CircleCurve, range: [f64; 2], target: &CircleCurve) -> f64 {
+    let mid_angle = range[0].midpoint(range[1]);
+    let known_ref = *known.frame().reference().as_raw();
+    let known_tan = known.frame().axis().as_raw().cross(known_ref);
+    let mid_dir = known_ref.scale(mid_angle.cos()) + known_tan.scale(mid_angle.sin());
+
+    let target_ref = *target.frame().reference().as_raw();
+    let target_tan = target.frame().axis().as_raw().cross(target_ref);
+    mid_dir.dot(target_tan).atan2(mid_dir.dot(target_ref))
+}
+
 fn circles_overlap_same_arc(
     c0: &CircleCurve,
     r0: [f64; 2],
     c1: &CircleCurve,
     r1: [f64; 2],
 ) -> bool {
-    let mid0 = r0[0].midpoint(r0[1]);
-    let ref0 = *c0.frame().reference().as_raw();
-    let tan0 = c0.frame().axis().as_raw().cross(ref0);
-    let mid_dir0 = ref0.scale(mid0.cos()) + tan0.scale(mid0.sin());
-
-    let ref1 = *c1.frame().reference().as_raw();
-    let tan1 = c1.frame().axis().as_raw().cross(ref1);
-    let theta1 = mid_dir0.dot(tan1).atan2(mid_dir0.dot(ref1));
+    let theta1 = facing_angle(c0, r0, c1);
     theta1.is_finite() && angle_strictly_in_periodic_arc(theta1, r1)
 }
 
@@ -2323,15 +2327,8 @@ fn complementary_circle_range(
     target: &CircleCurve,
     target_ends: [Point3; 2],
 ) -> Option<[f64; 2]> {
-    let mid_angle = known_range[0].midpoint(known_range[1]);
-    let known_ref = *known.frame().reference().as_raw();
-    let known_tan = known.frame().axis().as_raw().cross(known_ref);
-    let mid_dir = known_ref.scale(mid_angle.cos()) + known_tan.scale(mid_angle.sin());
-
     let (pos, neg) = circle_directed_arcs(target, target_ends)?;
-    let target_ref = *target.frame().reference().as_raw();
-    let target_tan = target.frame().axis().as_raw().cross(target_ref);
-    let mid_theta = mid_dir.dot(target_tan).atan2(mid_dir.dot(target_ref));
+    let mid_theta = facing_angle(known, known_range, target);
     if !mid_theta.is_finite() {
         return None;
     }
@@ -2361,10 +2358,7 @@ fn unambiguous_box_circle_range(
     let sine = tangent.scale(radius);
 
     let max_gap = |ordered: [f64; 2]| -> (f64, f64) {
-        bounds.iter().fold((0.0_f64, 0.0_f64), |(raw, adm), b| {
-            let (r, a) = arc_bounds::branch_bounds_gap(center, cosine, sine, ordered, b);
-            (raw.max(r), adm.max(a))
-        })
+        arc_bounds::branch_bounds_gaps(center, cosine, sine, ordered, bounds)
     };
     let (pos_gap, pos_admitted) = max_gap(pos);
     let (neg_gap, neg_admitted) = max_gap([neg[1], neg[0]]);

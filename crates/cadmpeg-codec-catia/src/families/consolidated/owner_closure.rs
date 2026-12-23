@@ -290,25 +290,10 @@ fn owner_reference<'a>(
     value: u32,
     encoding: AllocationReferenceEncoding,
 ) -> Option<&'a ConsolidatedRecord> {
-    match encoding {
-        AllocationReferenceEncoding::BackwardDistance | AllocationReferenceEncoding::WidthCoded => {
-            journal.resolve_weighted_distance(origin, value)
-        }
-        AllocationReferenceEncoding::OwnedChild
-        | AllocationReferenceEncoding::TaggedU8
-        | AllocationReferenceEncoding::TaggedU16
-        | AllocationReferenceEncoding::TaggedU24 => journal.resolve_address(
-            origin,
-            journal
-                .address(origin)?
-                .checked_add(u64::from(value))?
-                .checked_add(1)?,
-        ),
-        AllocationReferenceEncoding::Selector2 => None,
-    }
+    journal.resolve_reference_with_tagged_child(origin, AllocationReference { value, encoding })
 }
 
-fn surface_carrier(record: &ConsolidatedRecord) -> bool {
+pub(in crate::families) fn surface_carrier(record: &ConsolidatedRecord) -> bool {
     matches!(
         (record.family(), record.class()),
         (ConsolidatedFamily::A, 0x32 | 0x34)

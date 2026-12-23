@@ -205,24 +205,10 @@ pub(crate) fn parse_standard(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Option<StandardTopologyDraft>, CodecError> {
-    let Some(face_run) = selected_standard_run(ctx, bytes)? else {
+    let Some(spine) = EdgeSpine::selected(ctx, bytes)? else {
         return Ok(None);
     };
-    let face_start = face_run.face_start();
-    let face_count = face_run.face_count();
-    let after_faces = face_run.after_faces();
-    let Some((edge_rows, vertex_header, handle_width)) =
-        parse_standard_edge_tables_with_width(bytes, after_faces)
-    else {
-        return Ok(None);
-    };
-    let Some(vertex_points) = parse_vertex_table(bytes, vertex_header) else {
-        return Ok(None);
-    };
-    let Some(trims) = parse_trim_chain(bytes, face_start, face_count, handle_width) else {
-        return Ok(None);
-    };
-    reconstruct(ctx, edge_rows, vertex_points, &trims)
+    reconstruct_from_trims(ctx, bytes, spine)
 }
 
 /// Reconstruct regular-motif standard topology by replaying the trim packet's
@@ -236,20 +222,17 @@ pub(super) fn parse_standard_motif(
     edge_faces: &[[usize; 2]],
     circle_anchors: &[Option<[usize; 2]>],
 ) -> Result<Option<StandardTopologyDraft>, CodecError> {
-    let Some(face_run) = selected_standard_run(ctx, bytes)? else {
+    let Some(EdgeSpine {
+        face_run,
+        edge_rows,
+        vertex_points,
+        handle_width,
+    }) = EdgeSpine::selected(ctx, bytes)?
+    else {
         return Ok(None);
     };
     let face_start = face_run.face_start();
     let face_count = face_run.face_count();
-    let after_faces = face_run.after_faces();
-    let Some((edge_rows, vertex_header, handle_width)) =
-        parse_standard_edge_tables_with_width(bytes, after_faces)
-    else {
-        return Ok(None);
-    };
-    let Some(vertex_points) = parse_vertex_table(bytes, vertex_header) else {
-        return Ok(None);
-    };
     if edge_rows.len() != edge_faces.len() || edge_rows.len() != circle_anchors.len() {
         return Ok(None);
     }
@@ -309,34 +292,14 @@ pub(super) fn parse_standard_endpoints_with_edge_classes(
     edge_points: &[[usize; 2]],
     edge_classes: Option<&[usize]>,
 ) -> Result<Option<StandardTopologyDraft>, CodecError> {
-    let Some(face_run) = selected_standard_run(ctx, bytes)? else {
+    let Some(spine) = EdgeSpine::selected(ctx, bytes)? else {
         return Ok(None);
     };
-    let face_count = face_run.face_count();
-    let after_faces = face_run.after_faces();
-    let Some((edge_rows, vertex_header)) = parse_standard_edge_tables(bytes, after_faces) else {
-        return Ok(None);
-    };
-    let Some(vertex_points) = parse_vertex_table(bytes, vertex_header) else {
-        return Ok(None);
-    };
-    if edge_rows.len() != edge_faces.len()
-        || edge_rows.len() != edge_points.len()
-        || edge_classes.is_some_and(|classes| classes.len() != edge_rows.len())
-        || edge_points
-            .iter()
-            .flatten()
-            .any(|point| *point >= vertex_points.len())
-    {
-        return Ok(None);
-    }
-    reconstruct_incidence_with_edge_classes_and_mesh(
+    reconstruct_exact_endpoints(
         ctx,
-        edge_rows,
-        vertex_points,
+        spine,
         edge_faces,
         edge_points,
-        face_count,
         StandardIncidenceSearch {
             budget: topology_budget,
             edge_classes,
@@ -468,77 +431,29 @@ pub(super) fn prune_edge_candidates_by_port_domains_with_deferred(
 /// geometrically valid endpoint pairs. Candidate pairs and edge rows use their
 /// serialized order as the stable gauge when equivalent assignments permute
 /// indistinguishable line rows. The selected assignment must close every face
-/// cycle and satisfy radial orientation. Search charges the supplied topology
-/// phase budget.
+/// cycle and satisfy radial orientation. `edge_ports`, when present, enforces
+/// the serialized endpoint-port equality quotient during search. Search charges
+/// the supplied topology phase budget.
 pub(super) fn parse_standard_endpoint_candidates(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
     edge_faces: &[[usize; 2]],
     edge_candidates: &[Vec<[usize; 2]>],
+    edge_ports: Option<&[[u32; 2]]>,
     budget: &WorkBudget,
 ) -> Result<Option<StandardTopologyDraft>, cadmpeg_core::CodecError> {
-    let Some(face_run) = selected_standard_run(ctx, bytes)? else {
-        return Ok(None);
-    };
-    let face_count = face_run.face_count();
-    let after_faces = face_run.after_faces();
-    let Some((edge_rows, vertex_header)) = parse_standard_edge_tables(bytes, after_faces) else {
-        return Ok(None);
-    };
-    let Some(vertex_points) = parse_vertex_table(bytes, vertex_header) else {
+    let Some(EdgeSpine {
+        face_run,
+        edge_rows,
+        vertex_points,
+        ..
+    }) = EdgeSpine::selected(ctx, bytes)?
+    else {
         return Ok(None);
     };
     if edge_rows.len() != edge_faces.len()
         || edge_rows.len() != edge_candidates.len()
-        || edge_candidates.iter().any(Vec::is_empty)
-        || edge_candidates
-            .iter()
-            .flatten()
-            .flatten()
-            .any(|point| *point >= vertex_points.len())
-    {
-        return Ok(None);
-    }
-
-    reconstruct_incidence_candidates(
-        ctx,
-        &edge_rows,
-        &vertex_points,
-        edge_faces,
-        IncidenceEndpointDomains {
-            candidates: edge_candidates,
-            ports: None,
-        },
-        face_count,
-        budget,
-    )
-}
-
-/// Reconstruct standard topology from geometric endpoint candidates while
-/// enforcing the serialized endpoint-port equality quotient during search.
-/// Search charges the supplied topology phase budget.
-pub(super) fn parse_standard_port_endpoint_candidates(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    bytes: &[u8],
-    edge_faces: &[[usize; 2]],
-    edge_candidates: &[Vec<[usize; 2]>],
-    edge_ports: &[[u32; 2]],
-    budget: &WorkBudget,
-) -> Result<Option<StandardTopologyDraft>, cadmpeg_core::CodecError> {
-    let Some(face_run) = selected_standard_run(ctx, bytes)? else {
-        return Ok(None);
-    };
-    let face_count = face_run.face_count();
-    let after_faces = face_run.after_faces();
-    let Some((edge_rows, vertex_header)) = parse_standard_edge_tables(bytes, after_faces) else {
-        return Ok(None);
-    };
-    let Some(vertex_points) = parse_vertex_table(bytes, vertex_header) else {
-        return Ok(None);
-    };
-    if edge_rows.len() != edge_faces.len()
-        || edge_rows.len() != edge_candidates.len()
-        || edge_rows.len() != edge_ports.len()
+        || edge_ports.is_some_and(|ports| ports.len() != edge_rows.len())
         || edge_candidates.iter().any(Vec::is_empty)
         || edge_candidates
             .iter()
@@ -555,9 +470,9 @@ pub(super) fn parse_standard_port_endpoint_candidates(
         edge_faces,
         IncidenceEndpointDomains {
             candidates: edge_candidates,
-            ports: Some(edge_ports),
+            ports: edge_ports,
         },
-        face_count,
+        face_run.face_count(),
         budget,
     )
 }
@@ -578,20 +493,94 @@ pub(super) fn parse_fbb_endpoints_with_edge_classes(
     edge_points: &[[usize; 2]],
     edge_classes: Option<&[usize]>,
 ) -> Result<Option<StandardTopologyDraft>, CodecError> {
-    let Some(face_run) = largest_fbb_run(bytes) else {
+    let Some(spine) = EdgeSpine::fbb_only(bytes) else {
         return Ok(None);
     };
-    let face_count = face_run.face_count();
-    let after_faces = face_run.after_faces();
-    let Some((edge_rows, _, vertex_header, _)) = parse_fbb_edge_tables(bytes, after_faces) else {
+    reconstruct_exact_endpoints(
+        ctx,
+        spine,
+        edge_faces,
+        edge_points,
+        StandardIncidenceSearch {
+            budget: topology_budget,
+            edge_classes,
+            mesh_bytes: Some(bytes),
+        },
+    )
+}
+
+/// A face population with the edge rows and vertex table that follow it.
+pub(super) struct EdgeSpine {
+    pub(super) face_run: FbbFaceRun,
+    pub(super) edge_rows: Vec<EdgeRow>,
+    pub(super) vertex_points: Vec<[f64; 3]>,
+    pub(super) handle_width: usize,
+}
+
+impl EdgeSpine {
+    fn standard(bytes: &[u8], face_run: FbbFaceRun) -> Option<Self> {
+        let (edge_rows, vertex_header, handle_width) =
+            parse_standard_edge_tables_with_width(bytes, face_run.after_faces())?;
+        Some(Self {
+            face_run,
+            edge_rows,
+            vertex_points: parse_vertex_table(bytes, vertex_header)?,
+            handle_width,
+        })
+    }
+
+    fn selected(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Option<Self>, CodecError> {
+        Ok(selected_standard_run(ctx, bytes)?.and_then(|face_run| Self::standard(bytes, face_run)))
+    }
+
+    pub(super) fn fbb_only(bytes: &[u8]) -> Option<Self> {
+        let face_run = largest_fbb_run(bytes)?;
+        let (edge_rows, _, vertex_header, handle_width) =
+            parse_fbb_edge_tables(bytes, face_run.after_faces())?;
+        Some(Self {
+            face_run,
+            edge_rows,
+            vertex_points: parse_vertex_table(bytes, vertex_header)?,
+            handle_width,
+        })
+    }
+}
+
+fn reconstruct_from_trims(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    spine: EdgeSpine,
+) -> Result<Option<StandardTopologyDraft>, CodecError> {
+    let Some(trims) = parse_trim_chain(
+        bytes,
+        spine.face_run.face_start(),
+        spine.face_run.face_count(),
+        spine.handle_width,
+    ) else {
         return Ok(None);
     };
-    let Some(vertex_points) = parse_vertex_table(bytes, vertex_header) else {
-        return Ok(None);
-    };
+    reconstruct(ctx, spine.edge_rows, spine.vertex_points, &trims)
+}
+
+/// Close face incidence from one exact endpoint pair per edge row.
+fn reconstruct_exact_endpoints(
+    ctx: &DecodeContext<'_>,
+    spine: EdgeSpine,
+    edge_faces: &[[usize; 2]],
+    edge_points: &[[usize; 2]],
+    search: StandardIncidenceSearch<'_>,
+) -> Result<Option<StandardTopologyDraft>, CodecError> {
+    let EdgeSpine {
+        face_run,
+        edge_rows,
+        vertex_points,
+        ..
+    } = spine;
     if edge_rows.len() != edge_faces.len()
         || edge_rows.len() != edge_points.len()
-        || edge_classes.is_some_and(|classes| classes.len() != edge_rows.len())
+        || search
+            .edge_classes
+            .is_some_and(|classes| classes.len() != edge_rows.len())
         || edge_points
             .iter()
             .flatten()
@@ -605,21 +594,28 @@ pub(super) fn parse_fbb_endpoints_with_edge_classes(
         vertex_points,
         edge_faces,
         edge_points,
-        face_count,
-        StandardIncidenceSearch {
-            budget: topology_budget,
-            edge_classes,
-            mesh_bytes: Some(bytes),
-        },
+        face_run.face_count(),
+        search,
     )
 }
 
 pub(crate) fn parse_fbb_edge_tables(bytes: &[u8], position: usize) -> FbbEdgeTableOutput {
     // FBB-only tables select one width by the complete table-and-vertex walk;
     // accepting the first delimiter match would assign a wrong handle grammar.
+    unique_width_walk(bytes, |handle_width| {
+        parse_fbb_edge_tables_width(bytes, position, handle_width)
+    })
+}
+
+/// The only edge-table walk, over the three handle widths, that ends on a
+/// complete vertex table.
+fn unique_width_walk(
+    bytes: &[u8],
+    walk: impl Fn(usize) -> FbbEdgeTableOutput,
+) -> FbbEdgeTableOutput {
     let mut solutions = Vec::new();
     for handle_width in [1, 2, 3] {
-        let Some(parsed) = parse_fbb_edge_tables_width(bytes, position, handle_width) else {
+        let Some(parsed) = walk(handle_width) else {
             continue;
         };
         if vertex_table_end(bytes, parsed.2).is_some() {
@@ -1069,19 +1065,10 @@ fn parse_standard_group(
     let Some(face_run) = FbbFaceRun::try_new(face_start, face_count) else {
         return Ok(None);
     };
-    let after_faces = face_run.after_faces();
-    let Some((edge_rows, vertex_header, handle_width)) =
-        parse_standard_edge_tables_with_width(bytes, after_faces)
-    else {
+    let Some(spine) = EdgeSpine::standard(bytes, face_run) else {
         return Ok(None);
     };
-    let Some(vertex_points) = parse_vertex_table(bytes, vertex_header) else {
-        return Ok(None);
-    };
-    let Some(trims) = parse_trim_chain(bytes, face_start, face_count, handle_width) else {
-        return Ok(None);
-    };
-    Ok(reconstruct(ctx, edge_rows, vertex_points, &trims)?.map(|_| face_run))
+    Ok(reconstruct_from_trims(ctx, bytes, spine)?.map(|_| face_run))
 }
 
 pub(crate) fn selected_standard_run(
@@ -1234,18 +1221,11 @@ pub(super) fn parse_edge_tables_scoped_at(bytes: &[u8], position: usize) -> Scop
 }
 
 fn parse_edge_tables_scoped_at_with_width(bytes: &[u8], position: usize) -> FbbEdgeTableOutput {
-    let mut solutions = Vec::new();
-    for handle_width in [1, 2, 3] {
-        let Some(parsed) = parse_edge_tables_scoped_width(bytes, position, handle_width) else {
-            continue;
-        };
-        if vertex_table_end(bytes, parsed.2).is_some() {
-            solutions.push((parsed.0, parsed.1, parsed.2, handle_width));
-        }
-    }
-    <[_; 1]>::try_from(solutions)
-        .ok()
-        .map(|[solution]| solution)
+    unique_width_walk(bytes, |handle_width| {
+        let (rows, scopes, vertex_header) =
+            parse_edge_tables_scoped_width(bytes, position, handle_width)?;
+        Some((rows, scopes, vertex_header, handle_width))
+    })
 }
 
 fn parse_edge_tables_scoped_width(

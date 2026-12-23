@@ -40,8 +40,9 @@ use crate::wire::compact_unsigned::CompactUnsigned;
 #[cfg(test)]
 use crate::wire::records::{b_family_frames, consolidated_records};
 use crate::wire::records::{
-    family_frames_from_records, records_are_contiguous, ConsolidatedFamily, ConsolidatedFrame,
-    ConsolidatedFrameFlag, ConsolidatedFrameWidth, ConsolidatedRawFrame, ConsolidatedRecord,
+    consolidated_frame, family_frames_from_records, records_are_contiguous, ConsolidatedFamily,
+    ConsolidatedFrame, ConsolidatedFrameFlag, ConsolidatedFrameWidth, ConsolidatedRawFrame,
+    ConsolidatedRecord,
 };
 
 const EPS_B2_RECORD_COARSE_GEOMETRY: f64 = 1.0e-6;
@@ -1555,17 +1556,7 @@ fn b2_owner_frames(
     records
         .iter()
         .filter(|record| record.family() == ConsolidatedFamily::B && record.class() == 0x62)
-        .filter_map(|record| {
-            Some((
-                ConsolidatedFrame {
-                    pos: record.byte_offset(),
-                    payload: record.payload()?.start,
-                    end: record.range()?.end,
-                    header_token: record.header_token(),
-                },
-                record.source_index(),
-            ))
-        })
+        .filter_map(|record| Some((consolidated_frame(record)?, record.source_index())))
 }
 
 fn compact_owner_identity(data: &[u8], at: &mut usize) -> Option<(u32, B2OwnerIdentityEncoding)> {
