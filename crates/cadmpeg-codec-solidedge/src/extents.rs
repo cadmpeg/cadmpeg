@@ -105,7 +105,7 @@ enum Shape {
 fn shape(function: &str) -> Option<Shape> {
     Some(match function {
         "JMProtrusionFunction" => Shape::Extrude { cut: false },
-        "JMCutoutFunction" => Shape::Extrude { cut: true },
+        "JMCutoutFunction" | crate::features::SHEET_CUTOUT_FUNCTION => Shape::Extrude { cut: true },
         "JMRevolvedProtrusionFunction" => Shape::Revolve { cut: false },
         "JMRevolvedCutoutFunction" => Shape::Revolve { cut: true },
         _ => return None,

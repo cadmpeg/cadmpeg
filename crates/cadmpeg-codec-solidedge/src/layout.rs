@@ -2131,6 +2131,22 @@ pub(crate) mod feature_predecessor {
     pub(crate) const PREVIOUS: usize = 40;
 }
 
+/// Byte offsets for the `result_group` record.
+///
+/// Spec §8.3. Record length 110 B.
+pub(crate) mod result_group {
+    /// Offset of `identifier` (`u32`, little-endian). Spec §8.3.
+    pub(crate) const IDENTIFIER: usize = 106;
+}
+
+/// Byte offsets for the `part_owner_bodies` record.
+///
+/// Spec §12.3. Record length 37 B.
+pub(crate) mod part_owner_bodies {
+    /// Offset of `entry_count` (`u32`, little-endian). Spec §12.3.
+    pub(crate) const ENTRY_COUNT: usize = 33;
+}
+
 /// Byte offsets for the `part_owner_rollback` record.
 ///
 /// Spec §4.3. Record length 72 B.

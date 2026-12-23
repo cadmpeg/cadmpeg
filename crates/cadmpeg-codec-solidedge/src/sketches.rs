@@ -717,7 +717,7 @@ fn profile_words(
     };
     if matches!(
         function.as_str(),
-        "JMProtrusionFunction" | "JMCutoutFunction"
+        "JMProtrusionFunction" | "JMCutoutFunction" | crate::features::SHEET_CUTOUT_FUNCTION
     ) {
         let run = profile_run(cluster, types, object, end);
         if !run.is_empty() {

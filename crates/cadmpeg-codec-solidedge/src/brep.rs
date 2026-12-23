@@ -217,15 +217,20 @@ pub(crate) struct StoredBodies {
     /// The document stores one body, in one region, and it is not a
     /// construction body.
     pub(crate) sole: bool,
+    /// The number of stored bodies without the construction role.
+    pub(crate) design: usize,
 }
 
-/// Whether a body of the partition has the construction role.
-pub(crate) fn has_construction_body(records: &PrimaryRecords<'_>) -> bool {
+/// The numbers of bodies of the partition without and with the construction role.
+pub(crate) fn body_roles(records: &PrimaryRecords<'_>) -> (usize, usize) {
     let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
     let roles = role_values(&nodes);
-    nodes.values().any(|node| {
-        node.kind() == kind::BODY && body_role(&roles, node.index()) == Some(ROLE_CONSTRUCTION)
-    })
+    let (construction, design): (Vec<u32>, Vec<u32>) = nodes
+        .values()
+        .filter(|node| node.kind() == kind::BODY)
+        .map(Node::index)
+        .partition(|&body| body_role(&roles, body) == Some(ROLE_CONSTRUCTION));
+    (design.len(), construction.len())
 }
 
 /// Body role identifiers mapped to their partition-scoped IR identities.

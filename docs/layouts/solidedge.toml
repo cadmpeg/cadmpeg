@@ -394,7 +394,7 @@ anchor = "object offset 12."
 area = "Navigator entry grammar"
 section = "4.1"
 anchor = "The rest of the object has this sequence."
-reason = "Counted identifier lists and the counted name set the positions of the constant blocks and words. Their lengths are fixed (147 bytes before the name, 68 after it, and 24 before the entry count); their object offsets are variable. The first three entries are base planes, a fixed count in this variable grammar. After the final state word the tail is absent, one word, or an opaque 32-byte block."
+reason = "Counted identifier lists and the counted name set the positions of the constant blocks and words. Their lengths are fixed (147 bytes before the name, 68 after it, 115 before the optional solver name, and 8 before the section count); their object offsets are variable. Each counted section has four words and its pairs. The first three entries in build order are base planes, a fixed count in this variable grammar. After the final state word the tail is absent, one word, or an opaque 32-byte block."
 
 [[record]]
 name = "group_feature_object"
@@ -6747,6 +6747,46 @@ offset = 40
 type = "u32"
 source = "spec"
 anchor = "function-name end + 40"
+
+[[record]]
+name = "result_group"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/features/unlisted.rs"
+section = "8.3"
+anchor = "its result group at object offset 106 + 4·`c`."
+size = 110
+
+[[record.gap]]
+offset = 0
+size = 106
+note = "§8.2 states the seed count and the seed list; each seed moves the identifier by four bytes."
+
+[[record.field]]
+name = "identifier"
+offset = 106
+type = "u32"
+source = "spec"
+anchor = "its result group at object offset 106 + 4·`c`."
+
+[[record]]
+name = "part_owner_bodies"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/features.rs"
+section = "12.3"
+anchor = "A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `N` at"
+size = 37
+
+[[record.gap]]
+offset = 0
+size = 33
+note = "§12.3 states no field before the entry count."
+
+[[record.field]]
+name = "entry_count"
+offset = 33
+type = "u32"
+source = "spec"
+anchor = "A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `N` at"
 
 [[record]]
 name = "part_owner_rollback"

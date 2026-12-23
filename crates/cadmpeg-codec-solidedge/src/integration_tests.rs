@@ -1321,6 +1321,8 @@ mod drawings;
 
 mod torus_sheet;
 
+mod unlisted_features;
+
 #[test]
 fn geometry_depth_decode_states_no_design_records() {
     use cadmpeg_core::decode::DecodeDepth;

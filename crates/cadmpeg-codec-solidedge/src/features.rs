@@ -4,6 +4,7 @@
 //! and no operands.
 
 pub(crate) mod part_copy;
+mod unlisted;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,7 +24,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::layout::{folder_object, function_object, group_feature_object, navigator_prefix};
+use crate::layout::{
+    folder_object, function_object, group_feature_object, navigator_prefix, part_owner_bodies,
+};
 use crate::loss::SolidEdgeLossCode;
 use crate::parts_lite::DesignEntries;
 use crate::psm::{Cluster, Object, SpaceMap, TypeTable, SPACE_MAP_STREAM, TYPE_TABLE_STREAM};
@@ -49,11 +52,21 @@ const BLOCK_AFTER_NAME: usize = 68;
 /// The navigator name with its length word's count: the name and one zero
 /// byte.
 const NAVIGATOR_NAME: &[u8] = b"JMFeatureNavigatorPartModified\0";
-/// The four constant words, the owner and the last feature, which precede the
-/// entry count.
-const WORDS_BEFORE_COUNT: usize = 24;
+/// The name of the second function record of a navigator, with its zero byte, and
+/// the bytes between the two names without the count word.
+const SOLVER_NAME: &[u8] = b"SEPartSolveFunction\0";
+const BLOCK_BEFORE_SOLVER: usize = 115;
+/// The bytes before the section count.
+const WORDS_BEFORE_SECTIONS: usize = 8;
 /// The entries that are the three base reference planes.
 const BASE_PLANES: usize = 3;
+/// The most sections of a navigator: synchronous, ordered and flat pattern.
+const SECTIONS_MAX: usize = 3;
+/// The function of a cutout in a sheet-metal part, which the decoder reads as a
+/// cutout by assumption (§6.1).
+pub(crate) const SHEET_CUTOUT_FUNCTION: &str = "JMSheetMetalCutoutFunction";
+/// The function of the feature that holds the synchronous edits.
+const DIRECT_EDIT_FUNCTION: &str = "SEDirectEditFeatureAssocFunc";
 
 /// The result of reading the feature navigator.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +81,8 @@ pub(crate) enum Navigator {
     Features {
         last: u32,
         listed: Vec<Listed>,
+        /// What the sections hold beside the listed features (§4.1).
+        sections: SectionList,
         /// Whether an opaque block follows the final state word (§4.1).
         opaque_tail: bool,
     },
@@ -93,12 +108,40 @@ const NAME_UNITS_MAX: usize = 256;
 /// The length of the opaque block after the final state word (§4.1).
 const OPAQUE_TAIL: usize = 32;
 
-/// The navigator's last-feature identifier and its listed object identifiers.
-struct Entries {
+/// One counted section of the navigator (§4.1).
+struct Section {
+    kind: u32,
+    owner: u32,
     last: u32,
-    objects: Vec<u32>,
+    /// Each pair of a link word and an object identifier.
+    entries: Vec<(u32, u32)>,
+}
+
+/// The kind words of a section.
+mod section_kind {
+    pub(super) const FLAT: u32 = 0;
+    pub(super) const ORDERED: u32 = 1;
+    pub(super) const SYNCHRONOUS: u32 = 2;
+}
+
+/// The sections of the navigator.
+struct Entries {
+    sections: Vec<Section>,
     /// Whether an opaque block follows the final state word (§4.1).
     opaque_tail: bool,
+}
+
+/// The feature list that the sections of a navigator state.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SectionList {
+    last: u32,
+    objects: Vec<u32>,
+    /// The section objects that are not items of the feature list.
+    apart: Vec<u32>,
+    /// The number of entries of the flat-pattern section.
+    flat: usize,
+    /// Whether the synchronous section states no body.
+    empty_synchronous: bool,
 }
 
 /// What a feature object states of its kind.
@@ -137,13 +180,13 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
         }
         damaged = true;
         if let Some(entries) = entries(object.bytes) {
-            let Entries {
-                last, opaque_tail, ..
-            } = entries;
-            return listed(cluster, types, &entries.objects).map_or(Navigator::Unread, |listed| {
+            let opaque_tail = entries.opaque_tail;
+            let sections = section_list(cluster, types, entries.sections);
+            return listed(cluster, types, &sections.objects).map_or(Navigator::Unread, |listed| {
                 Navigator::Features {
-                    last,
+                    last: sections.last,
                     listed,
+                    sections,
                     opaque_tail,
                 }
             });
@@ -162,6 +205,7 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
             return Navigator::Features {
                 last,
                 listed,
+                sections: SectionList::default(),
                 opaque_tail: false,
             };
         }
@@ -385,47 +429,160 @@ fn names_navigator(bytes: &[u8]) -> bool {
         })
 }
 
-/// The last-feature identifier and the object identifiers of the navigator's
-/// entries after the three base planes, in feature-tree order (§4.1).
-fn entries(bytes: &[u8]) -> Option<Entries> {
+/// The offset of the section count, after the counted lists and names (§4.1).
+fn sections_offset(bytes: &[u8]) -> Option<usize> {
     let mut at = navigator_prefix::GUID.checked_add(NAVIGATOR_GUID.len())?;
     skip_list(bytes, &mut at)?;
     skip_list(bytes, &mut at)?;
     skip(bytes, &mut at, BLOCK_BEFORE_NAME)?;
-    let name_len = usize::try_from(word(bytes, &mut at)?).ok()?;
-    if name_len != NAVIGATOR_NAME.len()
-        || bytes.get(at..at.checked_add(name_len)?)? != NAVIGATOR_NAME
-    {
+    if !counted_name(bytes, &mut at, NAVIGATOR_NAME) {
         return None;
     }
-    skip(bytes, &mut at, name_len)?;
+    let mut solver = at.checked_add(BLOCK_BEFORE_SOLVER)?;
+    if counted_name(bytes, &mut solver, SOLVER_NAME) {
+        at = solver;
+    }
     skip(bytes, &mut at, BLOCK_AFTER_NAME)?;
-    skip(bytes, &mut at, WORDS_BEFORE_COUNT - 4)?;
-    let last = word(bytes, &mut at)?;
-    let count = usize::try_from(word(bytes, &mut at)?).ok()?;
-    if count < BASE_PLANES {
-        return None;
+    skip(bytes, &mut at, WORDS_BEFORE_SECTIONS)?;
+    Some(at)
+}
+
+/// Whether the counted name `name` stands at `*at`; advances past it.
+fn counted_name(bytes: &[u8], at: &mut usize, name: &[u8]) -> bool {
+    let mut end = *at;
+    let counted = word(bytes, &mut end)
+        .and_then(|length| usize::try_from(length).ok())
+        .is_some_and(|length| length == name.len())
+        && bytes
+            .get(end..)
+            .is_some_and(|bytes| bytes.starts_with(name));
+    if counted {
+        *at = end + name.len();
     }
-    if count > bytes.len().checked_sub(at)? / 8 {
-        return None;
-    }
-    let mut features = Vec::new();
-    for index in 0..count {
-        if word(bytes, &mut at)? != 0 {
+    counted
+}
+
+/// `count` sections at `at` that end with the final word and an accepted tail.
+fn sections(bytes: &[u8], mut at: usize, count: usize) -> Option<Entries> {
+    let mut sections = Vec::new();
+    for _ in 0..count {
+        let kind = word(bytes, &mut at)?;
+        let owner = word(bytes, &mut at)?;
+        let last = word(bytes, &mut at)?;
+        let length = usize::try_from(word(bytes, &mut at)?).ok()?;
+        if length > bytes.len().checked_sub(at)? / 8 {
             return None;
         }
-        let object = word(bytes, &mut at)?;
-        if index >= BASE_PLANES {
-            features.push(object);
+        let mut entries = Vec::new();
+        for _ in 0..length {
+            // The pair word of a navigator with one section is zero.
+            let link = word(bytes, &mut at)?;
+            if link > u32::from(count > 1) {
+                return None;
+            }
+            entries.push((link, word(bytes, &mut at)?));
         }
+        sections.push(Section {
+            kind,
+            owner,
+            last,
+            entries,
+        });
     }
     word(bytes, &mut at)?;
     let tail = bytes.len().checked_sub(at)?;
     matches!(tail, 0 | 4 | OPAQUE_TAIL).then_some(Entries {
-        last,
-        objects: features,
+        sections,
         opaque_tail: tail == OPAQUE_TAIL,
     })
+}
+
+/// The sections of the navigator (§4.1). A section count that does not agree
+/// with the object leaves the first section alone.
+fn entries(bytes: &[u8]) -> Option<Entries> {
+    let mut at = sections_offset(bytes)?;
+    let count = usize::try_from(word(bytes, &mut at)?).ok()?;
+    let read = (2..=SECTIONS_MAX)
+        .contains(&count)
+        .then(|| sections(bytes, at, count))
+        .flatten()
+        .filter(|read| {
+            read.sections.iter().all(|section| {
+                matches!(
+                    section.kind,
+                    section_kind::FLAT | section_kind::ORDERED | section_kind::SYNCHRONOUS
+                )
+            })
+        })
+        .or_else(|| sections(bytes, at, 1))?;
+    read.sections
+        .iter()
+        .any(|section| section.entries.len() >= BASE_PLANES)
+        .then_some(read)
+}
+
+/// Whether the section owner `owner` holds no body entry (§4.1).
+fn owns_no_body(cluster: &Cluster<'_>, types: &TypeTable, owner: u32) -> bool {
+    cluster
+        .object(owner)
+        .filter(|object| types.class_name(object.form, object.flags) == Some(OWNER_CLASS))
+        .and_then(|object| View::u32_le_at(object.bytes, part_owner_bodies::ENTRY_COUNT))
+        == Some(0)
+}
+
+/// The feature-tree items of the sections in build order: the synchronous
+/// section, then the ordered section, without the base planes and the link
+/// entries. The flat-pattern section stands apart.
+fn section_list(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    mut sections: Vec<Section>,
+) -> SectionList {
+    let mut list = SectionList::default();
+    if let [section] = sections.as_mut_slice() {
+        list.last = section.last;
+        list.objects = section
+            .entries
+            .drain(..)
+            .skip(BASE_PLANES)
+            .map(|(_, object)| object)
+            .collect();
+        return list;
+    }
+    sections.sort_by_key(|section| section.kind != section_kind::SYNCHRONOUS);
+    let mut planes = BASE_PLANES;
+    for section in sections {
+        if section.kind == section_kind::FLAT {
+            list.apart
+                .extend(section.entries.iter().map(|(_, object)| *object));
+            list.flat += section.entries.len();
+            continue;
+        }
+        let empty = section.kind == section_kind::SYNCHRONOUS
+            && owns_no_body(cluster, types, section.owner);
+        if section.last != 0 {
+            list.last = section.last;
+        }
+        for (link, object) in section.entries {
+            let direct_edit = || {
+                cluster
+                    .object(object)
+                    .and_then(|found| function_name(&found))
+                    .is_some_and(|name| name == DIRECT_EDIT_FUNCTION)
+            };
+            if planes > 0 {
+                planes -= 1;
+            } else if link != 0 {
+                list.apart.push(object);
+            } else if empty && direct_edit() {
+                list.apart.push(object);
+                list.empty_synchronous = true;
+            } else {
+                list.objects.push(object);
+            }
+        }
+    }
+    list
 }
 
 fn unread_form(cluster: &Cluster<'_>) -> String {
@@ -437,17 +594,7 @@ fn unread_form(cluster: &Cluster<'_>) -> String {
         if entries(bytes).is_some() {
             return "unresolved or duplicate entry form".to_owned();
         }
-        let position = || {
-            let mut at = navigator_prefix::GUID + NAVIGATOR_GUID.len();
-            skip_list(bytes, &mut at)?;
-            skip_list(bytes, &mut at)?;
-            skip(bytes, &mut at, BLOCK_BEFORE_NAME)?;
-            let length = usize::try_from(word(bytes, &mut at)?).ok()?;
-            skip(bytes, &mut at, length)?;
-            skip(bytes, &mut at, BLOCK_AFTER_NAME + WORDS_BEFORE_COUNT)?;
-            Some(at)
-        };
-        if let Some(at) = position() {
+        if let Some(at) = sections_offset(bytes) {
             return format!(
                 "unsupported entry form at object offset {at}, object length {}",
                 bytes.len()
@@ -552,7 +699,9 @@ pub(crate) fn function_span(object: &Object<'_>) -> Option<(String, usize)> {
 /// shells, and a base tab and a flange are sheet-metal features.
 fn function_family(function: &str) -> Option<OperationFamily> {
     Some(match function {
-        "JMProtrusionFunction" | "JMCutoutFunction" => OperationFamily::Extrude,
+        "JMProtrusionFunction" | "JMCutoutFunction" | SHEET_CUTOUT_FUNCTION => {
+            OperationFamily::Extrude
+        }
         "JMRevolvedProtrusionFunction" | "JMRevolvedCutoutFunction" => OperationFamily::Revolve,
         "JMMultiSweepProtrusionFunction" => OperationFamily::Sweep,
         "JMHelixProtrusionFunction" => OperationFamily::HelicalSweep,
@@ -1091,19 +1240,33 @@ pub(crate) fn project<'a>(
         ));
         return Ok(());
     };
-    let (last, listed) = match navigator(&cluster, &types) {
+    let (last, listed, apart) = match navigator(&cluster, &types) {
         Navigator::Features {
             last,
             listed,
+            sections,
             opaque_tail,
         } => {
+            if sections.flat > 0 {
+                losses.push(SolidEdgeLossCode::FeatureFlatSectionUnread.note(format!(
+                    "the feature navigator has a flat-pattern section of {} entries; the flat \
+                     pattern is not transferred",
+                    sections.flat
+                )));
+            }
+            if sections.empty_synchronous {
+                losses.push(SolidEdgeLossCode::FeatureSynchronousEmptyAssumed.note(
+                    "the owner of the synchronous section holds no body entry; the section is \
+                     read as empty and its direct-edit feature is not stated",
+                ));
+            }
             if opaque_tail {
                 losses.push(SolidEdgeLossCode::FeatureNavigatorTailUnread.note(format!(
                     "the feature navigator ends with a {OPAQUE_TAIL}-byte block that is not read; \
                      the feature order is transferred"
                 )));
             }
-            (last, listed)
+            (last, listed, sections.apart)
         }
         Navigator::Absent => {
             assembly_copies(&cluster, &types, definition, ir, losses);
@@ -1141,6 +1304,15 @@ pub(crate) fn project<'a>(
     if types.has_legacy_feature_storage() || holds_assumed_class(&cluster, &types, |_| true) {
         charge_legacy_operands(losses);
     }
+    if listed.iter().any(
+        |entry| matches!(&entry.kind, Kind::Function(Some(name)) if name == SHEET_CUTOUT_FUNCTION),
+    ) {
+        losses.push(SolidEdgeLossCode::FeatureSheetCutoutAssumed.note(
+            "a sheet-metal cutout is read with the profile and extent slots of a cutout; the cut \
+             runs along the profile normal and the other cutout options are not read",
+        ));
+    }
+    unlisted::charge(&cluster, &types, &listed, &apart, stored.design, losses);
     let mut notes = Vec::new();
     let wanted: BTreeSet<u32> = listed
         .iter()

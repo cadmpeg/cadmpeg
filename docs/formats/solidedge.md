@@ -271,22 +271,60 @@ little-endian `u32` values.
 | second list | count `b`, then `b` object identifiers |
 | constant block | 147 bytes |
 | navigator name | `31`, then ASCII `JMFeatureNavigatorPartModified` and one zero byte |
+| solver record | optional: 115 bytes, `20`, then ASCII `SEPartSolveFunction` and one zero byte |
 | constant block | 68 bytes |
-| four words | `0`, `0`, `1`, `1` |
-| owner | identifier of the `CLSID_JMPartOwner` object, or `0` in a document without features |
+| two words | `0`, `0` |
+| section count | `1`, `2` or `3` |
+| sections | the counted sections |
+| final word | |
+
+A section has this layout:
+
+| Field | Content |
+| --- | --- |
+| kind | `0` flat pattern, `1` ordered, `2` synchronous |
+| owner | identifier of the `CLSID_JMPartOwner` object of the section, or `0` in a document without features |
 | last feature | identifier of the last feature that the rollback position builds (§4.3) |
 | entry count | `M` |
-| entries | `M` pairs of `0` and an object identifier |
-| final word | |
+| entries | `M` pairs of a link word and an object identifier |
 
 The final word is a `u32` state value. Its relation to saved feature state is unresolved (DR-1259). The reader does not use it.
 
 One more `u32`, or an opaque 32-byte block, can follow the final word.
 The reader does not interpret the block and charges
-`feature.navigator-tail-unread`. The object then ends. The first
-three entries are the three base reference planes, of class
-`ReferencePlaneObject`. The other `M` − 3 entries are the feature-tree
-items in order. A feature is an object of class `CLSID_JMPart` or
+`feature.navigator-tail-unread`. The object then ends.
+
+The link word is `0` for a feature-tree item. The link word `1` marks the
+`JMSimplifiedBaseFeatureAssocCFunction` part that gives a section the result
+of another section as its input. It is not a feature-tree item. In a
+document with one section, each link word is `0`.
+
+The build order is the synchronous section, then the ordered section. The
+stored order of the sections does not state the build order. The first three
+entries in build order are the three base reference planes, of class
+`ReferencePlaneObject`. The other entries with the link word `0` are the
+feature-tree items in order. The rollback position is the last feature of the
+ordered section, or of the synchronous section when the ordered section
+states `0`.
+
+The flat-pattern section holds the features of the flat pattern. The decoder
+does not state them and charges `feature.flat-section-unread`.
+
+The feature of a synchronous section has the function
+`SEDirectEditFeatureAssocFunc`. The `u32` at object offset 33 of the section
+owner is its body entry count (§12.3). When the count is `0`, the decoder
+reads the synchronous section as empty, does not state this feature and
+charges `feature.synchronous-empty-assumed`. When the count is not `0`, the
+feature is a native operation. See DR-4065A.
+
+A `CLSID_JMPart` or `CLSID_JMGroup` object can be absent from all sections.
+The carrier part of a listed group (§4.2) and the results of a listed group
+(§8.3) belong to that group. The decoder charges `feature.unlisted` for each
+other absent object and names its function. When the document stores a body
+without the construction role (§12.1) and no active listed feature can change
+a body, the decoder charges `feature.body-source-unread`.
+
+A feature is an object of class `CLSID_JMPart` or
 `CLSID_JMGroup`. A feature-tree folder is an object of class
 `CLSID_JMFeatureGroup`.
 
@@ -356,6 +394,7 @@ byte. The function names are:
 | --- | --- |
 | `JMProtrusionFunction` | extruded protrusion |
 | `JMCutoutFunction` | extruded cutout |
+| `JMSheetMetalCutoutFunction` | extruded cutout of a sheet-metal part |
 | `JMRevolvedProtrusionFunction` | revolved protrusion |
 | `JMRevolvedCutoutFunction` | revolved cutout |
 | `JMMultiSweepProtrusionFunction` | swept protrusion |
@@ -636,6 +675,11 @@ to the extent-kind, side, profile-side and depth offsets in the table.
 An identifier `0` names no object. A `Double Value Object` stores its value
 as the `f64` at object offset 8. A `CLSID_JDim` stores its value as §7.1
 states. Lengths are metres and angles are radians.
+
+A feature with function `JMSheetMetalCutoutFunction` stores its profiles,
+extent kind, side and profile side at the offsets of a cutout. The decoder
+reads it as a cutout along the profile normal and charges
+`feature.sheet-cutout-assumed`. Its other cutout options are unread.
 
 A protrusion adds material to the part body and a cutout removes material
 from it. The feature stores no target body. A protrusion that is the first
@@ -1215,6 +1259,17 @@ outside the object, or a selector object with no finite value, keeps the
 datum and adds `feature.plane-unread` that names each unread slot. Mirrors use
 the same placement reader.
 
+### 8.3 Results of a group
+
+A pattern or mirror group with `c` seeds (§8.2) stores the `u32` identifier of
+its result group at object offset 106 + 4·`c`. The result group is a
+`CLSID_JMGroup` object that no navigator section lists. It names one
+`CLSID_JMPart` object for each result of a seed. The offsets of these
+identifiers are not fixed. A result part has the function of its seed. Its
+predecessor slot (§4.2) names the last seed or another result. The next listed
+feature names the last result as its predecessor. The results are not
+feature-tree items.
+
 ## 9. Assembly occurrences
 
 ### 9.1 Occurrence list
@@ -1724,6 +1779,12 @@ more ASCII decimal digits. Its paired delta stream has the path
 case. No other path is a primary partition: a stream below a deeper storage,
 a leaf with a non-digit in the index, and a leaf with another extension are
 not. Each stream has its own transmit header and node-index space.
+
+Other `.P_B` streams of the storage are partitions of another role:
+`SKETCH.P_B` holds sketch geometry, and `STREAM<n>FLAT<m>.P_B` holds a flat
+pattern. The decoder does not read them. It names them with
+`partition.other-unread`.
+
 A document without a primary partition reports `body.decode-pending` and
 states that no saved body geometry is available. The absence of that stream
 does not prove that the design has no features.
