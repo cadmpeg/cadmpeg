@@ -267,7 +267,7 @@ fn a_face_that_only_a_reference_of_another_record_matches_is_not_selected() {
 #[test]
 fn a_datum_face_recipe_keeps_its_faces_where_the_input_state_is_of_another_brep() {
     let brep_face = |source: &str| {
-        FaceId::mint(format!("f3d:brep/{source}/entity#99")).expect("identity grammar")
+        FaceId::mint(format!("f3d:brep/{source}/brep:entity#99")).expect("identity grammar")
     };
     let history = || {
         tagged_history(
