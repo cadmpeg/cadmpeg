@@ -37,8 +37,8 @@ struct Document {
     sketches: Sketches,
     listed: BTreeMap<SketchId, ProductDefinitionId>,
     implicit_roots: BTreeSet<ProductDefinitionId>,
-    /// The component record of each joint, by scope id.
-    joints: HashMap<String, Option<u64>>,
+    /// What the owner collection of each joint names, by scope id.
+    joints: HashMap<String, StoredOwner>,
     changed: BTreeMap<String, HistoryOwner>,
 }
 
@@ -275,7 +275,8 @@ fn a_joint_belongs_to_the_component_of_its_owner_collection() {
             let mut document = Document::new([(5, kind.clone()), (40, kind.clone())]);
             for record in [5, 40] {
                 let id = document.scope(record).id.clone();
-                document.joints.insert(id, component);
+                let stored = component.map_or(StoredOwner::Unnamed, StoredOwner::Component);
+                document.joints.insert(id, stored);
                 assert_eq!(document.owner(record), owner, "{record} {component:?}");
             }
             let (_, losses) = document.read();
@@ -295,10 +296,103 @@ fn a_joint_of_a_sole_component_belongs_to_it() {
     document.native.design_component_naming_spaces.remove(0);
     for record in [20, 40] {
         let id = document.scope(record).id.clone();
-        document.joints.insert(id, None);
+        document.joints.insert(id, StoredOwner::Unnamed);
         assert_eq!(document.owner(record), Some(1));
     }
     assert!(document.read().1.is_empty());
+}
+
+/// The stream registers the component naming spaces 10 and 30 and binds the
+/// first, that of the document.
+fn partly_bound(kind: DesignFeatureKind) -> Document {
+    let mut document = Document::new([(20, kind)]);
+    document.native.design_component_naming_spaces.truncate(1);
+    document
+        .native
+        .design_types
+        .push(crate::test_support::origin_types::component_row(
+            "f3d:Design/MetaStream.dat",
+            [10, 30],
+        ));
+    let root = document.definitions.remove(0).id;
+    document.definitions.clear();
+    document.implicit_roots.insert(root);
+    document
+}
+
+/// A joint that names a component without a naming space takes the definition of
+/// that component's record, or none. It does not take the one component that has
+/// a naming space, and neither does a joint that names no component.
+#[test]
+fn a_joint_of_a_component_without_a_naming_space_does_not_take_the_bound_one() {
+    let archive = crate::ids::archive_product_definition_id();
+    let record = crate::ids::neutral_component_record_id("f3d:Design/BulkStream.dat", 31);
+    let unresolved = F3dLossCode::ScopeOwnerUnresolved;
+    for (stored, defined, owner, code) in [
+        (StoredOwner::Component(10), false, Some(&archive), None),
+        (StoredOwner::Unbound(31), true, Some(&record), None),
+        (StoredOwner::Unbound(31), false, None, Some(unresolved)),
+        (
+            StoredOwner::Unnamed,
+            false,
+            None,
+            Some(F3dLossCode::AssemblyJointOwnerUnread),
+        ),
+    ] {
+        let mut document = partly_bound(DesignFeatureKind::Assemble);
+        if defined {
+            let mut definition = definition(&space(30, "22222222-2222-2222-2222-222222222222"));
+            definition.id = record.clone();
+            document.definitions.push(definition);
+        }
+        let id = document.scope(20).id.clone();
+        document.joints.insert(id, stored);
+        let (owned, losses) = document.read();
+        assert_eq!(owned[0].owner.as_ref(), owner, "{stored:?}");
+        assert_eq!(
+            losses
+                .iter()
+                .map(|loss| loss.code.clone())
+                .collect::<Vec<_>>(),
+            code.map(F3dLossCode::kind).into_iter().collect::<Vec<_>>(),
+            "{stored:?}"
+        );
+    }
+}
+
+/// A definition record without a naming space is told apart from an owner
+/// collection that names no component, unless a naming space of the stream has no
+/// known definition record.
+#[test]
+fn a_definition_record_without_a_naming_space_is_told_apart() {
+    let stream = "f3d:Design/BulkStream.dat";
+    let bound = space(10, "11111111-1111-1111-1111-111111111111");
+    let mut components = StreamComponents {
+        root_entities: [10].into(),
+        ..Default::default()
+    };
+    components.roots.insert(
+        11,
+        crate::design::decode::components::ComponentDefinition {
+            root_entity: 10,
+            context_uuid: bound.context_uuid,
+            name: None,
+        },
+    );
+    let id = |record: u32| scope(record, DesignFeatureKind::Assemble).id;
+    for (entity, stored) in [
+        (None, StoredOwner::Unbound(31)),
+        (Some(30), StoredOwner::Unnamed),
+    ] {
+        components.root_entities.extend(entity);
+        let owners = super::stored_owners(
+            [(id(20), Some(11)), (id(40), Some(31)), (id(50), None)].into(),
+            &BTreeMap::from([(stream.to_owned(), components.clone())]),
+        );
+        assert_eq!(owners[&id(20)], StoredOwner::Component(10));
+        assert_eq!(owners[&id(40)], stored);
+        assert_eq!(owners[&id(50)], StoredOwner::Unnamed);
+    }
 }
 
 #[test]

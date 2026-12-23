@@ -299,6 +299,34 @@ fn is_component_naming_space_type(design_type: &SegmentTypeData) -> bool {
             .is_some_and(|base| base.eq_ignore_ascii_case(COMPONENT_NAMING_SPACE_BASE_TYPE_GUID))
 }
 
+/// Whether the Design stream `stream` registers a component naming space other
+/// than that of `component`, bound or not.
+pub(crate) fn registers_other_component(
+    types: &[SegmentType],
+    stream: &str,
+    component: u64,
+) -> bool {
+    let Some(entry) = stream
+        .strip_prefix("f3d:")
+        .and_then(crate::ids::decode_identity_key_component)
+    else {
+        return false;
+    };
+    types
+        .iter()
+        .filter(|design_type| is_component_naming_space_type(design_type))
+        .filter(|design_type| {
+            native_stream(design_type.id())
+                .is_some_and(|scope| meta_scope_matches_bulk(scope, &entry))
+        })
+        .any(|design_type| {
+            design_type
+                .entities
+                .values()
+                .any(|entity| *entity != component)
+        })
+}
+
 /// Decode each component entity's UUID-bound local naming space.
 pub(crate) fn decode_component_naming_spaces(
     scan: &ContainerScan,
