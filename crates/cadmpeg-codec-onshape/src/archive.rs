@@ -462,6 +462,29 @@ impl<'a> Bundle<'a> {
             given_up,
         )
     }
+    /// Gives each captured sketch the geometry that its studio's
+    /// `sketches.json` states for the solved sketch.
+    pub(super) fn apply_solved_sketches(&mut self, report: &mut Report) {
+        let studios: Vec<(String, String)> = self
+            .json
+            .keys()
+            .filter_map(|path| {
+                let solved = format!("{}sketches.json", path.strip_suffix("features.json")?);
+                self.json
+                    .contains_key(&solved)
+                    .then(|| (path.clone(), solved))
+            })
+            .collect();
+        for (path, solved) in studios {
+            let Some(mut history) = self.json.remove(&path) else {
+                continue;
+            };
+            if let Some(response) = self.json.get(&solved) {
+                crate::reader::solved::apply(&mut history, response, report);
+            }
+            self.json.insert(path, history);
+        }
+    }
     pub(super) fn admit_topology(
         &mut self,
         ctx: &DecodeContext<'_>,

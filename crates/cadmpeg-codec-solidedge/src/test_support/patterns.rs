@@ -271,3 +271,70 @@ pub(crate) fn fast_mirror_document(seed: u32, part_form: u16, plane_form: u16) -
         ],
     )
 }
+
+/// The mirror of [`mirror_of_mirror_document`] that names feature copies.
+pub(crate) const SECOND_MIRROR: u32 = 14;
+/// The first of the feature copies of [`mirror_of_mirror_document`]. The
+/// copy of seed `k` is this identifier plus `k`.
+pub(crate) const FIRST_COPY: u32 = 30;
+/// The copy list of the first mirror of [`mirror_of_mirror_document`].
+const COPY_LIST: u32 = 15;
+
+/// The body of a mirror group with `seeds` about [`PLANE`], which names the
+/// copy list `copies`.
+fn mirror_body(seeds: &[u32], copies: u32) -> Vec<u8> {
+    let mut group = group_body();
+    let shift = 4 * seeds.len();
+    put_words(&mut group, 92, &[u32::try_from(seeds.len()).unwrap()]);
+    put_words(&mut group, 96, seeds);
+    put_words(&mut group, 106 + shift, &[copies]);
+    put_words(&mut group, 325 + shift, &[PLANE]);
+    group
+}
+
+/// A document with two mirror groups. Object 11 mirrors `first_seeds` and
+/// names a copy list of class form `list_form` that names one unlisted part
+/// for each seed. Object 14 mirrors `second_seeds`. The navigator lists
+/// `listed`.
+pub(crate) fn mirror_of_mirror_document(
+    first_seeds: &[u32],
+    second_seeds: &[u32],
+    list_form: u16,
+    listed: &[u32],
+) -> Vec<u8> {
+    let copies = (FIRST_COPY..).take(first_seeds.len()).collect::<Vec<_>>();
+    let mut list = vec![0_u8; 164 + 37 * copies.len() - 8];
+    for (index, &copy) in copies.iter().enumerate() {
+        put_words(&mut list, 58 + 22 * copies.len() + 15 * index, &[copy]);
+    }
+    let mut plane = vec![0; 61 - 8];
+    put_reals(&mut plane, 13, &[0.02, 0.0, 0.0]);
+    put_reals(&mut plane, 37, &[1.0, 0.0, 0.0]);
+    let mut extra = vec![
+        Object {
+            id: SECOND_MIRROR,
+            form: 2,
+            flags: 0,
+            body: mirror_body(second_seeds, 0),
+        },
+        Object {
+            id: COPY_LIST,
+            form: list_form,
+            flags: 0,
+            body: list,
+        },
+        Object {
+            id: PLANE,
+            form: 0,
+            flags: 0,
+            body: plane,
+        },
+    ];
+    extra.extend(copies.into_iter().map(|id| Object {
+        id,
+        form: 1,
+        flags: 0,
+        body: part_body("JMCutoutFunction"),
+    }));
+    assemble_listed(mirror_body(first_seeds, COPY_LIST), extra, listed)
+}
