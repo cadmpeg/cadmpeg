@@ -186,9 +186,10 @@ fn browser_node_guid(record: &[u8]) -> Option<(String, usize)> {
 }
 
 /// Map each body presentation that stores exactly one scene-node GUID to that
-/// GUID, in lower case. The GUID is the LP-UTF16 GUID before the node tail
-/// `01 01` and nine zero bytes, which precedes the LP-UTF16 physical-material
-/// GUID and the physical material library identifier.
+/// GUID, in lower case. The GUID is the LP-UTF16 GUID before the non-null
+/// eleven-byte same-segment reference to the Protein asset manager, which
+/// precedes the LP-UTF16 physical-material GUID and the physical material
+/// library identifier.
 #[cfg(test)]
 pub(super) fn presentation_scene_node_guids(
     bytes: &[u8],
