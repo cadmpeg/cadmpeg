@@ -21,8 +21,8 @@ use crate::design::body::{ReadImport, ReadImportFormat};
 use super::super::sketches;
 use super::{
     name_pick, named_pick, pick, Anchor, FeatureId, FeatureOperation, FreecadLossCode, LossNote,
-    Members, NativeOwner, NonBlankString, PickTarget, Picked, Picks, ReadFeature, ReadSelection,
-    ReadTarget, Selection, Stating, Transform,
+    NativeOwner, NonBlankString, PickTarget, Picked, ReadFeature, ReadSelection, ReadTarget,
+    Selection, Stating, Transform,
 };
 
 /// The design copy of `source`, the feature of another body a
@@ -73,7 +73,7 @@ fn extract(
     let held = source.and_then(|source| {
         let target = stating.result(source)?;
         let at = anchor(&[source], stating)?;
-        selection(vec![pick(target, None)], at)
+        Selection::named(at, vec![pick(target, None)]).ok()
     });
     let source = held.unwrap_or_else(|| {
         stating.note(&["copy source"], losses);
@@ -112,14 +112,6 @@ fn anchor(sources: &[&FeatureId], stating: &Stating<'_>) -> Option<Anchor> {
     }
     sketches::anchor(stating.context.targets, stating.feature, &links)
         .filter(|at| !bodies || *at == Anchor::Current)
-}
-
-fn selection(picks: Vec<Picked>, at: Anchor) -> Option<SetSelection> {
-    Some(Selection {
-        at,
-        picks: Picks::Named(Members::new(picks).ok()?),
-        native: None,
-    })
 }
 
 /// The design import of the shape of `feature`.
@@ -354,7 +346,7 @@ fn binder_context(context: &ReadBinderContext) -> Option<SetSelection> {
     }
     let path = context.path.as_ref().map(NonBlankString::as_str);
     let named = name_pick(context.object.as_str(), path)?;
-    selection(vec![named], Anchor::Current)
+    Selection::named(Anchor::Current, vec![named]).ok()
 }
 
 /// The linked entities of `read`, and whether the design holds each of them.
@@ -393,7 +385,7 @@ fn binder_sources(read: &ReadBinder, stating: &Stating<'_>) -> Option<(SetSelect
             picks.push(named_pick(owner.clone(), name.as_str())?);
         }
     }
-    Some((selection(picks, at)?, complete))
+    Some((Selection::named(at, picks).ok()?, complete))
 }
 
 /// The picks of an object the design does not hold, by name.

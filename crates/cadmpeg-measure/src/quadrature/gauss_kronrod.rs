@@ -166,51 +166,66 @@ struct Panel<const N: usize> {
     error: [f64; N],
 }
 
-fn rule<const N: usize>(
+/// The integrand at the `M` nodes of one panel in node order, the midpoint
+/// evaluated first and then each pair outwards-in by `abscissae`.
+fn node_values<const N: usize, const M: usize>(
     f: &mut dyn FnMut(f64) -> Measure<[f64; N]>,
     a: f64,
     b: f64,
-) -> Measure<Panel<N>> {
+    abscissae: &[f64],
+) -> Measure<[[f64; N]; M]> {
     let center = a.midpoint(b);
     let half = (b - a) / 2.0;
-    let mid = f(center)?;
-    let mut kronrod: [f64; N] = std::array::from_fn(|k| WGK[7] * mid[k]);
-    let mut gauss: [f64; N] = std::array::from_fn(|k| WG[3] * mid[k]);
-    for (index, (&x, &weight)) in XGK.iter().zip(WGK.iter()).take(7).enumerate() {
-        let left = f(center - half * x)?;
-        let right = f(center + half * x)?;
-        for k in 0..N {
-            let sum = left[k] + right[k];
-            kronrod[k] += weight * sum;
-            if index % 2 == 1 {
-                gauss[k] += WG[index / 2] * sum;
-            }
-        }
+    let mut values = [[0.0; N]; M];
+    values[M / 2] = f(center)?;
+    for (index, &x) in abscissae.iter().take(M / 2).enumerate() {
+        values[index] = f(center - half * x)?;
+        values[M - 1 - index] = f(center + half * x)?;
     }
-    let value = kronrod.map(|value| value * half);
-    let error = std::array::from_fn(|k| ((kronrod[k] - gauss[k]) * half).abs());
-    Ok(Panel { a, b, value, error })
+    Ok(values)
 }
 
-fn rule_gk15_values<const N: usize>(a: f64, b: f64, values: &[[f64; N]; NODES]) -> Panel<N> {
+/// The panel of a Gauss–Kronrod pair from the integrand at its `M` nodes.
+/// Each weight table ends with the weight of the midpoint.
+fn kronrod_panel<const N: usize, const M: usize>(
+    a: f64,
+    b: f64,
+    values: &[[f64; N]; M],
+    kronrod_weights: &[f64],
+    gauss_weights: &[f64],
+) -> Panel<N> {
     let half = (b - a) / 2.0;
-    let mid = values[7];
-    let mut kronrod: [f64; N] = std::array::from_fn(|k| WGK[7] * mid[k]);
-    let mut gauss: [f64; N] = std::array::from_fn(|k| WG[3] * mid[k]);
-    for (index, &weight) in WGK[..7].iter().enumerate() {
+    let pairs = M / 2;
+    let mid = values[pairs];
+    let mut kronrod: [f64; N] = std::array::from_fn(|k| kronrod_weights[pairs] * mid[k]);
+    let mut gauss: [f64; N] =
+        std::array::from_fn(|k| gauss_weights[gauss_weights.len() - 1] * mid[k]);
+    for (index, &weight) in kronrod_weights[..pairs].iter().enumerate() {
         let left = values[index];
-        let right = values[14 - index];
+        let right = values[M - 1 - index];
         for k in 0..N {
             let sum = left[k] + right[k];
             kronrod[k] += weight * sum;
             if index % 2 == 1 {
-                gauss[k] += WG[index / 2] * sum;
+                gauss[k] += gauss_weights[index / 2] * sum;
             }
         }
     }
     let value = kronrod.map(|value| value * half);
     let error = std::array::from_fn(|k| ((kronrod[k] - gauss[k]) * half).abs());
     Panel { a, b, value, error }
+}
+
+fn rule<const N: usize>(
+    f: &mut dyn FnMut(f64) -> Measure<[f64; N]>,
+    a: f64,
+    b: f64,
+) -> Measure<Panel<N>> {
+    Ok(rule_gk15_values(a, b, &node_values(f, a, b, &XGK)?))
+}
+
+fn rule_gk15_values<const N: usize>(a: f64, b: f64, values: &[[f64; N]; NODES]) -> Panel<N> {
+    kronrod_panel(a, b, values, &WGK, &WG)
 }
 
 fn rule_gk7<const N: usize>(
@@ -218,46 +233,11 @@ fn rule_gk7<const N: usize>(
     a: f64,
     b: f64,
 ) -> Measure<Panel<N>> {
-    let center = a.midpoint(b);
-    let half = (b - a) / 2.0;
-    let mid = f(center)?;
-    let mut kronrod: [f64; N] = std::array::from_fn(|k| WGK7[3] * mid[k]);
-    let mut gauss: [f64; N] = std::array::from_fn(|k| WG3[1] * mid[k]);
-    for (index, (&x, &weight)) in XGK7.iter().zip(WGK7.iter()).take(3).enumerate() {
-        let left = f(center - half * x)?;
-        let right = f(center + half * x)?;
-        for k in 0..N {
-            let sum = left[k] + right[k];
-            kronrod[k] += weight * sum;
-            if index == 1 {
-                gauss[k] += WG3[0] * sum;
-            }
-        }
-    }
-    let value = kronrod.map(|value| value * half);
-    let error = std::array::from_fn(|k| ((kronrod[k] - gauss[k]) * half).abs());
-    Ok(Panel { a, b, value, error })
+    Ok(rule_gk7_values(a, b, &node_values(f, a, b, &XGK7)?))
 }
 
 fn rule_gk7_values<const N: usize>(a: f64, b: f64, values: &[[f64; N]; NODES_GK7]) -> Panel<N> {
-    let half = (b - a) / 2.0;
-    let mid = values[3];
-    let mut kronrod: [f64; N] = std::array::from_fn(|k| WGK7[3] * mid[k]);
-    let mut gauss: [f64; N] = std::array::from_fn(|k| WG3[1] * mid[k]);
-    for (index, &weight) in WGK7[..3].iter().enumerate() {
-        let left = values[index];
-        let right = values[6 - index];
-        for k in 0..N {
-            let sum = left[k] + right[k];
-            kronrod[k] += weight * sum;
-            if index == 1 {
-                gauss[k] += WG3[0] * sum;
-            }
-        }
-    }
-    let value = kronrod.map(|value| value * half);
-    let error = std::array::from_fn(|k| ((kronrod[k] - gauss[k]) * half).abs());
-    Panel { a, b, value, error }
+    kronrod_panel(a, b, values, &WGK7, &WG3)
 }
 
 /// Value and `|K7 - G3|` error estimate of one 7-point Gauss–Kronrod panel.
@@ -414,12 +394,7 @@ pub(crate) fn integrate_ahead<const N: usize>(
         start,
         end,
         breaks,
-        RuleSpec {
-            target,
-            nodes_per_panel: NODES,
-            max_intervals: MAX_QUADRATURE_INTERVALS,
-            coarse_acceptance: false,
-        },
+        RuleSpec::gk15(target),
     )
 }
 
@@ -439,12 +414,7 @@ pub(crate) fn integrate_panels<const N: usize>(
         start,
         end,
         breaks,
-        RuleSpec {
-            target,
-            nodes_per_panel: NODES,
-            max_intervals: MAX_QUADRATURE_INTERVALS,
-            coarse_acceptance: false,
-        },
+        RuleSpec::gk15(target),
     )
 }
 
@@ -467,12 +437,7 @@ pub(crate) fn integrate_gk7<const N: usize>(
         start,
         end,
         breaks,
-        RuleSpec {
-            target,
-            nodes_per_panel: NODES_GK7,
-            max_intervals,
-            coarse_acceptance: true,
-        },
+        RuleSpec::gk7(target, max_intervals),
     )
 }
 
@@ -493,12 +458,7 @@ pub(crate) fn integrate_gk7_panels<const N: usize>(
         start,
         end,
         breaks,
-        RuleSpec {
-            target,
-            nodes_per_panel: NODES_GK7,
-            max_intervals,
-            coarse_acceptance: true,
-        },
+        RuleSpec::gk7(target, max_intervals),
     )
 }
 
@@ -508,6 +468,26 @@ struct RuleSpec<const N: usize> {
     nodes_per_panel: usize,
     max_intervals: usize,
     coarse_acceptance: bool,
+}
+
+impl<const N: usize> RuleSpec<N> {
+    fn gk15(target: Target<N>) -> Self {
+        Self {
+            target,
+            nodes_per_panel: NODES,
+            max_intervals: MAX_QUADRATURE_INTERVALS,
+            coarse_acceptance: false,
+        }
+    }
+
+    fn gk7(target: Target<N>, max_intervals: usize) -> Self {
+        Self {
+            target,
+            nodes_per_panel: NODES_GK7,
+            max_intervals,
+            coarse_acceptance: true,
+        }
+    }
 }
 
 fn integrate_with_rule<const N: usize>(

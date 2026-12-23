@@ -12,8 +12,9 @@ use cadmpeg_ir::declared_measures::{
 use cadmpeg_ir::unknown::part::{gives_up, record_undecoded_kind};
 use cadmpeg_ir::CadIr;
 
-use crate::test_support::exchange::{decode_inline, decode_inline_with_options};
+use crate::test_support::exchange::{decode_inline, decode_inline_with_options, decode_source};
 use crate::test_support::validated_part::{part, validation_property, Item, PartBody};
+use crate::test_support::{assert_valid, reports_loss, retains_record_number};
 use crate::StepCodec;
 
 const CUBE: PartBody = PartBody::Solid {
@@ -21,15 +22,8 @@ const CUBE: PartBody = PartBody::Solid {
     max: [10.0; 3],
 };
 
-fn decode_source(source: &str) -> cadmpeg_ir::codec::DecodeResult {
-    StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode validation fixture")
-}
-
 fn tessellation_fixture() -> String {
-    String::from_utf8(include_bytes!("../../../tests/fixtures/ap242_tessellation.p21").to_vec())
-        .expect("fixture is UTF-8")
+    include_str!("../../../tests/fixtures/ap242_tessellation.p21").to_owned()
 }
 
 /// The declared measures of the property `#property`.
@@ -114,8 +108,7 @@ fn complex_validation_measure_carrier_is_decoded() {
         }]
     );
     assert!(unsupported_items(&result).is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(result.ir());
 }
 
 #[test]
@@ -135,20 +128,10 @@ fn direct_area_and_volume_unit_subtypes_scale_validation_measures() {
         quantities(&of_property(result.ir(), 50)),
         [DeclaredQuantity::Volume { value: scalar(0.0) }]
     );
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| { loss.message.contains("unit scale did not resolve") }));
-    let unknowns = result
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown records");
+    assert!(!reports_loss(result.report(), "unit scale did not resolve"));
     for id in [44, 53, 55, 56] {
         assert!(
-            !unknowns
-                .iter()
-                .any(|record| record.id.as_str().ends_with(&format!("#{id}"))),
+            !retains_record_number(result.ir(), id),
             "validation unit carrier #{id} was not typed"
         );
     }
@@ -176,7 +159,7 @@ fn validation_representation_decodes_all_measure_items() {
 
 #[test]
 fn a_property_of_a_face_has_no_body_target() {
-    let result = decode_source(&tessellation_fixture());
+    let result = decode_source(tessellation_fixture());
 
     for property in [41, 46, 50, 57] {
         for measure in of_property(result.ir(), property) {
@@ -497,10 +480,10 @@ fn unresolved_or_dimensionally_incompatible_units_are_not_compared() {
             .iter()
             .any(|message| message.ends_with("item #43")));
         assert!(
-            result.report().losses.iter().any(|loss| {
-                loss.message
-                    .contains("unit scale did not resolve; the quantity is not compared")
-            }),
+            reports_loss(
+                result.report(),
+                "unit scale did not resolve; the quantity is not compared"
+            ),
             "{:#?}",
             result.report().losses
         );
@@ -577,7 +560,7 @@ fn complex_shape_definition_representation_reads_its_property_representation_par
 
 #[test]
 fn tessellated_input_keeps_the_stated_quantities_without_a_decode_time_comparison() {
-    let result = decode_source(&tessellation_fixture());
+    let result = decode_source(tessellation_fixture());
     let actual: Vec<_> = [41, 46, 50, 57]
         .into_iter()
         .flat_map(|property| quantities(&of_property(result.ir(), property)))

@@ -16,20 +16,12 @@ fn recipe_state(
 ) -> crate::test_support::history::State {
     (
         AsmDeltaState {
-            id: format!("f3d:Breps.BlobParts/BREP.input:asm-delta-state#{state_id}"),
-            parent: "history".into(),
-            byte_offset: 0,
-            state_id,
-            version_flag: 1,
-            state_flag: 0,
-            previous_ref: None,
             next_ref,
-            node_index: state_id,
-            partner_ref: None,
-            owner_ref: 0,
-            bulletin_boards: Vec::new(),
-            records: Vec::new(),
-            transition: None,
+            ..crate::test_support::history::delta_state(
+                format!("f3d:Breps.BlobParts/BREP.input:asm-delta-state#{state_id}"),
+                "history",
+                state_id,
+            )
         },
         Some(topology),
         Vec::new(),

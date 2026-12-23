@@ -509,10 +509,7 @@ fn run_pattern_constructions_fixture() {
                 values.extend([axis_record_index, selection_record_index]);
                 crate::records::identity::ReferenceRun::unlocated(values)
             };
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert_eq!(
@@ -566,10 +563,7 @@ fn run_pattern_constructions_fixture() {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
                 100, 50, 51, 52, 53, 110, 120, 130, 140,
             ]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let rectangular = tested_rectangular_pattern_construction(
@@ -650,9 +644,7 @@ fn run_pattern_constructions_fixture() {
             draft.frame_length = 627;
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![50, 51, 52, 53]);
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     let alignment = exact_assembly_alignment(
@@ -695,10 +687,7 @@ fn run_pattern_constructions_fixture() {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
                 50, 51, 52, 53, 60, 61, 62, 63,
             ]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert!(exact_assembly_alignment(
@@ -767,10 +756,7 @@ fn run_pattern_constructions_fixture() {
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![50, 51, 52, 53, 64, 65]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert!(exact_assembly_alignment(
@@ -806,10 +792,7 @@ fn run_pattern_constructions_fixture() {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
                 50, 51, 52, 53, 60, 61, 62, 63, 64, 65,
             ]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert!(exact_assembly_alignment(
@@ -857,10 +840,7 @@ fn run_pattern_constructions_fixture() {
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![50, 51, 52, 53]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
 
@@ -1087,10 +1067,7 @@ fn run_pattern_constructions_fixture() {
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![draft.record_index]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let mut second_joint_origin = first_joint_origin.clone();
@@ -1172,10 +1149,7 @@ fn run_pattern_constructions_fixture() {
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![draft.record_index]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let mut single_frame_scopes = [single_frame_assembly, single_frame_joint_origin];

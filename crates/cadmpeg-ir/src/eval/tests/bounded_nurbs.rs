@@ -325,7 +325,7 @@ fn pcurve_control_box_does_not_reject_invalid_or_truncated_curves_as_misses() {
         outside(&knots, &[poles[0], Point2::new(f64::NAN, 1.)], None),
         None
     );
-    let count = super::super::NURBS_SEARCH_MAX_INTERVALS + 2;
+    let count = super::super::MAX_NURBS_SEARCH_INTERVALS + 2;
     let knots: Vec<_> = (0..count + 2)
         .map(|i| f64::from(u32::try_from(i).unwrap()))
         .collect();

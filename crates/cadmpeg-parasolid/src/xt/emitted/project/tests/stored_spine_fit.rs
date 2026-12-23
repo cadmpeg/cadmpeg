@@ -3,7 +3,7 @@
 //! spine.
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::geometry::analytic::{CylinderSurface, LineCurve, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::{CylinderSurface, LineCurve};
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
 use cadmpeg_ir::geometry::legacy_cache::CacheContract;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
@@ -24,29 +24,11 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
+use super::{key, plane};
 use crate::xt::emitted::project::site::{
     complete_blend_surface_caches, BlendCacheIssue, StoredSpineCharts,
 };
 use crate::xt::emitted::project::ProjectedBrep;
-
-fn key(name: &str) -> String {
-    format!("test:model:entity#synthetic:{name}")
-}
-
-fn plane(name: &str, normal: Vector3) -> Surface {
-    Surface {
-        id: SurfaceId::mint(key(name)).unwrap(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                normal,
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-    }
-}
 
 /// A degree-one chart through `points` at the parameters `0, 10, ...`.
 pub(super) fn chart(points: &[Point3]) -> SolvedCurveGeometry {

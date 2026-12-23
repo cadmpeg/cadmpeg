@@ -2,6 +2,20 @@
 
 use super::*;
 
+/// The weights of a program that must decode, whether they are inferred, and the read cursor.
+#[track_caller]
+fn read_weights(bytes: &[u8], rows: usize, columns: usize, end: usize) -> (Vec<f64>, bool, usize) {
+    let mut at = 0;
+    let weights = super::super::a5_weights(bytes, &mut at, rows, columns, end)
+        .expect("decode the weight program");
+    let values = weights
+        .values
+        .into_iter()
+        .map(cadmpeg_ir::scalar::NonZeroReal::get)
+        .collect();
+    (values, weights.inferred, at)
+}
+
 #[test]
 fn rational_rows_combine_partial_mirrors_leading_repeats_and_row_copies() {
     let mut bytes = vec![0x05, 0x05, 0x00, 0x02, 0x00];
@@ -15,15 +29,8 @@ fn rational_rows_combine_partial_mirrors_leading_repeats_and_row_copies() {
     );
     let program_end = bytes.len();
     bytes.extend([0xaa, 0xbb]);
-    let mut at = 0;
-    let weights = super::super::a5_weights(&bytes, &mut at, 3, 8, bytes.len())
-        .expect("bounded rational row program");
+    let (values, inferred, at) = read_weights(&bytes, 3, 8, bytes.len());
     assert_eq!(at, program_end);
-    let values = weights
-        .values
-        .into_iter()
-        .map(cadmpeg_ir::scalar::NonZeroReal::get)
-        .collect::<Vec<_>>();
     assert_eq!(
         values,
         vec![
@@ -31,7 +38,7 @@ fn rational_rows_combine_partial_mirrors_leading_repeats_and_row_copies() {
             1.2, 0.6, 0.95, 1.05, 1.4, 1.2, 0.8,
         ]
     );
-    assert!(!weights.inferred);
+    assert!(!inferred);
 }
 
 #[test]
@@ -39,16 +46,9 @@ fn rational_rows_decode_literal_zero_command_and_row_copies() {
     let mut bytes = vec![0x00];
     bytes.extend([1.0, 0.8, 1.2, 0.9, 1.1, 1.0].into_iter().flat_map(le_f64));
     bytes.push(0x02);
-    let mut at = 0;
-    let weights = super::super::a5_weights(&bytes, &mut at, 2, 6, bytes.len())
-        .expect("literal zero row and copy");
+    let (values, inferred, at) = read_weights(&bytes, 2, 6, bytes.len());
     assert_eq!(at, bytes.len());
-    assert!(!weights.inferred);
-    let values = weights
-        .values
-        .into_iter()
-        .map(cadmpeg_ir::scalar::NonZeroReal::get)
-        .collect::<Vec<_>>();
+    assert!(!inferred);
     assert_eq!(
         values,
         vec![1.0, 0.8, 1.2, 0.9, 1.1, 1.0, 1.0, 0.8, 1.2, 0.9, 1.1, 1.0]
@@ -61,17 +61,8 @@ fn rational_rows_retain_literal_middle_columns_and_unused_mirror_bits() {
         let mut bytes = vec![0x01];
         bytes.extend(mirror.to_le_bytes());
         bytes.extend([0.8, 1.2, 1.0].into_iter().flat_map(le_f64));
-        let mut at = 0;
-        let weights = super::super::a5_weights(&bytes, &mut at, 1, 5, bytes.len())
-            .expect("bounded rational row program");
-        assert_eq!(
-            weights
-                .values
-                .into_iter()
-                .map(cadmpeg_ir::scalar::NonZeroReal::get)
-                .collect::<Vec<_>>(),
-            vec![0.8, 1.2, 1.0, 1.2, 0.8]
-        );
+        let (values, _, at) = read_weights(&bytes, 1, 5, bytes.len());
+        assert_eq!(values, vec![0.8, 1.2, 1.0, 1.2, 0.8]);
         assert_eq!(at, bytes.len());
     }
 }
@@ -113,17 +104,8 @@ fn rational_rows_preserve_legacy_symmetric_modes_for_even_and_odd_widths() {
                 .copied()
                 .chain(seeds[..cols / 2].iter().rev().copied())
                 .collect::<Vec<_>>();
-            let mut at = 0;
-            let actual = super::super::a5_weights(&bytes, &mut at, 1, cols, bytes.len())
-                .expect("complete legacy symmetric row");
-            assert_eq!(
-                actual
-                    .values
-                    .into_iter()
-                    .map(cadmpeg_ir::scalar::NonZeroReal::get)
-                    .collect::<Vec<_>>(),
-                expected
-            );
+            let (actual, _, at) = read_weights(&bytes, 1, cols, bytes.len());
+            assert_eq!(actual, expected, "mode {mode}, width {columns}");
             assert_eq!(at, program_end, "mode {mode}, width {columns}");
             assert!(super::super::a5_weights(&bytes, &mut 0, 1, cols, program_end - 1).is_none());
         }
@@ -135,15 +117,9 @@ fn rational_rows_keep_legacy_mode_when_followed_by_a_copied_row() {
     let mut bytes = vec![0x01, 0x03, 0x00];
     bytes.extend([0.8, 1.2, 1.0].into_iter().flat_map(le_f64));
     bytes.push(0x02);
-    let mut at = 0;
-    let actual =
-        super::super::a5_weights(&bytes, &mut at, 2, 6, bytes.len()).expect("legacy row and copy");
+    let (actual, _, at) = read_weights(&bytes, 2, 6, bytes.len());
     assert_eq!(
-        actual
-            .values
-            .into_iter()
-            .map(cadmpeg_ir::scalar::NonZeroReal::get)
-            .collect::<Vec<_>>(),
+        actual,
         vec![0.8, 1.2, 1.0, 1.0, 1.2, 0.8, 0.8, 1.2, 1.0, 1.0, 1.2, 0.8]
     );
     assert_eq!(at, bytes.len());

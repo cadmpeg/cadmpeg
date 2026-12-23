@@ -1,27 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Support-UV admission and invalidation tests.
 
+use crate::test_support::decode_prt;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::ChartSamples;
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 
 use crate::test_support::test_streams::prt_with_ext11_intersection;
-use crate::test_support::test_streams::two_support_charted_intersection_curve_stream_with_second_plane_axis;
 use crate::test_support::test_streams::two_support_ext11_charted_intersection_curve_stream;
+use cadmpeg_parasolid::test_support::fixed_streams::two_support_charted_intersection_curve_stream_with_second_plane_axis;
 use cadmpeg_parasolid::xt::carrier::support_uv::SerializedSupportUv;
 
 use std::collections::BTreeSet;
-use std::io::Cursor;
 
 use cadmpeg_core::decode::WorkBudget;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::ids::ProceduralCurveId;
 use cadmpeg_ir::math::Point3;
-
-use crate::NxCodec;
 
 #[test]
 fn invalidation_preserves_lanes_with_a_prior_validation_proof() {
@@ -29,8 +26,7 @@ fn invalidation_preserves_lanes_with_a_prior_validation_proof() {
         let stream = two_support_ext11_charted_intersection_curve_stream(false);
         let partition =
             two_support_charted_intersection_curve_stream_with_second_plane_axis([0.0, 0.0, 1.0]);
-        let mut cur = Cursor::new(prt_with_ext11_intersection(&partition, &stream));
-        let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).unwrap();
+        let result = decode_prt(prt_with_ext11_intersection(&partition, &stream));
         let mut result = EditableDecodeResult::from(result);
         let validated_id = result.ir().geometry.procedural_curves[0].id.clone();
         let unvalidated_id =
@@ -171,8 +167,7 @@ fn validated_support_uv_exposes_ordered_endpoint_witnesses() {
     let stream = two_support_ext11_charted_intersection_curve_stream(false);
     let partition =
         two_support_charted_intersection_curve_stream_with_second_plane_axis([0.0, 0.0, 1.0]);
-    let mut cur = Cursor::new(prt_with_ext11_intersection(&partition, &stream));
-    let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).unwrap();
+    let result = decode_prt(prt_with_ext11_intersection(&partition, &stream));
     let procedural = &result.ir().geometry.procedural_curves[0];
     let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition() else {
         panic!("typed intersection");
@@ -238,8 +233,7 @@ fn full_support_uv_validation_publishes_endpoint_witnesses() {
         let stream = two_support_ext11_charted_intersection_curve_stream(false);
         let partition =
             two_support_charted_intersection_curve_stream_with_second_plane_axis([0.0, 0.0, 1.0]);
-        let mut cur = Cursor::new(prt_with_ext11_intersection(&partition, &stream));
-        let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).unwrap();
+        let result = decode_prt(prt_with_ext11_intersection(&partition, &stream));
         let mut result = EditableDecodeResult::from(result);
         let (procedural_id, curve_id, surface, pcurve, parameter_range) = {
             let procedural = &result.ir().geometry.procedural_curves[0];
@@ -545,8 +539,7 @@ fn support_uv_validation_skips_pending_lanes_after_local_geometry_exhaustion() {
     let stream = two_support_ext11_charted_intersection_curve_stream(false);
     let partition =
         two_support_charted_intersection_curve_stream_with_second_plane_axis([0.0, 0.0, 1.0]);
-    let mut cur = Cursor::new(prt_with_ext11_intersection(&partition, &stream));
-    let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).unwrap();
+    let result = decode_prt(prt_with_ext11_intersection(&partition, &stream));
     let mut result = EditableDecodeResult::from(result);
     let (procedural_id, parameter_range) = {
         let procedural = &result.ir().geometry.procedural_curves[0];
@@ -653,8 +646,7 @@ fn support_uv_validation_reports_an_exhausted_lane_slice() {
     let stream = two_support_ext11_charted_intersection_curve_stream(false);
     let partition =
         two_support_charted_intersection_curve_stream_with_second_plane_axis([0.0, 0.0, 1.0]);
-    let mut cur = Cursor::new(prt_with_ext11_intersection(&partition, &stream));
-    let result = NxCodec.decode(&mut cur, &DecodeOptions::default()).unwrap();
+    let result = decode_prt(prt_with_ext11_intersection(&partition, &stream));
     let mut result = EditableDecodeResult::from(result);
     let (procedural_id, support, parameter_range) = {
         let procedural = &result.ir().geometry.procedural_curves[0];

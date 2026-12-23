@@ -2,6 +2,7 @@
 //! A semantic write puts each feature-input lane back in the member it was
 //! decoded from, and the decode of the output reads the source's lanes.
 
+use crate::test_support::carchive::declaration;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -15,13 +16,6 @@ use crate::SldprtCodec;
 
 const LEGACY: &str = "Contents/Config-0";
 const RESOLVED: &str = "Contents/Config-0-ResolvedFeatures";
-
-fn class_declaration(name: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 0x01, 0x00];
-    bytes.extend(u16::try_from(name.len()).unwrap().to_le_bytes());
-    bytes.extend(name.as_bytes());
-    bytes
-}
 
 /// A metadata record the decode reads from the member that holds it, so the
 /// member is a patchable metadata owner.
@@ -116,8 +110,8 @@ fn write_and_decode(decoded: &EditableDecodeResult) -> (Vec<u8>, cadmpeg_ir::Cad
 /// lost every sketch that lane carried.
 #[test]
 fn a_legacy_lane_beside_a_resolved_features_lane_keeps_its_own_member() {
-    let mut legacy = class_declaration("sgSketch");
-    legacy.extend(class_declaration("sgPointHandle"));
+    let mut legacy = declaration("sgSketch");
+    legacy.extend(declaration("sgPointHandle"));
     let resolved = with_bounding_envelope(resolved_features_payload(&[0]));
     let decoded = decoded_without_baseline(&[(RESOLVED, &resolved), (LEGACY, &legacy)]);
     let source = lanes(decoded.ir());
@@ -145,7 +139,7 @@ fn a_legacy_lane_beside_a_resolved_features_lane_keeps_its_own_member() {
 #[test]
 fn a_legacy_only_lane_is_written_to_its_source_stream() {
     let mut payload = resolved_features_payload(&[0]);
-    payload.extend(class_declaration("sgSketch"));
+    payload.extend(declaration("sgSketch"));
     let payload = with_bounding_envelope(payload);
     let decoded = decoded_without_baseline(&[(LEGACY, &payload)]);
     assert!(decoded

@@ -377,7 +377,7 @@ struct Builder<'a> {
     brep: Brep,
 }
 
-fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(crate) fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     (0..3)
         .map(|axis| (a[axis] - b[axis]).powi(2))
         .sum::<f64>()
@@ -386,15 +386,6 @@ fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
 
 fn midpoint(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|axis| f64::midpoint(a[axis], b[axis]))
-}
-
-fn helper(record: &NurbsCurveRecord<3>) -> Option<Nurbs<3>> {
-    Some(Nurbs {
-        degree: record.order.checked_sub(1)?,
-        knots: record.knots.clone(),
-        points: record.points.clone(),
-        weights: record.weights.clone(),
-    })
 }
 
 fn record<const N: usize>(curve: &Nurbs<N>) -> NurbsCurveRecord<N> {
@@ -444,7 +435,8 @@ impl Builder<'_> {
     /// other, and the nearest parameters on `known` of the samples of
     /// `curve` decrease.
     fn opposite(&self, known: &NurbsCurveRecord<3>, curve: &NurbsCurveRecord<3>) -> bool {
-        let (Some(known), Some(curve)) = (helper(known), helper(curve)) else {
+        let (Some(known), Some(curve)) = (Nurbs::from_record(known), Nurbs::from_record(curve))
+        else {
             return false;
         };
         let near = |from: &Nurbs<3>, onto: &Nurbs<3>| -> Option<Vec<f64>> {

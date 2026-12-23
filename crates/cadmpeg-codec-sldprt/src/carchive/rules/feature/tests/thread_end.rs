@@ -2,8 +2,7 @@
 
 use super::super::thread;
 use crate::carchive::reader::{Reader, V};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use std::collections::HashMap;
+use crate::test_support::carchive::read_with;
 
 /// `lead` zero bytes, the point `point` and `tail` zero bytes.
 fn thread_end(lead: usize, point: [f64; 3], tail: usize) -> Vec<u8> {
@@ -16,11 +15,7 @@ fn thread_end(lead: usize, point: [f64; 3], tail: usize) -> Vec<u8> {
 }
 
 fn with_reader<T>(bytes: &[u8], read: impl FnOnce(&mut Reader<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    read(&mut reader)
+    read_with(bytes, None, |reader| read(reader))
 }
 
 fn end_point_at(bytes: &[u8]) -> Option<usize> {

@@ -19,6 +19,9 @@ use crate::reader::topology::{
     drop_committed_surfaces, pcurve_declared_endpoint_fit, pcurve_selection_seeds,
     pcurve_surface_closest, PCURVE_LOCUS_SAMPLE_COUNT,
 };
+use crate::test_support::assert_valid;
+use crate::test_support::exchange::decode_source;
+use crate::test_support::has_loss;
 use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
@@ -197,10 +200,7 @@ fn bounded_pcurve_search_can_miss_an_unsampled_exact_point() {
 
 #[test]
 fn stale_trim_recovery_is_retained_above_step_tolerance() {
-    let source = String::from_utf8(
-        include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
     .replace(
         "#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));",
         "#70=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1,'distance_accuracy_value','');\n#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#70)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));",
@@ -210,9 +210,7 @@ fn stale_trim_recovery_is_retained_above_step_tolerance() {
         "#54=LINE('',#51,#53);",
         "#54=TRIMMED_CURVE('',#71,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(1.005)),.T.,.PARAMETER.);\n#71=LINE('',#51,#53);",
     );
-    let decoded = crate::StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode stale trim with document tolerance");
+    let decoded = decode_source(source);
     assert!((decoded.ir().tolerances.linear.get() - 0.1).abs() <= f64::EPSILON);
     let use_ = decoded
         .ir()
@@ -231,12 +229,7 @@ fn stale_trim_recovery_is_retained_above_step_tolerance() {
 
 #[test]
 fn finite_pcurve_admission_marks_unsampled_global_divergence() {
-    let decoded = crate::StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!("data/tp09_unsampled_divergence.p21")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode unsampled-divergence pcurve witness");
+    let decoded = decode_source(include_bytes!("data/tp09_unsampled_divergence.p21"));
 
     let edge_use = decoded
         .ir()
@@ -370,12 +363,7 @@ fn strict_decode_accepts_a_finitely_admitted_pcurve() {
 /// face plane, so the one warning counts two relations and names both.
 #[test]
 fn one_document_warning_counts_every_admitted_pcurve_relation() {
-    let decoded = crate::StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!("data/tp12_two_admissions.p21")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode two-admission witness");
+    let decoded = decode_source(include_bytes!("data/tp12_two_admissions.p21"));
 
     for edge in ["step:data:edge#44", "step:data:edge#45"] {
         let edge_use = decoded
@@ -419,17 +407,15 @@ fn one_document_warning_counts_every_admitted_pcurve_relation() {
 /// relations report nothing.
 #[test]
 fn a_discarded_topology_root_counts_no_admitted_relation() {
-    let source = String::from_utf8(include_bytes!("data/tp12_two_admissions.p21").to_vec())
-        .expect("fixture is UTF-8")
+    let source = include_str!("data/tp12_two_admissions.p21")
         .replace("#55=OPEN_SHELL('',(#54));", "#55=OPEN_SHELL('',(#54,#52));");
-    let decoded = crate::StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode discarded-root witness");
+    let decoded = decode_source(source);
 
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-            && loss.message.contains(" rejected: ")
-    }));
+    assert!(has_loss(
+        &decoded.report().losses,
+        cadmpeg_ir::unknown::part::record_undecoded_kind(),
+        &[" rejected: "]
+    ));
     assert!(decoded.ir().geometry.coedges.is_empty());
     assert!(!decoded
         .report()
@@ -443,14 +429,13 @@ fn single_pcurve_with_unresolved_vertex_carrier_reports_loss() {
     let source = std::str::from_utf8(include_bytes!("data/tp09_divergent_interior.p21"))
         .expect("fixture is UTF-8")
         .replace("#7=VERTEX_POINT('',#4);", "#7=VERTEX_POINT('',#9);");
-    let decoded = crate::StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode unresolved vertex carrier");
+    let decoded = decode_source(source);
 
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::PcurveCandidatesCarrierUnresolved.kind()
-            && loss.message.contains("coedge use #22")
-    }));
+    assert!(has_loss(
+        &decoded.report().losses,
+        StepLossCode::PcurveCandidatesCarrierUnresolved.kind(),
+        &["coedge use #22"]
+    ));
     assert!(!decoded
         .report()
         .losses
@@ -460,12 +445,7 @@ fn single_pcurve_with_unresolved_vertex_carrier_reports_loss() {
 
 #[test]
 fn divergent_interior_pcurve_is_omitted_from_coedge() {
-    let decoded = crate::StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!("data/tp09_divergent_interior.p21")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode divergent-interior pcurve witness");
+    let decoded = decode_source(include_bytes!("data/tp09_divergent_interior.p21"));
 
     let edge_use = decoded
         .ir()
@@ -475,10 +455,11 @@ fn divergent_interior_pcurve_is_omitted_from_coedge() {
         .find(|coedge| coedge.edge.as_str() == "step:data:edge#19")
         .expect("divergent pcurve edge use");
     assert!(edge_use.pcurves.is_empty());
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::PcurveLocusDiscontinuous.kind()
-            && loss.message.contains("bounded model-space locus")
-    }));
+    assert!(has_loss(
+        &decoded.report().losses,
+        StepLossCode::PcurveLocusDiscontinuous.kind(),
+        &["bounded model-space locus"]
+    ));
     let unknowns = decoded
         .ir()
         .native_unknowns("step")
@@ -486,54 +467,18 @@ fn divergent_interior_pcurve_is_omitted_from_coedge() {
     assert!(unknowns
         .iter()
         .any(|record| record.id.as_str() == "step:data:pcurve#56"));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn competing_same_surface_pcurves_remain_detached() {
-    let decoded = crate::StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!("data/tp09_competing_pcurves.p21")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode competing pcurve witness");
-
-    assert!(decoded.ir().geometry.pcurves.is_empty());
-    let edge_use = decoded
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .find(|coedge| coedge.edge.as_str() == "step:data:edge#19")
-        .expect("competing pcurve edge use");
-    assert!(edge_use.pcurves.is_empty());
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::PcurveAssociationAmbiguous.kind()
-            && loss.message.contains("curve #57")
-            && loss.message.contains("2 pcurves")
-            && loss.message.contains("surface #28")
-    }));
-    let unknowns = decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena");
-    assert!(unknowns
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:pcurve#56"));
-    assert!(unknowns
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:pcurve#69"));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_tp09_competing_pcurves_are_order_independent(include_bytes!(
+        "data/tp09_competing_pcurves.p21"
+    ));
 }
 
 fn assert_tp09_competing_pcurves_are_order_independent(source: &[u8]) {
-    let decoded = crate::StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode competing pcurve witness");
+    let decoded = decode_source(source);
 
     assert!(decoded.ir().geometry.pcurves.is_empty());
     let edge_use = decoded
@@ -544,12 +489,11 @@ fn assert_tp09_competing_pcurves_are_order_independent(source: &[u8]) {
         .find(|coedge| coedge.edge.as_str() == "step:data:edge#19")
         .expect("competing pcurve edge use");
     assert!(edge_use.pcurves.is_empty());
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::PcurveAssociationAmbiguous.kind()
-            && loss.message.contains("curve #57")
-            && loss.message.contains("2 pcurves")
-            && loss.message.contains("surface #28")
-    }));
+    assert!(has_loss(
+        &decoded.report().losses,
+        StepLossCode::PcurveAssociationAmbiguous.kind(),
+        &["curve #57", "2 pcurves", "surface #28"]
+    ));
     let unknowns = decoded
         .ir()
         .native_unknowns("step")
@@ -560,9 +504,7 @@ fn assert_tp09_competing_pcurves_are_order_independent(source: &[u8]) {
     assert!(unknowns
         .iter()
         .any(|record| record.id.as_str() == "step:data:pcurve#69"));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
@@ -586,16 +528,13 @@ fn crossing_competing_same_surface_pcurves_remain_detached() {
     ));
 }
 
-#[test]
-fn shared_step_pcurve_mismatch_omits_optional_use() {
-    let decoded = crate::StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!("data/pc04_shared_pcurve.p21")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode shared pcurve witness");
+/// Fail unless the decode of `source` keeps the trimmed pcurve #33 as the one
+/// pcurve of its family and omits it from the edge #45.
+#[track_caller]
+fn assert_shared_pcurve_mismatch(source: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
+    let decoded = decode_source(source);
 
-    let source = decoded
+    let shared = decoded
         .ir()
         .geometry
         .pcurves
@@ -603,7 +542,7 @@ fn shared_step_pcurve_mismatch_omits_optional_use() {
         .find(|pcurve| pcurve.id.as_str() == "step:data:pcurve#33")
         .expect("shared source pcurve");
     assert!(
-        matches!(&source.geometry, PcurveGeometry::Trimmed(trimmed_pcurve)
+        matches!(&shared.geometry, PcurveGeometry::Trimmed(trimmed_pcurve)
         if {
             let parameter_range = trimmed_pcurve.parameter_range();
             trimmed_pcurve.same_sense() && (parameter_range.endpoints() == [0.0, 1.0])
@@ -616,6 +555,28 @@ fn shared_step_pcurve_mismatch_omits_optional_use() {
         .pcurves
         .iter()
         .all(|pcurve| !pcurve.id.as_str().contains("-use-")));
+
+    let second_use = decoded
+        .ir()
+        .geometry
+        .coedges
+        .iter()
+        .find(|coedge| coedge.edge.as_str() == "step:data:edge#45")
+        .expect("second shared pcurve coedge");
+    assert!(second_use.pcurves.is_empty());
+    assert!(has_loss(
+        &decoded.report().losses,
+        StepLossCode::PcurveEndpointsDiscontinuous.kind(),
+        &["curve #35", "surface #26"]
+    ));
+
+    assert_valid(decoded.ir());
+    decoded
+}
+
+#[test]
+fn shared_step_pcurve_mismatch_omits_optional_use() {
+    let decoded = assert_shared_pcurve_mismatch(include_bytes!("data/pc04_shared_pcurve.p21"));
 
     let first_use = decoded
         .ir()
@@ -626,55 +587,12 @@ fn shared_step_pcurve_mismatch_omits_optional_use() {
         .expect("first shared pcurve coedge");
     assert_eq!(first_use.pcurves.len(), 1);
     assert_eq!(first_use.pcurves[0].pcurve.as_str(), "step:data:pcurve#33");
-    let second_use = decoded
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .find(|coedge| coedge.edge.as_str() == "step:data:edge#45")
-        .expect("second shared pcurve coedge");
-    assert!(second_use.pcurves.is_empty());
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::PcurveEndpointsDiscontinuous.kind()
-            && loss.message.contains("curve #35")
-            && loss.message.contains("surface #26")
-    }));
-
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
 #[test]
 fn reordered_shared_step_pcurve_mismatch_omits_optional_use() {
-    let decoded = crate::StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!("data/pc04_shared_pcurve_reordered.p21")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode reordered shared pcurve witness");
-
-    let source = decoded
-        .ir()
-        .geometry
-        .pcurves
-        .iter()
-        .find(|pcurve| pcurve.id.as_str() == "step:data:pcurve#33")
-        .expect("reordered shared source pcurve");
-    assert!(
-        matches!(&source.geometry, PcurveGeometry::Trimmed(trimmed_pcurve)
-        if {
-            let parameter_range = trimmed_pcurve.parameter_range();
-            trimmed_pcurve.same_sense() && (parameter_range.endpoints() == [0.0, 1.0])
-        })
-    );
-
-    assert!(decoded
-        .ir()
-        .geometry
-        .pcurves
-        .iter()
-        .all(|pcurve| !pcurve.id.as_str().contains("-use-")));
+    let decoded =
+        assert_shared_pcurve_mismatch(include_bytes!("data/pc04_shared_pcurve_reordered.p21"));
 
     let uses = decoded
         .ir()
@@ -687,23 +605,6 @@ fn reordered_shared_step_pcurve_mismatch_omits_optional_use() {
     assert_eq!(uses.len(), 1);
     assert_eq!(uses[0].len(), 1);
     assert_eq!(uses[0][0].pcurve.as_str(), "step:data:pcurve#33");
-    let second_use = decoded
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .find(|coedge| coedge.edge.as_str() == "step:data:edge#45")
-        .expect("reordered second shared pcurve coedge");
-    assert!(second_use.pcurves.is_empty());
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::PcurveEndpointsDiscontinuous.kind()
-            && loss.message.contains("curve #35")
-            && loss.message.contains("surface #26")
-    }));
-
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
 #[test]

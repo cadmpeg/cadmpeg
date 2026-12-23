@@ -841,46 +841,26 @@ fn push_json_str_escaped(out: &mut String, text: &str) {
     out.push('"');
 }
 
+/// Names `arena` in the error of a record read, except a resource limit.
+fn in_arena<T>(arena: &str, read: Result<T, NativeConvertError>) -> Result<T, NativeConvertError> {
+    read.map_err(|source| {
+        if source.resource_limit().is_some() {
+            return source;
+        }
+        NativeConvertError::Arena {
+            arena: arena.to_owned(),
+            source: Box::new(source),
+        }
+    })
+}
+
 /// Adds an arena name to a semantic typed-record refusal.
 fn read_record<T: DeserializeOwned>(
     ctx: &DecodeContext<'_>,
     arena: &str,
     record: &NativeRecord,
 ) -> Result<T, NativeConvertError> {
-    match record.to_typed(ctx) {
-        Ok(value) => Ok(value),
-        Err(source) if source.resource_limit().is_some() => Err(source),
-        Err(source) => {
-            let arena = arena.to_owned();
-
-            Err(NativeConvertError::Arena {
-                arena,
-                source: Box::new(source),
-            })
-        }
-    }
-}
-
-/// Adds an arena name to a semantic typed-record refusal, using `fast` when it
-/// matches the canonical JSON shape.
-fn read_record_fast<T: DeserializeOwned>(
-    ctx: &DecodeContext<'_>,
-    arena: &str,
-    record: &NativeRecord,
-    fast: impl FnOnce(&str) -> Option<T>,
-) -> Result<T, NativeConvertError> {
-    match record.to_typed_fast(ctx, fast) {
-        Ok(value) => Ok(value),
-        Err(source) if source.resource_limit().is_some() => Err(source),
-        Err(source) => {
-            let arena = arena.to_owned();
-
-            Err(NativeConvertError::Arena {
-                arena,
-                source: Box::new(source),
-            })
-        }
-    }
+    in_arena(arena, record.to_typed(ctx))
 }
 
 impl Serialize for NativeRecord {
@@ -1055,15 +1035,7 @@ struct ParallelNativeArena<'a>(&'a [NativeRecord]);
 
 impl Serialize for ParallelNativeArena<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let heavy = self.0.len() >= 4
-            && self.0.len() < 256
-            && self.0.iter().map(|record| record.text.len()).sum::<usize>()
-                >= NATIVE_HEAVY_ARENA_BYTES;
-        if heavy {
-            crate::document::records::heavy_records(self.0, serializer)
-        } else {
-            crate::document::records::records(self.0, serializer)
-        }
+        native_records(self.0, serializer)
     }
 }
 
@@ -1071,15 +1043,30 @@ struct ParallelNativeRefArena<'a>(&'a [&'a NativeRecord]);
 
 impl Serialize for ParallelNativeRefArena<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let heavy = self.0.len() >= 4
-            && self.0.len() < 256
-            && self.0.iter().map(|record| record.text.len()).sum::<usize>()
-                >= NATIVE_HEAVY_ARENA_BYTES;
-        if heavy {
-            crate::document::records::heavy_records(self.0, serializer)
-        } else {
-            crate::document::records::records(self.0, serializer)
-        }
+        native_records(self.0, serializer)
+    }
+}
+
+/// Serializes one arena, weighted by record size where its text is large.
+fn native_records<R, S>(arena: &[R], serializer: S) -> Result<S::Ok, S::Error>
+where
+    R: std::borrow::Borrow<NativeRecord>
+        + Serialize
+        + Sync
+        + crate::document::records::RecordWeight,
+    S: serde::Serializer,
+{
+    let heavy = arena.len() >= 4
+        && arena.len() < 256
+        && arena
+            .iter()
+            .map(|record| record.borrow().text.len())
+            .sum::<usize>()
+            >= NATIVE_HEAVY_ARENA_BYTES;
+    if heavy {
+        crate::document::records::heavy_records(&arena, serializer)
+    } else {
+        crate::document::records::records(&arena, serializer)
     }
 }
 
@@ -1095,12 +1082,11 @@ pub struct NativeNamespace {
 
 impl Serialize for NativeNamespace {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
-        let mut map = serializer.serialize_map(Some(self.arenas.len()))?;
-        for (name, records) in &self.arenas {
-            map.serialize_entry(name, &ParallelNativeArena(records))?;
-        }
-        map.end()
+        serializer.collect_map(
+            self.arenas
+                .iter()
+                .map(|(name, records)| (name, ParallelNativeArena(records))),
+        )
     }
 }
 
@@ -1192,6 +1178,47 @@ impl NativeNamespace {
         );
         let remaining = &records[converted.len()..];
         self.finish_typed_arena(ctx, name, converted, remaining.iter())
+    }
+
+    /// [`Self::set_arena`] of `records`, with chunks of `chunk` records
+    /// serialized on forks of `ctx` ([`DecodeContext::map_ordered`]), so
+    /// charges and refusals are those of serializing them in order. Each chunk
+    /// is sorted stably by identity; a stable sort of the chunks joined in
+    /// order gives the order a stable sort of all records gives. A refused
+    /// record is reported at its ordinal among all `records`.
+    pub fn set_arena_forked<T: Serialize + Sync>(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        name: &str,
+        records: &[T],
+        chunk: usize,
+    ) -> Result<(), NativeConvertError> {
+        let chunks = records.chunks(chunk).collect::<Vec<_>>();
+        let converted = ctx.map_ordered(&chunks, |ctx, chunk| {
+            arena_from(ctx, chunk.iter().map(Ok::<_, NativeConvertError>))
+        });
+        let mut arena = Vec::with_capacity(records.len());
+        for (index, converted) in converted.into_iter().enumerate() {
+            let source = match converted {
+                Ok(converted) => {
+                    arena.extend(converted);
+                    continue;
+                }
+                Err(source) if source.resource_limit().is_some() => return Err(source),
+                Err(NativeConvertError::WriteRecord { ordinal, source }) => {
+                    NativeConvertError::WriteRecord {
+                        ordinal: index * chunk + ordinal,
+                        source,
+                    }
+                }
+                Err(source) => source,
+            };
+            return Err(NativeConvertError::Arena {
+                arena: name.to_owned(),
+                source: Box::new(source),
+            });
+        }
+        self.set_arena_records(name, arena)
     }
 
     /// Replace an arena by serializing codec-owned typed records one at a time.
@@ -1435,7 +1462,7 @@ impl NativeNamespace {
             .flat_map(move |(arena, records)| {
                 records
                     .iter()
-                    .map(move |record| read_record_fast(ctx, arena.as_str(), record, fast))
+                    .map(move |record| in_arena(arena.as_str(), record.to_typed_fast(ctx, fast)))
             })
     }
 }

@@ -11,6 +11,7 @@ use crate::feature::{
 use crate::pmdc::{PmDcListMetadata, PmDcReferenceList, PmDcU32List};
 use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::PmDcTransformPayload;
+use crate::test_support::reference_list::{counted_list, reference_list_bytes};
 use crate::test_support::test_fixtures::{content_at, parse};
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::serde_erase::json;
@@ -20,15 +21,7 @@ fn reference(index: u32) -> PmDcReference {
 }
 
 fn list(indices: &[u32]) -> PmDcReferenceList {
-    PmDcReferenceList::new(
-        2,
-        (!indices.is_empty()).then_some(PmDcListMetadata::U32([
-            u32::try_from(indices.len()).expect("valid synthetic motion"),
-            0,
-        ])),
-        indices.iter().copied().map(reference).collect(),
-    )
-    .expect("valid synthetic motion")
+    counted_list(2, indices.iter().copied().map(reference).collect())
 }
 
 fn property(ordinal: u32, kind: PmDcFeaturePropertyKind) -> PmDcFeatureProperty {
@@ -321,29 +314,6 @@ fn duplicate_missing_foreign_and_multiple_motion_operands_stay_native() {
     assert!(decode_fixture(&source, &props, &transforms).is_none());
 }
 
-fn list_bytes(indices: &[u32]) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&2u16.to_le_bytes());
-    bytes.extend_from_slice(&0x3000u16.to_le_bytes());
-    bytes.extend_from_slice(
-        &u32::try_from(indices.len())
-            .expect("valid synthetic motion")
-            .to_le_bytes(),
-    );
-    if !indices.is_empty() {
-        bytes.extend_from_slice(
-            &u32::try_from(indices.len())
-                .expect("valid synthetic motion")
-                .to_le_bytes(),
-        );
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-    }
-    for index in indices {
-        bytes.extend_from_slice(&index.to_le_bytes());
-    }
-    bytes
-}
-
 #[test]
 fn motion_lists_use_the_versioned_header_and_end_at_the_record_boundary() {
     for (version, stamps) in [
@@ -358,7 +328,7 @@ fn motion_lists_use_the_versioned_header_and_end_at_the_record_boundary() {
             FACE_COLLECTION_TYPE,
         ] {
             let mut bytes = content_at(5, version, &stamps);
-            bytes.extend(list_bytes(&[0x8000_0007]));
+            bytes.extend(reference_list_bytes(&[0x8000_0007]));
             let parser = feature_property_parser(type_id).expect("valid synthetic motion");
             let parsed = parse(&bytes, |ctx, view| {
                 parser(ctx, view, version).expect("valid synthetic motion")
@@ -381,7 +351,7 @@ fn motion_lists_use_the_versioned_header_and_end_at_the_record_boundary() {
 fn face_items_keep_native_indices_out_of_the_record_reference_space() {
     for indices in [vec![], vec![71]] {
         let mut bytes = content_at(5, 25, &[-1, 7]);
-        bytes.extend(list_bytes(&indices));
+        bytes.extend(reference_list_bytes(&indices));
         if !indices.is_empty() {
             bytes.extend_from_slice(&(-1i32).to_le_bytes());
         }
@@ -399,7 +369,7 @@ fn face_items_keep_native_indices_out_of_the_record_reference_space() {
 fn face_items_require_minus_one_only_after_nonempty_lists() {
     for indices in [vec![], vec![71]] {
         let mut bytes = content_at(5, 25, &[-1, 7]);
-        bytes.extend(list_bytes(&indices));
+        bytes.extend(reference_list_bytes(&indices));
         assert_eq!(
             parse(&bytes, |ctx, view| parse_face_item(ctx, view, 25)).is_ok(),
             indices.is_empty()
@@ -518,7 +488,7 @@ fn motion_refuses_another_property_vector_marker() {
 fn native_motion_properties_validate_the_member_type_and_empty_item_state() {
     let bytes = content_at(5, 19, &[])
         .into_iter()
-        .chain(list_bytes(&[0x8000_0007]))
+        .chain(reference_list_bytes(&[0x8000_0007]))
         .collect::<Vec<_>>();
     for (type_id, expected) in [
         (BODY_SELECTION_TYPE, "474d8790d011f8d10008cabc0663dc09"),
@@ -563,7 +533,7 @@ fn native_motion_properties_validate_the_member_type_and_empty_item_state() {
 fn body_selections_admit_null_members_and_booleans_admit_both_boolean_types() {
     let bytes = content_at(5, 19, &[])
         .into_iter()
-        .chain(list_bytes(&[0, 0x8000_0007]))
+        .chain(reference_list_bytes(&[0, 0x8000_0007]))
         .collect::<Vec<_>>();
     for (type_id, expected, valid) in [
         (

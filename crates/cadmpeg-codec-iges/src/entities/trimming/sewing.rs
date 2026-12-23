@@ -6,6 +6,7 @@ use super::super::geometry::BoundaryVertexDerivation;
 use crate::directory::DirectoryEntry;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::draft::ModelDraft;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
@@ -759,33 +760,10 @@ fn split_edges_at_shared_vertices(
                         surface_id: &surface_id,
                         carrier_index,
                     };
-                    let inv_phi = 0.5 * (5.0_f64.sqrt() - 1.0);
-                    let mut left = ta;
-                    let mut right = tb;
-                    let mut left_mid = right - inv_phi * (right - left);
-                    let mut right_mid = left + inv_phi * (right - left);
-                    let eval_frac = |frac: f64| -> Result<f64, CodecError> {
+                    let t_best = golden_section_min(ta, tb, |frac| {
                         Ok(eval_edge_point(eval_target, frac, ctx)?
                             .map_or(f64::INFINITY, |pt| pt.distance(target)))
-                    };
-                    let mut f_left = eval_frac(left_mid)?;
-                    let mut f_right = eval_frac(right_mid)?;
-                    for _ in 0..GOLDEN_REFINE_ITERS {
-                        if f_left < f_right {
-                            right = right_mid;
-                            right_mid = left_mid;
-                            f_right = f_left;
-                            left_mid = right - inv_phi * (right - left);
-                            f_left = eval_frac(left_mid)?;
-                        } else {
-                            left = left_mid;
-                            left_mid = right_mid;
-                            f_left = f_right;
-                            right_mid = left + inv_phi * (right - left);
-                            f_right = eval_frac(right_mid)?;
-                        }
-                    }
-                    let t_best = 0.5 * (left + right);
+                    })?;
                     let pos = eval_edge_point(eval_target, t_best, ctx)?;
                     (t_best, pos)
                 };
@@ -962,40 +940,49 @@ fn split_edges_at_shared_vertices(
     Ok(())
 }
 
-fn refine_curve_closest_t(
-    ctx: &DecodeContext<'_>,
-    geometry: &cadmpeg_ir::geometry::CurveGeometry,
+/// The argument that golden-section search finds to minimize `distance` over
+/// `a..b`.
+fn golden_section_min(
     mut a: f64,
     mut b: f64,
-    target: Point3,
+    distance: impl Fn(f64) -> Result<f64, CodecError>,
 ) -> Result<f64, CodecError> {
     let inv_phi = 0.5 * (5.0_f64.sqrt() - 1.0);
     let mut c = b - inv_phi * (b - a);
     let mut d = a + inv_phi * (b - a);
-    let eval_d = |t: f64| -> Result<f64, CodecError> {
-        let pt = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-            cadmpeg_ir::eval::decode::curve_point(ctx, geometry, t),
-        )?)?;
-        Ok(pt.map_or(f64::INFINITY, |p| p.get().distance(target)))
-    };
-    let mut fc = eval_d(c)?;
-    let mut fd = eval_d(d)?;
+    let mut fc = distance(c)?;
+    let mut fd = distance(d)?;
     for _ in 0..GOLDEN_REFINE_ITERS {
         if fc < fd {
             b = d;
             d = c;
             fd = fc;
             c = b - inv_phi * (b - a);
-            fc = eval_d(c)?;
+            fc = distance(c)?;
         } else {
             a = c;
             c = d;
             fc = fd;
             d = a + inv_phi * (b - a);
-            fd = eval_d(d)?;
+            fd = distance(d)?;
         }
     }
     Ok(0.5 * (a + b))
+}
+
+fn refine_curve_closest_t(
+    ctx: &DecodeContext<'_>,
+    geometry: &cadmpeg_ir::geometry::CurveGeometry,
+    a: f64,
+    b: f64,
+    target: Point3,
+) -> Result<f64, CodecError> {
+    golden_section_min(a, b, |t| {
+        let pt = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+            cadmpeg_ir::eval::decode::curve_point(ctx, geometry, t),
+        )?)?;
+        Ok(pt.map_or(f64::INFINITY, |p| p.get().distance(target)))
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -1150,34 +1137,13 @@ fn eval_pcurve_pos(
 fn refine_pcurve_closest_u(
     target_ctx: PcurveSplitTarget<'_, '_, '_, '_, '_, '_>,
     pcurve: &Pcurve,
-    mut a: f64,
-    mut b: f64,
+    a: f64,
+    b: f64,
     target: Point3,
 ) -> Result<f64, CodecError> {
-    let inv_phi = 0.5 * (5.0_f64.sqrt() - 1.0);
-    let mut c = b - inv_phi * (b - a);
-    let mut d = a + inv_phi * (b - a);
-    let eval_d = |u: f64| -> Result<f64, CodecError> {
+    golden_section_min(a, b, |u| {
         Ok(eval_pcurve_pos(target_ctx, pcurve, u)?.map_or(f64::INFINITY, |p| p.distance(target)))
-    };
-    let mut fc = eval_d(c)?;
-    let mut fd = eval_d(d)?;
-    for _ in 0..GOLDEN_REFINE_ITERS {
-        if fc < fd {
-            b = d;
-            d = c;
-            fd = fc;
-            c = b - inv_phi * (b - a);
-            fc = eval_d(c)?;
-        } else {
-            a = c;
-            c = d;
-            fc = fd;
-            d = a + inv_phi * (b - a);
-            fd = eval_d(d)?;
-        }
-    }
-    Ok(0.5 * (a + b))
+    })
 }
 
 struct EdgeDescriptor {
@@ -1373,18 +1339,19 @@ fn match_and_merge_edges(
     {
         let mut face_parent: Vec<usize> = (0..ws.face_slots.len()).collect();
         for &(i, j, _) in &accepted {
-            uf_union(&mut face_parent, descs[i].face_idx, descs[j].face_idx);
+            disjoint_set::union(&mut face_parent, descs[i].face_idx, descs[j].face_idx);
         }
         for i in 0..descs.len() {
             if matched[i] {
                 continue;
             }
-            let comp_i = uf_find(&mut face_parent, descs[i].face_idx);
+            let comp_i = disjoint_set::root(&mut face_parent, descs[i].face_idx);
             let same_comp: Vec<(usize, bool)> = adj[i]
                 .iter()
                 .copied()
                 .filter(|(j, _)| {
-                    !matched[*j] && uf_find(&mut face_parent, descs[*j].face_idx) == comp_i
+                    !matched[*j]
+                        && disjoint_set::root(&mut face_parent, descs[*j].face_idx) == comp_i
                 })
                 .collect();
             if same_comp.len() == 1 {
@@ -1423,11 +1390,11 @@ fn match_and_merge_edges(
         let drop_edge = &ws.edges[&descs[drop_idx].edge_id];
         if let (Some(ka), Some(da)) = (&keep_edge.ends, &drop_edge.ends) {
             if opp {
-                uf_union(&mut v_parent, v_idx_map[&ka.start], v_idx_map[&da.end]);
-                uf_union(&mut v_parent, v_idx_map[&ka.end], v_idx_map[&da.start]);
+                disjoint_set::union(&mut v_parent, v_idx_map[&ka.start], v_idx_map[&da.end]);
+                disjoint_set::union(&mut v_parent, v_idx_map[&ka.end], v_idx_map[&da.start]);
             } else {
-                uf_union(&mut v_parent, v_idx_map[&ka.start], v_idx_map[&da.start]);
-                uf_union(&mut v_parent, v_idx_map[&ka.end], v_idx_map[&da.end]);
+                disjoint_set::union(&mut v_parent, v_idx_map[&ka.start], v_idx_map[&da.start]);
+                disjoint_set::union(&mut v_parent, v_idx_map[&ka.end], v_idx_map[&da.end]);
             }
         }
         merges.push(EdgeMerge {
@@ -1440,7 +1407,7 @@ fn match_and_merge_edges(
     // Canonicalize each merged vertex cluster to the centroid of its members and update tolerances.
     let mut cluster_members: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for idx in 0..v_ids.len() {
-        let root = uf_find(&mut v_parent, idx);
+        let root = disjoint_set::root(&mut v_parent, idx);
         cluster_members.entry(root).or_default().push(idx);
     }
     let mut vertex_remap: HashMap<VertexId, VertexId> = HashMap::new();
@@ -2232,21 +2199,5 @@ const fn flip_sense(sense: Sense) -> Sense {
     match sense {
         Sense::Forward => Sense::Reversed,
         Sense::Reversed => Sense::Forward,
-    }
-}
-
-fn uf_find(parent: &mut [usize], mut idx: usize) -> usize {
-    while parent[idx] != idx {
-        parent[idx] = parent[parent[idx]];
-        idx = parent[idx];
-    }
-    idx
-}
-
-fn uf_union(parent: &mut [usize], a: usize, b: usize) {
-    let ra = uf_find(parent, a);
-    let rb = uf_find(parent, b);
-    if ra != rb {
-        parent[rb] = ra;
     }
 }

@@ -360,7 +360,7 @@ fn check_instance(index: &DesignIndex<'_>, name: &TopoName, at: &str, findings: 
                     *k >= 1
                         && count
                             .as_ref()
-                            .and_then(literal)
+                            .and_then(Dimension::literal)
                             .is_none_or(|count| i64::from(*k) <= i64::from(count))
                 }
                 _ => false,
@@ -384,13 +384,6 @@ fn check_instance(index: &DesignIndex<'_>, name: &TopoName, at: &str, findings: 
     }
 }
 
-fn literal<T: Copy>(dimension: &Dimension<T>) -> Option<T> {
-    match dimension {
-        Dimension::Literal(value) => Some(*value),
-        Dimension::Parameter(_) | Dimension::Negated(_) => None,
-    }
-}
-
 /// Whether `instance` is an instance index of an implicit pattern of
 /// `layout` (§6.5, part 10 "Design"): one coordinate per run present, not
 /// all zeros, each in its run's coordinate range where the run's counts are
@@ -404,13 +397,7 @@ fn valid_pattern_index(layout: &PatternLayout, instance: &InstanceIndex) -> Opti
     {
         return Some(false);
     }
-    let in_range = coordinates
-        .iter()
-        .zip(&index.coordinates)
-        .all(|(value, coordinate)| coordinate.admits(i64::from(*value)));
-    let seed_only = index.seed_only.iter().all(|&first| {
-        coordinates[first] == 0 || coordinates.get(first + 1).is_some_and(|value| *value == 0)
-    });
+    let (in_range, seed_only) = index.checks(coordinates);
     Some(in_range && seed_only)
 }
 
@@ -428,14 +415,7 @@ pub(super) fn index_in_runs(
     if coordinates.len() != index.coordinates.len() {
         return None;
     }
-    let in_range = coordinates
-        .iter()
-        .zip(&index.coordinates)
-        .all(|(value, coordinate)| coordinate.admits(i64::from(*value)));
-    let seed_only = index.seed_only.iter().all(|&first| {
-        coordinates[first] == 0 || coordinates.get(first + 1).is_some_and(|value| *value == 0)
-    });
-    Some((in_range, seed_only))
+    Some(index.checks(coordinates))
 }
 
 /// The coordinates an instance index of a layout has.
@@ -445,6 +425,22 @@ struct LayoutCoordinates<'a> {
     /// The position of the first coordinate of each two-run `Linear` with a
     /// literal `seed_only: true`.
     seed_only: Vec<usize>,
+}
+
+impl LayoutCoordinates<'_> {
+    /// Whether each of `coordinates` lies in its run's range, and whether
+    /// each literal `seed_only: true` finds a zero coordinate. `coordinates`
+    /// holds one value per run.
+    fn checks(&self, coordinates: &[i32]) -> (bool, bool) {
+        let in_range = coordinates
+            .iter()
+            .zip(&self.coordinates)
+            .all(|(value, coordinate)| coordinate.admits(i64::from(*value)));
+        let seed_only = self.seed_only.iter().all(|&first| {
+            coordinates[first] == 0 || coordinates.get(first + 1).is_some_and(|value| *value == 0)
+        });
+        (in_range, seed_only)
+    }
 }
 
 /// The values one coordinate of an instance index takes.
@@ -510,7 +506,7 @@ impl LayoutCoordinates<'_> {
         let last = layout
             .count
             .as_ref()
-            .and_then(literal)
+            .and_then(Dimension::literal)
             .map(|count| i64::from(count) - 1);
         self.coordinates.push(Coordinate::Range(Some(0), last));
     }
@@ -538,7 +534,7 @@ fn layout_coordinates(layout: &PatternLayout) -> Option<LayoutCoordinates<'_>> {
             found.coordinates.extend(runs.iter().map(|run| {
                 run.count
                     .as_ref()
-                    .and_then(literal)
+                    .and_then(Dimension::literal)
                     .map_or(Coordinate::ANY, |count| {
                         Coordinate::between(0, i64::from(count) - 1)
                     })
@@ -576,7 +572,7 @@ fn layout_coordinates(layout: &PatternLayout) -> Option<LayoutCoordinates<'_>> {
 fn run_coordinate<'a, Q>(run: &PatternRun<Q>, on_path: bool) -> Coordinate<'a> {
     let seed = match &run.seed {
         None => Some(0),
-        Some(seed) => literal(seed).map(i64::from),
+        Some(seed) => seed.literal().map(i64::from),
     };
     sided_coordinate(&run.spacing, run.sides.as_ref(), seed, on_path)
 }
@@ -630,12 +626,12 @@ fn sided_coordinate<'a, Q>(
 fn spacing_count<Q>(spacing: &Spacing<Q>) -> Option<u32> {
     match spacing {
         Spacing::Pitch { count, .. } | Spacing::Span { count, .. } | Spacing::Fit { count } => {
-            count.as_ref().and_then(literal)
+            count.as_ref().and_then(Dimension::literal)
         }
         Spacing::UpTo {
             fill: Some(UpToFill::Count(count)),
             ..
-        } => literal(count),
+        } => count.literal(),
         Spacing::List(spacings) => u32::try_from(spacings.len()).ok()?.checked_add(1),
         Spacing::PitchSpan { .. }
         | Spacing::UpTo {

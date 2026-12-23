@@ -11,6 +11,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use cadmpeg_core::text::maybe_halfway_tie_f64;
 use cadmpeg_ir::index::FastBuildHasher;
 use hashbrown::HashTable;
 
@@ -172,6 +173,55 @@ pub(crate) trait StepEmit {
             out.push('(');
             params(out);
             out.push(')');
+        })
+    }
+    /// A `VERTEX_POINT` at the point record `point`.
+    fn vertex_point(&mut self, point: Ref) -> Ref {
+        self.emit_entity("VERTEX_POINT", |out| {
+            out.push_str("'',");
+            push_ref(out, point);
+        })
+    }
+    /// A `PCURVE` that places the parameter curve `curve` on `surface`.
+    fn pcurve(&mut self, surface: Ref, curve: Ref, context: Ref) -> Ref {
+        let representation = self.emit_entity("DEFINITIONAL_REPRESENTATION", |out| {
+            out.push_str("'',(");
+            push_ref(out, curve);
+            out.push_str("),");
+            push_ref(out, context);
+        });
+        self.emit_entity("PCURVE", |out| {
+            out.push_str("'',");
+            push_ref(out, surface);
+            out.push(',');
+            push_ref(out, representation);
+        })
+    }
+    /// An `EDGE_CURVE` in the sense of its curve.
+    fn edge_curve(&mut self, start: Ref, end: Ref, curve: Ref) -> Ref {
+        self.emit_entity("EDGE_CURVE", |out| {
+            out.push_str("'',");
+            push_ref(out, start);
+            out.push(',');
+            push_ref(out, end);
+            out.push(',');
+            push_ref(out, curve);
+            out.push_str(",.T.");
+        })
+    }
+    fn edge_loop(&mut self, uses: &[Ref]) -> Ref {
+        self.emit_entity("EDGE_LOOP", |out| {
+            out.push_str("'',");
+            push_refs(out, uses);
+        })
+    }
+    /// A `FACE_BOUND`, or the subtype `kind`, over `bound`.
+    fn face_bound(&mut self, kind: &'static str, bound: Ref, flag: &str) -> Ref {
+        self.emit_entity(kind, |out| {
+            out.push_str("'',");
+            push_ref(out, bound);
+            out.push(',');
+            out.push_str(flag);
         })
     }
     fn coordinates(&mut self, direction: bool, values: &[f64]) -> Ref;
@@ -737,12 +787,7 @@ impl Emitter {
     }
 
     pub(crate) fn emit(&mut self, type_: &'static str, params: &str) -> Ref {
-        self.emit_with(type_, |out| {
-            out.push_str(type_);
-            out.push('(');
-            out.push_str(params);
-            out.push(')');
-        })
+        self.emit_entity(type_, |out| out.push_str(params))
     }
 
     pub(crate) fn emit_raw(&mut self, tally: &'static str, body: &str) -> Ref {
@@ -1560,28 +1605,6 @@ fn push_intern_key(key: &mut String, type_: &str, params: &str) {
     key.push_str(type_);
     key.push('|');
     key.push_str(params);
-}
-
-/// Returns true when `value` could be an exact decimal halfway midpoint at
-/// `text`'s final digit, where `zmij` (round-half-to-even) and Rust's
-/// `std::fmt` (round-half-away-from-zero) disagree.
-#[inline]
-fn maybe_halfway_tie_f64(value: f64, text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let Some(&last) = bytes.last() else {
-        return false;
-    };
-    if (last & 1) != 0 {
-        return false;
-    }
-    let Some(dot) = bytes.iter().position(|&b| b == b'.') else {
-        return false;
-    };
-    let bits = value.to_bits();
-    let exp = i32::from(u16::try_from((bits >> 52) & 0x7ff).unwrap_or(0)) - 1023;
-    let tz = i32::from(u8::try_from(bits.trailing_zeros()).unwrap_or(0));
-    let frac = i32::try_from(bytes.len() - dot - 1).unwrap_or(0);
-    exp - 52 + tz == -frac - 1
 }
 
 /// Appends the Part 21 real literal of a finite `v` to `out`, or returns

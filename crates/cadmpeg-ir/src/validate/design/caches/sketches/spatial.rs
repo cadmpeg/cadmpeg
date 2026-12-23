@@ -6,7 +6,8 @@
 
 use std::collections::BTreeMap;
 
-use super::{dimension_value, outside, total_length, Measure, Straight};
+use super::super::dimension_value;
+use super::{outside, total_length, Measure, Straight};
 use crate::design::configuration::DesignConfiguration;
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::ops::sketch::{

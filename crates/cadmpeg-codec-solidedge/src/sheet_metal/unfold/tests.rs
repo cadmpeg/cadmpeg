@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
 
@@ -12,7 +10,6 @@ use cadmpeg_ir::design::options::NativeOption;
 
 use super::bends::bend_faces;
 use crate::test_support::{bends_proxy, kind_document, BendSpec, Operand};
-use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
@@ -20,65 +17,48 @@ const EPS_VALUE: f64 = 1e-9;
 const UNFOLD_BENDS: usize = 96;
 
 fn decode(function: &str) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(kind_document(function, &Operand::None, &[], &[])),
-            &DecodeOptions::default(),
-        )
-        .unwrap()
+    crate::test_support::decode(kind_document(function, &Operand::None, &[], &[]))
 }
 
 fn decode_bends(function: &str, proxy: &[u8], after: usize) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(kind_document(
-                function,
-                &Operand::Proxy(proxy, after),
-                &[],
-                &[],
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap()
+    crate::test_support::decode(kind_document(
+        function,
+        &Operand::Proxy(proxy, after),
+        &[],
+        &[],
+    ))
+}
+
+fn option_value<'a>(result: &'a DecodeResult, name: &str) -> Option<&'a NativeOption> {
+    let FeatureOperation::SheetMetal(sheet) = &result.ir().design.features[0].definition.operation
+    else {
+        panic!("expected a sheet-metal operation");
+    };
+    sheet
+        .native_options
+        .iter()
+        .find_map(|(key, value)| (key.as_str() == format!("solidedge:{name}")).then_some(value))
 }
 
 fn option_mm(result: &DecodeResult, name: &str) -> Option<f64> {
-    let FeatureOperation::SheetMetal(sheet) = &result.ir().design.features[0].definition.operation
-    else {
-        panic!("expected a sheet-metal operation");
-    };
-    sheet.native_options.iter().find_map(|(key, value)| {
-        let NativeOption::Length(Dimension::Literal(length)) = value else {
-            return None;
-        };
-        (key.as_str() == format!("solidedge:{name}")).then(|| length.get())
-    })
+    match option_value(result, name)? {
+        NativeOption::Length(Dimension::Literal(length)) => Some(length.get()),
+        _ => None,
+    }
 }
 
 fn option_angle(result: &DecodeResult, name: &str) -> Option<f64> {
-    let FeatureOperation::SheetMetal(sheet) = &result.ir().design.features[0].definition.operation
-    else {
-        panic!("expected a sheet-metal operation");
-    };
-    sheet.native_options.iter().find_map(|(key, value)| {
-        let NativeOption::Angle(Dimension::Literal(angle)) = value else {
-            return None;
-        };
-        (key.as_str() == format!("solidedge:{name}")).then(|| angle.get())
-    })
+    match option_value(result, name)? {
+        NativeOption::Angle(Dimension::Literal(angle)) => Some(angle.get()),
+        _ => None,
+    }
 }
 
 fn option_integer(result: &DecodeResult, name: &str) -> Option<i64> {
-    let FeatureOperation::SheetMetal(sheet) = &result.ir().design.features[0].definition.operation
-    else {
-        panic!("expected a sheet-metal operation");
-    };
-    sheet.native_options.iter().find_map(|(key, value)| {
-        let NativeOption::Integer(Dimension::Literal(number)) = value else {
-            return None;
-        };
-        (key.as_str() == format!("solidedge:{name}")).then_some(*number)
-    })
+    match option_value(result, name)? {
+        NativeOption::Integer(Dimension::Literal(number)) => Some(*number),
+        _ => None,
+    }
 }
 
 fn kind(result: &DecodeResult) -> &SheetMetalKind {

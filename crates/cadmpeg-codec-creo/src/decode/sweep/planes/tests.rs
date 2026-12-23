@@ -3,25 +3,21 @@
 use super::generated_cap_plane_extent;
 use crate::decode::holes::sweep::extrusion_extent_and_direction;
 use crate::decode::operation::ExtrudeExtent;
+use crate::decode::tests::service_feature_plane_equations;
+use crate::test_support::cylinder_geometry;
+use crate::test_support::feature_entity_table;
+use crate::test_support::model_surface;
+use crate::test_support::plane_geometry;
+use crate::test_support::positional_cylinder_frame;
+use crate::test_support::resolved_surface_parameters;
+use crate::test_support::surface_row;
+use crate::test_support::table_entry;
+use crate::test_support::z_outline_plane;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::NonZeroLength;
-
-fn service_feature_plane_equations(
-    scan: &crate::container::ContainerScan<'_>,
-    ir: &CadIr,
-    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
-    feature_id: u32,
-) -> Option<Vec<([f64; 3], [f64; 3])>> {
-    super::feature_plane_equations(scan, ir, source_carriers, feature_id).map(|planes| {
-        planes
-            .into_iter()
-            .map(|plane| (plane.origin, plane.normal))
-            .collect::<Vec<_>>()
-    })
-}
 
 fn expected_linear_plane_extent() -> (ExtrudeExtent, [f64; 3]) {
     (
@@ -31,81 +27,37 @@ fn expected_linear_plane_extent() -> (ExtrudeExtent, [f64; 3]) {
 }
 
 fn plane_row(id: u32) -> crate::surface::SurfaceRow {
-    crate::surface::SurfaceRow {
+    surface_row(
         id,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 917,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: usize::try_from(id).expect("fixture index fits usize"),
-    }
+        crate::surface::SurfaceKind::Plane,
+        917,
+        usize::try_from(id).expect("fixture index fits usize"),
+    )
 }
 
 fn plane_surface(id: u32, z: f64) -> Surface {
-    Surface {
-        id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, z),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("valid PlaneSurface fixture"),
-        )),
-        source_object: None,
-    }
+    model_surface(
+        id,
+        plane_geometry([0.0, 0.0, z], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+    )
 }
 
-fn plane_outline(id: u32, z: f64) -> crate::surface::OutlinePlane {
-    crate::surface::OutlinePlane {
-        surface_id: id,
-        origin: [0.0, 0.0, z],
-        normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-        u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
-        offset: usize::try_from(id).expect("fixture index fits usize"),
-    }
-}
-
-fn cylinder_surface(id: u32, origin: Point3, axis: Vector3) -> Surface {
-    Surface {
-        id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                origin,
-                axis,
-                Vector3::new(1.0, 0.0, 0.0),
-                0.75,
-            )
-            .expect("valid CylinderSurface fixture"),
-        )),
-        source_object: None,
-    }
+fn cylinder_surface(id: u32, origin: [f64; 3], axis: [f64; 3]) -> Surface {
+    model_surface(id, cylinder_geometry(origin, axis, [1.0, 0.0, 0.0], 0.75))
 }
 
 #[test]
 fn generated_table_cap_classes_use_placed_cap_planes() {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
+        feature_entity_table(
             7,
             29,
             vec![
-                entry(31, 204, None),
-                entry(32, 203, None),
-                entry(33, 200, Some(11)),
+                table_entry(31, 204, None),
+                table_entry(32, 203, None),
+                table_entry(33, 200, Some(11)),
             ],
-            &std::collections::BTreeSet::new(),
-            0,
         )
         .with_surface_ids([31, 32, 33]),
     );
@@ -160,7 +112,7 @@ fn feature_plane_extent_reconciles_native_and_transferred_carriers() {
     scan.surfaces.rows.extend([plane_row(31), plane_row(32)]);
     scan.planes
         .outlines
-        .extend([plane_outline(31, 2.0), plane_outline(32, 8.0)]);
+        .extend([z_outline_plane(31, 2.0, 31), z_outline_plane(32, 8.0, 32)]);
     let mut ir = CadIr::empty();
     ir.geometry
         .surfaces
@@ -235,9 +187,9 @@ fn feature_plane_extent_rejects_ambiguous_or_non_plane_carriers() {
     let mut scan = crate::test_support::empty_container_scan();
     scan.surfaces.rows.extend([plane_row(31), plane_row(32)]);
     scan.planes.outlines.extend([
-        plane_outline(31, 2.0),
-        plane_outline(31, 2.0),
-        plane_outline(32, 8.0),
+        z_outline_plane(31, 2.0, 31),
+        z_outline_plane(31, 2.0, 31),
+        z_outline_plane(32, 8.0, 32),
     ]);
     let mut ir = CadIr::empty();
     ir.geometry
@@ -272,60 +224,32 @@ fn feature_plane_extent_rejects_ambiguous_or_non_plane_carriers() {
 
 #[test]
 fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
-    let entry = crate::feature::entity::FeatureEntityTableEntry {
-        entity_id: 33,
-        payload: crate::feature::entity::entry_payload(200, Some(11), None, None),
-        prefixed: false,
-        offset: 0,
-        end_offset: 0,
-    };
-    let frame = crate::surface::PositionalCylinderFrame::new(
+    let entry = table_entry(33, 200, Some(11));
+    let frame = positional_cylinder_frame(
         [0.0, 4.0, 0.0],
         [0.0, 1.0, 0.0],
         [1.0, 0.0, 0.0],
         0.75,
         Some(34.0),
-    )
-    .expect("valid positional cylinder frame");
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
-            7,
-            29,
-            vec![entry],
-            &std::collections::BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids([33]),
     );
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 33,
-        kind: crate::surface::SurfaceKind::Cylinder,
-        feature_id: 7,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 33,
-    });
-    scan.surfaces
-        .parameters
-        .push(crate::surface::SurfaceParameterRecord {
-            surface_id: 33,
-            body: Vec::new(),
-            scalar_tokens: Vec::new(),
-            opaque_spans: Vec::new(),
-            scalar_frames: Vec::new(),
-            carrier: crate::surface::SurfaceParameterCarrier::Resolved(
-                crate::surface::InlineSurfaceCarrier::Cylinder {
-                    frame,
-                    split_bounds: None,
-                },
-            ),
-            boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
-            offset: 0,
-            type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
-            body_offset: 0,
-        });
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.features
+        .entity_tables
+        .push(feature_entity_table(7, 29, vec![entry]).with_surface_ids([33]));
+    scan.surfaces.rows.push(surface_row(
+        33,
+        crate::surface::SurfaceKind::Cylinder,
+        7,
+        33,
+    ));
+    scan.surfaces.parameters.push(resolved_surface_parameters(
+        33,
+        0,
+        crate::surface::InlineSurfaceCarrier::Cylinder {
+            frame,
+            split_bounds: None,
+        },
+    ));
     let definition = crate::feature::definitions::FeatureDefinition {
         identity: crate::feature::definitions::DefinitionIdentity::Parsed {
             schema_id: std::num::NonZeroU32::new(7),
@@ -335,11 +259,8 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
         parameter_frames: Vec::new(),
         outlines: Vec::new(),
         variables: None,
-        segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 1,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![crate::feature::definitions::FeatureSegment {
+        segments: Some(crate::test_support::segment_table(vec![
+            crate::feature::definitions::FeatureSegment {
                 kind: crate::feature::definitions::FeatureSegmentKind::Arc([1, 2]),
                 directions: [None; 3],
                 center_id: Some(3),
@@ -350,12 +271,8 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
                 external_id: 11,
                 body: Vec::new(),
                 offset: 0,
-            }])
-            .into_iter()
-            .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-            .collect(),
-            offset: 0,
-        }),
+            },
+        ])),
         trim_entities: None,
         trim_vertices: None,
         order_table: None,
@@ -375,11 +292,9 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
     )
     .expect("valid section frame");
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(cylinder_surface(
-        33,
-        Point3::new(0.0, 4.0, 0.0),
-        Vector3::new(0.0, 1.0, 0.0),
-    ));
+    ir.geometry
+        .surfaces
+        .push(cylinder_surface(33, [0.0, 4.0, 0.0], [0.0, 1.0, 0.0]));
     let expected = Some((
         ExtrudeExtent::OneSided(NonZeroLength::new(34.0).expect("nonzero length fixture")),
         [0.0, 1.0, 0.0],
@@ -406,11 +321,9 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
         ),
         expected
     );
-    ir.geometry.surfaces.push(cylinder_surface(
-        33,
-        Point3::new(0.0, 7.0, 0.0),
-        Vector3::new(0.0, 1.0, 0.0),
-    ));
+    ir.geometry
+        .surfaces
+        .push(cylinder_surface(33, [0.0, 7.0, 0.0], [0.0, 1.0, 0.0]));
     assert_eq!(
         super::generated_arc_cylinder_extent(
             &scan,
@@ -421,8 +334,7 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
         ),
         expected
     );
-    ir.geometry.surfaces[0] =
-        cylinder_surface(33, Point3::new(1.0, 4.0, 0.0), Vector3::new(0.0, 1.0, 0.0));
+    ir.geometry.surfaces[0] = cylinder_surface(33, [1.0, 4.0, 0.0], [0.0, 1.0, 0.0]);
     assert!(super::generated_arc_cylinder_extent(
         &scan,
         &ir,
@@ -432,8 +344,7 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
     )
     .is_none());
 
-    ir.geometry.surfaces[0] =
-        cylinder_surface(33, Point3::new(0.0, 4.0, 0.0), Vector3::new(0.0, -1.0, 0.0));
+    ir.geometry.surfaces[0] = cylinder_surface(33, [0.0, 4.0, 0.0], [0.0, -1.0, 0.0]);
     assert!(super::generated_arc_cylinder_extent(
         &scan,
         &ir,
@@ -479,14 +390,9 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
     )
     .is_none());
 
-    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 4.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
+    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(
+        crate::test_support::plane_geometry([0.0, 4.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
+    );
     assert!(super::generated_arc_cylinder_extent(
         &scan,
         &ir,
@@ -496,8 +402,7 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
     )
     .is_none());
 
-    ir.geometry.surfaces[0] =
-        cylinder_surface(33, Point3::new(0.0, 4.0, 0.0), Vector3::new(0.0, 1.0, 0.0));
+    ir.geometry.surfaces[0] = cylinder_surface(33, [0.0, 4.0, 0.0], [0.0, 1.0, 0.0]);
     ir.geometry.surfaces.push(ir.geometry.surfaces[0].clone());
     assert!(super::generated_arc_cylinder_extent(
         &scan,
@@ -525,26 +430,8 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
 
 #[test]
 fn trimmed_perpendicular_sides_prove_only_travel_direction() {
-    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
-    use crate::surface::{
-        BoundaryType, PlaneEnvelope, PlaneEnvelopeRecord, SurfaceKind, SurfaceRow,
-    };
-    let entry = |entity_id, class_id, source| FeatureEntityTableEntry {
-        entity_id,
-        payload: entry_payload(class_id, source, None, None),
-        prefixed: false,
-        offset: 0,
-        end_offset: 0,
-    };
-    let row = |id| SurfaceRow {
-        id,
-        kind: SurfaceKind::Plane,
-        feature_id: 7,
-        reversed: false,
-        boundary_type: BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    use crate::surface::{PlaneEnvelope, PlaneEnvelopeRecord, SurfaceKind};
+    let row = |id| surface_row(id, SurfaceKind::Plane, 7, 0);
     let envelope = |id, corners, equal| PlaneEnvelopeRecord {
         surface_id: id,
         body: Vec::new(),
@@ -558,17 +445,15 @@ fn trimmed_perpendicular_sides_prove_only_travel_direction() {
         offset: 0,
     };
     let mut scan = crate::test_support::empty_container_scan();
-    scan.features.entity_tables.push(FeatureEntityTable::new(
+    scan.features.entity_tables.push(feature_entity_table(
         7,
         29,
         vec![
-            entry(31, 204, None),
-            entry(32, 203, None),
-            entry(33, 200, Some(4)),
-            entry(34, 200, Some(5)),
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(4)),
+            table_entry(34, 200, Some(5)),
         ],
-        &std::collections::BTreeSet::new(),
-        0,
     ));
     scan.surfaces.nonvisible_rows.extend([row(31), row(32)]);
     scan.surfaces.rows.extend([row(33), row(34)]);
@@ -624,7 +509,7 @@ fn trimmed_perpendicular_sides_prove_only_travel_direction() {
         .with_surface_ids([31, 32, 33, 34]);
     scan.planes
         .positional_frames
-        .extend([plane_outline(31, -6.0), plane_outline(32, 7.0)]);
+        .extend([z_outline_plane(31, -6.0, 31), z_outline_plane(32, 7.0, 32)]);
     assert_eq!(
         generated_cap_plane_extent(&scan, &ir, &sources, 7).expect("admitted"),
         Some((
