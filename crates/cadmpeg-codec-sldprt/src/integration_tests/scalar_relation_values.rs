@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use crate::design_read::nodes::{Node, Role};
+use crate::test_support::history::bare_lane;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
@@ -67,10 +68,6 @@ impl Fixture {
             })
             .collect::<Vec<_>>();
         let lane = FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
-            native_payload: Vec::new().into(),
-            classes: Vec::new(),
             names: vec![FeatureInputName {
                 id: "name".into(),
                 parent: "lane".into(),
@@ -93,7 +90,6 @@ impl Fixture {
                 archive_class: None,
                 archive_object_id: None,
             }],
-            relation_bindings: Vec::new(),
             relation_instances: vec![FeatureInputRelationInstance {
                 id: "relation".into(),
                 parent: "lane".into(),
@@ -110,11 +106,6 @@ impl Fixture {
                 .unwrap(),
                 operands,
             }],
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
             sketch_entities: [0.0, 0.02]
                 .into_iter()
                 .enumerate()
@@ -131,6 +122,7 @@ impl Fixture {
                     point
                 })
                 .collect(),
+            ..bare_lane("lane")
         };
         let sketch = Sketch {
             id: sketch_id.clone(),

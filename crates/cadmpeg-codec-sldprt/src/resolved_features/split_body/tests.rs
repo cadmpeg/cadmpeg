@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::records::{Feature, FeatureInputName, ObjectId};
+use crate::test_support::history::bare_feature;
 use crate::test_support::recursion_depth_policy;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
@@ -284,32 +285,17 @@ fn a_complete_document_under_another_tag_is_counted_unread() {
 
 fn feature(id: &str) -> Feature {
     Feature {
-        id: id.into(),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
-        source_id: None,
-        ordinal: 0,
         name: "Split1".into(),
         kind: "Localized".into(),
         input_class: Some("moSplitBody_c".into()),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature(id)
     }
 }
 
 fn history(id: &str, features: Vec<Feature>) -> FeatureHistory {
     FeatureHistory {
         id: id.into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features,
+        ..crate::test_support::history::history(features)
     }
 }
 

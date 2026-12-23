@@ -22,7 +22,7 @@ use crate::test_support::parasolid::record_face_color;
 use crate::test_support::parasolid::triangle_body;
 use crate::test_support::parasolid::triangle_sheet;
 use crate::test_support::parasolid::FACE_COLOR_DEFINITION_ID;
-use crate::test_support::tessellation::descriptor;
+use crate::test_support::tessellation::face_table;
 use crate::SldprtCodec;
 
 /// The appearance definitions of a container whose one block, with no name, holds `payload`.
@@ -71,17 +71,7 @@ fn appearance_from_nameless_block_keeps_source_owner() {
 }
 
 fn display_table(x: f32) -> Vec<u8> {
-    let mut out = descriptor(4, 8, 1, &3_u32.to_le_bytes());
-    let positions = [x, 0.0_f32, 0.0, x + 1.0, 0.0, x, 0.0, 1.0, x]
-        .into_iter()
-        .flat_map(f32::to_le_bytes)
-        .collect::<Vec<_>>();
-    out.extend(descriptor(12, 100, 3, &positions));
-    out.extend(descriptor(12, 100, 3, &[0; 36]));
-    out.extend(descriptor(4, 8, 4, &[0; 16]));
-    out.extend(descriptor(4, 8, 1, &4_u32.to_le_bytes()));
-    out.extend(descriptor(1, 8, 4, &[0; 4]));
-    out
+    face_table([x, 0.0, 0.0, x + 1.0, 0.0, x, 0.0, 1.0, x])
 }
 
 fn display_class(out: &mut Vec<u8>, name: &str) {

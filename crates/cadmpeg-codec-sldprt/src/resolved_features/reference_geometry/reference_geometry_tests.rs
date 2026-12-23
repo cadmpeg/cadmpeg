@@ -21,6 +21,8 @@ use crate::records::ObjectId;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
 };
+use crate::test_support::history::bare_feature;
+use crate::test_support::history::bare_lane;
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::{BTreeMap, HashMap};
 
@@ -45,10 +47,7 @@ fn reference_point_lane(layout: usize, form: u16, point: [f64; 3]) -> FeatureInp
     }
     payload[point_start + 24..point_start + 26].copy_from_slice(&form.to_le_bytes());
     FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
         names: vec![FeatureInputName {
             id: "name".into(),
             parent: "lane".into(),
@@ -57,15 +56,7 @@ fn reference_point_lane(layout: usize, form: u16, point: [f64; 3]) -> FeatureInp
             object_id: ObjectId::from_value(2080),
             value: name.into(),
         }],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     }
 }
 
@@ -501,8 +492,6 @@ fn two_points_axis_data_frame_is_anchored_after_class_name() {
         }],
     }];
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: payload.into(),
         classes: vec![FeatureInputClass {
             id: "class".into(),
@@ -519,15 +508,7 @@ fn two_points_axis_data_frame_is_anchored_after_class_name() {
             object_id: ObjectId::from_value(2080),
             value: "Axis1".into(),
         }],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     };
 
     let axes = super::reference_axes(&histories, &[lane], &HashMap::new());
@@ -555,21 +536,11 @@ fn line_axis_data_frame_is_anchored_after_class_name() {
 
 fn axis_feature(id: &str, name: &str, source: u32) -> Feature {
     Feature {
-        id: id.into(),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
         source_id: FeatureSource::from_value(source),
-        ordinal: 0,
         name: name.into(),
         kind: String::new(),
         input_class: Some("moRefAxis_c".into()),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature(id)
     }
 }
 
@@ -593,8 +564,6 @@ fn axis_lines(
             .collect(),
     }];
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: payload.into(),
         classes: classes
             .iter()
@@ -618,15 +587,7 @@ fn axis_lines(
                 value: name.into(),
             })
             .collect(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     };
     let axes = super::reference_axes(&histories, &[lane], &HashMap::new());
     names
@@ -1289,10 +1250,7 @@ fn a_classless_reference_plane_marks_a_constructed_midplane_axis() {
         }],
     }];
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
         names: vec![FeatureInputName {
             id: "name".into(),
             parent: "lane".into(),
@@ -1301,15 +1259,7 @@ fn a_classless_reference_plane_marks_a_constructed_midplane_axis() {
             object_id: ObjectId::from_value(2080),
             value: "MidPlane".into(),
         }],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     };
 
     let planes = super::reference_planes(

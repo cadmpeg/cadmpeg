@@ -48,7 +48,6 @@ use crate::test_support::container::sldprt_with_body;
 use crate::test_support::parasolid::face_key_attribute;
 use crate::test_support::parasolid::triangle_body;
 use crate::test_support::parasolid::triangle_nodes;
-use crate::test_support::tessellation::descriptor;
 use crate::test_support::tessellation::display_list_payload;
 use crate::test_support::tessellation::display_list_payload_with_positions;
 use crate::test_support::tessellation::extended_display_list_payload;
@@ -116,20 +115,6 @@ fn decoded_references(payload: &[u8], range: ByteRange) -> Vec<PersistentSurface
     .expect("root");
     persistent_surface_references(&ctx, payload, range)
         .expect("compute the persistent surface references")
-}
-
-fn table() -> Vec<u8> {
-    let mut out = descriptor(4, 8, 1, &3_u32.to_le_bytes());
-    let positions = [0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
-        .into_iter()
-        .flat_map(f32::to_le_bytes)
-        .collect::<Vec<_>>();
-    out.extend(descriptor(12, 100, 3, &positions));
-    out.extend(descriptor(12, 100, 3, &[0; 36]));
-    out.extend(descriptor(4, 8, 4, &[0; 16]));
-    out.extend(descriptor(4, 8, 1, &4_u32.to_le_bytes()));
-    out.extend(descriptor(1, 8, 4, &[0; 4]));
-    out
 }
 
 #[test]

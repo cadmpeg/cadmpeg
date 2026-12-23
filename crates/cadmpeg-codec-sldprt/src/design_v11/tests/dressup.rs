@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::history::{component_face, record_id};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::ParameterId;
@@ -663,38 +664,13 @@ fn full_round_faces_name_their_producer() {
         &[("moExtrusion_c", "Producer", 5), ("moFillet_c", "Fillet1", 9)],
     );
     let mut native = crate::test_support::native::sldprt_native(&ir);
-    let record = |name: &str| {
-        native.feature_histories[0]
-            .features
-            .iter()
-            .find(|record| record.name == name)
-            .unwrap()
-            .id
-            .clone()
-    };
-    let producer = record("Producer");
-    let fillet = record("Fillet1");
+    let producer = record_id(&native, "Producer");
+    let fillet = record_id(&native, "Fillet1");
     let mut lane = EdgeLane::new().lane();
     lane.surface_selections = [2_u32, 4, 6]
         .into_iter()
         .zip(0_u32..)
-        .map(|(local, ordinal)| FeatureInputSurfaceSelection {
-            id: format!("face:{ordinal}"),
-            parent: "lane".into(),
-            ordinal,
-            offset: u64::from(ordinal),
-            selector: 0,
-            kind: FeatureInputSurfaceSelectionKind::Component,
-            object_name_ref: "name".into(),
-            feature_ref: fillet.clone(),
-            producer_feature_refs: vec![producer.clone()],
-            terminal_feature_ref: Some(producer.clone()),
-            components: vec![FeatureInputComponentPathEntry {
-                instance: Some(1),
-                type_signature: [0; 12].into(),
-                local_id: Some(local),
-            }],
-        })
+        .map(|(local, ordinal)| component_face(&fillet, producer.clone(), ordinal, [local]))
         .collect();
     native.feature_input_lanes = vec![lane];
     let (timeline, _, typed) = typed_timeline(&ir, &native);

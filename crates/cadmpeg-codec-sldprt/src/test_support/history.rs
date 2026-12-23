@@ -9,19 +9,102 @@ use super::parasolid::circular_sketch_body;
 use super::parasolid::nurbs_sketch_body;
 use super::parasolid::parasolid_with_body;
 use super::parasolid::triangle_body;
+use crate::records::{Feature, FeatureHistory, FeatureInputLane, FeatureSource};
+use std::collections::BTreeMap;
+
+use crate::records::{
+    FeatureInputComponentPathEntry, FeatureInputSurfaceSelection, FeatureInputSurfaceSelectionKind,
+};
+
+/// The feature-input lane `id` with no configuration, payload or records.
+pub(crate) fn bare_lane(id: &str) -> FeatureInputLane {
+    FeatureInputLane {
+        id: id.into(),
+        configuration: None,
+        native_payload: Vec::new().into(),
+        classes: Vec::new(),
+        names: Vec::new(),
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: Vec::new(),
+    }
+}
+
+/// The history `history` that holds `features` and states nothing else.
+pub(crate) fn history(features: Vec<Feature>) -> FeatureHistory {
+    FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features,
+    }
+}
+
+/// The record `id` of the history `history`, a `Feature` element named after
+/// its identity that states no source id, class, parameter or content.
+pub(crate) fn bare_feature(id: &str) -> Feature {
+    Feature {
+        id: id.into(),
+        parent: "history".into(),
+        xml_tag: "Feature".into(),
+        tree_parent: None,
+        source_id: None,
+        ordinal: 0,
+        name: id.into(),
+        kind: "Feature".into(),
+        input_class: None,
+        suppressed: false,
+        parameters: BTreeMap::new(),
+        dimension_properties: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        text: None,
+        content: Vec::new(),
+    }
+}
+
+/// A bare record whose source id and ordinal are both `source`.
+pub(crate) fn classed_feature(id: &str, source: u32, class: Option<&str>) -> Feature {
+    Feature {
+        source_id: FeatureSource::from_value(source),
+        ordinal: source,
+        input_class: class.map(Into::into),
+        ..bare_feature(id)
+    }
+}
 
 pub(crate) fn sldprt_with_keyword_classes(
     keywords: &[u8],
     classes: &[(&str, &str, u32)],
 ) -> Vec<u8> {
-    let mut source = sldprt_with_body(&triangle_body());
+    super::container::native_envelope_fixture(&with_history(
+        sldprt_with_body(&triangle_body()),
+        keywords,
+        classes,
+    ))
+}
+
+/// `source` with the keyword history `keywords` and a lane that declares
+/// `classes`.
+pub(crate) fn with_history(
+    mut source: Vec<u8>,
+    keywords: &[u8],
+    classes: &[(&str, &str, u32)],
+) -> Vec<u8> {
     source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
     source.extend(make_block(
         0x42,
         "Contents/Config-0-ResolvedFeatures",
         &resolved_feature_classes_with_ids(classes),
     ));
-    super::container::native_envelope_fixture(&source)
+    source
 }
 
 pub(crate) fn revolution_axis_reference(
@@ -459,4 +542,77 @@ pub(crate) fn sldprt_with_nested_nurbs_sketches(body: &[u8]) -> Vec<u8> {
         &payload,
     ));
     file
+}
+
+/// The id of the history record of `native` whose name is `name`.
+pub(crate) fn record_id(native: &crate::native::SldprtNative, name: &str) -> String {
+    native.feature_histories[0]
+        .features
+        .iter()
+        .find(|record| record.name == name)
+        .unwrap()
+        .id
+        .clone()
+}
+
+/// The face selection `ordinal` of a lane: the face whose component path is
+/// `path`, which `owner` produced and `consumer` selects.
+pub(crate) fn component_face(
+    consumer: &str,
+    owner: String,
+    ordinal: u32,
+    path: impl IntoIterator<Item = u32>,
+) -> FeatureInputSurfaceSelection {
+    FeatureInputSurfaceSelection {
+        id: format!("face:{ordinal}"),
+        parent: "lane".into(),
+        ordinal,
+        offset: u64::from(ordinal),
+        selector: 0,
+        kind: FeatureInputSurfaceSelectionKind::Component,
+        object_name_ref: "name".into(),
+        feature_ref: consumer.to_owned(),
+        producer_feature_refs: vec![owner.clone()],
+        terminal_feature_ref: Some(owner),
+        components: path
+            .into_iter()
+            .map(|local| FeatureInputComponentPathEntry {
+                instance: Some(1),
+                type_signature: [0; 12].into(),
+                local_id: Some(local),
+            })
+            .collect(),
+    }
+}
+
+/// A nine-scalar temporary-axis reference to the axis along `direction`
+/// through `origin`, in metres. `compact` names its child by the compact
+/// form; the other form declares the child class.
+pub(crate) fn authored_temporary_axis(
+    origin: [f64; 3],
+    direction: [f64; 3],
+    compact: bool,
+) -> Vec<u8> {
+    use crate::layout::temporary_axis_reference_nine_scalar as axis;
+    let mut payload = vec![0; 360];
+    payload[..4].copy_from_slice(&axis::CLASS_MARKER_VALUE);
+    payload[4..6].copy_from_slice(&axis::NAME_LENGTH_VALUE.to_le_bytes());
+    payload[6..21].copy_from_slice(&axis::NAME_VALUE);
+    payload[223..231].copy_from_slice(&axis::HANDLES_VALUE);
+    for (index, value) in [0.09, -0.08, 0.07]
+        .into_iter()
+        .chain(origin)
+        .chain(direction)
+        .enumerate()
+    {
+        let offset = axis::AXIS_FRAME + index * 8;
+        payload[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    if compact {
+        payload[318..324].copy_from_slice(&[255, 254, 255, 0, 4, 0]);
+    } else {
+        payload[312..318].copy_from_slice(&[255, 255, 1, 0, 11, 0]);
+        payload[318..329].copy_from_slice(b"AxisChild_c");
+    }
+    payload
 }

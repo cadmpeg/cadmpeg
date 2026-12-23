@@ -19,6 +19,44 @@ fn mesh_body_losses(result: &cadmpeg_test_support::EditableDecodeResult) -> usiz
         .count()
 }
 
+/// Asserts that `result` decodes the one body of the mesh tetrahedron.
+#[track_caller]
+fn assert_decodes_the_tetrahedron(result: &cadmpeg_test_support::EditableDecodeResult) {
+    assert!(result.report().geometry_transferred());
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert_eq!(result.ir().geometry.faces.len(), 1);
+    assert!(result.ir().geometry.surfaces.iter().any(|surface| matches!(
+        &surface.geometry,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(poly))
+            if poly.vertices().len() == 4 && poly.triangles().len() == 4
+    )));
+    assert!(result
+        .ir()
+        .model
+        .tessellations
+        .iter()
+        .any(|mesh| matches!(mesh.of, Meshed::Body { .. }) && mesh.triangle_count() == 4));
+    assert_eq!(mesh_body_losses(result), 0);
+    assert_valid(result);
+}
+
+/// Asserts that the one untransferred-mesh loss of `result` names `source`.
+#[track_caller]
+fn assert_one_mesh_body_loss(result: &cadmpeg_test_support::EditableDecodeResult, source: &str) {
+    let mesh_losses = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "geometry.mesh-body-not-transferred")
+        .collect::<Vec<_>>();
+    assert_eq!(mesh_losses.len(), 1);
+    assert!(
+        mesh_losses[0].message.contains(source),
+        "{}",
+        mesh_losses[0].message
+    );
+}
+
 #[test]
 fn mesh_bodies_transfer_their_topology_on_opaque_surfaces() {
     let mut source = outer_header();
@@ -56,22 +94,7 @@ fn embedded_parasolid_mesh_body_decodes_polygonal_geometry_and_tessellation() {
         &decoded_mesh_tetrahedron_stream(),
     ));
     let result = decode(source);
-    assert!(result.report().geometry_transferred());
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    assert_eq!(result.ir().geometry.faces.len(), 1);
-    assert!(result.ir().geometry.surfaces.iter().any(|surface| matches!(
-        &surface.geometry,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(poly))
-            if poly.vertices().len() == 4 && poly.triangles().len() == 4
-    )));
-    assert!(result
-        .ir()
-        .model
-        .tessellations
-        .iter()
-        .any(|mesh| matches!(mesh.of, Meshed::Body { .. }) && mesh.triangle_count() == 4));
-    assert_eq!(mesh_body_losses(&result), 0);
-    assert_valid(&result);
+    assert_decodes_the_tetrahedron(&result);
 }
 
 #[test]
@@ -83,22 +106,7 @@ fn received_parasolid_mesh_file_pairs_with_partition_and_decodes() {
     let mut source = outer_header();
     source.extend(make_block(0x41, "Contents/Config-0-Partition", &combined));
     let result = decode(source);
-    assert!(result.report().geometry_transferred());
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    assert_eq!(result.ir().geometry.faces.len(), 1);
-    assert!(result.ir().geometry.surfaces.iter().any(|surface| matches!(
-        &surface.geometry,
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(poly))
-            if poly.vertices().len() == 4 && poly.triangles().len() == 4
-    )));
-    assert!(result
-        .ir()
-        .model
-        .tessellations
-        .iter()
-        .any(|mesh| matches!(mesh.of, Meshed::Body { .. }) && mesh.triangle_count() == 4));
-    assert_eq!(mesh_body_losses(&result), 0);
-    assert_valid(&result);
+    assert_decodes_the_tetrahedron(&result);
 
     // Without the following `: MESH FILE`, the received MESH reports
     // `geometry.mesh-body-not-transferred`.
@@ -171,18 +179,7 @@ fn graphics_body_feature_without_brep_retains_display_meshes_and_reports_mesh_lo
     let result = decode(source);
     assert!(!result.report().geometry_transferred());
     assert!(!result.ir().model.tessellations.is_empty());
-    let mesh_losses = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "geometry.mesh-body-not-transferred")
-        .collect::<Vec<_>>();
-    assert_eq!(mesh_losses.len(), 1);
-    assert!(
-        mesh_losses[0].message.contains("graphics body"),
-        "{}",
-        mesh_losses[0].message
-    );
+    assert_one_mesh_body_loss(&result, "graphics body");
     assert_valid(&result);
 }
 
@@ -204,18 +201,7 @@ fn native_mesh_body_feature_without_parasolid_mesh_reports_mesh_loss() {
 
     let result = decode(source);
     assert!(!result.report().geometry_transferred());
-    let mesh_losses = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code() == "geometry.mesh-body-not-transferred")
-        .collect::<Vec<_>>();
-    assert_eq!(mesh_losses.len(), 1);
-    assert!(
-        mesh_losses[0].message.contains("SolidWorks mesh body"),
-        "{}",
-        mesh_losses[0].message
-    );
+    assert_one_mesh_body_loss(&result, "SolidWorks mesh body");
     assert_valid(&result);
 }
 

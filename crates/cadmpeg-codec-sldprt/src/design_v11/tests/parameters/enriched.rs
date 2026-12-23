@@ -3,6 +3,7 @@
 //! what a CADIR write of them keeps.
 
 use super::*;
+use crate::test_support::history::with_history;
 
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner, ParameterValue};

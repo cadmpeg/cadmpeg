@@ -15,10 +15,12 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::scalar::PositiveLength;
 
 use super::dressup::{dressed, named_natively, unread};
-use super::hole_start::{hole_case_setup, hole_name_record, project_hole_with_witnessed};
+use super::hole_start::{
+    hole_case_setup, hole_lane, hole_name_record, project_hole_with_witnessed,
+};
 use super::{
     noted, objects, part_with_history, timeline_feature, typed_timeline, typed_timeline_of,
-    typed_timeline_with_read,
+    typed_timeline_with_read, witnessed,
 };
 use crate::records::{
     FeatureInputComponentPathEntry, FeatureInputSurfaceSelection, FeatureInputSurfaceSelectionKind,
@@ -1617,21 +1619,9 @@ fn hole_with_data(attributes: &str, data: &[u8]) -> (Hole, String, bool) {
     let mut payload = vec![0; 320];
     payload.extend_from_slice(data);
     payload.resize(payload.len() + 64, 0);
-    let mut lane = EdgeLane::new().lane();
-    lane.configuration = Some("0".into());
-    lane.native_payload = payload.into();
-    lane.names = vec![
-        hole_name_record(&lane.id, 0, 100, "Sketch1", 10),
-        hole_name_record(&lane.id, 1, 300, "Hole1", 11),
-    ];
-    let exact = crate::resolved_features::profiles::ExactProfiles::default();
-    let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
-    let witnessed = crate::design_v11::Witnessed {
-        patterns: &patterns,
-        exact_profiles: &exact,
-    };
+    let lane = hole_lane(payload, 100);
     let (timeline, typed) =
-        project_hole_with_witnessed(&ir, &native.feature_histories, lane, &[], witnessed);
+        project_hole_with_witnessed(&ir, &native.feature_histories, lane, &[], witnessed());
     let feature = timeline_feature(&timeline, "Hole1");
     let FeatureOperation::Hole(hole) = &feature.definition.operation else {
         panic!("hole");
@@ -1761,21 +1751,9 @@ fn a_hole_object_past_its_lane_leaves_the_data_unread() {
         ("moHoleWzd_c", "Hole1", 11),
     ];
     let (ir, native) = hole_case_setup(keywords, classes);
-    let mut lane = EdgeLane::new().lane();
-    lane.configuration = Some("0".into());
-    lane.native_payload = vec![0; 64].into();
-    lane.names = vec![
-        hole_name_record(&lane.id, 0, 10, "Sketch1", 10),
-        hole_name_record(&lane.id, 1, 300, "Hole1", 11),
-    ];
-    let exact = crate::resolved_features::profiles::ExactProfiles::default();
-    let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
-    let witnessed = crate::design_v11::Witnessed {
-        patterns: &patterns,
-        exact_profiles: &exact,
-    };
+    let lane = hole_lane(vec![0; 64], 10);
     let (timeline, _) =
-        project_hole_with_witnessed(&ir, &native.feature_histories, lane, &[], witnessed);
+        project_hole_with_witnessed(&ir, &native.feature_histories, lane, &[], witnessed());
     let feature = timeline_feature(&timeline, "Hole1");
     let FeatureOperation::Hole(hole) = &feature.definition.operation else {
         panic!("hole");

@@ -68,8 +68,8 @@ use crate::test_support::parasolid::triangle_body;
 use crate::test_support::parasolid::triangle_sheet;
 use crate::test_support::parasolid::tripled_triangle_body;
 use crate::test_support::pmi::pmi_semantic_payload;
-use crate::test_support::tessellation::descriptor;
 use crate::test_support::tessellation::sldprt_with_body_and_display_list;
+use crate::test_support::tessellation::{face_table, UNIT_TRIANGLE};
 use crate::SldprtCodec;
 
 fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
@@ -473,6 +473,39 @@ fn a_cadir_read_part_replays_unedited_and_writes_an_edit_as_its_decode_does() {
     assert_eq!(written(&read), written(&held));
 }
 
+/// Asserts that `plan` writes the catalog row and that its one target loss,
+/// `sldprt/target.source-dialect-displaced`, names both dialects.
+#[track_caller]
+fn assert_displaced_to_the_row(plan: cadmpeg_ir::codec::write::ExportPlan) {
+    assert_eq!(named_target(&plan), "sldprt:unknown");
+    let charged: Vec<_> = plan
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code().starts_with("target."))
+        .cloned()
+        .collect();
+    let [loss] = charged.as_slice() else {
+        panic!("expected one target loss, got {charged:#?}");
+    };
+    assert_eq!(
+        loss.code,
+        cadmpeg_ir::codec::write::target::target_loss_kind(
+            cadmpeg_ir::loss_namespace!("sldprt"),
+            cadmpeg_ir::codec::write::target::SOURCE_DIALECT_DISPLACED
+        )
+    );
+    assert!(
+        loss.message.contains("sldprt:sw-version-12000-plus")
+            && loss.message.contains("sldprt:unknown"),
+        "{}",
+        loss.message
+    );
+    let mut written = Vec::new();
+    plan.write_to(&mut written).unwrap();
+    assert_eq!(classify(written), "sldprt:unknown");
+}
+
 /// A source dialect outside the one-row catalog is written as the catalog row
 /// under `Inherit` once there is nothing to preserve (§3.4, Refusals). The
 /// report names the row the emitted envelope states, and
@@ -486,34 +519,7 @@ fn inherit_writes_an_off_catalog_source_dialect_with_nothing_retained_as_the_row
         cadmpeg_ir::codec::write::target::TargetRequest::Inherit,
     )
     .expect("a versioned source is written as the catalog row");
-    assert_eq!(named_target(&plan), "sldprt:unknown");
-    let charged: Vec<_> = plan
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code().starts_with("target."))
-        .cloned()
-        .collect();
-    let [loss] = charged.as_slice() else {
-        panic!("expected one target loss, got {charged:#?}");
-    };
-    assert_eq!(
-        loss.code,
-        cadmpeg_ir::codec::write::target::target_loss_kind(
-            cadmpeg_ir::loss_namespace!("sldprt"),
-            cadmpeg_ir::codec::write::target::SOURCE_DIALECT_DISPLACED
-        )
-    );
-    assert!(
-        loss.message.contains("sldprt:sw-version-12000-plus")
-            && loss.message.contains("sldprt:unknown"),
-        "{}",
-        loss.message
-    );
-
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    assert_eq!(classify(written), "sldprt:unknown");
+    assert_displaced_to_the_row(plan);
 }
 
 /// A part read from CADIR JSON without retained source is synthesized at the catalog row (§3.4, Paths),
@@ -525,33 +531,7 @@ fn inherit_synthesizes_an_off_catalog_cadir_read_part_at_the_catalog_row() {
     let plan = SldprtCodec
         .plan(cadmpeg_ir::codec::write::EncodeInput::new(&read, None))
         .expect("the part is synthesized at the catalog row");
-    assert_eq!(named_target(&plan), "sldprt:unknown");
-    let charged: Vec<_> = plan
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.local_code().starts_with("target."))
-        .cloned()
-        .collect();
-    let [loss] = charged.as_slice() else {
-        panic!("expected one target loss, got {charged:#?}");
-    };
-    assert_eq!(
-        loss.code,
-        cadmpeg_ir::codec::write::target::target_loss_kind(
-            cadmpeg_ir::loss_namespace!("sldprt"),
-            cadmpeg_ir::codec::write::target::SOURCE_DIALECT_DISPLACED
-        )
-    );
-    assert!(
-        loss.message.contains("sldprt:sw-version-12000-plus")
-            && loss.message.contains("sldprt:unknown"),
-        "{}",
-        loss.message
-    );
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    assert_eq!(classify(written), "sldprt:unknown");
+    assert_displaced_to_the_row(plan);
 }
 
 /// Cross-dialect synthesis does not consume the retained Native envelope: it
@@ -841,20 +821,6 @@ mod dimension_class_loss;
 
 mod solidworks_2026_sketch;
 
-fn face_table_bytes() -> Vec<u8> {
-    let mut out = descriptor(4, 8, 1, &3_u32.to_le_bytes());
-    let positions = [0.0_f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
-        .into_iter()
-        .flat_map(f32::to_le_bytes)
-        .collect::<Vec<_>>();
-    out.extend(descriptor(12, 100, 3, &positions));
-    out.extend(descriptor(12, 100, 3, &[0; 36]));
-    out.extend(descriptor(4, 8, 4, &[0; 16]));
-    out.extend(descriptor(4, 8, 1, &4_u32.to_le_bytes()));
-    out.extend(descriptor(1, 8, 4, &[0; 4]));
-    out
-}
-
 fn reused_tag_block(tag: u16, triangles: u32, strips: u32) -> Vec<u8> {
     let mut block = Vec::new();
     block.extend(tag.to_le_bytes());
@@ -872,7 +838,7 @@ fn two_face_display_source(gap: &[u8], second_metadata: &[u8]) -> Vec<u8> {
         payload.extend(name);
         payload.extend(1_u32.to_le_bytes());
         payload.extend(1_u32.to_le_bytes());
-        payload.extend(face_table_bytes());
+        payload.extend(face_table(UNIT_TRIANGLE));
         if face == 0 {
             payload.extend_from_slice(gap);
         } else {

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::history::bare_lane;
+use crate::test_support::history::{component_face, record_id};
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
@@ -22,6 +24,7 @@ use super::{
     noted, objects, part_with_history, timeline_feature, typed_timeline, typed_timeline_with,
 };
 use crate::loss::SldprtLossCode;
+use crate::records::FeatureInputSurfaceSelection;
 use crate::resolved_features::lofts::LoftOperands;
 use crate::resolved_features::sweeps::SweepOperands;
 use crate::resolved_features::terminations::CombineSelection;
@@ -305,16 +308,19 @@ fn a_helix_states_its_pitch_and_turns_else_its_height() {
     }
 }
 
-#[test]
-fn a_fitted_helix_states_its_axis_radius_and_advance() {
-    use cadmpeg_ir::design::ops::shared::RadialDimension;
-    use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::scalar::{Angle, NonZeroLength};
-
-    let ir = part_with_history(
-        br#"<Keywords><Feature Name="Coil" id="9"><Dimension Name="D3">20mm</Dimension><Dimension Name="D4">2mm</Dimension><Dimension Name="D5">10</Dimension><Dimension Name="D7">90deg</Dimension></Feature></Keywords>"#,
-        &[("moHelix_c", "Coil", 9)],
-    );
+/// The curve pitch helix of the record `Coil`, whose lane holds the control
+/// stream that `fit` fits.
+fn fitted_coil(
+    keywords: &[u8],
+    fit: crate::resolved_features::helix::Fit,
+    check: impl FnOnce(
+        &cadmpeg_ir::design::ops::swept::Helix,
+        &cadmpeg_ir::design::feature::Feature,
+        &super::super::typed::Typed<'_>,
+        &crate::records::Feature,
+    ),
+) {
+    let ir = part_with_history(keywords, &[("moHelix_c", "Coil", 9)]);
     let native = crate::test_support::native::sldprt_native(&ir);
     let record = native.feature_histories[0]
         .features
@@ -322,8 +328,27 @@ fn a_fitted_helix_states_its_axis_radius_and_advance() {
         .find(|feature| feature.name == "Coil")
         .unwrap();
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
-    objects.helix_fits.insert(
-        record.id.clone(),
+    objects.helix_fits.insert(record.id.clone(), fit);
+    let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+    let feature = timeline_feature(&timeline, "Coil");
+    let Operation::Curve(curve) = &feature.definition.operation else {
+        panic!("curve")
+    };
+    let CurveDefinition::Helix(helix) = &curve.definition else {
+        panic!("helix")
+    };
+    check(helix, feature, &typed, record);
+}
+
+#[test]
+fn a_fitted_helix_states_its_axis_radius_and_advance() {
+    use cadmpeg_ir::design::ops::shared::RadialDimension;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::{Angle, NonZeroLength};
+
+    let keywords = br#"<Keywords><Feature Name="Coil" id="9"><Dimension Name="D3">20mm</Dimension><Dimension Name="D4">2mm</Dimension><Dimension Name="D5">10</Dimension><Dimension Name="D7">90deg</Dimension></Feature></Keywords>"#;
+    fitted_coil(
+        keywords,
         crate::resolved_features::helix::Fit {
             origin: Point3::new(1.0, 2.0, 3.0),
             axis: Vector3::new(0.0, 0.0, 1.0),
@@ -334,33 +359,27 @@ fn a_fitted_helix_states_its_axis_radius_and_advance() {
             clockwise: true,
             taper: None,
         },
+        |helix, feature, typed, record| {
+            assert!(matches!(
+                &helix.hand,
+                Some(Dimension::Literal(cadmpeg_ir::design::options::Hand::Left))
+            ));
+            let frame = helix.placement.resolved.as_ref().expect("fitted frame");
+            assert_eq!(frame.origin.get(), Point3::new(1.0, 2.0, 3.0));
+            assert_eq!(Vector3::from(frame.z_axis), Vector3::new(0.0, 0.0, -1.0));
+            assert!(
+                matches!(&helix.start, Some(HelixStart::Radius { radius: Some(RadialDimension::Radius(Dimension::Literal(radius))), .. }) if radius.get() == 4.0)
+            );
+            assert!(
+                matches!(&helix.shape, HelixShape::Helix { law: Some(HelixLaw::PitchTurns { pitch: Some(Dimension::Parameter(pitch)), .. }), .. } if typed.bound.iter().any(|(id, _)| id == pitch))
+            );
+            assert!(typed
+                .inferred
+                .iter()
+                .any(|(id, path)| id == &feature.id && path.ends_with("placement.resolved")));
+            assert_eq!(record.parameters.get("D4").map(String::as_str), Some("2mm"));
+        },
     );
-    let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
-    let feature = timeline_feature(&timeline, "Coil");
-    let Operation::Curve(curve) = &feature.definition.operation else {
-        panic!("curve")
-    };
-    let CurveDefinition::Helix(helix) = &curve.definition else {
-        panic!("helix")
-    };
-    assert!(matches!(
-        &helix.hand,
-        Some(Dimension::Literal(cadmpeg_ir::design::options::Hand::Left))
-    ));
-    let frame = helix.placement.resolved.as_ref().expect("fitted frame");
-    assert_eq!(frame.origin.get(), Point3::new(1.0, 2.0, 3.0));
-    assert_eq!(Vector3::from(frame.z_axis), Vector3::new(0.0, 0.0, -1.0));
-    assert!(
-        matches!(&helix.start, Some(HelixStart::Radius { radius: Some(RadialDimension::Radius(Dimension::Literal(radius))), .. }) if radius.get() == 4.0)
-    );
-    assert!(
-        matches!(&helix.shape, HelixShape::Helix { law: Some(HelixLaw::PitchTurns { pitch: Some(Dimension::Parameter(pitch)), .. }), .. } if typed.bound.iter().any(|(id, _)| id == pitch))
-    );
-    assert!(typed
-        .inferred
-        .iter()
-        .any(|(id, path)| id == &feature.id && path.ends_with("placement.resolved")));
-    assert_eq!(record.parameters.get("D4").map(String::as_str), Some("2mm"));
 }
 
 #[test]
@@ -369,19 +388,9 @@ fn a_fitted_helix_without_d4_keeps_its_height_and_turns() {
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::scalar::{Angle, NonZeroLength};
 
-    let ir = part_with_history(
-        br#"<Keywords><Feature Name="Coil" id="9"><Dimension Name="D3">20mm</Dimension><Dimension Name="Lead">2mm</Dimension><Dimension Name="D5">10</Dimension><Dimension Name="D7">90deg</Dimension></Feature></Keywords>"#,
-        &[("moHelix_c", "Coil", 9)],
-    );
-    let native = crate::test_support::native::sldprt_native(&ir);
-    let record = native.feature_histories[0]
-        .features
-        .iter()
-        .find(|feature| feature.name == "Coil")
-        .unwrap();
-    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
-    objects.helix_fits.insert(
-        record.id.clone(),
+    let keywords = br#"<Keywords><Feature Name="Coil" id="9"><Dimension Name="D3">20mm</Dimension><Dimension Name="Lead">2mm</Dimension><Dimension Name="D5">10</Dimension><Dimension Name="D7">90deg</Dimension></Feature></Keywords>"#;
+    fitted_coil(
+        keywords,
         crate::resolved_features::helix::Fit {
             origin: Point3::new(0.0, 0.0, 0.0),
             axis: Vector3::new(0.0, 0.0, 1.0),
@@ -392,26 +401,20 @@ fn a_fitted_helix_without_d4_keeps_its_height_and_turns() {
             clockwise: false,
             taper: None,
         },
+        |helix, feature, typed, _| {
+            assert!(
+                matches!(&helix.shape, HelixShape::Helix { law: Some(HelixLaw::HeightTurns { height: Some(Dimension::Parameter(height)), turns: Some(Dimension::Parameter(_)) }), .. } if typed.bound.iter().any(|(id, _)| id == height))
+            );
+            assert!(
+                matches!(&helix.start, Some(HelixStart::Radius { radius: Some(RadialDimension::Radius(Dimension::Literal(radius))), .. }) if radius.get() == 4.0)
+            );
+            assert!(matches!(
+                &helix.hand,
+                Some(Dimension::Literal(cadmpeg_ir::design::options::Hand::Right))
+            ));
+            assert!(unread(feature, typed).contains("a renamed dimension of a helix"));
+        },
     );
-    let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
-    let feature = timeline_feature(&timeline, "Coil");
-    let Operation::Curve(curve) = &feature.definition.operation else {
-        panic!("curve")
-    };
-    let CurveDefinition::Helix(helix) = &curve.definition else {
-        panic!("helix")
-    };
-    assert!(
-        matches!(&helix.shape, HelixShape::Helix { law: Some(HelixLaw::HeightTurns { height: Some(Dimension::Parameter(height)), turns: Some(Dimension::Parameter(_)) }), .. } if typed.bound.iter().any(|(id, _)| id == height))
-    );
-    assert!(
-        matches!(&helix.start, Some(HelixStart::Radius { radius: Some(RadialDimension::Radius(Dimension::Literal(radius))), .. }) if radius.get() == 4.0)
-    );
-    assert!(matches!(
-        &helix.hand,
-        Some(Dimension::Literal(cadmpeg_ir::design::options::Hand::Right))
-    ));
-    assert!(unread(feature, &typed).contains("a renamed dimension of a helix"));
 }
 
 #[test]
@@ -458,22 +461,11 @@ fn a_fitted_conical_helix_states_its_taper_along_the_advance() {
         } else {
             ""
         };
-        let ir = part_with_history(
-            format!(
-                r#"<Keywords><Feature Name="Coil" id="9"><Dimension Name="D3">20mm</Dimension><Dimension Name="D4">2mm</Dimension><Dimension Name="D5">10</Dimension>{dimension}<Dimension Name="D7">90deg</Dimension></Feature></Keywords>"#
-            )
-            .as_bytes(),
-            &[("moHelix_c", "Coil", 9)],
+        let keywords = format!(
+            r#"<Keywords><Feature Name="Coil" id="9"><Dimension Name="D3">20mm</Dimension><Dimension Name="D4">2mm</Dimension><Dimension Name="D5">10</Dimension>{dimension}<Dimension Name="D7">90deg</Dimension></Feature></Keywords>"#
         );
-        let native = crate::test_support::native::sldprt_native(&ir);
-        let record = native.feature_histories[0]
-            .features
-            .iter()
-            .find(|feature| feature.name == "Coil")
-            .unwrap();
-        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
-        objects.helix_fits.insert(
-            record.id.clone(),
+        fitted_coil(
+            keywords.as_bytes(),
             crate::resolved_features::helix::Fit {
                 origin: Point3::new(1.0, 2.0, 3.0),
                 axis: Vector3::new(0.0, 0.0, 1.0),
@@ -484,34 +476,28 @@ fn a_fitted_conical_helix_states_its_taper_along_the_advance() {
                 clockwise: false,
                 taper: taper.map(|value| Angle::new(value).unwrap()),
             },
+            |helix, feature, typed, _| {
+                let HelixShape::Helix { taper: stated, .. } = &helix.shape else {
+                    panic!("helix shape")
+                };
+                let inferred = typed
+                    .inferred
+                    .iter()
+                    .any(|(id, path)| id == &feature.id && path.ends_with("shape.value.taper"));
+                match taper {
+                    Some(value) if value > 0.0 => assert!(
+                        matches!(stated, Some(HelixTaper::Angle(Dimension::Parameter(id))) if typed.bound.iter().any(|(bound, _)| bound == id)),
+                        "{stated:?}"
+                    ),
+                    Some(_) => assert!(
+                        matches!(stated, Some(HelixTaper::Angle(Dimension::Negated(id))) if typed.bound.iter().any(|(bound, _)| bound == id)),
+                        "{stated:?}"
+                    ),
+                    None => assert!(stated.is_none()),
+                }
+                assert_eq!(inferred, taper.is_some());
+            },
         );
-        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
-        let feature = timeline_feature(&timeline, "Coil");
-        let Operation::Curve(curve) = &feature.definition.operation else {
-            panic!("curve")
-        };
-        let CurveDefinition::Helix(helix) = &curve.definition else {
-            panic!("helix")
-        };
-        let HelixShape::Helix { taper: stated, .. } = &helix.shape else {
-            panic!("helix shape")
-        };
-        let inferred = typed
-            .inferred
-            .iter()
-            .any(|(id, path)| id == &feature.id && path.ends_with("shape.value.taper"));
-        match taper {
-            Some(value) if value > 0.0 => assert!(
-                matches!(stated, Some(HelixTaper::Angle(Dimension::Parameter(id))) if typed.bound.iter().any(|(bound, _)| bound == id)),
-                "{stated:?}"
-            ),
-            Some(_) => assert!(
-                matches!(stated, Some(HelixTaper::Angle(Dimension::Negated(id))) if typed.bound.iter().any(|(bound, _)| bound == id)),
-                "{stated:?}"
-            ),
-            None => assert!(stated.is_none()),
-        }
-        assert_eq!(inferred, taper.is_some());
     }
 }
 
@@ -669,10 +655,6 @@ fn draft_faces_keep_their_native_paths_without_duplicate_picks() {
 
 #[test]
 fn surface_cut_uses_the_target_and_tool_in_stored_order() {
-    use crate::records::{
-        FeatureInputComponentPathEntry, FeatureInputSurfaceSelection,
-        FeatureInputSurfaceSelectionKind,
-    };
     use crate::test_support::hops::EdgeLane;
     use cadmpeg_ir::design::selection::NativeOwner;
 
@@ -681,39 +663,19 @@ fn surface_cut_uses_the_target_and_tool_in_stored_order() {
         &[("moExtrusion_c", "Target", 10), ("moExtrusion_c", "Tool", 20), ("moSurfCut_c", "Cut", 30)],
     );
     let mut native = crate::test_support::native::sldprt_native(&ir);
-    let record = |name: &str| {
-        native.feature_histories[0]
-            .features
-            .iter()
-            .find(|record| record.name == name)
-            .unwrap()
-            .id
-            .clone()
-    };
-    let (target, tool, cut) = (record("Target"), record("Tool"), record("Cut"));
+    let (target, tool, cut) = (
+        record_id(&native, "Target"),
+        record_id(&native, "Tool"),
+        record_id(&native, "Cut"),
+    );
     let mut lane = EdgeLane::new().lane();
     lane.surface_selections = [(target, vec![0, 3, 2]), (tool, vec![0, 7])]
         .into_iter()
         .zip(0_u32..)
         .map(|((owner, path), ordinal)| FeatureInputSurfaceSelection {
             id: format!("selection:{ordinal}"),
-            parent: "lane".into(),
-            ordinal,
-            offset: u64::from(ordinal),
             selector: if ordinal == 0 { 7 } else { 1 },
-            kind: FeatureInputSurfaceSelectionKind::Component,
-            object_name_ref: "name".into(),
-            feature_ref: cut.clone(),
-            producer_feature_refs: vec![owner.clone()],
-            terminal_feature_ref: Some(owner),
-            components: path
-                .into_iter()
-                .map(|local| FeatureInputComponentPathEntry {
-                    instance: Some(1),
-                    type_signature: [0; 12].into(),
-                    local_id: Some(local),
-                })
-                .collect(),
+            ..component_face(&cut, owner, ordinal, path)
         })
         .collect();
     native.feature_input_lanes = vec![lane];
@@ -753,10 +715,6 @@ fn surface_cut_uses_the_target_and_tool_in_stored_order() {
 
 #[test]
 fn split_line_keeps_targets_from_distinct_producers() {
-    use crate::records::{
-        FeatureInputComponentPathEntry, FeatureInputSurfaceSelection,
-        FeatureInputSurfaceSelectionKind,
-    };
     use crate::test_support::hops::EdgeLane;
     use cadmpeg_ir::design::selection::NativeOwner;
 
@@ -765,37 +723,16 @@ fn split_line_keeps_targets_from_distinct_producers() {
         &[("moExtrusion_c", "First", 10), ("moExtrusion_c", "Second", 20), ("moPLine_c", "Split", 30)],
     );
     let mut native = crate::test_support::native::sldprt_native(&ir);
-    let record = |name: &str| {
-        native.feature_histories[0]
-            .features
-            .iter()
-            .find(|record| record.name == name)
-            .unwrap()
-            .id
-            .clone()
-    };
-    let (first, second, split) = (record("First"), record("Second"), record("Split"));
+    let (first, second, split) = (
+        record_id(&native, "First"),
+        record_id(&native, "Second"),
+        record_id(&native, "Split"),
+    );
     let mut lane = EdgeLane::new().lane();
     lane.surface_selections = [(first, 7), (second, 9)]
         .into_iter()
         .zip(0_u32..)
-        .map(|((owner, local), ordinal)| FeatureInputSurfaceSelection {
-            id: format!("face:{ordinal}"),
-            parent: "lane".into(),
-            ordinal,
-            offset: u64::from(ordinal),
-            selector: 0,
-            kind: FeatureInputSurfaceSelectionKind::Component,
-            object_name_ref: "name".into(),
-            feature_ref: split.clone(),
-            producer_feature_refs: vec![owner.clone()],
-            terminal_feature_ref: Some(owner),
-            components: vec![FeatureInputComponentPathEntry {
-                instance: Some(1),
-                type_signature: [0; 12].into(),
-                local_id: Some(local),
-            }],
-        })
+        .map(|((owner, local), ordinal)| component_face(&split, owner, ordinal, [local]))
         .collect();
     native.feature_input_lanes = vec![lane];
     let (timeline, _, typed) = typed_timeline(&ir, &native);
@@ -826,10 +763,6 @@ fn split_line_keeps_targets_from_distinct_producers() {
 
 #[test]
 fn native_surface_paths_order_their_named_producers_before_the_consumer() {
-    use crate::records::{
-        FeatureInputComponentPathEntry, FeatureInputSurfaceSelection,
-        FeatureInputSurfaceSelectionKind,
-    };
     use crate::test_support::hops::EdgeLane;
 
     let ir = part_with_history(
@@ -837,37 +770,16 @@ fn native_surface_paths_order_their_named_producers_before_the_consumer() {
         &[("moPlanarSurface_c", "Plane", 30), ("moExtrusion_c", "First", 10), ("moExtrusion_c", "Second", 20)],
     );
     let mut native = crate::test_support::native::sldprt_native(&ir);
-    let record = |name: &str| {
-        native.feature_histories[0]
-            .features
-            .iter()
-            .find(|record| record.name == name)
-            .unwrap()
-            .id
-            .clone()
-    };
-    let (plane, first, second) = (record("Plane"), record("First"), record("Second"));
+    let (plane, first, second) = (
+        record_id(&native, "Plane"),
+        record_id(&native, "First"),
+        record_id(&native, "Second"),
+    );
     let mut lane = EdgeLane::new().lane();
     lane.surface_selections = [first.clone(), second.clone()]
         .into_iter()
         .zip(0_u32..)
-        .map(|(owner, ordinal)| FeatureInputSurfaceSelection {
-            id: format!("face:{ordinal}"),
-            parent: "lane".into(),
-            ordinal,
-            offset: u64::from(ordinal),
-            selector: 0,
-            kind: FeatureInputSurfaceSelectionKind::Component,
-            object_name_ref: "name".into(),
-            feature_ref: plane.clone(),
-            producer_feature_refs: vec![owner.clone()],
-            terminal_feature_ref: Some(owner),
-            components: vec![FeatureInputComponentPathEntry {
-                instance: Some(1),
-                type_signature: [0; 12].into(),
-                local_id: Some(ordinal + 1),
-            }],
-        })
+        .map(|(owner, ordinal)| component_face(&plane, owner, ordinal, [ordinal + 1]))
         .collect();
     native.feature_input_lanes = vec![lane];
     let (timeline, _, typed) = typed_timeline(&ir, &native);
@@ -1052,20 +964,8 @@ fn combine_body_paths_keep_their_producers_and_local_identifiers() {
         payload[entry + 16..entry + 20].copy_from_slice(&local.to_le_bytes());
     }
     let lane = crate::records::FeatureInputLane {
-        id: "lane#7".into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane#7")
     };
     native.feature_input_lanes.push(lane);
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
@@ -1450,6 +1350,22 @@ fn loft_of(
         &super::super::typed::Typed<'_>,
     ),
 ) {
+    loft_from(
+        |native| stored(&record_id(native, "Sketch1"), &record_id(native, "Boss")),
+        check,
+    );
+}
+
+/// The loft of [`loft_of`] with the operands that `stored` gives from the
+/// records of the part.
+pub(super) fn loft_from(
+    stored: impl FnOnce(&crate::native::SldprtNative) -> LoftOperands,
+    check: impl FnOnce(
+        &cadmpeg_ir::design::ops::swept::Loft,
+        &cadmpeg_ir::design::feature::Feature,
+        &super::super::typed::Typed<'_>,
+    ),
+) {
     let ir = part_with_history(
         br#"<Keywords Name="Block">
         <Feature Name="Front" id="2"/><Feature Name="Top" id="3"/><Feature Name="Right" id="4"/>
@@ -1473,18 +1389,9 @@ fn loft_of(
     );
     let (ir, read) = super::state_zero::read_fixture_for(ir);
     let native = crate::test_support::native::sldprt_native(&ir);
-    let record = |name: &str| {
-        native.feature_histories[0]
-            .features
-            .iter()
-            .find(|record| record.name == name)
-            .unwrap()
-            .id
-            .clone()
-    };
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
-    let operands = stored(&record("Sketch1"), &record("Boss"));
-    objects.lofts.insert(record("Loft1"), operands);
+    let operands = stored(&native);
+    objects.lofts.insert(record_id(&native, "Loft1"), operands);
     let (timeline, _, typed) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
     let feature = timeline_feature(&timeline, "Loft1");
     let Operation::Loft(loft) = &feature.definition.operation else {
@@ -1493,7 +1400,22 @@ fn loft_of(
     check(loft, feature, &typed);
 }
 
-fn sketch_sections(loft: &cadmpeg_ir::design::ops::swept::Loft) -> usize {
+/// The operands of a loft whose `sections` section records each name
+/// `sketch`.
+fn sketched(
+    sketch: &str,
+    sections: usize,
+    guides: Result<Vec<Option<Result<String, String>>>, &'static str>,
+    short_form: bool,
+) -> LoftOperands {
+    LoftOperands {
+        sections: Ok(vec![Ok(sketch.to_owned()); sections]),
+        guides,
+        short_form,
+    }
+}
+
+pub(super) fn sketch_sections(loft: &cadmpeg_ir::design::ops::swept::Loft) -> usize {
     loft.sections
         .iter()
         .filter(|section| {
@@ -1508,10 +1430,13 @@ fn sketch_sections(loft: &cadmpeg_ir::design::ops::swept::Loft) -> usize {
 #[test]
 fn a_profile_guide_names_its_sketch_and_states_the_assumed_form() {
     loft_of(
-        |sketch, _| LoftOperands {
-            sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
-            guides: Ok(vec![Some(Ok(sketch.to_owned())), None]),
-            short_form: false,
+        |sketch, _| {
+            sketched(
+                sketch,
+                2,
+                Ok(vec![Some(Ok(sketch.to_owned())), None]),
+                false,
+            )
         },
         |loft, feature, typed| {
             assert_eq!(loft.guides.len(), 2);
@@ -1545,11 +1470,7 @@ fn a_profile_guide_names_its_sketch_and_states_the_assumed_form() {
 #[test]
 fn a_loft_picks_the_sketches_its_lanes_name_and_counts_its_guides() {
     loft_of(
-        |sketch, _| LoftOperands {
-            sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
-            guides: Ok(vec![None, None]),
-            short_form: false,
-        },
+        |sketch, _| sketched(sketch, 2, Ok(vec![None, None]), false),
         |loft, feature, typed| {
             assert_eq!(loft.sections.len(), 2);
             assert_eq!(sketch_sections(loft), 2);
@@ -1572,11 +1493,7 @@ fn a_loft_picks_the_sketches_its_lanes_name_and_counts_its_guides() {
 #[test]
 fn a_loft_read_through_a_short_form_states_the_assumed_form() {
     loft_of(
-        |sketch, _| LoftOperands {
-            sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
-            guides: Ok(vec![]),
-            short_form: true,
-        },
+        |sketch, _| sketched(sketch, 2, Ok(vec![]), true),
         |loft, feature, typed| {
             assert_eq!(sketch_sections(loft), 2);
             let note = noted(
@@ -1592,11 +1509,7 @@ fn a_loft_read_through_a_short_form_states_the_assumed_form() {
 #[test]
 fn a_loft_of_three_sections_states_their_assumed_order() {
     loft_of(
-        |sketch, _| LoftOperands {
-            sections: Ok(vec![Ok(sketch.to_owned()); 3]),
-            guides: Ok(vec![]),
-            short_form: false,
-        },
+        |sketch, _| sketched(sketch, 3, Ok(vec![]), false),
         |loft, feature, typed| {
             assert_eq!(sketch_sections(loft), 3);
             assert!(loft.guides.is_empty());
@@ -1719,10 +1632,13 @@ fn a_section_that_names_no_sketch_stays_unread_beside_the_others() {
 #[test]
 fn a_loft_with_unreadable_guides_keeps_its_sections() {
     loft_of(
-        |sketch, _| LoftOperands {
-            sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
-            guides: Err("its guide-curve records are unreadable"),
-            short_form: false,
+        |sketch, _| {
+            sketched(
+                sketch,
+                2,
+                Err("its guide-curve records are unreadable"),
+                false,
+            )
         },
         |loft, feature, typed| {
             assert_eq!(sketch_sections(loft), 2);

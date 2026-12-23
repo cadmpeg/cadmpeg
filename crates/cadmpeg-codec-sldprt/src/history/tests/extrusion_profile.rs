@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrusion projection and adjacent-profile binding decode tests.
 
+use super::{classed_part, decode_source, keyword_part};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -105,15 +106,7 @@ fn end_depth(ir: &cadmpeg_ir::CadIr, name: &str) -> f64 {
 #[test]
 fn decode_projects_cut_extrude_with_canonical_length() {
     use cadmpeg_ir::design::options::{Boolean, BooleanOp};
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Extrusion Name="Cut" Type="CutExtrude" id="9"><Dimension Name="Depth">0.5in</Dimension></Extrusion></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_source(keyword_part(br#"<Keywords><Extrusion Name="Cut" Type="CutExtrude" id="9"><Dimension Name="Depth">0.5in</Dimension></Extrusion></Keywords>"#));
 
     assert_eq!(end_depth(decoded.ir(), "Cut"), 12.7);
     assert!(matches!(
@@ -259,29 +252,18 @@ fn decode_does_not_globalize_configuration_local_extrusion_termination() {
 
 #[test]
 fn decode_binds_adjacent_profile_feature_to_extrusion() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let decoded = decode_source(classed_part(
         br#"<Keywords>
             <Sketch Name="Profile" Type="Sketch" id="8"/>
             <Extrusion Name="Boss" Type="Extrusion" id="9"/>
             <Sketch Name="Following" Type="Sketch" id="10"/>
         </Keywords>"#,
-    ));
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_feature_classes_with_ids(&[
+        &[
             ("moProfileFeature_c", "Profile", 8),
             ("moExtrusion_c", "Boss", 9),
             ("moProfileFeature_c", "Following", 10),
-        ]),
+        ],
     ));
-
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
     assert_profile_feature(decoded.ir(), "Boss", "Profile");
 }
 
@@ -452,29 +434,18 @@ fn configuration_local_extrusion_profiles_remain_distinct() {
 
 #[test]
 fn decode_binds_following_profile_marked_as_dissected_child() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let decoded = decode_source(classed_part(
         br#"<Keywords>
             <Sketch Name="Previous" Type="Sketch" id="7"/>
             <Extrusion Name="Boss" Type="Extrusion" id="9"/>
             <Sketch Name="Profile&lt;3&gt;" Type="Sketch" id="8" Description="Profile&lt;3&gt;"/>
         </Keywords>"#,
-    ));
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_feature_classes_with_ids(&[
+        &[
             ("moProfileFeature_c", "Previous", 7),
             ("moICE_c", "Boss", 9),
             ("moProfileFeature_c", "Profile<3>", 8),
-        ]),
+        ],
     ));
-
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
     assert_profile_feature(decoded.ir(), "Boss", "Profile<3>");
 }
 
@@ -602,15 +573,7 @@ fn explicit_second_extrusion_end_keeps_the_first() {
 fn decode_projects_generic_extrusion_with_explicit_operation() {
     use cadmpeg_ir::design::options::Boolean;
 
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Extrusion Name="Generic" Type="Extrusion" id="10" Operation="NewBody"><Dimension Name="Depth">6mm</Dimension></Extrusion></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_source(keyword_part(br#"<Keywords><Extrusion Name="Generic" Type="Extrusion" id="10" Operation="NewBody"><Dimension Name="Depth">6mm</Dimension></Extrusion></Keywords>"#));
     assert_eq!(end_depth(decoded.ir(), "Generic"), 6.0);
     assert_eq!(
         extrude(decoded.ir(), "Generic").output.boolean,

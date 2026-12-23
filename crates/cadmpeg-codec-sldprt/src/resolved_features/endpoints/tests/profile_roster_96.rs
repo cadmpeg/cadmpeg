@@ -2,10 +2,11 @@
 
 use super::super::super::LEGACY_SKETCH_MARKER;
 use crate::layout::compact_legacy_96_profile_roster_curve as legacy_96;
-use crate::records::{SketchInputEntity, SketchInputKind, SketchRelationKind};
+use crate::records::{SketchInputKind, SketchRelationKind};
 use crate::resolved_features::endpoints::compact_legacy_96_profile_roster_curve_uses_complete_roster;
 use crate::resolved_features::endpoints::coordinate_roster_endpoint_offset;
 use crate::resolved_features::endpoints::roster_curve_endpoint_markers;
+use crate::test_support::sketch_records::lane_marker;
 
 fn profile_roster_payload(endpoints: [u16; 2]) -> Vec<u8> {
     let mut payload = vec![0; legacy_96::LEN + LEGACY_SKETCH_MARKER.len()];
@@ -51,17 +52,8 @@ fn profile_roster_payload(endpoints: [u16; 2]) -> Vec<u8> {
 #[test]
 fn compact_legacy_96_profile_roster_uses_coordinate_geometry_ordinals() {
     let entity = |id: &str, offset, coordinates_m: Option<[f64; 2]>, kind, object_index| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, offset, kind);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker = constructed_marker.with_test_identity(object_index, None);
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
+        lane_marker(id, "feature", 0, offset, kind, coordinates_m)
+            .with_test_identity(object_index, None)
     };
     let curve = entity("curve", 0, None, SketchInputKind::LineOrCircle, None);
     let first = entity(

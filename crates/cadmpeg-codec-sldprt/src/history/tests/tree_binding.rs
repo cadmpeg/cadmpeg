@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature-tree typing, class-token, and name-binding decode tests.
 
+use super::{classed_part, decode_source, keyword_part};
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::EncodeInput;
 use std::io::Cursor;
@@ -15,6 +16,25 @@ use crate::test_support::history::sldprt_with_body_and_history;
 use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
+
+/// Appends the object `name` with the id `object_id`, which states its class
+/// by a serialized type token.
+fn push_token_named_object(payload: &mut Vec<u8>, name: &str, object_id: u32) {
+    payload.extend_from_slice(&0x37a5u16.to_le_bytes());
+    payload.extend_from_slice(&[
+        0x04,
+        0x80,
+        0xff,
+        0xfe,
+        0xff,
+        u8::try_from(name.len()).unwrap(),
+    ]);
+    for unit in name.encode_utf16() {
+        payload.extend_from_slice(&unit.to_le_bytes());
+    }
+    payload.extend_from_slice(&[0; 8]);
+    payload.extend_from_slice(&object_id.to_le_bytes());
+}
 
 #[test]
 fn decode_extracts_parametric_history() {
@@ -205,10 +225,7 @@ fn decode_types_non_modeling_feature_tree_nodes() {
 fn decode_leaves_position_allocated_tree_nodes_untyped() {
     use cadmpeg_ir::design::feature::FeatureOperation;
 
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let decoded = decode_source(keyword_part(
         br#"<Keywords>
             <Feature Name="Luces y camaras" Type="Localized" id="6"/>
             <Feature Name="Ambiental" Type="Localized" id="12"/>
@@ -218,10 +235,6 @@ fn decode_leaves_position_allocated_tree_nodes_untyped() {
             <Feature Name="Vistas" Type="Localized" id="19"/>
         </Keywords>"#,
     ));
-
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
     assert_eq!(decoded.ir().design.features.len(), 6);
     assert!(decoded.ir().design.features.iter().all(|feature| matches!(
         feature.definition.operation,
@@ -236,19 +249,12 @@ fn reserved_tree_node_ids_require_builtin_record_shape() {
         ops::shared::{Limit, Span},
     };
 
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let decoded = decode_source(keyword_part(
         br#"<Keywords>
             <Extrusion Name="Operation" Type="Localized" id="12"/>
             <Feature Name="Attributed" Type="Localized" id="19" State="custom"/>
         </Keywords>"#,
     ));
-
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
     let operation = decoded
         .ir()
         .design
@@ -274,27 +280,16 @@ fn reserved_tree_node_ids_require_builtin_record_shape() {
 
 #[test]
 fn decode_binds_duplicate_feature_names_by_native_object_id() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let decoded = decode_source(classed_part(
         br#"<Keywords>
             <Feature Name="Folder" Type="Custom" id="41"/>
             <Feature Name="Folder" Type="Custom" id="42"/>
         </Keywords>"#,
-    ));
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_feature_classes_with_ids(&[
+        &[
             ("moEqnFolder_c", "Folder", 41),
             ("moSolidBodyFolder_c", "Folder", 42),
-        ]),
+        ],
     ));
-
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
     let native = sldprt_native(decoded.ir());
     let features = &native.feature_histories[0].features;
     assert_eq!(features[0].source_id, FeatureSource::from_value(41));
@@ -308,24 +303,13 @@ fn decode_binds_duplicate_feature_names_by_native_object_id() {
 
 #[test]
 fn decode_propagates_unique_object_class_by_serialized_type_token() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let decoded = decode_source(classed_part(
         br#"<Keywords>
             <Feature Name="Redondeo1" Type="Redondeo" id="41"/>
             <Feature Name="Redondeo2" Type="Redondeo" id="42"/>
         </Keywords>"#,
+        &[("Fillet_c", "Redondeo2", 42)],
     ));
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_feature_classes_with_ids(&[("Fillet_c", "Redondeo2", 42)]),
-    ));
-
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
     let native = sldprt_native(decoded.ir());
     assert!(native.feature_histories[0]
         .features
@@ -347,20 +331,7 @@ fn decode_binds_repeated_instances_by_class_token() {
     ));
     let mut payload = resolved_feature_classes_with_ids(&[("Fillet_c", "Seed", 41)]);
     for (name, object_id) in [("TokenSeed", 42u32), ("TokenOnly", 43)] {
-        payload.extend_from_slice(&0x37a5u16.to_le_bytes());
-        payload.extend_from_slice(&[
-            0x04,
-            0x80,
-            0xff,
-            0xfe,
-            0xff,
-            u8::try_from(name.len()).unwrap(),
-        ]);
-        for unit in name.encode_utf16() {
-            payload.extend_from_slice(&unit.to_le_bytes());
-        }
-        payload.extend_from_slice(&[0; 8]);
-        payload.extend_from_slice(&object_id.to_le_bytes());
+        push_token_named_object(&mut payload, name, object_id);
     }
     source.extend(make_block(
         0x42,
@@ -380,28 +351,14 @@ fn decode_binds_repeated_instances_by_class_token() {
 
 #[test]
 fn decode_does_not_propagate_ambiguous_object_class_by_type_token() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let decoded = decode_source(classed_part(
         br#"<Keywords>
             <Feature Name="First" Type="Custom" id="41"/>
             <Feature Name="Second" Type="Custom" id="42"/>
             <Feature Name="Third" Type="Custom" id="43"/>
         </Keywords>"#,
+        &[("Fillet_c", "First", 41), ("moRefPlane_c", "Second", 42)],
     ));
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_feature_classes_with_ids(&[
-            ("Fillet_c", "First", 41),
-            ("moRefPlane_c", "Second", 42),
-        ]),
-    ));
-
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
     let native = sldprt_native(decoded.ir());
     assert_eq!(native.feature_histories[0].features[2].input_class, None);
 }
@@ -425,20 +382,7 @@ fn decode_does_not_bind_ambiguous_repeated_class_token() {
         ("moRefPlane_c", "PlaneSeed", 42),
     ]);
     for (name, object_id) in [("FilletToken", 43u32), ("PlaneToken", 44), ("Unknown", 45)] {
-        payload.extend_from_slice(&0x37a5u16.to_le_bytes());
-        payload.extend_from_slice(&[
-            0x04,
-            0x80,
-            0xff,
-            0xfe,
-            0xff,
-            u8::try_from(name.len()).unwrap(),
-        ]);
-        for unit in name.encode_utf16() {
-            payload.extend_from_slice(&unit.to_le_bytes());
-        }
-        payload.extend_from_slice(&[0; 8]);
-        payload.extend_from_slice(&object_id.to_le_bytes());
+        push_token_named_object(&mut payload, name, object_id);
     }
     source.extend(make_block(
         0x42,
@@ -457,21 +401,10 @@ fn decode_does_not_bind_ambiguous_repeated_class_token() {
 fn decode_does_not_bind_object_class_by_display_name() {
     use cadmpeg_ir::design::feature::FeatureOperation;
 
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    let decoded = decode_source(classed_part(
         br#"<Keywords><Feature Name="Plane" Type="Custom" id="41"/></Keywords>"#,
+        &[("moRefPlane_c", "Plane", 42)],
     ));
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_feature_classes_with_ids(&[("moRefPlane_c", "Plane", 42)]),
-    ));
-
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
     assert!(matches!(
         decoded.ir().design.features[0].definition.operation,
         FeatureOperation::Native { .. }
@@ -484,15 +417,7 @@ fn decode_does_not_bind_object_class_by_display_name() {
 
 #[test]
 fn keywords_root_id_does_not_create_feature_parentage() {
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords id="document"><Feature Name="Root" Type="Folder" id="1"><Feature Name="Nested" Type="Custom" id="2"/></Feature></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_source(keyword_part(br#"<Keywords id="document"><Feature Name="Root" Type="Folder" id="1"><Feature Name="Nested" Type="Custom" id="2"/></Feature></Keywords>"#));
     let native = sldprt_native(decoded.ir());
     let history = &native.feature_histories[0];
     assert_eq!(history.properties["id"], "document");

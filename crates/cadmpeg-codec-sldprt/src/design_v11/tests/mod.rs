@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode tests of the v11 design of a part.
 
+use crate::test_support::history::with_history;
 use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
 use std::sync::LazyLock;
 
 use cadmpeg_core::decode::test_support::service_decode_context;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
@@ -29,23 +30,31 @@ use crate::SldprtCodec;
 
 const ROOT: &str = "sldprt:model:product-definition#root";
 
-fn decode(source: &[u8]) -> CadIr {
+fn decoded(source: &[u8]) -> DecodeResult {
     SldprtCodec
         .decode(
             &mut Cursor::new(native_envelope_fixture(source)),
             &DecodeOptions::default(),
         )
         .unwrap()
-        .ir()
-        .clone()
 }
 
-pub(crate) fn part_with_history(keywords: &[u8], classes: &[(&str, &str, u32)]) -> CadIr {
-    decode(&with_history(
+fn decode(source: &[u8]) -> CadIr {
+    decoded(source).ir().clone()
+}
+
+/// The decode of a part whose keyword history is `keywords` and whose lane
+/// declares `classes`.
+fn decoded_history(keywords: &[u8], classes: &[(&str, &str, u32)]) -> DecodeResult {
+    decoded(&with_history(
         sldprt_with_body(&triangle_body()),
         keywords,
         classes,
     ))
+}
+
+pub(crate) fn part_with_history(keywords: &[u8], classes: &[(&str, &str, u32)]) -> CadIr {
+    decoded_history(keywords, classes).ir().clone()
 }
 
 #[test]
@@ -88,16 +97,6 @@ fn scene_light_classes_keep_lights_out_of_the_design_timeline() {
         extrude.output.boolean,
         Some(cadmpeg_ir::design::options::Boolean::NewBody)
     );
-}
-
-fn with_history(mut source: Vec<u8>, keywords: &[u8], classes: &[(&str, &str, u32)]) -> Vec<u8> {
-    source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_feature_classes_with_ids(classes),
-    ));
-    source
 }
 
 /// No seed list and no walked profile.
@@ -611,11 +610,13 @@ fn face_names_state_the_role_and_index_their_class_stores() {
     }
 }
 
-#[test]
-fn a_face_whose_producer_is_no_feature_keeps_only_its_native_name() {
+/// Asserts that a face of the path `path` under `keywords` has a native name and
+/// no neutral one.
+#[track_caller]
+fn assert_face_keeps_only_its_native_name(path: &[u32], keywords: &[u8]) {
     let ir = decode(&with_history(
-        sldprt_with_body(&identified_triangle(&[72, 99, 0x6523_4178, 0, 3], 41)),
-        BOSS,
+        sldprt_with_body(&identified_triangle(path, 41)),
+        keywords,
         &[],
     ));
     let face = &ir.geometry.faces[0];
@@ -626,33 +627,31 @@ fn a_face_whose_producer_is_no_feature_keeps_only_its_native_name() {
             .get(&EntityRef::Face(face.id.clone())),
         Some(&NameEntry {
             name: None,
-            native: Some(native_name(&[72, 99, 0x6523_4178, 0, 3])),
+            native: Some(native_name(
+                &path
+                    .iter()
+                    .map(|value| i64::from(*value))
+                    .collect::<Vec<_>>()
+            )),
         })
     );
     assert_no_design_findings(&ir);
 }
 
 #[test]
+fn a_face_whose_producer_is_no_feature_keeps_only_its_native_name() {
+    assert_face_keeps_only_its_native_name(&[72, 99, 0x6523_4178, 0, 3], BOSS);
+}
+
+#[test]
 fn a_face_whose_producer_id_several_records_carry_keeps_only_its_native_name() {
-    let ir = decode(&with_history(
-        sldprt_with_body(&identified_triangle(&[72, 7, 0x6523_4178, 0, 3], 41)),
+    assert_face_keeps_only_its_native_name(
+        &[72, 7, 0x6523_4178, 0, 3],
         br#"<Keywords Name="Bracket">
     <Extrusion Name="Boss" Type="BossExtrude" id="7">
         <Sketch Name="Sketch1" Type="ProfileFeature" id="7"/>
     </Extrusion>
 </Keywords>"#,
-        &[],
-    ));
-    let face = &ir.geometry.faces[0];
-    assert_eq!(
-        ir.design
-            .names
-            .entries()
-            .get(&EntityRef::Face(face.id.clone())),
-        Some(&NameEntry {
-            name: None,
-            native: Some(native_name(&[72, 7, 0x6523_4178, 0, 3])),
-        })
     );
 }
 

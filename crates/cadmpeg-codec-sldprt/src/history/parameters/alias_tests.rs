@@ -16,12 +16,46 @@ use crate::history::tests::feature_input_lane;
 use crate::records::FeatureContent;
 use crate::records::FeatureHistory;
 use crate::records::FeatureSource;
+use crate::test_support::history::history;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::scalar::Length;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::HashSet;
+
+/// The parameters of a history of `features`.
+fn projected(features: Vec<crate::records::Feature>) -> Vec<Parameter> {
+    project_parameters(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &[history(features)],
+    )
+    .unwrap()
+}
+
+/// Asserts that a later feature reads the `Width` of the record `equations`.
+#[track_caller]
+fn assert_width_is_global(mut equations: crate::records::Feature) {
+    equations
+        .parameters
+        .insert(cadmpeg_core::nonblank_literal!("Width"), "4mm".into());
+    let mut consumer = feature("consumer", Some("2"), 1);
+    consumer.parameters.insert(
+        cadmpeg_core::nonblank_literal!("Result"),
+        "Width * 2".into(),
+    );
+
+    let parameters = projected(vec![equations, consumer]);
+
+    assert_eq!(
+        parameters[1].dependencies.as_slice(),
+        [parameters[0].id.clone()]
+    );
+    assert_eq!(
+        parameters[1].value,
+        Some(ParameterValue::Length(Length::new(8.0).unwrap()))
+    );
+}
 
 #[test]
 fn repeated_aliases_from_one_parameter_remain_unambiguous() {
@@ -36,18 +70,7 @@ fn repeated_aliases_from_one_parameter_remain_unambiguous() {
             "Width".into(),
         )]),
     );
-    let parameters = project_parameters(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &[FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![owner],
-        }],
-    )
-    .unwrap();
+    let parameters = projected(vec![owner]);
 
     let aliases = parameter_aliases(
         &parameters,
@@ -73,18 +96,7 @@ fn project_parameters_preserves_composite_txd_text_without_hiding_bad_equations(
         ),
         (cadmpeg_core::nonblank_literal!("D1"), "1 +".into()),
     ]);
-    let parameters = project_parameters(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &[FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![owner],
-        }],
-    )
-    .unwrap();
+    let parameters = projected(vec![owner]);
     let by_name = parameters
         .iter()
         .map(|parameter| (parameter.name.as_str(), parameter))
@@ -207,18 +219,7 @@ fn numeric_literals_do_not_bind_numeric_parameter_names() {
             "\"4\" * 2".into(),
         ),
     ]);
-    let parameters = project_parameters(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &[FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![owner],
-        }],
-    )
-    .unwrap();
+    let parameters = projected(vec![owner]);
     let by_name = parameters
         .iter()
         .map(|parameter| (parameter.name.as_str(), parameter))
@@ -249,18 +250,7 @@ fn subtraction_projects_both_parameter_dependencies() {
         (cadmpeg_core::nonblank_literal!("B"), "2".into()),
         (cadmpeg_core::nonblank_literal!("C"), "A-B".into()),
     ]);
-    let parameters = project_parameters(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &[FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![owner],
-        }],
-    )
-    .unwrap();
+    let parameters = projected(vec![owner]);
 
     assert_eq!(
         parameters[2].dependencies.as_slice(),
@@ -279,18 +269,7 @@ fn unqualified_aliases_are_local_to_the_expression_owner() {
     second
         .parameters
         .insert(cadmpeg_core::nonblank_literal!("Width"), "5mm".into());
-    let parameters = project_parameters(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &[FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![first, second],
-        }],
-    )
-    .unwrap();
+    let parameters = projected(vec![first, second]);
 
     let first_aliases = parameter_aliases(
         &parameters,
@@ -326,72 +305,14 @@ fn unqualified_aliases_are_local_to_the_expression_owner() {
 fn equation_driven_parameters_are_global() {
     let mut equations = feature("equations", Some("1"), 0);
     equations.kind = "EquationDriven".into();
-    equations
-        .parameters
-        .insert(cadmpeg_core::nonblank_literal!("Width"), "4mm".into());
-    let mut consumer = feature("consumer", Some("2"), 1);
-    consumer.parameters.insert(
-        cadmpeg_core::nonblank_literal!("Result"),
-        "Width * 2".into(),
-    );
-
-    let parameters = project_parameters(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &[FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![equations, consumer],
-        }],
-    )
-    .unwrap();
-
-    assert_eq!(
-        parameters[1].dependencies.as_slice(),
-        [parameters[0].id.clone()]
-    );
-    assert_eq!(
-        parameters[1].value,
-        Some(ParameterValue::Length(Length::new(8.0).unwrap()))
-    );
+    assert_width_is_global(equations);
 }
 
 #[test]
 fn parameters_of_a_record_of_the_equations_class_are_global() {
     let mut equations = feature("equations", Some("1"), 0);
     equations.input_class = Some("moEqnFolder_c".into());
-    equations
-        .parameters
-        .insert(cadmpeg_core::nonblank_literal!("Width"), "4mm".into());
-    let mut consumer = feature("consumer", Some("2"), 1);
-    consumer.parameters.insert(
-        cadmpeg_core::nonblank_literal!("Result"),
-        "Width * 2".into(),
-    );
-
-    let parameters = project_parameters(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &[FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![equations, consumer],
-        }],
-    )
-    .unwrap();
-
-    assert_eq!(
-        parameters[1].dependencies.as_slice(),
-        [parameters[0].id.clone()]
-    );
-    assert_eq!(
-        parameters[1].value,
-        Some(ParameterValue::Length(Length::new(8.0).unwrap()))
-    );
+    assert_width_is_global(equations);
 }
 
 #[test]
@@ -406,18 +327,7 @@ fn ordinary_feature_parameters_do_not_leak_globally() {
         "Width * 2".into(),
     );
 
-    let parameters = project_parameters(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &[FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![source, consumer],
-        }],
-    )
-    .unwrap();
+    let parameters = projected(vec![source, consumer]);
 
     assert!(parameters[1].dependencies.is_empty());
     assert_eq!(parameters[1].value, None);
@@ -439,18 +349,7 @@ fn local_parameter_precedes_same_named_global() {
         ),
     ]);
 
-    let parameters = project_parameters(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &[FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![equations, consumer],
-        }],
-    )
-    .unwrap();
+    let parameters = projected(vec![equations, consumer]);
 
     assert_eq!(
         parameters[1].dependencies.as_slice(),

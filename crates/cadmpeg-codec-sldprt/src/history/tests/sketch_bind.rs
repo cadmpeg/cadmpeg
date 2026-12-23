@@ -23,6 +23,37 @@ use crate::SldprtCodec;
 
 const EPS_COORD: f64 = 1.0e-12;
 
+/// Asserts that the profile of the sweep `name` picks the one sketch `sketch`.
+#[track_caller]
+fn assert_sweep_profile_is_the_sketch(
+    ir: &cadmpeg_ir::CadIr,
+    name: &str,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
+) {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::swept::SweepSection;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
+
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some(name))
+        .expect("sweep history feature");
+    let FeatureOperation::Sweep(sweep) = &feature.definition.operation else {
+        panic!("sweep")
+    };
+    let SweepSection::Profile(profile) = &sweep.section else {
+        panic!("sketch profile")
+    };
+    let Picks::Named(picks) = &profile.picks else {
+        panic!("named profile")
+    };
+    assert!(
+        matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::Sketch(id) if id == sketch))
+    );
+}
+
 #[test]
 fn decode_projects_nested_feature_input_profile_as_a_sketch() {
     use cadmpeg_ir::design::ops::sketch::{
@@ -123,10 +154,6 @@ fn decode_binds_profile_stream_by_feature_object_interval() {
 
 #[test]
 fn decode_binds_uniquely_enclosed_profile_stream_to_sweep() {
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    use cadmpeg_ir::design::ops::swept::SweepSection;
-    use cadmpeg_ir::design::selection::{PickTarget, Picks};
-
     let mut source = sldprt_with_nested_sketch_profile(&triangle_body());
     source.extend(make_block(
         0x42,
@@ -140,25 +167,7 @@ fn decode_binds_uniquely_enclosed_profile_stream_to_sweep() {
     let [sketch] = decoded.ir().design.sketches.as_slice() else {
         panic!("one enclosed sweep profile stream")
     };
-    let feature = decoded
-        .ir()
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Sketch1"))
-        .expect("sweep history feature");
-    let FeatureOperation::Sweep(sweep) = &feature.definition.operation else {
-        panic!("sweep")
-    };
-    let SweepSection::Profile(profile) = &sweep.section else {
-        panic!("sketch profile")
-    };
-    let Picks::Named(picks) = &profile.picks else {
-        panic!("named profile")
-    };
-    assert!(
-        matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::Sketch(id) if id == &sketch.id))
-    );
+    assert_sweep_profile_is_the_sketch(decoded.ir(), "Sketch1", &sketch.id);
 }
 
 fn sweep_with_enclosed_general_curve_profiles(count: usize, alternate: bool) -> Vec<u8> {
@@ -216,9 +225,6 @@ fn sweep_with_enclosed_general_curve_profiles(count: usize, alternate: bool) -> 
 
 #[test]
 fn decode_binds_owned_general_curve_wrapper_to_unique_enclosed_profile() {
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    use cadmpeg_ir::design::ops::swept::SweepSection;
-    use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let source = sweep_with_enclosed_general_curve_profiles(1, false);
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
@@ -226,25 +232,7 @@ fn decode_binds_owned_general_curve_wrapper_to_unique_enclosed_profile() {
     let [sketch] = decoded.ir().design.sketches.as_slice() else {
         panic!("one enclosed profile")
     };
-    let feature = decoded
-        .ir()
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Sweep"))
-        .unwrap();
-    let FeatureOperation::Sweep(sweep) = &feature.definition.operation else {
-        panic!("sweep")
-    };
-    let SweepSection::Profile(profile) = &sweep.section else {
-        panic!("sketch profile")
-    };
-    let Picks::Named(picks) = &profile.picks else {
-        panic!("named profile")
-    };
-    assert!(
-        matches!(picks.as_slice(), [pick] if matches!(&pick.target, PickTarget::Sketch(id) if id == &sketch.id))
-    );
+    assert_sweep_profile_is_the_sketch(decoded.ir(), "Sweep", &sketch.id);
 }
 
 #[test]

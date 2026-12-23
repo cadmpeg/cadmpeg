@@ -7,6 +7,8 @@ use crate::records::{SketchInputEntity, SketchInputKind};
 use crate::resolved_features::endpoints::current_extended_zero_tail_92_profile_curve;
 use std::collections::HashMap;
 
+use crate::test_support::sketch_records::lane_marker;
+
 #[test]
 fn current_extended_zero_tail_92_profile_curve_uses_coordinate_roster() {
     let mut payload = vec![0; zero_tail_92::LEN];
@@ -34,16 +36,14 @@ fn current_extended_zero_tail_92_profile_curve_uses_coordinate_roster() {
         .copy_from_slice(&zero_tail_92::SIGNED_SELECTOR_VALUE.to_le_bytes());
 
     let entity = |id: &str, offset, coordinates_m: Option<[f64; 2]>| {
-        let marker_id: String = id.into();
-        let marker_parent: String = "lane".into();
-        let mut constructed_marker =
-            SketchInputEntity::new(marker_id, marker_parent, 0, offset, SketchInputKind::Point);
-        constructed_marker.feature_ref = Some("feature".into());
-        constructed_marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-        constructed_marker.coordinates_m =
-            coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-        constructed_marker.links = None;
-        constructed_marker
+        lane_marker(
+            id,
+            "feature",
+            0,
+            offset,
+            SketchInputKind::Point,
+            coordinates_m,
+        )
     };
     let curve = {
         let marker_id: String = "curve".into();

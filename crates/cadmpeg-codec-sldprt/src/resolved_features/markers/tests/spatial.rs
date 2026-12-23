@@ -29,6 +29,7 @@ use crate::resolved_features::markers::reference_cells;
 use crate::resolved_features::markers::relation_bindings;
 use crate::resolved_features::markers::sketch_input_entities;
 use crate::resolved_features::markers::spatial_sketches;
+use crate::test_support::history::bare_lane;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::Point3;
 use std::collections::BTreeMap;
@@ -365,20 +366,9 @@ fn compact_spatial_profile_points_project_and_ignore_unindexed_anchors() {
     }
 
     let lane = FeatureInputLane {
-        id: lane_id.into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities,
+        ..bare_lane(lane_id)
     };
     let history = FeatureHistory {
         id: "sldprt:history".into(),
@@ -463,20 +453,9 @@ fn current_indexed_profile_spatial_points_project_from_indexed_markers() {
     }
 
     let lane = FeatureInputLane {
-        id: lane_id.into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities,
+        ..bare_lane(lane_id)
     };
     let history = FeatureHistory {
         id: "sldprt:history".into(),
@@ -1584,20 +1563,10 @@ fn spatial_curves_preserve_ordinary_construction_and_unread_states() {
         },
     ];
     let lane = FeatureInputLane {
-        id: lane_id.into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
         names,
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities,
+        ..bare_lane(lane_id)
     };
     let history = FeatureHistory {
         id: "sldprt:history".into(),

@@ -2,6 +2,10 @@
 //! Synthetic `sgSketch` record lists (`docs/formats/sldprt.md`, "Sketch
 //! objects").
 
+use crate::records::{SketchInputEntity, SketchInputKind};
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::FiniteVector;
+
 /// The 64-byte head of an `sgSketch` record (`docs/formats/sldprt.md`,
 /// "Sketch objects").
 pub(crate) fn sketch_record_head(out: &mut Vec<u8>) {
@@ -285,4 +289,20 @@ pub(crate) fn shorter_arc_record(
     }
     out.extend_from_slice(&[0; 10]);
     at
+}
+
+/// A marker of lane `lane` that `feature` owns, with a unit state value.
+pub(crate) fn lane_marker(
+    id: impl Into<String>,
+    feature: &str,
+    ordinal: u32,
+    offset: u64,
+    kind: SketchInputKind,
+    coordinates_m: Option<[f64; 2]>,
+) -> SketchInputEntity {
+    let mut marker = SketchInputEntity::new(id, "lane", ordinal, offset, kind);
+    marker.feature_ref = Some(feature.to_owned());
+    marker.state_value = FiniteReal::new(1.0);
+    marker.coordinates_m = coordinates_m.and_then(FiniteVector::new);
+    marker
 }

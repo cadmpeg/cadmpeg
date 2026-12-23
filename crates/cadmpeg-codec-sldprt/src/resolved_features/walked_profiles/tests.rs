@@ -5,27 +5,20 @@ use crate::brep::feature_source::FeatureSourceId;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
 };
+use crate::test_support::history::bare_feature;
 use std::collections::{BTreeMap, HashMap};
+
+use crate::test_support::history::bare_lane;
 
 fn feature(source: u32) -> Feature {
     Feature {
-        id: format!("synthetic:feature#{source}"),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
         source_id: Some(FeatureSource::Id(
             FeatureSourceId::try_from(source).unwrap(),
         )),
         ordinal: source,
         name: format!("Feature{source}"),
         kind: "Extrude".into(),
-        input_class: None,
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature(&format!("synthetic:feature#{source}"))
     }
 }
 
@@ -57,20 +50,8 @@ fn walked_revolve_profile_requires_one_named_sketch_and_lane_agreement() {
         })
         .collect();
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
-        classes: Vec::new(),
         names,
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     };
 
     let mut histories = [history.clone()];
@@ -171,20 +152,8 @@ fn an_extrusion_takes_the_profile_feature_its_block_holds() {
             })
             .collect();
         let lane = FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
-            native_payload: Vec::new().into(),
-            classes: Vec::new(),
             names,
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane("lane")
         };
         let mut histories = [history];
         let inputs = HashMap::from([(
@@ -235,20 +204,8 @@ fn an_extrusion_takes_its_block_profile_across_intervening_features() {
         })
         .collect();
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
-        classes: Vec::new(),
         names,
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     };
     let mut histories = [history];
     let inputs = HashMap::from([(

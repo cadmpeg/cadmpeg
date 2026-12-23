@@ -2,6 +2,7 @@
 //! Dimensions of a feature-tree node that is no timeline member.
 
 use super::*;
+use crate::test_support::history::with_history;
 
 /// A reference dimension of the annotations node states no design parameter,
 /// and the note names its decoder's parameter.

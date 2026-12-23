@@ -1124,13 +1124,8 @@ fn a_partial_turn_whose_record_stores_its_sense_is_typed_with_a_warning() {
     }
 }
 
-#[test]
-fn a_sensed_two_sided_turn_binds_both_angles() {
-    let mut part = part(
-        r#"<Dimension Name="Angle">90deg</Dimension><Dimension Name="Angle2">30deg</Dimension>"#,
-        &with_centreline(),
-        vec![sensed(about_y(), TurnSense::Stored)],
-    );
+/// Adds the `EndCondition` property `condition` to the record `Revolve1`.
+fn state_end_condition(part: &mut Part, condition: &str) {
     let record = part
         .native
         .feature_histories
@@ -1140,8 +1135,18 @@ fn a_sensed_two_sided_turn_binds_both_angles() {
         .unwrap();
     record.properties.insert(
         cadmpeg_core::nonblank_literal!("EndCondition"),
-        "TwoSided".into(),
+        condition.into(),
     );
+}
+
+#[test]
+fn a_sensed_two_sided_turn_binds_both_angles() {
+    let mut part = part(
+        r#"<Dimension Name="Angle">90deg</Dimension><Dimension Name="Angle2">30deg</Dimension>"#,
+        &with_centreline(),
+        vec![sensed(about_y(), TurnSense::Stored)],
+    );
+    state_end_condition(&mut part, "TwoSided");
     let (revolve, unread) = part.revolve("Revolve1");
     assert!(matches!(revolve.span, Some(Span::Between { start, end })
         if matches!(*start, Limit::Amount(Dimension::Parameter(_)))
@@ -1156,17 +1161,7 @@ fn a_symmetric_turn_is_not_stated_one_sided() {
         &with_centreline(),
         vec![sensed(about_y(), TurnSense::Stored)],
     );
-    let record = part
-        .native
-        .feature_histories
-        .iter_mut()
-        .flat_map(|history| &mut history.features)
-        .find(|record| record.name == "Revolve1")
-        .unwrap();
-    record.properties.insert(
-        cadmpeg_core::nonblank_literal!("EndCondition"),
-        "Symmetric".into(),
-    );
+    state_end_condition(&mut part, "Symmetric");
     let (revolve, unread) = part.revolve("Revolve1");
     assert!(revolve.span.is_none());
     assert!(unread

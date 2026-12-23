@@ -4,28 +4,11 @@ use super::super::{
     enrich_history_sweep_profiles, sweep_reference_paths, SweepReferencePath,
     COMPACT_EDGE_VECTOR_MARKER,
 };
-use super::{Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId};
+use super::{FeatureHistory, FeatureInputLane, FeatureInputName, ObjectId};
+use crate::test_support::history::bare_lane;
 use std::collections::BTreeMap;
 
-fn native(id: &str, source: u32, class: Option<&str>) -> Feature {
-    Feature {
-        id: id.into(),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
-        source_id: FeatureSource::from_value(source),
-        ordinal: source,
-        name: id.into(),
-        kind: "Feature".into(),
-        input_class: class.map(Into::into),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
-    }
-}
+use crate::test_support::history::classed_feature;
 
 fn class(payload: &mut [u8], offset: usize, name: &str) -> usize {
     payload[offset..offset + 4].copy_from_slice(&[0xff, 0xff, 1, 0]);
@@ -123,8 +106,6 @@ fn input(solid: bool, direct: bool, generated: bool) -> Input {
         value: id.into(),
     };
     let lane = FeatureInputLane {
-        id: "lane#7".into(),
-        configuration: None,
         native_payload: payload.into(),
         classes: vec![
             class_record("general", 100, "moGeneralCurveRef_w"),
@@ -140,15 +121,7 @@ fn input(solid: bool, direct: bool, generated: bool) -> Input {
             name("sweep", 31, 64),
             name("next", 99, 1500),
         ],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane#7")
     };
     let history = FeatureHistory {
         id: "history".into(),
@@ -157,9 +130,9 @@ fn input(solid: bool, direct: bool, generated: bool) -> Input {
         content: Vec::new(),
         configurations: Vec::new(),
         features: vec![
-            native("prior", 11, None),
-            native("section", 19, Some("moProfileFeature_c")),
-            native(
+            classed_feature("prior", 11, None),
+            classed_feature("section", 19, Some("moProfileFeature_c")),
+            classed_feature(
                 "sweep",
                 31,
                 Some(if solid {
@@ -168,7 +141,7 @@ fn input(solid: bool, direct: bool, generated: bool) -> Input {
                     "moSweepRefSurface_c"
                 }),
             ),
-            native("next", 99, None),
+            classed_feature("next", 99, None),
         ],
     };
     Input {
@@ -264,7 +237,10 @@ fn unsupported_solid_child_retains_identity_without_producer_binding() {
 fn self_and_future_sources_do_not_bind_a_producer() {
     for source in [31u32, 41] {
         let mut input = input(false, true, false);
-        input.history.features.push(native("future", 41, None));
+        input
+            .history
+            .features
+            .push(classed_feature("future", 41, None));
         let at = input.direct_prefix + 81;
         input.lane.native_payload[at..at + 4].copy_from_slice(&source.to_le_bytes());
         let path = apply(&mut input).unwrap();
@@ -306,7 +282,10 @@ fn configuration_native_paths_do_not_become_a_global_choice() {
 #[test]
 fn duplicate_producer_identity_retains_only_the_record() {
     let mut input = input(false, true, false);
-    input.history.features.push(native("duplicate", 11, None));
+    input
+        .history
+        .features
+        .push(classed_feature("duplicate", 11, None));
     let path = apply(&mut input).unwrap();
     assert!(path.records.is_empty());
     assert_eq!(
