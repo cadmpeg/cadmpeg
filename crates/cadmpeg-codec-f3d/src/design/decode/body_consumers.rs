@@ -337,6 +337,7 @@ fn consumed_nodes(
     for named in &mut consumed {
         named.item = named.item.filter(|_| !items.contains_key(&named.scope));
     }
+    let item_of_owner = |owner: u64| linking.get(&owner).copied().or_else(|| item_of(owner));
     let owned = consumed
         .iter()
         .flat_map(|named| {
@@ -347,7 +348,7 @@ fn consumed_nodes(
                 .map(move |item| ConsumedNode {
                     scope: *item,
                     extrude: false,
-                    item: item_of(*item),
+                    item: item_of_owner(*item),
                     ..*named
                 })
         })

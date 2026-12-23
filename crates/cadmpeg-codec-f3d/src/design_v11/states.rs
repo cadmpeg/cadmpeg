@@ -950,7 +950,8 @@ struct Entry<'a> {
     /// binds one and the item stores no state id.
     deleted_in: Option<usize>,
     /// Why no state of the components that the item makes is placed, where
-    /// the item owns scopes and stores no tail.
+    /// the item owns scopes and stores no tail, or why the state of a scope
+    /// that another item leaves to this one is not placed ([`left_open`]).
     open: Option<String>,
     kind: Kind,
     /// Whose state `kind` gives.
@@ -1022,17 +1023,20 @@ impl Entry<'_> {
 
 /// The state of each scope that the document links to the item `entry`,
 /// which is none of the `items` of the timeline, and that changes its
-/// history, by record. Empty where one of those states does not lie in
-/// one of `histories`. A state that the step of `entry` holds, as the step
+/// history, by record, or why they are not placed: one of those states does
+/// not lie in one of `histories`, or the item takes none. A state that the step of `entry` holds, as the step
 /// of a hole holds that of its thread, is none of its own.
 fn linked(
     tails: &Tails<'_>,
     entry: &Entry<'_>,
     items: &HashSet<(&str, u64)>,
     histories: &[History<'_>],
-) -> Vec<(u64, Kind)> {
-    if entry.stateless || !matches!(entry.kind, Kind::Bound { .. } | Kind::NoState) {
-        return Vec::new();
+) -> Result<Vec<(u64, Kind)>, String> {
+    if entry.stateless {
+        return Err("the item is suppressed or changes no state".to_owned());
+    }
+    if !matches!(entry.kind, Kind::Bound { .. } | Kind::NoState) {
+        return Err("the state of the item is not placed by its scope tail".to_owned());
     }
     let mut out = Vec::new();
     for &record in tails
@@ -1044,13 +1048,15 @@ fn linked(
             continue;
         }
         let Some(tail) = tails.get(&key) else {
-            return Vec::new();
+            return Err(format!("the scope {record} is not read"));
         };
         let Some(state) = tail.state else {
             continue;
         };
         if tail.flags.is_some_and(|flags| flags.no_result) {
-            return Vec::new();
+            return Err(format!(
+                "the scope tail of the scope {record} flags state {state} as holding no current result"
+            ));
         }
         match bind(histories, tail, state) {
             Kind::Bound {
@@ -1064,10 +1070,44 @@ fn linked(
                         if own == history && first < state && state <= last
                 ) => {}
             kind @ Kind::Bound { .. } => out.push((key.1, kind)),
-            _ => return Vec::new(),
+            _ => {
+                return Err(format!(
+                    "the history that stores state {state} of the scope {record} is not known"
+                ))
+            }
         }
     }
-    out
+    Ok(out)
+}
+
+/// Why `found`, the states of the linked scopes of `entry` ([`linked`]),
+/// leaves out one of a scope that an item of `owned` leaves to `entry`.
+fn left_open(
+    owned: &owned::Items<'_>,
+    tails: &Tails<'_>,
+    entry: &Entry<'_>,
+    found: &Result<Vec<(u64, Kind)>, String>,
+) -> Option<String> {
+    let left = tails
+        .get(&(entry.stream, entry.record))?
+        .linked
+        .iter()
+        .map(|record| u64::from(*record))
+        .filter(|record| owned.leaves(entry.stream, *record))
+        .collect::<Vec<_>>();
+    if left.is_empty() {
+        return None;
+    }
+    if let Err(reason) = found {
+        return Some(reason.clone());
+    }
+    left.into_iter()
+        .find(|record| {
+            tails
+                .get(&(entry.stream, *record))
+                .is_none_or(|tail| tail.state.is_none())
+        })
+        .map(|record| format!("the scope {record} stores no history state"))
 }
 
 /// The entries of the item `entry` whose linked scopes, by record, store
@@ -1631,7 +1671,8 @@ fn mark_current(entries: &mut [Entry<'_>], heads: &[Option<i64>], others: &[usiz
         .filter_map(|(last, head)| last.filter(|(state, _)| Some(*state) != *head))
         .map(|(_, position)| position)
         .collect::<Vec<_>>();
-    let unplaced = |entry: &Entry<'_>| !entry.stateless && entry.kind.unplaced();
+    let unplaced =
+        |entry: &Entry<'_>| !entry.stateless && (entry.kind.unplaced() || entry.open.is_some());
     let holders = entries
         .iter()
         .filter(|entry| unplaced(entry))
@@ -2001,6 +2042,23 @@ fn unresolved(
         .collect()
 }
 
+/// One loss for each item of `entries` that links a scope which another item
+/// leaves to it and whose state is not placed, also where the item is
+/// suppressed or its state is the current one.
+fn unplaced_links(definition: &ProductDefinitionId, entries: &[Entry<'_>]) -> Vec<LossNote> {
+    entries
+        .iter()
+        .filter(|entry| entry.kind != Kind::Tailless)
+        .filter_map(|entry| {
+            let reason = entry.open.as_ref()?;
+            Some(F3dLossCode::HistoryStateUnread.note(format!(
+                "scope {definition}: the states of the scopes that the document links to feature {} are not all stated: {reason}. No timeline item takes such a state. The history that stores it follows the items that store its other states, and it stays at its last state where there are none.",
+                entry.feature
+            )))
+        })
+        .collect()
+}
+
 /// One loss for each item of `inferred`, an index into `entries` with why
 /// the walk bound its state to a history of `histories`.
 fn placed(
@@ -2064,11 +2122,13 @@ fn poses_assumed(
     )))
 }
 
-/// Whether an item after `entries[last]` that changes a state lies unplaced.
+/// Whether an item after `entries[last]` that changes a state lies unplaced,
+/// or a scope that is linked to such an item, which can be suppressed.
 fn open_after(entries: &[Entry<'_>], last: usize) -> bool {
-    entries[last + 1..]
-        .iter()
-        .any(|entry| !entry.stateless && (entry.kind == Kind::NoState || entry.kind.unplaced()))
+    entries[last + 1..].iter().any(|entry| {
+        entry.open.is_some()
+            || !entry.stateless && (entry.kind == Kind::NoState || entry.kind.unplaced())
+    })
 }
 
 /// The index in `entries` of the last item of each history whose head `heads`
@@ -2741,7 +2801,9 @@ impl<'r> Reader<'r, '_> {
                 Some(mut entry) => {
                     entry.creates = creates(self.ir, entry.feature, configuration, &mut placed_by);
                     let linked = linked(self.tails, &entry, &items, &histories);
-                    entries.extend(parts(entry, linked));
+                    let left = left_open(self.owned, self.tails, &entry, &linked);
+                    entry.open = entry.open.or(left);
+                    entries.extend(parts(entry, linked.unwrap_or_default()));
                 }
                 None if self.stateless(member, configuration) => {}
                 None => others.push(position),
@@ -2785,6 +2847,8 @@ impl<'r> Reader<'r, '_> {
             .extend(unstated(&scope.definition, &entries, &planned));
         self.losses
             .extend(unresolved(&scope.definition, &entries, &histories));
+        self.losses
+            .extend(unplaced_links(&scope.definition, &entries));
         self.losses.extend(
             gaps.iter()
                 .filter_map(|gap| bridged(&scope.definition, gap))

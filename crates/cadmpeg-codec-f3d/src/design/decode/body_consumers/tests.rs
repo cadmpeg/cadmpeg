@@ -797,17 +797,24 @@ fn a_linked_scope_of_a_component_consumes_at_the_item_that_links_it() {
     }
 }
 
-/// The `Combine` 60 names the `RemoveBody` scope 43, and the document links
-/// the `Combine` to the timeline item 42.
+/// The `Combine` 60, in the component of the removal or in another one, names
+/// the `RemoveBody` scope 43, and the document links the `Combine` to the
+/// timeline item 42.
 #[test]
 fn a_removal_scope_whose_owner_is_linked_to_an_item_stands_there() {
+    for collection in [911, 913] {
+        removal_with_linked_owner(collection);
+    }
+}
+
+fn removal_with_linked_owner(collection: u64) {
     let (mut bytes, mut meta) =
         component_source(&[(43, REMOVE_BODY_TYPE_GUID, &[], 11)], &[11, 42]);
     append_items(&mut bytes, &mut meta, &[(COMBINE_TYPE_GUID, 60, 43)]);
     meta.secondary_records.push(primary_record(60, bytes.len()));
     indexed_header(&mut bytes, *b"258", 60);
     bytes.extend_from_slice(&[0; 8]);
-    local(&mut bytes, 911);
+    local(&mut bytes, collection);
     link(&mut bytes, &mut meta, 42, &[42, 60]);
     assert_eq!(
         consumption(&bytes, &meta),

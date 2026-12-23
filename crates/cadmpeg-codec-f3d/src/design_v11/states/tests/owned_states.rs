@@ -5,9 +5,9 @@ use std::collections::HashMap;
 
 use super::super::owned::{Items, Owned};
 use super::super::{
-    contradicted_owned, ended_unheld, evaluation_id, keeps, open_after, plan_histories,
-    unread_owned, with_owned, Attempt, Part, PreparedScope, PreparedScopeProjection,
-    OWNED_STATES_RESERVE,
+    assumed_tails, contradicted_owned, ended_unheld, evaluation_id, keeps, left_open, open_after,
+    plan_histories, unplaced_links, unread_owned, with_owned, Attempt, Part, PreparedScope,
+    PreparedScopeProjection, OWNED_STATES_RESERVE,
 };
 use super::*;
 use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
@@ -876,6 +876,155 @@ fn an_item_owns_no_state_of_a_scope_that_the_document_links_to_another_item() {
         states_of(91, &[91, 81, 82, 73]),
         unlinked,
         "record 91 is no timeline item"
+    );
+}
+
+/// The PCB item 10 makes a component whose scope 80 stores the state 3 of the
+/// history `BREP.x`. The item 11, suppressed when `suppressed`, links the
+/// scope 81 of that component, whose tail is `tail`. `BREP.y` stores the state
+/// 4 too. Returns the entries of the two items and of the last item 12.
+fn linked_out<'d>(design: &'d mut Design, tail: Tail<'static>, suppressed: bool) -> Vec<Entry<'d>> {
+    for (name, record) in [("pcb", 10), ("l", 11)] {
+        design
+            .scope
+            .items
+            .insert(feature_id(name), (STREAM.to_owned(), record));
+    }
+    let mut feature = scope(DesignFeatureKind::Extrude, 11, (7, 8));
+    feature.linked_scopes = vec![11, 81];
+    let stored = component(81, (3, 4), 10, 40);
+    let linked_scope = if tail.state.is_some() {
+        stored
+    } else {
+        stateless(stored)
+    };
+    let records = document(
+        vec![component(80, (2, 3), 10, 40), linked_scope, feature],
+        &[10, 11, 12],
+    );
+    let bindings = HashMap::new();
+    let items = Items::new(&records, &bindings);
+    assert_eq!(states(&items, 10), [(Some(3), Some(2), true)]);
+    let own = Tail {
+        state: Some(8),
+        previous: Some(7),
+        flags: None,
+        history: None,
+        linked: &[11, 81],
+    };
+    let tails = Tails::from([((STREAM, 11), own), ((STREAM, 81), tail)]);
+    let (mut entries, _) = walk(
+        design,
+        vec![
+            owned(&[part(0, 3, 2)]),
+            bound(2, 8, Some(7)),
+            bound(2, 9, Some(8)),
+        ],
+        &LINKED_OUT,
+    );
+    let last = entries.pop().expect("the last item");
+    let mut linking = entries.pop().expect("the linking item");
+    linking.stateless = suppressed;
+    let listed = [(STREAM, 10), (STREAM, 11)].into_iter().collect();
+    let found = linked(&tails, &linking, &listed, &histories(&LINKED_OUT));
+    linking.open = left_open(&items, &tails, &linking, &found);
+    entries.extend(parts(linking, found.unwrap_or_default()));
+    entries.push(last);
+    entries
+}
+
+const LINKED_OUT: [Stored; 3] = [
+    Stored {
+        name: "BREP.x",
+        states: &[2, 3, 4],
+    },
+    Stored {
+        name: "BREP.y",
+        states: &[4],
+    },
+    Stored {
+        name: "BREP.z",
+        states: &[7, 8, 9],
+    },
+];
+
+fn linked_tail(state: Option<i64>, history: Option<&'static str>) -> Tail<'static> {
+    Tail {
+        state,
+        previous: Some(3),
+        flags: None,
+        history,
+        linked: &[],
+    }
+}
+
+const X: Option<&str> = Some("f3d:Breps/BREP.x:asm-history");
+
+#[test]
+fn a_linked_state_that_the_linking_item_does_not_take_falls_to_no_item() {
+    for (tail, suppressed, reason) in [
+        (
+            linked_tail(Some(4), None),
+            false,
+            "the history that stores state 4 of the scope 81 is not known",
+        ),
+        (
+            linked_tail(None, X),
+            false,
+            "the scope 81 stores no history state",
+        ),
+        (linked_tail(Some(4), X), true, "the item is suppressed"),
+    ] {
+        let mut design = design(&["pcb", "l", "c"], "c", Vec::new());
+        let definition = design.scope.definition.clone();
+        let entries = linked_out(&mut design, tail, suppressed);
+        assert_eq!(entries.len(), 3);
+        let [loss] = <[_; 1]>::try_from(unplaced_links(&definition, &entries)).expect("one loss");
+        assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
+        assert!(
+            loss.message.contains(reason) && loss.message.contains(feature_id("l").as_str()),
+            "{}",
+            loss.message
+        );
+        assert!(open_after(&entries, 0));
+        assert_eq!(
+            assumed_tails(&entries, &heads(&histories(&LINKED_OUT)))[0],
+            None,
+            "the PCB item does not take the head: {reason}"
+        );
+        let losses = tails_assumed(
+            &definition,
+            &entries,
+            &histories(&LINKED_OUT),
+            |_| true,
+            |_, _| Ok(false),
+        )
+        .expect("the tails");
+        assert_eq!(
+            losses
+                .iter()
+                .map(|loss| loss.code.clone())
+                .collect::<Vec<_>>(),
+            [F3dLossCode::HistoryStateTailAssumed.kind()]
+        );
+    }
+}
+
+/// The head of a history above a linked state, such as the state of a
+/// `RemoveBody` scope that the linked scope owns, is the state after the
+/// linking item.
+#[test]
+fn the_linking_item_takes_a_linked_state_and_the_head_above_it() {
+    let mut design = design(&["pcb", "l", "c"], "c", Vec::new());
+    let definition = design.scope.definition.clone();
+    let entries = linked_out(&mut design, linked_tail(Some(4), X), false);
+    assert!(unplaced_links(&definition, &entries).is_empty());
+    assert_eq!(entries.len(), 5);
+    assert_eq!(entries[1].kind, bound(0, 4, Some(3)));
+    assert_eq!(entries[1].feature, &feature_id("l"));
+    assert_eq!(
+        assumed_tails(&entries, &[Some(5), Some(4), Some(9)]),
+        [Some(1), None, None]
     );
 }
 

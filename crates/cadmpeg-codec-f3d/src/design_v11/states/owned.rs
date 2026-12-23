@@ -58,6 +58,9 @@ pub(super) struct Items<'a> {
     /// The items that create the component of a scope, by stream and record
     /// index.
     creating: HashSet<(&'a str, u64)>,
+    /// The scopes, by stream and record index, that an item would own if the
+    /// document did not link them to another item.
+    left: HashSet<(&'a str, u64)>,
     /// Why no owned state of a history is taken, by history index.
     pub(super) unread: BTreeMap<usize, String>,
 }
@@ -114,16 +117,18 @@ impl<'a> Items<'a> {
         // The streams with a component that no item is known to own, and
         // whether a component-mirror item can own it.
         let mut unread = HashSet::<(&'a str, bool)>::new();
+        let mut left = HashSet::new();
         for scope in scopes {
             let stream = stream_of(scope);
-            let key = (stream, u64::from(scope.record_index));
-            if items.contains(&key) || linked.contains(&key) {
+            let own = (stream, u64::from(scope.record_index));
+            if items.contains(&own) {
                 continue;
             }
+            let is_linked = linked.contains(&own);
             let derived = is_derived_base(scope);
             let named = named_owner(scope)
                 .filter(|owner| derived && items.contains(&(stream, u64::from(*owner))));
-            if scope.component_unread && named.is_none() {
+            if scope.component_unread && named.is_none() && !is_linked {
                 // Either kind of item can own a derived base scope that names
                 // no timeline item.
                 unread.insert((stream, false));
@@ -143,6 +148,10 @@ impl<'a> Items<'a> {
             };
             let key = (stream, u64::from(item));
             if can_change_bodies(scope) && items.contains(&key) && !recorded.contains(&key) {
+                if is_linked {
+                    left.insert(own);
+                    continue;
+                }
                 components
                     .entry(key)
                     .or_default()
@@ -196,6 +205,7 @@ impl<'a> Items<'a> {
         }));
         Self {
             owned,
+            left,
             ..Self::stateless(records)
         }
     }
@@ -232,6 +242,11 @@ impl<'a> Items<'a> {
     /// Whether the item `record` creates the component of a scope.
     pub(super) fn creates(&self, stream: &str, record: u64) -> bool {
         self.creating.contains(&(stream, record))
+    }
+
+    /// Whether an item leaves the scope `record` to the item that links it.
+    pub(super) fn leaves(&self, stream: &str, record: u64) -> bool {
+        self.left.contains(&(stream, record))
     }
 
     pub(super) fn is_empty(&self) -> bool {
