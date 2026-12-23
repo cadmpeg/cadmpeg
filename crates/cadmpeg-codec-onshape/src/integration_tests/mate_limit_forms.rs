@@ -314,7 +314,7 @@ fn lists_that_differ_read_the_last_one_and_name_the_parameter() {
 
 #[test]
 fn a_last_row_that_states_no_quantity_leaves_none_from_an_earlier_list() {
-    let quantity = |name: &str, null: bool, text: &str| json!({"parameterId":name,"isNull":null,"expression":text,"value":0.0,"units":""});
+    let quantity = |name: &str, unset: bool, text: &str| json!({"parameterId":name,"isNull":unset,"expression":text,"value":0.0,"units":""});
     let offsets = |row: Value| json!([{"parameterId":"mateOffsetEnabled","value":true}, row]);
     for (kind, first, last, name) in [
         (
