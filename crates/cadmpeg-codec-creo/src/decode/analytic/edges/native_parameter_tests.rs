@@ -3,7 +3,7 @@ use crate::decode::analytic::edges::{
     full_periodic_nurbs_edge_parameter_range, nonperiodic_conic_parameter,
     nonperiodic_nurbs_edge_parameter_range, orient_nonperiodic_conic_edge_carrier,
     orient_nonperiodic_nurbs_edge_carrier, orient_periodic_conic_edge_carrier,
-    periodic_conic_edge_parameter_range,
+    periodic_conic_edge_parameter_range, periodic_conic_edge_parameter_range_containing,
 };
 use crate::decode::analytic::pcurves::{
     native_pcurve_midpoint, pcurve_backed_periodic_conic_parameter_range, ModelSurfacePositions,
@@ -821,6 +821,38 @@ fn a_periodic_arc_from_the_end_vertex_reverses_its_carrier() {
         Some([0.0, std::f64::consts::PI])
     );
     assert_eq!(forward, circle());
+}
+
+#[test]
+fn a_periodic_ellipse_arc_is_selected_by_an_interior_stored_sample() {
+    let geometry = ellipse();
+    let top = evaluated(&geometry, std::f64::consts::FRAC_PI_2);
+    let right = evaluated(&geometry, 0.0);
+    let interior = evaluated(&geometry, 0.3);
+    assert_eq!(
+        periodic_conic_edge_parameter_range_containing(&geometry, [top, right], interior, 1.0e-5,),
+        Some([0.0, std::f64::consts::FRAC_PI_2])
+    );
+    assert_eq!(
+        periodic_conic_edge_parameter_range_containing(
+            &geometry,
+            [top, right],
+            evaluated(&geometry, 4.0),
+            1.0e-5,
+        ),
+        Some([std::f64::consts::FRAC_PI_2, std::f64::consts::TAU])
+    );
+    assert!(
+        periodic_conic_edge_parameter_range_containing(&geometry, [top, right], top, 1.0e-5,)
+            .is_none()
+    );
+    assert!(periodic_conic_edge_parameter_range_containing(
+        &geometry,
+        [top, right],
+        [0.0, 2.5, 0.0],
+        1.0e-5,
+    )
+    .is_none());
 }
 
 #[test]

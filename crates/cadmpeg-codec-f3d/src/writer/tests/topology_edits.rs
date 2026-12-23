@@ -77,6 +77,7 @@ fn body_key_edit_does_not_rewrite_ordinal_design_selector() {
                 entity_suffix: 1,
                 browser_node_entity: 2,
                 visible: true,
+                display: None,
             },
         )
         .unwrap(),

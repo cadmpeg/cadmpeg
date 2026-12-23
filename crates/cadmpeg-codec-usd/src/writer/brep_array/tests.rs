@@ -127,9 +127,13 @@ fn preparation_follows_the_requested_bodies_and_skips_arena_neighbours() {
     let [a, b, c] = ir.geometry.bodies.as_slice() else {
         panic!("three bodies");
     };
+    let q = |body| super::QueuedBody {
+        body,
+        parent_depth: 0,
+    };
     crate::test_support::with_context(&[], |ctx| {
         let mut writer = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0);
-        assert_eq!(writer.mesh_ahead(&[c, a, c], 20), 3);
+        assert_eq!(writer.mesh_ahead(&[q(c), q(a), q(c)], 20), 3);
         assert!(writer.mesh_options.contains_key(&c.id));
         assert!(writer.mesh_options.contains_key(&a.id));
         assert!(!writer.mesh_options.contains_key(&b.id));
@@ -145,13 +149,23 @@ fn preparation_finishes_the_body_that_reaches_the_face_target() {
     let [cube, sphere] = ir.geometry.bodies.as_slice() else {
         panic!("two bodies");
     };
+    let q = |body| super::QueuedBody {
+        body,
+        parent_depth: 0,
+    };
     crate::test_support::with_context(&[], |ctx| {
         let mut writer = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0);
         // The face target counts both export and fallback faces.
-        assert_eq!(writer.mesh_ahead(&[sphere, sphere, cube], 2), 2);
-        assert_eq!(writer.mesh_ahead(&[cube, sphere, cube, sphere], 7), 2);
-        assert_eq!(writer.mesh_ahead(&[cube, sphere, cube, sphere], 8), 3);
-        assert_eq!(writer.mesh_ahead(&[cube, sphere], 1), 1);
+        assert_eq!(writer.mesh_ahead(&[q(sphere), q(sphere), q(cube)], 2), 2);
+        assert_eq!(
+            writer.mesh_ahead(&[q(cube), q(sphere), q(cube), q(sphere)], 7),
+            2
+        );
+        assert_eq!(
+            writer.mesh_ahead(&[q(cube), q(sphere), q(cube), q(sphere)], 8),
+            3
+        );
+        assert_eq!(writer.mesh_ahead(&[q(cube), q(sphere)], 1), 1);
     });
 }
 
@@ -193,7 +207,15 @@ fn batch_boundaries_do_not_change_prepared_bodies() {
         "#usda 1.0\ndef Cube \"A\"\n{\n}\ndef Sphere \"B\"\n{\n}\ndef Cone \"C\"\n{\n}\ndef Cube \"D\"\n{\n}\n",
     );
     let ir = source.ir();
-    let bodies: Vec<_> = ir.geometry.bodies.iter().collect();
+    let bodies: Vec<_> = ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| super::QueuedBody {
+            body,
+            parent_depth: 0,
+        })
+        .collect();
     crate::test_support::with_context(&[], |ctx| {
         let mut one = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0);
         let mut alone = Vec::new();
@@ -264,7 +286,15 @@ fn parallel_mesh_ahead_prep_matches_serial_between_1t_and_8t() {
         def Cylinder \"H\" {}\n",
     );
     let ir = source.ir();
-    let bodies: Vec<_> = ir.geometry.bodies.iter().collect();
+    let bodies: Vec<_> = ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| super::QueuedBody {
+            body,
+            parent_depth: 0,
+        })
+        .collect();
     crate::test_support::with_context(&[], |ctx| {
         let mut serial = super::Writer::new(ctx, ir, "1.0", SceneOptions::DEFAULT, 1.0);
         let serial_count = serial.mesh_ahead_with_workers(&bodies, usize::MAX, 1);
