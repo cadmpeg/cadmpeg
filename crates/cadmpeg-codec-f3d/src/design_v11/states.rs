@@ -85,6 +85,7 @@ use cadmpeg_ir::design::evaluation::{
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
+use cadmpeg_ir::design::ops::shared::JointKind;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -588,6 +589,9 @@ impl Role {
 fn role(operation: &FeatureOperation) -> Role {
     match operation {
         FeatureOperation::RigidGroup(_) | FeatureOperation::Decal(_) => Role::Inert,
+        FeatureOperation::Joint(joint) if matches!(joint.kind, JointKind::Coupling { .. }) => {
+            Role::Inert
+        }
         FeatureOperation::Joint(_)
         | FeatureOperation::Place(_)
         | FeatureOperation::PlaceSet(_)

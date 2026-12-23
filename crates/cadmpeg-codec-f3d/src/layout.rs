@@ -13015,6 +13015,10 @@ pub(crate) mod motion_link_rotation_scope {
 /// Byte offsets for the `motion_link_rotation_relation` record.
 ///
 /// Spec §Assembly operands. Record length 166 B.
+///
+/// ```text
+/// In the 202-byte form each field from first_joint on stands four bytes earlier.
+/// ```
 pub(crate) mod motion_link_rotation_relation {
     /// Record length in bytes. Spec §Assembly operands.
     pub(crate) const LEN: usize = 166;
@@ -13034,10 +13038,12 @@ pub(crate) mod motion_link_rotation_relation {
     pub(crate) const SECOND_AXIS: usize = 89;
     /// Offset of `phase` (`f64`, little-endian). Spec §Assembly operands.
     pub(crate) const PHASE: usize = 93;
-    /// Offset of `flags` (`bytes[6]`). Spec §Assembly operands.
-    pub(crate) const FLAGS: usize = 101;
-    /// Stated value of `flags` (`bytes[6]`). Spec §Assembly operands.
-    pub(crate) const FLAGS_VALUE: [u8; 6] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `reversed` (`u8`). Spec §Assembly operands.
+    pub(crate) const REVERSED: usize = 101;
+    /// Offset of `zero_run` (`bytes[5]`). Spec §Assembly operands.
+    pub(crate) const ZERO_RUN: usize = 102;
+    /// Stated value of `zero_run` (`bytes[5]`). Spec §Assembly operands.
+    pub(crate) const ZERO_RUN_VALUE: [u8; 5] = [0x00, 0x00, 0x00, 0x00, 0x00];
     /// Offset of `first_angle` (`f64`, little-endian). Spec §Assembly operands.
     pub(crate) const FIRST_ANGLE: usize = 107;
     /// Offset of `second_angle` (`f64`, little-endian). Spec §Assembly operands.

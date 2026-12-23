@@ -2745,12 +2745,21 @@ and two 15-byte parent entries at offsets 24 and 39. Each parent entry is
 an eleven-byte marked reference and a u32. The reference names a version-5
 Joint record. Marked references at offsets 63 and 74 repeat the two joint
 identities in parent order. The u32 freedom codes at offsets 85 and 89
-are both 2 for rotation about connector Z. The zero-phase, same-direction
-form stores f64 zero at offset 93 and six zero bytes at offset 101.
-Evaluated f64 angles at offsets 107 and 115 are in radians and correspond
+are both 2 for rotation about connector Z. The form stores f64 zero at
+offset 93, a direction byte at offset 101 and five zero bytes at offset
+102. Direction byte 0 turns the joints the same way about their connector
+axes, and 1 turns them opposite ways. Evaluated f64 angles at offsets 107 and 115 are in radians and correspond
 to the two repeated references in order. The second angle divided by the
 first gives the second joint's angular change per unit of first-joint
-angular change.
+angular change, negative for direction byte 1. The 202-byte form of the
+relation has the same fields. Each of its fields from the first repeated
+joint reference on stands four bytes earlier, and its tail is longer.
+
+A `MotionLink` item changes no body and no pose. The version 11 design
+layer states a link that reads as a `Joint` whose kind is a `Coupling`
+of the features of its two joints, with the two angle parameters as Rule
+N(a) native options under their names. A link of another form, or one whose
+joints do not project, is the native operation `f3d:MotionLink`.
 
 A `GeometricRelationship` scope has type GUID `D0F69AAA-7BA0-4C9C-8A6D-7D01ADB39593`, base-type GUID `1DD16F52-2005-43DE-937E-070C5CAB03E3`, version 1, and add-in name `Fusion`. Its stored family name is `GeometricRelationship`. It stores `N` constraints between two component operands, with `N` equal to 1, 2, or 3. Its ordered reference table holds `10N` references. The ten references of one constraint are consecutive, and their order within the run is not fixed. They name two construction groups, four face-recipe selections, two point-data records, one scalar-parameter owner, and one relation record. The relation record names the other nine records. The scope stores no connector frame, alignment lane, or freedom entry. The value of a constraint is the parameter of its owner. The scope prologue before the reference table stores a u32 count of `N` and the `N` relation references, then the u32 count 2 and the two operand locator references, a reference to the owning component record of type `B28DF3D0-D15C-42DE-A8BF-5D41200CDC00`, and the nil GUID as an LP-UTF16 string.
 

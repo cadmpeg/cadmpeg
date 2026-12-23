@@ -58,6 +58,7 @@ mod fusion_joint_record_lanes;
 mod fusion_joint_tail;
 mod fusion_mirror_component;
 mod fusion_mirror_remove;
+mod fusion_motion_links;
 mod fusion_occurrence_placements;
 mod fusion_patterns;
 mod fusion_profile_regions;

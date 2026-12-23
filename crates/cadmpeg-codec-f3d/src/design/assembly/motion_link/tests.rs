@@ -6,7 +6,7 @@ use crate::records::feature::motion_link::DesignLinkedRotations;
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::feature::scope_joint::{Operand, OperandContainer};
 use crate::records::identity::Located;
-use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 
 #[test]
 fn motion_link_binds_the_projected_revolute_joints_in_record_order() {
@@ -33,6 +33,7 @@ fn motion_link_binds_the_projected_revolute_joints_in_record_order() {
     *slot = Some(DesignLinkedRotations {
         joints: [30, 23],
         angles: [0.5, 1.25].map(|value| PositiveReal::new(value).unwrap()),
+        reversed: false,
     });
     let [first_id, second_id, coupling_id] =
         [&first, &second, &scope].map(neutral_assembly_joint_id);

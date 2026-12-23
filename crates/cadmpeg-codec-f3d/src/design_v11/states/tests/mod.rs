@@ -16,7 +16,7 @@ use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::ops::assembly::RigidGroup;
-use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind};
+use cadmpeg_ir::design::ops::shared::{Coupling, Joint, JointConnector, JointKind};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
@@ -1511,6 +1511,20 @@ fn a_stated_joint_and_a_stated_rigid_group_keep_the_roles_of_their_families() {
         source_settings: BTreeMap::new(),
     }));
     assert_eq!(role(&joint), role(&operation("joint")));
+    let link = FeatureOperation::Joint(Box::new(Joint {
+        connectors: [pick(), pick()],
+        kind: JointKind::Coupling {
+            coupling: Coupling::Gear {
+                ratio: None,
+                radii: [None, None],
+            },
+            joints: None,
+        },
+        alignment: None,
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    }));
+    assert_eq!(role(&link), Role::Inert);
     assert_eq!(role(&group), role(&operation("group")));
 }
 

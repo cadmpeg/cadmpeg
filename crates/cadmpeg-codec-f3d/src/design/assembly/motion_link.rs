@@ -2,8 +2,6 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use cadmpeg_ir::scalar::FiniteReal;
-
 use crate::design::components::paths::LocalOccurrencePaths;
 use crate::ids::native_stream;
 use crate::record_ids::neutral_assembly_joint_id;
@@ -81,7 +79,7 @@ pub(super) fn project(
                 id,
                 scope: scope.id.clone(),
                 form: JointForm::Gears {
-                    ratio: FiniteReal::new(link.ratio()?.get())?,
+                    ratio: link.ratio()?,
                     joints: [first_id, second_id],
                 },
                 connectors: [first_connector, second_connector],

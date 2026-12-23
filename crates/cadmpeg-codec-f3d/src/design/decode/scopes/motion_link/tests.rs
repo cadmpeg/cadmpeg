@@ -7,11 +7,19 @@ use cadmpeg_core::serde_erase::json;
 
 #[test]
 fn motion_link_reads_and_retains_two_ordered_rotations() {
+    for (length, shift) in [(relation::LEN, 0), (SHORT_PREFIX_LEN, SHORT_PREFIX_SHIFT)] {
+        two_ordered_rotations(length, shift);
+    }
+}
+
+/// The relation of `length` bytes whose fields from the repeated joint
+/// references on stand `shift` bytes before their offsets in the table.
+fn two_ordered_rotations(length: usize, shift: usize) {
     const FIRST: u32 = 20;
     const SECOND: u32 = 23;
     const RELATION: u32 = 35;
     const LINK: u32 = RELATION + 1;
-    let start = relation::LEN;
+    let start = length;
     let end = start + envelope::LEN;
     let mut bytes = vec![0; end];
     bytes[..7].copy_from_slice(b"\x03\x00\x00\x00408");
@@ -19,8 +27,8 @@ fn motion_link_reads_and_retains_two_ordered_rotations() {
     for (offset, index) in [
         (relation::FIRST_PARENT, FIRST),
         (relation::SECOND_PARENT, SECOND),
-        (relation::FIRST_JOINT, FIRST),
-        (relation::SECOND_JOINT, SECOND),
+        (relation::FIRST_JOINT - shift, FIRST),
+        (relation::SECOND_JOINT - shift, SECOND),
         (start + envelope::RELATION, RELATION),
     ] {
         bytes[offset] = 1;
@@ -28,16 +36,18 @@ fn motion_link_reads_and_retains_two_ordered_rotations() {
     }
     for (offset, value) in [
         (relation::PARENT_COUNT, 2),
-        (relation::FIRST_AXIS, ROTATE_Z),
-        (relation::SECOND_AXIS, ROTATE_Z),
+        (relation::FIRST_AXIS - shift, ROTATE_Z),
+        (relation::SECOND_AXIS - shift, ROTATE_Z),
     ] {
         bytes[offset..][..size_of::<u32>()].copy_from_slice(&value.to_le_bytes());
     }
-    bytes[relation::FIRST_ANGLE..][..size_of::<f64>()].copy_from_slice(&0.5_f64.to_le_bytes());
-    bytes[relation::SECOND_ANGLE..][..size_of::<f64>()].copy_from_slice(&1.25_f64.to_le_bytes());
+    bytes[relation::FIRST_ANGLE - shift..][..size_of::<f64>()]
+        .copy_from_slice(&0.5_f64.to_le_bytes());
+    bytes[relation::SECOND_ANGLE - shift..][..size_of::<f64>()]
+        .copy_from_slice(&1.25_f64.to_le_bytes());
 
     let mut scope = DesignParameterScope::empty(
-        "f3d:Design/BulkStream.dat:design-parameter-scope#166",
+        &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{start}"),
         DesignFeatureKind::MotionLink,
         LINK,
     );
@@ -67,23 +77,30 @@ fn motion_link_reads_and_retains_two_ordered_rotations() {
     assert!(parse(&bytes[..end - 1], &types).is_none());
     for invalid_byte in [
         relation::PARENT_COUNT,
-        relation::SECOND_JOINT + 1,
-        relation::SECOND_AXIS,
-        relation::PHASE,
-        relation::FLAGS,
+        relation::SECOND_JOINT + 1 - shift,
+        relation::SECOND_AXIS - shift,
+        relation::PHASE - shift,
+        relation::ZERO_RUN - shift,
         start + envelope::RELATION,
     ] {
         bytes[invalid_byte] ^= 1;
         assert!(parse(&bytes, &types).is_none());
         bytes[invalid_byte] ^= 1;
     }
+    let direction = relation::REVERSED - shift;
+    bytes[direction] = 1;
+    let reversed = parse(&bytes, &types).unwrap();
+    assert!((reversed.ratio().unwrap().get() + 2.5).abs() < f64::EPSILON);
+    bytes[direction] = 2;
+    assert!(parse(&bytes, &types).is_none());
+    bytes[direction] = 1;
     types.remove(&u64::from(SECOND));
     assert!(parse(&bytes, &types).is_none());
 
     let DesignScopePayloadMut::MotionLink(slot) = scope.payload_mut() else {
         panic!("MotionLink scope");
     };
-    *slot = Some(link);
+    *slot = Some(reversed);
     let saved = json::to_value(&scope).unwrap();
     assert_eq!(
         json::from_value::<DesignParameterScope>(saved.clone()).unwrap(),
