@@ -1249,6 +1249,7 @@ mod tests {
                 "topology.region-no-writable-outer-shell",
                 "topology.region-omitted-void-shell",
                 "topology.region-shell-order-assumed",
+                "topology.region-void-owner-assumed",
                 "topology.region-solid-reduced-to-sheet",
                 "topology.region-vertices-recovered",
                 "topology.region-edges-recovered",
