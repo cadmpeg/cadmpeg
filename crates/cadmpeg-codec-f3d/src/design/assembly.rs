@@ -1075,7 +1075,11 @@ pub(crate) fn project_assembly_joints_with_paths(
                 if scope.kind() == crate::records::feature::scope::DesignFeatureKind::Assemble
                     || compact_placement_as_built_scope(scope)
                 {
-                    assumed_active += usize::from(activation.is_none()) + members.joints.len();
+                    // A feature that its scope or its configuration states as
+                    // suppressed is not assumed active.
+                    if scope.stated_suppression().or(scope.configured_suppression) != Some(true) {
+                        assumed_active += usize::from(activation.is_none()) + members.joints.len();
+                    }
                 }
                 if activation.is_some_and(|activation| {
                     activation.suppressed.value

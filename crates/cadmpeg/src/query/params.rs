@@ -14,7 +14,7 @@ use super::semantic::{self, scope_choices, Cell, ScopeChoice, Table};
 use crate::application::refusal::ApplicationError;
 use crate::design_projection::{
     driver_text, expression_text, kind_text, project, unit_text, value_json, value_text,
-    ProjectedParameter,
+    DesignIndex, ProjectedParameter,
 };
 
 const HEADER: &[&str] = &[
@@ -65,10 +65,11 @@ fn render(ir: &CadIr, args: &ParamsArgs) -> Result<()> {
 
 fn table(ir: &CadIr, choices: &[ScopeChoice]) -> Result<Table> {
     let dependencies = ir.design_dependencies()?;
+    let index = DesignIndex::new(ir);
     let mut rows = Vec::new();
     for choice in choices {
         let projection = project(
-            ir,
+            &index,
             &dependencies,
             &choice.definition,
             choice.configuration.as_ref(),

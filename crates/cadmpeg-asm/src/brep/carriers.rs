@@ -340,8 +340,12 @@ impl CarrierDecodes<'_> {
             ctx,
             (tokens, selector),
             || {
-                crate::nurbs::proc_curve::pcurve_for_selector_with_chart(
-                    ctx, tokens, selector, self.table,
+                crate::nurbs::proc_curve::pcurve_for_selector_with_construction(
+                    ctx,
+                    tokens,
+                    selector,
+                    self.table,
+                    &|| self.procedural_curve(ctx, tokens),
                 )
             },
         )
