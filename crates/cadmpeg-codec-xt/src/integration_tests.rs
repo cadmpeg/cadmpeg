@@ -283,6 +283,37 @@ fn an_assembly_places_its_body_once_per_instance() {
 /// The millimetre tolerance of a position that passes through metres.
 const POSITION_TOLERANCE: f64 = 1.0e-9;
 
+/// Asserts that `curves` holds one polyline whose samples are `samples` as
+/// parameter and position.
+#[track_caller]
+fn assert_one_polyline<'a>(
+    curves: impl Iterator<Item = &'a cadmpeg_ir::geometry::Curve>,
+    samples: &[(f64, cadmpeg_ir::math::Point3)],
+) {
+    let polylines: Vec<_> = curves
+        .filter_map(|curve| match &curve.geometry {
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Polyline(polyline),
+            ) => Some(polyline),
+            _ => None,
+        })
+        .collect();
+    let [polyline] = polylines.as_slice() else {
+        panic!("one polyline curve");
+    };
+    assert_eq!(polyline.point_count(), samples.len());
+    for (index, (parameter, position)) in samples.iter().enumerate() {
+        let point = polyline.point_at(index).unwrap().get();
+        assert_eq!(
+            polyline.parameter_at(index).unwrap().get().to_bits(),
+            parameter.to_bits()
+        );
+        assert!((point.x - position.x).abs() <= POSITION_TOLERANCE);
+        assert!((point.y - position.y).abs() <= POSITION_TOLERANCE);
+        assert!((point.z - position.z).abs() <= POSITION_TOLERANCE);
+    }
+}
+
 #[test]
 fn a_polyline_edge_curve_decodes_to_its_written_samples() {
     let (stream, written) = cadmpeg_parasolid::test_support::polyline::polyline_cube_stream(1.5)
@@ -290,30 +321,11 @@ fn a_polyline_edge_curve_decodes_to_its_written_samples() {
     let decoded = decode(&transmit_file("binary", "\n", &stream)).unwrap();
     let model = &decoded.ir().geometry;
     assert_eq!(model.edges.len(), 12);
-    let polylines = model
-        .curves
+    let samples: Vec<_> = written
         .iter()
-        .filter_map(|curve| match &curve.geometry {
-            cadmpeg_ir::geometry::CurveGeometry::Solved(
-                cadmpeg_ir::geometry::SolvedCurveGeometry::Polyline(polyline),
-            ) => Some(polyline),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let [polyline] = polylines.as_slice() else {
-        panic!("one polyline curve");
-    };
-    assert_eq!(polyline.point_count(), written.len());
-    for (index, sample) in written.iter().enumerate() {
-        let point = polyline.point_at(index).unwrap().get();
-        assert_eq!(
-            polyline.parameter_at(index).unwrap().get().to_bits(),
-            sample.parameter.to_bits()
-        );
-        assert!((point.x - sample.point.x).abs() <= POSITION_TOLERANCE);
-        assert!((point.y - sample.point.y).abs() <= POSITION_TOLERANCE);
-        assert!((point.z - sample.point.z).abs() <= POSITION_TOLERANCE);
-    }
+        .map(|sample| (sample.parameter, sample.point))
+        .collect();
+    assert_one_polyline(model.curves.iter(), &samples);
     assert!(decoded
         .report()
         .losses

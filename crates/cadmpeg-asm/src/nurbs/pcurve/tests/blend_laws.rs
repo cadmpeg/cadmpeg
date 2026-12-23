@@ -5,6 +5,7 @@ use crate::nurbs::blend::decode_rolling_ball_curve;
 use crate::nurbs::blend::decode_rolling_ball_side;
 use crate::nurbs::blend::decode_rolling_ball_surface;
 use crate::nurbs::pcurve::tests::curve_block;
+use crate::nurbs::pcurve::tests::f64_at;
 use crate::nurbs::pcurve::tests::push_f64;
 use crate::nurbs::pcurve::tests::push_ident;
 use crate::nurbs::pcurve::tests::push_int;
@@ -389,9 +390,7 @@ fn rolling_ball_layout_walks_both_integer_widths() {
             .transpose()
             .expect("read the rolling-ball patch layout")
             .unwrap_or_else(|| panic!("rolling-ball layout at width {int_width}"));
-        let values = layout
-            .radii
-            .map(|offset| f64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap()));
+        let values = layout.radii.map(|offset| f64_at(&bytes, offset));
         assert_eq!(values, [-0.3, -0.6]);
 
         let mut compact = vec![0x0f];
@@ -410,9 +409,7 @@ fn rolling_ball_layout_walks_both_integer_widths() {
             .transpose()
             .expect("read the rolling-ball patch layout")
             .unwrap_or_else(|| panic!("compact rolling-ball layout at width {int_width}"));
-        let values = layout
-            .radii
-            .map(|offset| f64::from_le_bytes(compact[offset..offset + 8].try_into().unwrap()));
+        let values = layout.radii.map(|offset| f64_at(&compact, offset));
         assert_eq!(values, [-1.5, -2.5]);
     }
 }

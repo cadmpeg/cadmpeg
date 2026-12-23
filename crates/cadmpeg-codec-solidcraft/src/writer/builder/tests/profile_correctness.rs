@@ -71,18 +71,6 @@ fn constraint<'a>(document: &'a Value, sketch: &str, kind: &str) -> &'a Value {
         .unwrap()
 }
 
-fn with_expr(document: &Value, name: &str, expr: &str) -> Value {
-    let mut document = document.clone();
-    let parameter = document["params"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|parameter| parameter["name"] == name)
-        .unwrap();
-    parameter["expr"] = json!(expr);
-    document
-}
-
 fn expect_solved(name: &str, document: &Value) {
     let _solved = eval_cli(name, document).is_some();
 }

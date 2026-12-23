@@ -563,30 +563,12 @@ fn untargeted_cut(ir: &mut CadIr, name: &str, sketch: &str) {
 
 fn body_pattern(seed: &str, join: bool) -> FeatureOperation {
     use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
-    use cadmpeg_ir::design::ops::shared::{
-        LinearLayout, LinearRun, PatternLayout, PatternRun, Spacing,
-    };
     FeatureOperation::Pattern(Box::new(Pattern {
         seeds: PatternSeeds::Bodies {
             bodies: design::picked(PickTarget::FeatureResult(design::feature_id(seed))),
             join: Some(join),
         },
-        layout: PatternLayout::Linear(LinearLayout {
-            first: LinearRun {
-                direction: along(UnitVector3::X_AXIS),
-                run: PatternRun {
-                    spacing: Spacing::Pitch {
-                        count: Some(Dimension::Literal(2)),
-                        pitch: Some(literal_length(30.0)),
-                    },
-                    sides: None,
-                    seed: None,
-                    increments: Vec::new(),
-                },
-            },
-            second: None,
-            seed_only: None,
-        }),
+        layout: x_layout(Dimension::Literal(2), literal_length(30.0)),
         instances: PatternInstances::Implicit(Vec::new()),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),

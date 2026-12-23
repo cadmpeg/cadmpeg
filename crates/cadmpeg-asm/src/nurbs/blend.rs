@@ -1821,15 +1821,10 @@ mod variable_blend_value_tests {
         assert_eq!(width, 0.1905);
     }
 
-    #[test]
-    fn decodes_generated_enum_tagged_interp_counts() {
-        let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
-        let (asm_decode_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &asm_decode_arena,
-            &cadmpeg_core::decode::DecodePolicy::default(),
-        )
-        .expect("test decode context");
+    /// An `interp` variable-blend value over a minimal degree-1 BS2 function,
+    /// with the fields that `controls` writes between the function and the
+    /// radius point frame, and then the enclosing record's cross-section enum.
+    fn interp_value_bytes(controls: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
         let mut bytes = Vec::new();
         text(&mut bytes, "interp");
         integer(&mut bytes, 0x15, 0);
@@ -1850,13 +1845,7 @@ mod variable_blend_value_tests {
         for value in [0.0, 0.0, 1.0, 1.0] {
             double(&mut bytes, value);
         }
-        // Enum-tagged extension enum, then the radius-point count.
-        integer(&mut bytes, 0x15, 2);
-        integer(&mut bytes, 0x04, 1);
-        double(&mut bytes, 0.5);
-        double(&mut bytes, 1.5);
-        double(&mut bytes, 0.0);
-        double(&mut bytes, 1.0);
+        controls(&mut bytes);
         bytes.push(0x13);
         for value in [1.0f64, 2.0, 3.0] {
             bytes.extend_from_slice(&value.to_le_bytes());
@@ -1865,16 +1854,37 @@ mod variable_blend_value_tests {
         for value in [0.0f64, 0.0, 1.0] {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
-        // The value ends at the last radius point. A following enum belongs to
-        // the enclosing record's cross-section clause, so it must be left
-        // unconsumed.
         integer(&mut bytes, 0x15, 0);
+        bytes
+    }
+
+    #[test]
+    fn decodes_generated_enum_tagged_interp_counts() {
+        let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
+        let (asm_decode_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &asm_decode_arena,
+            &cadmpeg_core::decode::DecodePolicy::default(),
+        )
+        .expect("test decode context");
+        let bytes = interp_value_bytes(|bytes| {
+            // Enum-tagged extension enum, then the radius-point count.
+            integer(bytes, 0x15, 2);
+            integer(bytes, 0x04, 1);
+            double(bytes, 0.5);
+            double(bytes, 1.5);
+            double(bytes, 0.0);
+            double(bytes, 1.0);
+        });
         let toks = crate::nurbs::toks::lex_test_span(&bytes, RefWidth::Eight)
             .expect("valid single-record byte fixture");
         let mut cur = Cur::at(&toks, 0);
         let decoded = variable_blend_value(&asm_decode_ctx, &mut cur, 0)
             .expect("generated enum-tagged interp value")
             .expect("decode the variable blend value");
+        // The value ends at the last radius point. A following enum belongs to
+        // the enclosing record's cross-section clause, so it must be left
+        // unconsumed.
         assert_eq!(cur.pos(), toks.len() - 1);
         let VariableBlendValuePayload::Interpolated {
             enum_count,
@@ -1911,49 +1921,22 @@ mod variable_blend_value_tests {
             &cadmpeg_core::decode::DecodePolicy::default(),
         )
         .expect("test decode context");
-        let mut bytes = Vec::new();
-        text(&mut bytes, "interp");
-        integer(&mut bytes, 0x15, 0);
-        bytes.push(0x0a);
-        double(&mut bytes, 0.0);
-        double(&mut bytes, 1.0);
-        // Minimal degree-1 BS2 function block.
-        bytes.push(0x0d);
-        bytes.push(4);
-        bytes.extend_from_slice(b"nubs");
-        integer(&mut bytes, 0x04, 1);
-        integer(&mut bytes, 0x15, 0);
-        integer(&mut bytes, 0x04, 2);
-        double(&mut bytes, 0.0);
-        integer(&mut bytes, 0x04, 1);
-        double(&mut bytes, 1.0);
-        integer(&mut bytes, 0x04, 1);
-        for value in [0.0, 0.0, 1.0, 1.0] {
-            double(&mut bytes, value);
-        }
-        // One interpolation control whose two derivatives are unset.
-        integer(&mut bytes, 0x15, 1);
-        integer(&mut bytes, 0x04, 1);
-        double(&mut bytes, 0.5);
-        double(&mut bytes, 1.5);
-        double(&mut bytes, UNSET_VARIABLE_BLEND_TANGENT);
-        double(&mut bytes, UNSET_VARIABLE_BLEND_TANGENT);
-        bytes.push(0x13);
-        for value in [1.0f64, 2.0, 3.0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes.push(0x14);
-        for value in [0.0f64, 0.0, 1.0] {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        // The enclosing record's cross-section enum, left unconsumed.
-        integer(&mut bytes, 0x15, 0);
+        let bytes = interp_value_bytes(|bytes| {
+            // One interpolation control whose two derivatives are unset.
+            integer(bytes, 0x15, 1);
+            integer(bytes, 0x04, 1);
+            double(bytes, 0.5);
+            double(bytes, 1.5);
+            double(bytes, UNSET_VARIABLE_BLEND_TANGENT);
+            double(bytes, UNSET_VARIABLE_BLEND_TANGENT);
+        });
         let toks = crate::nurbs::toks::lex_test_span(&bytes, RefWidth::Eight)
             .expect("valid single-record byte fixture");
         let mut cur = Cur::at(&toks, 0);
         let decoded = variable_blend_value(&asm_decode_ctx, &mut cur, 0)
             .expect("generated interp value with unset derivatives")
             .expect("decode the variable blend value");
+        // The enclosing record's cross-section enum, left unconsumed.
         assert_eq!(cur.pos(), toks.len() - 1);
         let VariableBlendValuePayload::Interpolated { points, .. } = decoded.payload else {
             panic!("expected interpolated payload")

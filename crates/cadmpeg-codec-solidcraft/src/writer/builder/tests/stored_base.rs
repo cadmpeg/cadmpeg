@@ -130,18 +130,6 @@ fn cut_target(body: cadmpeg_ir::ids::BodyId) -> Boolean {
     }
 }
 
-fn with_expr(document: &Value, name: &str, expr: &str) -> Value {
-    let mut document = document.clone();
-    let parameter = document["params"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|parameter| parameter["name"] == name)
-        .unwrap();
-    parameter["expr"] = json!(expr);
-    document
-}
-
 fn feature<'a>(document: &'a Value, name: &str) -> &'a Value {
     document["features"]
         .as_array()
@@ -167,36 +155,6 @@ fn volumes(report: &Value) -> Vec<f64> {
         .collect();
     values.sort_by(f64::total_cmp);
     values
-}
-
-fn eval_bytes(name: &str, bytes: &[u8]) -> Option<Value> {
-    let cli = solidcraft_cli_path()?;
-    let path = std::env::temp_dir().join(format!("solidcraft-{name}-{}.sc", std::process::id()));
-    let report =
-        std::env::temp_dir().join(format!("solidcraft-{name}-{}.json", std::process::id()));
-    std::fs::write(&path, bytes).unwrap();
-    let output = std::process::Command::new(cli)
-        .args([
-            "eval",
-            &path.to_string_lossy(),
-            "--json-out",
-            &report.to_string_lossy(),
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{name} eval failed {}\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let parsed: Value =
-        cadmpeg_core::serde_erase::json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
-    for item in parsed["timeline"].as_array().expect("timeline") {
-        assert!(item["error"].is_null(), "{item}");
-        assert_eq!(item["rolled_back"], false, "{item}");
-    }
-    Some(parsed)
 }
 
 fn strip_cache(bytes: &[u8]) -> Vec<u8> {

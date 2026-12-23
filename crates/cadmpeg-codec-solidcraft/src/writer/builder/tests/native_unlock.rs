@@ -60,18 +60,6 @@ fn symmetric_plate(depth: f64, measure: SymmetricMeasure) -> CadIr {
     ir
 }
 
-fn with_expr(document: &Value, name: &str, expr: &str) -> Value {
-    let mut document = document.clone();
-    let parameter = document["params"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|parameter| parameter["name"] == name)
-        .unwrap();
-    parameter["expr"] = json!(expr);
-    document
-}
-
 #[test]
 fn symmetric_measures_write_both_conventions_and_edit() {
     for (measure, convention, at_four, at_six) in [

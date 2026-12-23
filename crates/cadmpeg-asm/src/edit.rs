@@ -2350,32 +2350,45 @@ mod tests {
         (bytes, record)
     }
 
-    #[test]
-    fn projection_tail_form_rejection_preserves_all_bytes() {
+    /// A support context on `[4, 5]` with no surface and no pcurve.
+    fn sideless_context(
+        discontinuities: [Vec<f64>; 3],
+    ) -> cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext {
         use cadmpeg_ir::geometry::intersection_curves::{
             IntcurveSupportContext, IntcurveSupportSide,
         };
-        use cadmpeg_ir::geometry::surface_curves::{ProjectionRole, ProjectionTail};
+        IntcurveSupportContext::try_new(
+            std::array::from_fn(|_| IntcurveSupportSide {
+                surface: None,
+                pcurve: None,
+            }),
+            [4.0, 5.0],
+            discontinuities,
+        )
+        .unwrap()
+    }
 
+    /// A ranged projection tail on the second surface.
+    fn ranged_surf2_tail(
+        range: [f64; 2],
+    ) -> cadmpeg_ir::geometry::surface_curves::ProjectionTail<cadmpeg_ir::scalar::FiniteReal> {
+        use cadmpeg_ir::geometry::surface_curves::{ProjectionRole, ProjectionTail};
+        ProjectionTail::Ranged {
+            flag: true,
+            parameter_range: range.map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).unwrap()),
+            role: ProjectionRole::Surf2,
+        }
+    }
+
+    #[test]
+    fn projection_tail_form_rejection_preserves_all_bytes() {
+        use cadmpeg_ir::geometry::surface_curves::ProjectionTail;
         for width in [RefWidth::Four, RefWidth::Eight] {
             for early_close in [false, true] {
                 let (mut bytes, record) = projection_fixture(width, early_close);
-                let context = IntcurveSupportContext::try_new(
-                    std::array::from_fn(|_| IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    }),
-                    [4.0, 5.0],
-                    [vec![0.1], vec![], vec![0.2, 0.3]],
-                )
-                .unwrap();
+                let context = sideless_context([vec![0.1], vec![], vec![0.2, 0.3]]);
                 let tail = if early_close {
-                    ProjectionTail::Ranged {
-                        flag: true,
-                        parameter_range: [0.0, 2.0]
-                            .map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).unwrap()),
-                        role: ProjectionRole::Surf2,
-                    }
+                    ranged_surf2_tail([0.0, 2.0])
                 } else {
                     ProjectionTail::EarlyClose { flag: true }
                 };
@@ -2392,27 +2405,10 @@ mod tests {
 
     #[test]
     fn incomplete_projection_context_preserves_ranged_tail_bytes() {
-        use cadmpeg_ir::geometry::intersection_curves::{
-            IntcurveSupportContext, IntcurveSupportSide,
-        };
-        use cadmpeg_ir::geometry::surface_curves::{ProjectionRole, ProjectionTail};
         for width in [RefWidth::Four, RefWidth::Eight] {
             let (mut bytes, record) = projection_fixture(width, false);
-            let context = IntcurveSupportContext::try_new(
-                std::array::from_fn(|_| IntcurveSupportSide {
-                    surface: None,
-                    pcurve: None,
-                }),
-                [4.0, 5.0],
-                std::array::from_fn(|_| Vec::new()),
-            )
-            .unwrap();
-            let tail = ProjectionTail::Ranged {
-                flag: true,
-                parameter_range: [7.0, 8.0]
-                    .map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).unwrap()),
-                role: ProjectionRole::Surf2,
-            };
+            let context = sideless_context(std::array::from_fn(|_| Vec::new()));
+            let tail = ranged_surf2_tail([7.0, 8.0]);
             let before = bytes.clone();
             let error = super::patch_projection_definition(
                 &mut bytes, width, &record, &context, false, &tail,

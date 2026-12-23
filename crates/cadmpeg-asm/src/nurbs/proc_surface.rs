@@ -5393,25 +5393,7 @@ mod ellipse_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn minimal_curve_toks() -> Vec<Token> {
-        vec![
-            Token::Ident("nubs".into()),
-            Token::Long(1),
-            Token::Enum(0),
-            Token::Long(2),
-            Token::Double(0.0),
-            Token::Long(1),
-            Token::Double(1.0),
-            Token::Long(1),
-            Token::Double(0.0),
-            Token::Double(0.0),
-            Token::Double(0.0),
-            Token::Double(1.0),
-            Token::Double(0.0),
-            Token::Double(0.0),
-        ]
-    }
+    use crate::test_support::curve_nubs_tokens;
 
     fn minimal_surface_toks() -> Vec<Token> {
         vec![
@@ -5458,7 +5440,7 @@ mod tests {
 
         // Compact `pipe_spl_sur` falls through full_rb_blend_spl_sur to compact_rb_blend_spl_sur.
         let mut compact_rb = vec![Token::SubtypeOpen, Token::Ident("pipe_spl_sur".into())];
-        compact_rb.extend(minimal_curve_toks());
+        compact_rb.extend(curve_nubs_tokens());
         compact_rb.extend([Token::Double(1.0), Token::Double(1.0), Token::Enum(-1)]);
         compact_rb.extend(minimal_surface_toks());
         compact_rb.push(Token::SubtypeClose);
@@ -5479,8 +5461,8 @@ mod tests {
             Token::SubtypeOpen,
             Token::Ident("rule_sur".into()),
         ];
-        multi.extend(minimal_curve_toks());
-        multi.extend(minimal_curve_toks());
+        multi.extend(curve_nubs_tokens());
+        multi.extend(curve_nubs_tokens());
         multi.push(Token::SubtypeClose);
         let multi_decoded = procedural_surface_resolving_refs(&ctx, &multi, &table)
             .expect("multi-subtype candidate")
@@ -5526,7 +5508,7 @@ mod tests {
             Token::Long(1),
             Token::Long(1),
         ];
-        tokens.extend(minimal_curve_toks());
+        tokens.extend(curve_nubs_tokens());
         tokens.extend([
             Token::False,
             Token::False,
@@ -5636,7 +5618,7 @@ mod tests {
             .expect("test ctx");
         let table = SubtypeTable::from_records(&[]).with_save_format_version(Some(23000));
         let mut tokens = revision_skin_tokens(true);
-        let after_curve = 14 + minimal_curve_toks().len();
+        let after_curve = 14 + curve_nubs_tokens().len();
         assert_eq!(
             tokens[after_curve..after_curve + 2],
             [Token::False, Token::False]

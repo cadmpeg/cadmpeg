@@ -4456,25 +4456,7 @@ mod cache_form_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn curve_nubs_tokens() -> Vec<Token> {
-        vec![
-            Token::Ident("nubs".into()),
-            Token::Long(1),
-            Token::Enum(0),
-            Token::Long(2),
-            Token::Double(0.0),
-            Token::Long(1),
-            Token::Double(1.0),
-            Token::Long(1),
-            Token::Double(0.0),
-            Token::Double(0.0),
-            Token::Double(0.0),
-            Token::Double(1.0),
-            Token::Double(0.0),
-            Token::Double(0.0),
-        ]
-    }
+    use crate::test_support::curve_nubs_tokens;
 
     #[test]
     fn single_pass_dispatch_matches_all_constructions() {

@@ -6,7 +6,6 @@
 //! stated method that is not that replay is refused.
 
 use std::io::Cursor;
-use std::path::PathBuf;
 use std::process::Command;
 
 use cadmpeg_core::json;
@@ -18,6 +17,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_test_support::EditableDecodeResult;
 use serde_json::Value;
 
+use crate::test_support::{run_eval, solidcraft_cli_path};
 use crate::SolidcraftCodec;
 
 fn decode(document: &Value) -> EditableDecodeResult {
@@ -99,48 +99,14 @@ fn set_method(ir: &mut CadIr, method: Option<PatternMethod>) {
     *slot = method;
 }
 
-fn solidcraft_cli() -> Option<PathBuf> {
-    if let Some(explicit) = std::env::var_os("SOLIDCRAFT_CLI") {
-        let path = PathBuf::from(explicit);
-        assert!(
-            path.is_file(),
-            "SOLIDCRAFT_CLI not found: {}",
-            path.display()
-        );
-        return Some(path);
-    }
-    std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join(".local/bin/solidcraft-cli"))
-        .filter(|path| path.is_file())
-}
-
 fn evaluate(cli: &std::path::Path, name: &str, document: &Value) -> Value {
-    let path = std::env::temp_dir().join(format!("solidcraft-{name}-{}.sc", std::process::id()));
-    let report_path =
-        std::env::temp_dir().join(format!("solidcraft-{name}-{}.json", std::process::id()));
-    std::fs::write(&path, serde_json::to_vec(document).unwrap()).unwrap();
-    let output = Command::new(cli)
-        .args([
-            "eval",
-            &path.to_string_lossy(),
-            "--json-out",
-            &report_path.to_string_lossy(),
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{name} eval failed {}\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
-    cadmpeg_core::serde_erase::json::from_slice(&std::fs::read(&report_path).unwrap())
-        .unwrap_or_else(|_| {
-            panic!(
-                "{name} report was not json\n{}",
-                String::from_utf8_lossy(&output.stderr)
-            )
-        })
+    let (report, stderr) = run_eval(cli, name, &serde_json::to_vec(document).unwrap());
+    cadmpeg_core::serde_erase::json::from_slice(&report).unwrap_or_else(|_| {
+        panic!(
+            "{name} report was not json\n{}",
+            String::from_utf8_lossy(&stderr)
+        )
+    })
 }
 
 fn volume(report: &Value) -> f64 {
@@ -396,7 +362,7 @@ fn split_face_chain_keeps_live_parameters_and_the_face_role() {
         .iter()
         .all(|feature| feature["type"] != "import"));
     assert_eq!(feature(&again, "Extrude2")["operation"], "new_body");
-    if let Some(cli) = solidcraft_cli() {
+    if let Some(cli) = solidcraft_cli_path() {
         let version = Command::new(&cli).arg("--version").output().unwrap();
         let version_text = format!(
             "{}{}",
@@ -412,9 +378,15 @@ fn split_face_chain_keeps_live_parameters_and_the_face_role() {
 
 #[test]
 fn pattern_method_follows_the_seed_and_a_mismatch_is_refused() {
-    let blind = blind_cut_pattern();
+    let blind = cut_pattern(
+        "blind",
+        &json!({"distance": "4 mm", "direction": "negative"}),
+    );
     let hole = hole_pattern("hole-method", 20.0, "10", "15 mm");
-    let through = through_all_pattern();
+    let through = cut_pattern(
+        "through",
+        &json!({"distance": "1 mm", "direction": "negative", "through_all": true}),
+    );
     let decoded_blind = decode(&blind);
     let decoded_hole = decode(&hole);
     let decoded_through = decode(&through);
@@ -500,7 +472,7 @@ fn stepped_plate_distinguishes_a_rigid_cut_from_a_hole() {
     );
     let written_blind = write_back(decoded_blind.ir()).expect("blind pattern writes");
     let written_hole = write_back(decoded_hole.ir()).expect("hole pattern writes");
-    if let Some(cli) = solidcraft_cli() {
+    if let Some(cli) = solidcraft_cli_path() {
         let blind_volume = volume(&evaluate(&cli, "step-blind", &blind));
         let hole_volume = volume(&evaluate(&cli, "step-hole", &hole));
         close(blind_volume, 46_720.0);
@@ -522,7 +494,7 @@ fn a_hole_pattern_inside_the_seed_removes_both_cylinders() {
     let overlap = hole_pattern("overlap-5", 20.0, "10", "5 mm");
     let apart = hole_pattern("overlap-15", 20.0, "10", "15 mm");
     let pair = two_holes();
-    if let Some(cli) = solidcraft_cli() {
+    if let Some(cli) = solidcraft_cli_path() {
         let plate = 80.0 * 40.0 * 20.0;
         let overlap_removed = plate - volume(&evaluate(&cli, "overlap-5", &overlap));
         let apart_removed = plate - volume(&evaluate(&cli, "overlap-15", &apart));
@@ -572,7 +544,8 @@ fn circular_parameters_write_their_names() {
     );
 }
 
-fn blind_cut_pattern() -> Value {
+/// An 8 mm square cut in a plate and `Pattern1` over it.
+fn cut_pattern(name: &str, extent: &Value) -> Value {
     let mut features = plate(40.0, 30.0, "10 mm");
     features.push(rectangle(
         3,
@@ -584,65 +557,41 @@ fn blind_cut_pattern() -> Value {
         "id": 4, "name": "Cut1", "suppressed": false, "type": "extrude",
         "sketch": 3, "profiles": {"type": "all"}, "operation": "cut",
         "participants": ["Body1"],
-        "extent": {"distance": "4 mm", "direction": "negative"}
+        "extent": extent
     }));
-    features.push(json!({
-        "id": 5, "name": "Pattern1", "suppressed": false, "type": "pattern",
-        "features": [4],
-        "pattern": {"type": "rectangular", "dir1": [1.0, 0.0, 0.0], "count1": "2", "spacing1": "12 mm"}
-    }));
-    document("blind", json!([]), features)
+    features.push(pair_pattern(5, 4, "12 mm"));
+    document(name, json!([]), features)
 }
 
-fn through_all_pattern() -> Value {
-    let mut features = plate(40.0, 30.0, "10 mm");
-    features.push(rectangle(
-        3,
-        "SketchCut",
-        origin("XY"),
-        [[10.0, 10.0], [18.0, 10.0], [18.0, 18.0], [10.0, 18.0]],
-    ));
-    features.push(json!({
-        "id": 4, "name": "Cut1", "suppressed": false, "type": "extrude",
-        "sketch": 3, "profiles": {"type": "all"}, "operation": "cut",
-        "participants": ["Body1"],
-        "extent": {"distance": "1 mm", "direction": "negative", "through_all": true}
-    }));
-    features.push(json!({
-        "id": 5, "name": "Pattern1", "suppressed": false, "type": "pattern",
-        "features": [4],
-        "pattern": {"type": "rectangular", "dir1": [1.0, 0.0, 0.0], "count1": "2", "spacing1": "12 mm"}
-    }));
-    document("through", json!([]), features)
+/// A simple hole down from the top face at `x` on the centre line.
+fn hole(id: u64, name: &str, x: f64, diameter: &str, depth: &str) -> Value {
+    json!({
+        "id": id, "name": name, "suppressed": false, "type": "hole",
+        "position": [x, 20.0, 20.0], "direction": [0.0, 0.0, -1.0],
+        "diameter": diameter, "depth": depth, "hole": {"type": "simple"}
+    })
+}
+
+/// `Pattern1`, two instances of `seed` along X.
+fn pair_pattern(id: u64, seed: u64, spacing: &str) -> Value {
+    json!({
+        "id": id, "name": "Pattern1", "suppressed": false, "type": "pattern",
+        "features": [seed],
+        "pattern": {"type": "rectangular", "dir1": [1.0, 0.0, 0.0], "count1": "2", "spacing1": spacing}
+    })
 }
 
 fn hole_pattern(name: &str, diameter: f64, depth: &str, spacing: &str) -> Value {
     let mut features = plate(80.0, 40.0, "20 mm");
-    features.push(json!({
-        "id": 3, "name": "Hole1", "suppressed": false, "type": "hole",
-        "position": [30.0, 20.0, 20.0], "direction": [0.0, 0.0, -1.0],
-        "diameter": diameter.to_string(), "depth": depth, "hole": {"type": "simple"}
-    }));
-    features.push(json!({
-        "id": 4, "name": "Pattern1", "suppressed": false, "type": "pattern",
-        "features": [3],
-        "pattern": {"type": "rectangular", "dir1": [1.0, 0.0, 0.0], "count1": "2", "spacing1": spacing}
-    }));
+    features.push(hole(3, "Hole1", 30.0, &diameter.to_string(), depth));
+    features.push(pair_pattern(4, 3, spacing));
     document(name, json!([]), features)
 }
 
 fn two_holes() -> Value {
     let mut features = plate(80.0, 40.0, "20 mm");
-    features.push(json!({
-        "id": 3, "name": "Hole1", "suppressed": false, "type": "hole",
-        "position": [30.0, 20.0, 20.0], "direction": [0.0, 0.0, -1.0],
-        "diameter": "20", "depth": "10", "hole": {"type": "simple"}
-    }));
-    features.push(json!({
-        "id": 4, "name": "Hole2", "suppressed": false, "type": "hole",
-        "position": [35.0, 20.0, 20.0], "direction": [0.0, 0.0, -1.0],
-        "diameter": "20", "depth": "10", "hole": {"type": "simple"}
-    }));
+    features.push(hole(3, "Hole1", 30.0, "20", "10"));
+    features.push(hole(4, "Hole2", 35.0, "20", "10"));
     document("two-holes", json!([]), features)
 }
 
@@ -683,11 +632,7 @@ fn stepped_blind_cut() -> Value {
             "participants": ["Body1"],
             "extent": {"distance": "15 mm", "direction": "negative"}
         }),
-        json!({
-            "id": 7, "name": "Pattern1", "suppressed": false, "type": "pattern",
-            "features": [6],
-            "pattern": {"type": "rectangular", "dir1": [1.0, 0.0, 0.0], "count1": "2", "spacing1": "40 mm"}
-        }),
+        pair_pattern(7, 6, "40 mm"),
     ];
     document("step-blind", json!([]), features)
 }
@@ -695,16 +640,8 @@ fn stepped_blind_cut() -> Value {
 fn stepped_hole() -> Value {
     let mut features = stepped_blind_cut()["features"].as_array().unwrap().clone();
     features.truncate(4);
-    features.push(json!({
-        "id": 5, "name": "Hole1", "suppressed": false, "type": "hole",
-        "position": [10.0, 20.0, 20.0], "direction": [0.0, 0.0, -1.0],
-        "diameter": "8", "depth": "15", "hole": {"type": "simple"}
-    }));
-    features.push(json!({
-        "id": 6, "name": "Pattern1", "suppressed": false, "type": "pattern",
-        "features": [5],
-        "pattern": {"type": "rectangular", "dir1": [1.0, 0.0, 0.0], "count1": "2", "spacing1": "40 mm"}
-    }));
+    features.push(hole(5, "Hole1", 10.0, "8", "15"));
+    features.push(pair_pattern(6, 5, "40 mm"));
     document("step-hole", json!([]), features)
 }
 
