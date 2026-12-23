@@ -64,6 +64,8 @@ const EPS_PARAMETER_AGREE: f64 = 1.0e-9;
 const EPS_GEOMETRY_AGREE: f64 = 1.0e-9;
 const POLAR_NEGATIVE_RADIAL_LIMIT: f64 = 1.0e-9;
 const CHORD_ARC_SAMPLE_COUNT: u32 = 16;
+const GEOMETRY_CHART_SAMPLE_COUNT: u32 = 24;
+const EPS_GEOMETRY_CHART_AGREE: f64 = 1.0e-6;
 const FACE_REJECTION_SAMPLE_LIMIT: usize = 4;
 
 #[derive(Clone, Copy)]
@@ -1726,33 +1728,226 @@ fn sampled_chart_loop_polygon(
     Ok(valid_parameter_polygon(&polygon).then_some(polygon))
 }
 
-fn ordered_sampled_chart_face_loops<'a>(
+fn surface_has_periodic_u(surface: &SurfaceGeometry) -> bool {
+    matches!(
+        surface,
+        SurfaceGeometry::Solved(
+            SolvedSurfaceGeometry::Cylinder(_)
+                | SolvedSurfaceGeometry::Cone(_)
+                | SolvedSurfaceGeometry::Sphere(_)
+                | SolvedSurfaceGeometry::Torus(_)
+        )
+    )
+}
+
+fn geometry_chart_point(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scan: &ContainerScan,
-    loops: &[&'a crate::topology::Loop],
+    surface: &SurfaceGeometry,
+    point: [f64; 3],
+) -> Result<Option<[f64; 2]>, cadmpeg_core::CodecError> {
+    let Some(parameters) =
+        cadmpeg_ir::eval::analytic_surface_parameters(surface, Point3::from(point))
+    else {
+        return Ok(None);
+    };
+    let parameters = parameters.get();
+    let (u, v) = (parameters.u, parameters.v);
+    if !u.is_finite() || !v.is_finite() {
+        return Ok(None);
+    }
+    let Some(projected) =
+        cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+            cadmpeg_ir::eval::decode::surface_point(ctx, surface, u, v),
+        )?)?
+    else {
+        return Ok(None);
+    };
+    let projected = projected.get();
+    let scale = point
+        .into_iter()
+        .chain([projected.x, projected.y, projected.z])
+        .map(f64::abs)
+        .fold(1.0_f64, f64::max);
+    let residual = [
+        point[0] - projected.x,
+        point[1] - projected.y,
+        point[2] - projected.z,
+    ];
+    if residual
+        .into_iter()
+        .map(|value| value * value)
+        .sum::<f64>()
+        .sqrt()
+        > EPS_GEOMETRY_CHART_AGREE * scale
+    {
+        return Ok(None);
+    }
+    Ok(Some([u, v]))
+}
+
+fn oriented_chart_curve(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    curve: &Curve,
+    geometry: &CurveGeometry,
+    points: [[f64; 3]; 2],
+) -> Result<Option<(CurveGeometry, [f64; 2])>, cadmpeg_core::CodecError> {
+    let mut oriented = geometry.clone();
+    let range = match geometry {
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(_)) => {
+            orient_line_edge_carrier(&mut oriented, points)
+        }
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
+            if nurbs.periodic() {
+                None
+            } else {
+                orient_nonperiodic_nurbs_edge_carrier(ctx, &mut oriented, points)?
+            }
+        }
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
+            let Some(range) = curve.parameter_range else {
+                return Ok(None);
+            };
+            orient_periodic_conic_edge_carrier(ctx, &mut oriented, range.endpoints(), points)?
+        }
+        CurveGeometry::Solved(
+            SolvedCurveGeometry::Parabola(_) | SolvedCurveGeometry::Hyperbola(_),
+        ) => orient_nonperiodic_conic_edge_carrier(&mut oriented, points),
+        _ => None,
+    };
+    Ok(range.map(|range| (oriented, range)))
+}
+
+fn push_unwrapped_chart_point(
+    surface: &SurfaceGeometry,
+    polygon: &mut Vec<[f64; 2]>,
+    mut point: [f64; 2],
+) {
+    if surface_has_periodic_u(surface) {
+        if let Some(previous) = polygon.last() {
+            point[0] +=
+                ((previous[0] - point[0]) / std::f64::consts::TAU).round() * std::f64::consts::TAU;
+        }
+    }
+    polygon.push(point);
+}
+
+/// Samples the solved boundary curve geometry into the analytic surface chart.
+///
+/// Periodic charts keep each consecutive sample on the branch nearest the
+/// previous one so loops crossing the stored parameter seam stay continuous.
+fn geometry_sampled_chart_loop_polygon(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    lp: &crate::topology::Loop,
     face: (u32, &SurfaceGeometry),
     incidence: &BTreeMap<HalfEdgeId, &crate::topology::HalfEdgeVertexIncidence>,
     solved_vertices: &BTreeMap<u32, [f64; 3]>,
-    native_pcurves: &NativePcurveCandidates,
-) -> Result<Option<Vec<&'a crate::topology::Loop>>, cadmpeg_core::CodecError> {
-    let mut polygons = Vec::with_capacity(loops.len());
-    for lp in loops {
-        let Some(polygon) = sampled_chart_loop_polygon(
+    evidence: NativeCurveEvidence<'_>,
+) -> Result<Option<Vec<[f64; 2]>>, cadmpeg_core::CodecError> {
+    let surface = face.1;
+    if !matches!(surface, SurfaceGeometry::Solved(_)) {
+        return Ok(None);
+    }
+    let mut polygon = Vec::new();
+    for half_edge in lp.half_edges() {
+        let Some(binding) = incidence.get(half_edge) else {
+            return Ok(None);
+        };
+        let Some(end_vertex) = binding.end_vertex_id else {
+            return Ok(None);
+        };
+        let (Some(start), Some(end)) = (
+            solved_vertices.get(&binding.start_vertex_id.get()).copied(),
+            solved_vertices.get(&end_vertex.get()).copied(),
+        ) else {
+            return Ok(None);
+        };
+        let Some(curve) = evidence.model_curve(half_edge.curve_id) else {
+            return Ok(None);
+        };
+        let geometry = evidence.source_carriers.curve_geometry(curve);
+        let Some((oriented, range)) = oriented_chart_curve(ctx, curve, geometry, [start, end])?
+        else {
+            return Ok(None);
+        };
+        let Some(start_chart) = geometry_chart_point(ctx, surface, start)? else {
+            return Ok(None);
+        };
+        if polygon.is_empty() {
+            polygon.push(start_chart);
+        } else {
+            push_unwrapped_chart_point(surface, &mut polygon, start_chart);
+        }
+        let sample_count = if matches!(
+            oriented,
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
+        ) {
+            1
+        } else {
+            GEOMETRY_CHART_SAMPLE_COUNT
+        };
+        for index in 1..sample_count {
+            let fraction = f64::from(index) / f64::from(sample_count);
+            let parameter = range[0] + fraction * (range[1] - range[0]);
+            let Some(point) =
+                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                    cadmpeg_ir::eval::decode::curve_point(ctx, &oriented, parameter),
+                )?)?
+            else {
+                return Ok(None);
+            };
+            let point = point.get();
+            let Some(chart) = geometry_chart_point(ctx, surface, [point.x, point.y, point.z])?
+            else {
+                return Ok(None);
+            };
+            push_unwrapped_chart_point(surface, &mut polygon, chart);
+        }
+    }
+    Ok(valid_parameter_polygon(&polygon).then_some(polygon))
+}
+
+struct SampledChartFace<'loops, 'input> {
+    loops: &'loops [&'loops crate::topology::Loop],
+    face: (u32, &'input SurfaceGeometry),
+    incidence: &'input BTreeMap<HalfEdgeId, &'input crate::topology::HalfEdgeVertexIncidence>,
+    solved_vertices: &'input BTreeMap<u32, [f64; 3]>,
+    native_pcurves: &'input NativePcurveCandidates,
+    curve_evidence: NativeCurveEvidence<'input>,
+}
+
+fn ordered_sampled_chart_face_loops<'loops>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &ContainerScan,
+    input: &SampledChartFace<'loops, '_>,
+) -> Result<Option<Vec<&'loops crate::topology::Loop>>, cadmpeg_core::CodecError> {
+    let mut polygons = Vec::with_capacity(input.loops.len());
+    for lp in input.loops {
+        let polygon = match sampled_chart_loop_polygon(
             ctx,
             scan,
             lp,
-            face,
-            incidence,
-            solved_vertices,
-            native_pcurves,
-        )?
-        else {
-            return Ok(None);
+            input.face,
+            input.incidence,
+            input.solved_vertices,
+            input.native_pcurves,
+        )? {
+            Some(polygon) => polygon,
+            None => match geometry_sampled_chart_loop_polygon(
+                ctx,
+                lp,
+                input.face,
+                input.incidence,
+                input.solved_vertices,
+                input.curve_evidence,
+            )? {
+                Some(polygon) => polygon,
+                None => return Ok(None),
+            },
         };
         polygons.push(polygon);
     }
     let mut copied_loops = Vec::new();
-    copied_loops.extend_from_slice(loops);
+    copied_loops.extend_from_slice(input.loops);
     Ok(ordered_parameter_face_loops(copied_loops, &polygons))
 }
 
@@ -2393,7 +2588,7 @@ fn disjoint_native_parameter_regions<'a>(
     }
     let mut polygons = Vec::with_capacity(loops.len());
     for lp in loops {
-        let Some(polygon) = native_parameter_loop_polygons(
+        let polygon = if let Some(polygon) = native_parameter_loop_polygons(
             ctx,
             lp,
             face,
@@ -2401,18 +2596,27 @@ fn disjoint_native_parameter_regions<'a>(
             solved_vertices,
             native_pcurves,
             curve_evidence,
-        )?
-        .map(|polygon| polygon.polygon)
-        .or_else(|| {
-            projected_circle_loop_polygon(
-                lp,
-                face,
-                incidence,
-                solved_vertices,
-                native_pcurves,
-                curve_evidence,
-            )
-        }) else {
+        )? {
+            polygon.polygon
+        } else if let Some(polygon) = projected_circle_loop_polygon(
+            lp,
+            face,
+            incidence,
+            solved_vertices,
+            native_pcurves,
+            curve_evidence,
+        ) {
+            polygon
+        } else if let Some(polygon) = geometry_sampled_chart_loop_polygon(
+            ctx,
+            lp,
+            face,
+            incidence,
+            solved_vertices,
+            curve_evidence,
+        )? {
+            polygon
+        } else {
             return Ok(None);
         };
         if !valid_parameter_polygon(&polygon) || !regions::simple_polygon(&polygon) {
@@ -3868,11 +4072,14 @@ pub(in super::super) fn transfer_native_brep(
             ordered_sampled_chart_face_loops(
                 ctx,
                 scan,
-                loops,
-                (face_id, source_carriers.surface_geometry(surface)),
-                &incidence,
-                solved_vertices,
-                &native_pcurves,
+                &SampledChartFace {
+                    loops,
+                    face: (face_id, source_carriers.surface_geometry(surface)),
+                    incidence: &incidence,
+                    solved_vertices,
+                    native_pcurves: &native_pcurves,
+                    curve_evidence,
+                },
             )?
         };
         if let Some(ordered) = ordered {

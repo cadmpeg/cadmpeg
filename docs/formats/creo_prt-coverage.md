@@ -205,9 +205,15 @@ that gate.
   circular loops on one plane additionally require a common center, distinct
   radii, and antipodal endpoints so radius order proves outer versus inner;
   line-only and ambiguous circular loops remain native.
-- A non-planar face whose loops have simple native parameter polygons with
+- A non-planar face whose loops have simple parameter polygons with
   pairwise disjoint parameter bounds splits into one region per loop.
-  Overlapping, nested, or non-simple parameter polygons remain native.
+  Overlapping, nested, or non-simple parameter polygons remain native. When a
+  loop has no native pcurve or stored two-chart path, each solved curve carrier
+  is sampled at 24 uniform stations (lines use endpoints), mapped onto the
+  analytic surface chart within `1e-6` relative residual, and unwrapped across
+  a periodic U seam before the same simple-polygon and disjoint-bound rules.
+  Synthetic tests cover disconnected cylinder regions across the stored seam.
+  An off-surface station leaves the face native.
 - Legacy ASCII neutral body transfer requires one admitted component when body
   metadata does not resolve multi-quilt ownership. Ambiguous multi-component
   sets remain native until their body assignment is decoded.
