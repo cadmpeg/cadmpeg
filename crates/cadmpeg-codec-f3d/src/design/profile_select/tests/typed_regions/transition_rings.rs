@@ -127,19 +127,19 @@ fn bind_form(
     picks: &[u64],
 ) -> Bound {
     let work = ProfileGeometryWork::new();
-    bind_with_work(&work, form, segments, loops, stored, Some(picks))
+    bind_with_work(&work, form, segments, loops, stored, (Some(picks), false))
 }
 
 /// [`bind_form`] with the work budget that the profiles of the design share.
-/// Without `picks` the scope has no selection group, and the state after the
-/// Extrude has the cap of [`CAPPED_PART`].
+/// Without `picks` the scope has no selection group. When `capped`, the state
+/// after the Extrude has the cap of [`CAPPED_PART`].
 fn bind_with_work(
     work: &ProfileGeometryWork,
     form: Form,
     segments: &[Segment],
     loops: &[&[Segment]],
     stored: Stored<'_>,
-    picks: Option<&[u64]>,
+    (picks, capped): (Option<&[u64]>, bool),
 ) -> Bound {
     let placements = [placement()];
     let sketch_id = neutral_sketch_id(&placements[0]);
@@ -227,7 +227,7 @@ fn bind_with_work(
     } else {
         (Vec::new(), Vec::new())
     };
-    let histories = if picks.is_none() {
+    let histories = if capped {
         scope
             .try_edit(|draft| {
                 draft.frame_length = 124;
@@ -455,7 +455,7 @@ fn a_closed_ring_replaces_the_whole_loop_without_shared_work() {
         &segments,
         &[&RECTANGLE],
         &[(0, false, &LEFT_PART)],
-        Some(&[]),
+        (Some(&[]), false),
     );
     assert!(matches!(
         bound.regions(),
@@ -478,7 +478,7 @@ fn a_ring_that_reaches_its_own_cap_keeps_the_regions_of_the_transition() {
         &segments,
         &[&RECTANGLE],
         PART_TWICE,
-        Some(&[]),
+        (Some(&[]), false),
     );
     let ProfileRef::Planar(PlanarProfileRef::SketchProfiles { profiles, .. }) = &bound.profile
     else {
@@ -513,13 +513,46 @@ fn a_closed_ring_comes_before_the_cap_of_the_state_after_it() {
         &CAPPED_PART,
         &[&CAPPED_PART[..4]],
         PART_TWICE,
-        None,
+        (None, true),
     );
     assert!(matches!(
         bound.regions(),
         [SketchProfileRegion::Trimmed { .. }]
     ));
     assert!(bound.losses.is_empty(), "{:?}", bound.losses);
+}
+
+/// A lost curve keeps the ring of the picked part open. The cap of the state
+/// after the Extrude selects a part when nothing shows other regions. When a
+/// group shows a whole loop that the ring contradicts, the pick stays native.
+#[test]
+fn a_ring_that_contradicts_the_transition_takes_no_cap() {
+    let lost = 301;
+    let mut members = LEFT_PART.to_vec();
+    members.push((lost, [1, 1]));
+    for (picks, by_cap) in [(None, true), (Some(&[] as &[u64]), false)] {
+        let work = ProfileGeometryWork::new();
+        let bound = bind_with_work(
+            &work,
+            Form::Counted,
+            &CAPPED_PART,
+            &[&CAPPED_PART[..4]],
+            &[(0, false, &members)],
+            (picks, true),
+        );
+        assert_eq!(
+            bound.holds(F3dLossCode::FeatureProfileAfterStateCapAssumed),
+            by_cap,
+            "{:?}",
+            bound.losses
+        );
+        assert_eq!(
+            bound.holds(F3dLossCode::FeatureProfileRegionUnresolved),
+            !by_cap,
+            "{:?}",
+            bound.losses
+        );
+    }
 }
 
 /// The Sketch lost the divider, and the loop holds every other stored curve.
