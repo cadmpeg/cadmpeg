@@ -2257,10 +2257,7 @@ mod tests {
                 .find(|metadata| metadata.face == face)
                 .expect("the face has its sidedness record");
             sidedness.carrier_flipped = true;
-            sidedness.native_sense = match sense {
-                Sense::Forward => Sense::Reversed,
-                Sense::Reversed => Sense::Forward,
-            };
+            sidedness.native_sense = sense.reversed();
         }
         let mut output = Vec::new();
         write_new(

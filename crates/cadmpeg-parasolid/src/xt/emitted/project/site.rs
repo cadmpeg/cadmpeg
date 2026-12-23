@@ -169,10 +169,7 @@ fn orient_edges_along_fitted_curves(
     }
     for coedge in &mut brep.coedges {
         if reversed.contains(&coedge.edge) {
-            coedge.sense = match coedge.sense {
-                Sense::Forward => Sense::Reversed,
-                Sense::Reversed => Sense::Forward,
-            };
+            coedge.sense = coedge.sense.reversed();
         }
     }
 }
