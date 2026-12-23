@@ -459,7 +459,7 @@ pub(crate) enum F3dLossCode {
     /// modern body maps are all empty beside a flagged `Base Feature` frame.
     FlaggedBaseFeatureBodySelected,
     ReferenceImageFlagAssumed,
-    /// A Decal placement record is read in a layout that no type version of the record states.
+    /// A Decal placement record is read in another layout than that of its type version `7`.
     DecalPlacementLayoutAssumed,
     /// A Decal placement record stores a normal outside the direction of `U x V` and its opposite.
     DecalPlacementNormalAssumed,

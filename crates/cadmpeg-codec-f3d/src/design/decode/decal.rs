@@ -635,14 +635,14 @@ pub(crate) mod tests {
     fn decal_placement_record_states_the_frame_for_every_scope_code() {
         for (scope_layout, layout, assumed) in [
             (DesignDecalScopeLayout::Compact, [1, 1, 4], false),
-            (DesignDecalScopeLayout::Compact, [0, 1, 4], false),
+            (DesignDecalScopeLayout::Compact, [0, 1, 4], true),
             (DesignDecalScopeLayout::Compact, [0, 0, 4], true),
             (DesignDecalScopeLayout::Compact, [1, 0, 4], true),
             (DesignDecalScopeLayout::Compact, [1, 1, 5], true),
             (DesignDecalScopeLayout::Compact, [1, 0, 5], true),
-            (DesignDecalScopeLayout::TypedCompact, [0, 0, 4], false),
-            (DesignDecalScopeLayout::TypedCompact, [0, 1, 4], false),
-            (DesignDecalScopeLayout::TypedExtended, [0, 1, 4], false),
+            (DesignDecalScopeLayout::TypedCompact, [0, 0, 4], true),
+            (DesignDecalScopeLayout::TypedCompact, [0, 1, 4], true),
+            (DesignDecalScopeLayout::TypedExtended, [0, 1, 4], true),
             (DesignDecalScopeLayout::TypedCompact, [1, 1, 4], true),
             (DesignDecalScopeLayout::TypedCompact, [1, 1, 5], true),
         ] {

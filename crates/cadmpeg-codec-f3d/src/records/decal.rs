@@ -82,14 +82,9 @@ impl DesignDecalPlacement {
         ]
     }
 
-    /// Whether a type version stores this layout with references of this form.
+    /// Whether type version `7` stores this layout with references of this form.
     fn has_stated_layout(&self, typed: bool) -> bool {
-        match self.layout() {
-            [0, 1, 4] => true,
-            [0, 0, 4] => typed,
-            [1, 1, 4] => !typed,
-            _ => false,
-        }
+        !typed && self.layout() == [1, 1, 4]
     }
 
     /// Admit a frame that precedes the image-asset record at `asset_byte_offset`.
@@ -379,7 +374,7 @@ impl DesignDecalImage {
     pub(crate) fn scope_byte_offset(&self) -> u64 {
         self.scope.offset
     }
-    /// Whether no type version stores the layout of the placement record.
+    /// Whether the placement record has another layout than type version `7`.
     pub(crate) fn placement_layout_is_assumed(&self) -> bool {
         self.placement
             .as_ref()
