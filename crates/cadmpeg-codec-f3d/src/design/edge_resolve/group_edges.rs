@@ -710,13 +710,21 @@ fn two_clause_selection(
         .iter()
         .map(|member| member.map(|(_, slot)| slot))
         .collect::<Vec<_>>();
+    let mut seen = BTreeSet::new();
     let mut slots = Vec::new();
-    if member_slots.iter().all(Option::is_some) {
-        for slot in member_slots.iter().flatten() {
-            if !slots.contains(slot) {
-                slots.push(*slot);
-            }
+    let mut member_evidence = Vec::with_capacity(member_slots.len());
+    for slot in &member_slots {
+        let repeated = slot.is_some_and(|slot| !seen.insert(slot));
+        member_evidence.push(repeated.then_some(DesignMemberEvidence::Alias));
+        if !repeated {
+            slots.extend(*slot);
         }
+    }
+    if member_slots.iter().any(Option::is_none) {
+        slots.clear();
+    }
+    if member_evidence.iter().all(Option::is_none) {
+        member_evidence.clear();
     }
     Some(DesignGroupSelection {
         entity: DesignGroupEntity::Edge,
@@ -724,7 +732,7 @@ fn two_clause_selection(
         member_slots,
         slots,
         inferred: false,
-        member_evidence: Vec::new(),
+        member_evidence,
     })
 }
 

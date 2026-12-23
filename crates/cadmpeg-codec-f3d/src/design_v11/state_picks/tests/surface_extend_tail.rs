@@ -103,3 +103,81 @@ fn a_reloaded_extension_keeps_the_edge_of_the_tail() {
         assert_eq!(picks.as_slice()[0].resolved, resolved);
     }
 }
+
+/// The stored selection of a group with one edge of the tail alone does not
+/// change the edges and the assumptions of the other members.
+#[test]
+fn a_tail_edge_leaves_the_assumption_of_a_side_neighbor_to_its_member() {
+    use super::super::{EntityKind, ExpectedKind, OperandSlots};
+    use crate::records::identity::Located;
+
+    let source = decoded_with_the_tail_alone(DesignFeatureKind::SurfaceExtend);
+    let mut tail = source.operand;
+    tail.recipe_state_id = Some(1);
+    assert!(crate::design::edge_resolve::bind_two_clause_edge(
+        &mut tail, 31
+    ));
+    let stream = crate::ids::native_stream(&tail.id).unwrap().to_owned();
+    let scope = tail.scope_record_index;
+    let member = |record: u32| {
+        let mut stored = json::to_value(super::fillet_evidence::side_neighbor_operand()).unwrap();
+        stored["id"] = format!("{stream}:design-edge-operand#{record}").into();
+        stored["scope_record_index"] = scope.into();
+        stored["record_index"] = record.into();
+        stored["recipe_record_index"] = (record + 3).into();
+        stored["next_record_index"] = (record + 4).into();
+        let mut operand: crate::records::topology::edge_identity::DesignEdgeOperand =
+            json::from_value(stored).unwrap();
+        operand.recipe_state_id = Some(1);
+        operand
+    };
+    let mut proven = member(601);
+    proven.resolved_edge_slot = Some(11);
+    let assumed = member(701);
+    let mut group = source.group;
+    let listed = [601, 701, tail.record_index()]
+        .into_iter()
+        .zip([1026, 1037, 1048])
+        .map(|(value, offset)| Located { value, offset })
+        .collect();
+    group.try_set_members(listed).unwrap();
+    let expected = [
+        (601, 11, false),
+        (701, 10, true),
+        (tail.record_index(), 31, false),
+    ];
+    let mut groups = [group];
+    let operands = vec![proven, assumed, tail];
+    bind(
+        &mut groups,
+        &BindInputs {
+            scopes: std::slice::from_ref(&source.scope),
+            histories: &[],
+            scope_histories: &HashMap::new(),
+            selected: &HashMap::new(),
+            operands: &operands,
+            identities: &[],
+            equal_radius_blend_groups: &std::collections::HashSet::new(),
+        },
+        &mut Vec::new(),
+    );
+    let mut records = Records::default();
+    records.design_construction_operand_groups.extend(groups);
+    records.design_edge_operands = operands;
+    let mut losses = Vec::new();
+    let slots = OperandSlots::new(&records, &HashMap::new(), &mut losses);
+    for (record, edge, inferred) in expected {
+        assert!(
+            matches!(
+                slots.resolve((stream.as_str(), scope, record), ExpectedKind::Edge),
+                Some((EntityKind::Edge, found, assumed)) if found == [edge] && assumed == inferred
+            ),
+            "{record}"
+        );
+    }
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        F3dLossCode::HistoricalEdgeSelectionSideNeighborAssumed.kind()
+    );
+}

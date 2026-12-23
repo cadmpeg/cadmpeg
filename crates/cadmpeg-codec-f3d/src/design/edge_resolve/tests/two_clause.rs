@@ -6,7 +6,7 @@ use crate::design::edge_resolve::bind_two_clause_edge;
 use crate::design::edge_resolve::group_edges::{bind, BindInputs};
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::construction::{
-    DesignConstructionOperandGroup, DesignGroupSelection,
+    DesignConstructionOperandGroup, DesignGroupSelection, DesignMemberEvidence,
 };
 use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::test_support::two_clause_edge_recipe::decoded_with_the_tail_alone;
@@ -91,6 +91,10 @@ fn a_group_stores_the_edges_that_only_the_tail_selects() {
     let repeated = selection_of(&[(Some(17), None, 4), (Some(17), None, 4)]).unwrap();
     assert_eq!(repeated.member_slots, [Some(17), Some(17)]);
     assert_eq!(repeated.slots, [17]);
+    assert_eq!(
+        repeated.member_evidence,
+        [None, Some(DesignMemberEvidence::Alias)]
+    );
 }
 
 /// A member with an edge of another rule, in this or another state, and a
