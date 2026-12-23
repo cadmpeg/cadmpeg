@@ -157,6 +157,13 @@ pub(in crate::feature) fn read(
         if counts.listed == 0 {
             return Err(NativeReason::VariableEmptyEdge);
         }
+        if !matches!(
+            get(*edge).map(|p| &p.kind),
+            Some(PmDcFeaturePropertyKind::EdgeItem { index_references, .. })
+                if index_references.values().len() == 1
+        ) {
+            return Err(NativeReason::ChainOrder);
+        }
         let Some(PmDcFeaturePropertyKind::FilletStations { items, extra }) =
             get(*stations).map(|p| &p.kind)
         else {
@@ -291,7 +298,10 @@ mod tests {
     }
 
     fn edge_item(selectors: Vec<u32>) -> PmDcFeatureProperty {
-        let metadata = (!selectors.is_empty()).then_some(PmDcListMetadata::U32([1, 0]));
+        let metadata = (!selectors.is_empty()).then_some(PmDcListMetadata::U32([
+            u32::try_from(selectors.len()).expect("selector count"),
+            0,
+        ]));
         test_property(
             7,
             PmDcFeaturePropertyKind::EdgeItem {
@@ -444,6 +454,10 @@ mod tests {
         );
         assert_eq!(
             refusal(edge_collection(&[8, 8])),
+            Some(NativeReason::ChainOrder)
+        );
+        assert_eq!(
+            refusal(edge_item(vec![9, 10])),
             Some(NativeReason::ChainOrder)
         );
         for slot in [0, 10] {

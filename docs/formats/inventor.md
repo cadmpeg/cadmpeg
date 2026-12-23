@@ -1379,7 +1379,7 @@ three references after its content header: work point, radius parameter,
 and edge item. The work point uses internal centimetres. The radius is zero
 or a positive length, at least one station of a set has a positive radius, and
 each radius keeps its parameter binding. The set edge collection has one edge
-item, which lists a selector, and the station edge item must equal it. A set
+item, which lists one selector, and the station edge item must equal it. A set
 with several edges is refused because chain order is not proved. One station,
 an invalid list count, and unresolved operands also retain the feature
 natively with the operand refusal reason.
