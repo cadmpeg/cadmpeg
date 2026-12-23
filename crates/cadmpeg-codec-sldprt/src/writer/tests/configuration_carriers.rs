@@ -22,16 +22,14 @@ use crate::test_support::ir::translate_model_x;
 use crate::test_support::native::sldprt_native;
 use crate::test_support::native::update_sldprt_native;
 use crate::test_support::parasolid::closed_cylinder_body;
-use crate::test_support::parasolid::entity51;
-use crate::test_support::parasolid::entity53_color;
 use crate::test_support::parasolid::face_color_definition;
 use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::owned_triangle_with_kind;
 use crate::test_support::parasolid::parasolid_with_body;
+use crate::test_support::parasolid::record_face_color;
 use crate::test_support::parasolid::sphere_patch_body;
 use crate::test_support::parasolid::triangle_body;
 use crate::test_support::parasolid::triangle_sheet;
-use crate::test_support::parasolid::FACE_COLOR_DEFINITION_ID;
 use crate::SldprtCodec;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
@@ -902,13 +900,7 @@ fn semantic_writer_preserves_face_appearance() {
     let mut body_nodes = triangle_sheet(&[owned_triangle(0, 700, 0.0)]);
     face_color_definition(&mut body_nodes);
 
-    body_nodes.record(&entity51(
-        1,
-        700,
-        FACE_COLOR_DEFINITION_ID,
-        &[10, 0, 0, 0, 0, 900],
-    ));
-    body_nodes.record(&entity53_color(900, [0.25, 0.5, 0.75]));
+    record_face_color(&mut body_nodes, 700, 10, 900, [0.25, 0.5, 0.75]);
 
     let body = body_nodes.stream_body();
     let decoded = SldprtCodec

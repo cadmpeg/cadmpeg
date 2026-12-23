@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{charges, ctx, occurrence, placed, reference, tree, tree_with, IDENTITY, ROTATED};
+use super::{charges, ctx, occurrence, placed, project_of, reference, tree, IDENTITY, ROTATED};
 use crate::assembly::{placement, project};
 use crate::loss::SldprtLossCode;
 
@@ -40,8 +40,7 @@ fn a_placement_with_a_projective_column_or_a_bad_count_is_refused() {
 #[test]
 fn a_mirrored_placement_is_omitted_and_reported_as_mirrored() {
     let mirrored = "-1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1";
-    let projection =
-        project(&ctx(), &tree_with(&reference("4", "8", mirrored), "")).expect("project");
+    let projection = project_of(&reference("4", "8", mirrored), "");
     assert!(projection
         .occurrences()
         .iter()
@@ -63,7 +62,7 @@ fn an_instance_without_a_valid_placement_is_given_up_by_its_occurrence_id() {
             .to_owned(),
     ]
     .concat();
-    let projection = project(&ctx(), &tree_with(&references, "")).expect("project");
+    let projection = project_of(&references, "");
     assert!(placed(&projection, "sldprt:assembly:occurrence#4"));
     assert!(charges(&projection, "sldprt:assembly:occurrence#4").is_empty());
     for id in [

@@ -2,7 +2,6 @@
 //! Display-list descriptor probing: where a face header places its table,
 //! what ends a table sequence, and what a recognised table refuses.
 
-use super::framed_surface_reference;
 use super::persistent_identity;
 use super::table;
 use crate::container::{Block, BlockName, PayloadFamily, Section};
@@ -20,6 +19,7 @@ use crate::tessellation::ReusedTagVerdict;
 use crate::tessellation::CLASS_MARKER;
 use crate::test_support::container::make_block;
 use crate::test_support::container::sldprt_with_body;
+use crate::test_support::cstring;
 use crate::test_support::parasolid::triangle_body;
 use crate::test_support::tessellation::class_with_sources;
 use crate::test_support::tessellation::descriptor;
@@ -466,7 +466,7 @@ fn no_tag_bytes_leave_no_reused_tag() {
 fn single_reused_tag_before_a_known_table_admits() {
     let payload = two_face_payload(
         &reused_tag_block(0x8001, 1, 1),
-        &framed_surface_reference("moPlaneSurfIdRep_c,7,3,"),
+        &cstring("moPlaneSurfIdRep_c,7,3,"),
     );
     let faces = display_faces_of(&payload);
     assert_eq!(faces.len(), 2);
@@ -485,7 +485,7 @@ fn single_reused_tag_before_a_known_table_admits() {
 fn conflicting_reused_tags_withhold_the_join() {
     let mut gap = reused_tag_block(0x8001, 1, 1);
     gap.extend(reused_tag_block(0x8002, 1, 1));
-    let payload = two_face_payload(&gap, &framed_surface_reference("moPlaneSurfIdRep_c,7,3,"));
+    let payload = two_face_payload(&gap, &cstring("moPlaneSurfIdRep_c,7,3,"));
     let faces = display_faces_of(&payload);
     assert_eq!(faces.len(), 2);
     let classes = class_intervals(&payload);

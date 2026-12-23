@@ -91,12 +91,7 @@ fn loft_parsed(
         ],
     );
     let (ir, read) = super::state_zero::read_fixture_for(ir);
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let record = |name: &str| {
         native
             .feature_histories

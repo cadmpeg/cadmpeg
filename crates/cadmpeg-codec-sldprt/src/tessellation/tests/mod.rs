@@ -652,13 +652,6 @@ fn persistent_identity(source: u32, local: u32, trailing_fields: &[u32]) -> Pers
     }
 }
 
-fn framed_surface_reference(text: &str) -> Vec<u8> {
-    let units = text.encode_utf16().collect::<Vec<_>>();
-    let mut payload = vec![0xff, 0xfe, 0xff, units.len().try_into().unwrap()];
-    payload.extend(units.into_iter().flat_map(u16::to_le_bytes));
-    payload
-}
-
 #[test]
 fn persistent_surface_identity_requires_agreeing_duplicates() {
     let face = DisplayFace {

@@ -5,6 +5,7 @@ use super::{annotations, parse, Archive, FeaturePath};
 use crate::brep::feature_source::FeatureSourceId;
 use crate::brep::PersistentFaceIdentity;
 use crate::swift::{project, Entity, Reference, ROOT_CLASS};
+use crate::test_support::cstring;
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::ids::{FaceId, PmiId};
 use cadmpeg_ir::pmi::{
@@ -29,25 +30,11 @@ fn declaration(class: &str) -> Vec<u8> {
     bytes
 }
 
-fn framed(text: &str) -> Vec<u8> {
-    let units = text.encode_utf16().collect::<Vec<_>>();
-    let mut bytes = vec![
-        0xff,
-        0xfe,
-        0xff,
-        u8::try_from(units.len()).expect("short text"),
-    ];
-    for unit in units {
-        bytes.extend_from_slice(&unit.to_le_bytes());
-    }
-    bytes
-}
-
 /// A name object (`moNodeName_c` tag and string) followed by the named-object
 /// header with its object ID at +8.
 fn name(text: &str, id: u32) -> Vec<u8> {
     let mut bytes = 0x8003u16.to_le_bytes().to_vec();
-    bytes.extend(framed(text));
+    bytes.extend(cstring(text));
     bytes.extend_from_slice(&1u32.to_le_bytes());
     bytes.extend_from_slice(&[0, 0, 0, 0x40]);
     bytes.extend_from_slice(&id.to_le_bytes());
@@ -113,16 +100,16 @@ fn gtol(first: bool, display: &Gtol<'_>) -> Vec<u8> {
     }
     for (symbol, tolerance, labels) in display.rows {
         bytes.extend_from_slice(&[0; 6]);
-        bytes.extend(framed(symbol));
-        bytes.extend(framed(tolerance));
+        bytes.extend(cstring(symbol));
+        bytes.extend(cstring(tolerance));
         for label in *labels {
             bytes.extend_from_slice(&[0; 4]);
-            bytes.extend(framed(label));
+            bytes.extend(cstring(label));
         }
     }
     bytes.extend_from_slice(&[0; 8]);
     for text in ["", "", "<Gtol>", display.note] {
-        bytes.extend(framed(text));
+        bytes.extend(cstring(text));
     }
     bytes.extend_from_slice(&[0; 18]);
     bytes
@@ -140,7 +127,7 @@ impl Image<'_> {
         let mut bytes = SCHEMA_VERSION.to_le_bytes().to_vec();
         bytes.extend(declaration("moSwiftSchema_c"));
         bytes.extend(declaration("moNodeName_c"));
-        bytes.extend(framed("Scheme2"));
+        bytes.extend(cstring("Scheme2"));
         bytes.extend_from_slice(&[0; 12]);
         bytes.extend(declaration("moDetailFolder_c"));
         bytes.extend(name("Detail Folder2", NO_ID));

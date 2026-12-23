@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    ctx, decoded_without_a_model, definition, owned, placed, reference, tree, tree_with, IDENTITY,
+    ctx, decoded_without_a_model, definition, owned, placed, project_of, reference, tree, IDENTITY,
     SHIFTED_X,
 };
 use crate::assembly::project;
@@ -84,8 +84,7 @@ fn subassembly_without_a_file_entry_reports_its_document_identity_unread() {
         r#"<swModel id="5">{}</swModel>"#,
         reference("7", "8", IDENTITY)
     );
-    let unreferenced =
-        project(&ctx(), &tree_with(&reference("4", "5", IDENTITY), &models)).unwrap();
+    let unreferenced = project_of(&reference("4", "5", IDENTITY), &models);
     assert_link_unread(&unreferenced, "`sldprt:assembly:model#5`");
 }
 
@@ -100,7 +99,7 @@ fn two_instances_of_one_subassembly_share_one_link_and_one_loss() {
         reference("10", "5", SHIFTED_X),
     ]
     .concat();
-    let projection = project(&ctx(), &tree_with(&references, &models)).unwrap();
+    let projection = project_of(&references, &models);
     assert_eq!(projection.links.len(), 1);
     assert_eq!(projection.links[0].id, "sldprt:assembly:link#5");
     assert_eq!(
@@ -115,7 +114,7 @@ fn two_instances_of_one_subassembly_share_one_link_and_one_loss() {
 
 #[test]
 fn the_root_definition_records_no_document_link() {
-    let projection = project(&ctx(), &tree_with(&reference("4", "8", IDENTITY), "")).unwrap();
+    let projection = project_of(&reference("4", "8", IDENTITY), "");
     assert!(projection.links.is_empty());
     assert!(losses_of(&projection, SldprtLossCode::AssemblyDocumentLinkNative).is_empty());
     assert!(losses_of(&projection, SldprtLossCode::AssemblyDocumentLinkUnread).is_empty());
@@ -181,7 +180,7 @@ fn a_mirrored_subassembly_keeps_its_link_and_its_child_occurrences() {
         r#"<swModel id="5" swConfigurationName="Default" swFileRef="6">{}</swModel>"#,
         reference("7", "8", IDENTITY)
     );
-    let projection = project(&ctx(), &tree_with(&reference("4", "5", mirrored), &models)).unwrap();
+    let projection = project_of(&reference("4", "5", mirrored), &models);
     assert!(!placed(&projection, "sldprt:assembly:occurrence#4"));
     assert!(projection
         .occurrences()

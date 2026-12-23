@@ -1,7 +1,5 @@
 use super::super::dimension::tail_displays;
-use std::collections::HashMap;
-
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::read_with;
 
 use super::super::helix::{
     helix_flag, helix_table, skip_helix_zeros, HELIX_RECORD_HEAD, HELIX_TABLE_MARK,
@@ -14,12 +12,10 @@ fn read<T>(
     version: u32,
     action: impl FnOnce(&mut Reader<'_>) -> Result<T, Stop>,
 ) -> (Result<T, Stop>, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
-    let result = action(&mut reader);
-    (result, reader.p)
+    read_with(bytes, Some(version), |reader| {
+        let result = action(reader);
+        (result, reader.p)
+    })
 }
 
 /// One range record: the head, the count and `count` f64 values.

@@ -2,9 +2,10 @@
 
 use super::super::dimension::{dimtol, displaydim, featdimhandle};
 use super::super::ppdd;
-use crate::carchive::reader::{Reader, Stop};
+use crate::carchive::reader::Stop;
 use crate::test_support::carchive::read_object;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::read_with;
+use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -235,24 +236,20 @@ fn a_class_tag_lookalike_before_the_placement_block_of_a_feature_dimension_takes
     bytes.extend([0x22; 20]);
     let placement = bytes.len();
     bytes.extend(feature_dimension_placement());
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let known = HashMap::from([(1, Arc::<str>::from("moNodeName_c"))]);
-    let mut reader = Reader::new(&ctx, &bytes, 0, known, 9, Some(10000));
-    assert!(ppdd(&mut reader).is_ok());
-    assert_eq!(reader.p, bytes.len());
-    assert_eq!(reader.counter, 9);
-    assert!(placement < reader.p);
+    read_with_classes(&bytes, known, 9, Some(10000), |reader| {
+        assert!(ppdd(reader).is_ok());
+        assert_eq!(reader.p, bytes.len());
+        assert_eq!(reader.counter, 9);
+        assert!(placement < reader.p);
+    });
 }
 
 /// Runs `late_unit_words_end` over `bytes`.
 fn late_end(bytes: &[u8]) -> Option<usize> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let reader = crate::test_support::carchive::reader_over(&ctx, bytes);
-    super::super::dimension::late_unit_words_end(&reader)
+    read_with(bytes, None, |reader| {
+        super::super::dimension::late_unit_words_end(reader)
+    })
 }
 
 /// `zeros` zero bytes, the three u16 `words`, ten zero bytes and an empty `CString`.

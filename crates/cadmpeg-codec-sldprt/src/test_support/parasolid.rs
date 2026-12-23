@@ -319,6 +319,24 @@ pub(crate) fn face_color_definition(nodes: &mut XtNodes) {
     nodes.record(&key).record(&definition);
 }
 
+/// Records on `nodes` a color attribute of face `face` whose slots are `first_slot`, four zeros and
+/// `attr`, then the color record `attr` of `rgb`.
+pub(crate) fn record_face_color(
+    nodes: &mut XtNodes,
+    face: u16,
+    first_slot: u16,
+    attr: u16,
+    rgb: [f64; 3],
+) {
+    nodes.record(&entity51(
+        1,
+        face,
+        FACE_COLOR_DEFINITION_ID,
+        &[first_slot, 0, 0, 0, 0, attr],
+    ));
+    nodes.record(&entity53_color(attr, rgb));
+}
+
 pub(crate) fn entity51(flags: u32, attr: u16, disc: u16, slots: &[u16]) -> Vec<u8> {
     let slot_count = match u8::try_from(flags).expect("flags fit u8") {
         flo @ 1..=0x20 => 5 + usize::from(flo),

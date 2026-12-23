@@ -3,6 +3,7 @@
 //! walker, and its `KeyWords` and class map take the native form.
 
 use super::{ids, skeleton, Body, Facts, Numbering};
+use crate::test_support::cstring;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 fn streams(bodies: usize) -> Vec<(String, Vec<u8>)> {
@@ -511,13 +512,6 @@ fn a_sheet_body_takes_the_surface_body_class() {
         .expect("walk")
         .expect("the walk runs");
     assert_eq!(walk.status, crate::carchive::Status::End);
-}
-
-/// The `CString` holding `text`.
-fn cstring(text: &str) -> Vec<u8> {
-    let mut needle = vec![0xff, 0xfe, 0xff, u8::try_from(text.len()).expect("short")];
-    needle.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
-    needle
 }
 
 /// The offset of the first `CString` holding `text` in `bytes`.

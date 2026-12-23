@@ -3,6 +3,7 @@
 use super::{ctx, decoded_without_a_model, named_block, synthetic_scan, tree};
 use crate::assembly::{read, TREE_SECTION};
 use crate::loss::SldprtLossCode;
+use crate::test_support::cstring;
 
 /// A one-mate list: a coincident mate between one face of the instance `Sub-1`
 /// and one face of `Sub-2`, in the `sides` order. `count` is the stored operand
@@ -14,16 +15,11 @@ fn face_mate_list(count: u8, sides: &[(&str, &[&str])]) -> Vec<u8> {
 /// A one-mate list of the mate class `class` with the alignment word
 /// `alignment`, between the faces of `sides`.
 fn mate_list(class: &str, alignment: u16, count: u8, sides: &[(&str, &[&str])]) -> Vec<u8> {
-    let framed = |text: &str| {
-        let mut bytes = vec![0xff, 0xfe, 0xff, u8::try_from(text.len()).expect("short")];
-        bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
-        bytes
-    };
     let mut bytes = vec![0xc8, 0, 0, 0, 1, 0, 0xff, 0xff, 1, 0];
     bytes.extend(u16::try_from(class.len()).expect("short").to_le_bytes());
     bytes.extend(class.as_bytes());
     bytes.extend([0x06, 0x80]);
-    bytes.extend(framed("Coincident1"));
+    bytes.extend(cstring("Coincident1"));
     let mut tail = [0; 163];
     tail[7] = 0x40;
     tail[8] = 30;
@@ -42,7 +38,7 @@ fn mate_list(class: &str, alignment: u16, count: u8, sides: &[(&str, &[&str])]) 
         bytes.extend([0; 16]);
         for text in *texts {
             bytes.extend([0x42, 0x80]);
-            bytes.extend(framed(text));
+            bytes.extend(cstring(text));
         }
     }
     bytes

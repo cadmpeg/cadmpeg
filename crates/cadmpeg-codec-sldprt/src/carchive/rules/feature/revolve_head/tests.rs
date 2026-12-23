@@ -1,8 +1,6 @@
 use super::axis_list_after_text;
-use crate::carchive::reader::Reader;
 use crate::test_support::carchive::declaration;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use std::collections::HashMap;
+use crate::test_support::carchive::read_with;
 
 /// `lead` bytes of values, a Unicode `CString` of `text`, `gap` zero bytes and `next`.
 fn head(lead: usize, text: &str, gap: usize, next: &[u8]) -> Vec<u8> {
@@ -17,13 +15,11 @@ fn head(lead: usize, text: &str, gap: usize, next: &[u8]) -> Vec<u8> {
 }
 
 fn list_at(bytes: &[u8]) -> Option<usize> {
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    let at = axis_list_after_text(&mut reader).expect("the head reads");
-    assert_eq!(reader.p, 0);
-    at
+    read_with(bytes, None, |reader| {
+        let at = axis_list_after_text(reader).expect("the head reads");
+        assert_eq!(reader.p, 0);
+        at
+    })
 }
 
 #[test]

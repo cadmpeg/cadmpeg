@@ -1,8 +1,7 @@
 //! Byte-level tests of a mark record's word and GUID form.
 
 use super::{word_guid_at, WORD_GUID_LEAD};
-use crate::test_support::carchive::reader_over;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::read_with;
 
 /// u16 `0`, `word`, `zeros` zero bytes and an empty GUID `CString`.
 fn form(word: u32, zeros: usize) -> Vec<u8> {
@@ -14,10 +13,7 @@ fn form(word: u32, zeros: usize) -> Vec<u8> {
 }
 
 fn word_of(bytes: &[u8]) -> Option<u32> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    word_guid_at(&reader_over(&ctx, bytes), 0)
+    read_with(bytes, None, |reader| word_guid_at(reader, 0))
 }
 
 #[test]

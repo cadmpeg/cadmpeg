@@ -1,11 +1,11 @@
 //! A fillet's radius object and the favourite handle of its display, in files below `swVersion` 10000.
 
-use crate::carchive::reader::{Reader, Stop};
+use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::edgeradius;
+use crate::test_support::carchive::read_with_classes;
 use crate::test_support::carchive::{
     favourite_handle_end_in, favourite_handle_head, flange_display,
 };
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -30,13 +30,11 @@ fn radius_object(zeros: usize, one: u8) -> Vec<u8> {
 
 /// Reads the radius object at the start of `bytes` in a file of `version`; returns the result and the position.
 fn read_radius(bytes: &[u8], version: u32) -> (Result<(), Stop>, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let known = HashMap::from([(OBLIST_INDEX, Arc::<str>::from("suObList"))]);
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 9, Some(version));
-    let result = edgeradius(&mut reader).map(|_| ());
-    (result, reader.p)
+    read_with_classes(bytes, known, 9, Some(version), |reader| {
+        let result = edgeradius(reader).map(|_| ());
+        (result, reader.p)
+    })
 }
 
 #[test]

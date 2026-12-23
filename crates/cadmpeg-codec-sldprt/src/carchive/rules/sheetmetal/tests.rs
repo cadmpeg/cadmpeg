@@ -1,10 +1,11 @@
 //! Byte-level tests of the sheet-metal rules.
 
+use crate::test_support::carchive::read_with;
 use std::sync::Arc;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-use crate::test_support::carchive::{put_f64s, put_u32, read_object, reader_over};
+use crate::test_support::carchive::{put_f64s, put_u32, read_object};
 
 #[test]
 fn per_body_data_with_a_long_tag_can_list_body_identifiers() {
@@ -15,15 +16,13 @@ fn per_body_data_with_a_long_tag_can_list_body_identifiers() {
     put_u32(&mut bytes, 0xb5);
     put_u32(&mut bytes, 0x327);
     bytes.extend_from_slice(&0x8002_u16.to_le_bytes());
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &bytes);
-    reader
-        .known
-        .insert(0x8001, Arc::from("moPerBodySheetMetalDataNew_c"));
-    reader.known.insert(2, Arc::from("moSheetMetal_c"));
-    assert!(super::per_body_data_at(&reader, 0));
+    read_with(&bytes, None, |reader| {
+        reader
+            .known
+            .insert(0x8001, Arc::from("moPerBodySheetMetalDataNew_c"));
+        reader.known.insert(2, Arc::from("moSheetMetal_c"));
+        assert!(super::per_body_data_at(reader, 0));
+    });
 }
 
 #[test]
@@ -35,13 +34,11 @@ fn a_flange_edge_with_a_null_geometry_leaves_the_owner_zero_bytes() {
     let end = bytes.len();
     bytes.extend_from_slice(&[0; 18]);
     bytes.extend_from_slice(&[0xff; 4]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &bytes);
-    reader.counter = 3;
-    super::flangeperedge(&mut reader).expect("flange edge");
-    assert_eq!(reader.p, end);
+    read_with(&bytes, None, |reader| {
+        reader.counter = 3;
+        super::flangeperedge(reader).expect("flange edge");
+        assert_eq!(reader.p, end);
+    });
 }
 
 #[test]
@@ -55,17 +52,15 @@ fn a_fold_transform_property_data_ends_at_the_next_object() {
     bytes.extend_from_slice(&[1, 0, 4, 1, 0]);
     let end = bytes.len();
     bytes.extend_from_slice(&0x8002_u16.to_le_bytes());
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &bytes);
-    reader.known.insert(2, Arc::from("moCompBodyFeature_c"));
-    let value = super::foldxformproperty(&mut reader).expect("property data");
-    assert_eq!(
-        value.get("name"),
-        &super::super::super::reader::V::Str("S".to_owned())
-    );
-    assert_eq!(reader.p, end);
+    read_with(&bytes, None, |reader| {
+        reader.known.insert(2, Arc::from("moCompBodyFeature_c"));
+        let value = super::foldxformproperty(reader).expect("property data");
+        assert_eq!(
+            value.get("name"),
+            &super::super::super::reader::V::Str("S".to_owned())
+        );
+        assert_eq!(reader.p, end);
+    });
 }
 
 /// A fold's own bytes from its mark record: back references to the record, the fixed face and
@@ -134,12 +129,7 @@ fn an_unfold_value_can_follow_zero_bytes_after_its_edge() {
         ));
         bytes
     };
-    let lead = |bytes: &[u8]| {
-        let arena = DecodeArena::new();
-        let (ctx, _root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop())
-            .expect("context");
-        super::unfold_value_lead(&reader_over(&ctx, bytes))
-    };
+    let lead = |bytes: &[u8]| read_with(bytes, None, |reader| super::unfold_value_lead(reader));
     assert_eq!(lead(&with(62, 0.0688)), Some(62));
     assert_eq!(lead(&with(62, 0.0)), None);
     assert_eq!(lead(&with(97, 0.0688)), None);
@@ -208,10 +198,9 @@ fn a_fold_can_write_64_bytes_in_place_of_its_mark_record() {
         bytes
     };
     let unmarked = |bytes: &[u8]| {
-        let arena = DecodeArena::new();
-        let (ctx, _root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop())
-            .expect("context");
-        super::unmarked_fold_at(&reader_over(&ctx, bytes)).expect("check")
+        read_with(bytes, None, |reader| {
+            super::unmarked_fold_at(reader).expect("check")
+        })
     };
     assert!(unmarked(&with(&[0; 64], 2)));
     assert!(!unmarked(&with(&[0; 64], 0)));
@@ -230,10 +219,9 @@ fn a_fold_can_write_visual_properties_in_place_of_its_mark_record() {
         bytes
     };
     let visual = |bytes: &[u8]| {
-        let arena = DecodeArena::new();
-        let (ctx, _root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop())
-            .expect("context");
-        super::fold_visual_at(&reader_over(&ctx, bytes)).expect("check")
+        read_with(bytes, None, |reader| {
+            super::fold_visual_at(reader).expect("check")
+        })
     };
     let lead = crate::layout::fold_head::LEN;
     assert_eq!(visual(&with(34)), Some(lead + 34 + 8));

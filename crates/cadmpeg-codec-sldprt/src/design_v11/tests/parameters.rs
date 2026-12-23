@@ -299,12 +299,7 @@ fn parameters_with_scalars_and_records(
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     let ir = part_with_history(keywords, &[]);
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let mut read = parameter_readings(&native);
     for (feature, name, value, scalar) in readings {
         let owner = owner(&native, feature);

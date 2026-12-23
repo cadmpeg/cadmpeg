@@ -1,8 +1,8 @@
 //! Byte-level tests of the extrusion end block with an offset and three words.
 
 use super::{offset_block_at, LEN};
-use crate::test_support::carchive::{declaration, put_f64s, reader_over};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::read_with;
+use crate::test_support::carchive::{declaration, put_f64s};
 
 fn block(offset: f64, word: u8) -> Vec<u8> {
     let mut bytes = vec![0, 0, 1, 0, 0, 1, 0, 0];
@@ -14,10 +14,7 @@ fn block(offset: f64, word: u8) -> Vec<u8> {
 }
 
 fn at(bytes: &[u8]) -> bool {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    offset_block_at(&reader_over(&ctx, bytes))
+    read_with(bytes, None, |reader| offset_block_at(reader))
 }
 
 #[test]

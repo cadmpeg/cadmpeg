@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::test_support::tessellation::open_top_mesh;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::math::Point3;
 use std::collections::HashSet;
@@ -252,47 +253,12 @@ fn the_floors_of_a_two_direction_cut_hold_or_contradict_its_reversal() {
 /// The unit cube whose top face mesh leaves the square from `(4, 4)` to
 /// `(6, 6)` open.
 fn opened() -> CadIr {
-    use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
     let mut ir = model();
-    let top = ir
-        .geometry
-        .faces
-        .iter()
-        .find(|face| {
-            let surface = ir.geometry.surfaces.iter().find(|s| s.id == face.surface);
-            matches!(
-                surface.and_then(|surface| surface.geometry.solved()),
-                Some(SolvedSurfaceGeometry::Plane(plane)) if plane.origin().get().z == 10.0
-                    && plane.frame().axis().as_raw().z.abs() == 1.0
-            )
-        })
-        .unwrap()
-        .id
-        .clone();
-    let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
-    let inner = [(4.0, 4.0), (6.0, 4.0), (6.0, 6.0), (4.0, 6.0)];
-    let mut mesh = Tessellation::new(
-        TessellationId::mint("synthetic:travel:mesh#opening").unwrap(),
-        TessellationMesh::List {
-            vertices: corners
-                .into_iter()
-                .chain(inner)
-                .map(|(x, y)| Point3::new(x, y, 10.0))
-                .collect(),
-            triangles: (0..4)
-                .flat_map(|side| {
-                    let next = (side + 1) % 4;
-                    [[side, next, next + 4], [side, next + 4, side + 4]]
-                })
-                .collect(),
-        },
-        Vec::new(),
-    )
-    .unwrap();
-    mesh.of = Meshed::Body {
-        body: ir.geometry.bodies[0].id.clone(),
-        faces: vec![top],
-    };
+    let mesh = open_top_mesh(
+        &ir.geometry,
+        "synthetic:travel:mesh#opening",
+        [(4.0, 4.0), (6.0, 4.0), (6.0, 6.0), (4.0, 6.0)],
+    );
     ir.model.tessellations.push(mesh);
     ir
 }

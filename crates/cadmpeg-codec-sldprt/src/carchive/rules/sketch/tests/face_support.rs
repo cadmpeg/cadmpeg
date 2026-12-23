@@ -2,25 +2,7 @@
 
 use super::with_reader;
 use crate::carchive::rules::sketch::face_support::chain_and_body;
-use crate::test_support::carchive::{put_f64s, put_u32};
-
-/// A compressed body that inflates to `data`.
-fn compressed_body(data: &[u8]) -> Vec<u8> {
-    use std::io::Write;
-    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-    encoder.write_all(data).expect("encode");
-    let compressed = encoder.finish().expect("finish");
-    let held = 24 + compressed.len();
-    let mut bytes = vec![0];
-    put_u32(&mut bytes, u32::try_from(held + 5).expect("a"));
-    bytes.push(0);
-    put_u32(&mut bytes, u32::try_from(held).expect("b"));
-    bytes.extend([0; 16]);
-    put_u32(&mut bytes, u32::try_from(data.len()).expect("ul"));
-    put_u32(&mut bytes, u32::try_from(compressed.len()).expect("cl"));
-    bytes.extend(compressed);
-    bytes
-}
+use crate::test_support::carchive::{compressed_body, put_f64s, put_u32};
 
 /// A face support's chain and body: one identifier, the six f64, the words, two f64, u32 `1`,
 /// the body, the closing u16 `0`, the settings' u32 `0` and `02 00 01 00`. Returns the bytes and
@@ -38,7 +20,12 @@ fn face_support(words: [u32; 4]) -> (Vec<u8>, usize) {
     bytes.extend([0; 8]);
     put_f64s(&mut bytes, &[-0.0051, 0.0031]);
     put_u32(&mut bytes, 1);
-    bytes.extend(compressed_body(b"face body"));
+    bytes.extend(compressed_body(
+        b"face body",
+        flate2::Compression::default(),
+        [0; 16],
+        0,
+    ));
     let settings = bytes.len() + 2;
     bytes.extend([0; 6]);
     bytes.extend([2, 0, 1, 0]);

@@ -4,7 +4,7 @@
 use crate::carchive::reader::Reader;
 use crate::carchive::rules::endspec::{uptoface_tail_at, UPTOFACE_TAIL};
 use crate::carchive::rules::sketch::{axis_context_at, false_context_tag_at};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::read_with_classes;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -19,10 +19,7 @@ fn with_classes(bytes: &[u8], check: impl FnOnce(&Reader<'_>)) {
         (CONTEXT, Arc::<str>::from("moContextChainComponent_c")),
         (FROM_END, Arc::<str>::from("moFromEndSpec_c")),
     ]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    check(&Reader::new(&ctx, bytes, 0, known, 0, None));
+    read_with_classes(bytes, known, 0, None, |reader| check(reader));
 }
 
 /// The tag of class `index`.

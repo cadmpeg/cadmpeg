@@ -1,3 +1,4 @@
+use super::handle_prefix;
 use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::dimension::refdimhandle;
 use crate::carchive::rules::rule;
@@ -12,21 +13,6 @@ fn declaration(name: &str) -> Vec<u8> {
             .to_le_bytes(),
     );
     bytes.extend_from_slice(name.as_bytes());
-    bytes
-}
-
-/// The prefix of a dimension handle in a file of `version` from 13000: 42 bytes, sixteen `ff` bytes, 20 bytes, the
-/// optional version word, 14 bytes, a zero byte, i32 `-1` and six zero bytes.
-fn handle_prefix(with_version: Option<u32>) -> Vec<u8> {
-    let mut bytes = vec![0x05; 42];
-    bytes.extend([0xff; 16]);
-    bytes.extend([0; 20]);
-    if let Some(version) = with_version {
-        bytes.extend(version.to_le_bytes());
-    }
-    bytes.extend([0; 14]);
-    bytes.extend([0x00, 0xff, 0xff, 0xff, 0xff]);
-    bytes.extend([0; 6]);
     bytes
 }
 

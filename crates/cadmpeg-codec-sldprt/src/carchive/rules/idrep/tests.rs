@@ -1,8 +1,7 @@
-use std::collections::HashMap;
+use crate::test_support::carchive::read_with;
+use crate::test_support::cstring;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-use crate::carchive::reader::{Ptr, Reader, Stop, V};
+use crate::carchive::reader::{Ptr, Stop, V};
 
 /// A new-class declaration of `name` whose object follows.
 fn declaration(name: &str) -> Vec<u8> {
@@ -33,11 +32,25 @@ fn a_side_face_identity_cut_short_at_the_stream_end_stops_the_walk() {
     for value in [4_u32, 5] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-    assert!(matches!(reader.ptr(None), Err(Stop::End(_))));
+    read_with(&bytes, None, |reader| {
+        assert!(matches!(reader.ptr(None), Err(Stop::End(_))));
+    });
+}
+
+/// The value of the identity that `bytes` holds. Asserts that the read ends
+/// where `bytes` ends, with two more bytes behind it. `case` names a failure.
+#[track_caller]
+fn identity_before_two_bytes(mut bytes: Vec<u8>, case: &dyn std::fmt::Debug) -> V {
+    let end = bytes.len();
+    bytes.extend_from_slice(&[0xaa, 0xaa]);
+    let (value, at) = read_with(&bytes, None, |reader| {
+        let Ptr::Obj { value, .. } = reader.ptr(None).expect("the identity reads") else {
+            panic!("an object");
+        };
+        (value, reader.p)
+    });
+    assert_eq!(at, end, "{case:?}");
+    value
 }
 
 #[test]
@@ -48,31 +61,8 @@ fn a_side_face_identity_holds_three_u32_after_its_frame() {
         own.extend_from_slice(&value.to_le_bytes());
     }
     bytes.extend_from_slice(&own);
-    let end = bytes.len();
-    bytes.extend_from_slice(&[0xaa, 0xaa]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-    let Ptr::Obj { value, .. } = reader.ptr(None).expect("the identity reads") else {
-        panic!("an object");
-    };
+    let value = identity_before_two_bytes(bytes, &"");
     assert_eq!(value.get("own"), &V::Bytes(own));
-    assert_eq!(reader.p, end);
-}
-
-/// A framed UTF-16 `CString` of `text`.
-fn cstring(text: &str) -> Vec<u8> {
-    let mut bytes = vec![
-        0xff,
-        0xfe,
-        0xff,
-        u8::try_from(text.len()).expect("short text"),
-    ];
-    for unit in text.encode_utf16() {
-        bytes.extend_from_slice(&unit.to_le_bytes());
-    }
-    bytes
 }
 
 /// The gap of a `moExtObject_c` object between its document strings and its
@@ -101,13 +91,11 @@ fn extobject_bytes(strings: &[&str], cfg: &str, after: usize) -> Vec<u8> {
 /// Reads the `moExtObject_c` object at the start of `bytes` as a file of
 /// `version`; returns its configuration name and where the read ended.
 fn read_extobject(bytes: &[u8], version: Option<u32>) -> Result<(String, usize), Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, version);
-    let object = super::extobject(&mut reader)?;
-    let cfg = object.get("cfg").as_str().expect("a name").to_owned();
-    Ok((cfg, reader.p))
+    read_with(bytes, version, |reader| {
+        let object = super::extobject(reader)?;
+        let cfg = object.get("cfg").as_str().expect("a name").to_owned();
+        Ok((cfg, reader.p))
+    })
 }
 
 #[test]
@@ -196,17 +184,8 @@ fn a_radiate_identity_holds_two_u32_after_its_frame() {
             own.extend_from_slice(&value.to_le_bytes());
         }
         bytes.extend_from_slice(&own);
-        let end = bytes.len();
-        bytes.extend_from_slice(&[0xaa, 0xaa]);
-        let arena = DecodeArena::new();
-        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
-            .expect("context");
-        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-        let Ptr::Obj { value, .. } = reader.ptr(None).expect("the identity reads") else {
-            panic!("an object");
-        };
+        let value = identity_before_two_bytes(bytes, &kind);
         assert_eq!(value.get("own"), &V::Bytes(own), "{kind}");
-        assert_eq!(reader.p, end, "{kind}");
     }
 }
 
@@ -218,11 +197,9 @@ fn a_radiate_identity_cut_short_at_the_stream_end_stops_the_walk() {
     bytes.extend_from_slice(&[0, 0]);
     bytes.extend_from_slice(&[0; 8]);
     bytes.extend_from_slice(&[3, 0, 0, 0]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-    assert!(matches!(reader.ptr(None), Err(Stop::End(_))));
+    read_with(&bytes, None, |reader| {
+        assert!(matches!(reader.ptr(None), Err(Stop::End(_))));
+    });
 }
 
 #[test]
@@ -239,17 +216,8 @@ fn a_corner_relief_identity_holds_three_u32_after_its_frame() {
             own.extend_from_slice(&value.to_le_bytes());
         }
         bytes.extend_from_slice(&own);
-        let end = bytes.len();
-        bytes.extend_from_slice(&[0xaa, 0xaa]);
-        let arena = DecodeArena::new();
-        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
-            .expect("context");
-        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-        let Ptr::Obj { value, .. } = reader.ptr(None).expect("the identity reads") else {
-            panic!("an object");
-        };
+        let value = identity_before_two_bytes(bytes, &own_words);
         assert_eq!(value.get("own"), &V::Bytes(own), "{own_words:?}");
-        assert_eq!(reader.p, end, "{own_words:?}");
     }
 }
 
@@ -261,11 +229,9 @@ fn a_corner_relief_identity_cut_short_at_the_stream_end_stops_the_walk() {
     bytes.extend_from_slice(&[0, 0]);
     bytes.extend_from_slice(&[0; 8]);
     bytes.extend_from_slice(&[0; 8]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-    assert!(matches!(reader.ptr(None), Err(Stop::End(_))));
+    read_with(&bytes, None, |reader| {
+        assert!(matches!(reader.ptr(None), Err(Stop::End(_))));
+    });
 }
 
 #[test]
@@ -283,17 +249,8 @@ fn a_shell_identity_wraps_the_hop_of_the_face_it_offsets() {
     bytes.extend_from_slice(&8_u32.to_le_bytes());
     bytes.extend_from_slice(&12_u32.to_le_bytes());
     bytes.extend_from_slice(&5_u32.to_le_bytes());
-    let end = bytes.len();
-    bytes.extend_from_slice(&[0xaa, 0xaa]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-    let Ptr::Obj { value, .. } = reader.ptr(None).expect("the identity reads") else {
-        panic!("an object");
-    };
+    let value = identity_before_two_bytes(bytes, &"");
     assert!(matches!(value.get("kid"), V::Ptr(_)));
-    assert_eq!(reader.p, end);
 }
 
 #[test]
@@ -311,16 +268,13 @@ fn a_circular_identity_can_end_with_a_short_zero_before_the_next_hop() {
             let mut next = declaration("moFromSktEntSurfIdRep_c");
             next[2] = 1;
             bytes.extend(next);
-            let arena = DecodeArena::new();
-            let (ctx, _root) =
-                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
-                    .expect("context");
-            let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-            let Ptr::Obj { value, .. } = reader.ptr(None).expect("identity") else {
-                panic!("object");
-            };
-            assert_eq!(value.get("tail"), &V::List(vec![V::Int(5), V::Int(0)]));
-            assert_eq!(reader.p, end);
+            read_with(&bytes, None, |reader| {
+                let Ptr::Obj { value, .. } = reader.ptr(None).expect("identity") else {
+                    panic!("object");
+                };
+                assert_eq!(value.get("tail"), &V::List(vec![V::Int(5), V::Int(0)]));
+                assert_eq!(reader.p, end);
+            });
         }
     }
 }
@@ -358,13 +312,11 @@ fn punch_and_sculpt_edge_identities_wrap_a_hop_and_end_with_their_tail_words() {
         let mut bytes = wrapping_identity(class, &tail);
         let end = bytes.len();
         bytes.extend_from_slice(&[0xaa, 0xaa]);
-        let arena = DecodeArena::new();
-        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
-            .expect("context");
-        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-        let read = reader.ptr(None);
-        assert!(read.is_ok(), "{class}: {read:?}");
-        assert_eq!(reader.p, end, "{class}");
+        read_with(&bytes, None, |reader| {
+            let read = reader.ptr(None);
+            assert!(read.is_ok(), "{class}: {read:?}");
+            assert_eq!(reader.p, end, "{class}");
+        });
     }
 }
 
@@ -379,27 +331,23 @@ fn a_circular_identity_ends_its_tail_before_eight_zero_bytes_and_a_handle_block_
     let end = bytes.len();
     bytes.extend([0; 8]);
     bytes.extend(4400_u32.to_le_bytes());
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-    let Ptr::Obj { value, .. } = reader.ptr(None).expect("identity") else {
-        panic!("object");
-    };
-    assert_eq!(value.get("tail"), &V::List(vec![V::Int(3)]));
-    assert_eq!(reader.p, end);
+    read_with(&bytes, None, |reader| {
+        let Ptr::Obj { value, .. } = reader.ptr(None).expect("identity") else {
+            panic!("object");
+        };
+        assert_eq!(value.get("tail"), &V::List(vec![V::Int(3)]));
+        assert_eq!(reader.p, end);
+    });
 }
 
 /// Reads the identity at the start of `bytes`; returns its value and where it ended.
 fn read_identity(bytes: &[u8]) -> (V, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(13000));
-    let Ptr::Obj { value, .. } = reader.ptr(None).expect("identity") else {
-        panic!("object");
-    };
-    (value, reader.p)
+    read_with(bytes, Some(13000), |reader| {
+        let Ptr::Obj { value, .. } = reader.ptr(None).expect("identity") else {
+            panic!("object");
+        };
+        (value, reader.p)
+    })
 }
 
 #[test]
