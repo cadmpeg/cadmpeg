@@ -130,7 +130,7 @@ of that slot requires an independent check before the decoder can read it.
 
 **Need.** A round with a conic or G2 blend shape and a round with a setback, each with a copy that differs in one value, saved from the Solid Edge user interface.
 
-### DR-1281. Side value 6 and two-sided hole depth
+### DR-1281. Side value 6
 
 **Question.** How does the side value `6` differ from the side value `3`? How does the finite depth of a hole with side `3` divide between the two sides?
 
