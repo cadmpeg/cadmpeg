@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Application-domain census unit tests.
 
-use crate::test_support::test_archive::{archive_entries, assert_valid_document};
+use crate::test_support::test_archive::{archive_entries, assert_valid_document, decode_entries};
 use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::fmt::Write as _;
@@ -180,15 +180,11 @@ fn unregistered_application_payloads_remain_whole_named_opaque_entries() {
     let payload = [
         0xd0, 0xc0, 0xb0, 0xa0, 0x00, 0x00, 0x01, 0x00, 0x7f, 0x45, 0x4c, 0x46,
     ];
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive_entries(&[
-                ("Document.xml", document.as_bytes()),
-                ("Payload.bin", &payload),
-            ])),
-            &DecodeOptions::default(),
-        )
-        .expect("opaque vendor payload");
+    let result = decode_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("Payload.bin", &payload),
+    ])
+    .expect("opaque vendor payload");
     assert!(result.ir().model.tessellations.is_empty());
     let namespace = result
         .ir()

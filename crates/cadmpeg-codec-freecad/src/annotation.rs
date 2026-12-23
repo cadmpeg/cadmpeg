@@ -559,7 +559,9 @@ fn number_format(spec: &str) -> Option<NumberFormat> {
 pub(crate) mod tests {
     use super::is_annotation_type;
     use crate::test_support::presentation;
-    use crate::test_support::test_archive::{archive, archive_entries, assert_valid_document};
+    use crate::test_support::test_archive::{
+        archive, archive_entries, assert_malformed_document, assert_valid_document,
+    };
     use crate::FcstdCodec;
     use cadmpeg_ir::pmi::{Placement, PmiAnnotation, PmiTarget, PresentationForm};
     use cadmpeg_ir::{Codec, DecodeOptions};
@@ -898,15 +900,7 @@ pub(crate) mod tests {
 </Properties></Object></ObjectData></Document>"#,
         ];
         for document in documents {
-            assert!(matches!(
-                FcstdCodec.decode(
-                    &mut Cursor::new(archive(document)),
-                    &DecodeOptions::default(),
-                ),
-                Err(cadmpeg_ir::DecodeFailure::Codec(
-                    cadmpeg_core::CodecError::Malformed(_)
-                ))
-            ));
+            assert_malformed_document(document);
         }
     }
 

@@ -3,7 +3,11 @@
 
 const EPS_SCALAR_ROUND_TRIP: f64 = 1.0e-12;
 
-use crate::test_support::test_archive::{archive, archive_entries, assert_valid_document};
+use crate::test_support::feature_of;
+use crate::test_support::native_arena;
+use crate::test_support::test_archive::{
+    archive, archive_entries, assert_valid_document, decode_document,
+};
 use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
@@ -1188,19 +1192,8 @@ fn retains_vendor_qualified_primitive_like_types_as_native_objects() {
   <Property name="Height" type="App::PropertyLength"><Float value="30"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("vendor primitive-like object");
-    let objects = result
-        .ir()
-        .native
-        .namespace_any("fcstd")
-        .expect("native namespace")
-        .arena_as::<crate::native::ObjectRecord>("objects")
-        .expect("objects");
+    let result = decode_document(document).expect("vendor primitive-like object");
+    let objects = native_arena::<crate::native::ObjectRecord>(result.ir(), "objects");
     assert!(objects
         .iter()
         .any(|object| object.type_name == "Part::VendorBox" && object.data.is_some()));

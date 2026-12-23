@@ -666,7 +666,7 @@ fn a_repeated_product_carrier_keeps_the_element_freecad_restores_last() {
     let repeated = crate::loss::FreecadLossCode::PersistencePropertyRepeated
         .note("")
         .code;
-    let result = decode_document(prototype);
+    let result = decode_product(prototype);
     assert_eq!(
         product_node(&result, "Occurrence")
             .expect("link record")
@@ -679,7 +679,7 @@ fn a_repeated_product_carrier_keeps_the_element_freecad_restores_last() {
         .iter()
         .any(|loss| loss.code == repeated));
     assert_valid_document(result.ir());
-    let result = decode_document(placement);
+    let result = decode_product(placement);
     let rows = occurrence(&result, "#Occurrence:instance")
         .transform
         .expect("the link's placement")

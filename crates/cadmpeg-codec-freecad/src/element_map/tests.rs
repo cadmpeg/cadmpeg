@@ -7,7 +7,7 @@ use super::{
 };
 use crate::native::{EntryRecord, PropertyRecord};
 use crate::test_support::test_archive::{
-    archive, archive_entries, assert_valid_document, GEOMETRY,
+    archive_entries, assert_valid_document, decode_document, GEOMETRY,
 };
 use crate::FcstdCodec;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -700,12 +700,7 @@ fn retains_interleaved_new_string_hasher_payload_source_only() {
 <Property name="Shape" type="Part::PropertyPartShape"><Part file=""/>
 <StringHasher new="1" count="0"/><Interleaved/><StringHasher2 count="0"/>
 </Property></Properties></Object></ObjectData></Document>"#;
-    let recovered = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("independent shape carrier survives");
+    let recovered = decode_document(document).expect("independent shape carrier survives");
 
     assert!(recovered
         .report()
@@ -751,49 +746,34 @@ fn rejects_ambiguous_shape_carriers() {
     ));
 }
 
-#[test]
-fn rejects_nested_element_map_successor() {
-    let nested_map = test_property(
-        "Part::PropertyPartShape",
-        r#"<Property><Part ElementMap="1.0"/><ElementMap new="1" count="1"><Element key="compat" value="compat"/></ElementMap><Wrapper><ElementMap2/></Wrapper></Property>"#,
-    );
+/// Asserts that the element map of the shape property `xml` is refused.
+#[track_caller]
+fn assert_element_map_refused(xml: &str) {
+    let property = test_property("Part::PropertyPartShape", xml);
+    let document = roxmltree::Document::parse(property.xml.text()).unwrap();
     assert!(matches!(
-        {
-            let xml = roxmltree::Document::parse(nested_map.xml.text()).unwrap();
-            super::direct_element_map(xml.root_element()).map(|_| ())
-        },
+        super::direct_element_map(document.root_element()).map(|_| ()),
         Err(cadmpeg_core::CodecError::Malformed(_))
     ));
+}
+
+#[test]
+fn rejects_nested_element_map_successor() {
+    assert_element_map_refused(
+        r#"<Property><Part ElementMap="1.0"/><ElementMap new="1" count="1"><Element key="compat" value="compat"/></ElementMap><Wrapper><ElementMap2/></Wrapper></Property>"#,
+    );
 }
 
 #[test]
 fn rejects_non_adjacent_element_map_successor() {
-    let non_adjacent_map = test_property(
-        "Part::PropertyPartShape",
+    assert_element_map_refused(
         r#"<Property><Part ElementMap="1.0"/><ElementMap new="1" count="1"><Element key="compat" value="compat"/></ElementMap><Wrapper/><ElementMap2/></Property>"#,
     );
-    assert!(matches!(
-        {
-            let xml = roxmltree::Document::parse(non_adjacent_map.xml.text()).unwrap();
-            super::direct_element_map(xml.root_element()).map(|_| ())
-        },
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
 }
 
 #[test]
 fn rejects_element_map_without_compatibility_marker() {
-    let unmarked_map = test_property(
-        "Part::PropertyPartShape",
-        r#"<Property><Part ElementMap="1.0"/><ElementMap2/></Property>"#,
-    );
-    assert!(matches!(
-        {
-            let xml = roxmltree::Document::parse(unmarked_map.xml.text()).unwrap();
-            super::direct_element_map(xml.root_element()).map(|_| ())
-        },
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
+    assert_element_map_refused(r#"<Property><Part ElementMap="1.0"/><ElementMap2/></Property>"#);
 }
 
 #[test]

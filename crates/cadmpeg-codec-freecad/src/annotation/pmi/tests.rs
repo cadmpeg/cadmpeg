@@ -3,6 +3,7 @@
 
 #![allow(clippy::doc_markdown)]
 
+use crate::test_support::link_list_property;
 use std::collections::BTreeSet;
 use std::io::Cursor;
 use std::num::NonZeroU32;
@@ -54,16 +55,6 @@ fn link(name: &str, object: &str) -> String {
     property(name, "Link", &format!(r#"<Link value="{object}"/>"#))
 }
 
-fn links(name: &str, objects: &[&str]) -> String {
-    let items = objects
-        .iter()
-        .map(|object| format!(r#"<Link value="{object}"/>"#))
-        .collect::<Vec<_>>()
-        .concat();
-    let list = format!(r#"<LinkList count="{}">{items}</LinkList>"#, objects.len());
-    property(name, "LinkList", &list)
-}
-
 fn selections(name: &str, selected: &[(&str, &str)]) -> String {
     let items = selected
         .iter()
@@ -102,7 +93,10 @@ fn decode_from(
         (
             "TechDraw::DrawPage",
             "Page",
-            vec![links("Views", &listed), float("Scale", "Float", 4.0)],
+            vec![
+                link_list_property("Views", &listed),
+                float("Scale", "Float", 4.0),
+            ],
         ),
         (
             "TechDraw::DrawViewPart",

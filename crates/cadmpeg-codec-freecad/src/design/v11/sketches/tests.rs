@@ -1577,19 +1577,9 @@ fn an_ellipse_stored_smaller_radius_first_keeps_its_curve_and_its_axes() {
 
 #[test]
 fn a_deactivated_or_named_internal_alignment_is_a_native_relation() {
-    let document = BODY_SKETCH
-        .replace(r#"<GeometryList count="3">"#, r#"<GeometryList count="5">"#)
-        .replace(
-            "</GeometryList>",
-            r#"<Geometry type="Part::GeomEllipse"><Ellipse CenterX="20" CenterY="0" MajorRadius="4" MinorRadius="2" MajorAxisX="1" MajorAxisY="0"/><Construction value="0"/></Geometry>
-   <Geometry type="Part::GeomLineSegment"><LineSegment StartX="16" StartY="0" EndX="24" EndY="0"/><Construction value="1"/></Geometry>
-  </GeometryList>"#,
-        )
-        .replace(r#"<ConstraintList count="7">"#, r#"<ConstraintList count="8">"#)
-        .replace(
-            "</ConstraintList>",
-            r#"<Constrain Name="" Type="15" First="4" FirstPos="0" Second="3" SecondPos="0" InternalAlignmentType="1" IsActive="0"/></ConstraintList>"#,
-        );
+    let document = ellipse_sketch(
+        r#"<Constrain Name="" Type="15" First="4" FirstPos="0" Second="3" SecondPos="0" InternalAlignmentType="1" IsActive="0"/>"#,
+    );
     let ir = decode(&document);
     assert!(
         !entity(&ir, "5")
@@ -1631,9 +1621,10 @@ fn a_dimension_that_stores_no_value_names_the_missing_value() {
     ));
 }
 
-#[test]
-fn a_named_internal_alignment_is_stated_once() {
-    let document = BODY_SKETCH
+/// `BODY_SKETCH` with an ellipse, its major axis, and the constraint
+/// `constraint`.
+fn ellipse_sketch(constraint: &str) -> String {
+    BODY_SKETCH
         .replace(r#"<GeometryList count="3">"#, r#"<GeometryList count="5">"#)
         .replace(
             "</GeometryList>",
@@ -1644,8 +1635,15 @@ fn a_named_internal_alignment_is_stated_once() {
         .replace(r#"<ConstraintList count="7">"#, r#"<ConstraintList count="8">"#)
         .replace(
             "</ConstraintList>",
-            r#"<Constrain Name="axis" Type="15" First="4" FirstPos="0" Second="3" SecondPos="0" InternalAlignmentType="1"/></ConstraintList>"#,
-        );
+            &format!("{constraint}</ConstraintList>"),
+        )
+}
+
+#[test]
+fn a_named_internal_alignment_is_stated_once() {
+    let document = ellipse_sketch(
+        r#"<Constrain Name="axis" Type="15" First="4" FirstPos="0" Second="3" SecondPos="0" InternalAlignmentType="1"/>"#,
+    );
     let ir = decode(&document);
     assert!(entity(&ir, "5").roles.is_empty(), "{:?}", entity(&ir, "5"));
     let constraint = ir

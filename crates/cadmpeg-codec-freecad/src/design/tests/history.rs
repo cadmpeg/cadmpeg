@@ -3,7 +3,8 @@
 
 use cadmpeg_core::serde_erase::json;
 
-use crate::test_support::test_archive::{archive, assert_valid_document};
+use crate::test_support::feature_of;
+use crate::test_support::test_archive::{archive, assert_valid_document, decode_document};
 use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
@@ -99,19 +100,8 @@ fn rejects_noncanonical_feature_base_carriers() {
  <Object name="Alternate"><Properties Count="0"/></Object>
  <Object name="MultiBase"><Properties Count="1"><Property name="BaseFeature" type="App::PropertyLinkList"><LinkList count="2"><Link value="Source"/><Link value="Alternate"/></LinkList></Property></Properties></Object>
 </ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("noncanonical feature base carriers");
-    let feature = result
-        .ir()
-        .design
-        .features
-        .iter()
-        .find(|feature| crate::test_support::of_object(feature, "MultiBase"))
-        .expect("feature base");
+    let result = decode_document(document).expect("noncanonical feature base carriers");
+    let feature = feature_of(result.ir(), "MultiBase");
     assert!(matches!(
         &feature.definition.operation,
         cadmpeg_ir::design::feature::FeatureOperation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::FeatureBase"
@@ -318,12 +308,7 @@ fn rejects_ambiguous_body_history_carriers() {
  <Object name="Third"><Properties Count="0"/></Object>
  <Object name="Fourth"><Properties Count="0"/></Object>
 </ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("ambiguous body carriers");
+    let result = decode_document(document).expect("ambiguous body carriers");
     for name in ["TipList", "MembershipAliases"] {
         assert!(matches!(
             result
@@ -1377,12 +1362,7 @@ fn restored_runtime_and_extension_scopes_exclude_hidden_references() {
         let document = format!(
             r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="{runtime}" name="Consumer"/><Object type="PartDesign::Feature" name="Operand"/></Objects><ObjectData Count="2"><Object name="Consumer"{extension_flag}>{extension}<Properties Count="1"><Property name="{name}" type="{property_type}">{value}</Property></Properties></Object><Object name="Operand"><Properties Count="1"><Property name="Reverse" type="App::PropertyLink"><Link value="Consumer"/></Property></Properties></Object></ObjectData></Document>"#
         );
-        let result = FcstdCodec
-            .decode(
-                &mut Cursor::new(archive(&document)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode_document(&document).unwrap();
         let cyclic = result
             .report()
             .losses
@@ -1448,12 +1428,7 @@ fn expression_dependencies_use_unique_labels_and_skip_strings_and_metadata() {
         let document = format!(
             r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="2"><Object type="PartDesign::Feature" name="Consumer"/><Object type="PartDesign::Feature" name="Operand"/></Objects><ObjectData Count="2"><Object name="Consumer"><Properties Count="2"><Property name="Label" type="App::PropertyString"><String value="Consumer"/></Property><Property name="ExpressionEngine" type="{property_type}"><ExpressionEngine count="1"><Expression path="Length" expression="{expression}"/></ExpressionEngine></Property></Properties></Object><Object name="Operand"><Properties Count="2"><Property name="Label" type="App::PropertyString"><String value="{label}"/></Property><Property name="Reverse" type="App::PropertyLink"><Link value="Consumer"/></Property></Properties></Object></ObjectData></Document>"#
         );
-        let result = FcstdCodec
-            .decode(
-                &mut Cursor::new(archive(&document)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode_document(&document).unwrap();
         let cyclic = result
             .report()
             .losses

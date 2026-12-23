@@ -15,7 +15,9 @@ use cadmpeg_ir::design::parameter::ParameterOwner;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
-use crate::test_support::test_archive::{archive, archive_entries, assert_valid_document};
+use crate::test_support::test_archive::{
+    archive, archive_entries, assert_valid_document, decode_document,
+};
 use crate::FcstdCodec;
 
 const EPS_COORDINATE: f64 = 1.0e-9;
@@ -1293,6 +1295,25 @@ fn an_app_link_is_a_place_feature_of_the_group() {
     );
 }
 
+/// Asserts that a loss of `code` names `object`.
+#[track_caller]
+fn assert_loss_names(
+    decoded: &cadmpeg_ir::DecodeResult,
+    code: crate::loss::FreecadLossCode,
+    object: &str,
+) {
+    let code = code.note("").code;
+    assert!(
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == code && loss.message.contains(object)),
+        "{:?}",
+        decoded.report().losses
+    );
+}
+
 #[test]
 fn a_link_that_follows_an_object_with_no_own_occurrence_is_a_loss() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
@@ -1302,12 +1323,7 @@ fn a_link_that_follows_an_object_with_no_own_occurrence_is_a_loss() {
  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="5" Py="6" Pz="7" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
  <Property name="LinkTransform" type="App::PropertyBool"><Bool value="true"/></Property>
 </Properties></Object></ObjectData></Document>"#;
-    let decoded = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_document(document).unwrap();
     let ir = decoded.ir();
     assert_valid_document(ir);
     let place = instance_place(ir);
@@ -1315,15 +1331,10 @@ fn a_link_that_follows_an_object_with_no_own_occurrence_is_a_loss() {
         (place.placement, place.base, place.scale),
         (None, None, None)
     );
-    let unresolved = crate::loss::FreecadLossCode::FeatureLinkPlacementUnresolved.note("");
-    assert!(
-        decoded
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == unresolved.code && loss.message.contains("Instance")),
-        "{:?}",
-        decoded.report().losses
+    assert_loss_names(
+        &decoded,
+        crate::loss::FreecadLossCode::FeatureLinkPlacementUnresolved,
+        "Instance",
     );
 }
 
@@ -1346,12 +1357,7 @@ fn a_joint_with_a_connector_that_names_no_object_is_a_loss() {
   <Property name="Reference2" type="App::PropertyXLinkSub"><XLink file="" name=""/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let decoded = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_document(document).unwrap();
     let ir = decoded.ir();
     assert_valid_document(ir);
     assert!(
@@ -1362,15 +1368,10 @@ fn a_joint_with_a_connector_that_names_no_object_is_a_loss() {
         "{:?}",
         ir.design.features
     );
-    let unresolved = crate::loss::FreecadLossCode::FeatureJointUnresolved.note("");
-    assert!(
-        decoded
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == unresolved.code && loss.message.contains("Broken")),
-        "{:?}",
-        decoded.report().losses
+    assert_loss_names(
+        &decoded,
+        crate::loss::FreecadLossCode::FeatureJointUnresolved,
+        "Broken",
     );
 }
 

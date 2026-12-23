@@ -2,7 +2,10 @@
 //! Design booleans-patterns transfer unit tests.
 
 use crate::native::{PropertyBody, PropertyFamily, PropertyRecord, RetainedXml};
-use crate::test_support::test_archive::{archive, archive_entries, assert_valid_document};
+use crate::test_support::feature_of;
+use crate::test_support::test_archive::{
+    archive, archive_entries, assert_valid_document, decode_document, decode_entries,
+};
 use crate::{test_support::non_placement_losses, FcstdCodec};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::{Codec, DecodeOptions};
@@ -53,11 +56,45 @@ fn an_extent_is_held_as_it_is_stored() {
     assert_eq!(spacing, crate::design::pattern::ReadSpacing::Extent(extent));
 }
 
+/// Asserts that the feature of object `name` applies `op` to the feature result
+/// of `target`, with the feature results of `tools` in that order.
+#[track_caller]
+fn assert_combine(
+    ir: &cadmpeg_ir::CadIr,
+    name: &str,
+    op: cadmpeg_ir::design::options::BooleanOp,
+    target: Option<&str>,
+    tools: &[&str],
+) {
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
+    let feature = |name: &str| feature_of(ir, name);
+    let Operation::Combine(combine) = &feature(name).definition.operation else {
+        panic!("{name}")
+    };
+    assert_eq!(combine.op, Some(op));
+    if let Some(target) = target {
+        let Picks::Named(picks) = &combine.target.as_ref().unwrap().picks else {
+            panic!("target")
+        };
+        assert!(
+            matches!(&picks.as_slice()[0].target, PickTarget::FeatureResult(id) if id == &feature(target).id)
+        );
+    } else {
+        assert!(combine.target.is_none());
+    }
+    let Picks::Named(picks) = &combine.tools.picks else {
+        panic!("tools")
+    };
+    assert_eq!(picks.as_slice().len(), tools.len());
+    for (pick, name) in picks.as_slice().iter().zip(tools) {
+        assert!(matches!(&pick.target, PickTarget::FeatureResult(id) if id == &feature(name).id));
+    }
+}
+
 #[test]
 fn transfers_ordered_part_boolean_operands_and_infers_dependencies() {
-    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
     use cadmpeg_ir::design::options::BooleanOp;
-    use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="5">
  <Object type="Part::Box" name="A" id="1"/>
@@ -73,57 +110,19 @@ fn transfers_ordered_part_boolean_operands_and_infers_dependencies() {
  <Object name="Cut"><Properties Count="2"><Property name="Base" type="App::PropertyLink"><Link value="A"/></Property><Property name="Tool" type="App::PropertyLink"><Link value="B"/></Property></Properties></Object>
  <Object name="Fuse"><Properties Count="1"><Property name="Shapes" type="App::PropertyLinkList"><LinkList count="2"><Link value="Cut"/><Link value="C"/></LinkList></Property></Properties></Object>
 </ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("Part booleans");
-    let feature = |name: &str| {
-        result
-            .ir()
-            .design
-            .features
-            .iter()
-            .find(|feature| crate::test_support::of_object(feature, name))
-            .unwrap()
-    };
+    let result = decode_document(document).expect("Part booleans");
     for (name, op, target, tools) in [
         ("Cut", BooleanOp::Cut, Some("A"), vec!["B"]),
         ("Fuse", BooleanOp::Join, None, vec!["Cut", "C"]),
     ] {
-        let Operation::Combine(combine) = &feature(name).definition.operation else {
-            panic!("{name}")
-        };
-        assert_eq!(combine.op, Some(op));
-        if let Some(target) = target {
-            let Picks::Named(picks) = &combine.target.as_ref().unwrap().picks else {
-                panic!("target")
-            };
-            assert!(
-                matches!(&picks.as_slice()[0].target, PickTarget::FeatureResult(id) if id == &feature(target).id)
-            );
-        } else {
-            assert!(combine.target.is_none());
-        }
-        let Picks::Named(picks) = &combine.tools.picks else {
-            panic!("tools")
-        };
-        assert_eq!(picks.as_slice().len(), tools.len());
-        for (pick, name) in picks.as_slice().iter().zip(tools) {
-            assert!(
-                matches!(&pick.target, PickTarget::FeatureResult(id) if id == &feature(name).id)
-            );
-        }
+        assert_combine(result.ir(), name, op, target, &tools);
     }
     assert!(non_placement_losses(result.report()).is_empty());
 }
 
 #[test]
 pub(crate) fn transfers_partdesign_boolean_base_and_group_rules() {
-    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
     use cadmpeg_ir::design::options::BooleanOp;
-    use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="5">
  <Object type="Part::Box" name="A" id="1"/><Object type="Part::Box" name="B" id="2"/><Object type="Part::Box" name="C" id="3"/>
@@ -136,44 +135,12 @@ pub(crate) fn transfers_partdesign_boolean_base_and_group_rules() {
  <Object name="Fuse"><Properties Count="2"><Property name="Type" type="App::PropertyEnumeration"><Integer value="0"/></Property><Property name="Group" type="App::PropertyLinkList"><LinkList count="3"><Link value="A"/><Link value="B"/><Link value="C"/></LinkList></Property></Properties></Object>
  <Object name="Cut"><Properties Count="3"><Property name="Type" type="App::PropertyEnumeration"><Integer value="1"/></Property><Property name="BaseFeature" type="App::PropertyLink"><Link value="A"/></Property><Property name="Group" type="App::PropertyLinkList"><LinkList count="2"><Link value="B"/><Link value="C"/></LinkList></Property></Properties></Object>
 </ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("PartDesign booleans");
-    let feature = |name: &str| {
-        result
-            .ir()
-            .design
-            .features
-            .iter()
-            .find(|feature| crate::test_support::of_object(feature, name))
-            .unwrap()
-    };
+    let result = decode_document(document).expect("PartDesign booleans");
     for (name, op, target, tools) in [
         ("Fuse", BooleanOp::Join, "C", vec!["A", "B"]),
         ("Cut", BooleanOp::Cut, "A", vec!["B", "C"]),
     ] {
-        let Operation::Combine(combine) = &feature(name).definition.operation else {
-            panic!("{name}")
-        };
-        assert_eq!(combine.op, Some(op));
-        let Picks::Named(picks) = &combine.target.as_ref().unwrap().picks else {
-            panic!("target")
-        };
-        assert!(
-            matches!(&picks.as_slice()[0].target, PickTarget::FeatureResult(id) if id == &feature(target).id)
-        );
-        let Picks::Named(picks) = &combine.tools.picks else {
-            panic!("tools")
-        };
-        assert_eq!(picks.as_slice().len(), tools.len());
-        for (pick, name) in picks.as_slice().iter().zip(tools) {
-            assert!(
-                matches!(&pick.target, PickTarget::FeatureResult(id) if id == &feature(name).id)
-            );
-        }
+        assert_combine(result.ir(), name, op, Some(target), &tools);
     }
     assert!(non_placement_losses(result.report()).is_empty());
 }
@@ -218,24 +185,12 @@ fn distinguishes_absent_and_malformed_partdesign_boolean_type() {
 </ObjectData></Document>"#
         );
         let brep = b"CASCADE Topology V1, (c) Matra-Datavision\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 0\n*";
-        let result = FcstdCodec
-            .decode(
-                &mut Cursor::new(archive_entries(&[
-                    ("Document.xml", document.as_bytes()),
-                    ("Boolean.Shape.brp", brep),
-                ])),
-                &DecodeOptions::default(),
-            )
-            .expect("PartDesign boolean selector");
-        let definition = &result
-            .ir()
-            .design
-            .features
-            .iter()
-            .find(|feature| crate::test_support::of_object(feature, "Boolean"))
-            .expect("Boolean feature")
-            .definition
-            .operation;
+        let result = decode_entries(&[
+            ("Document.xml", document.as_bytes()),
+            ("Boolean.Shape.brp", brep),
+        ])
+        .expect("PartDesign boolean selector");
+        let definition = &feature_of(result.ir(), "Boolean").definition.operation;
         if expected_native {
             assert!(
                 matches!(definition, cadmpeg_ir::design::feature::FeatureOperation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::Boolean")

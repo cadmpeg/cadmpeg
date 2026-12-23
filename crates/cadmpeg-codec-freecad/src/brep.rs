@@ -1677,6 +1677,17 @@ pub(crate) enum TextCurve2d {
     },
 }
 
+/// The depth of one more inline record over a basis of depth `inner`.
+fn nested_depth(inner: usize, kind: &str) -> Result<usize, String> {
+    let depth = inner + 1;
+    if depth > MAX_GEOMETRY_NESTING_DEPTH {
+        return Err(format!(
+            "{kind} nesting exceeds {MAX_GEOMETRY_NESTING_DEPTH}"
+        ));
+    }
+    Ok(depth)
+}
+
 impl TextCurve2d {
     /// Inline records this curve carries over its leaf record.
     const fn nesting_depth(&self) -> usize {
@@ -1703,12 +1714,7 @@ pub(crate) struct NestedCurve2d {
 impl NestedCurve2d {
     /// Admits `curve` as the basis of one more inline record.
     pub(crate) fn try_new(curve: TextCurve2d) -> Result<Self, String> {
-        let depth = curve.nesting_depth() + 1;
-        if depth > MAX_GEOMETRY_NESTING_DEPTH {
-            return Err(format!(
-                "parameter-curve nesting exceeds {MAX_GEOMETRY_NESTING_DEPTH}"
-            ));
-        }
+        let depth = nested_depth(curve.nesting_depth(), "parameter-curve")?;
         Ok(Self {
             curve: Box::new(curve),
             depth,
@@ -1833,12 +1839,7 @@ pub(crate) struct NestedCurve {
 impl NestedCurve {
     /// Admits `curve` as the basis or directrix of one more inline record.
     pub(crate) fn try_new(curve: TextCurve) -> Result<Self, String> {
-        let depth = curve.nesting_depth() + 1;
-        if depth > MAX_GEOMETRY_NESTING_DEPTH {
-            return Err(format!(
-                "3D curve nesting exceeds {MAX_GEOMETRY_NESTING_DEPTH}"
-            ));
-        }
+        let depth = nested_depth(curve.nesting_depth(), "3D curve")?;
         Ok(Self {
             curve: Box::new(curve),
             depth,
@@ -1982,12 +1983,7 @@ pub(crate) struct NestedSurface {
 impl NestedSurface {
     /// Admits `surface` as the basis of one more inline record.
     pub(crate) fn try_new(surface: TextSurface) -> Result<Self, String> {
-        let depth = surface.nesting_depth() + 1;
-        if depth > MAX_GEOMETRY_NESTING_DEPTH {
-            return Err(format!(
-                "surface nesting exceeds {MAX_GEOMETRY_NESTING_DEPTH}"
-            ));
-        }
+        let depth = nested_depth(surface.nesting_depth(), "surface")?;
         Ok(Self {
             surface: Box::new(surface),
             depth,
@@ -2077,20 +2073,17 @@ pub(crate) fn surface_parameter_affine(surface: &TextSurface) -> SurfaceParamete
 }
 
 /// Parse a persisted drawing reference shape without adding model geometry.
-pub(crate) fn parse_reference_payload(
-    name: &str,
-    view: View<'_>,
-) -> Result<ShapePayload, CodecError> {
-    if view.window().is_empty() {
+pub(crate) fn parse_reference_payload(name: &str, data: &[u8]) -> Result<ShapePayload, CodecError> {
+    if data.is_empty() {
         Ok(ShapePayload::Empty)
     } else if name
         .rsplit_once('.')
         .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("bin"))
     {
-        let (facts, version) = parse_binary_prefix(view.window())?;
+        let (facts, version) = parse_binary_prefix(data)?;
         Ok(ShapePayload::Binary { facts, version })
     } else {
-        let (facts, version) = parse_text(view.window())?;
+        let (facts, version) = parse_text(data)?;
         Ok(ShapePayload::Text { facts, version })
     }
 }
@@ -2159,20 +2152,7 @@ struct PayloadJob<'p, 'e> {
 
 impl PayloadJob<'_, '_> {
     fn parse(&self) -> Result<ShapePayload, CodecError> {
-        let data = self.entry.data();
-        if data.is_empty() {
-            Ok(ShapePayload::Empty)
-        } else if self
-            .name
-            .rsplit_once('.')
-            .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("bin"))
-        {
-            let (facts, version) = parse_binary_prefix(data)?;
-            Ok(ShapePayload::Binary { facts, version })
-        } else {
-            let (facts, version) = parse_text(data)?;
-            Ok(ShapePayload::Text { facts, version })
-        }
+        parse_reference_payload(&self.name, self.entry.data())
     }
 
     fn record(&self, payload: ShapePayload) -> ShapePayloadRecord {
@@ -3332,14 +3312,13 @@ fn parse_binary_surface(
             let rational = u_rational || v_rational;
             // Each pole consumes at least a 24-byte point3.
             cursor.bounded(pole_count, 24, "binary Bezier surface pole")?;
-            let mut control_points = Vec::new();
-            let mut weights = (rational).then(Vec::new);
-            for _ in 0..pole_count {
-                control_points.push(cursor.finite_point3("binary Bezier surface pole")?);
-                if let Some(weights) = &mut weights {
-                    weights.push(cursor.finite_f64("binary Bezier surface weight")?);
-                }
-            }
+            let (control_points, weights) = weighted_poles(
+                cursor,
+                pole_count,
+                rational,
+                |cursor| cursor.finite_point3("binary Bezier surface pole"),
+                |cursor| cursor.finite_f64("binary Bezier surface weight"),
+            )?;
             TextSurface::Nurbs(
                 NurbsSurface::from_finite_lanes(
                     NurbsSurfaceAxis::new(
@@ -3383,14 +3362,13 @@ fn parse_binary_surface(
             let rational = u_rational || v_rational;
             // Each pole consumes at least a 24-byte point3.
             cursor.bounded(pole_count, 24, "binary B-spline surface pole")?;
-            let mut control_points = Vec::new();
-            let mut weights = (rational).then(Vec::new);
-            for _ in 0..pole_count {
-                control_points.push(cursor.finite_point3("binary B-spline surface pole")?);
-                if let Some(weights) = &mut weights {
-                    weights.push(cursor.finite_f64("binary B-spline surface weight")?);
-                }
-            }
+            let (control_points, weights) = weighted_poles(
+                cursor,
+                pole_count,
+                rational,
+                |cursor| cursor.finite_point3("binary B-spline surface pole"),
+                |cursor| cursor.finite_f64("binary B-spline surface weight"),
+            )?;
             TextSurface::Nurbs(normalize_periodic_surface(
                 [u_degree, v_degree],
                 [
@@ -3447,6 +3425,25 @@ fn checked_grid_count(u_count: usize, v_count: usize, label: &str) -> Result<usi
     u_count
         .checked_mul(v_count)
         .ok_or_else(|| CodecError::malformed(format_args!("{label} pole count overflows")))
+}
+
+/// `count` poles, each followed by its weight when the record is rational.
+fn weighted_poles<C, P>(
+    cursor: &mut C,
+    count: usize,
+    rational: bool,
+    mut pole: impl FnMut(&mut C) -> Result<P, CodecError>,
+    mut weight: impl FnMut(&mut C) -> Result<FiniteReal, CodecError>,
+) -> Result<(Vec<P>, Option<Vec<FiniteReal>>), CodecError> {
+    let mut control_points = Vec::new();
+    let mut weights = (rational).then(Vec::new);
+    for _ in 0..count {
+        control_points.push(pole(cursor)?);
+        if let Some(weights) = &mut weights {
+            weights.push(weight(cursor)?);
+        }
+    }
+    Ok((control_points, weights))
 }
 
 fn parse_binary_curve(
@@ -3521,14 +3518,13 @@ fn parse_binary_curve(
                 .ok_or_else(|| CodecError::Malformed("binary Bezier pole count overflow".into()))?;
             // Each pole consumes at least a 24-byte point3.
             cursor.bounded(pole_count, 24, "binary Bezier pole")?;
-            let mut control_points = Vec::new();
-            let mut weights = (rational).then(Vec::new);
-            for _ in 0..pole_count {
-                control_points.push(cursor.finite_point3("binary Bezier pole")?);
-                if let Some(weights) = &mut weights {
-                    weights.push(cursor.finite_f64("binary Bezier weight")?);
-                }
-            }
+            let (control_points, weights) = weighted_poles(
+                cursor,
+                pole_count,
+                rational,
+                |cursor| cursor.finite_point3("binary Bezier pole"),
+                |cursor| cursor.finite_f64("binary Bezier weight"),
+            )?;
             TextCurve::Nurbs(
                 NurbsCurve::from_finite_lanes(
                     u32::try_from(degree).map_err(|_| {
@@ -3550,14 +3546,13 @@ fn parse_binary_curve(
             let pole_count = cursor.count("binary B-spline pole count", 24)?;
             // Each knot consumes at least an 8-byte value and a 4-byte multiplicity.
             let knot_count = cursor.count("binary B-spline knot count", 12)?;
-            let mut control_points = Vec::new();
-            let mut weights = (rational).then(Vec::new);
-            for _ in 0..pole_count {
-                control_points.push(cursor.finite_point3("binary B-spline pole")?);
-                if let Some(weights) = &mut weights {
-                    weights.push(cursor.finite_f64("binary B-spline weight")?);
-                }
-            }
+            let (mut control_points, mut weights) = weighted_poles(
+                cursor,
+                pole_count,
+                rational,
+                |cursor| cursor.finite_point3("binary B-spline pole"),
+                |cursor| cursor.finite_f64("binary B-spline weight"),
+            )?;
             let knots = cursor.expanded_knots(
                 knot_count,
                 knot_vector_length(pole_count, degree)?,
@@ -3640,14 +3635,13 @@ fn parse_binary_curve2d(
                 .ok_or_else(|| CodecError::Malformed("binary Bezier pole count overflow".into()))?;
             // Each pole consumes at least a 16-byte point2.
             cursor.bounded(pole_count, 16, "binary Bezier parameter pole")?;
-            let mut control_points = Vec::new();
-            let mut weights = (rational).then(Vec::new);
-            for _ in 0..pole_count {
-                control_points.push(cursor.finite_point2("binary Bezier pole")?);
-                if let Some(weights) = &mut weights {
-                    weights.push(cursor.finite_f64("binary Bezier weight")?);
-                }
-            }
+            let (control_points, weights) = weighted_poles(
+                cursor,
+                pole_count,
+                rational,
+                |cursor| cursor.finite_point2("binary Bezier pole"),
+                |cursor| cursor.finite_f64("binary Bezier weight"),
+            )?;
             TextCurve2d::Nurbs(NurbsCurve2d {
                 degree: u32::try_from(degree).map_err(|_| {
                     CodecError::Malformed("binary Bezier degree exceeds u32".into())
@@ -3666,14 +3660,13 @@ fn parse_binary_curve2d(
             let pole_count = cursor.count("binary B-spline pole count", 16)?;
             // Each knot consumes at least an 8-byte value and a 4-byte multiplicity.
             let knot_count = cursor.count("binary B-spline knot count", 12)?;
-            let mut control_points = Vec::new();
-            let mut weights = (rational).then(Vec::new);
-            for _ in 0..pole_count {
-                control_points.push(cursor.finite_point2("binary B-spline pole")?);
-                if let Some(weights) = &mut weights {
-                    weights.push(cursor.finite_f64("binary B-spline weight")?);
-                }
-            }
+            let (mut control_points, mut weights) = weighted_poles(
+                cursor,
+                pole_count,
+                rational,
+                |cursor| cursor.finite_point2("binary B-spline pole"),
+                |cursor| cursor.finite_f64("binary B-spline weight"),
+            )?;
             let knots = cursor.expanded_knots(
                 knot_count,
                 parameter_curve_knot_bound(pole_count, degree, 1_000_000)?,
@@ -4047,14 +4040,13 @@ fn parse_bezier_curve2d(cursor: &mut TextLexer<'_>) -> Result<NurbsCurve2d, Code
     let rational = cursor.boolean("2D Bezier rational flag")?;
     let degree = cursor.count("2D Bezier degree", 64)?;
     let pole_count = degree + 1;
-    let mut control_points = Vec::new();
-    let mut weights = (rational).then(Vec::new);
-    for _ in 0..pole_count {
-        control_points.push(cursor.finite_point2("2D Bezier pole")?);
-        if let Some(weights) = &mut weights {
-            weights.push(cursor.finite_real("2D Bezier weight")?);
-        }
-    }
+    let (control_points, weights) = weighted_poles(
+        cursor,
+        pole_count,
+        rational,
+        |cursor| cursor.finite_point2("2D Bezier pole"),
+        |cursor| cursor.finite_real("2D Bezier weight"),
+    )?;
     Ok(NurbsCurve2d {
         degree: u32::try_from(degree)
             .map_err(|_| CodecError::Malformed("B-rep integer exceeds u32".into()))?,
@@ -4073,14 +4065,13 @@ fn parse_nurbs_curve2d(cursor: &mut TextLexer<'_>) -> Result<NurbsCurve2d, Codec
     // value and multiplicity tokens.
     let pole_count = cursor.declared("2D B-spline pole count", 2)?;
     let knot_count = cursor.declared("2D B-spline knot count", 2)?;
-    let mut control_points = Vec::new();
-    let mut weights = (rational).then(Vec::new);
-    for _ in 0..pole_count {
-        control_points.push(cursor.finite_point2("2D B-spline pole")?);
-        if let Some(weights) = &mut weights {
-            weights.push(cursor.finite_real("2D B-spline weight")?);
-        }
-    }
+    let (mut control_points, mut weights) = weighted_poles(
+        cursor,
+        pole_count,
+        rational,
+        |cursor| cursor.finite_point2("2D B-spline pole"),
+        |cursor| cursor.finite_real("2D B-spline weight"),
+    )?;
     let knots = parse_knots(
         cursor,
         knot_count,
@@ -4879,14 +4870,13 @@ fn parse_nurbs_surface(cursor: &mut TextLexer<'_>) -> Result<NurbsSurface, Codec
     let pole_count = checked_grid_count(u_count, v_count, "B-spline surface")?;
     // Each pole consumes its three point tokens.
     cursor.bounded(pole_count, 3, "B-spline surface pole")?;
-    let mut control_points = Vec::new();
-    let mut weights = (rational).then(Vec::new);
-    for _ in 0..pole_count {
-        control_points.push(cursor.finite_point("B-spline surface pole")?);
-        if let Some(weights) = &mut weights {
-            weights.push(cursor.finite_real("B-spline surface weight")?);
-        }
-    }
+    let (control_points, weights) = weighted_poles(
+        cursor,
+        pole_count,
+        rational,
+        |cursor| cursor.finite_point("B-spline surface pole"),
+        |cursor| cursor.finite_real("B-spline surface weight"),
+    )?;
     let u_knots = parse_knots(
         cursor,
         u_knot_count,
@@ -4927,14 +4917,13 @@ fn parse_bezier_surface(cursor: &mut TextLexer<'_>) -> Result<NurbsSurface, Code
     let pole_count = u_count
         .checked_mul(v_count)
         .ok_or_else(|| CodecError::Malformed("Bezier surface pole count overflow".into()))?;
-    let mut control_points = Vec::new();
-    let mut weights = (rational).then(Vec::new);
-    for _ in 0..pole_count {
-        control_points.push(cursor.finite_point("Bezier surface pole")?);
-        if let Some(weights) = &mut weights {
-            weights.push(cursor.finite_real("Bezier surface weight")?);
-        }
-    }
+    let (control_points, weights) = weighted_poles(
+        cursor,
+        pole_count,
+        rational,
+        |cursor| cursor.finite_point("Bezier surface pole"),
+        |cursor| cursor.finite_real("Bezier surface weight"),
+    )?;
     NurbsSurface::from_finite_lanes(
         NurbsSurfaceAxis::new(
             u32::try_from(u_degree)
@@ -5299,14 +5288,13 @@ fn parse_nurbs_curve(cursor: &mut TextLexer<'_>) -> Result<NurbsCurve, CodecErro
     // multiplicity tokens.
     let pole_count = cursor.declared("B-spline pole count", 3)?;
     let knot_count = cursor.declared("B-spline knot count", 2)?;
-    let mut control_points = Vec::new();
-    let mut weights = (rational).then(Vec::new);
-    for _ in 0..pole_count {
-        control_points.push(cursor.finite_point("B-spline pole")?);
-        if let Some(weights) = &mut weights {
-            weights.push(cursor.finite_real("B-spline weight")?);
-        }
-    }
+    let (mut control_points, mut weights) = weighted_poles(
+        cursor,
+        pole_count,
+        rational,
+        |cursor| cursor.finite_point("B-spline pole"),
+        |cursor| cursor.finite_real("B-spline weight"),
+    )?;
     let knots = parse_knots(
         cursor,
         knot_count,
@@ -5336,14 +5324,13 @@ fn parse_bezier_curve(cursor: &mut TextLexer<'_>) -> Result<NurbsCurve, CodecErr
     let rational = cursor.boolean("Bezier rational flag")?;
     let degree = cursor.count("Bezier degree", 64)?;
     let pole_count = degree + 1;
-    let mut control_points = Vec::new();
-    let mut weights = (rational).then(Vec::new);
-    for _ in 0..pole_count {
-        control_points.push(cursor.finite_point("Bezier pole")?);
-        if let Some(weights) = &mut weights {
-            weights.push(cursor.finite_real("Bezier weight")?);
-        }
-    }
+    let (control_points, weights) = weighted_poles(
+        cursor,
+        pole_count,
+        rational,
+        |cursor| cursor.finite_point("Bezier pole"),
+        |cursor| cursor.finite_real("Bezier weight"),
+    )?;
     NurbsCurve::from_finite_lanes(
         u32::try_from(degree)
             .map_err(|_| CodecError::Malformed("B-rep integer exceeds u32".into()))?,
@@ -5608,6 +5595,16 @@ where
     I::try_from(native::model_id(kind, parent, child)).map_err(CodecError::malformed)
 }
 
+fn source_association(object_id: &str) -> Result<SourceObjectAssociation, CodecError> {
+    Ok(SourceObjectAssociation {
+        geometry_role: None,
+        format: cadmpeg_ir::codec_id!("fcstd"),
+        object_id: cadmpeg_core::text::NonBlankString::new(object_id.to_owned())
+            .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
+        instance_path: Vec::new(),
+    })
+}
+
 fn transfer_text_curves(
     ctx: &DecodeContext<'_>,
     payload: &ShapePayloadRecord,
@@ -5617,13 +5614,7 @@ fn transfer_text_curves(
     let Some(curves) = payload.payload.shape_set().map(|set| &set.curves) else {
         return Ok(transfer);
     };
-    let association = SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("fcstd"),
-        object_id: cadmpeg_core::text::NonBlankString::new(object_id.to_owned())
-            .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
-        instance_path: Vec::new(),
-    };
+    let association = source_association(object_id)?;
     for (index, curve) in curves.iter().enumerate() {
         let id: CurveId = model_identity("curve", &payload.id, &(index + 1).to_string())?;
         append_text_curve(ctx, curve, id, &association, &mut transfer)?;
@@ -5858,13 +5849,7 @@ fn transfer_text_surfaces(
     let Some(surfaces) = payload.payload.shape_set().map(|set| &set.surfaces) else {
         return Ok(transfer);
     };
-    let association = SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("fcstd"),
-        object_id: cadmpeg_core::text::NonBlankString::new(object_id.to_owned())
-            .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
-        instance_path: Vec::new(),
-    };
+    let association = source_association(object_id)?;
     for (index, surface) in surfaces.iter().enumerate() {
         let id: SurfaceId = model_identity("surface", &payload.id, &(index + 1).to_string())?;
         append_text_surface(

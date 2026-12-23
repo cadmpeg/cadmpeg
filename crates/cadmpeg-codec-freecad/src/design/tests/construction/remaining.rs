@@ -43,20 +43,9 @@ fn rejects_ambiguous_single_source_design_operands() {
   <Property name="Frenet" type="App::PropertyBool"><Bool value="false"/></Property>
  </Properties></Object>
 </ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("ambiguous single-source operands");
+    let result = decode_document(document).expect("ambiguous single-source operands");
     for name in ["Scale", "Offset", "Cut", "Compound", "Sweep"] {
-        let feature = result
-            .ir()
-            .design
-            .features
-            .iter()
-            .find(|feature| crate::test_support::of_object(feature, name))
-            .unwrap();
+        let feature = feature_of(result.ir(), name);
         assert!(matches!(
             feature.definition.operation,
             cadmpeg_ir::design::feature::FeatureOperation::Native { .. }

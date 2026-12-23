@@ -1654,6 +1654,21 @@ mod golden_tests;
 #[cfg(test)]
 mod integration_tests;
 
+/// Whether `value` can name an `FCStd` object or element: a letter or `_`, then
+/// letters, digits, `_`, `-` and `.`.
+fn is_identifier(value: &str) -> bool {
+    let mut characters = value.chars();
+    characters
+        .next()
+        .is_some_and(|character| character == '_' || character.is_ascii_alphabetic())
+        && characters.all(|character| {
+            character == '_'
+                || character == '-'
+                || character == '.'
+                || character.is_ascii_alphanumeric()
+        })
+}
+
 /// A decode without stored states keeps the current geometry and drops each
 /// intermediate shape (§5.4) that no product definition lists. Parse the
 /// payload of every other shape property, and return those payloads with the

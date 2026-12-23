@@ -674,6 +674,15 @@ mod tests {
         })
     }
 
+    /// Asserts that `T` reads `wire` and writes it back unchanged.
+    #[track_caller]
+    fn assert_wire_round_trip<T: serde::de::DeserializeOwned + serde::Serialize>(
+        wire: &serde_json::Value,
+    ) {
+        let record = json::from_value::<T>(wire.clone()).unwrap();
+        assert_eq!(&json::to_value(record).unwrap(), wire);
+    }
+
     #[test]
     fn an_attachment_writes_its_supports_frames_and_effective_frame() {
         let wire = cadmpeg_core::json!({
@@ -685,16 +694,14 @@ mod tests {
             "offset": identity(),
             "effective_frame": identity()
         });
-        let record = json::from_value::<super::AttachmentRecord>(wire.clone()).unwrap();
-        assert_eq!(json::to_value(&record).unwrap(), wire);
+        assert_wire_round_trip::<super::AttachmentRecord>(&wire);
 
         let mut bare = wire;
         bare["supports"] = cadmpeg_core::json!([]);
         bare["map_mode"] = serde_json::Value::Null;
         bare["placement"] = serde_json::Value::Null;
         bare["offset"] = serde_json::Value::Null;
-        let record = json::from_value::<super::AttachmentRecord>(bare.clone()).unwrap();
-        assert_eq!(json::to_value(record).unwrap(), bare);
+        assert_wire_round_trip::<super::AttachmentRecord>(&bare);
     }
 
     #[test]
@@ -739,15 +746,13 @@ mod tests {
             "parameters": {"Scale": "1.0"},
             "side_entries": ["template.svg"]
         });
-        let record = json::from_value::<super::DrawingRecord>(base.clone()).unwrap();
-        assert_eq!(json::to_value(record).unwrap(), base);
+        assert_wire_round_trip::<super::DrawingRecord>(&base);
 
         let mut other = base;
         other["kind"] = cadmpeg_core::json!("TechDraw::DrawViewPart");
         other["views"] = cadmpeg_core::json!([]);
         other["template"] = serde_json::Value::Null;
-        let record = json::from_value::<super::DrawingRecord>(other.clone()).unwrap();
-        assert_eq!(json::to_value(record).unwrap(), other);
+        assert_wire_round_trip::<super::DrawingRecord>(&other);
     }
 
     #[test]
@@ -760,8 +765,7 @@ mod tests {
             "dependency_allow_partial": 2, "order": 0,
             "raw_xml": "<A/>", "byte_start": 10, "byte_end": 14
         });
-        let record = json::from_value::<super::ObjectRecord>(wire.clone()).unwrap();
-        assert_eq!(json::to_value(record).unwrap(), wire);
+        assert_wire_round_trip::<super::ObjectRecord>(&wire);
 
         let mut bare = wire;
         bare["persistent_id"] = serde_json::Value::Null;
@@ -770,8 +774,7 @@ mod tests {
         bare["raw_xml"] = serde_json::Value::Null;
         bare["byte_start"] = serde_json::Value::Null;
         bare["byte_end"] = serde_json::Value::Null;
-        let record = json::from_value::<super::ObjectRecord>(bare.clone()).unwrap();
-        assert_eq!(json::to_value(record).unwrap(), bare);
+        assert_wire_round_trip::<super::ObjectRecord>(&bare);
     }
 
     #[test]

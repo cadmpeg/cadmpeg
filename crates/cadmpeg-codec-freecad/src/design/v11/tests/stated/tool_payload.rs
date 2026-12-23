@@ -29,7 +29,7 @@ fn body_with_tool_payload(kind: &str, controls: &str, joined: bool) -> CadIr {
             .replace("App::PropertyPartShape", "Part::PropertyPartShape")
     };
     let body = [
-        linked_list(
+        link_list_property(
             "Group",
             if joined {
                 &["Sketch", "Path", "Other", "Seed", "Solid"]

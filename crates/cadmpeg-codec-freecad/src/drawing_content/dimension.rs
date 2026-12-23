@@ -223,7 +223,7 @@ fn exact_reference(
         let Some(view) = entries.get(name) else {
             return Ok(None);
         };
-        payloads.push(parse_reference_payload(name, *view)?);
+        payloads.push(parse_reference_payload(name, view.window())?);
     }
     let mut curves = Vec::new();
     for payload in &payloads {

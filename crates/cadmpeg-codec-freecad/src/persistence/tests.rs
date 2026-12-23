@@ -4,7 +4,10 @@ mod metadata_recovery;
 
 use cadmpeg_test_support::wire;
 
-use crate::test_support::test_archive::{archive, archive_entries};
+use crate::test_support::native_arena;
+use crate::test_support::test_archive::{
+    archive, archive_entries, assert_malformed_document, decode_document,
+};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 
 use crate::FcstdCodec;
@@ -324,15 +327,7 @@ pub(crate) fn legacy_schema_dispatch_rejects_wrong_envelopes_and_unmatched_objec
         r#"<Document SchemaVersion="2"><Features Count="1"><Feature type="App::Feature" name="A"/></Features><FeatureData Count="1"><Feature name="B"/></FeatureData></Document>"#,
     ];
     for document in cases {
-        assert!(matches!(
-            FcstdCodec.decode(
-                &mut Cursor::new(archive(document)),
-                &DecodeOptions::default()
-            ),
-            Err(cadmpeg_ir::DecodeFailure::Codec(
-                cadmpeg_core::CodecError::Malformed(_)
-            ))
-        ));
+        assert_malformed_document(document);
     }
 }
 
@@ -673,15 +668,7 @@ fn rejects_ambiguous_persistence_carriers() {
     ];
 
     for document in cases {
-        assert!(matches!(
-            FcstdCodec.decode(
-                &mut Cursor::new(archive(document)),
-                &DecodeOptions::default()
-            ),
-            Err(cadmpeg_ir::DecodeFailure::Codec(
-                cadmpeg_core::CodecError::Malformed(_)
-            ))
-        ));
+        assert_malformed_document(document);
     }
 }
 
@@ -763,19 +750,8 @@ fn native_validation_rejects_duplicate_extension_identity() {
 #[test]
 fn unknown_property_runtime_names_do_not_select_a_family_by_substring() {
     let document = r#"<Document SchemaVersion="4"><Objects Count="1"><Object type="App::Feature" name="A"/></Objects><ObjectData Count="1"><Object name="A"><Properties Count="1"><Property name="Custom" type="Vendor::PropertyLinkAndPropertyString"><Link value="A"/></Property></Properties></Object></ObjectData></Document>"#;
-    let result = FcstdCodec
-        .decode(
-            &mut Cursor::new(archive(document)),
-            &DecodeOptions::default(),
-        )
-        .expect("unknown property runtime type is retained");
-    let property = result
-        .ir()
-        .native
-        .namespace_any("fcstd")
-        .expect("namespace")
-        .arena_as::<crate::native::PropertyRecord>("properties")
-        .expect("properties")
+    let result = decode_document(document).expect("unknown property runtime type is retained");
+    let property = native_arena::<crate::native::PropertyRecord>(result.ir(), "properties")
         .into_iter()
         .find(|property| property.name == "Custom")
         .expect("custom property");
