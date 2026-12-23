@@ -29,7 +29,7 @@ def select(root, paths, base_lock=None):
             reached.add("cadmpeg-codec-sat")
         elif path.startswith("crates/cadmpeg-derive/"):
             reached |= {"cadmpeg-derive", "cadmpeg-asm", "cadmpeg-codec-sat"}
-        elif path == "crates/cadmpeg-fuzz/seeds/sat":
+        elif path in {"crates/cadmpeg-fuzz/seeds/sat", "Cargo.lock"}:
             reached.add("cadmpeg-codec-sat")
     if full:
         reached = {"cadmpeg-asm", "cadmpeg-codec-sat", "cadmpeg-codec-step"}
@@ -119,11 +119,13 @@ class DependentGoldens(harness.FixtureCase):
             "crates/cadmpeg-codec-sat/Cargo.toml": manifest("cadmpeg-codec-sat"),
             "crates/cadmpeg-fuzz/Cargo.toml": manifest("cadmpeg-fuzz")})
         step = "crates/cadmpeg-codec-step/src/lib.rs"
-        for path in ("crates/cadmpeg-fuzz/seeds/sat", "corpus/sat/box.sat", "crates/cadmpeg-asm/Cargo.toml"):
-            with self.subTest(path):
+        for path, other in (("crates/cadmpeg-fuzz/seeds/sat", step), ("corpus/sat/box.sat", step),
+                            ("corpus/sat/box.sat", None), ("crates/cadmpeg-asm/Cargo.toml", step),
+                            ("Cargo.lock", step), ("Cargo.lock", None)):
+            with self.subTest(path, other=other):
                 self.repo.git("branch", "-f", "upstream")
-                self.repo.commit({path: f"# {path}\n[package]\nname = 'cadmpeg-asm'\n",
-                                  step: f"// {path}\n"})
+                self.repo.commit({name: f"# {path} {other}\n[package]\nname = 'cadmpeg-asm'\n"
+                                  for name in (path, other) if name})
                 results = harness.run_check(check, self.repo.context())
                 self.assertEqual(harness.statuses(results), ["WARN"])
                 self.assertIn("cadmpeg-codec-sat", results[0].details)

@@ -171,24 +171,20 @@ def run(context):
     paths = context.changed_paths()
     relevant = [path for path in paths if not is_local_test_path(path)]
     candidates = any(
-        crate_of(path) is not None
+        crate_of(path) is not None or path.startswith("corpus/")
         or path.rsplit("/", 1)[-1] in {"Cargo.toml", "Cargo.lock"}
         for path in relevant
     )
     if not candidates:
         if len(relevant) < len(paths):
-            return context.passed("no non-test crate source or manifest changed")
-        return context.passed("no crate or manifest changed")
+            return context.passed("no non-test crate source, manifest or corpus fixture changed")
+        return context.passed("no crate, manifest or corpus fixture changed")
     with target_root(context) as root:
         if not (root / SCOPE).is_file():
             return context.skipped(f"no {SCOPE}")
         directories = packages(root)
         changed = {name for name, directory in directories.items()
                    if any(path.startswith(directory + "/") for path in relevant)}
-        manifests = [path for path in relevant
-                     if path.rsplit("/", 1)[-1] in {"Cargo.toml", "Cargo.lock"}]
-        if not changed and not manifests:
-            return context.passed("no crate or manifest changed")
         golden = {name for name, directory in directories.items() if has_goldens(root, directory)}
         selected, direct = reached(root, relevant, directories, context.read_base("Cargo.lock"))
         carriers = built_on(root, directories, changed | direct)
