@@ -4,9 +4,11 @@ use super::{complete_cap_envelope_body, withhold_unresolved_cap_envelopes, CAP_S
 use crate::feature::rows::FeatureRow;
 use crate::feature::schema::SchemaClass;
 use crate::surface::{
-    InlineSurfaceCarrier, InlineType26MinorRadius, PositionalCylinderFrame, SurfaceBodyBoundary,
-    SurfaceKind, SurfaceParameterCarrier, SurfaceParameterRecord,
+    InlineSurfaceCarrier, InlineType26MinorRadius, SurfaceBodyBoundary, SurfaceKind,
+    SurfaceParameterCarrier, SurfaceParameterRecord,
 };
+use crate::test_support::feature_entity_table;
+use crate::test_support::positional_cylinder_frame;
 
 fn scalar(value: f64) -> Vec<u8> {
     let bytes = value.to_be_bytes();
@@ -41,14 +43,13 @@ fn body(tail: bool) -> Vec<u8> {
 }
 
 fn record(bytes: Vec<u8>) -> SurfaceParameterRecord {
-    let frame = PositionalCylinderFrame::new(
+    let frame = positional_cylinder_frame(
         [8.0, -9.0, 2.0],
         [0.0, 0.0, 1.0],
         [1.0, 0.0, 0.0],
         0.75,
         Some(4.0),
-    )
-    .expect("finite fixture frame");
+    );
     SurfaceParameterRecord {
         surface_id: 17,
         body: bytes,
@@ -76,14 +77,13 @@ fn signed_origin_companion() -> SurfaceParameterRecord {
     }
     let mut record = record(bytes);
     record.carrier = SurfaceParameterCarrier::Resolved(InlineSurfaceCarrier::Cylinder {
-        frame: PositionalCylinderFrame::new(
+        frame: positional_cylinder_frame(
             [0.17, 2.125, 1.9],
             [0.0, 0.0, -1.0],
             [0.0, -1.0, 0.0],
             0.125,
             None,
-        )
-        .expect("companion cylinder"),
+        ),
         split_bounds: None,
     });
     record
@@ -245,18 +245,14 @@ fn cap_envelope_withholding_blocks_feature_membership_circle_fallback() {
         0,
     )];
     scan.surfaces.parameters = vec![record(body(true))];
-    scan.features
-        .entity_tables
-        .push(crate::feature::entity::FeatureEntityTable::new(
-            6,
-            80,
-            vec![
-                crate::feature::entity::dummy_table_entry(22),
-                crate::feature::entity::dummy_table_entry(23),
-            ],
-            &std::collections::BTreeSet::new(),
-            0,
-        ));
+    scan.features.entity_tables.push(feature_entity_table(
+        6,
+        80,
+        vec![
+            crate::feature::entity::dummy_table_entry(22),
+            crate::feature::entity::dummy_table_entry(23),
+        ],
+    ));
     let circle = |id, z| {
         crate::reference::ReferenceCircle::try_new(
             id,

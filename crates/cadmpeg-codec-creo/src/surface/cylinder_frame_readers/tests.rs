@@ -4,6 +4,7 @@ use crate::scalar;
 use crate::surface::cylinder_frame_readers::{
     decode_selector_corner_interval_cylinder_frame, decode_type24_axial_interval_corner_candidates,
 };
+use crate::test_support::positional_cylinder_frame;
 fn parameter_records(payload: &[u8]) -> Vec<crate::surface::SurfaceParameterRecord> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::desktop();
@@ -11,7 +12,6 @@ fn parameter_records(payload: &[u8]) -> Vec<crate::surface::SurfaceParameterReco
         .expect("cylinder fixture is admitted");
     crate::surface::parameter_records(&ctx, payload).expect("parse the parameter records")
 }
-use crate::surface::PositionalCylinderFrame;
 use crate::surface::SurfaceBodyBoundary;
 use crate::surface::SurfaceParameterRecord;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -204,16 +204,13 @@ fn selector_corner_interval_cylinders_resolve_axis_origin_and_radius() {
     let forward = build([0x12, 0x11], [2.0, 8.0, 12.0, 3.0, 5.0, 18.0, 7.0, 9.0]);
     assert_eq!(
         decode_selector_corner_interval_cylinder_frame(&forward, &cache),
-        Some(
-            PositionalCylinderFrame::new(
-                [10.0, 7.0, 9.0],
-                [1.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0],
-                4.0,
-                Some(6.0)
-            )
-            .expect("valid positional cylinder frame")
-        )
+        Some(positional_cylinder_frame(
+            [10.0, 7.0, 9.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            4.0,
+            Some(6.0)
+        ))
     );
     let mut split_second_selector = forward.clone();
     split_second_selector.splice(9..10, [0x00, 0x11, 0x13]);
@@ -231,16 +228,13 @@ fn selector_corner_interval_cylinders_resolve_axis_origin_and_radius() {
     let reversed = build([0x14, 0x13], [2.0, 8.0, 18.0, 3.0, 5.0, 12.0, 7.0, 9.0]);
     assert_eq!(
         decode_selector_corner_interval_cylinder_frame(&reversed, &cache),
-        Some(
-            PositionalCylinderFrame::new(
-                [20.0, 3.0, 5.0],
-                [-1.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0],
-                4.0,
-                Some(6.0)
-            )
-            .expect("valid positional cylinder frame")
-        )
+        Some(positional_cylinder_frame(
+            [20.0, 3.0, 5.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            4.0,
+            Some(6.0)
+        ))
     );
     let mut split_first_selector = build([0x13, 0x12], [2.0, 8.0, 18.0, 3.0, 5.0, 12.0, 7.0, 9.0]);
     split_first_selector.splice(0..1, [0x00, 0x13, 0x1a]);

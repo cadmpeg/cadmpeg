@@ -2,9 +2,11 @@
 
 use crate::test_support::curve_topology_row;
 use crate::test_support::dimension_table;
+use crate::test_support::feature_entity_table;
 use crate::test_support::surface_row;
 use crate::test_support::table_entry;
 use crate::test_support::z_outline_plane;
+use crate::test_support::{cylinder_geometry, model_surface};
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::geometry::{
@@ -329,12 +331,10 @@ fn counterbore_patch_rows_cover_each_source_row() {
         end_offset: usize::try_from(entity_id).expect("fixture index fits usize") + 1,
     };
     scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
+        feature_entity_table(
             40,
             29,
             vec![entry(1, 100), entry(2, 100), entry(3, 101), entry(4, 101)],
-            &std::collections::BTreeSet::new(),
-            0,
         )
         .with_surface_ids([1, 2, 3, 4]),
     );
@@ -372,18 +372,11 @@ fn counterbore_patch_rows_cover_each_source_row() {
             saved_section: None,
             offset: 0,
         });
-    let model_cylinder = |id| cadmpeg_ir::geometry::Surface {
-        id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                60.0,
-            )
-            .expect("cylinder geometry"),
-        )),
-        source_object: None,
+    let model_cylinder = |id| {
+        model_surface(
+            id,
+            cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 60.0),
+        )
     };
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     ir.geometry
@@ -739,34 +732,18 @@ fn two_circle_counterbore() -> (
         }
     }
     for (id, radius) in [(2, 2.0), (4, 2.0), (6, 1.0), (8, 1.0)] {
-        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-            id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    radius,
-                )
-                .expect("valid CylinderSurface fixture"),
-            )),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(model_surface(
+            id,
+            cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], radius),
+        ));
     }
     let entries = [(2, 100), (4, 100), (6, 101), (8, 101)]
         .into_iter()
         .map(|(entity_id, source)| table_entry(entity_id, 200, Some(source)))
         .collect();
-    scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
-            42,
-            29,
-            entries,
-            &std::collections::BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids([2, 4, 6, 8]),
-    );
+    scan.features
+        .entity_tables
+        .push(feature_entity_table(42, 29, entries).with_surface_ids([2, 4, 6, 8]));
     let dimensions = crate::feature::definitions::FeatureDimensionTable {
         declared_count: 4,
         entity_ref: None,

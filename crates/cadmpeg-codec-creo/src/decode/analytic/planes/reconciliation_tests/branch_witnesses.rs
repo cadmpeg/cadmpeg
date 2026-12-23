@@ -9,6 +9,8 @@ use crate::decode::analytic::planes::{
     PlaneChart, RoundEdges,
 };
 use crate::surface::{LocalSystemClassification, OutlinePlane, PlaneLocalSystem};
+use crate::test_support::positional_cylinder_frame;
+use crate::test_support::{model_surface, plane_geometry};
 
 fn fc05_witness_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
@@ -148,23 +150,12 @@ fn fc05_model_witness_uses_a_unique_reference_when_tangency_improves() {
 
 #[test]
 fn resolved_adjacent_plane_selects_the_bound_reference_circle() {
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-    use cadmpeg_ir::math::{Point3, Vector3};
-
     let scan = fc05_witness_scan();
     let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: cadmpeg_ir::ids::SurfaceId::mint("creo:visibgeom:surface#1").expect("surface identity"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(2.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                Vector3::new(0.0, 1.0, 0.0),
-            )
-            .expect("plane"),
-        )),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(model_surface(
+        1,
+        plane_geometry([2.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+    ));
     let legacy = CylinderEquation {
         origin: [0.0, 0.0, 0.0],
         axis: [0.0, 1.0, 0.0],
@@ -231,14 +222,8 @@ fn stored_frame_branch_scan(with_pcurve: bool) -> crate::container::ContainerSca
 fn carrier_pcurve_branch_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = stored_frame_branch_scan(false);
     scan.surfaces.rows[1].kind = crate::surface::SurfaceKind::Cylinder;
-    let frame = crate::surface::PositionalCylinderFrame::new(
-        [0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [1.0, 0.0, 0.0],
-        1.0,
-        None,
-    )
-    .expect("valid cylinder frame");
+    let frame =
+        positional_cylinder_frame([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], 1.0, None);
     scan.surfaces
         .parameters
         .push(crate::surface::SurfaceParameterRecord {

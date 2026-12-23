@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::axis::Axis;
+use crate::test_support::decode_section;
 
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_test_support::wire;
@@ -500,12 +501,7 @@ fn decode_transfers_active_datum_cylinder_with_source_namespace() {
         0x48, 0x29, 0x00, 0x2f, 0x10, 0x00, 0x43, 0xe8, 0x00, 0x48, 0x27, 0x80, 0x2f, 0x43, 0x00,
         0x2a, 0xe8, 0x00,
     ]);
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(build_prt("c", &[("ActDatums", datum)])),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
+    let result = decode_section("ActDatums", datum);
     let surface = result
         .ir()
         .geometry

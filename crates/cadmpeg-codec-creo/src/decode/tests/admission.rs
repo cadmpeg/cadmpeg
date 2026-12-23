@@ -4,6 +4,7 @@
 //! No external CAD file is used; every fixture is a hand-built PSB byte image
 //! exercising the `#UGC:2` framing, the `#\n#<name>\n` section-boundary rule, the
 //! persistence-layout signals, and the `srf_array`/`crv_array` count headers.
+use crate::test_support::visible_surface;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use crate::test_support::allfeatur_row;
@@ -311,13 +312,7 @@ fn decode_projects_orphan_geometry_generator_as_stored_geometry() {
         ),
         0
     );
-    let surface = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
-        .expect("retained unresolved surface carrier");
+    let surface = visible_surface(&result.ir().geometry.surfaces, 7);
     assert!(matches!(
         surface.geometry,
         cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {

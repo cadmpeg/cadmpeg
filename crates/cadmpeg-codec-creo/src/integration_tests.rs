@@ -4,6 +4,8 @@
 mod general_tolerance;
 mod pmi;
 
+use crate::test_support::positional_cylinder_frame;
+use crate::test_support::visible_surface;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::test_support::build_prt;
@@ -258,13 +260,7 @@ fn nist_ctc_01_surface_frames_and_boundary_vertex_match_source(result: &Editable
         assert!((actual - expected).abs() < 1.0e-9);
     }
     assert!((cylinder.radius().get() - 17.5).abs() < 1.0e-9);
-    let surface = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#1043")
-        .expect("native cylinder 1043");
+    let surface = visible_surface(&result.ir().geometry.surfaces, 1043);
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) = &surface.geometry
     else {
         panic!("surface 1043 must be a cylinder");
@@ -282,13 +278,7 @@ fn nist_ctc_01_surface_frames_and_boundary_vertex_match_source(result: &Editable
             assert!((actual - expected[coordinate]).abs() < 1.0e-9);
         }
     }
-    let surface = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#2283")
-        .expect("native tilted cylinder 2283");
+    let surface = visible_surface(&result.ir().geometry.surfaces, 2283);
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) = &surface.geometry
     else {
         panic!("surface 2283 must be a cylinder");
@@ -300,13 +290,7 @@ fn nist_ctc_01_surface_frames_and_boundary_vertex_match_source(result: &Editable
     assert!((y - (-31.754_291_724_387_9)).abs() < 1.0e-4);
     assert!((origin[2] - 5.0).abs() < 1.0e-9);
     assert!((cylinder.radius().get() - 5.0).abs() < 1.0e-9);
-    let surface = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#2169")
-        .expect("native cone 2169");
+    let surface = visible_surface(&result.ir().geometry.surfaces, 2169);
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) = &surface.geometry else {
         panic!("surface 2169 must be a cone");
     };
@@ -323,13 +307,7 @@ fn nist_ctc_01_surface_frames_and_boundary_vertex_match_source(result: &Editable
     {
         assert!((actual - expected).abs() < 1.0e-12);
     }
-    let surface = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#2256")
-        .expect("native plane 2256");
+    let surface = visible_surface(&result.ir().geometry.surfaces, 2256);
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry else {
         panic!("surface 2256 must be a plane");
     };
@@ -360,13 +338,7 @@ fn nist_ctc_01_surface_frames_and_boundary_vertex_match_source(result: &Editable
     {
         assert!((actual - expected).abs() < 1.0e-9);
     }
-    let surface = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#238")
-        .expect("native plane 238");
+    let surface = visible_surface(&result.ir().geometry.surfaces, 238);
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry else {
         panic!("surface 238 must be a plane");
     };
@@ -1445,14 +1417,13 @@ fn positive_lower_bend_pipeline_reconciles_named_and_inline_carriers() {
                         *cylinder.frame().reference().as_raw(),
                         [1.0, 0.0, 0.0].into()
                     );
-                    let frame = crate::surface::PositionalCylinderFrame::new(
+                    let frame = positional_cylinder_frame(
                         [7.0, 11.0, 13.0],
                         [0.0, 0.0, 1.0],
                         [1.0, 0.0, 0.0],
                         radius,
                         None,
-                    )
-                    .expect("signed cylinder");
+                    );
                     assert_eq!(
                         crate::surface::cylinder_frame_readers::rotation_cylinder_parameter_bounds(
                             &envelope, frame,
@@ -1579,11 +1550,7 @@ fn nist_ctc_01_cone_seams_follow_the_stored_generators(result: &EditableDecodeRe
 
 fn nist_ctc_01_top_plane_keeps_its_boundary_and_holes(result: &EditableDecodeResult) {
     let geometry = &result.ir().geometry;
-    let surface = geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#2298")
-        .expect("rounded hexagon carrier");
+    let surface = visible_surface(&geometry.surfaces, 2298);
     assert!(matches!(
         surface.geometry,
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_))

@@ -573,6 +573,7 @@ mod tests {
     use super::sketch_constraint_loci_compatible_with_policy;
     use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
     use crate::decode::section::SectionGeometry;
+    use crate::test_support::decode_section;
     use crate::test_support::test_design::entity_kind;
     use cadmpeg_ir::design::ids::SketchEntityId;
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Operand, PlanarCurve, SketchRelation};
@@ -944,8 +945,6 @@ mod tests {
         target_row: [u8; 12],
         further_skamps: &[&[u8]],
     ) -> cadmpeg_ir::codec::DecodeResult {
-        use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
         let mut payload = b"feat_defs_40\0var_arr\0\xf8".to_vec();
         payload.push(u8::try_from(variables.len()).expect("small test fixture"));
         payload.extend_from_slice(b"\xf7\x01\xfb\xe2\xf1\xf7\x01\xe2");
@@ -972,15 +971,7 @@ mod tests {
             payload.extend_from_slice(b"\xf3\xf7\x6b\xe2");
         }
         payload.extend_from_slice(b"dimtab_ptr\0");
-        crate::CreoCodec
-            .decode(
-                &mut std::io::Cursor::new(crate::test_support::build_prt(
-                    "c",
-                    &[("FeatDefs", payload)],
-                )),
-                &DecodeOptions::default(),
-            )
-            .expect("decode")
+        decode_section("FeatDefs", payload)
     }
 
     const X: [u8; 8] = [0x46, 0x08, 0, 0, 0, 0, 0, 0];

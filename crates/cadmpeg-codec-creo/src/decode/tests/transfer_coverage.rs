@@ -11,6 +11,7 @@ use crate::decode::sketch_transfer::profiles::{
     SectionEntityIncidenceFamily,
 };
 use crate::decode::sketch_transfer::skamp_constraints::sketch_constraint_loci_compatible;
+use crate::test_support::surface_row;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
@@ -25,15 +26,7 @@ use std::collections::BTreeMap;
 #[test]
 // These checked constructors must accept the explicit test fixtures.
 fn surface_coverage_separates_transferred_unique_rows_from_ambiguous_ids() {
-    let row = |id, kind: crate::surface::SurfaceKind| crate::surface::SurfaceRow {
-        id,
-        kind,
-        feature_id: 17,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let row = |id, kind: crate::surface::SurfaceKind| surface_row(id, kind, 17, 0);
     let rows = vec![
         row(41, crate::surface::SurfaceKind::Plane),
         row(42, crate::surface::SurfaceKind::Cylinder),

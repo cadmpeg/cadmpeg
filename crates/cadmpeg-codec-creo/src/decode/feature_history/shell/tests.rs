@@ -2,6 +2,7 @@
 
 use super::wall_side;
 use crate::decode::source_carriers::SourceUnitCarriers;
+use crate::test_support::feature_entity_table;
 use crate::test_support::model_surface;
 use crate::test_support::plane_geometry;
 use crate::test_support::{build_prt, push_generated_plane_row};
@@ -78,15 +79,13 @@ fn scan_with_chart(pairs: &[(u8, u8, f64)], unplaced_source: bool, chart_sign: f
         };
     }
     scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
+        feature_entity_table(
             17,
             80,
             pairs
                 .iter()
                 .map(|&(source, output, _)| entry(source, output))
                 .collect(),
-            &std::collections::BTreeSet::new(),
-            0,
         )
         .with_surface_ids(pairs.iter().map(|(_, output, _)| u32::from(*output))),
     );

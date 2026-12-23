@@ -32,6 +32,7 @@ use crate::surface::SurfaceNamedValue;
 use crate::surface::SurfacePrototypeFamily;
 use crate::surface::SurfaceRow;
 use crate::surface::TabulatedCylinderFrame;
+use crate::test_support::surface_row;
 
 #[test]
 fn unknown_prototype_family_keeps_its_name() {
@@ -584,15 +585,7 @@ fn rejects_duplicate_surface_ids() {
 
 #[test]
 fn unique_surface_projection_excludes_every_collided_identity() {
-    let row = |id, offset| SurfaceRow {
-        id,
-        kind: SurfaceKind::Plane,
-        feature_id: 4,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset,
-    };
+    let row = |id, offset| surface_row(id, SurfaceKind::Plane, 4, offset);
     let rows = [row(7, 10), row(8, 20), row(7, 30)];
 
     assert_eq!(
@@ -883,99 +876,50 @@ fn retains_named_spline_point_and_tangent_arrays() {
     );
 }
 
+/// The first record holds `name` as a counted array of `len` zeros.
+#[track_caller]
+fn assert_counted_zero_array(
+    records: &[crate::surface::SurfacePrototypeRecord],
+    name: &str,
+    len: usize,
+) {
+    let Some(SurfaceNamedValue::CountedScalarArray(array)) =
+        records[0].field(name).map(|field| &field.value)
+    else {
+        panic!("{name} must decode as a counted array");
+    };
+    assert_eq!(array.values(), vec![Some(0.0); len]);
+}
+
 #[test]
 fn u_params_decode_as_counted_zero_arrays() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
     let payload = b"srf_prim_ptr(splsrf)\0\xe0\x02u_params\0\xf8\x04\x0f\x0f\x0f\x0f\xe3";
-    let arena = DecodeArena::new();
-    let service = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(payload, &arena, &service)
-        .expect("small prototype payload is admitted");
-    let records = crate::surface::named_prototype_records(
-        &ctx,
-        payload,
-        &mut crate::lane_refusal::LaneRefusals::new(),
-    )
-    .expect("parse the named prototype records");
-    let Some(SurfaceNamedValue::CountedScalarArray(array)) =
-        records[0].field("u_params").map(|field| &field.value)
-    else {
-        panic!("u_params must decode as a counted array");
-    };
-    assert_eq!(array.values(), &[Some(0.0); 4]);
+    let records = named_prototype_records(payload, &mut crate::lane_refusal::LaneRefusals::new());
+    assert_counted_zero_array(&records, "u_params", 4);
 }
 
 #[test]
 fn v_params_decode_as_counted_zero_arrays() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
     let payload = b"srf_prim_ptr(splsrf)\0\xe0\x02v_params\0\xf8\x04\x0f\x0f\x0f\x0f\xe3";
-    let arena = DecodeArena::new();
-    let service = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(payload, &arena, &service)
-        .expect("small prototype payload is admitted");
-    let records = crate::surface::named_prototype_records(
-        &ctx,
-        payload,
-        &mut crate::lane_refusal::LaneRefusals::new(),
-    )
-    .expect("parse the named prototype records");
-    let Some(SurfaceNamedValue::CountedScalarArray(array)) =
-        records[0].field("v_params").map(|field| &field.value)
-    else {
-        panic!("v_params must decode as a counted array");
-    };
-    assert_eq!(array.values(), &[Some(0.0); 4]);
+    let records = named_prototype_records(payload, &mut crate::lane_refusal::LaneRefusals::new());
+    assert_counted_zero_array(&records, "v_params", 4);
 }
 
 #[test]
 fn params_decode_as_counted_zero_arrays() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
     let payload = b"srf_prim_ptr(tab_cyl)\0\xe0\x02params\0\xf8\x03\xe6\xe3";
-    let arena = DecodeArena::new();
-    let service = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(payload, &arena, &service)
-        .expect("small prototype payload is admitted");
-    let records = crate::surface::named_prototype_records(
-        &ctx,
-        payload,
-        &mut crate::lane_refusal::LaneRefusals::new(),
-    )
-    .expect("parse the named prototype records");
-    let Some(SurfaceNamedValue::CountedScalarArray(array)) =
-        records[0].field("params").map(|field| &field.value)
-    else {
-        panic!("params must decode as a counted array");
-    };
-    assert_eq!(array.values(), &[Some(0.0); 3]);
+    let records = named_prototype_records(payload, &mut crate::lane_refusal::LaneRefusals::new());
+    assert_counted_zero_array(&records, "params", 3);
 }
 
 #[test]
 fn counted_surface_arrays_decode_both_parameter_arrays() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
     let payload = b"srf_prim_ptr(splsrf)\0\
         \xe0\x02u_params\0\xf8\x02\x0f\x0f\
         \xe0\x02v_params\0\xf8\x02\x0f\x0f\xe3";
-    let arena = DecodeArena::new();
-    let service = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(payload, &arena, &service)
-        .expect("small prototype payload is admitted");
-    let records = crate::surface::named_prototype_records(
-        &ctx,
-        payload,
-        &mut crate::lane_refusal::LaneRefusals::new(),
-    )
-    .expect("parse the named prototype records");
+    let records = named_prototype_records(payload, &mut crate::lane_refusal::LaneRefusals::new());
     for name in ["u_params", "v_params"] {
-        let Some(SurfaceNamedValue::CountedScalarArray(array)) =
-            records[0].field(name).map(|field| &field.value)
-        else {
-            panic!("{name} must decode as a counted array");
-        };
-        assert_eq!(array.values(), &[Some(0.0); 2]);
+        assert_counted_zero_array(&records, name, 2);
     }
 }
 
@@ -1673,15 +1617,7 @@ fn terminal_six_scalar_frame_does_not_select_a_plane_production() {
             .collect::<Vec<_>>(),
         coordinates.map(Some)
     );
-    let row = SurfaceRow {
-        id: record.surface_id,
-        kind: SurfaceKind::Plane,
-        feature_id: 4,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let row = surface_row(record.surface_id, SurfaceKind::Plane, 4, 0);
     assert!(crate::surface::positional_frame_planes(&[record], &[row]).is_empty());
 }
 

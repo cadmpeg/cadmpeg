@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::test_support::decode_section;
+use crate::test_support::plane_geometry;
+use crate::test_support::visible_surface;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use crate::test_support::assert_annotation;
@@ -32,49 +35,17 @@ fn decode_transfers_positional_line_extrusion_plane() {
         push_generated_scalar(&mut payload, value);
     }
     payload.push(0xe3);
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(build_prt("c", &[("ND:0:VisibGeom:0", payload)])),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
+    let result = decode_section("ND:0:VisibGeom:0", payload);
 
-    let surface = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
-        .expect("extrusion plane");
-    assert!(match surface.geometry.solved() {
-        Some(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-            matches!(
-                (
-                    plane_surface.origin().get(),
-                    plane_surface.frame().axis().as_raw(),
-                    plane_surface.frame().reference().as_raw(),
-                ),
-                (
-                    cadmpeg_ir::math::Point3 {
-                        x: 0.0,
-                        y: 0.0,
-                        z: 0.0,
-                    },
-                    cadmpeg_ir::math::Vector3 {
-                        x: 0.0,
-                        y: -1.0,
-                        z: 0.0,
-                    },
-                    cadmpeg_ir::math::Vector3 {
-                        x: 1.0,
-                        y: 0.0,
-                        z: 0.0,
-                    },
-                )
-            )
-        }
-        _ => false,
-    });
+    let surface = visible_surface(&result.ir().geometry.surfaces, 7);
+    assert_eq!(
+        surface.geometry.solved(),
+        Some(&plane_geometry(
+            [0.0, 0.0, 0.0],
+            [0.0, -1.0, 0.0],
+            [1.0, 0.0, 0.0]
+        ))
+    );
     let carrier_id = surface.id.clone();
     let construction = result
         .ir()
@@ -134,49 +105,17 @@ fn decode_transfers_lane_specific_tabulated_line_extrusion_plane() {
     payload.extend_from_slice(&[0x0f, 0x0f]);
     payload.extend_from_slice(&[0x4a, 0x10, 0, 0, 0, 0, 0]);
     payload.extend_from_slice(&[0x0f, 0x0f, 0xe3]);
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(build_prt("c", &[("ND:0:VisibGeom:0", payload)])),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
+    let result = decode_section("ND:0:VisibGeom:0", payload);
 
-    let surface = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
-        .expect("extrusion plane");
-    assert!(match surface.geometry.solved() {
-        Some(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-            matches!(
-                (
-                    plane_surface.origin().get(),
-                    plane_surface.frame().axis().as_raw(),
-                    plane_surface.frame().reference().as_raw(),
-                ),
-                (
-                    cadmpeg_ir::math::Point3 {
-                        x: 2.0,
-                        y: 0.0,
-                        z: 0.0,
-                    },
-                    cadmpeg_ir::math::Vector3 {
-                        x: 0.0,
-                        y: -1.0,
-                        z: 0.0,
-                    },
-                    cadmpeg_ir::math::Vector3 {
-                        x: 1.0,
-                        y: 0.0,
-                        z: 0.0,
-                    },
-                )
-            )
-        }
-        _ => false,
-    });
+    let surface = visible_surface(&result.ir().geometry.surfaces, 7);
+    assert_eq!(
+        surface.geometry.solved(),
+        Some(&plane_geometry(
+            [2.0, 0.0, 0.0],
+            [0.0, -1.0, 0.0],
+            [1.0, 0.0, 0.0]
+        ))
+    );
     let record =
         &result.ir().native.namespace_any("creo").unwrap().arenas()["surface_parameters"][0];
     assert_ne!(
@@ -286,12 +225,7 @@ fn decode_preserves_type_2c_direction_before_named_record() {
     payload.extend_from_slice(&[7, 0x2c, 4, 0x01, 0, 0, 0x0f, 0xe4, 0x0f]);
     payload.extend_from_slice(&[0x00, 0x0c, 0x9a]);
     payload.extend_from_slice(b"\xe0\x01next_record\0");
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(build_prt("c", &[("ND:0:VisibGeom:0", payload)])),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
+    let result = decode_section("ND:0:VisibGeom:0", payload);
 
     let record =
         &result.ir().native.namespace_any("creo").unwrap().arenas()["surface_parameters"][0];
@@ -435,13 +369,7 @@ fn decode_places_complete_positional_torus() {
         )
         .expect("decode complete positional torus");
 
-    let surface = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
-        .expect("positional torus surface");
+    let surface = visible_surface(&result.ir().geometry.surfaces, 7);
     assert!(
         matches!(surface.geometry, cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface))
                 if {
@@ -743,12 +671,7 @@ fn decode_transfers_plane_from_complete_compact_rotation() {
         0x18, 0xe4, 0x0f, 0xe4, 0x18, 0xe5, 0x0f, 0x18, 0xe6, 0xe1, 0xe3,
     ]);
 
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(build_prt("c", &[("VisibGeom", payload)])),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
+    let result = decode_section("VisibGeom", payload);
 
     assert_eq!(result.ir().geometry.surfaces.len(), 1);
     assert_eq!(
@@ -796,12 +719,7 @@ fn decode_uses_support_frame_to_chart_line_shaped_plane_outline() {
     payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0, 0x0f, 0xe4]);
     payload.push(0xe3);
 
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(build_prt("c", &[("VisibGeom", payload)])),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
+    let result = decode_section("VisibGeom", payload);
 
     assert_eq!(result.ir().geometry.surfaces.len(), 1);
     assert_eq!(
@@ -826,12 +744,7 @@ fn decode_transfers_held_coordinate_plane_with_canonical_chart() {
     }
     payload.push(0xe3);
 
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(build_prt("c", &[("VisibGeom", payload)])),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
+    let result = decode_section("VisibGeom", payload);
 
     assert_eq!(result.ir().geometry.surfaces.len(), 1);
     assert_eq!(
@@ -855,12 +768,7 @@ fn decode_withholds_unplaced_cylinder_prototype_frame() {
     push_generated_scalar(&mut payload, 1.0);
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(build_prt("c", &[("ND:0:VisibGeom:0", payload)])),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
+    let result = decode_section("ND:0:VisibGeom:0", payload);
     assert_unknown_visible_surface(&result.ir().geometry.surfaces, 7);
 }
 
@@ -871,19 +779,8 @@ fn decode_places_first_cylinder_instance_from_complete_named_prototype() {
     push_named_analytic_prototype(&mut payload, "cylinder", &[("radius", 1.0)]);
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(build_prt("c", &[("ND:0:VisibGeom:0", payload)])),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
-    let cylinder = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
-        .expect("first cylinder instance");
+    let result = decode_section("ND:0:VisibGeom:0", payload);
+    let cylinder = visible_surface(&result.ir().geometry.surfaces, 7);
 
     assert_eq!(
         cylinder.geometry,
@@ -912,12 +809,7 @@ fn decode_withholds_complete_cylinder_prototype_without_positive_radius() {
         push_named_analytic_prototype(&mut payload, "cylinder", &fields);
         payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
-        let result = CreoCodec
-            .decode(
-                &mut Cursor::new(build_prt("c", &[("ND:0:VisibGeom:0", payload)])),
-                &DecodeOptions::default(),
-            )
-            .expect("decode");
+        let result = decode_section("ND:0:VisibGeom:0", payload);
         assert_unknown_visible_surface(&result.ir().geometry.surfaces, 7);
     }
 }
@@ -933,19 +825,8 @@ fn decode_places_direct_two_direction_named_prototype_frame() {
     payload.extend_from_slice(b"\xe0\x01radius1\0\xe4\xe0\x01radius2\0\xe4");
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(build_prt("c", &[("ND:0:VisibGeom:0", payload)])),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
-    let torus = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
-        .expect("first torus instance");
+    let result = decode_section("ND:0:VisibGeom:0", payload);
+    let torus = visible_surface(&result.ir().geometry.surfaces, 7);
 
     assert_eq!(
         torus.geometry,
@@ -976,19 +857,8 @@ fn decode_does_not_promote_untyped_terminal_torus_scalars() {
     payload.extend_from_slice(b"\xe0\x01radius1\0\xe4\xe0\x01radius2\0\xe4");
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(build_prt("c", &[("ND:0:VisibGeom:0", payload)])),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
-    let torus = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
-        .expect("first torus instance");
+    let result = decode_section("ND:0:VisibGeom:0", payload);
+    let torus = visible_surface(&result.ir().geometry.surfaces, 7);
 
     assert_eq!(
         torus.geometry,
@@ -1018,12 +888,7 @@ fn decode_replays_a_unique_section_prototype_minor_radius_at_type26_row_end() {
     payload.extend_from_slice(b"\xe0\x01radius1\0\xe4\xe0\x01radius2\0\x29\xc9\x99");
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(build_prt("c", &[("ND:0:VisibGeom:0", payload)])),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
+    let result = decode_section("ND:0:VisibGeom:0", payload);
     let native =
         &result.ir().native.namespace_any("creo").unwrap().arenas()["surface_parameters"][0];
     assert_eq!(
@@ -1046,19 +911,8 @@ fn decode_places_first_plane_instance_from_named_prototype() {
     push_named_analytic_prototype(&mut payload, "plane", &[]);
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(build_prt("c", &[("ND:0:VisibGeom:0", payload)])),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
-    let plane = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
-        .expect("first plane instance");
+    let result = decode_section("ND:0:VisibGeom:0", payload);
+    let plane = visible_surface(&result.ir().geometry.surfaces, 7);
 
     assert_eq!(
         plane.geometry,
@@ -1088,20 +942,9 @@ fn decode_places_named_prototype_before_its_surface_row() {
     payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(build_prt("c", &[("ND:0:VisibGeom:0", payload)])),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
+    let result = decode_section("ND:0:VisibGeom:0", payload);
 
-    let plane = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
-        .expect("following first plane instance");
+    let plane = visible_surface(&result.ir().geometry.surfaces, 7);
     assert!(matches!(
         plane.geometry,
         cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
@@ -1117,12 +960,7 @@ fn decode_does_not_cross_counted_surface_array_frames_for_prototypes() {
     payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(build_prt("c", &[("ND:0:VisibGeom:0", payload)])),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
+    let result = decode_section("ND:0:VisibGeom:0", payload);
 
     assert_unknown_visible_surface(&result.ir().geometry.surfaces, 7);
     assert_eq!(
@@ -1141,12 +979,7 @@ fn decode_does_not_use_incomplete_frame_for_prototype_join() {
     push_named_analytic_prototype(&mut payload, "plane", &[]);
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(build_prt("c", &[("ND:0:VisibGeom:0", payload)])),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
+    let result = decode_section("ND:0:VisibGeom:0", payload);
 
     assert_unknown_visible_surface(&result.ir().geometry.surfaces, 7);
     assert_eq!(
@@ -1167,12 +1000,7 @@ fn decode_binds_prototype_between_same_family_rows_to_the_preceding_instance() {
     payload.extend_from_slice(&[8, 0x22, 4, 0x01, 0, 0]);
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(build_prt("c", &[("ND:0:VisibGeom:0", payload)])),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
+    let result = decode_section("ND:0:VisibGeom:0", payload);
 
     assert!(result
         .ir()
@@ -1198,12 +1026,7 @@ fn decode_withholds_competing_named_prototypes_for_one_surface_row() {
     push_named_analytic_prototype(&mut payload, "plane", &[]);
     payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
 
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(build_prt("c", &[("ND:0:VisibGeom:0", payload)])),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
+    let result = decode_section("ND:0:VisibGeom:0", payload);
 
     assert_unknown_visible_surface(&result.ir().geometry.surfaces, 7);
 }
@@ -1255,13 +1078,7 @@ fn decode_places_first_interpolation_spline_instance_from_named_prototype() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let surface = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
-        .expect("first interpolation spline instance");
+    let surface = visible_surface(&result.ir().geometry.surfaces, 7);
     let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = surface.geometry.solved() else {
         panic!("expected NURBS surface");
     };
@@ -1317,12 +1134,7 @@ fn decode_places_first_sphere_and_torus_instances_from_named_prototypes() {
         payload.extend_from_slice(&[7, kind, 4, 0x01, 0, 0]);
         push_named_analytic_prototype(&mut payload, family, &fields);
         payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
-        let result = CreoCodec
-            .decode(
-                &mut Cursor::new(build_prt("c", &[("ND:0:VisibGeom:0", payload)])),
-                &DecodeOptions::default(),
-            )
-            .expect("decode");
+        let result = decode_section("ND:0:VisibGeom:0", payload);
         let surface = result
             .ir()
             .geometry
@@ -1380,13 +1192,7 @@ fn decode_places_x_axis_cylinder_from_outline_bound_cap_pair() {
             &DecodeOptions::default(),
         )
         .expect("one-cap decode");
-    let one_cap_cylinder = one_cap
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#10")
-        .expect("placed one-cap cylinder");
+    let one_cap_cylinder = visible_surface(&one_cap.ir().geometry.surfaces, 10);
     assert!(match one_cap_cylinder.geometry {
         cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             cylinder_surface,
@@ -1532,12 +1338,7 @@ fn decode_places_x_axis_cylinder_from_outline_bound_cap_pair() {
 
     circle_row(&mut payload, 20, 11, 2.0, true);
     circle_row(&mut payload, 21, 12, -2.0, true);
-    let result = CreoCodec
-        .decode(
-            &mut Cursor::new(build_prt("c", &[("VisibGeom", payload)])),
-            &DecodeOptions::default(),
-        )
-        .expect("decode");
+    let result = decode_section("VisibGeom", payload);
     let cap_pairs =
         &result.ir().native.namespace_any("creo").unwrap().arenas()["fc05_cylinder_cap_pairs"];
     assert_eq!(cap_pairs.len(), 1);
@@ -1545,13 +1346,7 @@ fn decode_places_x_axis_cylinder_from_outline_bound_cap_pair() {
     assert_eq!(cap_pairs[0].fields().unwrap()["curve_ids"][0], 20);
     assert_eq!(cap_pairs[0].fields().unwrap()["curve_ids"][1], 21);
     assert_eq!(cap_pairs[0].fields().unwrap()["radius_mm"], 1.0);
-    let cylinder = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#10")
-        .expect("placed cylinder");
+    let cylinder = visible_surface(&result.ir().geometry.surfaces, 10);
     assert_eq!(
         cylinder.geometry,
         cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(

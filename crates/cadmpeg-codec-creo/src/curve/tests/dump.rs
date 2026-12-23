@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::decode_section;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use crate::test_support::assert_annotation;
@@ -26,15 +27,6 @@ use crate::container::{self};
 use crate::CreoCodec;
 
 const EPS_HELIX_FEATURE: f64 = f64::EPSILON;
-
-/// Decodes a part whose only section is `DEPDB_DATA`.
-#[track_caller]
-fn decode_depdb(payload: Vec<u8>) -> DecodeResult {
-    let data = build_prt("c", &[("DEPDB_DATA", payload)]);
-    CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode")
-}
 
 fn curve_expression_record(result: &DecodeResult) -> &NativeRecord {
     &result.ir().native.namespace_any("creo").unwrap().arenas()["curve_expressions"][0]
@@ -230,7 +222,7 @@ fn decode_binds_unique_forward_curve_expression_dependencies() {
     let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
         \xe0\x0aexpression\0\xf8\x04r=A\0a=5\0theta=T*360\0z=1\0"
         .to_vec();
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
     let [r, a, _, _] = result.ir().design.parameters.as_slice() else {
         panic!("four curve-expression parameters");
     };
@@ -248,7 +240,7 @@ fn decode_retains_complete_scoped_curve_expression_dependencies() {
     let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
         \xe0\x0aexpression\0\xf8\x01value=d1:2+PARAM:FID_20+PI\0"
         .to_vec();
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
     let [parameter] = result.ir().design.parameters.as_slice() else {
         panic!("one curve-expression parameter");
     };
@@ -285,7 +277,7 @@ fn decode_retains_simultaneous_curve_expression_blocks() {
         offset=base+1\0width*height=area\0FOR width, height\0\
         present=exists('width')\0result=area+1\0"
         .to_vec();
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
     assert_eq!(
         result
             .ir()
@@ -419,7 +411,7 @@ fn decode_evaluates_affine_simultaneous_curve_expression_blocks() {
         \xe0\x0aexpression\0\xf8\x08x=0\0y=0\0sum=10\0SOLVE\0\
         x+y=sum\0x-y=2\0FOR x,y\0product=x*y\0"
         .to_vec();
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
 
     let values = parameter_values(&result);
     assert_eq!(values["x"], Some(Value::Real(6.0)));
@@ -463,7 +455,7 @@ fn decode_leaves_a_nonconverging_nonlinear_solve_block_unsolved() {
     let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
         \xe0\x0aexpression\0\xf8\x04x=0.0000001\0SOLVE\0x*x+1=0\0FOR x\0"
         .to_vec();
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
 
     let native = curve_expression_record(&result);
     assert!(native.fields().unwrap()["solve_blocks"][0]["solutions"][0].is_null());
@@ -499,7 +491,7 @@ fn decode_reports_a_doubling_relation_string_at_the_text_cap() {
     for _ in 0..10 {
         payload.extend_from_slice(b"s=s+s\0");
     }
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
     let capped = result
         .report()
         .losses
@@ -524,14 +516,14 @@ x1=1\0x2=1\0x3=1\0x4=1\0x5=1\0x6=1\0x7=1\0x8=1\0x9=1\0\
 SOLVE\0x1*x1=1\0x2*x2=1\0x3*x3=1\0x4*x4=1\0x5*x5=1\0x6*x6=1\0x7*x7=1\0x8*x8=1\0x9*x9=1\0\
 FOR x1,x2,x3,x4,x5,x6,x7,x8,x9\0"
         .to_vec();
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
     assert!(result.report().losses.iter().any(|loss| loss.code
         == crate::loss::CreoLossCode::CurveExpressionSolveUnresolved.kind()
         && loss.message.contains("MAX_NONLINEAR_SOLVE_VARIABLES")));
 }
 
 fn solve_unresolved_losses(payload: Vec<u8>) -> Vec<String> {
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
     result
         .report()
         .losses
@@ -588,7 +580,7 @@ fn decode_evaluates_dimensioned_affine_simultaneous_curve_expression_blocks() {
         \xe0\x0aexpression\0\xf8\x06x=0[mm]\0y=0[mm]\0SOLVE\0\
         x+y=10[mm]\0x-y=2[mm]\0FOR x,y\0"
         .to_vec();
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
 
     let values = parameter_values(&result);
     assert_eq!(values["x"], Some(Value::Length(6.0)));
@@ -618,7 +610,7 @@ fn decode_evaluates_dimensioned_relation_string_conversion() {
         \xe0\x0aexpression\0\xf8\x03length_text=rtos(1[in],1)\0\
         angle_text=rtos(0.5[rad],3)\0force_text=rtos(2[N],0)\0"
         .to_vec();
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
     let values = result
         .ir()
         .design
@@ -646,7 +638,7 @@ fn decode_retains_scoped_model_name_call_as_model_context() {
     let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
         \xe0\x0aexpression\0\xf8\x01component_name=rel_model_name:27()\0"
         .to_vec();
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
     let [parameter] = result.ir().design.parameters.as_slice() else {
         panic!("one curve-expression parameter");
     };
@@ -670,7 +662,7 @@ fn decode_retains_scoped_assignment_targets_without_emitting_local_parameters() 
         copy=d7:0*2\0\
         present=exists('width:fid_25:cid_12')\0"
         .to_vec();
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
     let [copy, present] = result.ir().design.parameters.as_slice() else {
         panic!("two local curve-expression parameters");
     };
@@ -715,7 +707,7 @@ fn decode_retains_system_symbol_targets_without_emitting_user_parameters() {
     let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
         \xe0\x0aexpression\0\xf8\x02d42=5\0result=d42+1\0"
         .to_vec();
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
     let [parameter] = result.ir().design.parameters.as_slice() else {
         panic!("one local curve-expression parameter");
     };
@@ -761,7 +753,7 @@ fn decode_retains_registered_function_write_targets_without_emitting_parameters(
         store_value(component,row,column)=driver\0\
         result=1\0"
         .to_vec();
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
     let [parameter] = result.ir().design.parameters.as_slice() else {
         panic!("one local curve-expression parameter");
     };
@@ -817,7 +809,7 @@ fn decode_retains_table_cell_assignments_without_emitting_scalar_parameters() {
         VALUE(series,2)=5\0\
         after=value(samples,row_index,column_index)\0"
         .to_vec();
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
     let [parameter] = result.ir().design.parameters.as_slice() else {
         panic!("one scalar curve-expression parameter");
     };
@@ -906,7 +898,7 @@ fn decode_retains_prohibited_curve_expression_strings_without_values() {
         length=string_length(label)\0match=label=='steel-2'\0formatted=rtos(123.456,2)\0\
         kind=rel_model_type()\0"
         .to_vec();
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
     let parameters = &result.ir().design.parameters;
 
     assert!(parameters.iter().all(|parameter| parameter.value.is_none()));
@@ -995,7 +987,7 @@ fn decode_transfers_new_relation_parameter_unit_declarations() {
         \xe0\x0aexpression\0\xf8\x05span[inch]=2\0copy=span+25.4[mm]\0\
         stress[N/mm^2]=2\0angle=atan2(span,25.4[mm])\0freezing[C]=0\0"
         .to_vec();
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
     let parameters = &result.ir().design.parameters;
     assert_eq!(parameters.len(), 5);
     assert_eq!(design::name(&parameters[0]), "span");
@@ -1053,7 +1045,7 @@ fn decode_transfers_curve_expression_conditional_activation() {
     let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
         \xe0\x0aexpression\0\xf8\x07a=YES\0IF a\0value=5\0ELSE\0value=9\0ENDIF\0z=value\0"
         .to_vec();
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
     let parameters = &result.ir().design.parameters;
     assert_eq!(parameters.len(), 4);
     let native = curve_expression_record(&result);
@@ -1110,7 +1102,7 @@ fn decode_resolves_positive_local_exists_before_declaration() {
         \xe0\x0aexpression\0\xf8\x06IF exists('later')\0value=5\0ELSE\0\
         value=9\0ENDIF\0later=1\0"
         .to_vec();
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
     let parameters = &result.ir().design.parameters;
     assert_eq!(parameters.len(), 3);
     let native = curve_expression_record(&result);
@@ -1130,7 +1122,7 @@ fn decode_retains_cyclic_curve_expression_dependencies_without_invalid_edges() {
     let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
         \xe0\x0aexpression\0\xf8\x04r=a\0a=r\0theta=t*360\0z=1\0"
         .to_vec();
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
     let [r, a, _, _] = result.ir().design.parameters.as_slice() else {
         panic!("four curve-expression parameters");
     };
@@ -1148,7 +1140,7 @@ fn decode_transfers_reassigned_curve_expression_names_without_identity_collision
     let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
         \xe0\x0aexpression\0\xf8\x04r=1\0R=2\0theta=t*360\0z=r\0"
         .to_vec();
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
 
     assert_eq!(
         result
@@ -1186,7 +1178,7 @@ fn decode_places_helix_from_complete_curve_expression_frame() {
         \xe0\x02local_sys\0\xf9\x04\x03\xe4\x0f\x0f\x0f\x0f\x0f\x18\xe5\x0f\x0f\x0f\
         \xe0\x0aexpression\0\xf8\x03r=5\0theta=0-t*360\0z=-2+10*t\0"
         .to_vec();
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
     let helix_payload = placed_helix(&result);
     let angle_range = helix_payload.angle_range();
     let center = helix_payload.center().as_raw();
@@ -1211,7 +1203,7 @@ fn decode_places_helix_from_rank_two_curve_expression_frame() {
         \xe0\x02local_sys\0\xf9\x04\x03\x18\xe4\x0f\xe4\x18\xe5\x0f\x18\xe6\
         \xe0\x0aexpression\0\xf8\x03r=5\0theta=t*360\0z=10*t\0"
         .to_vec();
-    let result = decode_depdb(payload);
+    let result = decode_section("DEPDB_DATA", payload);
     let helix_payload = placed_helix(&result);
     let center = helix_payload.center().as_raw();
     let major = helix_payload.major();

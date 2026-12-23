@@ -19,10 +19,12 @@ use crate::feature::dimensions::RoundDimensionRadius;
 use crate::feature::entity::{
     dummy_table_entry, entry_payload, FeatureEntityTable, FeatureEntityTableEntry,
 };
+use crate::feature::rows::{AffectedIdKind, FeatureAffectedIds};
 use crate::feature::rows::{FeatureRow, FeatureRowBody};
 use crate::feature::schema::SchemaClass;
 use crate::feature::segment_rows::SegmentRow;
 use crate::legacy_feature::LegacyRoundFeature;
+use crate::surface::PositionalCylinderFrame;
 use crate::surface::{
     BoundaryType, InlineSurfaceCarrier, InlineType26MinorRadius, OutlinePlane, PlaneEnvelope,
     PlaneEnvelopeRecord, SurfaceBodyBoundary, SurfaceKind, SurfaceParameterCarrier,
@@ -150,6 +152,67 @@ type Transfer<C, T> = fn(
     &mut AnnotationBuilder,
     &mut C,
 ) -> Result<T, CodecError>;
+
+/// A table entry that carries the stored prefix.
+pub(crate) fn prefixed_table_entry(
+    entity_id: u32,
+    class_id: u32,
+    source_entity_id: Option<u32>,
+) -> FeatureEntityTableEntry {
+    FeatureEntityTableEntry {
+        prefixed: true,
+        ..table_entry(entity_id, class_id, source_entity_id)
+    }
+}
+
+/// An entity table at offset 0 whose entity identities are not restricted.
+pub(crate) fn feature_entity_table(
+    feature_id: u32,
+    table_class_id: u32,
+    entries: Vec<FeatureEntityTableEntry>,
+) -> FeatureEntityTable {
+    FeatureEntityTable::new(
+        feature_id,
+        table_class_id,
+        entries,
+        &std::collections::BTreeSet::new(),
+        0,
+    )
+}
+
+/// A positional cylinder frame from the values a test states.
+#[track_caller]
+pub(crate) fn positional_cylinder_frame(
+    origin: [f64; 3],
+    axis: [f64; 3],
+    ref_direction: [f64; 3],
+    radius: f64,
+    length: Option<f64>,
+) -> PositionalCylinderFrame {
+    PositionalCylinderFrame::new(origin, axis, ref_direction, radius, length)
+        .expect("valid positional cylinder frame")
+}
+
+/// The geometry identities a feature row names as affected.
+pub(crate) fn geometry_affected_ids(feature_id: u32, ids: Vec<u32>) -> FeatureAffectedIds {
+    FeatureAffectedIds {
+        feature_id,
+        kind: AffectedIdKind::Geometry,
+        ids,
+        offset: 0,
+    }
+}
+
+/// Decodes a part whose only section is `name`.
+#[track_caller]
+pub(crate) fn decode_section(name: &str, payload: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
+    cadmpeg_ir::codec::Codec::decode(
+        &crate::CreoCodec,
+        &mut std::io::Cursor::new(build_prt("c", &[(name, payload)])),
+        &cadmpeg_ir::codec::DecodeOptions::default(),
+    )
+    .expect("decode")
+}
 
 /// Runs one transfer pass under a service context with fresh sidecars.
 pub(crate) fn run_transfer<C: Default, T>(
@@ -961,13 +1024,17 @@ pub(crate) fn assert_annotation(
     }
 }
 
-pub(crate) fn assert_unknown_visible_surface(surfaces: &[cadmpeg_ir::geometry::Surface], id: u32) {
-    let surface = surfaces
+pub(crate) fn visible_surface(surfaces: &[Surface], id: u32) -> &Surface {
+    surfaces
         .iter()
         .find(|surface| surface.id.as_str() == format!("creo:visibgeom:surface#{id}"))
-        .expect("retained unresolved visible surface");
+        .expect("visible surface with this identity")
+}
+
+#[track_caller]
+pub(crate) fn assert_unknown_visible_surface(surfaces: &[cadmpeg_ir::geometry::Surface], id: u32) {
     assert!(matches!(
-        surface.geometry,
+        visible_surface(surfaces, id).geometry,
         cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
             record: Some(_)
         })

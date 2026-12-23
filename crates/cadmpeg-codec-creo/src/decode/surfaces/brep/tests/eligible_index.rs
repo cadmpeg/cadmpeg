@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::surface_row;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::BrepEligibleFaceIndexes;
@@ -70,15 +71,12 @@ fn explicit_null_faces_are_removed_before_half_edge_indexes_are_built() {
         .into_iter()
         .enumerate()
     {
-        scan.surfaces.rows.push(crate::surface::SurfaceRow {
-            id: surface_id,
-            kind: crate::surface::SurfaceKind::Plane,
-            feature_id: 4,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
+        scan.surfaces.rows.push(surface_row(
+            surface_id,
+            crate::surface::SurfaceKind::Plane,
+            4,
             offset,
-        });
+        ));
         scan.surfaces.row_owners.push(SurfaceRowOwner {
             surface_id,
             owner,

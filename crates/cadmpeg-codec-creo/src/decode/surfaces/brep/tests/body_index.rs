@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::positional_cylinder_frame;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::{used_brep_vertices, BrepBodyIndexes, NeutralShellSpec};
@@ -32,14 +33,13 @@ fn datum_cylinder(id: u32) -> crate::datum::DatumCylinder {
         id,
         feature_id: 4,
         reversed: false,
-        frame: crate::surface::PositionalCylinderFrame::new(
+        frame: positional_cylinder_frame(
             [0.0, 0.0, 0.0],
             [0.0, 0.0, 1.0],
             [1.0, 0.0, 0.0],
             1.0,
             Some(1.0),
-        )
-        .expect("datum cylinder frame"),
+        ),
         offset_in_payload: 0,
     }
 }

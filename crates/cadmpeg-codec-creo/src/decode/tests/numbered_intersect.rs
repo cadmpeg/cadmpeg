@@ -5,6 +5,7 @@ use crate::decode::operation::{Edges, ExtrudeExtent, RevolutionAxis};
 use crate::decode::sketch::axis::SectionAxis;
 use crate::decode::tests::service_feature_plane_equations;
 use crate::test_support::surface_row;
+use crate::test_support::{feature_entity_table, prefixed_table_entry};
 use crate::vecmath::normalize;
 use cadmpeg_ir::scalar::NonZeroLength;
 
@@ -488,26 +489,13 @@ fn normalization_rejects_overflowed_finite_vectors() {
 
 #[test]
 fn class_100_entity_reference_depends_on_its_unique_generator() {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: true,
-            offset: 0,
-            end_offset: 0,
-        };
+    let entry = |entity_id, class_id, source_entity_id| {
+        prefixed_table_entry(entity_id, class_id, source_entity_id)
+    };
     let table = |feature_id: u32,
                  table_class_id: u32,
                  entries: Vec<crate::feature::entity::FeatureEntityTableEntry>| {
-        crate::feature::entity::FeatureEntityTable::new(
-            feature_id,
-            table_class_id,
-            entries,
-            &std::collections::BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids([])
+        feature_entity_table(feature_id, table_class_id, entries).with_surface_ids([])
     };
     let producer = table(175, 67, vec![entry(192, 200, Some(175))]);
     let consumer = table(416, 100, vec![entry(192, 98, None)]);
@@ -622,38 +610,22 @@ fn class_100_entity_reference_depends_on_its_unique_generator() {
 
 #[test]
 fn owned_output_entity_depends_on_its_prior_surface_target() {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: true,
-            offset: 0,
-            end_offset: 0,
-        };
+    let entry = |entity_id, class_id, source_entity_id| {
+        prefixed_table_entry(entity_id, class_id, source_entity_id)
+    };
     let table = |table_class_id, entries: Vec<crate::feature::entity::FeatureEntityTableEntry>| {
-        crate::feature::entity::FeatureEntityTable::new(
-            2976,
-            table_class_id,
-            entries,
-            &std::collections::BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids([])
+        feature_entity_table(2976, table_class_id, entries).with_surface_ids([])
     };
     let tables = vec![
         table(67, vec![entry(2997, 200, Some(2976))]),
         table(100, vec![entry(2997, 98, None)]),
     ];
-    let surface = crate::surface::SurfaceRow {
-        id: 98,
-        kind: crate::surface::SurfaceKind::Extrusion(crate::surface::ExtrusionVariant::Linear),
-        feature_id: 97,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let surface = surface_row(
+        98,
+        crate::surface::SurfaceKind::Extrusion(crate::surface::ExtrusionVariant::Linear),
+        97,
+        0,
+    );
 
     assert_eq!(
         feature_output_surface_dependencies(&tables, std::slice::from_ref(&surface), 2976),
@@ -754,15 +726,7 @@ fn surface_merge_quilt_roster_links_every_unique_generator() {
 
 #[test]
 fn generated_surface_faces_require_unique_rows_and_materialized_producers() {
-    let row = |id, feature_id| crate::surface::SurfaceRow {
-        id,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let row = |id, feature_id| surface_row(id, crate::surface::SurfaceKind::Plane, feature_id, 0);
     let rows = [row(98, 97), row(145, 144)];
     let producers = BTreeSet::from([
         IrFeatureId::mint("creo:model:feature#97".to_string()).expect("identity grammar"),

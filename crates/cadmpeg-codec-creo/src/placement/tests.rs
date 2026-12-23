@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::test_support::blank_definition;
+use crate::test_support::positional_cylinder_frame;
+use crate::test_support::surface_row;
 
 use crate::test_support::build_prt;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -35,7 +37,7 @@ use crate::feature::definitions::{
 };
 use crate::feature::entity::FeatureEntityTableEntry;
 use crate::feature::rows::FeatureGeometryTableKind;
-use crate::surface::{PositionalCylinderFrame, SurfaceBodyBoundary, SurfaceParameterRecord};
+use crate::surface::{SurfaceBodyBoundary, SurfaceParameterRecord};
 
 #[test]
 fn generated_planar_table_shape_rejects_duplicate_entity_ids() {
@@ -580,14 +582,13 @@ fn resolves_generated_section_from_declared_cap_pair() {
         offset: 90,
         ..blank_definition(917, Some(40))
     };
-    let rows = [43, 92].map(|id| SurfaceRow {
-        id,
-        kind: SurfaceKind::Plane,
-        feature_id: 40,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: usize::try_from(id).expect("fixture id fits usize"),
+    let rows = [43, 92].map(|id| {
+        surface_row(
+            id,
+            SurfaceKind::Plane,
+            40,
+            usize::try_from(id).expect("fixture id fits usize"),
+        )
     });
     let outlines = [
         OutlinePlane {
@@ -1101,24 +1102,8 @@ fn resolves_section_frame_from_two_generated_arc_cylinders() {
         ..blank_definition(917, Some(40))
     };
     let rows = [
-        SurfaceRow {
-            id: 819,
-            kind: SurfaceKind::Cylinder,
-            feature_id: 40,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 200,
-        },
-        SurfaceRow {
-            id: 822,
-            kind: SurfaceKind::Cylinder,
-            feature_id: 40,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 220,
-        },
+        surface_row(819, SurfaceKind::Cylinder, 40, 200),
+        surface_row(822, SurfaceKind::Cylinder, 40, 220),
     ];
     let parameters = |surface_id, origin, offset| SurfaceParameterRecord {
         surface_id,
@@ -1128,14 +1113,13 @@ fn resolves_section_frame_from_two_generated_arc_cylinders() {
         scalar_frames: Vec::new(),
         carrier: crate::surface::SurfaceParameterCarrier::Resolved(
             crate::surface::InlineSurfaceCarrier::Cylinder {
-                frame: PositionalCylinderFrame::new(
+                frame: positional_cylinder_frame(
                     origin,
                     [0.0, 1.0, 0.0],
                     [1.0, 0.0, 0.0],
                     0.75,
                     Some(34.0),
-                )
-                .expect("valid positional cylinder frame"),
+                ),
                 split_bounds: None,
             },
         ),
@@ -1199,14 +1183,13 @@ fn resolves_section_frame_from_two_generated_arc_cylinders() {
         };
         let mut origin = frame.frame().origin();
         origin[0] += 1.0e12;
-        *frame = PositionalCylinderFrame::new(
+        *frame = positional_cylinder_frame(
             origin,
             frame.frame().axis(),
             frame.frame().ref_direction(),
             frame.radius().get(),
             frame.length().map(PositiveLength::get),
-        )
-        .expect("valid positional cylinder frame");
+        );
     }
     let crate::surface::SurfaceParameterCarrier::Resolved(
         crate::surface::InlineSurfaceCarrier::Cylinder { frame, .. },
@@ -1214,14 +1197,13 @@ fn resolves_section_frame_from_two_generated_arc_cylinders() {
     else {
         panic!("second cylinder frame");
     };
-    *frame = PositionalCylinderFrame::new(
+    *frame = positional_cylinder_frame(
         frame.frame().origin(),
         [0.1, 0.99_f64.sqrt(), 0.0],
         [0.99_f64.sqrt(), -0.1, 0.0],
         frame.radius().get(),
         frame.length().map(PositiveLength::get),
-    )
-    .expect("valid positional cylinder frame");
+    );
     let divergent_sources = PlacementSources {
         surface_parameters: &far_divergent,
         ..sources

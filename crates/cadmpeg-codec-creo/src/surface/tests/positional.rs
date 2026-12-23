@@ -6,9 +6,10 @@ use super::EPS_FRAME_COMPONENT;
 use crate::surface::prototype_count;
 use crate::surface::split_cylinder_outline_bounds;
 use crate::surface::tabulated_cylinder_curve_replays;
+use crate::test_support::positional_cylinder_frame;
+use crate::test_support::visible_surface;
 
 use crate::surface::unique_surface_parameter;
-use crate::surface::PositionalCylinderFrame;
 use crate::surface::PositionalTorusFrame;
 use crate::surface::SurfaceBodyBoundary;
 use crate::surface::SurfaceNamedValue;
@@ -565,13 +566,7 @@ fn positional_torus_and_sphere_rows_accept_varying_envelopes_and_quarter_radii()
             &DecodeOptions::default(),
         )
         .expect("decode positional sphere");
-    let surface = decoded
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
-        .expect("transferred sphere surface");
+    let surface = visible_surface(&decoded.ir().geometry.surfaces, 7);
     let Some(SolvedSurfaceGeometry::Sphere(sphere)) = surface.geometry.solved() else {
         panic!("zero major radius row must decode as a sphere");
     };
@@ -830,14 +825,13 @@ fn decodes_repeated_diameter_type24_round_envelopes() {
         .expect("replay-trailed repeated-diameter carrier");
     assert_eq!(
         replay_frame,
-        PositionalCylinderFrame::new(
+        positional_cylinder_frame(
             [9.0, 23.0, 5.0],
             [1.0 / 2.0_f64.sqrt(), 0.0, 1.0 / 2.0_f64.sqrt()],
             [0.0, 1.0, 0.0],
             15.0,
             Some(2.0_f64.sqrt())
         )
-        .expect("valid positional cylinder frame")
     );
     let selector_corner_interval = [
         0x12, 0x2d, 0x40, 0x7a, 0x35, 0xc4, 0x3e, 0x21, 0x5b, 0x11, 0x2d, 0x44, 0xff, 0xd2, 0xa6,

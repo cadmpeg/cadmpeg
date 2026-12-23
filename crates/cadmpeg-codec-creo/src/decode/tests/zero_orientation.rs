@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tests: zero orientation.
 
+use super::service_schema_operation;
 use crate::decode::operation::{Effect, Extrude, Operation, RevolutionAxis, Revolve};
 use crate::decode::sweep::pcurves::RevolutionBoundary;
+use crate::test_support::{cylinder_geometry, model_surface, surface_row};
 use cadmpeg_ir::scalar::PositiveAngle;
 
 use crate::decode::analytic::carriers::ordered_face_loops;
@@ -14,7 +16,6 @@ use crate::decode::build::report::has_transferred_geometry;
 use crate::decode::feature_history::axes::{
     full_turn_revolution_carrier_axis, resolved_revolution_axis, revolution_axis_for_transfer,
 };
-use crate::decode::feature_history::draft::schema_operation;
 use crate::decode::feature_history::named::{named_operation, named_or_referenced_operation};
 use crate::decode::sketch::geometry::section_arc_geometry;
 use crate::decode::sketch::intersect::intersect_incident_section_carriers;
@@ -481,15 +482,12 @@ fn revolution_axis_uses_the_unique_complete_section_centerline() {
 #[test]
 fn full_turn_axis_reads_source_carrier_after_millimeter_admission() {
     let mut scan = crate::test_support::empty_container_scan();
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 31,
-        kind: crate::surface::SurfaceKind::Cylinder,
-        feature_id: 7,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 31,
-    });
+    scan.surfaces.rows.push(surface_row(
+        31,
+        crate::surface::SurfaceKind::Cylinder,
+        7,
+        31,
+    ));
     let mut ir = CadIr::empty();
     let mut source_carriers = crate::decode::source_carriers::SourceUnitCarriers::new(
         cadmpeg_ir::scalar::PositiveReal::new(25.4),
@@ -498,19 +496,10 @@ fn full_turn_axis_reads_source_carrier_after_millimeter_admission() {
         source_carriers.admit_surface(
             ctx,
             &mut ir,
-            Surface {
-                id: SurfaceId::mint("creo:visibgeom:surface#31").expect("identity grammar"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                    cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                        Point3::new(2.0, 3.0, 0.0),
-                        Vector3::new(0.0, 1.0, 0.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                        1.0,
-                    )
-                    .expect("source cylinder"),
-                )),
-                source_object: None,
-            },
+            model_surface(
+                31,
+                cylinder_geometry([2.0, 3.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0], 1.0),
+            ),
         )
     })
     .expect("millimeter admission");
@@ -534,31 +523,19 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
         (32, crate::surface::SurfaceKind::Cone),
         (33, crate::surface::SurfaceKind::TorusOrSphere),
     ] {
-        scan.surfaces.rows.push(crate::surface::SurfaceRow {
+        scan.surfaces.rows.push(surface_row(
             id,
             kind,
-            feature_id: 7,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: usize::try_from(id).expect("fixture index fits usize"),
-        });
+            7,
+            usize::try_from(id).expect("fixture index fits usize"),
+        ));
     }
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.extend([
-        Surface {
-            id: SurfaceId::mint("creo:visibgeom:surface#31".to_string()).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    Point3::new(2.0, 3.0, 0.0),
-                    Vector3::new(0.0, -1.0, 0.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    1.0,
-                )
-                .expect("valid CylinderSurface fixture"),
-            )),
-            source_object: None,
-        },
+        model_surface(
+            31,
+            cylinder_geometry([2.0, 3.0, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0], 1.0),
+        ),
         Surface {
             id: SurfaceId::mint("creo:visibgeom:surface#32".to_string()).expect("identity grammar"),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
@@ -915,18 +892,7 @@ fn schema_numbered_extrude_with_evaluated_body_is_new_body() {
     });
 
     let Operation::Extrude(Extrude { effect, solid, .. }) =
-        crate::decode::with_service_context(|ctx| {
-            schema_operation(
-                ctx,
-                &scan,
-                &ir,
-                &crate::decode::source_carriers::SourceUnitCarriers::default(),
-                822,
-                None,
-                "Extrude 822",
-            )
-        })
-        .expect("valid test fixture")
+        service_schema_operation(&scan, &ir, 822, None, "Extrude 822")
     else {
         panic!("schema numbered extrude definition");
     };

@@ -973,13 +973,12 @@ fn transfer_periodic_twin_surfaces(
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::{cylinder_geometry, model_surface, surface_row};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
     use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::geometry::{
-        Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-    };
-    use cadmpeg_ir::ids::{CurveId, SurfaceId};
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::CurveId;
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::AnnotationBuilder;
     use std::collections::BTreeSet;
@@ -1010,15 +1009,7 @@ mod tests {
                 next_surface: 0,
                 offset: 10,
             },
-            crate::surface::SurfaceRow {
-                id: 6,
-                kind: crate::surface::SurfaceKind::Cylinder,
-                feature_id: 1,
-                reversed: false,
-                boundary_type: crate::surface::BoundaryType::Code00,
-                next_surface: 0,
-                offset: 11,
-            },
+            surface_row(6, crate::surface::SurfaceKind::Cylinder, 1, 11),
         ];
         scan.curves.topology_rows = vec![
             crate::curve::CurveTopologyRow {
@@ -1063,19 +1054,10 @@ mod tests {
             )),
             source_object: None,
         });
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint("creo:visibgeom:surface#6".to_string()).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    5.0,
-                )
-                .expect("valid CylinderSurface fixture"),
-            )),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(model_surface(
+            6,
+            cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 5.0),
+        ));
 
         let arena = DecodeArena::new();
         let bytes = [0_u8];
@@ -1121,15 +1103,12 @@ mod tests {
     #[test]
     fn periodic_twin_surface_transfer_charges_an_assumed_carrier_note() {
         let mut scan = crate::test_support::empty_container_scan();
-        scan.surfaces.rows.push(crate::surface::SurfaceRow {
-            id: 200,
-            kind: crate::surface::SurfaceKind::Cylinder,
-            feature_id: 1,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 10,
-        });
+        scan.surfaces.rows.push(surface_row(
+            200,
+            crate::surface::SurfaceKind::Cylinder,
+            1,
+            10,
+        ));
         scan.curves
             .topology_rows
             .push(crate::curve::CurveTopologyRow {
@@ -1153,20 +1132,10 @@ mod tests {
                 offset: 30,
             });
         let mut ir = CadIr::empty();
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint("creo:visibgeom:surface#200".to_string())
-                .expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    5.0,
-                )
-                .expect("valid CylinderSurface fixture"),
-            )),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(model_surface(
+            200,
+            cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 5.0),
+        ));
         let arena = DecodeArena::new();
         let bytes = [0_u8];
         let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())

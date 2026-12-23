@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::feature_row;
+use crate::test_support::positional_cylinder_frame;
 use crate::test_support::resolved_surface_parameters;
+use crate::test_support::visible_surface;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::equations::{CarrierEquation, PlaneEquation};
@@ -104,14 +106,13 @@ fn native_surface_lookups_match_the_identity_matcher_scan() {
                 id,
                 feature_id: 1,
                 reversed: false,
-                frame: crate::surface::PositionalCylinderFrame::new(
+                frame: positional_cylinder_frame(
                     [0.0, 0.0, 0.0],
                     [0.0, 0.0, 1.0],
                     [1.0, 0.0, 0.0],
                     1.0,
                     None,
-                )
-                .expect("valid positional cylinder frame"),
+                ),
                 offset_in_payload: 0,
             });
     }
@@ -293,14 +294,13 @@ fn placed_carriers_prefers_unique_positional_cylinder_frame() {
         7,
         0,
         crate::surface::InlineSurfaceCarrier::Cylinder {
-            frame: crate::surface::PositionalCylinderFrame::new(
+            frame: positional_cylinder_frame(
                 [-12.5, 4.0, 0.0],
                 [0.0, 1.0, 0.0],
                 [1.0, 0.0, 0.0],
                 0.75,
                 Some(34.0),
-            )
-            .expect("valid positional cylinder frame"),
+            ),
             split_bounds: None,
         },
     ));
@@ -349,7 +349,7 @@ fn placed_carriers_keeps_non_inline_class913_model_carrier() {
         7,
         0,
         crate::surface::InlineSurfaceCarrier::Cylinder {
-            frame: crate::surface::PositionalCylinderFrame::new(
+            frame: positional_cylinder_frame(
                 [-30.0, 6.5, -14.0],
                 [
                     std::f64::consts::FRAC_1_SQRT_2,
@@ -359,8 +359,7 @@ fn placed_carriers_keeps_non_inline_class913_model_carrier() {
                 [0.0, -1.0, 0.0],
                 0.8,
                 Some(0.282_842_712_474_619),
-            )
-            .expect("valid positional cylinder frame"),
+            ),
             split_bounds: None,
         },
     ));
@@ -977,12 +976,7 @@ fn topology_bound_cylinder_replaces_an_unknown_visible_carrier() {
     })
     .expect("valid source object identity");
     assert_eq!(transferred, 1);
-    let surface = ir
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#9")
-        .expect("replaced surface");
+    let surface = visible_surface(&ir.geometry.surfaces, 9);
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) = &surface.geometry
     else {
         panic!("{:?}", surface.geometry);
