@@ -1339,14 +1339,16 @@ fn last_state_in_history(
         })?
 }
 
-/// The state to match a recipe in, and the state to match it in next. Each
-/// state is a history index and a state index: `entering` of the last scope
-/// before the sketch, and `named` of the history of the body that the
-/// selection names.
+/// A state of a history: the history index and the state index.
+type StateIndex = (usize, usize);
+
+/// The state to match a recipe in, and the state to match it in next:
+/// `entering` of the last scope before the sketch, and `named` of the history
+/// of the body that the selection names.
 fn named_history_first(
-    entering: Option<(usize, usize)>,
-    named: Option<(usize, usize)>,
-) -> (Option<(usize, usize)>, Option<(usize, usize)>) {
+    entering: Option<StateIndex>,
+    named: Option<StateIndex>,
+) -> (Option<StateIndex>, Option<StateIndex>) {
     match (entering, named) {
         (Some(entering), Some(named)) if entering.0 != named.0 => (Some(named), Some(entering)),
         (entering, named) => (entering.or(named), None),
