@@ -709,7 +709,11 @@ row's owner and `list_id` is the owner's identifier. `list_type = 62` is the
 `list_type = 39` is the `data_type` of a `qlt_array` entry, and `list_id` is
 its `quilt_id`. A null `list_id` with `list_type = f6` names no owner; the
 surface does not bound a body's material region. Any other tail leaves the
-row's owner unresolved.
+row's owner unresolved. When a surface row has no owner tail, a `qlt_array`
+record with `data_type = 39` still names its quilt through `first_geom_ptr`.
+Following `next_geom_ptr` over the unique `srf_array` rows from that root to
+zero resolves the quilt's surface-row identifiers when the chain is complete;
+every row in the chain is a quilt-owned face.
 A `geom_type = 22`, `boundary_type = 01`, `next_geom_ptr = 0` row is an
 unbounded feature plane. When it is the unique plane row carrying its
 `feat_id`, its placed carrier is the datum-plane definition for that feature.
@@ -2966,7 +2970,9 @@ body is retained as exact native bytes and has no neutral loop meaning.
 
 A terminator byte sequence inside a row's parameter body does not end that row
 when the following bytes do not start a valid positional prefix and a later
-terminator completes the row.
+terminator completes the row. A row whose next field is a named-record header
+`e0 00` may end with `e1 f5 05 f6` without the final `e3`; the named-record
+header bounds that row.
 
 The curve namespace ends at the next `crv_array`, `lo_array`, `qlt_array`, or
 `srf_array` label. The final positional row may use that next-array boundary
@@ -3633,7 +3639,10 @@ native, its exclusive loop curves stay out of the body, and its admitted face
 identifier is reported as `topology.non-body-component`. A component whose faces
 name a quilt or only non-visible or active-datum rows is a non-body component:
 it remains native and its admitted face identifiers are reported as
-`topology.non-body-component`.
+`topology.non-body-component`. A face named by a complete `qlt_array` quilt
+geometry chain is also a quilt-owned face: it stays native, its exclusive loop
+curves stay out of the body, and its component is removed from the admitted
+component count before the selected body count is chosen.
 A component is unowned when none of its faces has a visible row and it is not a
 non-body component; it is not a body, its references remain native, and its
 admitted face identifiers are reported as `topology.unowned-component`. A
