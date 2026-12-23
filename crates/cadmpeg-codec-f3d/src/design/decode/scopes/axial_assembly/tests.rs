@@ -189,7 +189,7 @@ fn assembly_envelope_keeps_a_registered_joint_origin_with_either_matrix() {
         (0.0, Some(0.0), 0),
         (0.0, Some(2.0), 1),
         (0.0, None, 0),
-        (2.0, None, 1),
+        (2.0, None, 0),
     ] {
         let types = types(if carrier_x.is_some() { 6 } else { 16 });
         let sources = ParameterScopeSources {
@@ -197,7 +197,7 @@ fn assembly_envelope_keeps_a_registered_joint_origin_with_either_matrix() {
             parameter_owners: &owners,
             ..Default::default()
         };
-        let x = carrier_x.unwrap_or_default();
+        let x = carrier_x.unwrap_or(envelope_x);
         let (archive, matrix_at) = scope_archive(&owners, envelope_x, carrier_x);
         let decoded = with_scan(&archive, |scan| {
             decode_parameter_scopes(
@@ -225,7 +225,10 @@ fn assembly_envelope_keeps_a_registered_joint_origin_with_either_matrix() {
             Some(ORIGIN),
             "carrier X = {carrier_x:?}"
         );
-        assert_eq!(origin.joint_origin_transform_offset(), Some(matrix_at));
+        assert_eq!(
+            origin.joint_origin_transform_offset() == Some(matrix_at),
+            carrier_x.is_some()
+        );
         assert_eq!(origin.joint_origin_reference(), Some(CONSTRUCTION));
         let actual_x = origin.joint_origin_transform().unwrap().rows()[0][3];
         assert!((actual_x - x).abs() < EPS);

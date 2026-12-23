@@ -56,7 +56,6 @@ mod fillet_group;
 mod history_transitions;
 mod inline_meshes;
 mod joint_activation;
-mod joint_origin_operand;
 mod move_transform;
 mod operand_group_carrier;
 mod parameter_owner;

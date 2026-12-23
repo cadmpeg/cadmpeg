@@ -5173,19 +5173,6 @@ impl DesignParameterScope {
             .map(|frame| frame.joint_origin_transform)
     }
 
-    /// Whether the solved frame admits this scope as the operand of an
-    /// assembly frame that names it and stores `transform`. A carrier with the
-    /// identity marker admits each transform.
-    pub(crate) fn admits_joint_origin_operand(&self, transform: SketchPlacementMatrix) -> bool {
-        self.joint_origin_frame().is_some_and(|frame| {
-            frame.joint_origin_transform == transform
-                || frame
-                    .carrier
-                    .as_ref()
-                    .is_some_and(super::work_geometry::joint_origin::DesignJointOriginCarrierEvidence::stores_identity_marker)
-        })
-    }
-
     #[cfg(test)]
     pub(crate) fn joint_origin_transform_offset(&self) -> Option<u64> {
         self.joint_origin_frame()

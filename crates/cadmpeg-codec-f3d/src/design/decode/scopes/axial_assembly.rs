@@ -256,7 +256,7 @@ fn exact_assembly_axial_operand_target(
     let mut origins = scopes.iter().filter(|scope| {
         scope.kind() == scope::DesignFeatureKind::JointOrigin
             && scope.record_index == frame.reference_record_index
-            && scope.admits_joint_origin_operand(frame.transform)
+            && scope.joint_origin_transform() == Some(frame.transform)
     });
     let root = match (origins.next(), origins.next()) {
         (Some(origin), None) => Some(DesignAssemblyAxialOperandTarget::DocumentRootJointOrigin {

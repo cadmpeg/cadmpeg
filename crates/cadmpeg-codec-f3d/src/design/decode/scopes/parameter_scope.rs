@@ -76,6 +76,7 @@ use super::thread::{
 };
 use super::work_geometry::{
     direct_joint_origin_frame, exact_joint_origin_frame, exact_work_plane_frame,
+    ScopePlacementFrame,
 };
 use crate::bytes::lp_ascii_filtered_view;
 use crate::container::ContainerScan;
@@ -278,6 +279,9 @@ struct HeaderChunkOutput {
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     work_plane_inferred_axes: HashMap<String, (u64, [u8; 2])>,
     direct_joint_origin_offsets: HashSet<u64>,
+    /// The identity frames by scope offset. The frame of an assembly that names
+    /// the origin has priority.
+    identity_joint_origins: HashMap<u64, scope::DesignJointOriginTransform>,
 }
 
 fn read_streams(
@@ -381,6 +385,7 @@ fn read_streams(
                 .unwrap_or_default(),
         };
         let mut direct_joint_origin_offsets = HashSet::new();
+        let mut identity_joint_origins = HashMap::new();
         let mut mesh_scope_ranges = HashMap::new();
         if full_history_payloads
             && class_types.values().any(|info| {
@@ -446,6 +451,7 @@ fn read_streams(
                 losses.append(&mut chunk_out.losses);
                 work_plane_inferred_axes.extend(chunk_out.work_plane_inferred_axes);
                 direct_joint_origin_offsets.extend(chunk_out.direct_joint_origin_offsets);
+                identity_joint_origins.extend(chunk_out.identity_joint_origins);
                 done_chunks += 1;
             }
         }
@@ -456,6 +462,7 @@ fn read_streams(
             losses.append(&mut chunk_out.losses);
             work_plane_inferred_axes.extend(chunk_out.work_plane_inferred_axes);
             direct_joint_origin_offsets.extend(chunk_out.direct_joint_origin_offsets);
+            identity_joint_origins.extend(chunk_out.identity_joint_origins);
         }
         super::edge_flange::bind(
             ctx,
@@ -486,6 +493,12 @@ fn read_streams(
             &mut losses,
         );
         bind_axial_assembly_operand_targets(bytes, &records, &mut out[stream_scope_start..])?;
+        for scope in &mut out[stream_scope_start..] {
+            let offset = scope.byte_offset();
+            if let scope::DesignScopePayloadMut::JointOrigin(slot @ None) = scope.payload_mut() {
+                *slot = identity_joint_origins.remove(&offset);
+            }
+        }
         bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
     }
     Ok(DecodedParameterScopes {
@@ -806,7 +819,24 @@ fn decode_header_chunk(
             scope.kind(),
             scope::DesignFeatureKind::JointOrigin | scope::DesignFeatureKind::CoordinateSystem
         ) {
+            let transform =
+                |frame: ScopePlacementFrame, carrier| scope::DesignJointOriginTransform {
+                    joint_origin_transform: frame.transform,
+                    joint_origin_transform_offset: frame.transform_offset,
+                    carrier,
+                    reference: frame.reference.map(|(record_index, offset)| {
+                        scope::DesignJointOriginReference {
+                            joint_origin_reference: record_index,
+                            joint_origin_reference_offset: offset,
+                        }
+                    }),
+                };
             let framed = match direct_joint_origin_frame(bytes, records, &scope, stream_types) {
+                Some((frame, carrier)) if carrier.stores_identity_marker() => {
+                    out.identity_joint_origins
+                        .insert(scope.byte_offset(), transform(frame, Some(carrier)));
+                    exact_joint_origin_frame(bytes, records, &scope).map(|frame| (frame, None))
+                }
                 Some((frame, carrier)) => {
                     direct_joint_origin_offsets.insert(scope.byte_offset());
                     Some((frame, Some(carrier)))
@@ -817,17 +847,7 @@ fn decode_header_chunk(
                 if let scope::DesignScopePayloadMut::JointOrigin(slot)
                 | scope::DesignScopePayloadMut::CoordinateSystem(slot) = scope.payload_mut()
                 {
-                    *slot = Some(scope::DesignJointOriginTransform {
-                        joint_origin_transform: frame.transform,
-                        joint_origin_transform_offset: frame.transform_offset,
-                        carrier,
-                        reference: frame.reference.map(|(record_index, offset)| {
-                            scope::DesignJointOriginReference {
-                                joint_origin_reference: record_index,
-                                joint_origin_reference_offset: offset,
-                            }
-                        }),
-                    });
+                    *slot = Some(transform(frame, carrier));
                 }
             }
         }
