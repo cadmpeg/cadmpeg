@@ -104,7 +104,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### DR-4237A. Body appearance and default face colour in body-presentation records of the other type versions
 
-**Question.** In a body-presentation record of a type version other than `15`, `16`, `18`, and `19`, does the last visual token name the appearance that the body shows? In a type version other than `18` and `19`, does the colour `(0, 0, 0, 1)` of a face entry state no colour? When the physical-material library id follows the last visual token, which member states whether the appearance is that of the material or set on the body?
+**Question.** In a body-presentation record of a type version other than `15`, `16`, `18`, and `19`, does the last visual token name the appearance that the body shows? In the same other type versions, does the colour `(0, 0, 0, 1)` of a face entry state no colour? When the physical-material library id follows the last visual token, which member states whether the appearance is that of the material or set on the body?
 
 **Known.** `f3d.md` §3.1 "The named-owner form uses" gives the pair and its meaning, and `f3d.md` §3.2 "Legacy per-face appearance assignments live" gives the face entry. The decoder reads the other versions in the same way and charges `material.body-presentation-version-assumed`. An appearance of the physical-material library that is set on a body can have the library preset of the material and another colour, so the preset does not separate the two cases. The decoder binds the appearance to the body in both cases.
 
@@ -117,6 +117,21 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 **Known.** `f3d.md` §3.1 "The named-owner form uses" gives the members. The library id can be a GUID or a path. The decoder binds no appearance from such a token. A solved body that then states no appearance charges `material.body-appearance-unread`.
 
 **Need.** A save of a body with an appearance of a user library, a save of a body with a material of a user library, and a save of a body that takes its appearance from such a material, each with the appearance and its source as Fusion shows them.
+
+### DR-4320. Face entries with an inline type GUID, a shader family without a colour, or another library
+
+**Question.** Which appearance and which colour does Fusion show on a face whose entry has one of these forms?
+
+1. An inline-typed reference in a record of type version `15`, `16`, or `17`, and a stored colour other than `(0, 0, 0, 1)`.
+2. An inline-typed reference and the colour `(0, 0, 0, 1)`, in a record of type version `17`, or in one of type version `15` with a shader-family name.
+3. A plain reference, selector-name form `0`, and a shader-family name.
+4. A library id other than the appearance library id `BA5EE55E-9982-449B-9D66-9F036540E140`, or a selector name that its form does not have.
+5. A face GUID with entries that differ in the visual token or in the stored colour, in the records of several bodies that share the GUID or in one record.
+6. A face GUID with an entry in the record of another body, and none in that of its own body.
+
+**Known.** `f3d.md` §3.2 "Legacy per-face appearance assignments live" gives the entry. In form 1, Fusion shows an appearance of its own on each face that carries the GUID of an entry, and the stored colour is the base colour of the appearance that the visual token names. Fusion gives one name and one colour to the different appearances with selector `PrismOpaque` in such a design, also where it shows them on bodies. The decoder reads forms 1 to 3 as the other entries and charges `material.body-presentation-version-assumed`. In these forms, an entry whose colour differs from the base colour of its appearance is not read. The decoder does not read form 4, nor an inline-typed reference in a record of another type version, nor an entry with another member that `f3d.md` §3.2 does not give. A face with an entry that is not read charges `material.face-appearance-unread`, also when it takes the appearance of another entry. In form 5, the decoder takes the appearance and the colour from the entry in the record of the body that holds the face. When that record has no entry, several that name different appearances, or one that stores the default colour and a visual token that selects no decoded appearance (DR-4246A) while another entry has a colour or a decoded appearance, the decoder takes the entries of all records that have a plain reference, the selector name of their form, and a visual token of at most 256 code units, or all entries when none is of this form. It binds the appearance that these entries agree on, and states the colour that they agree on. In form 6, it reads the entry of the other body. An entry that stores the default colour takes the stored colour of another entry with the same visual token when the appearance has no base colour. Visual tokens that differ in letter case alone differ in form 5 when their selections differ (DR-4246A). Forms 5 and 6 charge `material.face-appearance-ambiguous`.
+
+**Need.** The display colour of the faces of a design of form 1, seen in the viewport. The appearance and its colour, as Fusion shows them, for painted faces with an entry of form 2, form 3, and each library and selector of form 4. A design with a painted body and a copy of it, with another appearance on one painted face of the copy, and the appearance of that face on both bodies. The same design with the paint of one face removed from the copy.
 
 ### DR-4246. Occurrence-appearance records of other forms, and bodies whose own appearance is not certain
 
@@ -148,9 +163,9 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** How do the construction references of a `JointOrigin` or `CoordinateSystem` frame select its origin and axes, and which space contains a `JointOrigin` frame?
 
-**Known.** `f3d.md` §3.1 "A `JointOrigin` scope owns one coordinate frame" defines admitted scope matrices and assembly operand frames. The separate placement-carrier grammar follows §3.1 "A version-2 `JointOrigin` scope can store its solved frame". A JointOrigin can have a 333-byte version-2 scope with nine ordered references. Its first reference names a 389-byte version-8 placement carrier with reference type 20 and four value references. The carrier stores a rigid matrix and a scope backlink. The carrier translation can lie outside the model-space z extent of the body: translation (172.435358383, 15.303201895, 38.907575495) millimetres occurs with body end planes at z = 0 and 14 millimetres. The decoder keeps this scope native with `feature.coordinate-system-frame-unresolved`. `f3d.md` §3.1 "A `CoordinateSystem` scope stores its solved frame" gives the frame of a scope whose input is a vertex or a planar face with base axes along the component axes. The decoder reads a `CoordinateSystem` carrier with three or four inputs by the layout of the carriers with one and two inputs, and charges `feature.coordinate-system-input-count-assumed`. Admitted solved frames transfer to v11 datum frames. The construction record that a frame stores is the pick of its one projected input, which has no role; a frame that stores none has an unread input. The input references of a version-16 carrier after its count stay in the source. The scope references are the native options `f3d:reference:N`, and the parameters are the parameters that the feature owns. Each admitted frame charges `feature.coordinate-system-construction-native`.
+**Known.** `f3d.md` §3.1 "A `JointOrigin` scope owns one coordinate frame" defines admitted scope matrices and assembly operand frames. The separate placement-carrier grammar follows §3.1 "A version-2 `JointOrigin` scope can store its solved frame". A JointOrigin can have a 333-byte version-2 scope with nine ordered references. Its first reference names a 389-byte version-8 placement carrier with reference type 20 and four value references. The carrier stores a rigid matrix and a scope backlink. The carrier translation can lie outside the model-space z extent of the body: translation (172.435358383, 15.303201895, 38.907575495) millimetres occurs with body end planes at z = 0 and 14 millimetres. The decoder keeps this scope native with `feature.coordinate-system-frame-unresolved`. `f3d.md` §3.1 "A `CoordinateSystem` scope stores its solved frame" gives the frame of a scope whose input is a vertex or a planar face with base axes along the component axes. The decoder reads a `CoordinateSystem` carrier with three or four inputs by the layout of the carriers with one and two inputs, and charges `feature.coordinate-system-input-count-assumed`. It reads no frame from a `CoordinateSystem` carrier with the identity marker `1`. No source shows a joint scope that stores another matrix for a `JointOrigin` whose carrier stores the identity marker `1`. For such an origin the decoder does not apply the marker: the frame is the one that the `Assemble` scopes give when they agree on the matrix and on the construction reference, or it stays unresolved. One matrix in another record of the scope references also has priority over the marker. When the resulting frame is not the identity, or there is none, the decoder charges `assembly.joint-origin-identity-marker-discarded`. Admitted solved frames transfer to v11 datum frames. The construction record that a frame stores is the pick of its one projected input, which has no role; a frame that stores none has an unread input. The input references of a version-16 carrier after its count stay in the source. The scope references are the native options `f3d:reference:N`, and the parameters are the parameters that the feature owns. Each admitted frame charges `feature.coordinate-system-construction-native`.
 
-**Need.** Saves of a Coordinate System on an inclined face, on an edge, with picked axes, and with three and four inputs, with the API origin and axes of each. Bind the carrier frame, occurrence space, input roles, offset signs, and axis flags of a `JointOrigin` to final geometry.
+**Need.** Saves of a Coordinate System at the component origin, on an inclined face, on an edge, with picked axes, and with three and four inputs, with the API origin and axes of each. A save of a joint on a Joint Origin at the component origin, with the stored operand matrix. Bind the carrier frame, occurrence space, input roles, offset signs, and axis flags of a `JointOrigin` to final geometry.
 
 ### DR-817. Silhouette Split direction selection
 
@@ -437,6 +452,18 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 **Conflict.** None.
 
 **Note.** The decoder reports `feature.timeline-owner-competing` or `feature.timeline-owner-unpaired` for the respective cases.
+
+### DR-4490. Timeline item of a consuming scope without one owner
+
+**Question.** Which timeline item consumes a body when each consuming scope that selects the body is no timeline item and no one known timeline item owns it?
+
+**Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" defines the consuming scopes. It gives an unlisted `RemoveBody` scope to the one item whose primary record names the scope by a same-segment reference. The rule selects no item where no such record, or more than one, names the scope. A body that a timeline item also consumes leaves the states at that item.
+
+**Need.** A save with an unlisted consuming scope that no item or several items name, with the bodies that Fusion lists after each timeline item.
+
+**Conflict.** None.
+
+**Note.** The decoder keeps the bodies whose owner is known in each state of their history that stores their records, and reports `history.state-body-consumer-unresolved` with the bodies and the scopes. Where no evaluated state holds a body, or the owner of the body is not known, the decoder reports `history.state-body-omitted`. For a body that a timeline item also consumes, the decoder reports no loss for the scope without an owner.
 
 ### DR-260. Placement of a pasted copy
 
@@ -1097,6 +1124,30 @@ The version-5 `Assemble` tail stores a reference or a null slot after its first 
 
 **Need.** A design of one Sketch and one one-sided new-body `Revolve`, saved in a stream with serializer magic `1234`: the `Body` owner of its result body compared with the 103-byte form.
 
+### DR-4387. Body group whose first value is not the length of its Design id
+
+**Question.** Does a body group of a generic-tag attribute link the Design entity of its Design id when its first value is not the length of the Design id text?
+
+**Known.** `f3d.md` §3.1 "After the `generic_tag_attrib_def` family name" gives the fields of a body group. A writer that stores the constant `3` as the first value makes such a group for each Design id of another length than three digits.
+
+**Need.** A Fusion save with a body group whose first value is not the length of its Design id.
+
+**Conflict.** None.
+
+**Note.** The group is read as a link and reports `geometry.body-link-length-assumed`.
+
+### DR-4387A. First value of a face or edge group in a form-three clause
+
+**Question.** Which field of a face or edge tag group does a form-three clause of a `Combine` body recipe compare with the recipe selector?
+
+**Known.** `f3d.md` §3.1 "A form-three body-recipe reference" compares the recipe selector with the first value of the group. That value is the length of the token text. The Design reference of the clause names the feature that made the face.
+
+**Need.** `Combine` saves with form-three clauses whose recipe selector differs from the token length of the faces of the selected body.
+
+**Conflict.** The recipe selector of a face or edge recipe is not compared with the first value of a tag group (`f3d.md` §3.1 "A face or edge recipe reference").
+
+**Note.** The comparison can leave a clause without a candidate face.
+
 ### DR-4206. Body operand whose design link and face clauses name two bodies
 
 **Question.** Which body does a body-recipe member select when its design link names one body of the preceding state and its persistent-face clauses agree on another one?
@@ -1489,6 +1540,18 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 **Note.** Inferred bindings report `history.body-recipe-history-inferred` and `history.edge-recipe-history-inferred`.
 
+### DR-4387B. Body slot of an operand without a state pair of one history
+
+**Question.** Which history holds the body of a body-recipe operand whose scope stores no history state, or whose state pair occurs in several histories without a candidate face that selects one?
+
+**Known.** A body slot is local to one history. Operands with one recipe identity (`f3d.md` §3.1 "A form-three body-recipe reference") select one body when their scopes enter states of one history. DR-4065F asks for the field that selects the history of a shared state pair.
+
+**Need.** A design with bodies in two histories and a `RemoveBody` without a history state that removes the body of one of them, after another feature selects the same body.
+
+**Conflict.** None.
+
+**Note.** The operand takes the slot on which the operands with its recipe identity agree, and reports `history.body-recipe-history-inferred` with the histories of these operands.
+
 ### DR-4065G. `SplitFace` tool-group members selecting Sketch curves
 
 **Question.** How does a `SplitFace` tool-group member whose selection names a Sketch curve state the splitting face or extrusion direction?
@@ -1741,15 +1804,15 @@ The first closing reference run identifies a direct contained child by its local
 
 ### DR-114. Body-container Fusion owners
 
-**Question.** How does an owner of type `074F9459-89C2-4B7D-8AB4-DCE67AE944FE` bind its Body container to a component definition?
+**Question.** Does the component definition of the owner roster own the bodies of a Body container that names an owner record of type `074F9459-89C2-4B7D-8AB4-DCE67AE944FE`?
 
-**Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" requires registered Body and Component targets. A registered version-4 Body container has a paired untyped terminal list that names two Body entities and one owner entity. The owner has type `074F9459-89C2-4B7D-8AB4-DCE67AE944FE`, base type `63D6AD42-466A-40B7-9CCD-EB21BC500EF6`, version 1, module `Fusion`.
+**Known.** `f3d.md` §3.1 "A paired or single untyped membership can name a Body-container owner record" gives the records and their references. A single membership and a paired membership can name such an owner. Each 126-byte owner record names its own Body container, sketch collection, and construction collection. The roles of its five control bytes and its two tracking references are not known. The roster and the component definition name each other. A document with no such container stores a roster that lists only the 67-byte record.
 
-**Need.** A typed reference chain from this owner to a Component definition, with the containing record boundaries and registrations.
+**Need.** A document that stores a body in such a container and has at least two component definitions, with the Fusion browser tree that shows the component of that body.
 
-**Conflict.** None. The Fusion owner is outside the direct Component-owner grammar.
+**Conflict.** None.
 
-**Note.** The body identities and terminal list are defined; their component-definition join is unresolved.
+**Note.** Under the conditions that `f3d.md` §3.1 gives, the decoder gives the bodies to the component definition and charges `assembly.component-body-owner-roster-assumed`. A stream where such a container lists a body does not meet the condition that every registered container has a membership with registered targets, so a body-map pair that no list names stays in the current model.
 
 ### DR-116. Joint-placed identity occurrences of inserted designs
 
@@ -1765,7 +1828,7 @@ The first closing reference run identifies a direct contained child by its local
 
 **Question.** When no admitted Body-container membership names a solved body, which entity cluster selects its component owner, and when does that selection disagree with the authored ownership?
 
-**Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" defines the admitted membership join. A solved body binding in the current model without that membership takes entity-cluster component ownership, and the decoder reports `assembly.component-body-owner-fallback`. Owner-graph cycles and expansion-limit drops leave occurrences unplaced under `assembly.local-occurrence-owner-cycle` and `assembly.local-occurrence-expansion-limit`.
+**Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" defines the admitted membership join. A solved body binding in the current model that no Body-container membership names, and to which no Body-presentation back reference gives an owner, takes entity-cluster component ownership, and the decoder reports `assembly.component-body-owner-fallback`. Owner-graph cycles and expansion-limit drops leave occurrences unplaced under `assembly.local-occurrence-owner-cycle` and `assembly.local-occurrence-expansion-limit`.
 
 **Need.** Controlled saves that delete or omit Body-container memberships while holding entity clusters fixed must show which cluster the fallback selects and whether the selected owner matches the authored component.
 
@@ -2678,6 +2741,18 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Note.** When the consuming state is unavailable or creates a new component, the decoder falls back to the body browser node after the source creator in the bound history and charges `feature.body-tail-slot-assumed`. Otherwise, the design states the tools of such a `Combine` in the terms of the source alone, and the decoder reports `feature.design-operand-native`.
 
+### DR-4445. Owner of an operand slot that the input state omits
+
+**Question.** Which body owns a slot that an operand selects beside other slots, when the input state omits the slot and the stored topology gives it no single owning body?
+
+**Known.** `f3d.md` "**Faces of a consumed body.**" gives the owner of a slot whose edge, loop, face, shell, and region records end at one body. The operand selects its slots in the ASM state before the feature, so that state holds the slot. The input state of the document is that ASM state without the bodies that earlier items consumed. It holds each slot of a kept body, so a consumed body is the likelier owner of a slot that it omits.
+
+**Need.** An operand with slots of a kept body and of a consumed body, where the records of the consumed body change their owning body between two stored states.
+
+**Conflict.** None.
+
+**Note.** When a consumed body of the same BREP is in every stored state that holds the slot, the decoder leaves the slot out of the pick and reports `feature.consumed-body-slot-assumed`.
+
 ### DR-560. Prologue of a Combine with an expanded named tail
 
 **Question.** Does an expanded named tail select the complete operand-list prologue whenever its fixed prefix also matches the standard prologue?
@@ -2945,6 +3020,18 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 **Conflict.** The Body container and terminal ASM state can retain ten bodies in addition to the five bodies of the producer's current view and STEP export. Every record of the registered whole-body selection family in such a stream decodes, and its two Remove selections name two distinct browser nodes that the consuming-scope rule already covers.
 
 **Note.** Preserve bodies while the browser-entry state and timeline endpoint remain unresolved. Creator family and container order supply comparison groups for the controlled saves.
+
+### DR-4445A. Item that ends a hidden body that every read consumed run omits
+
+**Question.** Which timeline item ends a hidden body that a listed `Combine` or join `Extrude` selects, when the consumed run of that scope omits the body and no other timeline item is known to consume it?
+
+**Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" gives the consumed runs of the `Extrude` and `Combine` scopes and the conditions that put the body outside the current model. A consumed run omits a body that its scope keeps. A `Loft`, `Revolve`, `BoxPrimitive`, or `DeleteFace` scope can store a consumed run, and the decoder does not read it.
+
+**Need.** The consumed runs of the other scope families, and a design whose hidden body is omitted by every one of these runs, with the bodies that Fusion shows after each item.
+
+**Conflict.** The hidden flag and the Body containers put the body outside the current model, and the consumed run of the scope that selects it omits the body.
+
+**Note.** The decoder ends the body at the first listed scope in timeline order that selects it and whose run omits it, and reports `design.consumed-body-end-assumed`.
 
 ### DR-242. Thread face continuation through later topology rewrites
 
@@ -4206,15 +4293,15 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 ### DR-486. DerivedInstance source placement authority
 
-**Question.** Which placement has authority when a derived source matrix differs from its joined occurrence carrier, or the source placement run omits that relation?
+**Question.** Which placement has authority when a derived source matrix differs from its joined occurrence carrier, or a nonempty source placement run omits that relation?
 
 **Known.** The source placement table stores marked relation references followed by an identity selector or sixteen finite scalars. A joined occurrence carrier independently stores its placement. Both representations remain in the native construction.
 
-**Need.** Paired saves that independently change the derived source placement and its occurrence carrier, including an omitted source placement.
+**Need.** Paired saves that independently change the derived source placement and its occurrence carrier, including a nonempty source placement run that omits one relation.
 
 **Conflict.** Source and carrier matrices can differ.
 
-**Note.** A unique affine source placement supplies the neutral occurrence pose. Disagreement reports `feature.derived-instance-scope-placement-assumed`. An absent, conflicting or unusable source placement uses the carrier pose and reports `feature.derived-instance-carrier-placement-assumed`. A placement that exceeds finite millimetre coordinates remains native and reports `feature.derived-instance-placement-unrepresentable`. An independently bound finite current pose can supply its occurrence; unresolved occurrence membership remains in the neutral insertion.
+**Note.** A unique affine source placement supplies the neutral occurrence pose. Disagreement reports `feature.derived-instance-scope-placement-assumed`. In a nonempty run, an absent, conflicting or unusable source placement uses the carrier pose and reports `feature.derived-instance-carrier-placement-assumed`. A placement that exceeds finite millimetre coordinates remains native and reports `feature.derived-instance-placement-unrepresentable`. An independently bound finite current pose can supply its occurrence; unresolved occurrence membership remains in the neutral insertion.
 
 ### DR-487. DerivedInstance context transform and auxiliary fields
 
@@ -5098,6 +5185,26 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 **Conflict.** None.
 
 **Note.** The decoder gives the parameters to the joint, without a position, and charges one `parameter.joint-origin-owner-assumed` loss that names them. A joint scope with no decoded operand frame and no datum envelope can name the same `JointOrigin` scope; the decoder does not compare it. When another joint scope also names a `JointOrigin` scope with no timeline position, or another parameter of the stream has the name, the design omits the parameter. The source setting `f3d:role` keeps the source kind of each parameter. The neutral joint does not state the operand to which a group belongs.
+
+### DR-4360. Component Insert frames outside the generation map
+
+**Question.** Does the scope tail of a `Component Insert` frame change the relation, the carrier or the placement of the insert, and which other frames outside the generation map does a document store?
+
+**Known.** `f3d.md` §3.1 gives the `Component Insert` generation map, the prologues of its frames and the scope tail of each frame. Plain-reference frames also occur whose prologue is the prologue of a frame of the map and whose scope tail has another length that the parameter-scope framing allows; the 78-byte tail is the tail of no frame of the map. The decoder reads four of them as the frame of the map with the same prologue: the 403-byte marked-shifted matrix frame (87-byte tail) as the 393-byte frame, the 394-byte marked-shifted matrix frame (78-byte tail) as the 404-byte frame, the 384-byte ten-zero matrix frame (76-byte tail) as the 395-byte frame, and the 266-byte marked-shifted identity frame (78-byte tail) as the 276-byte frame. Their sole reference names a relation of the length of the frame they are read as: 57 bytes for the 76-, 77- and 87-byte tails, 58 bytes for the 78- and 88-byte tails. The relation names the scope by its last reference, and its first reference names a carrier of type `CE2913AA-CFE0-4F04-9102-24424ED3BCFA`. In the 76-byte tail, the reference at tail offset 19 is followed by the preceding history-state identity at tail offset 30; the 77- and 78-byte tails store a zero byte at offset 30 and the identity at offset 31; the 87- and 88-byte tails store a second marked reference at offset 30. The readings take no field of the scope tail. Other forms occur and stay unread: the 388-byte marked matrix frame (76-byte tail), the 389-byte fourteen-zero matrix frame (77-byte tail), the 260- and 271-byte marked identity frames (76- and 87-byte tails) and the 265-byte marked-shifted identity frame (77-byte tail). Other combinations of a prologue of the map with an allowed tail length are possible, for example the ten-zero 258-, 268-, 386- and 396-byte, the marked 262- and 390-byte, the fourteen-zero 388-, 390-, 260- and 262-byte, and the marked-shifted 392- and 264-byte frames; no stored instance of these is known, and this list is not complete.
+
+**Need.** For each of the four plain forms that the decoder reads, a document that inserts one external component at a translated position, saved before and after the item that the scope tail names changes (the second marked reference of the 87-byte tail, the preceding history state of the 76- and 78-byte tails), to show that the relation, the carrier role, the carrier matrix and the occurrence pose do not depend on the tail. For each unread form, a document that stores it, with the inserted component and its pose known, to show the frame of the map whose relation and carrier the form names.
+
+**Conflict.** None.
+
+### DR-4360A. Prologue variants of the typed Component Insert frame
+
+**Question.** Do the marked head and the identity placement of a typed `Component Insert` prologue keep the fields of the 584-byte typed frame?
+
+**Known.** `f3d.md` §3.1 gives the 584-byte typed frame: ten zero bytes, the occurrence identity at offset 21, a typed relation reference at offset 33, `01 00` at offset 84, the transform at offset 86 and the null GUID at offset 214, followed by the 196-byte typed tail. Typed frames with the same tail also occur with nine zero bytes and `01 00 00 00 00` before the identity, with `01 01` and the null GUID in place of `01 00` and the transform, and with both. A typed frame with `01 01` whose carrier stores flag `0` and a matrix has no construction in this reading. In the plain-reference frames of the map, the same head moves each later field four bytes later, and `01 01` stands in place of the matrix with no transform. In these typed frames, the relation reference names a 177-byte typed relation whose first reference names a carrier of type `CE2913AA-CFE0-4F04-9102-24424ED3BCFA` and whose third reference names the scope with the `Component Insert` type GUID. The decoder reads such a frame as the 584-byte typed frame with these field positions and charges `feature.component-insert-frame-form-assumed`.
+
+**Need.** A document of the serializer generation that writes typed references, with one external component inserted at the origin and one inserted at a translated position, saved once with each insert as the first feature of its component and once after a later feature. Compare the head, the placement bytes, the relation and the carrier of each insert.
+
+**Conflict.** None.
 
 ### DR-4065Q. Untyped T-spline record kinds and unresolved radial symmetry pairs
 

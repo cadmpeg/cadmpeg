@@ -501,6 +501,8 @@ pub(crate) mod history_stream;
 pub(crate) mod body_map_fixture;
 
 pub(crate) mod component_insert_fixture;
+pub(crate) mod component_insert_frames;
+pub(crate) mod repeated_target_placement;
 
 pub(crate) mod lost_edge_fixture;
 
@@ -517,6 +519,7 @@ pub(crate) mod work_plane;
 
 pub(crate) mod component_body_fixture;
 pub(crate) mod component_design;
+pub(crate) mod roster_design;
 
 pub(crate) mod scan_counts;
 

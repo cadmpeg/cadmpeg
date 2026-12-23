@@ -58,8 +58,16 @@ then suppress its owner. Compare the external-reference objects and the rebuilt
 limits.
 Extent kind `15` uses a start reference plane at +268 and an end reference
 plane at +296, or zero at +296 and an end-face topology proxy at +240.
-The side slot holds `1` or `2`. The end reference plane
+The side slot holds `1` or `2`, or names no object. The end reference plane
 can be tilted. The decoder charges `feature.limit-planes-assumed` (§6.2).
+The meaning of the side for two planes that cross inside the profile is open;
+the decoder keeps the stored order with `feature.limit-order-assumed`. Save one
+extent between crossing planes with side `1` and with side `2`, and compare the
+walls. The part of a picked body that ends the extent is open; the decoder
+charges `feature.limit-body-assumed`. Save an extent that ends at a
+construction surface which the profile sweep meets twice, with both sides.
+The feature that supplies a picked body is not stated: the decoder does not
+read the creator of the body record in §12.3.
 Need the persistent reference from the end-face proxy to its upstream face
 under parameter edits and feature suppression.
 Hole extent kind `14` uses the §6.2 next-face reading with
@@ -73,11 +81,11 @@ parameters fixed.
 
 ### DR-1097. Body role values and the position of body records
 
-**Question.** Which role number does a design sheet body or a design wire body carry, what does bit `0x0040` of the flag word of a body entry state, what does the entry ordinal of §12.2 count, what is the layout of a body record whose byte 3 is not `0x84`, and does the feature list of a body record name the target bodies of a Boolean feature in a part with two design bodies?
+**Question.** Which role number does a design sheet body or a design wire body carry, what does bit `0x0040` of the flag word of a body entry state, what does the entry ordinal of §12.2 count, what is the layout of a body record whose byte 3 is not `0x84`, does the feature list of a body record name the target bodies of a Boolean feature in a part with two design bodies, what do the two words of value 1 in an older design body record state, and does an older owner state the number of its body records?
 
-**Known.** Only the role numbers 86 and 96 occur in the documents read; a sheet-metal body and a design body added after the first carry 86. §12.3 states the field that locates the first body record and the record layout, including the variable tail. In the documents read, the only bit of the flag word that changes with display, style, name, active body, or body type is `0x0800`; bit `0x00100000` is clear when all features of the body are suppressed. The entry ordinal of a part with one body takes the values 1 to 5 as features are added, suppressed, or rolled back. A converted construction body adds a record whose byte 3 is not `0x84`. In documents with one design body, the record lists the Boolean features of the body. No document read with two design bodies relates a cutout or a hole to one record.
+**Known.** Only the role numbers 86 and 96 occur in the documents read; a sheet-metal body and a design body added after the first carry 86. §12.3 states the field that locates the first body record and the record layout, including the variable tail. In the documents read, the only bit of the flag word that changes with display, style, name, active body, or body type is `0x0800`; bit `0x00100000` is clear when all features of the body are suppressed. The entry ordinal of a part with one body takes the values 1 to 5 as features are added, suppressed, or rolled back. A converted construction body adds a record whose byte 3 is not `0x84`. In documents with one design body, the record lists the Boolean features of the body. No document read with two design bodies relates a cutout or a hole to one record. §12.3 states the older record form. An older owner without body records states no features of its body; the decoder then assumes that each protrusion and pattern joined the one design body (§12.2).
 
-**Need.** A part with a design sheet body and a part with a design wire body, a part whose body entry sets bit `0x0040` with a stated cause, and a part with a converted construction body together with the same part before the conversion. Start from a metric part template with one 100 mm x 100 mm x 20 mm extruded protrusion. Use Add Body and make a second 100 mm x 100 mm x 20 mm protrusion 50 mm from the first. Save one copy for each of these changes: a 10 mm deep circular cutout of 20 mm diameter in the first body; the same cutout in the second body; one cutout through both bodies; a 10 mm hole in the second body. Save a further copy of the first state with a pattern of a protrusion whose instances do not touch the seed. Export STEP of each copy. Compare the body records, their feature lists and the cutout and hole objects.
+**Need.** An older part with two separate protrusions that a third protrusion joins, saved after each of the three steps, once as a part and once as a sheet-metal part. A part with a design sheet body and a part with a design wire body, a part whose body entry sets bit `0x0040` with a stated cause, and a part with a converted construction body together with the same part before the conversion. Start from a metric part template with one 100 mm x 100 mm x 20 mm extruded protrusion. Use Add Body and make a second 100 mm x 100 mm x 20 mm protrusion 50 mm from the first. Save one copy for each of these changes: a 10 mm deep circular cutout of 20 mm diameter in the first body; the same cutout in the second body; one cutout through both bodies; a 10 mm hole in the second body. Save a further copy of the first state with a pattern of a protrusion whose instances do not touch the seed. Export STEP of each copy. Compare the body records, their feature lists and the cutout and hole objects.
 
 **Note.** A design sheet body and a design wire body cannot be created through the producer's automation interface: converting an open construction surface to a design body produces no model.
 
@@ -188,22 +196,19 @@ of that slot requires an independent check before the decoder can read it.
 
 ### DR-1280. Old collection entry controls
 
-**Question.** What do the old collection control and entry controls select?
+**Question.** What do the old collection control and entry controls select? Are
+they the name counts of a references collection?
 
 **Known.** Collection form 1 stores a four-byte control after the count and
 entries with an identifier and a control word. Entry controls take values 0 and 1.
 Collection form 3 stores a byte bitmap and five-byte entries with a zero mark.
+A references collection stores its entries with the same two form bytes. There,
+the word before each identifier of form 1 is the byte count of a name, and the
+byte after each identifier of form 3 is the count byte of a name. An empty name
+gives the relation entries of both forms.
 
 **Need.** Save an assembly with one relation enabled, then suppressed. Compare
 the collection controls and the relation state.
-
-### DR-1198. Older references collection layout
-
-**Question.** How does the older `References Collection Object` store occurrence identifiers?
-
-**Known.** Older type tables name the classes `JAsmReference` and `JSite`; newer type tables name them `CLSID_JAsmReference` and `CLSID_JSite`. Four older assembly documents contain four references collections, 17 reference objects and 12 site objects, with root `JSite<N>` storages and an `Attach` stream. At the current collection identifier offset, three of 17 identifiers resolve to reference objects. No single identifier offset from 0 through 16 resolves all identifiers. In eight newer assembly documents, every listed identifier resolves at the current offset, and all 158 reference site fields name site-class objects.
-
-**Need.** Save an assembly with two occurrences, then add one occurrence while keeping the first two unchanged. Compare the references collection bytes, type table and object table to establish the count, identifier framing and order.
 
 ### DR-1247. Drawing active sheet and property blocks
 
@@ -469,7 +474,8 @@ joins its stored start reverse the walk? Does the same walk apply to arcs and
 splines? Is the selected side the removed material of a cutout and the added
 material of a protrusion? With separate chains in one profile, which material
 region does the side select? What does an empty profile-side reference select
-for an open protrusion?
+for an open protrusion? Does the thickness side of a base contour flange (§15.5)
+use the same walk, with value `1` on its left?
 
 **Known.** The slot, its class and its values are in section 6.2. A closed
 profile needs no material side. The first member of the member list and the
@@ -478,7 +484,8 @@ walls of cutouts then agree with the first member of the list. The decoder
 assumes the walk rules of section 6.2, expresses the side along the first curve
 of the sketch and charges `feature.open-profile-side-assumed`. For several
 chains that agree it charges the code a second time. It states no side for
-chains that disagree.
+chains that disagree. For the thickness side of a base contour flange it assumes
+the walk of section 15.5 and charges `sheet-metal.contour-thickness-assumed`.
 
 **Need.** Save a body with an open line cutout and a copy with only the
 material side changed. Repeat with an arc, a connected line and arc, a spline,
@@ -488,4 +495,24 @@ lowest object identifier. Compare the trimmed walls with the walk. Repeat with
 two separate open chains in matching and in opposing directions, and compare
 the selected material regions. Save an open protrusion with an empty side
 reference and a copy with an explicit side. Compare the side reference,
-dependent records and trimmed walls.
+dependent records and trimmed walls. Save a base contour flange with an open
+profile of three lines and a copy with only the thickness side changed. Repeat
+both with the profile members listed in the reverse order. Compare the side of
+the thickness with the walk.
+
+### DR-4388. Extruded surface and curve construction operands
+
+**Question.** What do the other slots and forms of an extruded surface, an
+intersection curve and a smooth edge sequence proxy state?
+
+**Known.** §12.1 states the profile, kind, side and depth slots of an extruded
+surface for extent kind `13`, and the two face set proxies of an intersection
+curve. §5.3 states the construction identifier of a smooth edge sequence
+proxy. A sweep path is read as the edges that the proxy holds. Whether the
+sequence always covers the whole curve is not established.
+
+**Need.** Save an extruded surface with each extent kind and side, and one
+with a draft angle. Save an intersection curve between selected faces of two
+surfaces in place of all their faces, and one whose intersection has two
+separate runs. Sweep a protrusion along one run and along part of a run.
+Compare the slots, the proxy records and the construction bodies.
