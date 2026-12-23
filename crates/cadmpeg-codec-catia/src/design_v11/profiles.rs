@@ -58,12 +58,13 @@ pub(super) fn read<'a>(
             .map(Item::entity_id)
             .collect::<BTreeSet<_>>();
         // An earlier sketch that no profile selects can be the one a later
-        // feature used before its definition changed.
-        let mut unselected_sketch = false;
+        // feature used before its definition changed. An unread member can be
+        // such a sketch.
+        let mut earlier_source = false;
         for item in &set.members {
             let operation = item.entity_id();
             if let Some(&entity) = selected.sketches.get(&operation) {
-                let proven = !unselected_sketch
+                let proven = !earlier_source
                     && listed.contains(&entity)
                     && selected.uses.get(&entity) == Some(&1);
                 let id = design_object_id(graph.byte_offset, entity);
@@ -71,12 +72,12 @@ pub(super) fn read<'a>(
                     profiles.insert(operation, sketch);
                 }
             }
-            unselected_sketch |= match item {
+            earlier_source |= match item {
                 Item::Feature { class, .. } => {
                     matches!(classes::operation(class), Operation::UnreadSketch)
                         && !selected.uses.contains_key(&operation)
                 }
-                Item::Unread { .. } => !selected.uses.contains_key(&operation),
+                Item::Unread { .. } => true,
                 Item::Set(_) => false,
             };
         }
@@ -141,7 +142,7 @@ fn owns(entities: &HashMap<u32, &CatiaObjectRecord>, owner: u32, entity: u32) ->
 }
 
 /// The source a `Profile` record states, where its whole payload is the
-/// `ProfileList` key and a reference list of one member.
+/// `ProfileList` key and a reference list of one member with its identity.
 fn only_source(profile: &CatiaObjectRecord) -> Option<u32> {
     let [key] = profile.field_keys.as_slice() else {
         return None;
@@ -159,8 +160,11 @@ fn only_source(profile: &CatiaObjectRecord) -> Option<u32> {
         return None;
     };
     // The member can store its persistent identity.
-    let identity = rest
-        .iter()
-        .take_while(|field| !matches!(field, PayloadField::Terminator));
-    (identity.count() <= 1).then_some(*value)
+    let end = match rest {
+        [PayloadField::Atom { .. }, end @ ..] if !end.is_empty() => end,
+        end => end,
+    };
+    end.iter()
+        .all(|field| matches!(field, PayloadField::Terminator))
+        .then_some(*value)
 }

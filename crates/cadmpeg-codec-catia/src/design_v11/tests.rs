@@ -1825,10 +1825,14 @@ fn a_profile_that_selects_a_part_of_its_sources_is_unread() {
     followed.extend([0x85, 0x85, 0xfe]);
     let mut bare = field_key(PROFILE_LIST_NAME);
     bare.extend([0x8a, 0xfe]);
+    let mut reference = profile_list(&[9]);
+    reference.truncate(reference.len() - 2);
+    reference.extend([0x81, 0x85, 0xfe]);
     for (case, payload) in [
         ("two members", profile_list(&[9, 4])),
         ("a selector after the list", followed),
         ("a reference that is no list", bare),
+        ("a reference in place of the identity", reference),
     ] {
         let records = vec![
             feature(5, PAD, &profile_keys(&[11])),
@@ -1857,6 +1861,20 @@ fn an_earlier_sketch_that_no_profile_selects_leaves_the_profile_unread() {
     records.push(orphan());
     let result = profile_part(&[9, 5, 13], PAD, &[0xfe], records);
     assert_takes_whole_sketch(&result);
+}
+
+/// An unread earlier member can be the replaced sketch, also where a profile
+/// selects it.
+#[test]
+fn an_earlier_unread_member_leaves_the_profile_unread() {
+    let mut records = profile_of_five(PAD, &[9]);
+    // Tag 0x37 selects a blank catalog entry.
+    records.push(feature(13, 0x37, &[0xfe]));
+    records.push(feature(15, PAD, &profile_keys(&[16])));
+    records.push(owned(16, 15, PROFILE_CLASS, &profile_list(&[13])));
+    let result = profile_part(&[13, 9, 5, 15], PAD, &[0xfe], records);
+    assert_eq!(extrudes(&result).len(), 2);
+    assert_profiles_unread(&result, "unread predecessor");
 }
 
 #[test]

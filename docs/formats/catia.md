@@ -2077,7 +2077,7 @@ A `Pad` or a `Pocket` stores its profile sketch in the object graph, through fie
 | Step | Record | Content |
 |---|---|---|
 | 1 | the record of the feature entity | one `Profile` key, whose reference selects the profile entity |
-| 2 | the record of the profile entity, of class `Profile`, whose owner is the feature entity | the `ProfileList` key and a reference list of one member, and nothing else |
+| 2 | the record of the profile entity, of class `Profile`, whose owner is the feature entity | the `ProfileList` key and a reference list of one member and the member's persistent identity |
 | 3 | the member of that list | a sketch entity |
 
 The feature takes its profile from that sketch where the body that lists the feature also lists the sketch, no other feature selects the sketch, and no earlier member of the body is a sketch that no feature selects or a member whose record is unread. Such an earlier member can be the sketch that the feature used before. Every other shape keeps an unread profile. A sketch can hold several contours, and the contours that the feature uses are not read. The reader takes the whole sketch and reports `design.profile-contours-assumed`. The pick names the sketch where the body lists the sketch before the feature, and the sketch's design object elsewhere.
