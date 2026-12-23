@@ -1822,42 +1822,6 @@ pub(crate) fn part_owner_bodies(entries: u32, records: &[Vec<u8>]) -> Vec<u8> {
     bytes
 }
 
-/// A topology proxy object, frame included, of `entity_kind` that states the body identifier `key`,
-/// the geometry record count `count`, and the concatenated `records`, each a
-/// geometry class identifier and its record (§7.6).
-pub(crate) fn topology_proxy(entity_kind: u8, key: u32, count: u32, records: &[u8]) -> Vec<u8> {
-    let mut bytes = vec![0_u8; 34];
-    bytes[16] = 0xc8;
-    bytes[17] = entity_kind;
-    bytes[21..25].copy_from_slice(&key.to_le_bytes());
-    bytes.extend(count.to_le_bytes());
-    bytes.extend([0_u8; 5]);
-    bytes.extend(records);
-    bytes
-}
-
-/// A planar (`14`) or cylindrical (`23`) face record with its geometry class
-/// identifier. Its point is `origin` in metres, its axis is +Z and its radius
-/// vector is `radius` along +X.
-pub(crate) fn face_record(kind: u8, origin: [f64; 3], radius: f64) -> Vec<u8> {
-    let class: [u8; 6] = if kind == 14 {
-        [0x76, 0xe3, 0xfe, 0x7c, 0x16, 0x3a]
-    } else {
-        [0xbe, 0xda, 0xbe, 0x91, 0x16, 0x3a]
-    };
-    let mut bytes = class.to_vec();
-    bytes.extend([0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02]);
-    bytes.push(kind);
-    for value in origin
-        .into_iter()
-        .chain([0.0, 0.0, 1.0])
-        .chain([radius, 0.0, 0.0])
-    {
-        bytes.extend(value.to_le_bytes());
-    }
-    bytes
-}
-
 /// A body record of an older part owner (§12.3).
 pub(crate) fn older_body_record(kind: u8, creator: u32, features: &[u32]) -> Vec<u8> {
     let mut bytes = vec![1, 0, kind, if kind == 1 { 0x06 } else { 0x05 }];
