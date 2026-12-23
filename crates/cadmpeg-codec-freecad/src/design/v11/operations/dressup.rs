@@ -217,8 +217,12 @@ pub(super) fn draft(
         ReadPullSource::NeutralPlane => (Relation::Perpendicular, &read.neutral),
         ReadPullSource::Link(selection) => (Relation::Parallel, selection),
     };
+    let mut pull_input = input(relation.clone(), source);
+    if matches!(read.pull_source, ReadPullSource::Link(_)) {
+        super::along_line(&mut pull_input, source, relation);
+    }
     let pull = Construction::<kinds::Direction> {
-        inputs: vec![input(relation, source)],
+        inputs: vec![pull_input],
         after: if read.reversed {
             vec![PostStep::Flip(stating.flag("Reversed", true))]
         } else {

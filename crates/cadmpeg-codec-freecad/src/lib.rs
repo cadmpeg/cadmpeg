@@ -1146,6 +1146,7 @@ impl CodecBackend for FcstdCodec {
                     &ir,
                     design::DesignObjects {
                         objects: &graph.objects,
+                        occurrences: &topology_occurrences,
                         extensions: &graph.extensions,
                         products: product_nodes,
                     },

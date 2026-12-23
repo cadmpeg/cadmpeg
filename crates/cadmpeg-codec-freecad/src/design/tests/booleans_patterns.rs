@@ -1599,8 +1599,8 @@ fn polar_pattern_about_origin_axis_lines_uses_local_x_of_the_line() {
 }
 
 /// Each form of direction reference resolves to the axis the file states, or
-/// the report names the direction. The cases without an axis are forms that the
-/// decoder does not read yet. Two bodies hold their own origin lines under
+/// the report names the direction. The cases without an axis name a line of a
+/// sketch with no geometry or an edge of an object with no shape. Two bodies hold their own origin lines under
 /// numbered names.
 #[test]
 fn direction_references_resolve_the_stated_axis_or_are_reported() {

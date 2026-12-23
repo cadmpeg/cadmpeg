@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 
 use super::shape_copy::ReadMirror;
@@ -131,6 +131,34 @@ pub(super) struct ReadLink {
     /// `None` where the object is no design object.
     pub(super) target: Option<ReadTarget>,
     pub(super) subelements: Vec<String>,
+    pub(super) line: ReadLinePick,
+}
+
+/// The line that the only sub-element of an axis link selects.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ReadLinePick {
+    /// The link is no axis link, or selects no line.
+    None,
+    Read {
+        /// The sketch line. `None` is an edge that is no single sketch line.
+        entity: Option<SketchEntityId>,
+        /// The axis points from the stored end of the line to its start.
+        opposite: bool,
+        /// The file does not show which line the number names.
+        assumed_line: bool,
+        /// The file does not show the direction along the line.
+        assumed_sense: bool,
+    },
+    /// The stored axis is on no line that the sub-element can name.
+    Unread,
+}
+
+impl ReadLinePick {
+    pub(super) fn reverse(&mut self) {
+        if let Self::Read { opposite, .. } = self {
+            *opposite = !*opposite;
+        }
+    }
 }
 
 /// A selection property: its links in stored order.
@@ -271,6 +299,7 @@ impl Links<'_> {
                     object: object.to_owned(),
                     target: Some(target),
                     subelements,
+                    line: ReadLinePick::None,
                 })],
             },
         }
@@ -295,6 +324,7 @@ impl Links<'_> {
                             .filter(|name| !name.is_empty())
                             .cloned()
                             .collect(),
+                        line: ReadLinePick::None,
                     })
                 })
                 .collect(),

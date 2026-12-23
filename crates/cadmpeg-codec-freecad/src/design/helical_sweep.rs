@@ -7,7 +7,9 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveR
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::operand::{allow_multi, Links, ReadBoolean, ReadMultiFace, ReadProfile, ReadSelection};
+use super::operand::{
+    allow_multi, Links, ReadBoolean, ReadLinePick, ReadMultiFace, ReadProfile, ReadSelection,
+};
 use super::{DesignReferenceGraph, PropertyRecord};
 
 /// The values `Mode` drives; the others follow from them.
@@ -61,22 +63,39 @@ pub(super) fn read(
         3 => ReadHelixMode::HeightTurnsGrowth,
         _ => return Ok(None),
     };
-    let (axis_origin, axis_direction) = match super::vector_property(ctx, properties, "Base")?
+    let linked = super::property(properties, "ReferenceAxis").filter(|property| {
+        property
+            .links()
+            .iter()
+            .any(|link| super::nonempty_link(link.as_ref()))
+    });
+    let (axis_origin, axis_direction, pick) = match super::vector_property(ctx, properties, "Base")?
         .zip(super::vector_property(ctx, properties, "Axis")?)
     {
-        Some((origin, direction)) => (
-            origin.as_point(),
-            required!(UnitVector3::normalized(direction.get())),
-        ),
+        Some((origin, direction)) => {
+            let origin = origin.as_point();
+            let direction = required!(UnitVector3::normalized(direction.get()));
+            let pick = match linked {
+                Some(property) => {
+                    let stored = (origin.get(), direction);
+                    super::axis_line::stored_pick(ctx, property, references, stored)?
+                }
+                None => ReadLinePick::None,
+            };
+            (origin, direction, pick)
+        }
         None => {
-            let (origin, direction) = required!(super::axis_reference(
+            let axis = required!(super::axis_reference(
                 ctx,
                 properties,
                 "ReferenceAxis",
-                references.objects,
-                references.properties_by_owner
+                references
             )?);
-            (required!(FinitePoint3::new(origin)), direction)
+            (
+                required!(FinitePoint3::new(axis.origin)),
+                axis.direction,
+                axis.pick,
+            )
         }
     };
     let profile = match links.profile(owner, properties) {
@@ -114,14 +133,8 @@ pub(super) fn read(
     } else {
         ReadBoolean::of(kind, links.starts())
     };
-    let reference = super::property(properties, "ReferenceAxis")
-        .filter(|property| {
-            property
-                .links()
-                .iter()
-                .any(|link| super::nonempty_link(link.as_ref()))
-        })
-        .map(|property| links.selection(property));
+    let reference =
+        linked.map(|property| super::axis_line::picked(links.selection(property), pick));
     Ok(Some(ReadHelicalSweep {
         profile,
         axis_origin,

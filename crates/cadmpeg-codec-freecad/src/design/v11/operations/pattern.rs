@@ -17,18 +17,15 @@ use cadmpeg_ir::design::selection::OrderedSelection;
 use crate::design::operand::ReadSelection;
 use crate::design::pattern::{
     ReadLayout, ReadLinear, ReadPattern, ReadPolar, ReadReference, ReadSeeds, ReadSpacing,
-    ReadStage,
+    ReadStage, FULL_TURN_TOLERANCE_DEGREES,
 };
 
 use super::{
-    across, kinds, pick, unread, Angle, AxisValue, Construction, ConstructionInput,
+    across, along_line, kinds, pick, unread, Angle, AxisValue, Construction, ConstructionInput,
     DesignParameter, Dimension, FeatureId, FeatureOperation, FinitePoint3, FreecadLossCode,
     InputReference, Length, LossNote, Members, NativeOption, NativeOptions, PickTarget, Picks,
     Selection, Stating,
 };
-
-/// Slack on a stored full turn, for an angle a unit conversion rounds.
-const FULL_TURN_TOLERANCE_DEGREES: f64 = 1.0e-9;
 
 /// The design pattern of `read`, and whether a stored operand is not in it.
 /// `None` where its seeds or its layout have no statement.
@@ -302,7 +299,7 @@ impl Layout<'_> {
         }
         Some(LinearRun {
             direction: Construction {
-                inputs: self.reference(&read.reference),
+                inputs: self.reference(&read.reference, Relation::Parallel),
                 after: self.after(read.reversed, suffix),
                 solution: None,
                 mode: None,
@@ -344,7 +341,7 @@ impl Layout<'_> {
         };
         Some(CircularLayout {
             axis: Construction {
-                inputs: self.reference(&read.reference),
+                inputs: self.reference(&read.reference, Relation::Coincident),
                 after: self.after(read.reversed, ""),
                 solution: None,
                 mode: None,
@@ -443,10 +440,17 @@ impl Layout<'_> {
         }
     }
 
-    fn reference(&self, reference: &ReadReference) -> Vec<ConstructionInput> {
+    /// The reference of a run, with `relation` to the line it selects.
+    fn reference(&self, reference: &ReadReference, relation: Relation) -> Vec<ConstructionInput> {
         match reference {
             ReadReference::Vector => Vec::new(),
-            ReadReference::Link(selection) => vec![self.input(selection.as_ref())],
+            ReadReference::Link(selection) => {
+                let mut input = self.input(selection.as_ref());
+                if let Some(selection) = selection {
+                    along_line(&mut input, selection, relation);
+                }
+                vec![input]
+            }
         }
     }
 

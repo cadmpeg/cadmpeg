@@ -22,7 +22,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
-    kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference,
+    kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference, InputRole,
+    Relation, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
@@ -60,12 +61,32 @@ use super::sketches::{
 use crate::design::datum::ReadElement;
 use crate::design::feature::ReadFeature;
 use crate::design::operand::{
-    ReadBoolean, ReadLink, ReadPath, ReadProfile, ReadSelection, ReadTarget,
+    ReadBoolean, ReadLinePick, ReadLink, ReadPath, ReadProfile, ReadSelection, ReadTarget,
 };
 use crate::design::operation::ReadOperation;
 use crate::loss::FreecadLossCode;
 
+const ASSUMED_LINE: &str =
+    "AxisN is read as construction line N of the sketch in stored order, counted from zero";
+const ASSUMED_SENSE: &str =
+    "the axis is read to point from the stored start of its line to the stored end";
 const PROFILE_NORMAL_PARALLEL_TOLERANCE: f64 = 1e-9;
+
+/// States `relation` between a construction and the line that `selection`
+/// selects.
+fn along_line(input: &mut ConstructionInput, selection: &ReadSelection, relation: Relation) {
+    if let [Some(ReadLink {
+        line: ReadLinePick::Read { opposite, .. },
+        ..
+    })] = selection.links.as_slice()
+    {
+        input.role = Some(InputRole {
+            subject: Subject::Whole,
+            relation,
+        });
+        input.reversed = opposite.then_some(true);
+    }
+}
 
 fn face_maker_loops(class: &str) -> Option<LoopNesting> {
     match class {
@@ -237,6 +258,9 @@ pub(super) fn project(
         },
         context,
         named_only: Cell::new(false),
+        assumed_line: Cell::new(false),
+        assumed_sense: Cell::new(false),
+        unread_line: Cell::new(false),
     };
     let stated = match &feature.operation {
         ReadOperation::Native(_)
@@ -278,6 +302,20 @@ pub(super) fn project(
     if stating.named_only.get() {
         stating.note(&["operand that no state holds"], losses);
     }
+    if stating.unread_line.get() {
+        stating.note(&["axis line selection"], losses);
+    }
+    let assumed = match (stating.assumed_line.get(), stating.assumed_sense.get()) {
+        (false, false) => None,
+        (true, false) => Some(ASSUMED_LINE.to_owned()),
+        (false, true) => Some(ASSUMED_SENSE.to_owned()),
+        (true, true) => Some(format!("{ASSUMED_LINE}, and {ASSUMED_SENSE}")),
+    };
+    if let Some(assumed) = assumed {
+        losses.push(
+            FreecadLossCode::FeatureAxisLineAssumed.note(format!("{}: {assumed}", stating.feature)),
+        );
+    }
     Some(stated)
 }
 
@@ -290,6 +328,13 @@ struct Stating<'a> {
     context: &'a Context<'a>,
     /// A pick names an object that the state it is anchored in does not hold.
     named_only: Cell<bool>,
+    /// An axis is on the construction line that the most likely numbering
+    /// names.
+    assumed_line: Cell<bool>,
+    /// An axis has the stored direction of its line, which no copy shows.
+    assumed_sense: Cell<bool>,
+    /// An axis is on no line that its selection can name.
+    unread_line: Cell<bool>,
 }
 
 impl Stating<'_> {
@@ -581,6 +626,17 @@ impl Stating<'_> {
             ReadTarget::Sketch { sketch, .. }
                 if self.context.sketches.contains_key(sketch.as_str()) =>
             {
+                if let ReadLinePick::Read {
+                    entity: Some(entity),
+                    ..
+                } = &link.line
+                {
+                    let native = NativeName {
+                        codec: cadmpeg_ir::codec_id!("fcstd"),
+                        value: NativeNameValue::Text(NonBlankString::new(name.to_owned())?),
+                    };
+                    return Some(pick(PickTarget::SketchEntity(entity.clone()), Some(native)));
+                }
                 let entity = match name {
                     "H_Axis" => Some(PrincipalEntity::XAxis),
                     "V_Axis" => Some(PrincipalEntity::YAxis),
@@ -636,6 +692,22 @@ impl Stating<'_> {
     /// The selection of `read` when every linked target depend-orders before
     /// `self.anchor`, else unread.
     fn ordered_selection<O: MemberOrder>(&self, read: &ReadSelection) -> Selection<O> {
+        for link in read.links.iter().flatten() {
+            match &link.line {
+                ReadLinePick::None => {}
+                ReadLinePick::Read {
+                    assumed_line,
+                    assumed_sense,
+                    ..
+                } => {
+                    self.assumed_line
+                        .set(self.assumed_line.get() || *assumed_line);
+                    self.assumed_sense
+                        .set(self.assumed_sense.get() || *assumed_sense);
+                }
+                ReadLinePick::Unread => self.unread_line.set(true),
+            }
+        }
         let valid = !read.links.is_empty()
             && read.links.iter().all(|link| {
                 link.as_ref().is_some_and(|link| match &link.target {

@@ -81,6 +81,9 @@ pub(crate) enum FreecadLossCode {
     FeatureNativeKindRetained,
     /// A decoded operation operand cannot be stated in the design layer.
     FeatureOperandNotTransferred,
+    /// The file does not show which sketch line an axis link names, or the
+    /// direction along the line; the axis is the most likely reading.
+    FeatureAxisLineAssumed,
     /// A `Draft` array does not state its copies as occurrences of its base.
     FeatureArrayCopiesUnstated,
     /// A native operation value cannot be stated in the design layer.
@@ -264,6 +267,7 @@ impl FreecadLossCode {
             Self::AssemblyPlacementAliasNoncanonical => "assembly.placement-alias-noncanonical",
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
             Self::FeatureOperandNotTransferred => "feature.operand-not-transferred",
+            Self::FeatureAxisLineAssumed => "feature.axis-line-assumed",
             Self::FeatureArrayCopiesUnstated => "feature.array-copies-unstated",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
             Self::FeatureOutputNotStated => "feature.output-not-stated",
@@ -375,6 +379,7 @@ impl FreecadLossCode {
             | Self::FeatureJointValueUnbound
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
+            | Self::FeatureAxisLineAssumed
             | Self::FeatureArrayCopiesUnstated
             | Self::FeatureNativeValueOmitted
             | Self::FeatureOutputNotStated
@@ -448,6 +453,7 @@ impl FreecadLossCode {
             | Self::FeatureJointValueUnbound
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
+            | Self::FeatureAxisLineAssumed
             | Self::FeatureArrayCopiesUnstated
             | Self::FeatureNativeValueOmitted
             | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,

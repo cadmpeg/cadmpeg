@@ -9,7 +9,7 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::operand::{allow_multi, Links, ReadMultiFace, ReadProfile};
 use super::{
-    axis_reference, bool_selector, enumeration_label, enumeration_selector, integer_selector,
+    bool_selector, enumeration_label, enumeration_selector, frame_axis_reference, integer_selector,
     property, scalar_named, DesignReferenceGraph, PropertyRecord,
 };
 
@@ -175,14 +175,8 @@ pub(super) fn read(
         kind => Some(required!(read_thread(ctx, properties, kind)?)),
     };
     let reversed = required!(bool_selector(ctx, properties, "Reversed", false)?);
-    let direction = axis_reference(
-        ctx,
-        properties,
-        "Profile",
-        references.objects,
-        references.properties_by_owner,
-    )?
-    .map(|(_, normal)| if reversed { normal } else { normal.reversed() });
+    let direction = frame_axis_reference(ctx, properties, "Profile", references)?
+        .map(|(_, normal)| if reversed { normal } else { normal.reversed() });
     let allow_multi = required!(allow_multi(ctx, "PartDesign::Hole", properties)?);
     if !cut.exceeds(diameter) {
         return Ok(None);
