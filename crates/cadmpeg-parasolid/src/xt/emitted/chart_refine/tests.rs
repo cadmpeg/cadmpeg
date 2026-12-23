@@ -527,22 +527,22 @@ mod flank {
     /// the point the winding would reach there.
     pub(super) fn point(u: f64, v: f64) -> Point3 {
         let quarter = v.floor();
-        let t = v - quarter;
+        let part = v - quarter;
         let basis = [
-            (1.0 - t) * (1.0 - t),
-            2.0 * t * (1.0 - t) * FRAC_1_SQRT_2,
-            t * t,
+            (1.0 - part) * (1.0 - part),
+            2.0 * part * (1.0 - part) * FRAC_1_SQRT_2,
+            part * part,
         ];
         let weight: f64 = basis.iter().sum();
         // The middle pole is `(radius, radius)` in the frame of the quarter.
-        let x = (basis[0] + basis[1]) / weight;
-        let y = (basis[1] + basis[2]) / weight;
+        let ahead = (basis[0] + basis[1]) / weight;
+        let aside = (basis[1] + basis[2]) / weight;
         let start = quarter * FRAC_PI_2;
         let radius = 8.0 + 2.0 * u;
         let rise = (basis[1] * 0.5 + basis[2]) / weight;
         Point3::new(
-            radius * (x * start.cos() - y * start.sin()),
-            radius * (x * start.sin() + y * start.cos()),
+            radius * (ahead * start.cos() - aside * start.sin()),
+            radius * (ahead * start.sin() + aside * start.cos()),
             u * RISE + (quarter + rise) * PITCH / 4.0,
         )
     }
