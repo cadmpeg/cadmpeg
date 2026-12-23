@@ -502,11 +502,7 @@ pub(super) fn native_operands<S: SketchSpace>(
 
 /// `name` as a native kind of this codec.
 pub(super) fn native_name(name: &str) -> NonBlankString {
-    let codec = cadmpeg_core::nonblank_literal!("sldprt");
-    match name.strip_prefix(codec.as_str()) {
-        Some(tail) if tail.starts_with(':') => codec.with_suffix(tail),
-        _ => codec.with_suffix(&format!(":{name}")),
-    }
+    cadmpeg_core::nonblank_literal!("sldprt").qualify(name)
 }
 
 /// The native kind of `kind`.

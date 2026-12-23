@@ -652,15 +652,7 @@ fn design_relation(
 fn relation_kind(
     native_kind: &cadmpeg_core::text::NonBlankString,
 ) -> cadmpeg_core::text::NonBlankString {
-    let codec = cadmpeg_core::nonblank_literal!("inventor");
-    match native_kind
-        .as_str()
-        .strip_prefix(codec.as_str())
-        .filter(|tail| tail.starts_with(':'))
-    {
-        Some(tail) => codec.with_suffix(tail),
-        None => codec.with_suffix(&format!(":{}", native_kind.as_str())),
-    }
+    cadmpeg_core::nonblank_literal!("inventor").qualify(native_kind.as_str())
 }
 
 /// The entity of this sketch whose record `operand` names, when exactly one

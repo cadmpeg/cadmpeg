@@ -180,6 +180,19 @@ impl NonBlankString {
         Self(value)
     }
 
+    /// `name` under the codec this string names, `<codec>:<name>`; `name`
+    /// itself when it already carries that prefix.
+    #[must_use]
+    pub fn qualify(&self, name: &str) -> Self {
+        match name
+            .strip_prefix(self.as_str())
+            .filter(|tail| tail.starts_with(':'))
+        {
+            Some(tail) => self.with_suffix(tail),
+            None => self.with_suffix(&format!(":{name}")),
+        }
+    }
+
     /// Returns the source string.
     pub fn as_str(&self) -> &str {
         &self.0

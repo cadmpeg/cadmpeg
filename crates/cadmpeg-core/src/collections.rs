@@ -38,3 +38,15 @@ pub fn insert_consistent<K: Eq + Hash, V: PartialEq, S: BuildHasher>(
         }
     }
 }
+
+/// Starts the next epoch of a mark table, in which a slot is marked when it
+/// holds `epoch`. The marks are reset only when the counter wraps.
+#[inline]
+pub fn next_epoch(epoch: &mut u32, marks: &mut [u32]) {
+    if let Some(next) = epoch.checked_add(1) {
+        *epoch = next;
+    } else {
+        marks.fill(0);
+        *epoch = 1;
+    }
+}
