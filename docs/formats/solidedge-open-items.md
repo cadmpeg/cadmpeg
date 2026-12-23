@@ -111,7 +111,7 @@ Save a document with one feature suppressed, move the rollback position, then sa
 
 **Question.** Does the `CLSID_JMPart` feature identifier in a topology proxy name the feature that created the selected edge?
 
-**Known.** The geometry records of straight-edge, planar-face, vertex and circular-edge proxies are in §7.6. A 559-byte proxy selects one straight edge. It holds `16`, `0x80000000` and the identifier of a `CLSID_JMPart` feature at object offset 360. In every read proxy that feature is the only feature before the selecting feature, so whether it is the feature that created the edge is not established. A byte at object offset 70 differs between edges of one feature. An 827-byte proxy selects the reference face of a chamfer.
+**Known.** The geometry records of straight-edge, spline-edge, planar-face, vertex and circular-edge proxies are in §7.6. The 13 bytes after the knots of a spline edge, and its rational form, are not read. A 559-byte proxy selects one straight edge. It holds `16`, `0x80000000` and the identifier of a `CLSID_JMPart` feature at object offset 360. In every read proxy that feature is the only feature before the selecting feature, so whether it is the feature that created the edge is not established. A byte at object offset 70 differs between edges of one feature. An 827-byte proxy selects the reference face of a chamfer.
 
 **Need.** A chamfer on an edge that a cut created.
 
@@ -122,11 +122,10 @@ Save a document with one feature suppressed, move the rollback position, then sa
 **Known.** Set kind `1` is a constant radius and set kind `2` is a variable radius (§7.3). A corner round with unequal radii holds one set of kind `1` for each edge.
 
 The short dimension forms in §7.1 supply constant radii and finite
-extrusion depths. A radius slot
-that names another value class is not covered by those forms. The meaning
-of that slot requires an independent check before the decoder can read it.
+extrusion depths. A radius slot can name a `Double Value Object`. The decoder
+reads its value as the radius with `feature.round-radius-assumed` (§7.3).
 
-**Need.** A round with a conic or G2 blend shape and a round with a setback, each with a copy that differs in one value, saved from the Solid Edge user interface.
+**Need.** A round with a conic or G2 blend shape and a round with a setback, each with a copy that differs in one value, saved from the Solid Edge user interface. A round whose radius slot names a `Double Value Object`, with a copy that differs in the radius only.
 
 ### DR-1281. Side value 6
 

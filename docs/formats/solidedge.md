@@ -1319,6 +1319,11 @@ Its object identifiers after the end of its function name are:
 72 bytes after the name. A round of the three edges that meet at one corner
 holds three sets of kind `1`, one for each edge, each with its own radius.
 
+A radius slot can name a `Double Value Object` in place of a `CLSID_JDim`. The
+decoder reads its value (§6.1) as the constant radius of the set in metres and
+charges `feature.round-radius-assumed`. A value that is not a positive length
+leaves the round unresolved.
+
 Set kind `2` is a variable radius. In a round of one set of kind `2`, the
 radius slot of the set holds `0`. The vertex proxies follow: `m` consecutive
 `CLSID_JMTopologyProxy` identifiers, 20 bytes apart, start 168 bytes after the
@@ -1390,6 +1395,7 @@ bytes of the identifier give the geometry class:
 | `92 DA 66 66 16 3A` | circular edge | `u8` `15`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0` |
 | `BE DA BE 91 16 3A` | cylindrical face | `u8` `23`, `f64` point on the axis (3), `f64` unit axis (3), `f64` radius vector (3) |
 | `16 66 43 6B 16 3A` | circular arc | `u8` `16`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0`, `f64` end angle |
+| `2E 54 C8 71 16 3A` | spline edge | the spline edge record, which starts with `u8` `27` |
 | `A0 09 1D 96 16 3A` | face with another surface | `u8` `24`, then for a spline surface the spline record |
 
 A proxy starts with these fields:
@@ -1422,6 +1428,26 @@ repeated knot written out. The degree of a direction is its knot count less its
 pole count less one. A record with another flag, a non-finite value, a weight
 that is not positive, or knots that do not form a knot vector does not state a
 surface.
+
+The spline edge record holds a curve. Its offsets are relative to the kind
+byte:
+
+| Record offset | Field |
+| ---: | --- |
+| 0 | `u8` `27` |
+| 1 | `u32` pole count `n` |
+| 5 | `n` poles of three `f64` |
+
+The `u32` rational flag follows the poles and is `0`. The knot vector follows
+as a `u32` knot count and that number of `f64` knots, with every repeated knot
+written out. The degree is the knot count less `n` less one. The knots do not
+have to start at `0`: they keep the values of the part of the curve that the
+edge covers. The first and the last knot have the multiplicity of the degree
+plus one, so the edge starts at the first pole and ends at the last pole. The
+decoder does not read the 13 bytes after the last knot. A record with another
+flag, a non-finite value, or knots that do not form a knot vector does not
+state an edge. A curve without that end multiplicity, or with equal first and
+last poles, states no end points.
 
 A proxy that selects several faces holds one geometry class identifier and one
 geometry record for each face. Two records can state the same cylinder, because
