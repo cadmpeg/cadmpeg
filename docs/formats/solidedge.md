@@ -697,9 +697,10 @@ open profile, the direction that left and right refer to is not settled
 (DR-4247). The decoder assumes these rules and charges
 `feature.open-profile-side-assumed` for each side that it states:
 
-- The member with the lowest object key sets the chain walk. If another member
-  joins its stored start, the walk goes towards that start. Otherwise the walk
-  goes towards its stored end.
+- The chain member that comes first in the member list (§5.1) sets the chain
+  walk. If another member joins its stored start, the walk goes towards that
+  start. Otherwise the walk goes towards its stored end. The object
+  identifiers of the members do not change the walk.
 - Value `1` selects the left of this walk, with the profile normal towards the
   viewer. Value `2` selects the right.
 - The selected side is the material that a cutout removes and that a protrusion
@@ -710,9 +711,12 @@ open profile, the direction that left and right refer to is not settled
 
 The decoder states `solidedge:open-profile-side` as native text `left` or
 `right` relative to the first curve of the chain in the sketch, in the
-direction that the sketch states for it. A sketch arc runs counterclockwise,
-so a clockwise stored arc reverses the statement. The decoder keeps the
-member order. Reversed directions and unordered members are permitted.
+direction that the sketch states for it. The sketch states its curves in the
+text order of their identities, which can differ from the member order. When
+the first curve in the sketch runs against the walk, the decoder states the
+opposite side. A sketch arc runs counterclockwise, so a clockwise stored arc
+reverses the statement. Reversed directions and unordered members are
+permitted.
 The decoder determines the side of each separate chain independently and
 states a side only when all open chains give the same result. For several
 chains it charges `feature.open-profile-side-assumed` a second time, because

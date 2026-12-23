@@ -250,6 +250,29 @@ fn pattern_entity_id(profile: u32, member: u32) -> SketchEntityId {
     )
 }
 
+/// The curves of `members` that the sketch of `profile` states, in the order
+/// of their identities, which is the order of the document.
+pub(crate) fn written_members(
+    ir: &CadIr,
+    profile: u32,
+    members: impl Iterator<Item = u32>,
+) -> Vec<u32> {
+    let keys = members
+        .flat_map(|member| {
+            [entity_id(member), pattern_entity_id(profile, member)].map(|id| (id, member))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let sketch = sketch_id(profile);
+    let written = ir
+        .design
+        .sketch_entities
+        .iter()
+        .filter(|entity| entity.sketch == sketch)
+        .filter_map(|entity| keys.get_key_value(&entity.id))
+        .collect::<BTreeMap<_, _>>();
+    written.into_values().copied().collect()
+}
+
 /// Three consecutive `f64` at `at`.
 fn vector(bytes: &[u8], at: usize) -> Option<Vector3> {
     Some(Vector3::new(

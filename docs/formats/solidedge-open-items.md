@@ -464,7 +464,7 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 ### DR-4247. Material side of an open profile
 
 **Question.** Which direction do left and right refer to for an open profile?
-Does the member with the lowest object key set the walk, and does a member that
+Does the first member of the member list set the walk, and does a member that
 joins its stored start reverse the walk? Does the same walk apply to arcs and
 splines? Is the selected side the removed material of a cutout and the added
 material of a protrusion? With separate chains in one profile, which material
@@ -472,16 +472,20 @@ region does the side select? What does an empty profile-side reference select
 for an open protrusion?
 
 **Known.** The slot, its class and its values are in section 6.2. A closed
-profile needs no material side. The decoder assumes the walk rules of section
-6.2, expresses the side along the first written member and charges
-`feature.open-profile-side-assumed`. For several chains that agree it charges
-the code a second time. It states no side for chains that disagree.
+profile needs no material side. The first member of the member list and the
+member with the lowest object identifier can give opposite walks. The trimmed
+walls of cutouts then agree with the first member of the list. The decoder
+assumes the walk rules of section 6.2, expresses the side along the first curve
+of the sketch and charges `feature.open-profile-side-assumed`. For several
+chains that agree it charges the code a second time. It states no side for
+chains that disagree.
 
 **Need.** Save a body with an open line cutout and a copy with only the
 material side changed. Repeat with an arc, a connected line and arc, a spline,
 reversed member direction, reversed member order, reversed profile normal and
-an open protrusion. Compare the trimmed walls with the walk. Repeat with two
-separate open chains in matching and in opposing directions, and compare the
-selected material regions. Save an open protrusion with an empty side reference
-and a copy with an explicit side. Compare the side reference, dependent records
-and trimmed walls.
+an open protrusion. Include a member list whose first member does not have the
+lowest object identifier. Compare the trimmed walls with the walk. Repeat with
+two separate open chains in matching and in opposing directions, and compare
+the selected material regions. Save an open protrusion with an empty side
+reference and a copy with an explicit side. Compare the side reference,
+dependent records and trimmed walls.
