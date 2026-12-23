@@ -243,7 +243,9 @@ fn bind_with_work(
     } else {
         (Vec::new(), Vec::new())
     };
-    let histories = if after != After::Nothing {
+    let histories = if after == After::Nothing {
+        Vec::new()
+    } else {
         scope
             .try_edit(|draft| {
                 draft.frame_length = 124;
@@ -269,8 +271,6 @@ fn bind_with_work(
             false,
             states,
         )]
-    } else {
-        Vec::new()
     };
     let with_group = picks.is_some();
     let picks = picks.unwrap_or_default();
