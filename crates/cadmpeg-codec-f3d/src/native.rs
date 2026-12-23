@@ -3,6 +3,7 @@
 
 #![deny(clippy::disallowed_methods)]
 
+use cadmpeg_core::text::hex_value;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -428,22 +429,9 @@ fn push_hex_bytes(out: &mut String, raw: &[u8]) {
     }
 }
 
+/// Take a canonical JSON integer of `T` from the head of `input`.
 #[inline]
-fn take_json_u64(input: &str) -> Option<(u64, &str)> {
-    let bytes = input.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() && bytes[i].is_ascii_digit() {
-        i += 1;
-    }
-    if i == 0 || (i > 1 && bytes[0] == b'0') {
-        return None;
-    }
-    let val = input[..i].parse::<u64>().ok()?;
-    Some((val, &input[i..]))
-}
-
-#[inline]
-fn take_json_i64(input: &str) -> Option<(i64, &str)> {
+fn take_json_integer<T: std::str::FromStr>(input: &str) -> Option<(T, &str)> {
     let bytes = input.as_bytes();
     let mut i = 0;
     if bytes.first() == Some(&b'-') {
@@ -457,7 +445,7 @@ fn take_json_i64(input: &str) -> Option<(i64, &str)> {
     if digit_len == 0 || (digit_len > 1 && bytes[digits_start] == b'0') {
         return None;
     }
-    let val = input[..i].parse::<i64>().ok()?;
+    let val = input[..i].parse::<T>().ok()?;
     Some((val, &input[i..]))
 }
 
@@ -470,25 +458,25 @@ fn try_parse_canonical_asm_entity_change(
     let rest = json.strip_prefix("{\"id\":\"")?;
     let (id, rest) = take_unescaped_json_str(rest)?;
     let rest = rest.strip_prefix(",\"byte_offset\":")?;
-    let (byte_offset, rest) = take_json_u64(rest)?;
+    let (byte_offset, rest) = take_json_integer::<u64>(rest)?;
     let rest = rest.strip_prefix(",\"kind\":\"")?;
     let (kind, rest) = if let Some(rest) = rest.strip_prefix("insert\",\"new_ref\":") {
-        let (new, rest) = take_json_i64(rest)?;
+        let (new, rest) = take_json_integer::<i64>(rest)?;
         (
             crate::history_records::AsmEntityChangeKind::Insert { new },
             rest,
         )
     } else if let Some(rest) = rest.strip_prefix("delete\",\"old_ref\":") {
-        let (old, rest) = take_json_i64(rest)?;
+        let (old, rest) = take_json_integer::<i64>(rest)?;
         (
             crate::history_records::AsmEntityChangeKind::Delete { old },
             rest,
         )
     } else {
         let rest = rest.strip_prefix("update\",\"new_ref\":")?;
-        let (new, rest) = take_json_i64(rest)?;
+        let (new, rest) = take_json_integer::<i64>(rest)?;
         let rest = rest.strip_prefix(",\"old_ref\":")?;
-        let (old, rest) = take_json_i64(rest)?;
+        let (old, rest) = take_json_integer::<i64>(rest)?;
         (
             crate::history_records::AsmEntityChangeKind::Update { old, new },
             rest,
@@ -507,16 +495,6 @@ fn try_parse_canonical_asm_entity_change(
     })
 }
 
-#[inline]
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
 /// Fast canonical parser for framed `asm_history_records` records emitted by
 /// `emit_asm_history_records`. Returns `None` on opaque records or any
 /// non-canonical form so `NativeRecord::to_typed_fast` falls back to `serde_json`.
@@ -526,14 +504,14 @@ fn try_parse_canonical_asm_history_record(
     let rest = json.strip_prefix("{\"id\":\"")?;
     let (id, rest) = take_unescaped_json_str(rest)?;
     let rest = rest.strip_prefix(",\"byte_offset\":")?;
-    let (byte_offset, mut rest) = take_json_u64(rest)?;
+    let (byte_offset, mut rest) = take_json_integer::<u64>(rest)?;
     let mut entity_references = Vec::new();
     if let Some(mut arr) = rest.strip_prefix(",\"entity_references\":[") {
         if let Some(after) = arr.strip_prefix(']') {
             rest = after;
         } else {
             loop {
-                let (val, after) = take_json_i64(arr)?;
+                let (val, after) = take_json_integer::<i64>(arr)?;
                 entity_references.push(val);
                 if let Some(next) = after.strip_prefix(',') {
                     arr = next;
@@ -545,7 +523,7 @@ fn try_parse_canonical_asm_history_record(
         }
     }
     let rest = rest.strip_prefix(",\"index\":")?;
-    let (index, rest) = take_json_u64(rest)?;
+    let (index, rest) = take_json_integer::<u64>(rest)?;
     let rest = rest.strip_prefix(",\"name\":\"")?;
     let (name, rest) = take_unescaped_json_str(rest)?;
     let rest = rest.strip_prefix(",\"parent\":\"")?;
@@ -558,10 +536,10 @@ fn try_parse_canonical_asm_history_record(
     }
     let mut raw_bytes = Vec::new();
     for pair in hex_bytes.chunks_exact(2) {
-        raw_bytes.push((hex_nibble(pair[0])? << 4) | hex_nibble(pair[1])?);
+        raw_bytes.push((hex_value(pair[0])? << 4) | hex_value(pair[1])?);
     }
     let revision_id = if let Some(after) = rest.strip_prefix(",\"revision_id\":") {
-        let (rev, after) = take_json_i64(after)?;
+        let (rev, after) = take_json_integer::<i64>(after)?;
         rest = after;
         Some(rev)
     } else {

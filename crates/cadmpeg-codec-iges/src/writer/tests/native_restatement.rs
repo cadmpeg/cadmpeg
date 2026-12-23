@@ -2,18 +2,17 @@
 //! The semantic writer declares a native record Regenerated exactly when its
 //! output states the record again (§3.4, Rule W3).
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::write::target::TargetRequest;
-use cadmpeg_ir::codec::write::{EncodeInput, Encoder, NativeDisposition, NativeDispositions};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use super::positions;
+use super::written;
+use cadmpeg_ir::codec::write::NativeDisposition;
+use cadmpeg_ir::codec::write::NativeDispositions;
 use cadmpeg_ir::CadIr;
 
 use crate::global::SourceField;
 use crate::test_support::test_owned::{
     owned_test_file, owned_test_file_with_global_and_directory_fields, OwnedTestEntity,
 };
-use crate::{IgesCodec, IgesVersion};
+use crate::IgesVersion;
 
 const TRIMMED_PLANE: &[u8] = include_bytes!("../../../tests/golden/fixtures/trimmed_plane.igs");
 const INNER_LOOP_PLANE: &[u8] =
@@ -30,52 +29,29 @@ const NESTED_TRANSFORMED_POINT: &[u8] =
     include_bytes!("../../../tests/golden/fixtures/nested_transformed_point.igs");
 
 fn decode(file: &[u8]) -> CadIr {
-    IgesCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap()
-        .ir()
-        .clone()
+    crate::test_support::decode(file.to_vec()).ir().clone()
 }
 
 /// What a semantic write of `ir` at `version` does with each native record.
 fn dispositions(ir: &CadIr, version: IgesVersion) -> NativeDispositions {
-    crate::test_support::with_policy_context(
-        &[],
-        &cadmpeg_core::decode::DecodePolicy {
-            limits: cadmpeg_core::decode::ResourceLimits::desktop(),
-        },
-        |ctx| {
-            let recovered =
-                cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(ir, ctx).unwrap();
-            crate::writer::target::synthesis_and_dispositions(
-                ctx,
-                cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
-                &recovered.document,
-                version,
-            )
-            .unwrap()
-            .1
-        },
-    )
+    crate::test_support::with_desktop_context(|ctx| {
+        let recovered =
+            cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(ir, ctx).unwrap();
+        crate::writer::target::synthesis_and_dispositions(
+            ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),
+            &recovered.document,
+            version,
+        )
+        .unwrap()
+        .1
+    })
 }
 
 /// The bytes and the loss messages of a semantic write of `ir` at `version`.
 fn write(ir: &CadIr, version: IgesVersion) -> (Vec<u8>, Vec<String>) {
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(ir, None)
-                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-        )
-        .unwrap();
-    let messages = plan
-        .report()
-        .losses
-        .iter()
-        .map(|loss| loss.message.clone())
-        .collect();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).unwrap();
-    (bytes, messages)
+    let (losses, bytes) = written(ir, version);
+    (bytes, losses.into_iter().map(|loss| loss.message).collect())
 }
 
 fn entity(ir: &CadIr, sequence: u32) -> String {
@@ -217,13 +193,13 @@ const RESTATED_GLOBAL: &[u8] = b"1H,,1H;,6Hwidget,5Hw.igs,3Hsys,3H9.9,32,38,6,30
 
 fn point_file(global: &[u8]) -> Vec<u8> {
     owned_test_file_with_global_and_directory_fields(
-        &[OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "POINT".into(),
-            status: "00000000",
-            parameters: "116,1,2,3,0;".into(),
-        }],
+        &[OwnedTestEntity::new(
+            116,
+            0,
+            "POINT",
+            "00000000",
+            "116,1,2,3,0;",
+        )],
         global,
         &[],
         &[],
@@ -258,17 +234,6 @@ fn line_widths_mm(ir: &CadIr) -> Vec<f64> {
         .collect::<Vec<_>>();
     assert!(!widths.is_empty(), "the Global states a line weight scale");
     widths
-}
-
-fn point_positions(ir: &CadIr) -> Vec<[f64; 3]> {
-    ir.geometry
-        .points
-        .iter()
-        .map(|point| {
-            let position = point.position().get();
-            [position.x, position.y, position.z]
-        })
-        .collect()
 }
 
 fn assert_close(read_back: &[f64], source: &[f64]) {
@@ -324,11 +289,8 @@ fn a_scaled_source_reads_back_at_the_same_lengths() {
     let ir = decode(NESTED_TRANSFORMED_POINT);
     let (bytes, messages) = write(&ir, IgesVersion::V5_3);
     let read_back = decode(&bytes);
-    assert_eq!(point_positions(&ir), [[0.0, 80.0, 60.0]]);
-    assert_close(
-        &point_positions(&read_back).concat(),
-        &point_positions(&ir).concat(),
-    );
+    assert_eq!(positions(&ir), [[0.0, 80.0, 60.0]]);
+    assert_close(&positions(&read_back).concat(), &positions(&ir).concat());
     assert_close(&line_widths_mm(&read_back), &line_widths_mm(&ir));
     assert_global_regenerated(&ir, IgesVersion::V5_3);
     assert_eq!(
@@ -361,8 +323,8 @@ fn the_written_global_restates_the_source_fields() {
     }
     assert_eq!(written[4], SourceField::Text(b"cadmpeg".to_vec()));
     assert_eq!(written[5], SourceField::Text(b"0.1".to_vec()));
-    assert_close(&point_positions(&read_back).concat(), &[0.4, 0.8, 1.2]);
-    assert_close(&point_positions(&ir).concat(), &[0.4, 0.8, 1.2]);
+    assert_close(&positions(&read_back).concat(), &[0.4, 0.8, 1.2]);
+    assert_close(&positions(&ir).concat(), &[0.4, 0.8, 1.2]);
     assert_close(&line_widths_mm(&read_back), &line_widths_mm(&ir));
     assert_global_regenerated(&ir, IgesVersion::V5_3);
     assert_eq!(
@@ -490,12 +452,8 @@ fn a_global_field_the_output_version_lacks_is_charged() {
 
 /// A one-face open shell whose loop edge uses carry parameter curves.
 fn shell_with_parameter_curves() -> Vec<u8> {
-    let entity = |entity_type, form, status, parameters: &str| OwnedTestEntity {
-        entity_type,
-        form,
-        label: String::new(),
-        status,
-        parameters: parameters.into(),
+    let entity = |entity_type, form, status, parameters: &str| {
+        OwnedTestEntity::new(entity_type, form, String::new(), status, parameters)
     };
     let pcurve = |[x0, y0, x1, y1]: [u8; 4]| {
         entity(

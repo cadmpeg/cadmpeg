@@ -8564,7 +8564,7 @@ Parsed by:
 | 35 | 4 | `path_discriminator` | `u32` | little | spec | the u32 path discriminator at offset 35 |
 | 39 | 1 | `attributes_marker` | `u8` | little | spec | `u8 1` at offset 39 and u32 count `0` at offset 40 · value `1` |
 | 40 | 4 | `attribute_count` | `u32` | little | spec | `u8 1` at offset 39 and u32 count `0` at offset 40 · value `0` |
-| 44 | 2 | `ordinal_prefix` | `u16` | little | spec | The u16 ordinal prefix is at offset 44 |
+| 44 | 2 | `ordinal_prefix` | `u16` | little | spec | The byte `isGroundToParent` is at offset 44 |
 | 46 | 4 | `occurrence_ordinal` | `u32` | little | spec | the u32 one-based occurrence ordinal is at offset 46 |
 | 50 | 1 | `identity_flag` | `u8` | little | spec | the identity flag is at offset 50 |
 
@@ -14371,8 +14371,8 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `ordinal_prefix` | `u16` | little | spec | Two prefix bytes, the u32 one-based occurrence ordinal |
-| 2 | 4 | `occurrence_ordinal` | `u32` | little | spec | Two prefix bytes, the u32 one-based occurrence ordinal |
+| 0 | 2 | `ordinal_prefix` | `u16` | little | spec | The byte `isGroundToParent`, a second prefix byte, the u32 one-based occurrence ordinal |
+| 2 | 4 | `occurrence_ordinal` | `u32` | little | spec | The byte `isGroundToParent`, a second prefix byte, the u32 one-based occurrence ordinal |
 
 ## `local_component_occurrence_attributed_marked_ordinal`
 
@@ -14385,8 +14385,8 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `ordinal_prefix` | `u16` | little | spec | Two prefix bytes, the u32 one-based occurrence ordinal |
-| 2 | 4 | `occurrence_ordinal` | `u32` | little | spec | Two prefix bytes, the u32 one-based occurrence ordinal |
+| 0 | 2 | `ordinal_prefix` | `u16` | little | spec | The byte `isGroundToParent`, a second prefix byte, the u32 one-based occurrence ordinal |
+| 2 | 4 | `occurrence_ordinal` | `u32` | little | spec | The byte `isGroundToParent`, a second prefix byte, the u32 one-based occurrence ordinal |
 | 6 | 1 | `guid_marker` | `u8` | little | spec | The two-byte prefix form permits marker `u8 1` after the ordinal · value `1` |
 
 ## `sheet_metal_fold_scope_prefix`
@@ -17160,7 +17160,7 @@ Parsed by:
 
 Spec §1.4 · layout: byte offsets · size: 218 B
 
-Offsets start after the complete property-presence block.
+Offsets start after the complete property-presence block, or after the one-byte ordinal prefix when the frame stores one.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/xref.rs`

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::decode::operands::work_constructions::bind_hole_construction_sketch_points;
+use crate::design::test_support::selection_envelope_head;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::hole::DesignHoleConstruction;
 use crate::records::feature::work_geometry::DesignWorkPointInputCarrier;
 use crate::records::sketch_geometry::SketchPoint;
 use crate::test_support::indexed_header;
-use crate::test_support::lp_utf16;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::math::Point2;
 use std::collections::HashMap;
@@ -19,17 +19,14 @@ const POINT: u64 = 379;
 /// The direct sketch-point envelope of input `INPUT` with `identity` after the
 /// identity record header, closed by its point-data record `INPUT + 4`.
 fn envelope(identity: &[u8]) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"338", INPUT);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.push(1);
-    bytes.extend_from_slice(&(INPUT + 3).to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    lp_utf16(&mut bytes, "7b3dec6f-f69c-4bfa-a537-9274f341c66e");
-    lp_utf16(&mut bytes, "2b40eee7-408c-429b-9216-8b6f7e9a62c9");
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 4]);
+    let mut bytes = selection_envelope_head(
+        *b"338",
+        INPUT,
+        INPUT + 3,
+        None,
+        1,
+        "2b40eee7-408c-429b-9216-8b6f7e9a62c9",
+    );
     indexed_header(&mut bytes, *b"258", INPUT);
     indexed_header(&mut bytes, *b"294", INPUT + 1);
     indexed_header(&mut bytes, *b"303", INPUT + 2);

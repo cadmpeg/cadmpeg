@@ -9,6 +9,7 @@ use super::{
     CatiaCatalog, CatiaEntityRecord, CatiaEntityReference, CatiaObjectGraph, CatiaObjectRecord,
 };
 use crate::object_graph::inline::{self, FieldReference, SchemaTuple};
+use crate::wire::tokens::ordinal_entry;
 
 /// An entity incidence at its exact inline-body position.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,8 +64,8 @@ pub(crate) struct CatiaInlineField {
     byte_offset: u64,
     /// Exact source object record.
     source_record: String,
-    /// Incidence selecting the current paired entity.
-    self_field: InlineIncidence,
+    /// Incidence selecting the owner entity.
+    owner_field: InlineIncidence,
     /// Incidence selecting the anchor field.
     anchor_field: InlineIncidence,
     /// Optional value-bearing field incidence, distinct from the short count atom.
@@ -111,11 +112,12 @@ fn schema_path(
         return None;
     }
     let catalog = catalog?;
-    let selected = [outer, field, member].map(|selector| catalog.selected_entry(selector));
+    let selected = [outer, field, member]
+        .map(|ordinal| ordinal_entry(ordinal).and_then(|entry| catalog.entries.get(entry)));
     let [Some(outer), Some(field), Some(member)] = selected else {
         return None;
     };
-    if outer.value != "Projected3DGeometrySet"
+    if outer.value != "BrpLocation"
         || field.value != "CATEarlySpecBrpLocation"
         || member.value != "data"
     {
@@ -131,10 +133,9 @@ fn schema_path(
 fn incidence(
     source: FieldReference,
     records: &HashMap<u32, &CatiaObjectRecord>,
-    terminal: Option<u32>,
 ) -> InlineIncidence {
     let target = records.get(&source.identity);
-    let reference = if terminal == Some(source.identity) {
+    let reference = if source.identity == super::NULL_ENTITY_ID {
         CatiaEntityReference::Null {
             entity_id: source.identity,
         }
@@ -182,16 +183,15 @@ pub(crate) fn derive(
             .iter()
             .filter_map(|r| Some((r.entity_id()?, r))))
         .collect::<std::collections::HashMap<_, _>>();
-        let terminal = records.keys().max().and_then(|n| n.checked_add(1));
         let catalog = graph
             .catalog
             .as_ref()
             .and_then(|id| catalogs.iter().find(|c| &c.id == id));
         for (record, parsed) in candidates {
-            if record.entity_id() != Some(parsed.self_field.identity) {
-                continue;
-            }
-            let Some(entity) = entity_by_identity.get(&parsed.self_field.identity) else {
+            let Some(entity) = record
+                .entity_id()
+                .and_then(|id| entity_by_identity.get(&id))
+            else {
                 continue;
             };
             if entity.inline_body().is_none() || record.entity_record() != Some(entity.id.as_str())
@@ -237,11 +237,9 @@ pub(crate) fn derive(
                 id: format!("catia:outer:inline-field#{:010}", record.byte_offset),
                 byte_offset: record.byte_offset,
                 source_record: record.id.clone(),
-                self_field: incidence(parsed.self_field, &records, terminal),
-                anchor_field: incidence(parsed.anchor_field, &records, terminal),
-                value_field: parsed
-                    .value_field
-                    .map(|value| incidence(value, &records, terminal)),
+                owner_field: incidence(parsed.owner_field, &records),
+                anchor_field: incidence(parsed.anchor_field, &records),
+                value_field: parsed.value_field.map(|value| incidence(value, &records)),
                 schema,
             });
         }

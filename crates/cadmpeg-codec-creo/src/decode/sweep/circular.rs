@@ -14,6 +14,7 @@ use super::profiles::{circular_pcurve, line_pcurve};
 use crate::container::ContainerScan;
 use crate::decode::section::SectionGeometry;
 use crate::decode::sketch_transfer::recipe::feature_is_first_material_operation;
+use crate::lane_refusal::JoinedLaneRecords;
 use crate::vecmath::dot;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::document::CadIr;
@@ -63,20 +64,6 @@ fn copy_circular_pcurve(
     Ok(cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs {
         nurbs: nurbs.clone(),
     })
-}
-
-struct JoinedLaneRecords<'a>(&'a [String]);
-
-impl std::fmt::Display for JoinedLaneRecords<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, record) in self.0.iter().enumerate() {
-            if index != 0 {
-                formatter.write_str("; ")?;
-            }
-            formatter.write_str(record)?;
-        }
-        Ok(())
-    }
 }
 
 pub(in super::super) fn transfer_resolved_circular_extrusion_breps(

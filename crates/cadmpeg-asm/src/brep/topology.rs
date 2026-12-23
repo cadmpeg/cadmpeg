@@ -1344,6 +1344,34 @@ pub(super) fn ring_coedges_dense(
     out
 }
 
+/// Walk the sibling chain that slot 3 links from `first`, over records of
+/// `kind` that `owned` accepts, and pass each one to `member`.
+fn sibling_chain_dense(
+    first: Option<i64>,
+    kind: RecordKind,
+    owned: impl Fn(usize, &Record) -> bool,
+    records: &[impl AsRef<Record>],
+    view: &RecordTableView,
+    visited: &mut VisitedMarks,
+    mut member: impl FnMut(usize, i64),
+) {
+    let mut cur = first;
+    while let Some(index) = cur {
+        let Some(pos) = view.pos_of(index) else {
+            break;
+        };
+        if !visited.insert(pos) || view.kinds[pos] != kind {
+            break;
+        }
+        let record = records[pos].as_ref();
+        if !owned(pos, record) {
+            break;
+        }
+        member(pos, index);
+        cur = view.ref_at(pos, record, 3);
+    }
+}
+
 pub(super) fn loop_chain_dense(
     face_pos: usize,
     face_rec: &Record,
@@ -1354,25 +1382,21 @@ pub(super) fn loop_chain_dense(
     id_cache: &mut IdCache,
 ) -> Vec<LoopId> {
     let mut out = Vec::new();
-    let mut cur = view.ref_at(face_pos, face_rec, 4);
     let parent_index = view.indices[face_pos];
     visited.next_epoch();
-    while let Some(li) = cur {
-        let Some(lp_pos) = view.pos_of(li) else {
-            break;
-        };
-        if !visited.insert(lp_pos) || view.kinds[lp_pos] != RecordKind::Loop {
-            break;
-        }
-        let lp = records[lp_pos].as_ref();
-        if view.ref_at(lp_pos, lp, 5) != Some(parent_index) {
-            break;
-        }
-        if reach.has(lp_pos, R_LOOP) {
-            out.push(LoopId::from(id_cache.for_pos(lp_pos, li)));
-        }
-        cur = view.ref_at(lp_pos, lp, 3);
-    }
+    sibling_chain_dense(
+        view.ref_at(face_pos, face_rec, 4),
+        RecordKind::Loop,
+        |pos, lp| view.ref_at(pos, lp, 5) == Some(parent_index),
+        records,
+        view,
+        visited,
+        |pos, index| {
+            if reach.has(pos, R_LOOP) {
+                out.push(LoopId::from(id_cache.for_pos(pos, index)));
+            }
+        },
+    );
     out
 }
 
@@ -1389,23 +1413,19 @@ fn face_chain_dense(
         visited,
         id_cache,
     } = state;
-    let mut cur = first;
-    while let Some(fi) = cur {
-        let Some(f_pos) = view.pos_of(fi) else {
-            break;
-        };
-        if !visited.insert(f_pos) || view.kinds[f_pos] != RecordKind::Face {
-            break;
-        }
-        let f = records[f_pos].as_ref();
-        if !owned(f_pos, f) {
-            break;
-        }
-        if reach.has(f_pos, R_FACE) {
-            out.push(FaceId::from(id_cache.for_pos(f_pos, fi)));
-        }
-        cur = view.ref_at(f_pos, f, 3);
-    }
+    sibling_chain_dense(
+        first,
+        RecordKind::Face,
+        owned,
+        records,
+        view,
+        visited,
+        |pos, index| {
+            if reach.has(pos, R_FACE) {
+                out.push(FaceId::from(id_cache.for_pos(pos, index)));
+            }
+        },
+    );
 }
 
 pub(super) fn subshell_ancestor_shells_dense(
@@ -1568,25 +1588,21 @@ pub(super) fn shell_chain_dense(
     id_cache: &mut IdCache,
 ) -> Vec<ShellId> {
     let mut out = Vec::new();
-    let mut cur = view.ref_at(region_pos, region_rec, 4);
     let parent_index = view.indices[region_pos];
     visited.next_epoch();
-    while let Some(si) = cur {
-        let Some(s_pos) = view.pos_of(si) else {
-            break;
-        };
-        if !visited.insert(s_pos) || view.kinds[s_pos] != RecordKind::Shell {
-            break;
-        }
-        let s = records[s_pos].as_ref();
-        if view.ref_at(s_pos, s, 7) != Some(parent_index) {
-            break;
-        }
-        if reach.has(s_pos, R_EMITTED_SHELL) {
-            out.push(ShellId::from(id_cache.for_pos(s_pos, si)));
-        }
-        cur = view.ref_at(s_pos, s, 3);
-    }
+    sibling_chain_dense(
+        view.ref_at(region_pos, region_rec, 4),
+        RecordKind::Shell,
+        |pos, shell| view.ref_at(pos, shell, 7) == Some(parent_index),
+        records,
+        view,
+        visited,
+        |pos, index| {
+            if reach.has(pos, R_EMITTED_SHELL) {
+                out.push(ShellId::from(id_cache.for_pos(pos, index)));
+            }
+        },
+    );
     out
 }
 
@@ -1599,24 +1615,47 @@ pub(super) fn region_chain_dense(
     id_cache: &mut IdCache,
 ) -> Vec<RegionId> {
     let mut out = Vec::new();
-    let mut cur = view.ref_at(body_pos, body_rec, 3);
     let parent_index = view.indices[body_pos];
     visited.next_epoch();
-    while let Some(li) = cur {
-        let Some(l_pos) = view.pos_of(li) else {
-            break;
-        };
-        if !visited.insert(l_pos) || view.kinds[l_pos] != RecordKind::RegionOrLump {
-            break;
-        }
-        let l = records[l_pos].as_ref();
-        if view.ref_at(l_pos, l, 5) != Some(parent_index) {
-            break;
-        }
-        out.push(RegionId::from(id_cache.for_pos(l_pos, li)));
-        cur = view.ref_at(l_pos, l, 3);
-    }
+    sibling_chain_dense(
+        view.ref_at(body_pos, body_rec, 3),
+        RecordKind::RegionOrLump,
+        |pos, region| view.ref_at(pos, region, 5) == Some(parent_index),
+        records,
+        view,
+        visited,
+        |pos, index| out.push(RegionId::from(id_cache.for_pos(pos, index))),
+    );
     out
+}
+
+#[cfg(test)]
+fn records_by_index<'a>(by_index: &FastMap<i64, &'a Record>) -> Vec<&'a Record> {
+    let mut records: Vec<&Record> = by_index.values().copied().collect();
+    records.sort_unstable_by_key(|r| r.index);
+    records
+}
+
+#[cfg(test)]
+fn pos_of_record(view: &RecordTableView, record: &Record) -> Option<usize> {
+    i64::try_from(record.index)
+        .ok()
+        .and_then(|index| view.pos_of(index))
+}
+
+#[cfg(test)]
+fn reach_with(
+    view: &RecordTableView,
+    indices: impl Iterator<Item = i64>,
+    bit: u32,
+) -> ReachableBits {
+    let mut reach = ReachableBits::new(view, false);
+    for index in indices {
+        if let Some(pos) = view.pos_of(index) {
+            reach.insert(pos, bit);
+        }
+    }
+    reach
 }
 
 #[cfg(test)]
@@ -1659,8 +1698,7 @@ pub(super) fn walk_reachable_topology(
     carriers: &mut Carriers,
     reach: &mut super::Reachable,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let mut records_vec: Vec<&Record> = inputs.by_index.values().copied().collect();
-    records_vec.sort_unstable_by_key(|r| r.index);
+    let records_vec = records_by_index(inputs.by_index);
     let view = RecordTableView::new(Some(inputs.ctx), &records_vec)?;
     let mut reach_bits = ReachableBits::from_reachable(&view, reach);
     walk_reachable_topology_dense(inputs, out, &records_vec, &view, carriers, &mut reach_bits)?;
@@ -1711,8 +1749,7 @@ pub(super) fn keep_wire_edge(
     carriers: &mut Carriers,
     reach: &mut super::Reachable,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let mut records_vec: Vec<&Record> = inputs.by_index.values().copied().collect();
-    records_vec.sort_unstable_by_key(|r| r.index);
+    let records_vec = records_by_index(inputs.by_index);
     let view = RecordTableView::new(Some(inputs.ctx), &records_vec)?;
     let Some(edge_pos) = view.pos_of(edge_index) else {
         return Ok(());
@@ -1739,18 +1776,12 @@ pub(super) fn shell_faces(
     kept: &FastSet<i64>,
     format: IdFormat,
 ) -> Vec<FaceId> {
-    let mut records_vec: Vec<&Record> = by_index.values().copied().collect();
-    records_vec.sort_unstable_by_key(|r| r.index);
+    let records_vec = records_by_index(by_index);
     let Ok(view) = RecordTableView::new(None, &records_vec) else {
         return Vec::new();
     };
-    let mut reach = ReachableBits::new(&view, false);
-    for &idx in kept {
-        if let Some(p) = view.pos_of(idx) {
-            reach.insert(p, R_FACE);
-        }
-    }
-    let Some(shell_pos) = i64::try_from(shell.index).ok().and_then(|i| view.pos_of(i)) else {
+    let mut reach = reach_with(&view, kept.iter().copied(), R_FACE);
+    let Some(shell_pos) = pos_of_record(&view, shell) else {
         return Vec::new();
     };
     let mut visited = VisitedMarks::new(&view);
@@ -1770,12 +1801,11 @@ pub(super) fn shell_wire_roots(
     by_index: &FastMap<i64, &Record>,
     subshell_shells: &FastMap<i64, i64>,
 ) -> Vec<i64> {
-    let mut records_vec: Vec<&Record> = by_index.values().copied().collect();
-    records_vec.sort_unstable_by_key(|r| r.index);
+    let records_vec = records_by_index(by_index);
     let Ok(view) = RecordTableView::new(None, &records_vec) else {
         return Vec::new();
     };
-    let Some(shell_pos) = i64::try_from(shell.index).ok().and_then(|i| view.pos_of(i)) else {
+    let Some(shell_pos) = pos_of_record(&view, shell) else {
         return Vec::new();
     };
     let mut visited = VisitedMarks::new(&view);
@@ -1796,21 +1826,12 @@ pub(super) fn shell_chain<S: std::hash::BuildHasher>(
     emitted_shells: &std::collections::HashSet<i64, S>,
     format: IdFormat,
 ) -> Vec<ShellId> {
-    let mut records_vec: Vec<&Record> = by_index.values().copied().collect();
-    records_vec.sort_unstable_by_key(|r| r.index);
+    let records_vec = records_by_index(by_index);
     let Ok(view) = RecordTableView::new(None, &records_vec) else {
         return Vec::new();
     };
-    let mut reach = ReachableBits::new(&view, false);
-    for &idx in emitted_shells {
-        if let Some(p) = view.pos_of(idx) {
-            reach.insert(p, R_EMITTED_SHELL);
-        }
-    }
-    let Some(region_pos) = i64::try_from(region_rec.index)
-        .ok()
-        .and_then(|i| view.pos_of(i))
-    else {
+    let reach = reach_with(&view, emitted_shells.iter().copied(), R_EMITTED_SHELL);
+    let Some(region_pos) = pos_of_record(&view, region_rec) else {
         return Vec::new();
     };
     let mut visited = VisitedMarks::new(&view);
@@ -1832,15 +1853,11 @@ pub(super) fn region_chain(
     by_index: &FastMap<i64, &Record>,
     format: IdFormat,
 ) -> Vec<RegionId> {
-    let mut records_vec: Vec<&Record> = by_index.values().copied().collect();
-    records_vec.sort_unstable_by_key(|r| r.index);
+    let records_vec = records_by_index(by_index);
     let Ok(view) = RecordTableView::new(None, &records_vec) else {
         return Vec::new();
     };
-    let Some(body_pos) = i64::try_from(body_rec.index)
-        .ok()
-        .and_then(|i| view.pos_of(i))
-    else {
+    let Some(body_pos) = pos_of_record(&view, body_rec) else {
         return Vec::new();
     };
     let mut visited = VisitedMarks::new(&view);

@@ -75,6 +75,11 @@ pub(super) struct ProductPrereqs {
     /// Scopes after history-bound variant admission, before design-intent
     /// binding.
     pub(super) design_parameter_scopes: Vec<DesignParameterScope>,
+    /// The scope record of each persistent identity, by Design stream.
+    pub(super) design_persistent_identities: std::collections::HashMap<
+        String,
+        crate::design::decode::scope_tables::PersistentIdentities,
+    >,
     pub(super) design_parameter_scope_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     /// Sheet-metal settings records, decoded before the scopes that link them.
     pub(super) design_sheet_metal_settings:
@@ -113,6 +118,26 @@ pub(super) struct ProductPrereqs {
     /// Container reference table. A parse failure that does not refuse the
     /// document stays here for the product report.
     pub(super) xref: Result<Option<XrefTable>, crate::xref::XrefFailure>,
+}
+
+/// Keep in `timelines` only the item states that no scope of `scopes` states.
+fn drop_scope_tails(timelines: &mut [DesignFeatureTimeline], scopes: &[DesignParameterScope]) {
+    let stated = scopes
+        .iter()
+        .filter(|scope| scope.tail_flags.is_some())
+        .filter_map(|scope| {
+            Some((
+                crate::ids::native_stream(&scope.id)?,
+                u64::from(scope.record_index),
+            ))
+        })
+        .collect::<std::collections::HashSet<_>>();
+    for timeline in timelines {
+        let Some(stream) = crate::ids::native_stream(timeline.id()).map(str::to_owned) else {
+            continue;
+        };
+        timeline.drop_item_tails(|record| stated.contains(&(stream.as_str(), record)));
+    }
 }
 
 impl ProductPrereqs {
@@ -164,6 +189,7 @@ impl ProductPrereqs {
             design_ambiguous_current_poses: _,
             design_component_occurrence_losses: _,
             design_parameter_scopes,
+            design_persistent_identities: _,
             design_parameter_scope_losses: _,
             design_sheet_metal_settings: _,
             design_sheet_metal_settings_given_up: _,
@@ -331,7 +357,12 @@ fn read(
             (result, losses)
         });
         let naming_spaces = scan_on!(8, || {
-            crate::design::decode::meta::decode_component_naming_spaces(scan)
+            let mut decoded = crate::design::decode::meta::decode_component_naming_spaces(scan)?;
+            crate::design::decode::component_contexts::attach_body_contexts(
+                scan,
+                &mut decoded.spaces,
+            )?;
+            Ok::<_, CodecError>(decoded)
         });
         let body_members = scan_on!(9, || crate::design::decode::body::decode_body_members(scan));
         let occurrences = if workers > 1 {
@@ -484,6 +515,11 @@ fn read(
         } else {
             crate::design::decode::scopes::parameter_scope::SupersededScopeEnvelopes::default()
         };
+    let design_persistent_identities = if full_design {
+        crate::design::decode::scope_tables::attach(ctx, scan, &mut design_parameter_scopes)?
+    } else {
+        std::collections::HashMap::new()
+    };
     let mut design_record_losses = Vec::new();
     given_up.extend(crate::design::decode::record::give_up_frames(
         ctx,
@@ -496,6 +532,10 @@ fn read(
     design_record_losses.extend(timeline_losses);
     let design_feature_timelines = match design_feature_timelines_result {
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Ok(mut timelines) => {
+            drop_scope_tails(&mut timelines, &design_parameter_scopes);
+            Ok(timelines)
+        }
         other => other,
     };
     let design_new_components = if full_design {
@@ -577,6 +617,7 @@ fn read(
         design_ambiguous_current_poses,
         design_component_occurrence_losses,
         design_parameter_scopes,
+        design_persistent_identities,
         design_parameter_scope_losses,
         design_sheet_metal_settings,
         design_sheet_metal_settings_given_up,

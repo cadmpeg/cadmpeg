@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Privacy projection of fragment records.
 use super::{record, rows};
+use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::CodecError;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -349,7 +350,7 @@ fn sanitize_native(
                 || (!private
                     && (enum_fields.contains(path)
                         || text.bytes().all(|byte| byte.is_ascii_digit())
-                        || is_guid(text)))
+                        || is_guid_hyphenated(text)))
             {
                 return;
             }
@@ -358,7 +359,7 @@ fn sanitize_native(
                 return;
             }
             let ordinal = replacements.len();
-            let replacement = if is_guid(text) {
+            let replacement = if is_guid_hyphenated(text) {
                 format!("00000000-0000-0000-0000-{ordinal:012x}")
             } else {
                 format!("redacted{ordinal}")
@@ -411,17 +412,6 @@ fn sanitize_native(
         }
         _ => {}
     }
-}
-
-fn is_guid(text: &str) -> bool {
-    text.len() == 36
-        && text.bytes().enumerate().all(|(index, byte)| {
-            if matches!(index, 8 | 13 | 18 | 23) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
 }
 
 #[cfg(test)]

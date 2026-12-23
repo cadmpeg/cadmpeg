@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::test_bytes::put_ref;
+use crate::test_support::decode_prt;
+use crate::test_support::nx_arena;
 use crate::test_support::test_prt::prt_with_partition;
-use crate::test_support::test_streams::topology_partition_stream;
-
-use std::io::Cursor;
+use cadmpeg_core::bytes::find;
+use cadmpeg_parasolid::test_support::fixed_record::put_ref;
+use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 
 use crate::parasolid::Stream;
 
@@ -83,10 +84,6 @@ fn membership_record(
         kind,
     }
 }
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
-use crate::NxCodec;
 
 use super::structured_value_kind::StructuredValueKind;
 use super::topology_attribute_kind::TopologyAttributeKind;
@@ -540,10 +537,7 @@ fn topology_retains_entity_attribute_list_references() {
         (16, 8, 44),
         (18, 10, 45),
     ] {
-        let at = stream
-            .windows(4)
-            .position(|window| window == [0, kind, 0, identity])
-            .expect("topology record");
+        let at = find(&stream, &[0, kind, 0, identity]).expect("topology record");
         put_ref(&mut stream, at + if kind == 17 { 4 } else { 8 }, attribute);
     }
     stream.extend_from_slice(&[0, 0x51]);
@@ -619,21 +613,11 @@ fn topology_retains_entity_attribute_list_references() {
         45
     );
 
-    let result = NxCodec
-        .decode(
-            &mut Cursor::new(prt_with_partition(&stream)),
-            &DecodeOptions::default(),
-        )
-        .expect("required invariant");
-    let references = result
-        .ir()
-        .native
-        .namespace_any("nx")
-        .expect("required invariant")
-        .arena_as::<super::ParasolidTopologyAttributeListReference>(
-            "parasolid_topology_attribute_list_references",
-        )
-        .expect("required invariant");
+    let result = decode_prt(prt_with_partition(&stream));
+    let references = nx_arena::<super::ParasolidTopologyAttributeListReference>(
+        result.ir(),
+        "parasolid_topology_attribute_list_references",
+    );
     assert_eq!(references.len(), 5);
     assert_eq!(references[0].topology_type.code(), 14);
     assert_eq!(references[0].topology_xmt, 4);

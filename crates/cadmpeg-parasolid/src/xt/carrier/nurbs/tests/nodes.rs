@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! NURBS node and control-value lane tests over locally built fixture streams.
 
+use crate::test_support::transmit::{counted_node, transmit_header_of};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -9,34 +10,20 @@ use crate::test_support::encoded_xmt;
 use crate::test_support::with_decode_context;
 use crate::xt::topology::Graph;
 
-use super::fixtures::FixtureLayout;
+use super::fixtures::FIXTURE_LAYOUT;
 
 const END: [u8; 4] = [0, 1, 0, 1];
 /// Millimetre coordinates converted from exact metre fixtures.
 const COORDINATE_TOLERANCE_MM: f64 = 1e-12;
 
 fn header() -> Vec<u8> {
-    let mut bytes = b"PS".to_vec();
-    for field in [": TRANSMIT FILE (partition) nurbs", "SCH_999_13006"] {
-        bytes.extend(u32::try_from(field.len()).unwrap().to_be_bytes());
-        bytes.extend(field.as_bytes());
-    }
-    bytes.extend(0u32.to_be_bytes());
-    bytes
+    transmit_header_of(b": TRANSMIT FILE (partition) nurbs", b"SCH_999_13006", None)
 }
 
 fn fixed(kind: u16, index: u32, fields: &[u8]) -> Vec<u8> {
     let mut bytes = kind.to_be_bytes().to_vec();
     bytes.extend(encoded_xmt(index));
     bytes.extend_from_slice(fields);
-    bytes
-}
-
-fn counted(kind: u16, count: u32, index: u32, values: &[u8]) -> Vec<u8> {
-    let mut bytes = kind.to_be_bytes().to_vec();
-    bytes.extend(count.to_be_bytes());
-    bytes.extend(encoded_xmt(index));
-    bytes.extend_from_slice(values);
     bytes
 }
 
@@ -89,9 +76,9 @@ fn curve_stream_with(extra: &[u8]) -> Vec<u8> {
     bytes.extend(curve_descriptor(11, 13));
     bytes.extend(fixed(135, 12, &data));
     bytes.extend_from_slice(extra);
-    bytes.extend(counted(127, 2, 14, &[0, 2, 0, 2]));
-    bytes.extend(counted(128, 2, 15, &reals(&[0.0, 1.0])));
-    bytes.extend(counted(
+    bytes.extend(counted_node(127, 2, 14, &[0, 2, 0, 2]));
+    bytes.extend(counted_node(128, 2, 15, &reals(&[0.0, 1.0])));
+    bytes.extend(counted_node(
         45,
         6,
         13,
@@ -120,9 +107,9 @@ fn curve_stream_of(degree: u16, mults: [u16; 2], knots: [f64; 2]) -> Vec<u8> {
     bytes.extend(carrier(134, 10, 11, 12));
     bytes.extend(fixed(136, 11, &nurbs));
     bytes.extend(fixed(135, 12, &data));
-    bytes.extend(counted(127, 2, 14, &multiplicities));
-    bytes.extend(counted(128, 2, 15, &reals(&knots)));
-    bytes.extend(counted(
+    bytes.extend(counted_node(127, 2, 14, &multiplicities));
+    bytes.extend(counted_node(128, 2, 15, &reals(&knots)));
+    bytes.extend(counted_node(
         45,
         6,
         13,
@@ -135,8 +122,8 @@ fn curve_stream_of(degree: u16, mults: [u16; 2], knots: [f64; 2]) -> Vec<u8> {
 /// The cause of the one refusal of the terminated curve stream `bytes`.
 fn terminated_refusal(bytes: &[u8]) -> (cadmpeg_ir::unknown::part::Cause, String) {
     with_decode_context(|_ctx| {
-        let graph = Graph::parse_source(bytes, &FixtureLayout).unwrap();
-        let parsed = super::super::parse_with_graph(&FixtureLayout, bytes, &graph);
+        let graph = Graph::parse_source(bytes, &FIXTURE_LAYOUT).unwrap();
+        let parsed = super::super::parse_with_graph(&FIXTURE_LAYOUT, bytes, &graph);
         assert!(parsed.curves.is_empty());
         let [refusal] = parsed.refusals.as_slice() else {
             panic!("one refusal, got {:?}", parsed.refusals);
@@ -151,8 +138,8 @@ fn terminated_carrier_refusals_are_unreadable_only_where_a_stated_rule_breaks() 
     use cadmpeg_ir::unknown::part::Cause;
     with_decode_context(|_ctx| {
         let valid = curve_stream_of(1, [2, 2], [0.0, 1.0]);
-        let graph = Graph::parse_source(&valid, &FixtureLayout).unwrap();
-        let parsed = super::super::parse_with_graph(&FixtureLayout, &valid, &graph);
+        let graph = Graph::parse_source(&valid, &FIXTURE_LAYOUT).unwrap();
+        let parsed = super::super::parse_with_graph(&FIXTURE_LAYOUT, &valid, &graph);
         assert_eq!(parsed.curves.len(), 1);
         assert!(parsed.refusals.is_empty());
     });
@@ -174,8 +161,8 @@ fn terminated_carrier_refusals_are_unreadable_only_where_a_stated_rule_breaks() 
 fn terminated_control_points_join_by_reference() {
     with_decode_context(|_ctx| {
         let bytes = curve_stream();
-        let graph = Graph::parse_source(&bytes, &FixtureLayout).unwrap();
-        let parsed = super::super::parse_with_graph(&FixtureLayout, &bytes, &graph);
+        let graph = Graph::parse_source(&bytes, &FIXTURE_LAYOUT).unwrap();
+        let parsed = super::super::parse_with_graph(&FIXTURE_LAYOUT, &bytes, &graph);
         assert_eq!(parsed.curves.len(), 1);
         let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) = &parsed.curves[0].geometry
         else {
@@ -195,17 +182,17 @@ fn a_carrier_with_null_data_resolves_controls_through_its_descriptor() {
         let mut bytes = header();
         bytes.extend(carrier(134, 10, 11, 1));
         bytes.extend(curve_descriptor(11, 13));
-        bytes.extend(counted(127, 2, 14, &[0, 2, 0, 2]));
-        bytes.extend(counted(128, 2, 15, &reals(&[0.0, 1.0])));
-        bytes.extend(counted(
+        bytes.extend(counted_node(127, 2, 14, &[0, 2, 0, 2]));
+        bytes.extend(counted_node(128, 2, 15, &reals(&[0.0, 1.0])));
+        bytes.extend(counted_node(
             45,
             6,
             13,
             &reals(&[0.0, 0.0, 0.0, 0.001, 0.002, 0.003]),
         ));
         bytes.extend(END);
-        let graph = Graph::parse_source(&bytes, &FixtureLayout).unwrap();
-        let parsed = super::super::parse_with_graph(&FixtureLayout, &bytes, &graph);
+        let graph = Graph::parse_source(&bytes, &FIXTURE_LAYOUT).unwrap();
+        let parsed = super::super::parse_with_graph(&FIXTURE_LAYOUT, &bytes, &graph);
         assert!(parsed.unresolved_controls.is_empty());
         assert_eq!(parsed.curves.len(), 1);
         let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) = &parsed.curves[0].geometry
@@ -249,9 +236,9 @@ fn surface_stream_with(extra: &[u8]) -> Vec<u8> {
     bytes.extend(surface_descriptor(11, 13));
     bytes.extend(fixed(125, 12, &data));
     bytes.extend_from_slice(extra);
-    bytes.extend(counted(127, 2, 14, &[0, 2, 0, 2]));
-    bytes.extend(counted(128, 2, 15, &reals(&[0.0, 1.0])));
-    bytes.extend(counted(
+    bytes.extend(counted_node(127, 2, 14, &[0, 2, 0, 2]));
+    bytes.extend(counted_node(128, 2, 15, &reals(&[0.0, 1.0])));
+    bytes.extend(counted_node(
         45,
         12,
         13,
@@ -267,8 +254,8 @@ fn surface_stream_with(extra: &[u8]) -> Vec<u8> {
 fn terminated_surface_grid_joins_by_reference() {
     with_decode_context(|_ctx| {
         let bytes = surface_stream();
-        let graph = Graph::parse_source(&bytes, &FixtureLayout).unwrap();
-        let parsed = super::super::parse_with_graph(&FixtureLayout, &bytes, &graph);
+        let graph = Graph::parse_source(&bytes, &FIXTURE_LAYOUT).unwrap();
+        let parsed = super::super::parse_with_graph(&FIXTURE_LAYOUT, &bytes, &graph);
         assert_eq!(parsed.surfaces.len(), 1);
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
             &parsed.surfaces[0].geometry
@@ -289,9 +276,9 @@ fn a_terminated_surface_without_surface_data_joins_its_control_points() {
         let mut bytes = header();
         bytes.extend(carrier(124, 10, 11, 1));
         bytes.extend(surface_descriptor(11, 13));
-        bytes.extend(counted(127, 2, 14, &[0, 2, 0, 2]));
-        bytes.extend(counted(128, 2, 15, &reals(&[0.0, 1.0])));
-        bytes.extend(counted(
+        bytes.extend(counted_node(127, 2, 14, &[0, 2, 0, 2]));
+        bytes.extend(counted_node(128, 2, 15, &reals(&[0.0, 1.0])));
+        bytes.extend(counted_node(
             45,
             12,
             13,
@@ -300,8 +287,8 @@ fn a_terminated_surface_without_surface_data_joins_its_control_points() {
             ]),
         ));
         bytes.extend(END);
-        let graph = Graph::parse_source(&bytes, &FixtureLayout).unwrap();
-        let parsed = super::super::parse_with_graph(&FixtureLayout, &bytes, &graph);
+        let graph = Graph::parse_source(&bytes, &FIXTURE_LAYOUT).unwrap();
+        let parsed = super::super::parse_with_graph(&FIXTURE_LAYOUT, &bytes, &graph);
         assert_eq!(parsed.surfaces.len(), 1);
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
             &parsed.surfaces[0].geometry
@@ -327,8 +314,8 @@ fn shared_curve_data_with_unresolved_controls_resolves_neither_carrier() {
             134,
             curve_descriptor(21, 23),
         ));
-        let graph = Graph::parse_source(&bytes, &FixtureLayout).unwrap();
-        let parsed = super::super::parse_with_graph(&FixtureLayout, &bytes, &graph);
+        let graph = Graph::parse_source(&bytes, &FIXTURE_LAYOUT).unwrap();
+        let parsed = super::super::parse_with_graph(&FIXTURE_LAYOUT, &bytes, &graph);
         assert!(parsed.curves.is_empty());
         assert!(parsed.pcurves.is_empty());
         assert_eq!(parsed.unresolved_controls.len(), 2);
@@ -346,8 +333,8 @@ fn shared_surface_data_with_unresolved_controls_resolves_neither_carrier() {
             124,
             surface_descriptor(21, 23),
         ));
-        let graph = Graph::parse_source(&bytes, &FixtureLayout).unwrap();
-        let parsed = super::super::parse_with_graph(&FixtureLayout, &bytes, &graph);
+        let graph = Graph::parse_source(&bytes, &FIXTURE_LAYOUT).unwrap();
+        let parsed = super::super::parse_with_graph(&FIXTURE_LAYOUT, &bytes, &graph);
         assert!(parsed.surfaces.is_empty());
         assert_eq!(parsed.unresolved_controls.len(), 2);
         assert!(parsed
@@ -360,14 +347,11 @@ fn shared_surface_data_with_unresolved_controls_resolves_neither_carrier() {
 /// An embedded-schema header whose node types declare their field lists at
 /// first use.
 fn embedded_header() -> Vec<u8> {
-    let mut bytes = b"PS".to_vec();
-    for field in [": TRANSMIT FILE (partition) nurbs", "SCH_999_999_13006"] {
-        bytes.extend(u32::try_from(field.len()).unwrap().to_be_bytes());
-        bytes.extend(field.as_bytes());
-    }
-    bytes.extend(200u16.to_be_bytes());
-    bytes.extend(0u32.to_be_bytes());
-    bytes
+    transmit_header_of(
+        b": TRANSMIT FILE (partition) nurbs",
+        b"SCH_999_999_13006",
+        Some(200),
+    )
 }
 
 /// Insert a first-use declaration after the node type.
@@ -407,11 +391,11 @@ fn embedded_curve_stream(edited: u16, declaration: &[u8], values: &[u8]) -> Vec<
     ] {
         let node = if kind == edited {
             declared(
-                &counted(kind, u32::try_from(values.len()).unwrap(), index, values),
+                &counted_node(kind, u32::try_from(values.len()).unwrap(), index, values),
                 declaration,
             )
         } else {
-            declared(&counted(kind, count, index, &base_values), &base)
+            declared(&counted_node(kind, count, index, &base_values), &base)
         };
         bytes.extend(node);
     }
@@ -421,8 +405,8 @@ fn embedded_curve_stream(edited: u16, declaration: &[u8], values: &[u8]) -> Vec<
 
 fn embedded_curve_count(bytes: &[u8]) -> usize {
     with_decode_context(|_ctx| {
-        let graph = Graph::parse_source(bytes, &FixtureLayout).unwrap();
-        super::super::parse_with_graph(&FixtureLayout, bytes, &graph)
+        let graph = Graph::parse_source(bytes, &FIXTURE_LAYOUT).unwrap();
+        super::super::parse_with_graph(&FIXTURE_LAYOUT, bytes, &graph)
             .curves
             .len()
     })

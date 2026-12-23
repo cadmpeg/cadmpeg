@@ -2,17 +2,23 @@
 //! Tests: blind circular.
 
 use super::parameter_slot;
+use super::service_schema_operation;
 use crate::decode::analytic::equations::PlaneEquation;
-use crate::decode::feature_history::draft::schema_operation;
 use crate::decode::feature_history::link::section_entity_is_generated_profile;
 use crate::decode::feature_history::round::{
     coordinate_pair_proves_torus_radii, differing_positive_lengths,
     five_coordinate_envelope_proves_torus_radii, outline_has_unique_radius_delta,
-    paired_five_coordinate_sphere_center, parallel_support_radius, round_constant_radius,
-    round_observed_radii, round_placed_cylinder_radii, round_support_radius, slot_fillet_cylinder,
+    paired_five_coordinate_sphere_center, parallel_support_radius, round_observed_radii,
+    round_placed_cylinder_radii, round_support_radius, slot_fillet_cylinder,
     unique_positive_length,
 };
 use crate::decode::operation::{ExtrudeExtent, Operation, Round};
+use crate::decode::tests::service_constant_radius;
+use crate::test_support::feature_entity_table;
+use crate::test_support::geometry_affected_ids;
+use crate::test_support::positional_cylinder_frame;
+use crate::test_support::table_entry;
+use crate::test_support::{cylinder_geometry, model_surface, plane_geometry, surface_row};
 use cadmpeg_ir::scalar::NonZeroLength;
 
 use crate::decode::holes::sweep::{
@@ -26,43 +32,40 @@ use crate::decode::surfaces::cylinders::{
 use crate::feature::schema::SchemaClass;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 
+/// Two parallel cap planes (1, 2) and two parallel support planes (3, 4) one unit apart.
+fn push_round_support_planes(ir: &mut CadIr) {
+    ir.geometry.surfaces.extend(
+        [
+            (1, [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+            (2, [0.0, 5.0, 0.0], [0.0, 1.0, 0.0]),
+            (3, [-9.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+            (4, [-8.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+        ]
+        .map(|(id, origin, normal)| {
+            model_surface(id, plane_geometry(origin, normal, [0.0, 0.0, 1.0]))
+        }),
+    );
+}
+
 #[test]
 fn blind_circular_sweep_requires_materialized_cap_and_cylinder_entries() {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
     let entries = vec![
-        entry(43, 204, None),
-        entry(46, 203, None),
-        entry(49, 200, Some(4)),
-        entry(51, 200, None),
+        table_entry(43, 204, None),
+        table_entry(46, 203, None),
+        table_entry(49, 200, Some(4)),
+        table_entry(51, 200, None),
     ];
-    let table = crate::feature::entity::FeatureEntityTable::new(
-        40,
-        29,
-        entries,
-        &std::collections::BTreeSet::new(),
-        0,
-    )
-    .with_surface_ids([46, 51]);
-    let row = |feature_id, id, kind: crate::surface::SurfaceKind| crate::surface::SurfaceRow {
-        id,
-        kind,
-        feature_id,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: usize::try_from(id).expect("fixture index fits usize"),
+    let table = feature_entity_table(40, 29, entries).with_surface_ids([46, 51]);
+    let row = |feature_id, id, kind: crate::surface::SurfaceKind| {
+        surface_row(
+            id,
+            kind,
+            feature_id,
+            usize::try_from(id).expect("fixture index fits usize"),
+        )
     };
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.entity_tables.push(table);
@@ -109,21 +112,14 @@ fn blind_circular_sweep_requires_materialized_cap_and_cylinder_entries() {
     assert!(single_cap_circular_sweep_geometry(&scan, 40).is_some());
 
     let reversed_entries = vec![
-        entry(143, 204, None),
-        entry(146, 203, None),
-        entry(149, 200, Some(4)),
-        entry(151, 200, None),
+        table_entry(143, 204, None),
+        table_entry(146, 203, None),
+        table_entry(149, 200, Some(4)),
+        table_entry(151, 200, None),
     ];
-    scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
-            41,
-            29,
-            reversed_entries,
-            &std::collections::BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids([143, 151]),
-    );
+    scan.features
+        .entity_tables
+        .push(feature_entity_table(41, 29, reversed_entries).with_surface_ids([143, 151]));
     scan.surfaces.rows.extend([
         row(41, 143, crate::surface::SurfaceKind::Plane),
         row(41, 151, crate::surface::SurfaceKind::Cylinder),
@@ -189,14 +185,13 @@ fn blind_circular_sweep_requires_materialized_cap_and_cylinder_entries() {
 #[test]
 fn two_cap_circular_sweep_joins_materialized_caps_and_one_cylinder() {
     let mut scan = crate::test_support::empty_container_scan();
-    let row = |id, kind: crate::surface::SurfaceKind| crate::surface::SurfaceRow {
-        id,
-        kind,
-        feature_id: 825,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: usize::try_from(id).expect("fixture index fits usize"),
+    let row = |id, kind: crate::surface::SurfaceKind| {
+        surface_row(
+            id,
+            kind,
+            825,
+            usize::try_from(id).expect("fixture index fits usize"),
+        )
     };
     scan.surfaces.rows.extend([
         row(828, crate::surface::SurfaceKind::Plane),
@@ -236,31 +231,15 @@ fn two_cap_circular_sweep_joins_materialized_caps_and_one_cylinder() {
             row_offset: 0,
             offset: 0,
         });
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
     let entries = vec![
-        entry(828, 204, None),
-        entry(831, 203, None),
-        entry(834, 200, Some(22)),
-        entry(836, 200, None),
+        table_entry(828, 204, None),
+        table_entry(831, 203, None),
+        table_entry(834, 200, Some(22)),
+        table_entry(836, 200, None),
     ];
-    scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
-            825,
-            29,
-            entries,
-            &std::collections::BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids([828, 831, 836]),
-    );
+    scan.features
+        .entity_tables
+        .push(feature_entity_table(825, 29, entries).with_surface_ids([828, 831, 836]));
 
     let sweep = two_cap_circular_sweep_geometry(&scan, 825).expect("two-cap sweep");
     assert_eq!(
@@ -289,26 +268,15 @@ fn two_cap_circular_sweep_joins_materialized_caps_and_one_cylinder() {
 
 #[test]
 fn compact_hole_materialized_core_establishes_the_simple_form() {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
-    let mut table = crate::feature::entity::FeatureEntityTable::new(
+    let mut table = feature_entity_table(
         107,
         29,
         vec![
-            entry(109, 204, None),
-            entry(112, 203, None),
-            entry(115, 200, Some(0)),
-            entry(117, 200, None),
+            table_entry(109, 204, None),
+            table_entry(112, 203, None),
+            table_entry(115, 200, Some(0)),
+            table_entry(117, 200, None),
         ],
-        &std::collections::BTreeSet::new(),
-        0,
     )
     .with_surface_ids([117]);
     let row = crate::surface::SurfaceRow {
@@ -331,15 +299,7 @@ fn compact_hole_materialized_core_establishes_the_simple_form() {
     );
     let mut exact_class_203_plane = table.clone();
     exact_class_203_plane.mark_surface_ids([112, 117]);
-    let topology_plane = crate::surface::SurfaceRow {
-        id: 112,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 107,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let topology_plane = surface_row(112, crate::surface::SurfaceKind::Plane, 107, 0);
     assert_eq!(
         compact_simple_hole_cylinder_id(
             107,
@@ -382,34 +342,24 @@ fn compact_hole_materialized_core_establishes_the_simple_form() {
     )
     .is_none());
 
-    let mut extended = crate::feature::entity::FeatureEntityTable::new(
+    let mut extended = feature_entity_table(
         107,
         29,
         vec![
-            entry(109, 204, None),
-            entry(112, 203, None),
-            entry(120, 204, None),
-            entry(121, 203, None),
-            entry(115, 200, Some(0)),
-            entry(117, 200, None),
+            table_entry(109, 204, None),
+            table_entry(112, 203, None),
+            table_entry(120, 204, None),
+            table_entry(121, 203, None),
+            table_entry(115, 200, Some(0)),
+            table_entry(117, 200, None),
         ],
-        &std::collections::BTreeSet::new(),
-        0,
     )
     .with_surface_ids([109, 117]);
     for (index, entry) in extended.entries.iter_mut().enumerate() {
         entry.offset = index;
         entry.end_offset = index + 1;
     }
-    let plane = crate::surface::SurfaceRow {
-        id: 109,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 107,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
+    let plane = surface_row(109, crate::surface::SurfaceKind::Plane, 107, 0);
     let rows = [plane.clone(), row.clone()];
     assert_eq!(
         compact_simple_hole_cylinder_id(107, std::slice::from_ref(&extended), &rows),
@@ -598,44 +548,11 @@ fn round_support_planes_define_radius_without_generated_surface_rows() {
     let mut scan = crate::test_support::empty_container_scan();
     scan.features
         .affected_ids
-        .push(crate::feature::rows::FeatureAffectedIds {
-            feature_id: 913,
-            kind: crate::feature::rows::AffectedIdKind::Geometry,
-            ids: vec![1, 2, 3, 4],
-            offset: 0,
-        });
+        .push(geometry_affected_ids(913, vec![1, 2, 3, 4]));
     let mut ir = CadIr::empty();
-    for (id, origin, normal) in [
-        (1, [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-        (2, [0.0, 5.0, 0.0], [0.0, 1.0, 0.0]),
-        (3, [-9.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
-        (4, [-8.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
-    ] {
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::from(origin),
-                    Vector3::from(normal),
-                    Vector3::new(0.0, 0.0, 1.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
-            source_object: None,
-        });
-    }
+    push_round_support_planes(&mut ir);
 
-    assert_eq!(
-        crate::decode::with_service_context(|ctx| round_constant_radius(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            913
-        ))
-        .expect("round constant radius"),
-        Some(0.5)
-    );
+    assert_eq!(service_constant_radius(&scan, &ir, 913), Some(0.5));
 }
 
 #[test]
@@ -648,24 +565,8 @@ fn mixed_round_families_reconcile_placed_cylinders_and_prototype_tori() {
             .section,
     );
     scan.surfaces.rows.extend([
-        crate::surface::SurfaceRow {
-            id: 11,
-            kind: crate::surface::SurfaceKind::Cylinder,
-            feature_id: 913,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 100,
-        },
-        crate::surface::SurfaceRow {
-            id: 12,
-            kind: crate::surface::SurfaceKind::TorusOrSphere,
-            feature_id: 913,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 200,
-        },
+        surface_row(11, crate::surface::SurfaceKind::Cylinder, 913, 100),
+        surface_row(12, crate::surface::SurfaceKind::TorusOrSphere, 913, 200),
     ]);
     let replay_frame = crate::surface::SurfaceParameterScalarFrame {
         offset: 0,
@@ -705,53 +606,21 @@ fn mixed_round_families_reconcile_placed_cylinders_and_prototype_tori() {
         });
 
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("creo:visibgeom:surface#11".to_string()).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                0.5,
-            )
-            .expect("valid CylinderSurface fixture"),
-        )),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(model_surface(
+        11,
+        cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 0.5),
+    ));
     scan.features
         .affected_ids
-        .push(crate::feature::rows::FeatureAffectedIds {
-            feature_id: 913,
-            kind: crate::feature::rows::AffectedIdKind::Geometry,
-            ids: vec![1, 2, 3, 4],
-            offset: 0,
-        });
+        .push(geometry_affected_ids(913, vec![1, 2, 3, 4]));
     for (id, x) in [(3, -9.0), (4, -8.0)] {
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(x, 0.0, 0.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    Vector3::new(0.0, 1.0, 0.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(model_surface(
+            id,
+            plane_geometry([x, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        ));
     }
 
-    assert_eq!(
-        crate::decode::with_service_context(|ctx| round_constant_radius(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            913
-        ))
-        .expect("round constant radius"),
-        Some(0.5)
-    );
+    assert_eq!(service_constant_radius(&scan, &ir, 913), Some(0.5));
 
     if let Some(Surface {
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
@@ -771,17 +640,7 @@ fn mixed_round_families_reconcile_placed_cylinders_and_prototype_tori() {
         )
         .expect("valid CylinderSurface fixture");
     }
-    assert_eq!(
-        crate::decode::with_service_context(|ctx| round_constant_radius(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            913
-        ))
-        .expect("round constant radius"),
-        None
-    );
+    assert_eq!(service_constant_radius(&scan, &ir, 913), None);
 }
 
 #[test]
@@ -792,44 +651,23 @@ fn unequal_cylinder_samples_do_not_identify_a_radius_law() {
         (12, crate::surface::SurfaceKind::TorusOrSphere),
         (13, crate::surface::SurfaceKind::Cylinder),
     ] {
-        scan.surfaces.rows.push(crate::surface::SurfaceRow {
+        scan.surfaces.rows.push(surface_row(
             id,
             kind,
-            feature_id: 5,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: usize::try_from(id).expect("fixture index fits usize"),
-        });
+            5,
+            usize::try_from(id).expect("fixture index fits usize"),
+        ));
     }
     let mut ir = CadIr::empty();
     for (id, radius) in [(11, 15.0), (13, 1.0)] {
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    radius,
-                )
-                .expect("valid CylinderSurface fixture"),
-            )),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(model_surface(
+            id,
+            cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], radius),
+        ));
     }
 
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| schema_operation(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            5,
-            Some(SchemaClass::Round),
-            "Round"
-        ))
-        .expect("valid test fixture"),
+        service_schema_operation(&scan, &ir, 5, Some(SchemaClass::Round), "Round"),
         Operation::Round(Round { radius: None, .. })
     ));
 }
@@ -838,58 +676,28 @@ fn unequal_cylinder_samples_do_not_identify_a_radius_law() {
 fn unequal_round_samples_are_not_hidden_by_support_radius() {
     let mut scan = crate::test_support::empty_container_scan();
     for (id, parameter) in [(11, Some(15.0)), (12, Some(1.0)), (13, None)] {
-        scan.surfaces.rows.push(crate::surface::SurfaceRow {
+        scan.surfaces.rows.push(surface_row(
             id,
-            kind: crate::surface::SurfaceKind::Cylinder,
-            feature_id: 5,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: usize::try_from(id).expect("fixture index fits usize"),
-        });
+            crate::surface::SurfaceKind::Cylinder,
+            5,
+            usize::try_from(id).expect("fixture index fits usize"),
+        ));
         if let Some(radius) = parameter {
             let first = crate::surface::SurfaceParameterScalar {
-                value: Some(1.0),
-                raw: vec![0].into(),
                 offset: 1,
+                ..parameter_slot(1.0)
             };
             let second = crate::surface::SurfaceParameterScalar {
-                value: Some(1.0 + 2.0 * radius),
-                raw: vec![0].into(),
                 offset: 3,
+                ..parameter_slot(1.0 + 2.0 * radius)
             };
-            let extent = [
-                crate::surface::SurfaceParameterScalar {
-                    value: Some(0.0),
-                    raw: vec![0].into(),
-                    offset: 4,
-                },
-                crate::surface::SurfaceParameterScalar {
-                    value: Some(0.0),
-                    raw: vec![0].into(),
-                    offset: 5,
-                },
-                crate::surface::SurfaceParameterScalar {
-                    value: Some(0.0),
-                    raw: vec![0].into(),
-                    offset: 6,
-                },
-                crate::surface::SurfaceParameterScalar {
-                    value: Some(2.0 * radius),
-                    raw: vec![0].into(),
-                    offset: 7,
-                },
-                crate::surface::SurfaceParameterScalar {
-                    value: Some(0.0),
-                    raw: vec![0].into(),
-                    offset: 8,
-                },
-                crate::surface::SurfaceParameterScalar {
-                    value: Some(0.0),
-                    raw: vec![0].into(),
-                    offset: 9,
-                },
-            ];
+            let extent = [0.0, 0.0, 0.0, 2.0 * radius, 0.0, 0.0]
+                .into_iter()
+                .zip(4..)
+                .map(|(value, offset)| crate::surface::SurfaceParameterScalar {
+                    offset,
+                    ..parameter_slot(value)
+                });
             scan.surfaces
                 .parameters
                 .push(crate::surface::SurfaceParameterRecord {
@@ -919,33 +727,10 @@ fn unequal_round_samples_are_not_hidden_by_support_radius() {
     }
     scan.features
         .affected_ids
-        .push(crate::feature::rows::FeatureAffectedIds {
-            feature_id: 5,
-            kind: crate::feature::rows::AffectedIdKind::Geometry,
-            ids: vec![1, 2, 3, 4],
-            offset: 0,
-        });
+        .push(geometry_affected_ids(5, vec![1, 2, 3, 4]));
 
     let mut ir = CadIr::empty();
-    for (id, origin, normal) in [
-        (1, [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-        (2, [0.0, 5.0, 0.0], [0.0, 1.0, 0.0]),
-        (3, [-9.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
-        (4, [-8.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
-    ] {
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::from(origin),
-                    Vector3::from(normal),
-                    Vector3::new(0.0, 0.0, 1.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
-            source_object: None,
-        });
-    }
+    push_round_support_planes(&mut ir);
 
     assert_eq!(round_observed_radii(&scan, 5), [15.0, 1.0]);
     assert_eq!(
@@ -958,28 +743,9 @@ fn unequal_round_samples_are_not_hidden_by_support_radius() {
         .expect("round support admitted"),
         Some(0.5)
     );
-    assert_eq!(
-        crate::decode::with_service_context(|ctx| round_constant_radius(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            5
-        ))
-        .expect("round constant radius"),
-        None
-    );
+    assert_eq!(service_constant_radius(&scan, &ir, 5), None);
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| schema_operation(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            5,
-            Some(SchemaClass::Round),
-            "Round"
-        ))
-        .expect("valid test fixture"),
+        service_schema_operation(&scan, &ir, 5, Some(SchemaClass::Round), "Round"),
         Operation::Round(Round { radius: None, .. })
     ));
 }
@@ -988,60 +754,25 @@ fn unequal_round_samples_are_not_hidden_by_support_radius() {
 fn unequal_placed_round_cylinders_are_not_hidden_by_support_radius() {
     let mut scan = crate::test_support::empty_container_scan();
     for id in [11, 12] {
-        scan.surfaces.rows.push(crate::surface::SurfaceRow {
+        scan.surfaces.rows.push(surface_row(
             id,
-            kind: crate::surface::SurfaceKind::Cylinder,
-            feature_id: 5,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: usize::try_from(id).expect("fixture index fits usize"),
-        });
+            crate::surface::SurfaceKind::Cylinder,
+            5,
+            usize::try_from(id).expect("fixture index fits usize"),
+        ));
     }
     scan.features
         .affected_ids
-        .push(crate::feature::rows::FeatureAffectedIds {
-            feature_id: 5,
-            kind: crate::feature::rows::AffectedIdKind::Geometry,
-            ids: vec![1, 2, 3, 4],
-            offset: 0,
-        });
+        .push(geometry_affected_ids(5, vec![1, 2, 3, 4]));
 
     let mut ir = CadIr::empty();
     for (id, radius) in [(11, 15.0), (12, 1.0)] {
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    radius,
-                )
-                .expect("valid CylinderSurface fixture"),
-            )),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(model_surface(
+            id,
+            cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], radius),
+        ));
     }
-    for (id, origin, normal) in [
-        (1, [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-        (2, [0.0, 5.0, 0.0], [0.0, 1.0, 0.0]),
-        (3, [-9.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
-        (4, [-8.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
-    ] {
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::from(origin),
-                    Vector3::from(normal),
-                    Vector3::new(0.0, 0.0, 1.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
-            source_object: None,
-        });
-    }
+    push_round_support_planes(&mut ir);
 
     assert_eq!(
         round_placed_cylinder_radii(
@@ -1062,28 +793,9 @@ fn unequal_placed_round_cylinders_are_not_hidden_by_support_radius() {
         .expect("round support admitted"),
         Some(0.5)
     );
-    assert_eq!(
-        crate::decode::with_service_context(|ctx| round_constant_radius(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            5
-        ))
-        .expect("round constant radius"),
-        None
-    );
+    assert_eq!(service_constant_radius(&scan, &ir, 5), None);
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| schema_operation(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            5,
-            Some(SchemaClass::Round),
-            "Round"
-        ))
-        .expect("valid test fixture"),
+        service_schema_operation(&scan, &ir, 5, Some(SchemaClass::Round), "Round"),
         Operation::Round(Round { radius: None, .. })
     ));
 }
@@ -1096,60 +808,25 @@ fn unequal_mixed_round_cylinders_are_not_hidden_by_unresolved_torus() {
         (12, crate::surface::SurfaceKind::TorusOrSphere),
         (13, crate::surface::SurfaceKind::Cylinder),
     ] {
-        scan.surfaces.rows.push(crate::surface::SurfaceRow {
+        scan.surfaces.rows.push(surface_row(
             id,
             kind,
-            feature_id: 5,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: usize::try_from(id).expect("fixture index fits usize"),
-        });
+            5,
+            usize::try_from(id).expect("fixture index fits usize"),
+        ));
     }
     scan.features
         .affected_ids
-        .push(crate::feature::rows::FeatureAffectedIds {
-            feature_id: 5,
-            kind: crate::feature::rows::AffectedIdKind::Geometry,
-            ids: vec![1, 2, 3, 4],
-            offset: 0,
-        });
+        .push(geometry_affected_ids(5, vec![1, 2, 3, 4]));
 
     let mut ir = CadIr::empty();
     for (id, radius) in [(11, 15.0), (13, 1.0)] {
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    Vector3::new(0.0, 0.0, 1.0),
-                    Vector3::new(1.0, 0.0, 0.0),
-                    radius,
-                )
-                .expect("valid CylinderSurface fixture"),
-            )),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(model_surface(
+            id,
+            cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], radius),
+        ));
     }
-    for (id, origin, normal) in [
-        (1, [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-        (2, [0.0, 5.0, 0.0], [0.0, 1.0, 0.0]),
-        (3, [-9.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
-        (4, [-8.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
-    ] {
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::from(origin),
-                    Vector3::from(normal),
-                    Vector3::new(0.0, 0.0, 1.0),
-                )
-                .expect("valid PlaneSurface fixture"),
-            )),
-            source_object: None,
-        });
-    }
+    push_round_support_planes(&mut ir);
 
     assert_eq!(
         round_placed_cylinder_radii(
@@ -1170,28 +847,9 @@ fn unequal_mixed_round_cylinders_are_not_hidden_by_unresolved_torus() {
         .expect("round support admitted"),
         Some(0.5)
     );
-    assert_eq!(
-        crate::decode::with_service_context(|ctx| round_constant_radius(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            5
-        ))
-        .expect("round constant radius"),
-        None
-    );
+    assert_eq!(service_constant_radius(&scan, &ir, 5), None);
     assert!(matches!(
-        crate::decode::with_service_context(|ctx| schema_operation(
-            ctx,
-            &scan,
-            &ir,
-            &crate::decode::source_carriers::SourceUnitCarriers::default(),
-            5,
-            Some(SchemaClass::Round),
-            "Round"
-        ))
-        .expect("valid test fixture"),
+        service_schema_operation(&scan, &ir, 5, Some(SchemaClass::Round), "Round"),
         Operation::Round(Round { radius: None, .. })
     ));
 }
@@ -1278,16 +936,13 @@ fn coaxial_reference_circles_define_a_cylinder_frame() {
 
     assert_eq!(
         reference_circle_pair_cylinder_frame(&[&first, &second]),
-        Some(
-            crate::surface::PositionalCylinderFrame::new(
-                first.center().get().into(),
-                [0.0, 0.0, 1.0],
-                [0.0, 1.0, 0.0],
-                2.0,
-                Some(6.0)
-            )
-            .expect("valid positional cylinder frame")
-        )
+        Some(positional_cylinder_frame(
+            first.center().get().into(),
+            [0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0],
+            2.0,
+            Some(6.0)
+        ))
     );
     assert!(reference_circle_pair_cylinder_frame(&[&first]).is_none());
 

@@ -123,11 +123,7 @@ fn angle_at(
     ordinal: u32,
     index: &ProjectionIndex<'_>,
 ) -> Option<Angle> {
-    let parameter = index
-        .parameters
-        .get(&(source.identity.segment_token.as_str(), ordinal))?
-        .as_ref()?;
-    match index.parameter_values.get(parameter.id().as_str())? {
+    match index.parameter_value(source.identity.segment_token.as_str(), ordinal)? {
         ParameterValue::Angle(value) => Some(*value),
         _ => None,
     }

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::history::referencing_history_scope;
 use cadmpeg_core::serde_erase::json;
 use std::collections::{HashMap, HashSet};
 
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -503,13 +503,11 @@ fn a_dent_off_the_cap_boundary_proves_nothing() {
     );
 }
 
-/// Face 1 over the cap and an unreadable face 2 over `[u0, u0 + 1] x [0.2, 0.8]`.
-fn with_unreadable(u0: f64) -> AsmHistoricalTopology {
+/// The unit square of face 1 and an unreadable face 2 over `lo` to `hi`.
+fn with_unreadable(lo: (f64, f64), hi: (f64, f64)) -> AsmHistoricalTopology {
     let readable = Faces::new().rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0);
     let last_readable = readable.next;
-    let mut topology = readable
-        .rectangle(2, (u0, 0.2), (u0 + 1.0, 0.8), 0.0)
-        .topology;
+    let mut topology = readable.rectangle(2, lo, hi, 0.0).topology;
     topology
         .edge_curves
         .retain(|row| row.entity <= last_readable);
@@ -520,11 +518,25 @@ fn with_unreadable(u0: f64) -> AsmHistoricalTopology {
 fn an_unreadable_face_that_reaches_into_a_cap_voids_the_cap_proof() {
     let cap = capped(1.0);
     assert_eq!(
-        caps(&with_unreadable(0.5), &cap, &[10], 2.0, 1, &[]),
+        caps(
+            &with_unreadable((0.5, 0.2), (1.5, 0.8)),
+            &cap,
+            &[10],
+            2.0,
+            1,
+            &[]
+        ),
         Reading::Disputed
     );
     assert_eq!(
-        caps(&with_unreadable(1.5), &cap, &[10], 2.0, 1, &[]),
+        caps(
+            &with_unreadable((1.5, 0.2), (2.5, 0.8)),
+            &cap,
+            &[10],
+            2.0,
+            1,
+            &[]
+        ),
         Reading::Selected(vec![1])
     );
 }
@@ -532,14 +544,7 @@ fn an_unreadable_face_that_reaches_into_a_cap_voids_the_cap_proof() {
 #[test]
 fn an_unreadable_face_around_a_cap_voids_the_cap_proof() {
     // Face 2's vertices all lie outside the cap, and the cap lies inside it.
-    let readable = Faces::new().rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0);
-    let last_readable = readable.next;
-    let mut preceding = readable
-        .rectangle(2, (-0.5, -0.5), (1.5, 1.5), 0.0)
-        .topology;
-    preceding
-        .edge_curves
-        .retain(|row| row.entity <= last_readable);
+    let preceding = with_unreadable((-0.5, -0.5), (1.5, 1.5));
     assert_eq!(
         caps(&preceding, &capped(1.0), &[10], 2.0, 1, &[]),
         Reading::Disputed
@@ -578,12 +583,15 @@ fn an_unreadable_face_in_a_cap_disputes_a_selection_that_can_be_the_profile() {
     let given = |preceding: &AsmHistoricalTopology, changed: &HashSet<i64>| {
         caps_given(preceding, &cap, (&[10], 2.0, 1), changed, false, LIMITS)
     };
-    let inside = with_unreadable(0.5);
+    let inside = with_unreadable((0.5, 0.2), (1.5, 0.8));
     assert_eq!(given(&inside, &HashSet::from([1])), Reading::Disputed);
     assert_eq!(given(&inside, &HashSet::from([1, 2])), Reading::Disputed);
     assert_eq!(given(&inside, &HashSet::new()), Reading::Absent);
     assert_eq!(
-        given(&with_unreadable(1.5), &HashSet::from([1])),
+        given(
+            &with_unreadable((1.5, 0.2), (2.5, 0.8)),
+            &HashSet::from([1])
+        ),
         Reading::Selected(vec![1])
     );
 }
@@ -591,12 +599,7 @@ fn an_unreadable_face_in_a_cap_disputes_a_selection_that_can_be_the_profile() {
 #[test]
 fn a_coincident_unreadable_face_disputes_the_selection() {
     // Face 2 covers face 1 exactly; its vertices lie on the cap boundary.
-    let readable = Faces::new().rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0);
-    let last_readable = readable.next;
-    let mut preceding = readable.rectangle(2, (0.0, 0.0), (1.0, 1.0), 0.0).topology;
-    preceding
-        .edge_curves
-        .retain(|row| row.entity <= last_readable);
+    let preceding = with_unreadable((0.0, 0.0), (1.0, 1.0));
     assert_eq!(
         caps_given(
             &preceding,
@@ -908,7 +911,7 @@ fn an_unchanged_oversized_face_beside_a_skipped_selection_caps_nothing() {
 
 #[test]
 fn a_face_whose_loops_cannot_be_read_reaches_every_cap() {
-    let mut preceding = with_unreadable(1.5);
+    let mut preceding = with_unreadable((1.5, 0.2), (2.5, 0.8));
     let loops: Vec<i64> = preceding
         .face_loops
         .iter()
@@ -937,7 +940,7 @@ fn an_unreadable_face_that_can_be_the_profile_disputes_an_unchanged_selection() 
     // Face 1 is selected and unchanged; face 2 reaches into the cap and is changed.
     assert_eq!(
         caps_given(
-            &with_unreadable(0.5),
+            &with_unreadable((0.5, 0.2), (1.5, 0.8)),
             &capped(1.0),
             (&[10], 2.0, 1),
             &HashSet::from([2]),
@@ -1027,14 +1030,7 @@ fn a_selection_that_cannot_be_the_profile_beside_a_changed_face_disputes_nothing
 fn an_unreadable_face_over_a_cap_corner_reaches_it() {
     // Face 2's vertices and vertex mean lie outside the cap; it holds the
     // cap corners (0, 0) and (1, 0).
-    let readable = Faces::new().rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0);
-    let last_readable = readable.next;
-    let mut preceding = readable
-        .rectangle(2, (-0.5, -0.5), (5.0, 0.5), 0.0)
-        .topology;
-    preceding
-        .edge_curves
-        .retain(|row| row.entity <= last_readable);
+    let preceding = with_unreadable((-0.5, -0.5), (5.0, 0.5));
     assert_eq!(
         caps_given(
             &preceding,
@@ -1050,12 +1046,7 @@ fn an_unreadable_face_over_a_cap_corner_reaches_it() {
 
 #[test]
 fn an_unreadable_neighbour_that_shares_a_cap_edge_does_not_reach_it() {
-    let readable = Faces::new().rectangle(1, (0.0, 0.0), (1.0, 1.0), 0.0);
-    let last_readable = readable.next;
-    let mut preceding = readable.rectangle(2, (1.0, 0.0), (2.0, 1.0), 0.0).topology;
-    preceding
-        .edge_curves
-        .retain(|row| row.entity <= last_readable);
+    let preceding = with_unreadable((1.0, 0.0), (2.0, 1.0));
     assert_eq!(
         caps_given(
             &preceding,
@@ -1145,35 +1136,14 @@ fn scope() -> DesignParameterScope {
 }
 
 fn scope_between(state: i64, previous: i64) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(
+    referencing_history_scope(
         "f3d:Design/BulkStream.dat:design-parameter-scope#42",
         DesignFeatureKind::Extrude,
         42,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.history_state_id = Some(state);
-            draft.previous_history_state_id = Some(previous);
-            draft.reference_members = {
-                let values: Vec<u32> = vec![100, 110, 111];
-                let offsets = (0..values.len())
-                    .map(|ordinal| 14 + 11 * u64_from_index(ordinal))
-                    .collect();
-                crate::records::identity::ReferenceRun::from_columns(
-                    values,
-                    offsets,
-                    "reference_members",
-                )
-                .unwrap()
-            };
-            draft.reference_count_offset = *draft.reference_members.offsets().next().unwrap() - 5;
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    scope
+        state,
+        previous,
+        vec![100, 110, 111],
+    )
 }
 
 fn group() -> DesignConstructionOperandGroup {
@@ -1181,33 +1151,15 @@ fn group() -> DesignConstructionOperandGroup {
 }
 
 fn group_at(record_index: u32, ordinal: u32, members: &[u32]) -> DesignConstructionOperandGroup {
-    let member_offsets: Vec<u64> = (0..members.len())
-        .map(|index| 11 * u64_from_index(index))
-        .collect();
-    json::from_value(cadmpeg_core::json!({
-        "id": format!("f3d:Design/BulkStream.dat:design-construction-operand-group#{record_index}"),
-        "scope_record_index": 42,
-        "scope_reference_ordinal": ordinal,
-        "record_index": record_index,
-        "byte_offset": 0,
-        "class_tag": "308",
-        "members": members,
-        "member_offsets": member_offsets,
-        "frame": {
-            "member_count_offset": 0,
-            "opaque_index": 1,
-            "opaque_index_offset": 18,
-            "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 22,
-            "variant": false
-        },
-        "role": 279_172_874_240_u64,
-        "extrude_role": "profile",
-        "role_offset": 0,
-        "paired_class_tag": "266",
-        "paired_byte_offset": 0
-    }))
-    .unwrap()
+    let id = format!("f3d:Design/BulkStream.dat:design-construction-operand-group#{record_index}");
+    let mut wire = crate::test_support::history::operand_group_wire(&id, 42, members);
+    wire["record_index"] = record_index.into();
+    wire["scope_reference_ordinal"] = ordinal.into();
+    wire["class_tag"] = "308".into();
+    wire["role"] = 279_172_874_240_u64.into();
+    wire["extrude_role"] = "profile".into();
+    wire["paired_byte_offset"] = 0.into();
+    json::from_value(wire).unwrap()
 }
 
 fn operand(record_index: u32, ordinal: u32, slots: Vec<i64>) -> DesignFaceOperand {
@@ -1220,35 +1172,11 @@ fn operand_in(
     ordinal: u32,
     slots: Vec<i64>,
 ) -> DesignFaceOperand {
-    let mut operand: DesignFaceOperand = json::from_value(cadmpeg_core::json!({
-        "id": format!("f3d:Design/BulkStream.dat:design-face-operand#{record_index}"),
-        "scope_record_index": 42,
-        "scope_reference_ordinal": ordinal + 1,
-        "group_record_index": group_record_index,
-        "group_member_ordinal": ordinal,
-        "record_index": record_index,
-        "byte_offset": 0,
-        "class_tag": "310",
-        "paired_byte_offset": 16,
-        "paired_class_tag": "259",
-        "recipe_record_index": record_index + 3,
-        "recipe_record_byte_offset": 32,
-        "recipe_id": format!(
-            "f3d:Design/BulkStream.dat:construction-recipe#{}",
-            record_index + 3
-        ),
-        "recipe_prefix_offset": 43,
-        "recipe_prefix_bytes": "",
-        "recipe_references": [],
-        "recipe_kind": "bounded_face",
-        "recipe_program_offset": 0,
-        "recipe_program": [0],
-        "recipe_node_offsets": [],
-        "recipe_nodes": [],
-        "next_record_index": record_index + 4,
-        "next_byte_offset": 160
-    }))
-    .unwrap();
+    let mut operand = crate::test_support::history::bounded_face_member(
+        group_record_index,
+        record_index,
+        ordinal,
+    );
     operand.resolved_face_slots = slots;
     operand
 }
@@ -1260,20 +1188,12 @@ fn state(
 ) -> crate::test_support::history::State {
     (
         AsmDeltaState {
-            id: format!("f3d:history:state#{state_id}"),
-            parent: "f3d:history".into(),
-            byte_offset: 0,
-            state_id,
-            version_flag: 1,
-            state_flag: 0,
-            previous_ref: None,
             next_ref,
-            node_index: state_id,
-            partner_ref: None,
-            owner_ref: 0,
-            bulletin_boards: Vec::new(),
-            records: Vec::new(),
-            transition: None,
+            ..crate::test_support::history::delta_state(
+                format!("f3d:history:state#{state_id}"),
+                "f3d:history",
+                state_id,
+            )
         },
         Some(topology),
         Vec::new(),

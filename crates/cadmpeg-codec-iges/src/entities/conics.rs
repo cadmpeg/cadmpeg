@@ -2,7 +2,7 @@
 //! Conic-arc classification and bounded neutral projection.
 
 use super::curve_conversion::angularly_equal;
-use super::geometry::{resolve_transform, source_object, WireProjectionOutcome};
+use super::geometry::{admit, entry_transform, source_object, WireProjectionOutcome};
 use super::{push_geometry_loss, push_geometry_loss_needing};
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -15,7 +15,6 @@ use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::EdgeId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::topology::{Edge, Point, Vertex};
 use cadmpeg_ir::units::FinitePoint3;
@@ -27,20 +26,6 @@ const EPS_CONIC_DEGENERATE: f64 = 1.0e-10;
 const EPS_CONIC_EXACT_GEOMETRY: f64 = 1.0e-12;
 
 const CONIC_STANDARD_POSITION_RELATIVE_EPSILON: f64 = EPS_CONIC_EXACT_GEOMETRY;
-
-fn admit_conic<T>(
-    result: Result<T, &str>,
-    entry: &DirectoryEntry,
-    losses: &mut Vec<LossNote>,
-) -> Option<T> {
-    match result {
-        Ok(value) => Some(value),
-        Err(message) => {
-            push_geometry_loss(losses, entry, Cause::Undecoded, format_args!("{message}"));
-            None
-        }
-    }
-}
 
 /// The bounded span one conic carrier is projected over.
 #[derive(Clone, Copy)]
@@ -196,13 +181,12 @@ pub(super) fn project(
             );
             continue;
         }
-        let transform = match resolve_transform(
-            entry.transform,
+        let transform = match entry_transform(
+            entry,
             &entries,
             &records,
             factor,
             global.real_precision(),
-            &mut BTreeSet::new(),
             ctx,
         ) {
             Ok(transform) => transform,
@@ -359,7 +343,7 @@ pub(super) fn project(
                 } else {
                     raw_start_parameter
                 };
-                let Some(payload) = admit_conic(
+                let Some(payload) = admit(
                     axis.and_then(|axis| OrthonormalFrame3::from_units(axis, major_direction))
                         .ok_or("EllipseCurve.axis/major_direction must form an orthonormal frame")
                         .and_then(|frame| {
@@ -443,7 +427,7 @@ pub(super) fn project(
                     start_parameter = parameter(start, axis_raw);
                     end_parameter = parameter(end, axis_raw);
                 }
-                let Some(payload) = admit_conic(
+                let Some(payload) = admit(
                     axis.and_then(|axis| OrthonormalFrame3::from_units(axis, major_direction))
                         .ok_or("HyperbolaCurve.axis/major_direction must form an orthonormal frame")
                         .and_then(|frame| {
@@ -517,7 +501,7 @@ pub(super) fn project(
                 start_parameter = -start_parameter;
                 end_parameter = -end_parameter;
             }
-            let Some(payload) = admit_conic(
+            let Some(payload) = admit(
                 axis.and_then(|axis| OrthonormalFrame3::from_units(axis, major_direction))
                     .ok_or("ParabolaCurve.axis/major_direction must form an orthonormal frame")
                     .and_then(|frame| {
@@ -587,7 +571,7 @@ pub(super) fn project(
                 start_parameter = -start_parameter;
                 end_parameter = -end_parameter;
             }
-            let Some(payload) = admit_conic(
+            let Some(payload) = admit(
                 axis.and_then(|axis| OrthonormalFrame3::from_units(axis, major_direction))
                     .ok_or("ParabolaCurve.axis/major_direction must form an orthonormal frame")
                     .and_then(|frame| {

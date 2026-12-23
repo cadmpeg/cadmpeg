@@ -19,7 +19,7 @@ use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
-use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{NestedOverride, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
@@ -204,35 +204,32 @@ fn names(path: &OccurrencePath, members: &[&Occurrence]) -> bool {
         })
 }
 
+/// What the outermost override above the last occurrence of `path` that
+/// names it states in `stated`.
+fn overridden<T>(path: &[&Occurrence], stated: impl Fn(&NestedOverride) -> Option<T>) -> Option<T> {
+    let last = path.len() - 1;
+    (0..last).find_map(|above| {
+        path[above]
+            .overrides
+            .iter()
+            .find(|entry| names(&entry.path, &path[above + 1..]))
+            .and_then(&stated)
+    })
+}
+
 /// The transform of the last occurrence of `path`, resolved through the
 /// nested overrides of the occurrences above it.
 fn transform(path: &[&Occurrence]) -> Transform {
-    let last = path.len() - 1;
-    (0..last)
-        .find_map(|above| {
-            path[above]
-                .overrides
-                .iter()
-                .find(|entry| names(&entry.path, &path[above + 1..]))
-                .and_then(|entry| entry.transform)
-        })
-        .or(path[last].transform)
+    overridden(path, |entry| entry.transform)
+        .or(path[path.len() - 1].transform)
         .unwrap_or_default()
 }
 
 /// Whether the last occurrence of `path` is suppressed, resolved through
 /// the nested overrides of the occurrences above it.
 fn suppressed(path: &[&Occurrence]) -> bool {
-    let last = path.len() - 1;
-    (0..last)
-        .find_map(|above| {
-            path[above]
-                .overrides
-                .iter()
-                .find(|entry| names(&entry.path, &path[above + 1..]))
-                .and_then(|entry| entry.suppressed)
-        })
-        .or(path[last].suppressed)
+    overridden(path, |entry| entry.suppressed)
+        .or(path[path.len() - 1].suppressed)
         .unwrap_or(false)
 }
 

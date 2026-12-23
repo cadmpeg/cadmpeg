@@ -30,7 +30,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 
-use crate::construction;
 use crate::construction_features::EXTRUDE_FUNCTION;
 use crate::extents::profile_selection;
 use crate::features::{construction_function, feature_id, function_span, Kind, Listed};
@@ -320,11 +319,8 @@ pub(crate) fn written_members(
 
 /// Three consecutive `f64` at `at`.
 fn vector(bytes: &[u8], at: usize) -> Option<Vector3> {
-    Some(Vector3::new(
-        View::f64_le_at(bytes, at)?,
-        View::f64_le_at(bytes, at.checked_add(REAL)?)?,
-        View::f64_le_at(bytes, at.checked_add(REAL.checked_mul(2)?)?)?,
-    ))
+    let [x, y, z] = View::f64s_le_at(bytes, at)?;
+    Some(Vector3::new(x, y, z))
 }
 
 /// The frame a profile object states.
@@ -740,6 +736,16 @@ fn member_ids(list: &Object<'_>) -> Option<Vec<u32>> {
     Some(ids)
 }
 
+/// The object of profile `id`, which is a profile or a pattern profile.
+fn profile_object<'a>(cluster: &Cluster<'a>, types: &TypeTable, id: u32) -> Option<Object<'a>> {
+    let object = cluster.object(id)?;
+    matches!(
+        types.class_name(object.form, object.flags),
+        Some(PROFILE_CLASS | PATTERN_PROFILE_CLASS)
+    )
+    .then_some(object)
+}
+
 /// The member identifiers of profile `id`, in stored order. `None` where the
 /// profile or its member list does not read.
 pub(crate) fn profile_members(
@@ -747,13 +753,7 @@ pub(crate) fn profile_members(
     types: &TypeTable,
     id: u32,
 ) -> Option<Vec<u32>> {
-    let object = cluster.object(id)?;
-    if !matches!(
-        types.class_name(object.form, object.flags),
-        Some(PROFILE_CLASS | PATTERN_PROFILE_CLASS)
-    ) {
-        return None;
-    }
+    let object = profile_object(cluster, types, id)?;
     if let Some(ids) = pattern_profile::members(types, &object) {
         return Some(ids);
     }
@@ -767,13 +767,7 @@ pub(crate) fn profile_frame(
     types: &TypeTable,
     id: u32,
 ) -> Option<FrameValue> {
-    let object = cluster.object(id)?;
-    if !matches!(
-        types.class_name(object.form, object.flags),
-        Some(PROFILE_CLASS | PATTERN_PROFILE_CLASS)
-    ) {
-        return None;
-    }
+    let object = profile_object(cluster, types, id)?;
     if let Some(ids) = pattern_profile::members(types, &object) {
         return pattern_profile::frame(&object, ids.len()).ok();
     }
@@ -1102,7 +1096,7 @@ pub(crate) fn project(
                 name: None,
                 plane: SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
                     resolved: Some(profile.frame),
-                    ..construction::empty()
+                    ..Construction::default()
                 })),
                 origin: None,
                 solve: SketchSolve {

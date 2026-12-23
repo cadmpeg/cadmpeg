@@ -1,47 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Part parameters and their formulas (§5.12, §5.13).
-//!
-//! The decode report names, in one `design.parameter-reference-as-text`
-//! note, each parameter whose expression holds no reference to an input the
-//! decoder resolved for it, with the inputs it loses.
+//! Part parameters, the programs that set them, and the rows of the table that
+//! configures them (§5.11 to §5.14).
 
-use std::collections::BTreeMap;
-use std::num::NonZeroI8;
+use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{unique_index, DecodeContext};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::{evaluate, Value as Evaluated};
-use cadmpeg_ir::design::expr::{
-    self, Expression, ExpressionDialect, ExpressionToken, Neutral, Node, UnaryOp,
-};
-use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
-use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
+use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
+use cadmpeg_ir::design::ids::ConfigurationId;
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner};
+use cadmpeg_ir::design::program::ParameterProgram;
+use cadmpeg_ir::document::Design;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
-use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::CadIr;
 
-use crate::formula::record::{Parameter, Value};
-use crate::loss::{identity_statement, CatiaLossCode};
+use crate::formula::record::{Parameter, Program, Table};
+use crate::ids::neutral_history_id;
 
-/// The relative difference within which a formula's tree reproduces the
-/// value the source stores for the formula.
-const STORED_VALUE_AGREEMENT: f64 = 1e-9;
-
-/// State every parameter the decoder admitted as a parameter of `scope`,
-/// and add to `losses` the note naming those that drop an input. Each takes
-/// its rank in the stored order as its position, where those ranks are
+/// State every parameter the decoder admitted as a parameter of `scope`. Each
+/// takes its rank in the stored order as its position, where those ranks are
 /// distinct.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     parameters: &[Parameter],
     scope: &ProductDefinitionId,
-    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let user = parameters
         .iter()
@@ -50,479 +36,121 @@ pub(super) fn project(
     let ranked = user
         .values()
         .map(|parameter| parameter.ordinal)
-        .collect::<std::collections::BTreeSet<_>>()
+        .collect::<BTreeSet<_>>()
         .len()
         == user.len();
-    let mut projected = Vec::with_capacity(user.len());
-    let mut dropped = Vec::new();
     for parameter in user.values() {
         ctx.charge_entities(1, "project a CATIA v11 parameter")?;
-        let kind = kind(parameter)?;
-        let expression = expression(parameter, &user, kind.as_ref());
-        let lost = dropped_inputs(parameter, &expression);
-        if !lost.is_empty() {
-            dropped.push(format!(
-                "{} ({})",
-                parameter.id,
-                lost.iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
-        projected.push(DesignParameter {
+        ir.design.parameters.push(DesignParameter {
             id: parameter.id.clone(),
             scope: scope.clone(),
             owner: None,
             position: ranked.then_some(parameter.ordinal),
             name: NonBlankString::new(parameter.name.clone()),
-            value: value(parameter.value.as_ref(), kind.as_ref()),
-            definition: ParameterDefinition::Expression(expression),
-            kind,
+            value: parameter.value.clone(),
+            definition: parameter.definition.clone(),
+            kind: Some(parameter.kind.clone()),
             unit: None,
             display: None,
-            tolerance: None,
+            tolerance: parameter.tolerance.clone(),
             decimals: None,
             comment: None,
-            native_options: BTreeMap::default(),
+            native_options: parameter.options.clone(),
             source_settings: BTreeMap::default(),
             native_ref: parameter.native_ref.clone().and_then(native_record_id),
         });
     }
-    if !dropped.is_empty() {
-        losses.push(CatiaLossCode::DesignParameterReferenceAsText.note(format!(
-            "{} parameters hold an input parameter the decoder resolved as text, or omit it, \
-             and state no dependency on that parameter (each with the inputs it loses): {}",
-            dropped.len(),
-            identity_statement(&dropped)
-        )));
-    }
-    ir.design.parameters.extend(projected);
     ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(())
 }
 
-/// The inputs the decoder resolved for `parameter` that `expression` holds no
-/// reference to.
-fn dropped_inputs<'a>(parameter: &'a Parameter, expression: &Expression) -> Vec<&'a ParameterId> {
-    let held = match expression {
-        Expression::Neutral(Neutral(tree)) => {
-            expr::print(tree).map_or_else(|_| Vec::new(), |wire| wire.refs)
-        }
-        Expression::Source { tokens, .. } => tokens
-            .iter()
-            .filter_map(|token| match token {
-                ExpressionToken::Reference(reference) => Some(reference.clone()),
-                ExpressionToken::Text(_) => None,
-            })
-            .collect(),
-    };
-    parameter
-        .dependencies
-        .iter()
-        .filter(|input| {
-            !held.iter().any(
-                |reference| matches!(&reference.target, RefTarget::Parameter(id) if id == *input),
-            )
-        })
-        .collect()
+/// State each rule and law as a program of `scope`.
+pub(super) fn programs(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    programs: &[Program],
+    scope: &ProductDefinitionId,
+) -> Result<(), CodecError> {
+    for program in programs {
+        ctx.charge_entities(1, "project a CATIA parameter program")?;
+        ir.design.programs.push(ParameterProgram {
+            id: program.id.clone(),
+            scope: scope.clone(),
+            owner: None,
+            stage: None,
+            name: program.name.clone(),
+            body: program.body.clone(),
+        });
+    }
+    ir.design.programs.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(())
 }
 
-fn property<'a>(parameter: &'a Parameter, key: &str) -> Option<&'a str> {
-    parameter
-        .properties
-        .iter()
-        .find(|(name, _)| name.as_str() == key)
-        .map(|(_, value)| value.as_str())
-}
-
-/// The quantity the parameter's CATIA signature declares, or the quantity of
-/// its value where the signature declares none.
-fn kind(parameter: &Parameter) -> Result<Option<ValueKind>, CodecError> {
-    let Some(declared) = property(parameter, "value_type") else {
-        return Ok(parameter.value.as_ref().map(|value| match value {
-            Value::Length(_) => ValueKind::Quantity(Quantity::LENGTH),
-            Value::Angle(_) => ValueKind::Quantity(Quantity::ANGLE),
-            Value::Real(_) => ValueKind::Quantity(Quantity::REAL),
-            Value::Integer(_) => ValueKind::Integer,
-            Value::Boolean(_) => ValueKind::Boolean,
-            Value::String(_) => ValueKind::Text,
-        }));
-    };
-    Ok(Some(match declared {
-        "LENGTH" => ValueKind::Quantity(Quantity::LENGTH),
-        "ANGLE" => ValueKind::Quantity(Quantity::ANGLE),
-        "Real" | "R" => ValueKind::Quantity(Quantity::REAL),
-        "Integer" | "I" => ValueKind::Integer,
-        "Boolean" => ValueKind::Boolean,
-        "String" => ValueKind::Text,
-        other => ValueKind::Native(
-            NonBlankString::new(format!("catia:{other}"))
-                .ok_or_else(|| CodecError::malformed("CATIA v11 parameter kind is blank"))?,
-        ),
-    }))
-}
-
-/// The stored value, where its variant is the one the kind declares.
-fn value(value: Option<&Value>, kind: Option<&ValueKind>) -> Option<ParameterValue> {
-    match (kind?, value?) {
-        (ValueKind::Quantity(quantity), Value::Length(value)) if *quantity == Quantity::LENGTH => {
-            FiniteReal::new(value.get()).map(ParameterValue::Number)
+/// State each row of `table` as a configuration of `scope`, and return the
+/// one in force. The stored parameters are the state of that row, so it states
+/// no override.
+pub(super) fn configurations(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    table: &Table,
+    scope: &ProductDefinitionId,
+) -> Result<Option<ConfigurationId>, CodecError> {
+    let table_id = neutral_history_id(
+        &table.native_ref,
+        &cadmpeg_ir::identity_component!("configuration"),
+    )?;
+    let mut in_force = None;
+    for (position, row) in table.rows.iter().enumerate() {
+        ctx.charge_entities(1, "project a CATIA configuration")?;
+        let id = ConfigurationId::mint(format!("{}-{position:010}", table_id.as_str()))
+            .map_err(CodecError::malformed)?;
+        let active = position == table.active;
+        if active {
+            in_force = Some(id.clone());
         }
-        (ValueKind::Quantity(quantity), Value::Angle(value)) if *quantity == Quantity::ANGLE => {
-            FiniteReal::new(value.get()).map(ParameterValue::Number)
-        }
-        (ValueKind::Quantity(quantity), Value::Real(value)) if *quantity == Quantity::REAL => {
-            Some(ParameterValue::Number(*value))
-        }
-        (ValueKind::Integer, Value::Integer(value)) => Some(ParameterValue::Integer(*value)),
-        (ValueKind::Boolean, Value::Boolean(value)) => Some(ParameterValue::Boolean(*value)),
-        (ValueKind::Text, Value::String(value)) => Some(ParameterValue::Text(value.clone())),
-        _ => None,
-    }
-}
-
-/// A literal parameter holds its stored value as a one-literal expression;
-/// a formula output holds its formula text.
-fn expression(
-    parameter: &Parameter,
-    parameters: &BTreeMap<&ParameterId, &Parameter>,
-    kind: Option<&ValueKind>,
-) -> Expression {
-    let stored = parameter.value.as_ref();
-    if parameter.dependencies.is_empty() {
-        if let Some(value) = stored {
-            if crate::formula::parameter_expression(value) == parameter.expression {
-                if let Some(literal) = literal(value) {
-                    return Expression::Neutral(Neutral(literal));
-                }
-            }
-        }
-    }
-    formula(parameter, parameters, kind)
-}
-
-fn literal(value: &Value) -> Option<Node<ParameterRef>> {
-    match value {
-        Value::Length(value) => number(value.get(), Some(UnitSymbol::Mm)),
-        Value::Angle(value) => number(value.get(), Some(UnitSymbol::Rad)),
-        Value::Real(value) => number(value.get(), None),
-        Value::Integer(value) => number(f64::from(i32::try_from(*value).ok()?), None),
-        Value::Boolean(value) => Some(Node::Boolean(*value)),
-        Value::String(value) => Some(Node::Text(value.clone())),
-    }
-}
-
-fn number(value: f64, unit: Option<UnitSymbol>) -> Option<Node<ParameterRef>> {
-    let power = NonZeroI8::new(1)?;
-    let node = Node::Number {
-        value: NonNegativeReal::new(value.abs())?,
-        unit: Unit(
-            unit.map(|symbol| UnitFactor { symbol, power })
-                .into_iter()
-                .collect(),
-        ),
-    };
-    Some(if value < 0.0 {
-        Node::Unary {
-            op: UnaryOp::Negate,
-            operand: Box::new(node),
-        }
-    } else {
-        node
-    })
-}
-
-/// The neutral unit symbol of a CATIA formula unit word.
-fn unit_symbol(word: &str) -> Option<&'static str> {
-    Some(match word {
-        "micron" => "um",
-        "mm" => "mm",
-        "cm" => "cm",
-        "m" => "m",
-        "km" => "km",
-        "in" => "in",
-        "ft" => "ft",
-        "yard" => "yd",
-        "mile" => "mi",
-        "rad" => "rad",
-        "grad" => "grad",
-        "deg" => "deg",
-        _ => return None,
-    })
-}
-
-/// The end of a `#N_` binding symbol that starts at `start`.
-fn symbol_end(bytes: &[u8], start: usize) -> Option<usize> {
-    (bytes.get(start) == Some(&b'#')).then_some(())?;
-    let digits = start + 1;
-    let mut at = digits;
-    while bytes.get(at).is_some_and(u8::is_ascii_digit) {
-        at += 1;
-    }
-    (at > digits && bytes.get(at) == Some(&b'_')).then_some(at + 1)
-}
-
-/// The end of a binding's optional ` /N` ordinal suffix after `name_end`.
-fn ordinal_end(bytes: &[u8], name_end: usize) -> usize {
-    let mut at = name_end;
-    while bytes.get(at).is_some_and(u8::is_ascii_whitespace) {
-        at += 1;
-    }
-    if bytes.get(at) != Some(&b'/') {
-        return name_end;
-    }
-    let digits = at + 1;
-    let mut end = digits;
-    while bytes.get(end).is_some_and(u8::is_ascii_digit) {
-        end += 1;
-    }
-    if end > digits {
-        end
-    } else {
-        name_end
-    }
-}
-
-/// The end of a number literal that starts at `start`, with its exponent.
-fn number_end(bytes: &[u8], start: usize) -> Option<usize> {
-    let mut at = start;
-    let mut digit = false;
-    while let Some(byte) = bytes.get(at) {
-        match byte {
-            b'0'..=b'9' => digit = true,
-            b'.' => {}
-            _ => break,
-        }
-        at += 1;
-    }
-    if matches!(bytes.get(at), Some(b'e' | b'E')) {
-        at += 1;
-        if matches!(bytes.get(at), Some(b'+' | b'-')) {
-            at += 1;
-        }
-        let exponent = at;
-        while bytes.get(at).is_some_and(u8::is_ascii_digit) {
-            at += 1;
-        }
-        (at > exponent).then_some(())?;
-    }
-    digit.then_some(at)
-}
-
-/// A formula's text with each binding of an input the decoder resolved as a
-/// reference. It is neutral where its constructs are numbers, units, the four
-/// arithmetic operators, and parentheses, and the tree evaluates to the
-/// declared kind and to the stored value where every input stores one.
-fn formula(
-    parameter: &Parameter,
-    parameters: &BTreeMap<&ParameterId, &Parameter>,
-    kind: Option<&ValueKind>,
-) -> Expression {
-    let inputs = parameter
-        .dependencies
-        .iter()
-        .filter_map(|id| parameters.get(id).copied())
-        .collect::<Vec<_>>();
-    let symbols = unique_index(inputs.iter().filter_map(|input| {
-        let binding = property(input, "catia_binding")?;
-        let end = symbol_end(binding.as_bytes(), 0)?;
-        Some((binding.get(..end)?, *input))
-    }));
-    let text = parameter.expression.as_str();
-    let bytes = text.as_bytes();
-    let mut tokens = Vec::new();
-    let mut refs = Vec::new();
-    let mut neutral = Some(String::new());
-    let mut text_start = 0;
-    let mut at = 0;
-    while at < bytes.len() {
-        if let Some(name_end) = symbol_end(bytes, at) {
-            let end = ordinal_end(bytes, name_end);
-            if let Some(Some(input)) = text.get(at..name_end).and_then(|name| symbols.get(name)) {
-                if let Some(before) = text.get(text_start..at).filter(|before| !before.is_empty()) {
-                    tokens.push(ExpressionToken::Text(before.to_owned()));
-                }
-                let reference = ParameterRef {
-                    target: RefTarget::Parameter(input.id.clone()),
-                    through: None,
-                };
-                tokens.push(ExpressionToken::Reference(reference.clone()));
-                if let Some(neutral) = neutral.as_mut() {
-                    neutral.push('$');
-                    neutral.push_str(&refs.len().to_string());
-                }
-                refs.push(reference);
-                text_start = end;
-            } else {
-                neutral = None;
-            }
-            at = end;
-            continue;
-        }
-        let byte = bytes[at];
-        if byte.is_ascii_digit() || byte == b'.' {
-            let Some(end) = number_end(bytes, at) else {
-                neutral = None;
-                at += 1;
-                continue;
-            };
-            let mut word_start = end;
-            while bytes.get(word_start).is_some_and(u8::is_ascii_whitespace) {
-                word_start += 1;
-            }
-            let mut word_end = word_start;
-            while bytes.get(word_end).is_some_and(u8::is_ascii_alphabetic) {
-                word_end += 1;
-            }
-            let value = text
-                .get(at..end)
-                .and_then(|digits| digits.parse::<f64>().ok());
-            let unit = text
-                .get(word_start..word_end)
-                .filter(|word| !word.is_empty());
-            match (neutral.as_mut(), value) {
-                (Some(text), Some(value)) if value.is_finite() => {
-                    text.push_str(&value.to_string());
-                    match unit {
-                        None => {}
-                        Some(word) => match unit_symbol(word) {
-                            Some(symbol) => {
-                                text.push('[');
-                                text.push_str(symbol);
-                                text.push(']');
-                            }
-                            None => neutral = None,
-                        },
-                    }
-                }
-                _ => neutral = None,
-            }
-            at = if unit.is_some() { word_end } else { end };
-            continue;
-        }
-        match (byte, neutral.as_mut()) {
-            (b'+' | b'-' | b'*' | b'/' | b'(' | b')' | b' ' | b'\t', Some(text)) => {
-                text.push(char::from(byte));
-            }
-            _ => neutral = None,
-        }
-        at += 1;
-    }
-    if let Some(rest) = text.get(text_start..).filter(|rest| !rest.is_empty()) {
-        tokens.push(ExpressionToken::Text(rest.to_owned()));
-    }
-    if let Some(tree) = neutral
-        .and_then(|neutral| expr::parse(&neutral, &refs, &[]).ok())
-        .filter(|tree| agrees(tree, parameter, parameters, kind))
-    {
-        return Expression::Neutral(Neutral(tree));
-    }
-    if let [ExpressionToken::Reference(reference)] = tokens.as_slice() {
-        return whole_reference(reference, text, kind, parameters);
-    }
-    Expression::Source {
-        dialect: ExpressionDialect::Catia,
-        tokens,
-        unplaced: Vec::new(),
-    }
-}
-
-/// A formula whose whole text is one resolved input of the same `Boolean`,
-/// `Integer` or `Text` kind, which [`agrees`] cannot evaluate, is that
-/// reference (§5.13: an integer expression is dimensionless and evaluates to
-/// an integer). Any other such formula keeps its text whole: a `Source`
-/// expression holds a `Text` token (part 10), and [`dropped_inputs`] names
-/// the parameter.
-fn whole_reference(
-    reference: &ParameterRef,
-    text: &str,
-    kind: Option<&ValueKind>,
-    parameters: &BTreeMap<&ParameterId, &Parameter>,
-) -> Expression {
-    let input_kind = match &reference.target {
-        RefTarget::Parameter(id) => parameters.get(id).copied().and_then(kind_of),
-        RefTarget::External { .. } => None,
-    };
-    if matches!(
-        kind,
-        Some(ValueKind::Boolean | ValueKind::Integer | ValueKind::Text)
-    ) && input_kind.as_ref() == kind
-    {
-        return Expression::Neutral(Neutral(Node::Reference(reference.clone())));
-    }
-    Expression::Source {
-        dialect: ExpressionDialect::Catia,
-        tokens: vec![ExpressionToken::Text(text.to_owned())],
-        unplaced: Vec::new(),
-    }
-}
-
-/// Whether `tree` evaluates to `kind`, and to the parameter's stored value
-/// where every input stores a value.
-fn agrees(
-    tree: &Node<ParameterRef>,
-    parameter: &Parameter,
-    parameters: &BTreeMap<&ParameterId, &Parameter>,
-    kind: Option<&ValueKind>,
-) -> bool {
-    let mut complete = true;
-    let mut lookup = |reference: &ParameterRef| {
-        let RefTarget::Parameter(id) = &reference.target else {
-            return None;
-        };
-        let input = parameters.get(id)?;
-        let kind = kind_of(input)?;
-        let stored = value(input.value.as_ref(), Some(&kind));
-        if stored.is_none() {
-            complete = false;
-        }
-        Some(match (kind, stored) {
-            (ValueKind::Quantity(quantity), Some(ParameterValue::Number(value))) => {
-                Evaluated::Number { value, quantity }
-            }
-            (ValueKind::Quantity(quantity), _) => Evaluated::Number {
-                value: FiniteReal::new(1.0)?,
-                quantity,
+        ir.design.configurations.push(DesignConfiguration {
+            id,
+            scope: scope.clone(),
+            name: None,
+            position: u32::try_from(position).ok(),
+            parent: None,
+            comment: None,
+            overrides: Overrides {
+                parameters: if active {
+                    BTreeMap::default()
+                } else {
+                    row.cells.clone()
+                },
+                ..Overrides::default()
             },
-            (ValueKind::Integer, Some(ParameterValue::Integer(value))) => Evaluated::Number {
-                value: FiniteReal::new(f64::from(i32::try_from(value).ok()?))?,
-                quantity: Quantity::REAL,
-            },
-            (ValueKind::Integer, _) => Evaluated::Number {
-                value: FiniteReal::new(1.0)?,
-                quantity: Quantity::REAL,
-            },
-            _ => return None,
-        })
-    };
-    let Ok(result) = evaluate(tree, &mut lookup) else {
-        return false;
-    };
-    let Evaluated::Number {
-        value: result,
-        quantity,
-    } = result
-    else {
-        return false;
-    };
-    let Some(ValueKind::Quantity(declared)) = kind else {
-        return false;
-    };
-    if quantity != *declared {
-        return false;
+            active_arrangements: BTreeSet::default(),
+            materials: Vec::new(),
+            unstated: (!row.complete).then_some(Unstated::Members),
+            native_ref: native_record_id(table.native_ref.clone()),
+        });
     }
-    match value(parameter.value.as_ref(), kind) {
-        Some(ParameterValue::Number(stored)) if complete => {
-            (result.get() - stored.get()).abs()
-                <= STORED_VALUE_AGREEMENT * stored.get().abs().max(1.0)
-        }
-        _ => true,
-    }
+    ir.design.configurations.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(in_force)
 }
 
-fn kind_of(parameter: &Parameter) -> Option<ValueKind> {
-    kind(parameter).ok().flatten()
+/// Give each parameter without an owner the feature whose record stores it.
+pub(super) fn own(design: &mut Design, admitted: &[Parameter]) {
+    let features = design
+        .features
+        .iter()
+        .map(|feature| &feature.id)
+        .collect::<BTreeSet<_>>();
+    let owners = admitted
+        .iter()
+        .filter_map(|parameter| Some((&parameter.id, parameter.feature.as_ref()?)))
+        .filter(|(_, feature)| features.contains(feature))
+        .collect::<BTreeMap<_, _>>();
+    for parameter in &mut design.parameters {
+        if let (None, Some(feature)) = (&parameter.owner, owners.get(&parameter.id)) {
+            parameter.owner = Some(ParameterOwner::Feature((*feature).clone()));
+            parameter.position = None;
+        }
+    }
 }
 
 #[cfg(test)]

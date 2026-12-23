@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::positional_cylinder_frame;
 use cadmpeg_ir::scalar::PositiveLength;
 
 use super::parameter_records;
@@ -21,14 +22,13 @@ const DIRECTRIX_LANE_CYLINDER_BODY: [u8; 47] = [
 
 #[test]
 fn positional_cylinder_frame_rejects_nonfinite_or_nonpositive_components() {
-    let valid = PositionalCylinderFrame::new(
+    let valid = positional_cylinder_frame(
         [0.0, 1.0, 2.0],
         [0.0, 0.0, 1.0],
         [1.0, 0.0, 0.0],
         3.0,
         Some(4.0),
-    )
-    .expect("valid positional cylinder frame");
+    );
 
     assert!(PositionalCylinderFrame::new(
         {
@@ -118,27 +118,25 @@ fn positional_cylinder_frame_rejects_nonfinite_or_nonpositive_components() {
 
 #[test]
 fn positional_cylinder_frame_rejects_conflicting_grammar_candidates() {
-    let first = PositionalCylinderFrame::new(
+    let first = positional_cylinder_frame(
         [1.0, 2.0, 3.0],
         [0.0, 0.0, 1.0],
         [1.0, 0.0, 0.0],
         2.0,
         Some(8.0),
-    )
-    .expect("valid positional cylinder frame");
+    );
     assert_eq!(
         unique_positional_cylinder_frame([first, first]),
         Some(first)
     );
 
-    let conflicting = PositionalCylinderFrame::new(
+    let conflicting = positional_cylinder_frame(
         first.frame().origin(),
         first.frame().axis(),
         first.frame().ref_direction(),
         3.0,
         first.length().map(PositiveLength::get),
-    )
-    .expect("valid positional cylinder frame");
+    );
     assert_eq!(unique_positional_cylinder_frame([first, conflicting]), None);
 }
 
@@ -377,29 +375,23 @@ fn positional_cylinder_frame_decodes_compact_y_axis_envelopes() {
 
     assert_eq!(
         decode_positional_cylinder_frame(&direct, &cache),
-        Some(
-            PositionalCylinderFrame::new(
-                [-12.5, 4.0, 0.0],
-                [0.0, 1.0, 0.0],
-                [1.0, 0.0, 0.0],
-                0.75,
-                Some(34.0)
-            )
-            .expect("valid positional cylinder frame")
-        )
+        Some(positional_cylinder_frame(
+            [-12.5, 4.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            0.75,
+            Some(34.0)
+        ))
     );
     assert_eq!(
         decode_positional_cylinder_frame(&split, &cache),
-        Some(
-            PositionalCylinderFrame::new(
-                [12.5, 4.0, 0.0],
-                [0.0, 1.0, 0.0],
-                [-1.0, 0.0, 0.0],
-                0.75,
-                Some(34.0)
-            )
-            .expect("valid positional cylinder frame")
-        )
+        Some(positional_cylinder_frame(
+            [12.5, 4.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            0.75,
+            Some(34.0)
+        ))
     );
 
     let mut inconsistent = split;
@@ -417,16 +409,13 @@ fn positional_cylinder_frame_decodes_signed_radial_envelopes() {
     ];
     assert_eq!(
         decode_positional_cylinder_frame(&outer_left, &cache),
-        Some(
-            PositionalCylinderFrame::new(
-                [-15.0, 24.0, 6.0],
-                [0.0, 0.0, -1.0],
-                [-1.0, 0.0, 0.0],
-                2.0,
-                Some(12.0)
-            )
-            .expect("valid positional cylinder frame")
-        )
+        Some(positional_cylinder_frame(
+            [-15.0, 24.0, 6.0],
+            [0.0, 0.0, -1.0],
+            [-1.0, 0.0, 0.0],
+            2.0,
+            Some(12.0)
+        ))
     );
 
     let middle_left = [
@@ -435,16 +424,13 @@ fn positional_cylinder_frame_decodes_signed_radial_envelopes() {
     ];
     assert_eq!(
         decode_positional_cylinder_frame(&middle_left, &cache),
-        Some(
-            PositionalCylinderFrame::new(
-                [-15.0, 24.0, 2.5],
-                [0.0, 0.0, -1.0],
-                [-1.0, 0.0, 0.0],
-                3.5,
-                Some(8.5)
-            )
-            .expect("valid positional cylinder frame")
-        )
+        Some(positional_cylinder_frame(
+            [-15.0, 24.0, 2.5],
+            [0.0, 0.0, -1.0],
+            [-1.0, 0.0, 0.0],
+            3.5,
+            Some(8.5)
+        ))
     );
 
     let outer_right = [
@@ -453,16 +439,13 @@ fn positional_cylinder_frame_decodes_signed_radial_envelopes() {
     ];
     assert_eq!(
         decode_positional_cylinder_frame(&outer_right, &cache),
-        Some(
-            PositionalCylinderFrame::new(
-                [15.0, 24.0, -6.0],
-                [0.0, 0.0, 1.0],
-                [1.0, 0.0, 0.0],
-                2.0,
-                Some(12.0)
-            )
-            .expect("valid positional cylinder frame")
-        )
+        Some(positional_cylinder_frame(
+            [15.0, 24.0, -6.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            2.0,
+            Some(12.0)
+        ))
     );
 
     let terminal_zero_negative = [
@@ -470,16 +453,13 @@ fn positional_cylinder_frame_decodes_signed_radial_envelopes() {
     ];
     assert_eq!(
         decode_positional_cylinder_frame(&terminal_zero_negative, &cache),
-        Some(
-            PositionalCylinderFrame::new(
-                [-325.0, -175.0, 0.0],
-                [0.0, 0.0, -1.0],
-                [-1.0, 0.0, 0.0],
-                17.5,
-                Some(100.0)
-            )
-            .expect("valid positional cylinder frame")
-        )
+        Some(positional_cylinder_frame(
+            [-325.0, -175.0, 0.0],
+            [0.0, 0.0, -1.0],
+            [-1.0, 0.0, 0.0],
+            17.5,
+            Some(100.0)
+        ))
     );
 
     assert!(
@@ -499,16 +479,13 @@ fn positional_cylinder_frame_decodes_signed_axis_aligned_envelopes() {
     ];
     assert_eq!(
         decode_positional_cylinder_frame(&forward, &cache),
-        Some(
-            PositionalCylinderFrame::new(
-                [-22.0, 5.499_999_999_999_9, -9.25],
-                [0.0, 1.0, 0.0],
-                [-1.0, 0.0, 0.0],
-                1.75,
-                Some(2.0)
-            )
-            .expect("valid positional cylinder frame")
-        )
+        Some(positional_cylinder_frame(
+            [-22.0, 5.499_999_999_999_9, -9.25],
+            [0.0, 1.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            1.75,
+            Some(2.0)
+        ))
     );
 
     let reversed = [
@@ -517,16 +494,13 @@ fn positional_cylinder_frame_decodes_signed_axis_aligned_envelopes() {
     ];
     assert_eq!(
         decode_positional_cylinder_frame(&reversed, &cache),
-        Some(
-            PositionalCylinderFrame::new(
-                [22.0, 7.499_999_999_999_9, -9.25],
-                [0.0, -1.0, 0.0],
-                [1.0, 0.0, 0.0],
-                1.75,
-                Some(2.0)
-            )
-            .expect("valid positional cylinder frame")
-        )
+        Some(positional_cylinder_frame(
+            [22.0, 7.499_999_999_999_9, -9.25],
+            [0.0, -1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            1.75,
+            Some(2.0)
+        ))
     );
 
     let mut ambiguous_axis = forward;
@@ -646,16 +620,13 @@ fn positional_cylinder_frame_decodes_signed_axial_radial_envelopes() {
     ];
     assert_eq!(
         decode_positional_cylinder_frame(&positive_end, &cache),
-        Some(
-            PositionalCylinderFrame::new(
-                [30.0, 0.0, 5.5],
-                [-1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0],
-                11.0,
-                Some(0.199_999_999_999_999_98)
-            )
-            .expect("valid positional cylinder frame")
-        )
+        Some(positional_cylinder_frame(
+            [30.0, 0.0, 5.5],
+            [-1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            11.0,
+            Some(0.199_999_999_999_999_98)
+        ))
     );
 
     let negative_end = [
@@ -664,16 +635,13 @@ fn positional_cylinder_frame_decodes_signed_axial_radial_envelopes() {
     ];
     assert_eq!(
         decode_positional_cylinder_frame(&negative_end, &cache),
-        Some(
-            PositionalCylinderFrame::new(
-                [-29.799_999_999_999_997, 0.0, 5.5],
-                [-1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0],
-                11.0,
-                Some(0.199_999_999_999_999_98)
-            )
-            .expect("valid positional cylinder frame")
-        )
+        Some(positional_cylinder_frame(
+            [-29.799_999_999_999_997, 0.0, 5.5],
+            [-1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            11.0,
+            Some(0.199_999_999_999_999_98)
+        ))
     );
 
     let mut wrong_separator = positive_end;

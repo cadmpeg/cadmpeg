@@ -24,6 +24,8 @@ mod repro;
 mod scrub;
 mod selection;
 mod standard_input;
+#[cfg(test)]
+mod test_support;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
