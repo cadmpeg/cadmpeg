@@ -196,6 +196,7 @@ pub(crate) fn attach(
     let AttachInputs {
         sketches,
         parameters,
+        scope_histories,
         ..
     } = *inputs;
     let components = decode_local_components(scan, &native.design_component_naming_spaces)?;
@@ -236,7 +237,7 @@ pub(crate) fn attach(
         implicit_roots: &implicit_roots,
         changed: &changed,
     };
-    let owned = read(native, &sources, parameters, losses)?;
+    let owned = read(native, &sources, parameters, scope_histories, losses)?;
     state(&owned, &mut native.design_parameter_scopes);
     let owned_ids = owned
         .iter()
@@ -394,6 +395,7 @@ fn read(
     native: &F3dNative,
     sources: &Sources<'_>,
     parameters: &[Parameter],
+    scope_histories: &HashMap<String, String>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Owned>, CodecError> {
     let mut features = features(native, sources.sketches);
@@ -409,7 +411,7 @@ fn read(
             (position, owner)
         })
         .collect::<HashMap<_, _>>();
-    let history_moved = follow_body_histories(native, &mut owners);
+    let history_moved = follow_body_histories(native, scope_histories, &mut owners);
     let member_root = crate::ids::archive_product_definition_id();
     let held = sources
         .definitions
@@ -653,25 +655,13 @@ fn follow_consumed_inputs(
 /// positions of the scopes it moved.
 fn follow_body_histories(
     native: &F3dNative,
+    bound: &HashMap<String, String>,
     owners: &mut HashMap<usize, Option<ProductDefinitionId>>,
 ) -> BTreeSet<usize> {
     let mut moved = BTreeSet::new();
-    if native.asm_histories.is_empty() {
+    if bound.is_empty() {
         return moved;
     }
-    let bound = crate::history::scope_histories::bind_scope_histories(
-        &native.design_parameter_scopes,
-        &native.design_body_bindings,
-        &native.design_body_recipe_operands,
-        crate::history::edge_recipe_scope::Sources {
-            operands: &native.design_edge_operands,
-            recipes: &native.construction_recipes,
-            tags: &native.persistent_subentity_tags,
-        },
-        &native.asm_histories,
-        &native.design_feature_timelines,
-        &mut Vec::new(),
-    );
     let mut by_history = BTreeMap::<(&str, &str), Vec<(i64, usize)>>::new();
     for (position, scope) in native.design_parameter_scopes.iter().enumerate() {
         let (Some(history), Some(state), Some(stream)) = (

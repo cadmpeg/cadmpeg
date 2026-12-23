@@ -174,7 +174,21 @@ impl Document {
             &mut Vec::new(),
         )
         .unwrap();
-        let owned = super::read(native, &sources, &parameters, &mut losses).unwrap();
+        let scope_histories = crate::history::scope_histories::bind_scope_histories(
+            &native.design_parameter_scopes,
+            &native.design_body_bindings,
+            &native.design_body_recipe_operands,
+            crate::history::edge_recipe_scope::Sources {
+                operands: &native.design_edge_operands,
+                recipes: &native.construction_recipes,
+                tags: &native.persistent_subentity_tags,
+            },
+            &native.asm_histories,
+            &native.design_feature_timelines,
+            &mut Vec::new(),
+        );
+        let owned =
+            super::read(native, &sources, &parameters, &scope_histories, &mut losses).unwrap();
         (owned, losses)
     }
 
