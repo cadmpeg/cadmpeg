@@ -153,7 +153,7 @@ fn legacy_face_appearance_assignment_rejects_partial_and_malformed_envelopes() {
         .expect("fixture UTF-16 code-unit count fits u32")
         .len()
         + 4 * size_of::<f32>();
-    malformed[carrier_at + 2] = 1;
+    malformed[carrier_at + 5] = 1;
     assert!(crate::materials::face_appearance_assignments(&malformed).is_empty());
 }
 
@@ -246,6 +246,11 @@ fn modern_face_appearance_assignment_uses_second_framed_lowercase_guid() {
     assert_eq!(out[0].face_guid, face_guid);
     assert_eq!(&*out[0].visual_guid, visual_guid);
     assert_eq!(out[0].color, None);
+    let unread = |bytes: &[u8]| {
+        let (entries, _) = crate::materials::record_face_appearances(bytes, Some(19));
+        entries.unread
+    };
+    assert!(unread(&bytes).is_empty());
 
     let mut malformed = bytes;
     let first_gap_at = lp_utf16_bytes(unrelated_guid)
@@ -256,6 +261,7 @@ fn modern_face_appearance_assignment_uses_second_framed_lowercase_guid() {
             .len();
     malformed[first_gap_at + 8] = 1;
     assert!(crate::materials::face_appearance_assignments(&malformed).is_empty());
+    assert_eq!(unread(&malformed), [face_guid]);
 }
 
 #[test]

@@ -45,10 +45,15 @@ fn reference_run(view: &mut View<'_>) -> Option<ReferenceRunSpan> {
     })
 }
 
+/// The serialization form and the two reference runs after it.
+pub(super) fn runs(
+    view: &mut View<'_>,
+) -> Option<(Located<u32>, ReferenceRunSpan, ReferenceRunSpan)> {
+    Some((word(view)?, reference_run(view)?, reference_run(view)?))
+}
+
 pub(super) fn parse(mut view: View<'_>, allow_extra_zero: bool) -> Option<BodyReferenceTail> {
-    let form = word(&mut view)?;
-    let first = reference_run(&mut view)?;
-    let second = reference_run(&mut view)?;
+    let (form, first, second) = runs(&mut view)?;
     let candidate = word(&mut view)?;
     let (extra_zero, trailing) = if candidate.value == 0 && allow_extra_zero {
         (Some(candidate), word(&mut view)?)

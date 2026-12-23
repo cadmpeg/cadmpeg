@@ -817,6 +817,9 @@ pub(crate) struct AsmHistoricalBodyDesignLink {
     pub(crate) body: i64,
     pub(crate) design_id: String,
     pub(crate) design_reference: i64,
+    /// The group of the link states a length other than that of its Design id.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) length_assumed: bool,
 }
 
 /// Stable axis-bearing curve carrier value in one historical B-rep state.

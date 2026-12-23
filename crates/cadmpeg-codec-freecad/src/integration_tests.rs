@@ -21,6 +21,7 @@ mod mesh_placement;
 mod metadata_recovery;
 mod missing_shapes;
 mod named_bindings;
+mod native_demand;
 mod non_boundary_edges;
 mod placed_pcurve_trims;
 mod primitive_placement;

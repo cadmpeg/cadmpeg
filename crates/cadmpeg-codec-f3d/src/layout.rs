@@ -7015,6 +7015,8 @@ pub(crate) mod component_insert_scope_283_262_385 {
     pub(crate) const TRANSFORM: usize = 46;
     /// Offset of `null_guid_code_unit_count` (`u32`, little-endian). Spec §3.1.
     pub(crate) const NULL_GUID_CODE_UNIT_COUNT: usize = 174;
+    /// Offset of `zero_after_null_guid` (`bytes[3]`). Spec §3.1.
+    pub(crate) const ZERO_AFTER_NULL_GUID: usize = 250;
     /// Offset of `reference_count` (`u32`, little-endian). Spec §3.1.
     pub(crate) const REFERENCE_COUNT: usize = 253;
     /// Offset of `reference_marker` (`u8`). Spec §3.1.
@@ -7368,29 +7370,13 @@ pub(crate) mod hem_common_controls {
 /// Spec §3.1. Record length 14 B.
 ///
 /// ```text
-/// Offsets are relative to the end of the variable-length primary indexed header. Versioned optional references follow this prefix.
+/// Offsets are relative to the end of the variable-length primary indexed header. In versions 1 and 2 the optional references follow this prefix. Version 3 stores its optional references between the zero bytes and the mask.
 /// ```
 pub(crate) mod sheet_metal_settings_prefix {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 14;
     /// Offset of `override_mask` (`u32`, little-endian). Spec §3.1.
     pub(crate) const OVERRIDE_MASK: usize = 10;
-}
-
-/// Byte offsets for the `sheet_metal_settings_leading_prefix` record.
-///
-/// Spec §3.1. Record length 33 B.
-///
-/// ```text
-/// Offsets are relative to the end of the variable-length primary indexed header. The rule reference follows this prefix.
-/// ```
-pub(crate) mod sheet_metal_settings_leading_prefix {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 33;
-    /// Offset of `leading_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const LEADING_REFERENCE: usize = 10;
-    /// Offset of `zero_run_12` (`bytes[12]`). Spec §3.1.
-    pub(crate) const ZERO_RUN_12: usize = 21;
 }
 
 /// Byte offsets for the `component_aggregate_head` record.
@@ -7951,6 +7937,34 @@ pub(crate) mod body_reference_tail_prefix {
     pub(crate) const ZERO_PREFIX: usize = 11;
     /// Offset of `reference_count` (`u32`, little-endian). Spec §3.1.
     pub(crate) const REFERENCE_COUNT: usize = 21;
+}
+
+/// Byte offsets for the `recipe_selection_v2_prefix` record.
+///
+/// Spec §3.1. Record length 33 B.
+///
+/// ```text
+/// The typed form of the reference is 51 bytes.
+/// ```
+pub(crate) mod recipe_selection_v2_prefix {
+    /// Offset of `zero_run` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `flag_byte` (`u8`). Spec §3.1.
+    pub(crate) const FLAG_BYTE: usize = 21;
+}
+
+/// Byte offsets for the `recipe_selection_v3_prefix` record.
+///
+/// Spec §3.1. Record length 34 B.
+///
+/// ```text
+/// The typed form of the reference is 51 bytes.
+/// ```
+pub(crate) mod recipe_selection_v3_prefix {
+    /// Offset of `zero_run` (`bytes[11]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `flag_byte` (`u8`). Spec §3.1.
+    pub(crate) const FLAG_BYTE: usize = 22;
 }
 
 /// Byte offsets for the `body_consumer_browser_node_prefix` record.
@@ -9033,6 +9047,30 @@ pub(crate) mod component_insert_matrix_scope_400_prefix {
     pub(crate) const TRANSFORM: usize = 50;
     /// Offset of `null_guid` (`bytes[76]`). Spec §3.1.
     pub(crate) const NULL_GUID: usize = 178;
+}
+
+/// Byte offsets for the `component_insert_matrix_scope_404_prefix` record.
+///
+/// Spec §3.1. Record length 258 B.
+pub(crate) mod component_insert_matrix_scope_404_prefix {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 258;
+    /// Offset of `occurrence_identity` (`u64`, little-endian). Spec §3.1.
+    pub(crate) const OCCURRENCE_IDENTITY: usize = 29;
+    /// Offset of `zero_after_identity` (`bytes[4]`). Spec §3.1.
+    pub(crate) const ZERO_AFTER_IDENTITY: usize = 37;
+    /// Offset of `relation_reference` (`bytes[5]`). Spec §3.1.
+    pub(crate) const RELATION_REFERENCE: usize = 41;
+    /// Offset of `transform` (`f64[16]`, little-endian). Spec §3.1.
+    pub(crate) const TRANSFORM: usize = 54;
+}
+
+/// Byte offsets for the `component_insert_identity_scope_276_prefix` record.
+///
+/// Spec §3.1. Record length 130 B.
+pub(crate) mod component_insert_identity_scope_276_prefix {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 130;
 }
 
 /// Byte offsets for the `component_insert_typed_matrix_scope_584_prefix` record.
@@ -15165,6 +15203,20 @@ pub(crate) mod joint_origin_direct_carrier_v16 {
     pub(crate) const INPUT_COUNT: usize = 285;
     /// Offset of `scope_backlink` (`bytes[11]`). Spec §3.1.
     pub(crate) const SCOPE_BACKLINK: usize = 377;
+}
+
+/// Byte offsets for the `joint_origin_identity_carrier_v16` record.
+///
+/// Spec §3.1. Record length 260 B.
+///
+/// ```text
+/// The one-input form. Each further input reference adds 11 bytes after the first one, and the scope backlink is the final 11 bytes.
+/// ```
+pub(crate) mod joint_origin_identity_carrier_v16 {
+    /// Offset of `identity_marker` (`u8`). Spec §3.1.
+    pub(crate) const IDENTITY_MARKER: usize = 68;
+    /// Offset of `input_count` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const INPUT_COUNT: usize = 157;
 }
 
 /// Byte offsets for the `coordinate_system_direct_carrier_v16` record.
