@@ -292,6 +292,18 @@ Need: Save a part with planar faces, cylinders, and circular edges rotated to al
 
 Note: Rollback evaluations synthesize the reference direction as the axis crossed with world `+X` (or `+Y` when `|axis.x| >= 0.9`) and charge `history.evaluation-reference-direction-assumed`.
 
+## ONSHAPE-4408 — Hem fold placement for the outer alignment
+
+Question: Where does the fold of a `sheetMetalHem` with `hemAlignment` `OUTER` lie relative to the selected edge?
+
+Known: `sheetMetalHem` selects `edges` and stores `hemAlignment` with the value `OUTER` or `IN_PLACE`. No parameter of the feature states a fold offset from the selected edge.
+
+Need: Save one hem on the same edge with `hemAlignment` `OUTER` and `IN_PLACE` for each `hemType`. Compare the fold faces and the part extent in the final shape with the selected edge in the rollback state before the hem.
+
+Conflict: A placement at the selected edge can disagree with the final shape that Onshape stores.
+
+Note: The decoder reads the fold as starting at the selected edge and charges `sheet-metal.hem-placement-assumed`.
+
 ## ONSHAPE-044 — Legacy symmetric extrusion cap evidence
 
 Known: The decoder reads the `depth` of an `endBound` SYMMETRIC extrude as the

@@ -7,6 +7,7 @@
 //! does not state, stays unresolved and adds `feature.extent-unread`. Stored
 //! lengths are metres; the design states millimetres.
 
+mod combined;
 mod open_side;
 
 use std::collections::BTreeMap;
@@ -117,7 +118,7 @@ fn shape(function: &str) -> Option<Shape> {
 }
 
 /// The sketch a feature owns: its identifier, frame, the model-space end
-/// points of its lines and its circular curves, in millimetres.
+/// points of its lines and its circular and elliptical curves, in millimetres.
 pub(crate) struct Profile {
     pub(crate) id: SketchId,
     frame: FrameValue,
@@ -154,7 +155,7 @@ impl Profile {
     }
 }
 
-/// A circle or arc in model space: the points `centre + u cos t + v sin t`
+/// A circle, ellipse or arc in model space: the points `centre + u cos t + v sin t`
 /// for `t` from `start` through `sweep` radians.
 struct ModelArc {
     centre: Vector3,
@@ -1011,6 +1012,33 @@ fn profile_geometry(ir: &CadIr, id: &SketchId, frame: FrameValue) -> Profile {
                     sweep: (end.get() - start.get()).rem_euclid(std::f64::consts::TAU),
                 });
             }
+            PlanarCurve::Ellipse {
+                center,
+                major,
+                radii: [first, second],
+                range,
+            } => {
+                let (c, [du, dv]) = (center.get(), major.get());
+                let (first, second) = (first.get(), second.get());
+                let [start, sweep] = range.map_or([0.0, std::f64::consts::TAU], |[start, end]| {
+                    let sweep = (end.get() - start.get()).rem_euclid(std::f64::consts::TAU);
+                    [start.get(), sweep]
+                });
+                let combined = |across: f64, up: f64| {
+                    Vector3::new(
+                        x.x * across + y.x * up,
+                        x.y * across + y.y * up,
+                        x.z * across + y.z * up,
+                    )
+                };
+                arcs.push(ModelArc {
+                    centre: model_point(&frame, c.u, c.v),
+                    u: combined(first * du, first * dv),
+                    v: combined(-second * dv, second * du),
+                    start,
+                    sweep,
+                });
+            }
             PlanarCurve::Nurbs(spline) => poles.extend(
                 spline
                     .control_points()
@@ -1106,6 +1134,7 @@ pub(crate) fn project(
         };
         let id = feature_id(entry.object);
         let mut unread = 0_usize;
+        let mut combined = None;
         let read = match shape {
             Shape::Extrude { cut } => (|| {
                 let profiles = crate::sketches::extrusion_profiles(cluster, types, &object, end)?;
@@ -1134,7 +1163,13 @@ pub(crate) fn project(
                     limit_note,
                 } = extrude(cluster, types, &object, end, cut, &run)?;
                 losses.extend(limit_note);
-                match open_side::read(ir, cluster, types, &object, end, &profiles, &run) {
+                combined = combined::read(ir, &id, &profiles, &sketches);
+                let open_side = if combined.is_some() {
+                    Ok((BTreeMap::new(), false))
+                } else {
+                    open_side::read(ir, cluster, types, &object, end, &profiles, &run)
+                };
+                match open_side {
                     Ok((options, several)) => {
                         if !options.is_empty() {
                             losses.push(SolidEdgeLossCode::FeatureOpenProfileSideAssumed.note(
@@ -1219,7 +1254,14 @@ pub(crate) fn project(
                         format!("feature object {:#x}: the key point limit uses the topology proxy identifier as a native vertex pick; its portable persistent topology reference is not resolved", entry.object)
                     ));
                 }
-                if sketches.len() > 1 {
+                if let (Some(combined), FeatureOperation::Extrude(extrude)) =
+                    (&combined, &mut operation)
+                {
+                    extrude.profile = profile_selection(&combined.sketch)?;
+                    losses.push(SolidEdgeLossCode::FeatureProfileCombinationAssumed.note(
+                        format!("feature object {:#x}: the curves of {} consecutive profiles are assumed to bound one region set, where a profile completely inside another profile bounds holes; one sketch states the curves", entry.object, profiles.len())
+                    ));
+                } else if sketches.len() > 1 {
                     losses.push(SolidEdgeLossCode::FeatureProfileCombinationAssumed.note(
                         format!("feature object {:#x}: consecutive profiles are assumed to form one combined region set", entry.object)
                     ));
@@ -1252,6 +1294,9 @@ pub(crate) fn project(
         };
         match read {
             Ok(operation) => {
+                if let Some(combined) = combined {
+                    combined.state(ir);
+                }
                 if let Some(feature) = feature_indices
                     .get(&id)
                     .and_then(|&i| ir.design.features.get_mut(i))

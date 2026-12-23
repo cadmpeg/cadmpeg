@@ -12,6 +12,16 @@
 //! one piece cannot span is split at its parameter midpoint. A node keeps
 //! its stored parameter. The chart's parameter domain is unchanged.
 //!
+//! A support can end: past the boundary of a B-spline surface, Newton steps on
+//! the tangent plane at the boundary converge on a point that lies off the
+//! surface. Such a point is no point of the intersection.
+//!
+//! The search for a foot with no nearby start samples a B-spline support
+//! coarsely. On a ribbon that winds round an axis many times it can start on
+//! another turn. A stored chart point whose foot misses it starts instead from
+//! parameters of a place of the support that holds the point, found over the
+//! whole surface.
+//!
 //! Where the supports touch, a chart point that lies on both supports within
 //! the tolerance stays where it is stored and takes the tangent of the
 //! circular arc through its neighbour.
@@ -282,11 +292,27 @@ fn refine_with(
     let mut stored_seeds = Vec::with_capacity(points.len());
     for (index, point) in points.iter().enumerate() {
         let parameter = *knots.get(index + 1)?;
-        let projected = if index == 0 {
+        let before = (*refiner.seeds.borrow(), *refiner.span_hints.borrow());
+        let mut projected = if index == 0 {
             project_with_initial_feet(refiner, point.get(), first_feet)
         } else {
             project(refiner, point.get())
         };
+        // A foot on another turn of a support leaves the steps without a
+        // point, or takes them away from the stored point.
+        if projected
+            .is_none_or(|(found, _)| found.distance(point.get()) > REFINED_CHORD_TOLERANCE_MM)
+        {
+            let after = (*refiner.seeds.borrow(), *refiner.span_hints.borrow());
+            *refiner.seeds.borrow_mut() = before.0;
+            *refiner.span_hints.borrow_mut() = before.1;
+            if seed_on_supports(refiner, point.get()) {
+                projected = project(refiner, point.get());
+            } else {
+                *refiner.seeds.borrow_mut() = after.0;
+                *refiner.span_hints.borrow_mut() = after.1;
+            }
+        }
         let (point, tangent) = match projected {
             Some((point, tangent)) => (point, Some(tangent)),
             None if point_within_supports(refiner, point.get(), REFINED_CHORD_TOLERANCE_MM)? => {
@@ -503,6 +529,7 @@ fn first_point_within_supports(
     point: Point3,
     first_feet: &mut InitialSupportFeet,
 ) -> Option<bool> {
+    seed_on_supports(refiner, point);
     for (slot, support) in refiner.supports.into_iter().enumerate() {
         let (foot, normal) = match support {
             Support::Analytic(_) | Support::Pipe(_) => support_foot(refiner, slot, support, point)?,
@@ -524,6 +551,52 @@ fn first_point_within_supports(
         }
     }
     Some(true)
+}
+
+/// Start each B-spline support whose foot of `point` misses it from the
+/// parameters of a place of that surface within the linear resolution of
+/// `point`, and report whether any support got such a start. A support with no
+/// such place, and a support whose foot already holds `point`, keep their
+/// starts.
+fn seed_on_supports(refiner: &Refiner<'_, '_>, point: Point3) -> bool {
+    let mut seeded = false;
+    for (slot, support) in refiner.supports.into_iter().enumerate() {
+        let Support::Analytic(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))) =
+            support
+        else {
+            continue;
+        };
+        let seed = refiner.seeds.borrow()[slot];
+        let span_hint = refiner.span_hints.borrow()[slot];
+        let holds = support_foot(refiner, slot, support, point)
+            .is_some_and(|(foot, _)| foot.distance(point) <= REFINED_CHORD_TOLERANCE_MM);
+        refiner.seeds.borrow_mut()[slot] = seed;
+        refiner.span_hints.borrow_mut()[slot] = span_hint;
+        if holds {
+            continue;
+        }
+        match cadmpeg_ir::eval::nurbs_surface_parameter_within_tolerance(
+            refiner.ctx,
+            nurbs,
+            point,
+            seed,
+            REFINED_CHORD_TOLERANCE_MM,
+        ) {
+            Ok(Some(uv)) => {
+                refiner.seeds.borrow_mut()[slot] = Some(uv.get());
+                refiner.span_hints.borrow_mut()[slot] = None;
+                seeded = true;
+            }
+            Ok(None) => {}
+            Err(limit) => {
+                refiner
+                    .refusal
+                    .borrow_mut()
+                    .get_or_insert_with(|| limit.into());
+            }
+        }
+    }
+    seeded
 }
 
 /// Whether `point` lies within `tolerance` of both supports.
@@ -711,7 +784,8 @@ const fn supported(surface: &SurfaceGeometry) -> bool {
 }
 
 /// The point of the supports' intersection nearest `point`, and the unit
-/// tangent of the intersection there.
+/// tangent of the intersection there, or `None` when the steps do not converge
+/// or converge farther than [`REFINED_CHORD_TOLERANCE_MM`] from a support.
 fn project(refiner: &Refiner<'_, '_>, point: Point3) -> Option<(Point3, Vector3)> {
     project_with_initial_feet(refiner, point, InitialSupportFeet::default())
 }
@@ -763,6 +837,14 @@ fn project_with_initial_feet(
         let step = next.distance(current);
         current = next;
         if step <= NEWTON_STEP_TOLERANCE_MM {
+            // Both tangent planes hold `current`, but a support that ends short
+            // of it does not.
+            if [a, b]
+                .iter()
+                .any(|foot| foot.distance(current) > REFINED_CHORD_TOLERANCE_MM)
+            {
+                return None;
+            }
             let length = cross.norm();
             return Some((
                 current,

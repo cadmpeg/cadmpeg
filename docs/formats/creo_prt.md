@@ -5173,13 +5173,15 @@ angular dimension of the feature: the `dim_array` element whose `dim_type` is
 `21` and whose `feat_id` is the feature identifier. A `FROM_NONE | TO_ANGLE`
 mode whose feature has exactly one such dimension, with value 360, is a
 complete 360-degree revolution; its direction does not change the swept
-region. A one-sided angle below 360 also requires the standard direction; a
+region. A one-sided angle below 360 also requires the standard direction. Its
+magnitude is the dimension value and transfers while the axis is unread,
+because the sense of the axis fixes the direction of the angle. A
 symmetric angle has half the value on each side. Two-sided angles require both
 side values. A reference mode requires its typed reference and placement.
 Standard direction is separate from the mode. The same mode inside a bounded
 DEPDB rotational definition does not gain a magnitude from its recipe or
-repetition. A neutral angular extent requires complete, agreeing owned
-magnitude/reference and direction states. State order does not select one
+repetition. A neutral angular extent beside a resolved axis requires
+complete, agreeing owned magnitude/reference and direction states. State order does not select one
 termination over another.
 For a complete full-turn revolution, every `srf_array` row whose `feat_id`
 selects the feature must transfer to one carrier before generated carriers can

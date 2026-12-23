@@ -8,7 +8,7 @@ use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, ConstructionKind, InputReference, InputRole, Relation, Subject,
 };
 use cadmpeg_ir::design::ids::{FeatureId, SketchId};
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue, TopoName};
+use cadmpeg_ir::design::names::{NameKind, NativeName, NativeNameValue, TopoName};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::refs::ConfigurationRef;
 use cadmpeg_ir::design::selection::{
@@ -95,6 +95,19 @@ impl<'a> Reader<'a> {
             WalkedEntity::Face(list) => return self.named_face(list),
             // The slot of the point is not joined; `sketch_point` finds it by its position.
             WalkedEntity::SketchPoint { .. } => return None,
+            WalkedEntity::Body(list) => {
+                let list = list.as_ref()?;
+                let (_, feature) = self.preceding(*list.get(1)?)?;
+                let mut picked = pick(PickTarget::Entity(TopoName::Generated {
+                    kind: NameKind::Body,
+                    feature: feature.clone(),
+                    role: None,
+                    generator: None,
+                    index: None,
+                }));
+                picked.native = Some(native(list));
+                return Some(picked);
+            }
             WalkedEntity::Edge(lists) => (bounded_edge(lists, |list| self.name(list))?, lists),
             WalkedEntity::Vertex(lists) => {
                 let names = lists.iter().map(|list| self.name(list));
@@ -108,6 +121,36 @@ impl<'a> Reader<'a> {
         let mut picked = pick(PickTarget::Entity(name));
         picked.native = Some(native(&native_lists.concat()));
         Some(picked)
+    }
+
+    /// The selection of the bodies that the object of the record names.
+    pub(super) fn walked_bodies<O: MemberOrder>(&mut self) -> Option<Selection<O>> {
+        let bodies = self.context.read.walked_bodies(self.record)?;
+        self.body_picks(&bodies)
+    }
+
+    /// The target and the tools of a combine: its object names the target
+    /// first, then each tool. No tools where it names none.
+    pub(super) fn walked_combine<A: MemberOrder, B: MemberOrder>(
+        &mut self,
+    ) -> Option<(Selection<A>, Option<Selection<B>>)> {
+        let bodies = self.context.read.walked_bodies(self.record)?;
+        let (target, tools) = bodies.split_at_checked(1)?;
+        let target = self.body_picks(target)?;
+        let tools = if tools.is_empty() {
+            None
+        } else {
+            self.body_picks(tools)
+        };
+        Some((target, tools))
+    }
+
+    fn body_picks<O: MemberOrder>(&mut self, bodies: &[&Vec<u32>]) -> Option<Selection<O>> {
+        let picks = bodies
+            .iter()
+            .map(|list| self.entity(&WalkedEntity::Body(Some((*list).clone()))));
+        let picks = named(picks)?;
+        Some(self.selection(picks))
     }
 
     /// The pick of the vertex that `entity` names at `point_m`, in metres.
