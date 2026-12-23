@@ -2,7 +2,7 @@
 //! e5-family synthetic stream and CATPart builders.
 
 use crate::container::{DIR_MAGIC, OUTER_MAGIC};
-use crate::test_support::test_bytes::{be32, le_f32, le_f64};
+use crate::test_support::test_bytes::{be32, le_f32, le_f64, surface_line_payload};
 use crate::test_support::test_container::descriptor;
 
 pub(crate) fn e5_circle_stream() -> Vec<u8> {
@@ -207,12 +207,7 @@ pub(crate) fn e5_d8_rolling_ball_stream() -> Vec<u8> {
 }
 
 pub(crate) fn e5_uv_line_payload(surface: u16, offset: f64) -> Vec<u8> {
-    let mut payload = vec![0x81, 0x18];
-    payload.extend_from_slice(&surface.to_le_bytes());
-    for value in [offset, 0.0, 1.0, 0.0, -1.0, 1.0] {
-        payload.extend_from_slice(&le_f64(value));
-    }
-    payload
+    surface_line_payload(surface, &[], &[offset, 0.0, 1.0, 0.0, -1.0, 1.0])
 }
 
 pub(crate) fn e5_torus_topology_stream() -> Vec<u8> {
@@ -373,4 +368,15 @@ pub(crate) fn affine_support(
         },
         range,
     }
+}
+
+/// Appends one E5 NURBS axis of `degree` with two knots over `[0, 1]`.
+pub(crate) fn append_nurbs_axis(payload: &mut Vec<u8>, degree: u32) {
+    payload.extend_from_slice(&degree.to_le_bytes());
+    payload.extend_from_slice(&[0; 8]);
+    payload.extend_from_slice(&2_u32.to_le_bytes());
+    payload.extend_from_slice(&[0; 4]);
+    payload.extend_from_slice(&[0.0_f64.to_le_bytes(), 1.0_f64.to_le_bytes()].concat());
+    payload.extend_from_slice(&2_u32.to_le_bytes());
+    payload.extend_from_slice(&2_u32.to_le_bytes());
 }

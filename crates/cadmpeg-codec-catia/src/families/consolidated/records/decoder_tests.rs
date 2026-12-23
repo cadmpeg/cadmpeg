@@ -28,7 +28,9 @@ use crate::test_support::test_b2::{
 };
 use crate::test_support::test_b5::append_b5_record;
 use crate::test_support::test_bytes::{be32, le_f32};
-use crate::test_support::test_container::{standard_catpart, standard_catpart_from_streams};
+use crate::test_support::test_container::{
+    standard_catpart, standard_catpart_from_streams, standard_catpart_with_outer_body,
+};
 use crate::CatiaCodec;
 
 fn parsed_compact_edge_endpoints(
@@ -1381,8 +1383,7 @@ fn a5_topology_edge_run_preserves_uses_and_native_endpoint_identities() {
 
 #[test]
 fn decode_transfers_exact_consolidated_line_profiles() {
-    let mut file = standard_catpart();
-    crate::test_support::test_container::splice_outer_body(&mut file, b2_line_profile_stream());
+    let file = standard_catpart_with_outer_body(b2_line_profile_stream());
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("decode consolidated line profile");

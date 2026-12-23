@@ -3,8 +3,6 @@
 
 #![allow(clippy::doc_markdown)]
 
-use cadmpeg_test_support::wire;
-
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -168,55 +166,33 @@ fn decode_retains_an_opened_parser_version_expression_without_formula_incidence(
         .expect("decode opened parser-version expression");
 
     assert!(decoded.ir().design.parameters.is_empty());
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::DECODED_RELATION_EXPRESSION_COUNT.as_str()
-        ),
-        1
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            (crate::coverage::DECODED_OPENED_BOOLEAN_PARSER_VERSION_RELATION_EXPRESSION_COUNT)
-                .as_str()
-        ),
-        1
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::DECODED_TYPED_RELATION_EXPRESSION_COUNT.as_str()
-        ),
-        1
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::DECODED_REFERENCED_RELATION_EXPRESSION_COUNT.as_str()
-        ),
-        0
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::UNRESOLVED_UNREFERENCED_RELATION_EXPRESSION_COUNT.as_str()
-        ),
-        1
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::DECODED_FORMULA_RELATION_COUNT.as_str()
-        ),
-        0
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::TRANSFERRED_PARAMETER_COUNT.as_str()
-        ),
-        0
+    crate::test_support::assert_coverage_counts(
+        decoded.report(),
+        &[
+            (
+                crate::coverage::DECODED_RELATION_EXPRESSION_COUNT.as_str(),
+                1,
+            ),
+            (
+                crate::coverage::DECODED_OPENED_BOOLEAN_PARSER_VERSION_RELATION_EXPRESSION_COUNT
+                    .as_str(),
+                1,
+            ),
+            (
+                crate::coverage::DECODED_TYPED_RELATION_EXPRESSION_COUNT.as_str(),
+                1,
+            ),
+            (
+                crate::coverage::DECODED_REFERENCED_RELATION_EXPRESSION_COUNT.as_str(),
+                0,
+            ),
+            (
+                crate::coverage::UNRESOLVED_UNREFERENCED_RELATION_EXPRESSION_COUNT.as_str(),
+                1,
+            ),
+            (crate::coverage::DECODED_FORMULA_RELATION_COUNT.as_str(), 0),
+            (crate::coverage::TRANSFERRED_PARAMETER_COUNT.as_str(), 0),
+        ],
     );
 }
 
@@ -272,54 +248,32 @@ fn decode_retains_an_unprefixed_parser_version_expression_without_formula_incide
         .expect("decode unprefixed parser-version expression");
 
     assert!(decoded.ir().design.parameters.is_empty());
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::DECODED_RELATION_EXPRESSION_COUNT.as_str()
-        ),
-        1
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::DECODED_PARSER_VERSION_RELATION_EXPRESSION_COUNT.as_str()
-        ),
-        1
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::DECODED_TYPED_RELATION_EXPRESSION_COUNT.as_str()
-        ),
-        1
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::DECODED_REFERENCED_RELATION_EXPRESSION_COUNT.as_str()
-        ),
-        0
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::UNRESOLVED_UNREFERENCED_RELATION_EXPRESSION_COUNT.as_str()
-        ),
-        1
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::DECODED_FORMULA_RELATION_COUNT.as_str()
-        ),
-        0
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::TRANSFERRED_PARAMETER_COUNT.as_str()
-        ),
-        0
+    crate::test_support::assert_coverage_counts(
+        decoded.report(),
+        &[
+            (
+                crate::coverage::DECODED_RELATION_EXPRESSION_COUNT.as_str(),
+                1,
+            ),
+            (
+                crate::coverage::DECODED_PARSER_VERSION_RELATION_EXPRESSION_COUNT.as_str(),
+                1,
+            ),
+            (
+                crate::coverage::DECODED_TYPED_RELATION_EXPRESSION_COUNT.as_str(),
+                1,
+            ),
+            (
+                crate::coverage::DECODED_REFERENCED_RELATION_EXPRESSION_COUNT.as_str(),
+                0,
+            ),
+            (
+                crate::coverage::UNRESOLVED_UNREFERENCED_RELATION_EXPRESSION_COUNT.as_str(),
+                1,
+            ),
+            (crate::coverage::DECODED_FORMULA_RELATION_COUNT.as_str(), 0),
+            (crate::coverage::TRANSFERRED_PARAMETER_COUNT.as_str(), 0),
+        ],
     );
 }
 
@@ -352,26 +306,16 @@ fn decode_retains_a_parser_version_expression_without_fabricating_formula_incide
         .expect("decode parser-version expression");
 
     assert!(decoded.ir().design.parameters.is_empty());
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::DECODED_RELATION_EXPRESSION_COUNT.as_str()
-        ),
-        1
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::DECODED_FORMULA_RELATION_COUNT.as_str()
-        ),
-        0
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::TRANSFERRED_PARAMETER_COUNT.as_str()
-        ),
-        0
+    crate::test_support::assert_coverage_counts(
+        decoded.report(),
+        &[
+            (
+                crate::coverage::DECODED_RELATION_EXPRESSION_COUNT.as_str(),
+                1,
+            ),
+            (crate::coverage::DECODED_FORMULA_RELATION_COUNT.as_str(), 0),
+            (crate::coverage::TRANSFERRED_PARAMETER_COUNT.as_str(), 0),
+        ],
     );
 }
 
@@ -427,6 +371,20 @@ fn relation_expression_signature_accepts_an_empty_input_list_with_an_empty_place
         .is_none());
 }
 
+/// Whether the relation expression with `body` and `signature` has no typed
+/// signature.
+#[track_caller]
+fn signature_is_refused(body: &str, signature: &str) -> bool {
+    let native = crate::native::CatiaNative::decode(
+        &standard_catpart_with_relation_expression_signature("param", body, signature),
+    );
+    native.entity_records[0]
+        .relation_expression()
+        .expect("relation expression")
+        .signature()
+        .is_none()
+}
+
 #[test]
 fn relation_expression_signature_requires_exact_outer_whitespace() {
     for signature in [
@@ -435,18 +393,7 @@ fn relation_expression_signature_requires_exact_outer_whitespace() {
         "() : LENGTH ",
         "() : LENGTH\n\n",
     ] {
-        let native = crate::native::CatiaNative::decode(
-            &standard_catpart_with_relation_expression_signature("param", "", signature),
-        );
-
-        assert!(
-            native.entity_records[0]
-                .relation_expression()
-                .expect("relation expression")
-                .signature()
-                .is_none(),
-            "{signature:?}"
-        );
+        assert!(signature_is_refused("", signature), "{signature:?}");
     }
 }
 
@@ -475,36 +422,17 @@ fn native_validates_relation_signature_outer_whitespace() {
 
 #[test]
 fn relation_expression_signature_rejects_duplicate_inputs() {
-    let native =
-        crate::native::CatiaNative::decode(&standard_catpart_with_relation_expression_signature(
-            "param",
-            "#1_ ",
-            "(#1_ : #In LENGTH,#1_ : #In ANGLE) : Real",
-        ));
-
-    assert!(native.entity_records[0]
-        .relation_expression()
-        .expect("relation expression")
-        .signature()
-        .is_none());
+    assert!(signature_is_refused(
+        "#1_ ",
+        "(#1_ : #In LENGTH,#1_ : #In ANGLE) : Real"
+    ));
 }
 
 #[test]
 fn relation_expression_signature_requires_canonical_parameter_symbols() {
     for parameter in ["value", "#_", "#1", "#1_ /2", "#１_"] {
         let signature = format!("({parameter} : #In LENGTH) : Real");
-        let native = crate::native::CatiaNative::decode(
-            &standard_catpart_with_relation_expression_signature("param", parameter, &signature),
-        );
-
-        assert!(
-            native.entity_records[0]
-                .relation_expression()
-                .expect("relation expression")
-                .signature()
-                .is_none(),
-            "{parameter}"
-        );
+        assert!(signature_is_refused(parameter, &signature), "{parameter}");
     }
 }
 

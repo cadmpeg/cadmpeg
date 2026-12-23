@@ -55,18 +55,8 @@ fn vertex_roster_reference_preserves_existing_address_forms() {
 
 #[test]
 fn wide_station_fills_only_the_bounded_fallback() {
+    use crate::test_support::test_b2::b2_frame;
     use crate::wire::records::consolidated_records;
-    let frame = |class, payload: Vec<u8>| {
-        let mut bytes = vec![
-            0xb2,
-            3,
-            class,
-            u8::try_from(payload.len()).expect("short fixture frame"),
-            5,
-        ];
-        bytes.extend(payload);
-        bytes
-    };
     let resolve = |index: usize, reference: AllocationReference| match reference.encoding {
         AllocationReferenceEncoding::TaggedU24 if reference.value == 0x0012_3456 => Some(1),
         AllocationReferenceEncoding::OwnedChild => {
@@ -78,12 +68,12 @@ fn wide_station_fills_only_the_bounded_fallback() {
         _ => None,
     };
     for t in [-0.1_f64, 0.0, 0.5, 1.0, 1.1] {
-        let mut bytes = frame(0x5d, vec![0x0e, 0x56, 0x34, 0x12, 0]);
-        bytes.extend(frame(0x05, vec![0x81, 3]));
+        let mut bytes = b2_frame(0x5d, 5, &[0x0e, 0x56, 0x34, 0x12, 0]);
+        bytes.extend(b2_frame(0x05, 5, &[0x81, 3]));
         let mut incidence = vec![0x82, 9, 3, 0x80];
         incidence.extend(t.to_le_bytes());
-        bytes.extend(frame(0x06, incidence));
-        bytes.extend(frame(0x18, vec![0]));
+        bytes.extend(b2_frame(0x06, 5, &incidence));
+        bytes.extend(b2_frame(0x18, 5, &[0]));
         let records = consolidated_records(&bytes);
         assert_eq!(records.len(), 4);
         for range in [[0.0, 1.0], [1.0, 0.0]] {

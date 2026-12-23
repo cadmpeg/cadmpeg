@@ -1005,13 +1005,8 @@ fn sparse_membership_rejects_points_outside_the_candidate_pairs() {
 
 #[test]
 fn coverage_matching_fails_when_a_point_has_no_root() {
-    use cadmpeg_core::decode::DecodeArena;
-    use cadmpeg_core::decode::DecodePolicy;
     let domains = [vec![0]];
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy)
-        .expect("fixture fits the input limit");
+    catia_test_context!(ctx);
     assert!(
         MeshCoordinateRootDomains::coverage_matching(&ctx, &domains, 2, None)
             .expect("construct the mesh coordinate root domains")
@@ -1021,8 +1016,6 @@ fn coverage_matching_fails_when_a_point_has_no_root() {
 
 #[test]
 fn candidate_refinement_refuses_a_missing_coverage_matching() {
-    use cadmpeg_core::decode::DecodeArena;
-    use cadmpeg_core::decode::DecodePolicy;
     let domains = MeshCoordinateRootDomains {
         domains: rows(vec![vec![0, 1], vec![1, 2], vec![0, 2]]),
         edges: Arc::new(vec![[0, 1], [1, 2]]),
@@ -1033,10 +1026,7 @@ fn candidate_refinement_refuses_a_missing_coverage_matching() {
         point_count: 3,
     };
     let candidates = [vec![[1, 2]], vec![[1, 2], [0, 2]]];
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[0], &arena, &policy)
-        .expect("fixture fits the input limit");
+    catia_test_context!(ctx);
     assert!(domains
         .refine_candidates(&ctx, &candidates, None)
         .expect("refine the candidates")

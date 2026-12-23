@@ -112,24 +112,9 @@ fn native_a8_map_is_source_bounded_and_suppresses_consolidated_payload_markers()
 
 #[test]
 fn unresolved_a8_maps_create_no_neutral_geometry() {
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
-    let input = crate::test_support::test_container::standard_catpart_from_streams(&frame(), &[]);
-    let decoded = crate::CatiaCodec
-        .decode(&mut std::io::Cursor::new(input), &DecodeOptions::default())
-        .expect("decode unresolved sampled map");
-    let geometry = &decoded.ir().geometry;
-    assert!(geometry.curves.is_empty() && geometry.procedural_curves.is_empty());
-    assert!(geometry.surfaces.is_empty() && geometry.procedural_surfaces.is_empty());
-    assert!(geometry.edges.is_empty() && geometry.faces.is_empty());
-    assert_eq!(
-        decoded
-            .ir()
-            .native
-            .namespace_any("catia")
-            .expect("native")
-            .arenas()["sampled_parameter_maps"]
-            .len(),
-        1
+    crate::test_support::assert_decodes_without_neutral_geometry(
+        &frame(),
+        "sampled_parameter_maps",
     );
 }
 

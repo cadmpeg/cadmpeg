@@ -183,6 +183,13 @@ pub(crate) fn standard_catpart() -> Vec<u8> {
     standard_catpart_from_streams(&main_stream(), &surf_stream())
 }
 
+/// [`standard_catpart`] with `body` spliced into its outer body.
+pub(crate) fn standard_catpart_with_outer_body(body: impl IntoIterator<Item = u8>) -> Vec<u8> {
+    let mut file = standard_catpart();
+    splice_outer_body(&mut file, body);
+    file
+}
+
 pub(crate) fn standard_catpart_from_streams(main: &[u8], surf: &[u8]) -> Vec<u8> {
     // Physical stream layout, relative to the inner magic:
     //   [0..16]  inner header (magic, A, B)

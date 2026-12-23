@@ -1273,35 +1273,70 @@ mod pair_support_tests {
     }
 }
 
-#[test]
-fn endpoint_candidate_search_accepts_self_loop_edges() {
-    let edge_rows = (0..2)
+#[cfg(test)]
+fn two_self_loop_edge_rows() -> Vec<EdgeRow> {
+    (0..2)
         .map(|_| {
             assert!(EdgeRow::new(1, Vec::new(), EdgeBoundaryLayout::CompleteBoundaryRun).is_none());
             EdgeRow::new(1, vec![0, 0], EdgeBoundaryLayout::CompleteBoundaryRun)
                 .expect("admitted edge row")
         })
-        .collect::<Vec<_>>();
-    let vertex_points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
-    let candidates = [vec![[0, 0], [1, 1]], vec![[0, 0], [1, 1]]];
-    let assignments = vec![vec![MeshFaceBoundaryAssignment {
+        .collect()
+}
+
+/// A face whose one boundary is edge 0 closing on itself.
+#[cfg(test)]
+fn self_loop_face() -> MeshFaceBoundaryAssignment {
+    MeshFaceBoundaryAssignment {
         boundaries: vec![vec![MeshBoundaryEdgeCandidate {
             edge: 0,
             start: 0,
             end: 0,
             reversed: None,
         }]],
-    }]];
-    let run = |ctx: &DecodeContext<'_>| {
+    }
+}
+
+/// The one assignment of a face that runs `first` forward and `second` back.
+#[cfg(test)]
+fn two_edge_face(first: usize, second: usize) -> Vec<MeshFaceBoundaryAssignment> {
+    vec![MeshFaceBoundaryAssignment {
+        boundaries: vec![vec![
+            MeshBoundaryEdgeCandidate {
+                edge: first,
+                start: 0,
+                end: 1,
+                reversed: Some(false),
+            },
+            MeshBoundaryEdgeCandidate {
+                edge: second,
+                start: 1,
+                end: 0,
+                reversed: Some(true),
+            },
+        ]],
+    }]
+}
+
+/// Runs the standard resolver over two vertex points one unit apart.
+#[cfg(test)]
+fn resolve_on_unit_segment(
+    edge_rows: &[EdgeRow],
+    edge_candidates: &[Vec<[usize; 2]>],
+    assignments: &[Vec<MeshFaceBoundaryAssignment>],
+    port_identities: &[[u32; 2]],
+) -> Result<MeshEndpointResolve, CodecError> {
+    let vertex_points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
+    crate::test_support::with_service_context(|ctx| {
         let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
         resolve_standard_mesh_endpoint_candidates(
             ctx,
             ResolveStandardMeshEndpointCandidatesInputs {
-                edge_rows: &edge_rows,
+                edge_rows,
                 vertex_points: &vertex_points,
-                edge_candidates: &candidates,
-                assignments: assignments.clone(),
-                port_identities: &[[0, 0], [1, 1]],
+                edge_candidates,
+                assignments: assignments.to_vec(),
+                port_identities,
                 prepared_quotient: None,
                 edge_direction_evidence: None,
                 budget: &budget,
@@ -1311,30 +1346,24 @@ fn endpoint_candidate_search_accepts_self_loop_edges() {
                 priority_edges: None,
             },
         )
-    };
-    crate::test_support::with_service_context(run)
+    })
+}
+
+#[test]
+fn endpoint_candidate_search_accepts_self_loop_edges() {
+    let edge_rows = two_self_loop_edge_rows();
+    let candidates = [vec![[0, 0], [1, 1]], vec![[0, 0], [1, 1]]];
+    let assignments = vec![vec![self_loop_face()]];
+    resolve_on_unit_segment(&edge_rows, &candidates, &assignments, &[[0, 0], [1, 1]])
         .expect("resolve standard mesh endpoint candidates");
 }
 
 #[test]
 fn fixed_endpoint_pairs_accept_a_self_loop_face() {
-    let edge_rows = (0..2)
-        .map(|_| {
-            assert!(EdgeRow::new(1, Vec::new(), EdgeBoundaryLayout::CompleteBoundaryRun).is_none());
-            EdgeRow::new(1, vec![0, 0], EdgeBoundaryLayout::CompleteBoundaryRun)
-                .expect("admitted edge row")
-        })
-        .collect::<Vec<_>>();
+    let edge_rows = two_self_loop_edge_rows();
     let vertex_points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
     let candidates = [vec![[0, 0]], vec![[1, 1]]];
-    let selected = [MeshFaceBoundaryAssignment {
-        boundaries: vec![vec![MeshBoundaryEdgeCandidate {
-            edge: 0,
-            start: 0,
-            end: 0,
-            reversed: None,
-        }]],
-    }];
+    let selected = [self_loop_face()];
     let run = |ctx: &DecodeContext<'_>| {
         let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
         resolve_fixed_mesh_endpoint_pairs(
@@ -1417,50 +1446,17 @@ fn fast_singleton_path_rejects_conflicting_quotient_port_merges() {
     let row = EdgeRow::new(1, vec![0, 1], EdgeBoundaryLayout::CompleteBoundaryRun)
         .expect("admitted edge row");
     let edge_rows = [row.clone(), row.clone(), row];
-    let vertex_points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
     let edge_candidates = vec![vec![[0, 1]], vec![[0, 1]], vec![[0, 1]]];
     let port_identities = [[0, 1], [1, 2], [2, 0]];
-    let cycle = |e0: usize, e1: usize| {
-        vec![MeshFaceBoundaryAssignment {
-            boundaries: vec![vec![
-                MeshBoundaryEdgeCandidate {
-                    edge: e0,
-                    start: 0,
-                    end: 1,
-                    reversed: Some(false),
-                },
-                MeshBoundaryEdgeCandidate {
-                    edge: e1,
-                    start: 1,
-                    end: 0,
-                    reversed: Some(true),
-                },
-            ]],
-        }]
-    };
-    let assignments = vec![cycle(0, 1), cycle(1, 2), cycle(2, 0)];
+    let assignments = vec![
+        two_edge_face(0, 1),
+        two_edge_face(1, 2),
+        two_edge_face(2, 0),
+    ];
 
-    let outcome = crate::test_support::with_service_context(|ctx| {
-        let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-        resolve_standard_mesh_endpoint_candidates(
-            ctx,
-            ResolveStandardMeshEndpointCandidatesInputs {
-                edge_rows: &edge_rows,
-                vertex_points: &vertex_points,
-                edge_candidates: &edge_candidates,
-                assignments,
-                port_identities: &port_identities,
-                prepared_quotient: None,
-                edge_direction_evidence: None,
-                budget: &budget,
-                partial_solution_valid: None,
-                complete_solution_valid: None,
-                candidate_gauge: None,
-                priority_edges: None,
-            },
-        )
-    })
-    .expect("resolve conflicting singleton mesh");
+    let outcome =
+        resolve_on_unit_segment(&edge_rows, &edge_candidates, &assignments, &port_identities)
+            .expect("resolve conflicting singleton mesh");
     assert_eq!(
         outcome,
         MeshSolve::Failed(MeshCandidateFailure::Rejected(()))
@@ -1472,47 +1468,12 @@ fn fast_singleton_path_solves_consistent_quotient_mesh() {
     let row = EdgeRow::new(1, vec![0, 1], EdgeBoundaryLayout::CompleteBoundaryRun)
         .expect("admitted edge row");
     let edge_rows = [row.clone(), row];
-    let vertex_points = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
     let edge_candidates = vec![vec![[0, 1]], vec![[0, 1]]];
     let port_identities = [[0, 1], [0, 1]];
-    let face_assignment = vec![MeshFaceBoundaryAssignment {
-        boundaries: vec![vec![
-            MeshBoundaryEdgeCandidate {
-                edge: 0,
-                start: 0,
-                end: 1,
-                reversed: Some(false),
-            },
-            MeshBoundaryEdgeCandidate {
-                edge: 1,
-                start: 1,
-                end: 0,
-                reversed: Some(true),
-            },
-        ]],
-    }];
-    let assignments = vec![face_assignment.clone(), face_assignment];
+    let assignments = vec![two_edge_face(0, 1), two_edge_face(0, 1)];
 
-    let outcome = crate::test_support::with_service_context(|ctx| {
-        let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-        resolve_standard_mesh_endpoint_candidates(
-            ctx,
-            ResolveStandardMeshEndpointCandidatesInputs {
-                edge_rows: &edge_rows,
-                vertex_points: &vertex_points,
-                edge_candidates: &edge_candidates,
-                assignments,
-                port_identities: &port_identities,
-                prepared_quotient: None,
-                edge_direction_evidence: None,
-                budget: &budget,
-                partial_solution_valid: None,
-                complete_solution_valid: None,
-                candidate_gauge: None,
-                priority_edges: None,
-            },
-        )
-    })
-    .expect("resolve consistent singleton mesh");
+    let outcome =
+        resolve_on_unit_segment(&edge_rows, &edge_candidates, &assignments, &port_identities)
+            .expect("resolve consistent singleton mesh");
     assert!(matches!(outcome, MeshSolve::Solved(_)));
 }

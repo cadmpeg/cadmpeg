@@ -82,6 +82,21 @@ fn standard_nested_pipeline_aligns_detection_inspection_and_decode() {
     assert_valid(&result);
 }
 
+/// One standard topology is attached, no loss blocks the shape, and the model
+/// validates.
+#[track_caller]
+fn assert_attached_valid_topology(result: &EditableDecodeResult) {
+    assert_eq!(
+        wire::coverage_count(
+            result.report(),
+            crate::coverage::ATTACHED_STANDARD_TOPOLOGY_COUNT.as_str()
+        ),
+        1
+    );
+    assert!(!crate::test_support::blocks_shape_transfer(result.report()));
+    assert_valid(result);
+}
+
 #[test]
 fn standard_nested_pipeline_builds_a_valid_radial_topology_graph() {
     let result = decode(tetrahedron_topology_catpart());
@@ -97,15 +112,7 @@ fn standard_nested_pipeline_builds_a_valid_radial_topology_graph() {
         ),
         1
     );
-    assert_eq!(
-        wire::coverage_count(
-            result.report(),
-            crate::coverage::ATTACHED_STANDARD_TOPOLOGY_COUNT.as_str()
-        ),
-        1
-    );
-    assert!(!crate::test_support::blocks_shape_transfer(result.report()));
-    assert_valid(&result);
+    assert_attached_valid_topology(&result);
 }
 
 #[test]
@@ -141,15 +148,7 @@ fn fbb_only_pipeline_attaches_complete_boundary_topology() {
     assert_eq!(result.ir().geometry.loops.len(), 1);
     assert_eq!(result.ir().geometry.edges.len(), 4);
     assert_eq!(result.ir().geometry.coedges.len(), 4);
-    assert_eq!(
-        wire::coverage_count(
-            result.report(),
-            crate::coverage::ATTACHED_STANDARD_TOPOLOGY_COUNT.as_str()
-        ),
-        1
-    );
-    assert!(!crate::test_support::blocks_shape_transfer(result.report()));
-    assert_valid(&result);
+    assert_attached_valid_topology(&result);
 }
 
 #[test]
@@ -165,15 +164,7 @@ fn fbb_only_pipeline_solves_an_unmatched_complete_run_with_mesh_incidence() {
     assert!(result.report().geometry_transferred());
     assert_eq!(result.ir().geometry.faces.len(), 1);
     assert_eq!(result.ir().geometry.edges.len(), 4);
-    assert_eq!(
-        wire::coverage_count(
-            result.report(),
-            crate::coverage::ATTACHED_STANDARD_TOPOLOGY_COUNT.as_str()
-        ),
-        1
-    );
-    assert!(!crate::test_support::blocks_shape_transfer(result.report()));
-    assert_valid(&result);
+    assert_attached_valid_topology(&result);
 }
 
 /// Under every allowance up to the one it needs, the standard mesh search

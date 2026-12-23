@@ -2,6 +2,7 @@ use crate::solve::missing_edge::MeshFaceBoundaryAssignment;
 
 use crate::solve::missing_edge::MeshBoundaryEdgeCandidate;
 
+use super::partly_shared_point_quotient;
 use crate::solve::incidence::incidence_choice_components;
 
 use crate::solve::mesh_quotient::quotient::MeshQuotient;
@@ -119,8 +120,6 @@ fn partial_assignment_on_a_face_triangle_is_orientable() {
 
 #[test]
 fn incidence_components_group_edges_whose_choices_share_points() {
-    use std::collections::HashSet;
-    use std::sync::Arc;
     let choices = [
         vec![[0, 1], [0, 2]],
         vec![[1, 3], [2, 3]],
@@ -138,18 +137,7 @@ fn incidence_components_group_edges_whose_choices_share_points() {
             boundaries: vec![vec![use_(0), use_(1)]],
         },
     ])];
-    let quotient = MeshQuotient::new(
-        [
-            HashSet::from([0, 1]),
-            HashSet::from([0, 2]),
-            HashSet::from([1, 3]),
-            HashSet::from([3, 4]),
-            HashSet::from([6, 7]),
-            HashSet::from([6, 8]),
-        ]
-        .map(Arc::new)
-        .to_vec(),
-    );
+    let quotient = partly_shared_point_quotient();
 
     assert_eq!(
         incidence_choice_components(&choices, &edge_faces, Some(&domains), Some(&quotient))

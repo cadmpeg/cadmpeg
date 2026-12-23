@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete class-0x60 counted allocation-reference vectors.
 
+#[cfg(test)]
+use crate::native::test_only::require_ordered_records;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
@@ -128,23 +130,13 @@ pub(super) fn records(
 pub(super) fn validate(
     records: &[CatiaConsolidatedClass60Record],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    for (index, record) in records.iter().enumerate() {
-        let source_order_valid = index == 0
-            || (
-                records[index - 1].source_index,
-                records[index - 1].source_offset,
-            ) < (record.source_index, record.source_offset);
-        if record.id != format!("catia:consolidated:class60-record#{index}")
-            || !valid_payload(&record.frame.payload, &record.references)
-            || !source_order_valid
-        {
-            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                "class-0x60 record `{}` has an invalid counted reference vector",
-                record.id
-            )));
-        }
-    }
-    Ok(())
+    require_ordered_records(
+        records,
+        "consolidated:class60-record",
+        |record| (&record.id, (record.source_index, record.source_offset)),
+        |record| !valid_payload(&record.frame.payload, &record.references),
+        |id| format!("class-0x60 record `{id}` has an invalid counted reference vector"),
+    )
 }
 
 #[cfg(test)]

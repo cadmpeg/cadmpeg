@@ -185,18 +185,9 @@ mod tests {
             .expect("control record");
         let arena_name = "consolidated_class5b5c_records";
         let json_len = json::to_vec(record).expect("control JSON").len();
-        let limit = u64::try_from(json_len - 1).expect("small JSON");
-        let refused = crate::test_support::with_retained_limit(limit, |ctx| {
-            let mut namespace = cadmpeg_ir::NativeNamespace::default();
-            namespace.set_arena(ctx, arena_name, std::slice::from_ref(record))
-        });
-        let error = refused.expect_err("record exceeds retained-byte limit");
-        assert!(error.to_string().contains("RetainedBytes"), "{error}");
+        crate::test_support::assert_retained_limit_refuses(arena_name, record, json_len);
         crate::test_support::with_service_context(|ctx| {
-            let mut namespace = cadmpeg_ir::NativeNamespace::default();
-            namespace
-                .set_arena(ctx, arena_name, std::slice::from_ref(record))
-                .expect("store the native arena");
+            crate::test_support::store_record(ctx, arena_name, record);
         });
     }
     #[test]

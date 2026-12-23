@@ -3,6 +3,7 @@
 
 #![allow(clippy::doc_markdown)]
 
+use super::decode_and_load;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::wire;
 
@@ -16,6 +17,11 @@ use crate::test_support::test_object_graph::{
     standard_catpart_with_nested_design_objects, value_block_stream, SeparatorField,
 };
 use crate::CatiaCodec;
+
+/// A bare `V5_CFV2` container that holds `stream`.
+fn inner_container(stream: &[u8]) -> Vec<u8> {
+    [b"V5_CFV2\0".as_slice(), &[0; 8], stream].concat()
+}
 
 fn parallel_table() -> crate::native::CatiaDesignParallelReferenceTable {
     crate::native::CatiaDesignParallelReferenceTable::new(
@@ -41,32 +47,17 @@ fn design_parallel_table_borrowed_wire_preserves_json_bytes() {
 
 #[test]
 fn design_parallel_table_retained_limit_refuses_json_record() {
-    #[derive(serde::Serialize)]
-    struct Record<'a> {
-        id: &'static str,
-        #[serde(flatten)]
-        table: &'a crate::native::CatiaDesignParallelReferenceTable,
-    }
     let table = parallel_table();
 
-    let record = Record {
+    let record = crate::test_support::IdentifiedRecord {
         id: "catia:test:parallel-table#0",
-        table: &table,
+        value: &table,
     };
     let arena_name = "parallel_tables";
     let json_len = json::to_vec(&record).expect("table JSON").len();
-    let limit = u64::try_from(json_len - 1).expect("small JSON");
-    let refused = crate::test_support::with_retained_limit(limit, |ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace.set_arena(ctx, arena_name, std::slice::from_ref(&record))
-    });
-    let error = refused.expect_err("record exceeds retained-byte limit");
-    assert!(error.to_string().contains("RetainedBytes"), "{error}");
+    crate::test_support::assert_retained_limit_refuses(arena_name, &record, json_len);
     crate::test_support::with_service_context(|ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace
-            .set_arena(ctx, arena_name, std::slice::from_ref(&record))
-            .expect("store the native arena");
+        crate::test_support::store_record(ctx, arena_name, &record);
     });
 }
 
@@ -95,32 +86,17 @@ fn design_reference_cell_borrowed_wire_preserves_json_bytes() {
 
 #[test]
 fn design_reference_cell_retained_limit_refuses_json_record() {
-    #[derive(serde::Serialize)]
-    struct Record<'a> {
-        id: &'static str,
-        #[serde(flatten)]
-        cell: &'a crate::native::CatiaDesignReferenceCell,
-    }
     let cell = design_reference_cell();
 
-    let record = Record {
+    let record = crate::test_support::IdentifiedRecord {
         id: "catia:test:reference-cell#0",
-        cell: &cell,
+        value: &cell,
     };
     let arena_name = "design_reference_cells";
     let json_len = json::to_vec(&record).expect("cell JSON").len();
-    let limit = u64::try_from(json_len - 1).expect("small JSON");
-    let refused = crate::test_support::with_retained_limit(limit, |ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace.set_arena(ctx, arena_name, std::slice::from_ref(&record))
-    });
-    let error = refused.expect_err("record exceeds retained-byte limit");
-    assert!(error.to_string().contains("RetainedBytes"), "{error}");
+    crate::test_support::assert_retained_limit_refuses(arena_name, &record, json_len);
     crate::test_support::with_service_context(|ctx| {
-        let mut namespace = cadmpeg_ir::NativeNamespace::default();
-        namespace
-            .set_arena(ctx, arena_name, std::slice::from_ref(&record))
-            .expect("store the native arena");
+        crate::test_support::store_record(ctx, arena_name, &record);
     });
 }
 
@@ -262,7 +238,7 @@ fn native_design_objects_preserve_storage_relations_before_payload_relations() {
         SeparatorField::new(0x04, 0xa5, 1, 5, None).with_payload(&[0xfe]),
         SeparatorField::new(0x04, 0xa6, 3, 6, None).with_payload(&[0xfe]),
     ]);
-    let bytes = [b"V5_CFV2\0".as_slice(), &[0; 8], bytes.as_slice()].concat();
+    let bytes = inner_container(&bytes);
     let native = crate::native::CatiaNative::decode(&bytes);
     let graph = &native.object_graphs[0];
     let decoded = CatiaCodec
@@ -322,18 +298,7 @@ fn native_design_objects_preserve_relations_to_unowned_fields() {
         object_graph_record(&[0x04, 0x01, 0xe5, 0xff, 0xff, 0xff, 0xe4], &[0xfe]).into(),
     ];
     let bytes = sequential_entity_backed_object_graph(&records);
-    let bytes = [b"V5_CFV2\0".as_slice(), &[0; 8], bytes.as_slice()].concat();
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
-        .expect("decode relation to unowned field");
-    let native = crate::native::CatiaNative::load(
-        decoded
-            .ir()
-            .native
-            .namespace_any("catia")
-            .expect("namespace"),
-    )
-    .expect("load relation to unowned field");
+    let (decoded, native) = decode_and_load(inner_container(&bytes));
     let graph = &native.object_graphs[0];
 
     assert_eq!(native.design_objects.len(), 1);
@@ -365,18 +330,7 @@ fn native_design_objects_preserve_relations_to_unowned_fields() {
 fn native_design_objects_preserve_reflexive_field_relations() {
     let records = [SeparatorField::new(0x04, 0xa3, 1, 3, None).with_payload(&[0x81, 0x82, 0xfe])];
     let bytes = sequential_entity_backed_object_graph(&records);
-    let bytes = [b"V5_CFV2\0".as_slice(), &[0; 8], bytes.as_slice()].concat();
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
-        .expect("decode reflexive field relation");
-    let native = crate::native::CatiaNative::load(
-        decoded
-            .ir()
-            .native
-            .namespace_any("catia")
-            .expect("namespace"),
-    )
-    .expect("load reflexive field relation");
+    let (decoded, native) = decode_and_load(inner_container(&bytes));
     let field = &native.object_graphs[0].records[0];
 
     assert_eq!(
@@ -586,7 +540,7 @@ fn null_storage_roles_are_not_unresolved_storage_links() {
         "BaseFeature",
     ]));
 
-    let bytes = [b"V5_CFV2\0".as_slice(), &[0; 8], bytes.as_slice()].concat();
+    let bytes = inner_container(&bytes);
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode null storage role");
@@ -885,20 +839,7 @@ fn native_design_objects_follow_first_field_order() {
 
 #[test]
 fn decode_links_design_objects_through_their_owner_record_group() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_nested_design_objects()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode nested design objects");
-    let native = crate::native::CatiaNative::load(
-        decoded
-            .ir()
-            .native
-            .namespace_any("catia")
-            .expect("CATIA namespace"),
-    )
-    .expect("load CATIA native records");
+    let (decoded, native) = decode_and_load(standard_catpart_with_nested_design_objects());
 
     assert_eq!(native.design_objects.len(), 2);
     assert_eq!(native.design_objects[0].owner_entity_id, 2);

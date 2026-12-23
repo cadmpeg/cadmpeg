@@ -8,6 +8,37 @@ use super::{
     visit_duplicate_face_assignments, DuplicateFaceAssignmentVisit, HashSet, MeshEdgeRun,
 };
 
+/// One forward occurrence of `edge` on `face`.
+fn occurrence(edge: usize, face: usize) -> MeshEdgeRun {
+    MeshEdgeRun {
+        edge,
+        face,
+        cycle: 0,
+        start: 0,
+        segment_count: 1,
+        reversed: false,
+    }
+}
+
+#[track_caller]
+fn bound_port_pairs(ports: &[[u32; 2]], candidates: &[Vec<[usize; 2]>]) -> Option<Vec<[usize; 2]>> {
+    crate::test_support::with_service_context(|ctx| {
+        bind_edge_port_candidates(ctx, ports, candidates)
+    })
+    .expect("bind the edge port candidates")
+}
+
+#[track_caller]
+fn unique_port_pairs(
+    ports: &[[u32; 2]],
+    candidates: &[Vec<[usize; 2]>],
+) -> Option<Vec<[usize; 2]>> {
+    crate::test_support::with_service_context(|ctx| {
+        unique_mesh_edge_port_candidate_pairs(ctx, ports, candidates)
+    })
+    .expect("compute the unique mesh edge port candidate pairs")
+}
+
 #[test]
 fn duplicate_face_assignment_visitor_reports_the_bound() {
     let serialized = [[0, 0], [0, 0]];
@@ -56,18 +87,16 @@ fn one_admitted_alternate_does_not_force_a_second_face() {
 #[test]
 fn exact_mesh_occurrences_complete_duplicate_face_slot() {
     catia_test_context!(ctx);
-    let run = |edge, face| MeshEdgeRun {
-        edge,
-        face,
-        cycle: 0,
-        start: 0,
-        segment_count: 1,
-        reversed: false,
-    };
     let faces = resolve_edge_faces_from_runs(
         &ctx,
         &[[1, 1], [2, 2], [3, 4]],
-        &[run(0, 1), run(0, 5), run(1, 2), run(2, 3), run(2, 4)],
+        &[
+            occurrence(0, 1),
+            occurrence(0, 5),
+            occurrence(1, 2),
+            occurrence(2, 3),
+            occurrence(2, 4),
+        ],
     )
     .expect("resolve edge faces from runs")
     .expect("consistent exact face occurrences");
@@ -78,16 +107,8 @@ fn exact_mesh_occurrences_complete_duplicate_face_slot() {
 #[test]
 fn one_mesh_occurrence_keeps_duplicate_face_slot_unresolved() {
     catia_test_context!(ctx);
-    let run = MeshEdgeRun {
-        edge: 0,
-        face: 1,
-        cycle: 0,
-        start: 0,
-        segment_count: 1,
-        reversed: false,
-    };
 
-    let faces = resolve_edge_faces_from_runs(&ctx, &[[1, 1]], &[run])
+    let faces = resolve_edge_faces_from_runs(&ctx, &[[1, 1]], &[occurrence(0, 1)])
         .expect("resolve edge faces from runs")
         .expect("a single occurrence does not conflict with the serialized wildcard");
 
@@ -97,18 +118,14 @@ fn one_mesh_occurrence_keeps_duplicate_face_slot_unresolved() {
 #[test]
 fn ambiguous_mesh_occurrences_defer_duplicate_face_slot() {
     catia_test_context!(ctx);
-    let run = |face| MeshEdgeRun {
-        edge: 0,
-        face,
-        cycle: 0,
-        start: 0,
-        segment_count: 1,
-        reversed: false,
-    };
 
-    let faces = resolve_edge_faces_from_runs(&ctx, &[[1, 1]], &[run(1), run(5), run(6)])
-        .expect("resolve edge faces from runs")
-        .expect("ambiguous occurrences remain a deferred face domain");
+    let faces = resolve_edge_faces_from_runs(
+        &ctx,
+        &[[1, 1]],
+        &[occurrence(0, 1), occurrence(0, 5), occurrence(0, 6)],
+    )
+    .expect("resolve edge faces from runs")
+    .expect("ambiguous occurrences remain a deferred face domain");
 
     assert_eq!(faces, vec![[1, 1]]);
 }
@@ -131,12 +148,7 @@ fn native_edge_identities_bind_ambiguous_coordinate_pairs() {
     let ports = [[10, 11], [12, 13], [10, 12], [11, 13]];
     let candidates = [vec![[0, 1]], vec![[2, 3]], vec![[0, 2]], vec![[1, 3]]];
     assert_eq!(
-        crate::test_support::with_service_context(|ctx| bind_edge_port_candidates(
-            ctx,
-            &ports,
-            &candidates
-        ))
-        .expect("bind the edge port candidates"),
+        bound_port_pairs(&ports, &candidates),
         Some(vec![[0, 1], [2, 3], [0, 2], [1, 3]])
     );
 }
@@ -147,12 +159,7 @@ fn mesh_edge_ports_allow_one_coordinate_row_at_multiple_ports() {
     let candidates = [vec![[0, 1]], vec![[0, 2]]];
 
     assert_eq!(
-        crate::test_support::with_service_context(|ctx| unique_mesh_edge_port_candidate_pairs(
-            ctx,
-            &ports,
-            &candidates
-        ))
-        .expect("compute the unique mesh edge port candidate pairs"),
+        unique_port_pairs(&ports, &candidates),
         Some(vec![[0, 1], [0, 2]])
     );
 }
@@ -162,15 +169,7 @@ fn mesh_edge_ports_reject_multiple_unordered_assignments() {
     let ports = [[10, 11]];
     let candidates = [vec![[0, 1], [0, 2]]];
 
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| unique_mesh_edge_port_candidate_pairs(
-            ctx,
-            &ports,
-            &candidates
-        ))
-        .expect("compute the unique mesh edge port candidate pairs"),
-        None
-    );
+    assert_eq!(unique_port_pairs(&ports, &candidates), None);
 }
 
 #[test]
@@ -179,12 +178,7 @@ fn mesh_edge_ports_resolve_shared_port_without_point_bijection() {
     let candidates = [vec![[0, 1]], vec![[0, 2]], vec![[1, 3]]];
 
     assert_eq!(
-        crate::test_support::with_service_context(|ctx| unique_mesh_edge_port_candidate_pairs(
-            ctx,
-            &ports,
-            &candidates
-        ))
-        .expect("compute the unique mesh edge port candidate pairs"),
+        unique_port_pairs(&ports, &candidates),
         Some(vec![[0, 1], [0, 2], [1, 3]])
     );
 }
@@ -238,44 +232,15 @@ fn deferred_mesh_edge_port_components_leave_all_connected_rows_unresolved() {
 fn native_edge_identities_reject_multiple_coordinate_bijections() {
     let ports = [[10, 11]];
     let candidates = [vec![[0, 1], [2, 3]]];
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| bind_edge_port_candidates(
-            ctx,
-            &ports,
-            &candidates
-        ))
-        .expect("bind the edge port candidates"),
-        None
-    );
+    assert_eq!(bound_port_pairs(&ports, &candidates), None);
 }
 
 #[test]
 fn native_edge_identities_preserve_endpoint_equality() {
+    assert_eq!(bound_port_pairs(&[[10, 11]], &[vec![[0, 0]]]), None);
+    assert_eq!(bound_port_pairs(&[[10, 10]], &[vec![[0, 1]]]), None);
     assert_eq!(
-        crate::test_support::with_service_context(|ctx| bind_edge_port_candidates(
-            ctx,
-            &[[10, 11]],
-            &[vec![[0, 0]]]
-        ))
-        .expect("bind the edge port candidates"),
-        None
-    );
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| bind_edge_port_candidates(
-            ctx,
-            &[[10, 10]],
-            &[vec![[0, 1]]]
-        ))
-        .expect("bind the edge port candidates"),
-        None
-    );
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| bind_edge_port_candidates(
-            ctx,
-            &[[10, 10]],
-            &[vec![[0, 0]]]
-        ))
-        .expect("bind the edge port candidates"),
+        bound_port_pairs(&[[10, 10]], &[vec![[0, 0]]]),
         Some(vec![[0, 0]])
     );
 }

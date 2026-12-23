@@ -292,29 +292,18 @@ fn compact_entity(
     let entity_id = pair.id;
     pair.record = format!("entity-{entity_id}");
     crate::native::entity_record::CatiaEntityRecord {
-        id: pair.record.clone(),
         object_graph: object.parent.clone(),
-        object_record: object.id.clone(),
-        ordinal: 0,
-        byte_offset: 0,
-        lead: 0,
-        body: crate::native::entity_record::CatiaEntityRecordBody::empty_nested(),
-        definition_schema_selections: Vec::new(),
         compact_class: Some(crate::native::feature_tree::CatiaCompactClass {
             token: crate::native::feature_tree::CatiaFieldToken::Tag(0x40),
             ordinal: 12,
             entry: "class-entry".to_string(),
             name: class.to_string(),
         }),
-        entity_id,
-        value_schema_selections: Vec::new(),
-        range_interval: None,
-        object_production: None,
-        value_production: None,
-        reference_signature: None,
-        suffix: None,
-        suffix_schema_selection: None,
-        cached_value_views: crate::native::entity_record::CachedValueViews::default(),
+        ..crate::test_support::test_object_graph::bare_entity_record(
+            &pair.record,
+            &object.id,
+            entity_id,
+        )
     }
 }
 

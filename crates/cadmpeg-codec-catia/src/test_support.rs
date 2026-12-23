@@ -52,6 +52,26 @@ pub(crate) fn decode_catpart_as(
     decode_catpart(bytes)
 }
 
+/// Asserts each named coverage count of `report`.
+#[track_caller]
+pub(crate) fn assert_coverage_counts(report: &impl serde::Serialize, expected: &[(&str, usize)]) {
+    for &(key, count) in expected {
+        assert_eq!(
+            cadmpeg_test_support::wire::coverage_count(report, key),
+            count,
+            "{key}"
+        );
+    }
+}
+
+/// Loads the CATIA native namespace that `decoded` stored.
+#[track_caller]
+pub(crate) fn load_native(decoded: &cadmpeg_ir::codec::DecodeResult) -> crate::native::CatiaNative {
+    let namespace = decoded.ir().native.namespace_any("catia");
+    crate::native::CatiaNative::load(namespace.expect("CATIA native namespace"))
+        .expect("load CATIA native records")
+}
+
 /// Store `native`, assert that loading gives it back, and return the namespace.
 #[track_caller]
 pub(crate) fn assert_native_round_trip(
@@ -76,6 +96,64 @@ pub(crate) fn assert_native_load_refuses(native: &crate::native::CatiaNative) {
         .store(&mut namespace)
         .expect("store CATIA native records for load validation");
     assert!(crate::native::CatiaNative::load(&namespace).is_err());
+}
+
+/// A record that stores as a native arena entry: `value`'s fields under an id.
+#[derive(serde::Serialize)]
+pub(crate) struct IdentifiedRecord<'a, T> {
+    pub(crate) id: &'static str,
+    #[serde(flatten)]
+    pub(crate) value: &'a T,
+}
+
+/// Asserts that storing `record` into `arena_name` refuses a retained-byte
+/// limit one byte below `json_len`.
+#[track_caller]
+pub(crate) fn assert_retained_limit_refuses<T: serde::Serialize>(
+    arena_name: &str,
+    record: &T,
+    json_len: usize,
+) {
+    let limit = u64::try_from(json_len - 1).expect("small JSON");
+    let refused = with_retained_limit(limit, |ctx| {
+        let mut namespace = cadmpeg_ir::NativeNamespace::default();
+        namespace.set_arena(ctx, arena_name, std::slice::from_ref(record))
+    });
+    let error = refused.expect_err("record exceeds retained-byte limit");
+    assert!(error.to_string().contains("RetainedBytes"), "{error}");
+}
+
+/// Stores `record` as the only entry of `arena_name` under `ctx`.
+#[track_caller]
+pub(crate) fn store_record<T: serde::Serialize>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    arena_name: &str,
+    record: &T,
+) {
+    cadmpeg_ir::NativeNamespace::default()
+        .set_arena(ctx, arena_name, std::slice::from_ref(record))
+        .expect("store the native arena");
+}
+
+/// Decodes a standard part with the main stream `stream` and checks that it
+/// keeps one record in `arena` and builds no neutral curve, surface or topology.
+#[track_caller]
+pub(crate) fn assert_decodes_without_neutral_geometry(stream: &[u8], arena: &str) {
+    let decoded = decode_catpart(test_container::standard_catpart_from_streams(stream, &[]));
+    let geometry = &decoded.ir().geometry;
+    assert!(geometry.curves.is_empty() && geometry.procedural_curves.is_empty());
+    assert!(geometry.surfaces.is_empty() && geometry.procedural_surfaces.is_empty());
+    assert!(geometry.edges.is_empty() && geometry.faces.is_empty());
+    assert_eq!(
+        decoded
+            .ir()
+            .native
+            .namespace_any("catia")
+            .expect("native namespace")
+            .arenas()[arena]
+            .len(),
+        1
+    );
 }
 
 /// Asserts that the neutral model validates.
@@ -115,6 +193,27 @@ pub(crate) fn with_service_context<T>(
     )
     .expect("build the decode context");
     run(&ctx)
+}
+
+/// Three filler bytes, then two copies of `frame` that each have their own
+/// bounded source. Returns the bytes, the offset of the second copy, and the
+/// records.
+pub(crate) fn two_bounded_frame_sources(
+    frame: &[u8],
+) -> (
+    Vec<u8>,
+    usize,
+    Vec<crate::wire::records::ConsolidatedRecord>,
+) {
+    let mut bytes = vec![0xff; 3];
+    bytes.extend_from_slice(frame);
+    let second = bytes.len();
+    bytes.extend_from_slice(frame);
+    let records = crate::wire::records::consolidated_records_in_range_sources(
+        &bytes,
+        [Some(3..second), Some(second..bytes.len())],
+    );
+    (bytes, second, records)
 }
 
 /// A fresh standard topology search budget, as the standard route creates one
