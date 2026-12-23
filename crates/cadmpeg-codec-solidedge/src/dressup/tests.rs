@@ -1138,3 +1138,60 @@ fn a_chamfer_of_four_edges_states_four_picks() {
             .all(|finding| finding.severity < cadmpeg_ir::report::Severity::Error));
     }
 }
+
+#[test]
+fn round_of_a_spline_edge_states_the_edge() {
+    let result = decode(dressup_document(
+        ROUND,
+        None,
+        &[
+            (
+                72,
+                Dress::Spline {
+                    poles: &[[0.0, 0.0, 0.0], [0.01, 0.01, 0.0], [0.02, 0.0, 0.0]],
+                    knots: &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                },
+            ),
+            (104, Dress::Value(Slot::Double(1.0))),
+            (136, Dress::Value(Slot::Dim(0.002))),
+        ],
+    ));
+    let FilletSet::Edges { edges, .. } = &fillet(&result).sets[0] else {
+        panic!("expected an edge set");
+    };
+    let Picks::Named(picks) = &edges.picks else {
+        panic!("expected a named selection");
+    };
+    let [pick] = picks.as_slice() else {
+        panic!("expected one pick");
+    };
+    let [start, end] = pick.witness.as_ref().unwrap().endpoints.unwrap();
+    assert!(near(start.get().x, 0.0) && near(end.get().x, 20.0));
+    let found = codes(&result);
+    assert!(!found.contains(&"feature.selection-unread".to_owned()));
+    assert!(!found.contains(&"feature.round-radius-assumed".to_owned()));
+}
+
+#[test]
+fn round_with_a_double_object_in_a_radius_slot_states_the_radius_and_the_assumption() {
+    let result = round_with(&[Slot::Dim(0.002), Slot::Double(0.003)], &[1.0, 1.0]);
+    let fillet = fillet(&result);
+    assert!(near(radius(&fillet.sets[0]), 2.0));
+    assert!(near(radius(&fillet.sets[1]), 3.0));
+    let found = codes(&result);
+    let assumed = found
+        .iter()
+        .filter(|code| *code == "feature.round-radius-assumed");
+    assert_eq!(assumed.count(), 1);
+}
+
+#[test]
+fn round_with_a_double_object_that_is_no_length_stays_unresolved() {
+    for value in [0.0, -0.002, f64::NAN] {
+        let result = round_with(&[Slot::Double(value)], &[1.0]);
+        assert!(unresolved(&result, OperationFamily::Fillet));
+        let found = codes(&result);
+        assert!(found.contains(&"feature.dressup-unread".to_owned()));
+        assert!(!found.contains(&"feature.round-radius-assumed".to_owned()));
+    }
+}
