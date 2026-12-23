@@ -1390,6 +1390,44 @@ fn a_through_all_hole_that_keeps_its_hole_depth_is_not_bounded_by_it() {
     assert!(extent_lost(&both));
 }
 
+/// A hole that keeps its depth in a `HoleDepth`, with one face operand that is
+/// no start face and the role-0x5 member 101, which is a whole body or not.
+#[test]
+fn a_control_one_hole_whose_extent_group_holds_a_whole_body_is_through_all() {
+    let build = |control: u8, saved: bool, whole_body: bool| {
+        let mut document = document(DesignHoleExtent {
+            extent_control: Some(control),
+            saved_non_distance_depth: saved.then(|| located(FiniteReal::new(1.0).unwrap())),
+            ..extent()
+        })
+        .groups([group(8, 100, &[101], DesignOperandRole::ROLE_0X5)]);
+        if whole_body {
+            document
+                .records
+                .design_body_recipe_operands
+                .push(body_recipe(101, 8, &[7]));
+        }
+        document.stated()
+    };
+    let through = build(1, false, true);
+    assert_eq!(hole(&through).extent, Some(Limit::ThroughAll));
+    assert!(through.noted(F3dLossCode::HoleThroughAllAssumed));
+    assert!(!extent_lost(&through), "{:?}", through.losses);
+
+    for (saved, whole_body) in [(false, false), (true, true)] {
+        let unproven = build(1, saved, whole_body);
+        assert_eq!(hole(&unproven).extent, Some(Limit::Unread));
+        assert!(extent_lost(&unproven));
+        assert!(!unproven.noted(F3dLossCode::HoleThroughAllAssumed));
+    }
+
+    for whole_body in [false, true] {
+        let distance = build(0, false, whole_body);
+        assert!(matches!(hole(&distance).extent, Some(Limit::Amount(_))));
+        assert!(!distance.noted(F3dLossCode::HoleThroughAllAssumed));
+    }
+}
+
 /// A control-1 hole whose face operands can name an extent face states no
 /// extent of its own kind: it stays unread under a named loss.
 #[test]

@@ -354,6 +354,7 @@ fn parameters_with_scalars_and_records(
             .collect(),
         stated: stated.iter().copied().collect(),
         named: std::collections::HashMap::new(),
+        numbered: std::collections::HashSet::new(),
     };
     let mut decoded = decoded;
     for (feature, name, scalar) in named {
