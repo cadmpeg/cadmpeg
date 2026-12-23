@@ -758,6 +758,72 @@ pub(crate) fn synthetic_helix_surface_smbh(circular: bool) -> Vec<u8> {
     bytes
 }
 
+/// A revision-gated `ortho_spl_sur` on a plane whose reference curve is an
+/// inline `helix_int_cur` without a cache.
+pub(crate) fn synthetic_helix_taper_spl_sur_smbh() -> Vec<u8> {
+    let mut bytes = synthetic_mixed_smbh();
+    let start = asm_header::record_stream_start(&bytes).unwrap();
+    let limit = asm_header::solved_record_limit(&bytes).unwrap();
+    let records = cadmpeg_asm::test_support::sab::frame(
+        &bytes,
+        start,
+        limit,
+        cadmpeg_asm::kernel_header::RefWidth::Eight,
+    )
+    .unwrap();
+    let old = &records[9];
+
+    let mut surface = Vec::new();
+    t_subident(&mut surface, "spline");
+    t_ident(&mut surface, "surface");
+    t_ref(&mut surface, -1);
+    t_long(&mut surface, -1);
+    t_ref(&mut surface, -1);
+    surface.push(0x0f);
+    t_ident(&mut surface, "ortho_spl_sur");
+    t_long(&mut surface, 22_601);
+    t_ident(&mut surface, "plane");
+    t_pos(&mut surface, [1.0, -2.0, 3.0]);
+    t_vec(&mut surface, [0.0, 0.0, 1.0]);
+    t_vec(&mut surface, [1.0, 0.0, 0.0]);
+    surface.push(0x0b);
+    surface.extend_from_slice(&[0x0b; 4]);
+
+    t_ident(&mut surface, "intcurve");
+    surface.push(0x0b);
+    surface.push(0x0f);
+    t_ident(&mut surface, "helix_int_cur");
+    t_long(&mut surface, 22_601);
+    for angle in [0.0, 6.0] {
+        surface.push(0x0a);
+        t_dbl(&mut surface, angle);
+    }
+    t_pos(&mut surface, [1.0, 2.0, 3.0]);
+    t_vec(&mut surface, [2.0, 0.0, 0.0]);
+    t_vec(&mut surface, [0.0, 2.0, 0.0]);
+    t_vec(&mut surface, [0.0, 0.0, 4.0]);
+    t_dbl(&mut surface, 0.0);
+    t_vec(&mut surface, [0.0, 0.0, 1.0]);
+    for sentinel in ["null_surface", "null_surface", "nullbs", "nullbs"] {
+        t_ident(&mut surface, sentinel);
+    }
+    surface.push(0x10);
+
+    for endpoint in [0.5, 1.0] {
+        surface.push(0x0a);
+        t_dbl(&mut surface, endpoint);
+    }
+    surface.extend_from_slice(&generated_pcurve_block());
+    t_dbl(&mut surface, 1.0);
+    append_revision_surface_tail_head(&mut surface, 0, 0.002);
+    append_revision_surface_tail_discontinuities(&mut surface);
+    surface.push(0x0a);
+    surface.push(0x10);
+    t_end(&mut surface);
+    bytes.splice(old.offset..old.offset + old.len, surface);
+    bytes
+}
+
 pub(crate) fn synthetic_minimal_deformable_surface_smbh() -> Vec<u8> {
     let mut bytes = synthetic_mixed_smbh();
     let start = asm_header::record_stream_start(&bytes).unwrap();
