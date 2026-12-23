@@ -364,7 +364,7 @@ impl<'ir> Writer<'ir> {
     ) -> usize {
         // Every body of a batch may run at once, a large one beside others.
         const IN_FLIGHT: u64 = 256 << 20;
-        const FACE_WEIGHT: u64 = 64 << 10;
+        const FACE_WEIGHT: u64 = 32 << 10;
         let mut jobs = Vec::new();
         let mut face_count = 0;
         if workers <= 1 || bodies.len() < 4 {

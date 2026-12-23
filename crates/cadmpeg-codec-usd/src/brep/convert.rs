@@ -2307,29 +2307,30 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
         valid: brep.valid,
         ..Brep::default()
     };
-    let mut degenerate = Vec::new();
-    for (index, edge) in brep.edges.iter().enumerate() {
+    let convert_edge = |index: usize| -> Result<(EdgeRecord, NurbsCurveRecord<3>, bool), String> {
+        let edge = &brep.edges[index];
         let Some(curve) = edge.curve else {
             let [start, end] = edge.vertices;
             let position = (start == end)
                 .then(|| brep.vertices.get(start).copied())
                 .flatten()
                 .ok_or_else(|| format!("edge {index} has no curve"))?;
-            out.nurbs_curves.push(NurbsCurveRecord {
-                order: 2,
-                points: vec![position, position],
-                weights: vec![1.0, 1.0],
-                knots: vec![0.0, 0.0, 1.0, 1.0],
-                form: Form::Open,
-            });
-            out.edges.push(EdgeRecord {
-                curve: Some((Catalog::Nurbs, index)),
-                range: [0.0, 1.0],
-                same_sense: true,
-                ..edge.clone()
-            });
-            degenerate.push(index);
-            continue;
+            return Ok((
+                EdgeRecord {
+                    curve: Some((Catalog::Nurbs, index)),
+                    range: [0.0, 1.0],
+                    same_sense: true,
+                    ..edge.clone()
+                },
+                NurbsCurveRecord {
+                    order: 2,
+                    points: vec![position, position],
+                    weights: vec![1.0, 1.0],
+                    knots: vec![0.0, 0.0, 1.0, 1.0],
+                    form: Form::Open,
+                },
+                true,
+            ));
         };
         let [start, end] = edge.range;
         let (mut record, map) = curve_nurbs(brep, curve, start, end)?;
@@ -2353,13 +2354,33 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
         written.curve = Some((Catalog::Nurbs, index));
         written.range = range;
         written.same_sense = true;
+        Ok((written, record, false))
+    };
+    let mut degenerate = Vec::new();
+    let edge_results: Vec<_> = if brep.edges.len() >= 256 {
+        let Ordered { serial, parallel } = Schedule::default().ordered(
+            brep.edges.len(),
+            convert_edge,
+            || Some(()),
+            |(), at| convert_edge(at),
+        );
+        serial.into_iter().chain(parallel).collect()
+    } else {
+        (0..brep.edges.len()).map(convert_edge).collect()
+    };
+    for (index, item) in edge_results.into_iter().enumerate() {
+        let (written, record, is_degenerate) = item?;
         out.edges.push(written);
         out.nurbs_curves.push(record);
+        if is_degenerate {
+            degenerate.push(index);
+        }
     }
     let tolerance = trace_tolerance(&out);
     let mut maps = Vec::new();
     let mut turns = vec![[0.0; 2]; brep.oriented_edges.len()];
-    for (index, face) in brep.faces.iter().enumerate() {
+    let convert_face = |index: usize| {
+        let face = &brep.faces[index];
         let (surface, joined) = match face.surface {
             (Catalog::Nurbs, surface) => (
                 Surface {
@@ -2380,19 +2401,34 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
                 analytic_surface(brep, index, record, &out, tolerance)?
             }
         };
-        for (oriented, shift) in joined {
-            if let Some(slot) = turns.get_mut(oriented) {
-                *slot = shift;
-            }
-        }
         if !surface.record.points.iter().all(|point| finite(*point)) {
             return Err(format!("the surface of face {index} is not finite"));
         }
         let mut written = face.clone();
         written.surface = (Catalog::Nurbs, index);
+        Ok((written, surface, face.surface, joined))
+    };
+    let face_results: Vec<_> = if brep.faces.len() >= 128 {
+        let Ordered { serial, parallel } = Schedule::default().ordered(
+            brep.faces.len(),
+            convert_face,
+            || Some(()),
+            |(), at| convert_face(at),
+        );
+        serial.into_iter().chain(parallel).collect()
+    } else {
+        (0..brep.faces.len()).map(convert_face).collect()
+    };
+    for item in face_results {
+        let (written, surface, orig_surface, joined) = item?;
+        for (oriented, shift) in joined {
+            if let Some(slot) = turns.get_mut(oriented) {
+                *slot = shift;
+            }
+        }
         out.faces.push(written);
         out.nurbs_surfaces.push(surface.record);
-        maps.push((face.surface, surface.maps));
+        maps.push((orig_surface, surface.maps));
     }
     let mut pcurves = Vec::new();
     let mut trimmed = true;
