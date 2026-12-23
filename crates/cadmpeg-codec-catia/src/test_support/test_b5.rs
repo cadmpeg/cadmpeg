@@ -100,13 +100,6 @@ pub(crate) fn finite_lane(values: &[f64]) -> Vec<cadmpeg_ir::scalar::FiniteReal>
     values.iter().copied().map(finite).collect()
 }
 
-/// Admit a finite fixture array.
-pub(crate) fn finite_array<const N: usize>(
-    values: [f64; N],
-) -> [cadmpeg_ir::scalar::FiniteReal; N] {
-    values.map(finite)
-}
-
 /// Admit finite fixture coordinates.
 pub(crate) fn finite_vector<const N: usize>(
     values: [f64; N],

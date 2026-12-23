@@ -22,15 +22,6 @@ pub(crate) fn compact(view: &mut View<'_>) -> Option<u32> {
     }
 }
 
-/// Reads a packed schema-catalog ordinal.
-pub(crate) fn schema(view: &mut View<'_>) -> Option<u32> {
-    match view.u8()? {
-        0x32 => view.u32_le()?.checked_sub(1),
-        code @ 0x34..=0xff => Some(u32::from(code - 0x34)),
-        _ => None,
-    }
-}
-
 /// The `7C` frame of `length` bytes at `offset` that states `marker` and that
 /// length, positioned after its header.
 pub(crate) fn framed(source: View<'_>, offset: u64, length: u64, marker: u8) -> Option<View<'_>> {
