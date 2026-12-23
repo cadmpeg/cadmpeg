@@ -471,34 +471,44 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 ### DR-4247. Material side of an open profile
 
-**Question.** Which direction do left and right refer to for an open profile?
-Does the first member of the member list set the walk, and does a member that
-joins its stored start reverse the walk? Does the same walk apply to arcs and
-splines? Is the selected side the removed material of a cutout and the added
-material of a protrusion? With separate chains in one profile, which material
-region does the side select? What does an empty profile-side reference select
-for an open protrusion? Does the thickness side of a base contour flange (§15.5)
-use the same walk, with value `1` on its left?
+**Question.** Which way does the walk of an open chain go when other members
+join both ends of the first listed member? With several open chains of a
+protrusion or of a revolved feature, which material region does the side
+select? What does an empty profile-side reference select for an open
+protrusion? Does the thickness side of a base
+contour flange (§15.5) use the same walk, with value `1` on its left?
 
-**Known.** The slot, its class and its values are in section 6.2. A closed
-profile needs no material side. The first member of the member list and the
-member with the lowest object identifier can give opposite walks. The trimmed
-walls of cutouts then agree with the first member of the list. The decoder
-assumes the walk rules of section 6.2, expresses the side along the first curve
-of the sketch and charges `feature.open-profile-side-assumed`. For several
-chains that agree it charges the code a second time. It states no side for
-chains that disagree. For the thickness side of a base contour flange it assumes
-the walk of section 15.5 and charges `sheet-metal.contour-thickness-assumed`.
+**Known.** Section 6.2 states the slot, its values and the walk of a chain whose
+first listed member has a free end. These documents settle them. Each set was
+saved from one model with one change for each document, and the volume of each
+stored body agrees with the volume that is calculated from the walk:
 
-**Need.** Save a body with an open line cutout and a copy with only the
-material side changed. Repeat with an arc, a connected line and arc, a spline,
-reversed member direction, reversed member order, reversed profile normal and
-an open protrusion. Include a member list whose first member does not have the
-lowest object identifier. Compare the trimmed walls with the walk. Repeat with
-two separate open chains in matching and in opposing directions, and compare
-the selected material regions. Save an open protrusion with an empty side
-reference and a copy with an explicit side. Compare the side reference,
-dependent records and trimmed walls. Save a base contour flange with an open
+- Cutouts with one chain of three lines, with both side values, three drawing
+  orders and ends on and outside the body. Value `1` removes the left of the
+  walk in the order of the member list, and value `2` the right.
+- Cutouts with one arc and with one spline, each in both directions.
+- Cutouts with two separate lines in the same and in opposite directions. The
+  removed material is the union of the two sides.
+- Protrusions with one line in both directions, with a chain of three lines in
+  both orders, and with a line and an arc in both orders. The added material is
+  on the stated side.
+- Revolved cutouts with one line, with both side values and in both directions,
+  and with a line and an arc, with both side values. Revolved protrusions with
+  two lines in both orders, and with a line and an arc. Full turns and quarter
+  turns give the same side.
+
+The decoder reads the other cases by the same rules and charges
+`feature.open-profile-side-assumed`. It states no side for chains that disagree.
+For the thickness side of a base contour flange it assumes the walk of section
+15.5 and charges `sheet-metal.contour-thickness-assumed`.
+
+**Need.** Save a cutout whose first listed member lies inside the chain, and
+compare the trimmed walls with the walk. Save a protrusion with two open
+profiles in matching and in opposing directions, and one with two open chains
+in one profile, and compare the added material regions. Repeat with a revolved
+cutout and a revolved protrusion with two open chains. Save an open protrusion
+with an empty side reference and a copy with an explicit side. Compare the side
+reference, dependent records and trimmed walls. Save a base contour flange with an open
 profile of three lines and a copy with only the thickness side changed. Repeat
 both with the profile members listed in the reverse order. Compare the side of
 the thickness with the walk.

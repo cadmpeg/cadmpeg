@@ -1259,6 +1259,27 @@ pub(crate) fn multi_profile_extent_document(
     profile_side: Slot,
     depth: Slot,
 ) -> Vec<u8> {
+    let circle = |x| Member2d::Circle([x, 0.0, 0.001]);
+    multi_profile_document_of(
+        function,
+        count,
+        duplicate,
+        broken,
+        [profile_side, depth],
+        circle,
+    )
+}
+
+/// The document of [`multi_profile_extent_document`] with the slots
+/// `[profile side, depth]`, where profile `n` holds `member` at `n` centimetres.
+pub(crate) fn multi_profile_document_of(
+    function: &str,
+    count: usize,
+    duplicate: bool,
+    broken: Option<usize>,
+    [profile_side, depth]: [Slot; 2],
+    member: fn(f64) -> Member2d,
+) -> Vec<u8> {
     let frame = ProfileFrame {
         origin: [0.0, 0.0, 0.0],
         normal: [0.0, 0.0, 1.0],
@@ -1291,11 +1312,7 @@ pub(crate) fn multi_profile_extent_document(
             &frame,
             1,
             set + 100,
-            &[Member2d::Circle([
-                f64::from(u32::try_from(index).unwrap()) * 0.01,
-                0.0,
-                0.001,
-            ])],
+            &[member(f64::from(u32::try_from(index).unwrap()) * 0.01)],
         ));
     }
     for (index, (after, slot)) in [
