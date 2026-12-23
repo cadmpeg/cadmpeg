@@ -294,7 +294,11 @@ pub(super) fn direct_joint_origin_frame(
     }
     Some((
         ScopePlacementFrame {
-            transform: rigid_transform_at(frame, carrier.matrix)?,
+            transform: if carrier.identity {
+                crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY
+            } else {
+                rigid_transform_at(frame, carrier.matrix)?
+            },
             transform_offset: u64_from_index(start + carrier.matrix),
             reference: Some((
                 reference,

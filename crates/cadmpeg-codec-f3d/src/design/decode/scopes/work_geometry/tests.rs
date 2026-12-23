@@ -347,3 +347,52 @@ fn a_joint_origin_reads_its_carrier_with_either_flip_byte() {
         }
     }
 }
+
+/// `carrier` as its identity form stores it: the marker in place of the matrix.
+fn without_matrix(mut carrier: Vec<u8>) -> Vec<u8> {
+    carrier[CARRIER_START + 68] = 1;
+    carrier.drain(CARRIER_START + 69..CARRIER_START + 197);
+    carrier
+}
+
+#[test]
+fn a_version_16_carrier_without_a_matrix_has_the_identity_frame() {
+    const IDENTITY: [[f64; 4]; 4] = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    for (kind, scope_type, input_count, one_input) in [
+        (
+            DesignFeatureKind::CoordinateSystem,
+            COORDINATE_SYSTEM,
+            307,
+            282,
+        ),
+        (DesignFeatureKind::JointOrigin, JOINT_ORIGIN, 285, 260),
+    ] {
+        let scope = placed_scope(kind);
+        for inputs in 1..=4_u32 {
+            let bytes = without_matrix(counted_carrier(input_count, inputs));
+            let length = one_input + 11 * u64::from(inputs - 1);
+            assert_eq!(
+                read(&bytes, &scope, scope_type, 16),
+                Some((IDENTITY, length))
+            );
+            let mut unmarked = bytes.clone();
+            unmarked[CARRIER_START + 68] = 0;
+            assert_eq!(read(&unmarked, &scope, scope_type, 16), None);
+            let count_at = CARRIER_START + input_count - 128;
+            for count in [inputs - 1, inputs + 1] {
+                let mut other = bytes.clone();
+                other[count_at..count_at + 4].copy_from_slice(&count.to_le_bytes());
+                assert_eq!(read(&other, &scope, scope_type, 16), None);
+            }
+        }
+        for inputs in [0, 5] {
+            let bytes = without_matrix(counted_carrier(input_count, inputs));
+            assert_eq!(read(&bytes, &scope, scope_type, 16), None);
+        }
+    }
+}
