@@ -1,9 +1,10 @@
 //! The end specification: the depth display object and the second direction's block after a
 //! through end, and the tails of an up-to-surface end.
 
-use super::{end_target, endspec};
+use super::{end_target, endspec, held_point, keep_start};
 use crate::carchive::reader::{
-    ForeignEntity, Reader, Stop, Trace, WalkedEndTarget, WalkedFaceHop, WalkedFaceReference, V,
+    ForeignEntity, Reader, Stop, Trace, WalkedEndTarget, WalkedFaceHop, WalkedFaceReference,
+    WalkedStart, V,
 };
 use crate::carchive::rules::feature::is76;
 use crate::test_support::carchive::{declaration, face_support_9000};
@@ -245,6 +246,14 @@ fn face_target(component: &str, faces: usize) -> Option<WalkedEndTarget> {
     let (ctx, _root) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
     let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 2, None);
+    read_face(&mut reader, component, faces);
+    let value = V::List(vec![V::from("up-to-surface"), V::from(1_u16)]);
+    end_target(&reader, [0; 3], &value)
+}
+
+/// Gives `reader` the objects of [`face_target`], as read.
+fn read_face(reader: &mut Reader<'_>, component: &str, faces: usize) {
+    reader.p = 1000;
     for (at, class) in [
         (4, "moContextChainComponent_c"),
         (10, "moSingleFaceRef_w"),
@@ -268,11 +277,45 @@ fn face_target(component: &str, faces: usize) -> Option<WalkedEndTarget> {
                 fid: 5,
                 ts: 7,
                 own: vec![0; 12],
+                wraps: None,
             }],
         });
     }
-    let value = V::List(vec![V::from("up-to-surface"), V::from(1_u16)]);
-    end_target(&reader, [0; 3], &value)
+}
+
+/// A start of type 1 keeps the one face it names; another type, and a start with more than one
+/// face, keep none.
+#[test]
+fn a_start_of_type_1_keeps_its_one_face() {
+    for (kind, faces, kept) in [
+        (1_u32, 1, true),
+        (1, 2, false),
+        (2, 1, false),
+        (0, 1, false),
+    ] {
+        let bytes = kind.to_le_bytes();
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 2, None);
+        read_face(&mut reader, "moUnitComponent_c", faces);
+        keep_start(&mut reader, 0, [0; 3]).expect("a type word");
+        let target = WalkedEndTarget::Face {
+            marker: 42,
+            list: Some(vec![81, 5, 7, 0, 0, 0, 0]),
+            foreign: None,
+        };
+        let start = WalkedStart {
+            kind_at: 0,
+            end: 1000,
+            target,
+        };
+        assert_eq!(
+            reader.starts,
+            kept.then_some(start).into_iter().collect::<Vec<_>>(),
+            "type {kind}, {faces} faces"
+        );
+    }
 }
 
 #[test]
@@ -293,4 +336,34 @@ fn an_up_to_surface_end_targets_its_one_face_of_this_or_another_part() {
     }
     assert_eq!(face_target("moUnitComponent_c", 0), None);
     assert_eq!(face_target("moUnitComponent_c", 2), None);
+}
+
+/// The three f64 after the handle block of a point reference's sketch entity are its point. A
+/// block whose tail holds another word gives none.
+#[test]
+fn a_point_reference_holds_its_point_after_the_handle_block() {
+    let block = |closing: [u8; 4]| {
+        let mut bytes = vec![7; 5];
+        bytes.extend((-12_345_i32).to_le_bytes().repeat(3));
+        bytes.extend([0; 4]);
+        bytes.extend(10_000_u32.to_le_bytes());
+        bytes.extend([0; 12]);
+        bytes.extend(closing);
+        for value in [0.0_f64, 0.0095, -0.0005] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes
+    };
+    for (closing, point) in [
+        ([0xff; 4], Some([0.0, 0.0095, -0.0005])),
+        ([0, 0, 0, 1], None),
+    ] {
+        let bytes = block(closing);
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 2, None);
+        assert_eq!(held_point(&reader, 0..bytes.len()), point);
+        assert_eq!(held_point(&reader, 0..bytes.len() - 1), None);
+    }
 }

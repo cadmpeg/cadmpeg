@@ -574,6 +574,11 @@ no link. A short prefix, wrong reserved id, duplicate current link match, or any
 count/direct-child mismatch is malformed. Constraints address entity, endpoint, and center loci
 independently of cached coordinates.
 
+A `Construction` child with a `value` other than `0` marks construction geometry. FreeCAD 0.21 writes no
+`Construction` child. There the `geometryModeFlags` of the `Sketcher::SketchGeometryExtension` states it:
+the attribute is a bit set written most significant bit first, and the second bit from the end is set for
+construction geometry. A stored `Construction` child takes precedence over the flags.
+
 Sketch persistence has separate ordered `GeometryList` and `ConstraintList` values. The geometry
 list carries source entity order and the constraint list carries append order and geometry-position
 operands. The format has no profile chain, profile seed entity, endpoint-junction tolerance, or

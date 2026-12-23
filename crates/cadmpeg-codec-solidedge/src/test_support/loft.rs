@@ -36,6 +36,17 @@ pub(super) const LOFT_CLASSES: [&str; 15] = [
     "Double Value Object",
 ];
 
+/// Where a loft stores its guide list (§5.3).
+#[derive(Clone, Copy)]
+pub(crate) enum GuideForm {
+    /// At the fixed guide-count position.
+    Counted,
+    /// Among the operand slots and lists after the sections.
+    Operands,
+    /// As `Operands`, with no end marker after the operands.
+    Unended,
+}
+
 /// Bytes after the function name to the guide count of a loft with `n`
 /// sections, and to its two extent slots (§5.3).
 fn loft_guide_count_after(n: usize) -> usize {
@@ -56,13 +67,46 @@ pub(crate) fn loft_document_with(
     guides: &[(ProfileFrame, Vec<Member2d>)],
     extent: Option<f64>,
 ) -> Vec<u8> {
-    loft_document_with_classes(sections, guides, extent, &LOFT_CLASSES)
+    loft_document_with_classes(sections, guides, extent, GuideForm::Counted, &LOFT_CLASSES)
+}
+
+/// The slots and lists after the section list of a loft without a guide
+/// list at the fixed position, and the byte offset of the first guide
+/// identifier in them.
+fn operand_region(guides: usize, ended: bool) -> (Vec<u8>, usize) {
+    fn list(region: &mut Vec<u8>, entries: usize) {
+        region.extend_from_slice(&0x8000_0010_u32.to_le_bytes());
+        region.extend_from_slice(&u32::try_from(entries).unwrap().to_le_bytes());
+        if entries > 0 {
+            region.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
+            region.resize(region.len() + 20 * entries, 0);
+        }
+    }
+    fn slots(region: &mut Vec<u8>, count: usize) {
+        for _ in 0..count {
+            region.extend_from_slice(&0x10_u32.to_le_bytes());
+            region.resize(region.len() + 24, 0);
+        }
+    }
+    let mut region = Vec::new();
+    list(&mut region, 1);
+    slots(&mut region, 8);
+    let first_guide = region.len() + 12;
+    list(&mut region, guides);
+    list(&mut region, 1);
+    slots(&mut region, 1);
+    list(&mut region, 0);
+    list(&mut region, 1);
+    region.extend_from_slice(&[0; 4]);
+    region.extend_from_slice(&u32::from(ended).to_le_bytes());
+    (region, first_guide)
 }
 
 pub(super) fn loft_document_with_classes(
     sections: &[(ProfileFrame, Vec<Member2d>)],
     guides: &[(ProfileFrame, Vec<Member2d>)],
     extent: Option<f64>,
+    form: GuideForm,
     classes: &[&str],
 ) -> Vec<u8> {
     let n = sections.len();
@@ -80,16 +124,32 @@ pub(super) fn loft_document_with_classes(
         extra.extend(profile_group(set, frame, 1, 500 + 10 * step, members));
     }
     let after = end + 72 + 20 * n;
-    body[after..after + 4].copy_from_slice(&0x8000_0010_u32.to_le_bytes());
-    if !guides.is_empty() {
-        let count = end + loft_guide_count_after(n);
-        body[count..count + 4].copy_from_slice(&u32::try_from(guides.len()).unwrap().to_le_bytes());
-        body[count + 4..count + 8].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
-    }
+    let first_guide = match form {
+        GuideForm::Counted => {
+            body[after..after + 4].copy_from_slice(&0x8000_0010_u32.to_le_bytes());
+            let count = end + loft_guide_count_after(n);
+            let stored = u32::try_from(guides.len()).unwrap();
+            for (at, word) in [
+                (count - 4, 0x8000_0010),
+                (count, stored),
+                (count + 4, 0x8000_0000),
+            ] {
+                body[at..at + 4].copy_from_slice(&u32::to_le_bytes(word));
+            }
+            count + 8
+        }
+        GuideForm::Operands | GuideForm::Unended => {
+            let ended = matches!(form, GuideForm::Operands);
+            let (region, first_guide) = operand_region(guides.len(), ended);
+            body.resize(body.len().max(after + region.len()), 0);
+            body[after..after + region.len()].copy_from_slice(&region);
+            after + first_guide
+        }
+    };
     for (index, (frame, members)) in guides.iter().enumerate() {
         let step = u32::try_from(n + index).unwrap();
         let set = LOFT_SET + 10 * step;
-        let at = end + loft_guide_count_after(n) + 8 + 20 * index;
+        let at = first_guide + 20 * index;
         body[at..at + 4].copy_from_slice(&(set + 1).to_le_bytes());
         extra.extend(profile_group(set, frame, 1, 500 + 10 * step, members));
     }

@@ -117,6 +117,12 @@ cadmpeg_core::named_optional_field!(
 );
 
 cadmpeg_core::named_optional_field!(
+    deserialize_mesh_operation,
+    super::mesh_operation::DesignMeshOperation,
+    "mesh_operation"
+);
+
+cadmpeg_core::named_optional_field!(
     deserialize_mesh_tessellation,
     super::mesh_tessellation::DesignMeshTessellation,
     "mesh_tessellation"
@@ -1054,6 +1060,7 @@ impl Serialize for DesignFeatureKind {
 design_feature_kinds! {
     data {
         ContourFlange => "ContourFlange": Option<super::sheet_metal::contour::DesignContourFlangeOperation>,
+        Bend => "Bend": Option<super::sheet_metal::fold::DesignBendOperation>,
         Unfold => "Unfold": Option<super::sheet_metal::fold::DesignUnfoldOperation>,
         Refold => "Refold": Option<super::sheet_metal::fold::DesignRefoldOperation>,
         Sketch => "Sketch": Option<DesignSketchEntityBinding>,
@@ -1139,7 +1146,6 @@ design_feature_kinds! {
         SurfaceDeleteFace => "SurfaceDeleteFace",
         RemoveBody => "RemoveBody",
         Face => "Face",
-        Bend => "Bend",
     }
 }
 
@@ -1249,6 +1255,8 @@ pub(crate) struct DesignParameterScope {
     /// The stored tessellation operands and refinement selector.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) mesh_tessellation: Option<super::mesh_tessellation::DesignMeshTessellation>,
+    /// The settings and geometry states of a mesh operation.
+    pub(crate) mesh_operation: Option<super::mesh_operation::DesignMeshOperation>,
     /// Source controls of a Decal with no decoded image definition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) decal_prefix: Option<crate::records::decal::DesignDecalPrefix>,
@@ -1387,6 +1395,12 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_mesh_tessellation"
     )]
     mesh_tessellation: Option<super::mesh_tessellation::DesignMeshTessellation>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_mesh_operation"
+    )]
+    mesh_operation: Option<super::mesh_operation::DesignMeshOperation>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -1603,6 +1617,12 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_contour_flange_operation"
     )]
     contour_flange_operation: Option<super::sheet_metal::contour::DesignContourFlangeOperation>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_bend_operation"
+    )]
+    bend_operation: Option<super::sheet_metal::fold::DesignBendOperation>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -2573,6 +2593,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             wire.path_feature = None;
         }
         let mut present = Vec::new();
+        if wire.bend_operation.is_some() {
+            present.push("bend_operation");
+        }
         if wire.unfold_operation.is_some() {
             present.push("unfold_operation");
         }
@@ -3035,7 +3058,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             }
             DesignFeatureKind::RemoveBody => DesignScopePayload::RemoveBody,
             DesignFeatureKind::Face => DesignScopePayload::Face,
-            DesignFeatureKind::Bend => DesignScopePayload::Bend,
+            DesignFeatureKind::Bend => DesignScopePayload::Bend(wire.bend_operation.take()),
             DesignFeatureKind::ContourFlange => {
                 DesignScopePayload::ContourFlange(wire.contour_flange_operation.take())
             }
@@ -3107,6 +3130,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             || wire.reverse_normal_operation.is_some()
             || wire.path_pattern_settings.is_some()
             || wire.contour_flange_operation.is_some()
+            || wire.bend_operation.is_some()
             || wire.unfold_operation.is_some()
             || wire.refold_operation.is_some()
             || wire.mesh_face_groups.is_some()
@@ -3169,6 +3193,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let swept_selection = wire.swept_selection.take();
         let mesh_sources = std::mem::take(&mut wire.mesh_sources);
         let mesh_tessellation = wire.mesh_tessellation.take();
+        let mesh_operation = wire.mesh_operation.take();
         let decal_prefix = wire.decal_prefix.take();
         let form_evidence = wire.form_evidence.take();
         let form_cages = std::mem::take(&mut wire.form_cages);
@@ -3215,6 +3240,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         if admitted
             .contour_flange_operation()
             .is_some_and(|operation| !operation.valid_for_scope(&admitted))
+            || admitted
+                .bend_operation()
+                .is_some_and(|operation| !operation.valid_for_scope(&admitted))
             || admitted
                 .unfold_operation()
                 .is_some_and(|operation| !operation.valid_for_scope(&admitted))
@@ -3342,10 +3370,19 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
                 "mesh_tessellation disagrees with scope".into(),
             ));
         }
+        if mesh_operation
+            .as_ref()
+            .is_some_and(|operation| admitted.kind_name() != operation.settings.scope_kind())
+        {
+            return Err(DesignParameterScopePayloadError(
+                "mesh_operation disagrees with scope".into(),
+            ));
+        }
         if !mesh_sources.is_empty()
-            && (!matches!(admitted.kind_name(), "MeshReduce" | "Convert Mesh")
+            && ((admitted.kind_name() != "Convert Mesh" && mesh_operation.is_none())
                 || mesh_sources.iter().any(|source| {
                     source.members.len() != source.bodies.len()
+                        || source.members.len() != source.selections.len()
                         || (source.complete
                             && (source.group.is_none()
                                 || u32::try_from(source.bodies.len()).ok()
@@ -3358,6 +3395,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         }
         admitted.mesh_sources = mesh_sources;
         admitted.mesh_tessellation = mesh_tessellation;
+        admitted.mesh_operation = mesh_operation;
         if form_evidence
             .as_ref()
             .is_some_and(|evidence| admitted.kind() != DesignFeatureKind::Form || !evidence.valid())
@@ -3416,6 +3454,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             swept_selection: scope.swept_selection,
             mesh_sources: scope.mesh_sources,
             mesh_tessellation: scope.mesh_tessellation,
+            mesh_operation: scope.mesh_operation,
             decal_prefix: scope.decal_prefix,
             form_evidence: scope.form_evidence,
             form_cages: scope.form_cages,
@@ -3462,6 +3501,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             reverse_normal_operation: None,
             path_pattern_settings: None,
             contour_flange_operation: None,
+            bend_operation: None,
             unfold_operation: None,
             refold_operation: None,
             mesh_face_groups: None,
@@ -3624,6 +3664,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             },
             DesignScopePayload::Hem(value) => wire.hem_operation = value,
             DesignScopePayload::ContourFlange(value) => wire.contour_flange_operation = value,
+            DesignScopePayload::Bend(value) => wire.bend_operation = value,
             DesignScopePayload::Unfold(value) => wire.unfold_operation = value,
             DesignScopePayload::Refold(value) => wire.refold_operation = value,
             DesignScopePayload::Fillet(value) => {
@@ -3687,7 +3728,6 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             | DesignScopePayload::SurfaceDeleteFace
             | DesignScopePayload::RemoveBody
             | DesignScopePayload::Face
-            | DesignScopePayload::Bend
             | DesignScopePayload::Native(_) => {}
         }
         if base_flange_scope_is_absent(wire.base_flange.as_ref()) {
@@ -4077,6 +4117,7 @@ impl DesignParameterScope {
             swept_selection: None,
             mesh_sources: Vec::new(),
             mesh_tessellation: None,
+            mesh_operation: None,
             decal_prefix: None,
             form_evidence: None,
             form_cages: Vec::new(),
@@ -4338,6 +4379,13 @@ impl DesignParameterScope {
     ) -> Option<&super::sheet_metal::contour::DesignContourFlangeOperation> {
         match &self.payload {
             DesignScopePayload::ContourFlange(value) => value.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn bend_operation(&self) -> Option<&super::sheet_metal::fold::DesignBendOperation> {
+        match &self.payload {
+            DesignScopePayload::Bend(value) => value.as_ref(),
             _ => None,
         }
     }
@@ -5226,6 +5274,11 @@ mod serialize;
 
 mod identity_rewrite;
 
+cadmpeg_core::named_optional_field!(
+    deserialize_bend_operation,
+    super::sheet_metal::fold::DesignBendOperation,
+    "bend_operation"
+);
 cadmpeg_core::named_optional_field!(
     deserialize_unfold_operation,
     super::sheet_metal::fold::DesignUnfoldOperation,

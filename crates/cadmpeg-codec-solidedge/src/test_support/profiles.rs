@@ -45,6 +45,16 @@ pub(crate) fn profile_2d_body(members: &[u32]) -> Vec<u8> {
     body
 }
 
+/// The second member table of a profile-2d object (§5.1), which follows the
+/// first one. The table reads with the marker 1.
+pub(crate) fn second_member_table(ids: &[u32], marker: u8) -> Vec<u8> {
+    let mut table = vec![marker];
+    // {44F66D50-4DD1-11CE-BF4E-08003601C72A}
+    table.extend_from_slice(b"\x50\x6d\xf6\x44\xd1\x4d\xce\x11\xbf\x4e\x08\x00\x36\x01\xc7\x2a");
+    table.extend(profile_2d_body(ids));
+    table
+}
+
 /// The bytes after the frame of a `CLSID_JMPart` object whose function block
 /// stores `profile` at the offset after the function name that `after` gives.
 pub(crate) fn part_body_with_profile(function: &str, after: usize, profile: u32) -> Vec<u8> {
