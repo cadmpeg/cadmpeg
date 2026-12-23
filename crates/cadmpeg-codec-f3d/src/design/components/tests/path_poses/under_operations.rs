@@ -319,3 +319,215 @@ fn a_moved_object_snapshot_of_a_paste_is_placed() {
     );
     assert!(!has(&projection, F3dLossCode::LocalOccurrenceUnplaced));
 }
+
+#[test]
+fn a_record_of_the_any_length_form_places_an_occurrence_of_an_operation() {
+    let target = u64::from(SECOND);
+    let listed = [(100, Kind::Component), (target, Kind::Occurrence)];
+    let mirrored = pose(
+        [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        [5.0, 4.0, 1.0],
+    );
+    let stated = |record, elements: &[(u64, Kind)], chain: &[u64], rows| {
+        closing_frame(path(record, elements, rows), chain).0
+    };
+    let present = |record, rows| stated(record, &listed, &[target], rows);
+    let carrier_first = [listed[1], listed[0]];
+    for operation in [paste, pattern] {
+        let (carriers, components) = fixture(2);
+        let scopes = [operation(&carriers)];
+        for (paths, rows) in [
+            (
+                vec![stated(900, &carrier_first, &[target], moved())],
+                moved(),
+            ),
+            (vec![present(900, moved()), present(901, moved())], moved()),
+            (
+                vec![
+                    stated(900, &listed, &[SUB_MODULE, target], first_placement()),
+                    present(901, moved()),
+                ],
+                moved(),
+            ),
+            (vec![present(900, mirrored)], mirrored),
+        ] {
+            let projection = project_with_scopes(&carriers, &components, &paths, &scopes);
+            assert_close(
+                world(&projection, &instance(&carriers, &[SECOND])),
+                millimetres(rows),
+            );
+            assert_close(
+                world(&projection, &instance(&carriers, &[FIRST])),
+                millimetres(first_placement()),
+            );
+            assert!(has(&projection, F3dLossCode::LocalOccurrencePathPose));
+            assert!(!has(&projection, F3dLossCode::LocalOccurrenceCurrentPose));
+        }
+    }
+}
+
+#[test]
+fn a_component_path_places_the_occurrence_of_its_own_stream_alone() {
+    let other = "f3d:Other/BulkStream.dat";
+    let (mut carriers, mut components) = fixture(2);
+    let mut others = carriers.clone();
+    for carrier in &mut others {
+        carrier.id = carrier.id.replace(STREAM, other);
+    }
+    components.insert(other.to_owned(), components[STREAM].clone());
+    let here = paste(&carriers);
+    let mut there = here.clone();
+    there.id = there.id.replace(STREAM, other);
+    let path = record(&mut carriers, SECOND, &[u64::from(SECOND)], moved());
+    let guid = by_record(&carriers, SECOND).occurrence_guid.clone();
+    carriers.extend(others);
+    let projection = project_with_scopes(&carriers, &components, &[path], &[here, there]);
+    for (stream, rows) in [(STREAM, moved()), (other, second_placement())] {
+        let id = crate::record_ids::stream_component_occurrence_id(stream, &guid);
+        assert_close(world(&projection, &id), millimetres(rows));
+    }
+    assert!(
+        message(&projection, F3dLossCode::LocalOccurrenceCurrentPose)
+            .starts_with("1 local occurrence(s)")
+    );
+}
+
+/// Project `carriers` and then their operation tables, each the version-one
+/// table of the occurrence chain `path` with the final entry `rows`.
+fn project_with_tables(
+    carriers: &[DesignComponentOccurrence],
+    components: &BTreeMap<String, StreamComponents>,
+    paths: &[DesignComponentPath],
+    scopes: &[DesignParameterScope],
+    tables: &[(&[u64], [[f64; 4]; 4])],
+) -> (cadmpeg_ir::CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    use crate::xref::operation_pose::{OperationPose, OperationTables};
+    use crate::xref_compose::operation_pose;
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
+    let local = project_with_scopes(carriers, components, paths, scopes);
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    crate::tree::assemble(
+        &mut ir.model,
+        crate::tree::Projected {
+            definitions: local.definitions,
+            occurrences: local.occurrences,
+            placements: local.placements,
+        },
+        None,
+    );
+    ir.native
+        .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
+        .set_arena(&ctx, "design_component_occurrences", carriers)
+        .unwrap();
+    let poses = (20..)
+        .zip(tables)
+        .map(|(carrier, (path, rows))| {
+            let pose = OperationPose {
+                matrix: *rows,
+                frame: Vec::new(),
+                carrier,
+                source_root_record_index: 276,
+                outer_record_index: (path.len() > 1).then(|| path[0]),
+                path_record_indices: path.to_vec(),
+                path_ordinal: None,
+                table_version: Some(1),
+                overruled: false,
+            };
+            ((STREAM.to_owned(), path.to_vec()), Some(pose))
+        })
+        .collect();
+    let mut losses = Vec::new();
+    let selected = operation_pose::select_tables(
+        &ctx,
+        token,
+        OperationTables { poses, native: 0 },
+        components,
+        &ir,
+        paths,
+        &mut losses,
+    )
+    .unwrap();
+    operation_pose::project(
+        &ctx,
+        &mut ir,
+        &selected,
+        &std::collections::BTreeSet::new(),
+        &mut losses,
+    )
+    .unwrap();
+    (ir, losses)
+}
+
+fn placement(ir: &cadmpeg_ir::CadIr, id: &OccurrenceId) -> [[f64; 4]; 4] {
+    ir.model
+        .occurrences
+        .iter()
+        .find(|occurrence| &occurrence.id == id)
+        .unwrap()
+        .transform
+        .unwrap()
+        .rows()
+}
+
+fn charged(losses: &[cadmpeg_ir::report::loss::LossNote], code: F3dLossCode) -> bool {
+    losses.iter().any(|loss| loss.code == code.kind())
+}
+
+#[test]
+fn the_record_the_table_and_the_operation_place_an_occurrence_in_this_order() {
+    let captured = pose(EYE, [0.0, 0.0, 6.0]);
+    let target = [u64::from(SECOND)];
+    let tables = [(&target[..], captured)];
+    let superseded = [SUB_MODULE, u64::from(SECOND)];
+    for (chain, tables, expected, table_is_reported) in [
+        (Some(&target[..]), &tables[..], moved(), true),
+        (Some(&superseded[..]), &tables[..], captured, false),
+        (None, &tables[..], captured, false),
+        (
+            Some(&superseded[..]),
+            &tables[..0],
+            second_placement(),
+            false,
+        ),
+        (None, &tables[..0], second_placement(), false),
+    ] {
+        let (mut carriers, components) = fixture(2);
+        let scopes = [paste(&carriers)];
+        let paths = chain
+            .map(|chain| record(&mut carriers, SECOND, chain, moved()))
+            .into_iter()
+            .collect::<Vec<_>>();
+        let (ir, losses) = project_with_tables(&carriers, &components, &paths, &scopes, tables);
+        let id = instance(&carriers, &[SECOND]);
+        assert_close(placement(&ir, &id), millimetres(expected));
+        assert_eq!(
+            charged(&losses, F3dLossCode::OperationPoseNative),
+            table_is_reported
+        );
+    }
+}
+
+#[test]
+fn a_pending_move_of_a_derived_occurrence_carries_an_occurrence_with_a_table() {
+    let (mut carriers, components) = fixture(1);
+    let scopes = [derive(&carriers)];
+    let (module, sub) = (u64::from(FIRST), SUB_MODULE);
+    let path = record(&mut carriers, FIRST, &[module], moved());
+    let id = instance(&carriers, &[FIRST, u32::try_from(sub).unwrap()]);
+    let stored = pose(EYE, [9.0, 9.0, 9.0]);
+    // Both tables state the captured position: the sub-module at its stored
+    // placement inside the placement of the derive.
+    let captured = pose(EYE, [16.0, 9.0, 9.0]);
+    let tables = [
+        (&[module][..], first_placement()),
+        (&[module, sub][..], captured),
+    ];
+    let (ir, losses) = project_with_tables(&carriers, &components, &[path], &scopes, &tables);
+    assert_close(
+        placement(&ir, &instance(&carriers, &[FIRST])),
+        millimetres(moved()),
+    );
+    assert_close(placement(&ir, &id), millimetres(stored));
+    assert!(!charged(&losses, F3dLossCode::OperationPoseFrameAssumed));
+}

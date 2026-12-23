@@ -94,6 +94,7 @@ fn a_second_projection_places_an_operation_pose_under_its_moved_parent() {
             path_record_indices: vec![10],
             path_ordinal: None,
             table_version: Some(1),
+            overruled: false,
         },
     )]);
     let mut protected = BTreeSet::new();
@@ -190,6 +191,7 @@ fn nested_pose(world_cm: f64) -> BTreeMap<String, OperationPose> {
             path_record_indices: vec![12, 10],
             path_ordinal: None,
             table_version: Some(3),
+            overruled: false,
         },
     )])
 }

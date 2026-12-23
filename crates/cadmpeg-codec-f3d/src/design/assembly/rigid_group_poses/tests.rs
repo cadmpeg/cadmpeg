@@ -725,6 +725,7 @@ fn an_operation_projected_direct_member_keeps_its_pose_outside_the_majority_fram
             path_record_indices: vec![10],
             path_ordinal: None,
             table_version: Some(1),
+            overruled: false,
         },
     )]);
     let joints = group(
