@@ -1548,6 +1548,7 @@ mod tests {
                         minor: radius,
                         sheet: None,
                         reversed,
+                        horn: false,
                     })
                 };
                 for chart in [
