@@ -439,7 +439,10 @@ pub(super) fn offset_faces(
 ) -> FeatureOperation {
     const FACES: &str = "the offset faces";
     let faces = match source.read.bound_move_faces(source.feature) {
-        Some(bound) => super::move_faces::bound_faces(bound, FACES, source),
+        Some(picks) => {
+            source.bound_move_faces = true;
+            source.selection(picks, FACES)
+        }
         None => match source.group(DesignOperandRole::ROLE_0X10) {
             Some(group) => source.members(Some(group), FACES),
             None => {

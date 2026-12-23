@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design_v11::body::tests::{group, names, scope, Document, STREAM};
+use crate::design_v11::body::tests::{group, names, scope, Document};
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
@@ -277,57 +277,6 @@ fn the_faces_that_the_history_selects_are_the_moved_faces_with_their_geometry() 
     assert_eq!(picks.len(), 2);
     assert!(picks.iter().all(|pick| pick.witness.is_some()));
     assert!(!stated.lost("the moved faces"));
-}
-
-#[test]
-fn a_member_that_names_a_changed_face_moves_that_face() {
-    use crate::history_records::AsmEntityVersion;
-    use crate::test_support::history::{
-        changed_boundary_operand, history, linked_state, tetrahedron_topology,
-    };
-    let mut rows = IDENTITY;
-    rows[2][3] = 0.1;
-    let mut operand = changed_boundary_operand();
-    operand.id = format!("{STREAM}:face-operand#21");
-    let member = operand.record_index();
-    let mut scope = move_scope(rows, &[GROUP_RECORD, member, TRANSFORM_RECORD]);
-    scope
-        .try_edit(|draft| {
-            draft.history_state_id = Some(2);
-            draft.previous_history_state_id = Some(1);
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    let state = |id, previous, record_ref| {
-        let mut state = linked_state(id, previous);
-        state.1 = Some(tetrahedron_topology());
-        state.2 = vec![AsmEntityVersion {
-            entity_ref: 100,
-            record_ref,
-        }];
-        state
-    };
-    let mut document = Document::new([scope]).groups([group(
-        0,
-        GROUP_RECORD,
-        &[member],
-        DesignOperandRole::ROLE_0X10,
-    )]);
-    document.records.design_face_operands.push(operand);
-    document.records.histories.push(history(
-        "history".into(),
-        0,
-        None,
-        false,
-        vec![state(2, Some(1), 2), state(1, None, 1)],
-    ));
-    let stated = document.stated();
-    assert!(stated.noted(F3dLossCode::FeatureFaceRecipeOwnNameAssumed));
-    assert!(!stated.noted(F3dLossCode::FeatureMoveFaceSelectionUnbound));
-    let FeatureOperation::MoveFaces(moved) = stated.operation else {
-        panic!("expected a face move")
-    };
-    assert_eq!(names(&moved.faces), [100]);
 }
 
 #[test]

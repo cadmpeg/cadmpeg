@@ -273,13 +273,6 @@ impl FeatureOrder {
     }
 }
 
-/// The faces that a `MoveFace` or `OffsetFaces` scope moves.
-pub(super) struct BoundFaces {
-    pub(super) picks: Vec<Picked>,
-    /// Whether the first prefix operand of a member's recipe names its face.
-    pub(super) named: bool,
-}
-
 /// The operands of one design scope.
 pub(super) struct Read<'a> {
     pub(super) index: &'a Index<'a>,
@@ -1330,29 +1323,19 @@ impl<'a> Read<'a> {
     }
 
     /// The picks of the faces that the history binding selects for the Move
-    /// Face `feature`, each with the geometry that its input state stores. The
-    /// names of the members select the faces where nothing else does.
-    pub(super) fn bound_move_faces(&self, feature: &FeatureId) -> Option<BoundFaces> {
-        let scope = self
+    /// Face `feature`, each with the geometry that its input state stores.
+    pub(super) fn bound_move_faces(&self, feature: &FeatureId) -> Option<Vec<Picked>> {
+        if let Some(scope) = self
             .index
             .records
             .design_parameter_scopes
             .iter()
-            .find(|scope| crate::record_ids::neutral_feature_id(scope) == *feature);
-        scope
-            .and_then(|scope| self.source_move_faces(scope, false))
-            .or_else(|| self.held_move_faces(feature))
-            .map(|picks| BoundFaces {
-                picks,
-                named: false,
-            })
-            .or_else(|| {
-                let picks = self.source_move_faces(scope?, true)?;
-                Some(BoundFaces { picks, named: true })
-            })
-    }
-
-    fn held_move_faces(&self, feature: &FeatureId) -> Option<Vec<Picked>> {
+            .find(|scope| crate::record_ids::neutral_feature_id(scope) == *feature)
+        {
+            if let Some(picks) = self.source_move_faces(scope) {
+                return Some(picks);
+            }
+        }
         let held = self.index.history.iter().find(|held| held.id == *feature)?;
         let faces = match &held.definition.operation {
             FeatureOperation::MoveFaces(moved) => &moved.faces,
@@ -1369,13 +1352,7 @@ impl<'a> Read<'a> {
         }
     }
 
-    /// The faces that the transitions and the recipes of `scope` select, or,
-    /// with `by_name`, the faces that its members name.
-    fn source_move_faces(
-        &self,
-        scope: &'a DesignParameterScope,
-        by_name: bool,
-    ) -> Option<Vec<Picked>> {
+    fn source_move_faces(&self, scope: &'a DesignParameterScope) -> Option<Vec<Picked>> {
         use crate::history::face_motion::FaceMotion;
         use crate::records::feature::scope::DesignScopePayload;
         let records = self.index.records;
@@ -1436,26 +1413,17 @@ impl<'a> Read<'a> {
             .iter()
             .map(|member| member.value)
             .collect::<Vec<_>>();
+        let operands = self.direct_faces(scope).to_vec();
+        let slots = crate::history::face_motion::binding::selected(
+            &members,
+            &motion,
+            &records.histories,
+            history,
+            state,
+            before,
+            &operands,
+        )?;
         let topology = history.topology(before)?;
-        let slots = if by_name {
-            let operands = members
-                .iter()
-                .filter_map(|member| self.face(scope, *member))
-                .collect::<Vec<_>>();
-            crate::history::face_motion::binding::named(
-                &members, history, state, before, &topology, &operands,
-            )
-        } else {
-            crate::history::face_motion::binding::selected(
-                &members,
-                &motion,
-                &records.histories,
-                history,
-                state,
-                before,
-                self.direct_faces(scope),
-            )
-        }?;
         Some(
             slots
                 .into_iter()

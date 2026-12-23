@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
-    agreed_selection, moved_face_selection, moved_faces, named_among, recipe_face_selection,
-    selection_among, shared_surface_selection, FaceChanges,
+    agreed_selection, moved_face_selection, moved_faces, recipe_face_selection, selection_among,
+    shared_surface_selection, FaceChanges,
 };
 use crate::history::face_motion::FaceMotion;
 use crate::history_records::{
@@ -515,40 +515,6 @@ fn the_transitions_and_the_member_recipes_agree_or_state_no_selection() {
     assert_eq!(agreed_selection(Some(vec![10]), None), Some(vec![10]));
     assert_eq!(agreed_selection(None, Some(vec![20])), Some(vec![20]));
     assert_eq!(agreed_selection(None, None), None);
-}
-
-/// The faces that members 21 and 22 name in a tetrahedron where the
-/// transitions update `updated`. The recipe of member 21 names face 100 and
-/// binds no complete boundary; the recipe of member 22 selects `held`.
-fn select_named(members: &[u32], updated: &[i64], held: &[i64]) -> Option<Vec<i64>> {
-    use crate::test_support::history::{changed_boundary_operand, tetrahedron_topology};
-    let named = changed_boundary_operand();
-    let resolved = member(22, "bounded_face", held);
-    let changes = FaceChanges::updated(&updated.iter().copied().collect());
-    named_among(
-        members,
-        &changes,
-        &tetrahedron_topology(),
-        &[&named, &resolved],
-    )
-}
-
-#[test]
-fn a_member_of_a_changed_boundary_selects_the_changed_face_that_it_names() {
-    assert_eq!(select_named(&[21], &[100], &[101]), Some(vec![100]));
-    assert_eq!(
-        select_named(&[22, 21, 21], &[100, 101], &[101]),
-        Some(vec![100, 101])
-    );
-}
-
-#[test]
-fn the_named_faces_of_a_group_are_distinct_changed_and_complete() {
-    assert_eq!(select_named(&[21], &[101], &[101]), None);
-    assert_eq!(select_named(&[21, 22], &[100], &[100]), None);
-    assert_eq!(select_named(&[21, 22], &[100, 101], &[]), None);
-    assert_eq!(select_named(&[21, 23], &[100, 101], &[101]), None);
-    assert_eq!(select_named(&[22], &[101], &[101]), None);
 }
 
 /// Faces 40 and 41 on one cylinder and face 42 on a second cylinder of the
