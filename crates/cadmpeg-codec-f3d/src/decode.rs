@@ -7151,7 +7151,7 @@ pub(crate) fn resolve_face_appearance_bindings(
     ir.model.appearance_bindings.extend(new_bindings);
     if unresolved != 0 {
         losses.push(F3dLossCode::FaceAppearanceUnresolved.note(format!(
-            "{unresolved} face(s) name a visual token that no decoded appearance has; the assignment records remain in the source image."
+            "{unresolved} face(s) name a visual token that selects no decoded appearance; the assignment records remain in the source image."
         )));
     }
     Ok(losses)

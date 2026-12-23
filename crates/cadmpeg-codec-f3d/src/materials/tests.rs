@@ -589,18 +589,23 @@ fn complete_visual_token_selects_one_revision_record() {
         .expect("revised appearance exists");
     assert_eq!(selected.id.as_str(), "f3d:test:appearance#revised");
 
-    let duplicates = [
+    // The preset name does not apply when several records have the token.
+    let mut duplicates = [
         appearance("f3d:test:appearance#first", revised_token),
         appearance("f3d:test:appearance#second", revised_token),
+        appearance("f3d:test:appearance#named", base_token),
     ];
-    assert!(super::AppearanceIndex::new(&duplicates)
-        .visual_token(
-            &duplicates,
-            &crate::records::references::DesignVisualToken::try_from(revised_token.to_owned())
-                .unwrap(),
-            None
-        )
-        .is_none());
+    duplicates[2].name = Some("Prism-017".into());
+    for name in [None, Some("Prism-017")] {
+        assert!(super::AppearanceIndex::new(&duplicates)
+            .visual_token(
+                &duplicates,
+                &crate::records::references::DesignVisualToken::try_from(revised_token.to_owned())
+                    .unwrap(),
+                name
+            )
+            .is_none());
+    }
 }
 
 #[test]

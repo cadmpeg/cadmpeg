@@ -1095,7 +1095,7 @@ fn an_owner_without_a_read_envelope_in_two_snapshot_pairs_is_unresolved() {
 /// Two appearance records have the visual token of the owner when the case of
 /// its letters is left out.
 #[test]
-fn of_two_records_that_differ_in_case_the_token_selects_the_one_of_its_case() {
+fn a_token_of_two_records_that_differ_in_case_selects_neither() {
     let lower = "aaaaaaaa-2222-3333-4444-555555555541";
     let upper = "AAAAAAAA-2222-3333-4444-555555555541";
     let mixed = "AAAAaaaa-2222-3333-4444-555555555541";
@@ -1106,11 +1106,7 @@ fn of_two_records_that_differ_in_case_the_token_selects_the_one_of_its_case() {
         ],
         &[],
     );
-    for (visual, selected) in [
-        (lower, Some("Steel Satin")),
-        (upper, Some("Aluminum Blue")),
-        (mixed, None),
-    ] {
+    for visual in [lower, upper, mixed] {
         let archive = synthetic_rgba_f3d_with_maps(
             &RgbaBodyMaps {
                 modern: None,
@@ -1130,20 +1126,16 @@ fn of_two_records_that_differ_in_case_the_token_selects_the_one_of_its_case() {
         );
         let result = crate::test_support::native_fixture::decode_full(&archive);
         let model = &result.ir().model;
-        let shown = model.appearance_bindings.first().map(|binding| {
+        assert!(model.appearance_bindings.is_empty(), "{visual}");
+        assert_eq!(model.appearances.len(), 2, "{visual}");
+        assert!(
             model
                 .appearances
                 .iter()
-                .find(|appearance| appearance.id == binding.appearance)
-                .and_then(|appearance| appearance.name.as_deref())
-                .unwrap()
-        });
-        assert_eq!(shown, selected, "{visual}");
-        assert_eq!(
-            unread_losses(&result.report().losses),
-            usize::from(selected.is_none()),
+                .all(|appearance| appearance.physical_token.is_none()),
             "{visual}"
         );
+        assert_eq!(unread_losses(&result.report().losses), 1, "{visual}");
     }
 }
 
@@ -1172,27 +1164,13 @@ fn a_preset_of_two_equal_records_selects_the_first() {
     assert_eq!(unread_losses(&materials.losses), 0);
 }
 
+/// The appearance of the assignment has no content, whether a body shows it or
+/// not.
 #[test]
-fn an_ambiguous_preset_of_an_owner_without_a_body_charges_no_unread_appearance() {
+fn an_ambiguous_preset_of_an_owner_without_a_body_charges_the_unread_appearance() {
     let materials = materials_with_a_preset_of_two_records([0.8, 0.3, 0.1, 1.0], &[(44, 985)]);
     assert!(materials.bindings.is_empty());
-    assert_eq!(unread_losses(&materials.losses), 0);
-}
-
-#[test]
-fn a_face_entry_with_an_ambiguous_preset_and_no_colour_charges_the_unread_appearance() {
-    let red = cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0);
-    for (color, unread) in [(None, 1), (red, 0)] {
-        let face = crate::materials::FaceAppearanceAssignment {
-            face_guid: "33333333-2222-3333-4444-555555555531".to_owned(),
-            visual_guid: PRESET_VISUAL.to_owned().try_into().unwrap(),
-            color,
-        };
-        let materials =
-            materials_with_a_preset_and_faces([0.8, 0.3, 0.1, 1.0], &[(44, 985)], &[face]);
-        assert!(materials.bindings.is_empty());
-        assert_eq!(unread_losses(&materials.losses), unread);
-    }
+    assert_eq!(unread_losses(&materials.losses), 1);
 }
 
 const PRESET_VISUAL: &str = "11111111-2222-3333-4444-555555555531";
@@ -1212,14 +1190,6 @@ fn bound_appearance(
 fn materials_with_a_preset_of_two_records(
     second: [f64; 4],
     pairs: &[(u64, u64)],
-) -> crate::materials::DecodedMaterials {
-    materials_with_a_preset_and_faces(second, pairs, &[])
-}
-
-fn materials_with_a_preset_and_faces(
-    second: [f64; 4],
-    pairs: &[(u64, u64)],
-    faces: &[crate::materials::FaceAppearanceAssignment],
 ) -> crate::materials::DecodedMaterials {
     let visual = PRESET_VISUAL;
     let protein = synthetic_rgba_protein_zip(
@@ -1254,8 +1224,7 @@ fn materials_with_a_preset_and_faces(
     let bindings = f3d_native(decoded.ir()).design_body_bindings.clone();
     with_scan(&archive, |scan| {
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let mut assets = crate::materials::decode_assets(&ctx, scan).unwrap();
-        assets.face_assignments.extend_from_slice(faces);
+        let assets = crate::materials::decode_assets(&ctx, scan).unwrap();
         let mut assignments = assets.design_assignments().unwrap();
         assert_eq!(assignments.len(), 1);
         assignments[0].visual_preset = Some(crate::records::identity::RecordedValue {

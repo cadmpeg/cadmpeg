@@ -1109,6 +1109,9 @@ pub(crate) fn bind_with_body_bindings<'a>(
     }
     let mut first_assignments = std::collections::HashMap::new();
     for assignment in assignments {
+        if index.token_is_ambiguous(&assignment.visual_guid) {
+            continue;
+        }
         first_assignments
             .entry(assignment.visual_guid.to_ascii_lowercase())
             .or_insert(assignment);
@@ -1248,29 +1251,18 @@ pub(crate) fn bind_with_body_bindings<'a>(
     bind_body_overrides(&mut bindings, &mut BTreeSet::new(), &mut losses, overrides);
     let mut versions = 0_usize;
     let mut owners = 0_usize;
-    let mut presets = 0_usize;
     for binding in &bindings {
         if let AppearanceTarget::Body(body) = &binding.target.entity {
             stored_appearances.remove(body);
             let shown = (body.clone(), binding.appearance.clone());
             versions += usize::from(version_assumed.contains(&shown));
             owners += usize::from(owner_assumed.contains(&shown));
-            presets += usize::from(ambiguous_presets.contains(&binding.appearance));
         }
     }
-    // An entry with a colour states what its face shows.
-    let preset_faces = face_assignments
-        .iter()
-        .filter(|assignment| {
-            assignment.color.is_none()
-                && ambiguous_presets.contains(&crate::ids::appearance_id(
-                    assignment.visual_guid.identity_key(),
-                ))
-        })
-        .count();
-    if presets + preset_faces != 0 {
+    if !ambiguous_presets.is_empty() {
         losses.push(F3dLossCode::BodyAppearanceUnread.note(format!(
-            "{presets} body or bodies and {preset_faces} face entry or entries show an appearance whose visual token has no decoded record, and records with different content have the preset name of the material assignment; the appearance is stated without colour and properties."
+            "{} appearance(s) of material assignments are stated without colour and properties: no decoded record has the visual token, and records with different content have the preset name.",
+            ambiguous_presets.len()
         )));
     }
     if versions != 0 {
@@ -1290,7 +1282,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
     }
     if !stored_appearances.is_empty() {
         losses.push(F3dLossCode::BodyAppearanceUnread.note(format!(
-            "{} body or bodies state no appearance although their records store a visual token; the token names no decoded appearance, the library after it is not read, or the record does not name its body.",
+            "{} body or bodies state no appearance although their records store a visual token; the token selects no decoded appearance, the library after it is not read, or the record does not name its body.",
             stored_appearances.len()
         )));
     }
@@ -2561,14 +2553,7 @@ impl AppearanceIndex {
         match self.token_positions(serialized_token) {
             [] => {}
             [position] => return appearances.get(*position),
-            positions => {
-                let token: &str = serialized_token;
-                let mut same_case = positions
-                    .iter()
-                    .filter_map(|position| appearances.get(*position))
-                    .filter(|appearance| appearance.visual_guid.as_deref() == Some(token));
-                return same_case.next().filter(|_| same_case.next().is_none());
-            }
+            _ => return None,
         }
         match self.names.get(fallback_name?)?.as_slice() {
             [first, others @ ..]

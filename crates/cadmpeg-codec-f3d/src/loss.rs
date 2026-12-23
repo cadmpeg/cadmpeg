@@ -695,9 +695,9 @@ pub(crate) enum F3dLossCode {
     MaterialDistanceUnitUntyped,
     /// A face material GUID names distinct visual tokens without a selection rule.
     FaceAppearanceAmbiguous,
-    /// Face assignments name visual tokens that no decoded appearance has.
+    /// Face assignments name visual tokens that select no decoded appearance.
     FaceAppearanceUnresolved,
-    /// Bodies whose records store a visual token state no appearance, or a preset name of several different records leaves an appearance without content.
+    /// Bodies whose records store a visual token state no appearance, or a preset name of several different records leaves the appearance of a material assignment without content.
     BodyAppearanceUnread,
     /// Body-presentation records of a type version without a settled meaning are read as the others.
     BodyPresentationVersionAssumed,
