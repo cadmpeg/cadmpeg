@@ -8617,7 +8617,7 @@ Unstated regions:
 
 - `0..11` (11 B): Indexed header.
 - `33..35` (2 B): Two zero trailing bytes of the local component reference.
-- `196..197` (1 B): Zero separator.
+- `196..197` (1 B): Zero separator, or the first byte of a source reference.
 - `206..208` (2 B): Zero trailing field of the repeated component-record reference.
 
 ## `local_component_occurrence_identity_tail`
@@ -12571,7 +12571,7 @@ Unstated regions:
 
 - `0..11` (11 B): Indexed header.
 - `33..35` (2 B): Two zero trailing bytes of the local component reference.
-- `200..201` (1 B): Zero separator.
+- `200..201` (1 B): Zero separator, or the first byte of a source reference.
 - `210..212` (2 B): Zero trailing field of the repeated component-record reference.
 
 ## `placement_v16_solved_prefix`
