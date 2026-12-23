@@ -7,7 +7,7 @@ use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
 use crate::records::feature::scope::DesignParameterScope;
-use crate::test_support::design_facts::{pick_records, rows, scalar, wire};
+use crate::test_support::design_facts::{pick_records, rows, scalar, sole_operation, wire};
 use crate::test_support::fold_fixture::{f3d_with_fold, Line, Links};
 use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
@@ -29,22 +29,8 @@ fn fold(lines: &[Line], links: Links, assumed: bool) -> (Value, Value) {
         assumed
     );
     let ir = wire(result.ir());
-    let mut operations = rows(&ir["design"]["features"])
-        .iter()
-        .map(|feature| &feature["definition"]["operation"])
-        .filter(|operation| operation["kind"] == "sheet_metal");
-    let operation = operations
-        .next()
-        .unwrap_or_else(|| {
-            panic!(
-                "a Fold: {} {:#?}",
-                ir["design"]["features"],
-                result.report().losses
-            )
-        })
-        .clone();
-    assert!(operations.next().is_none(), "one Fold");
-    (ir, operation["value"].clone())
+    let operation = sole_operation(&ir, "sheet_metal", &result.report().losses).clone();
+    (ir, operation)
 }
 
 fn line(pick: u32, degrees: f64) -> Line {

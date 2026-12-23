@@ -5,12 +5,12 @@ use super::super::super::{EntitySelectionPathResolution, ScopedExtrudeProfileRes
 use super::{divided_rectangle, xy_sketch, TOLERANCE};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::geometry::ProfileGeometryWork;
+use crate::design::profile_select::tests::placement;
 use crate::design::profiles::PlanarProfileRef;
 use crate::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistoricalTopology};
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::entity_selection::{
     DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,
@@ -59,29 +59,6 @@ fn group() -> DesignConstructionOperandGroup {
         },
     )
     .unwrap()
-}
-
-fn placement() -> DesignSketchPlacement {
-    DesignSketchPlacement {
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
-            0,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
-        )
-        .unwrap(),
-        id: "stream:placement".into(),
-        scope_record_index: Some(7),
-        entity_id: crate::records::identity::DesignEntityId::try_from("Sketch_42".to_owned())
-            .expect("valid entity ID"),
-
-        visibility: None,
-        display_name: None,
-
-        class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned()).unwrap(),
-        record_index: 20,
-
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned())
-            .unwrap(),
-    }
 }
 
 fn selection() -> DesignProfileCurveSelection {

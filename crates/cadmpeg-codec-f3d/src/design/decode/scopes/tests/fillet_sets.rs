@@ -190,15 +190,7 @@ fn decode(
     law_kind: &str,
 ) -> Option<crate::records::feature::fillet_set::DesignFilletSetList> {
     let (bytes, scope) = stream(fixture);
-    let (law_parameter, law_owner) = owned(LAW_OWNER, law_kind);
-    let (tangency_parameter, tangency_owner) = owned(TANGENCY_OWNER, "TangencyWeight");
-    fillet_set_list(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        &scope,
-        &[law_parameter, tangency_parameter],
-        &[law_owner, tangency_owner],
-    )
+    decode_bytes_as(&bytes, &scope, law_kind).map(|(list, _)| list)
 }
 
 #[test]

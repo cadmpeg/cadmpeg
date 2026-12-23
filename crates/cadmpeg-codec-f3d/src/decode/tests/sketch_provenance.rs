@@ -14,7 +14,6 @@ use crate::design::sketches::{
     SpatialSketch,
 };
 use crate::native::F3dNative;
-use crate::records::identity::ReferenceRun;
 use crate::records::sketch_geometry::{
     SketchCurveGeometry, SketchCurveIdentity, SketchPoint, SketchPointClosure,
     SketchPointCompanion, SketchPointDraft, SketchPointRecordForm,
@@ -22,9 +21,7 @@ use crate::records::sketch_geometry::{
 use crate::records::sketch_placement::{
     DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
 };
-use crate::records::sketch_relations::{
-    SketchRelation, SketchRelationDefinition, SketchRelationDraft,
-};
+use crate::test_support::sketch_relations::memberless_relation;
 
 fn placement(record_index: u32) -> DesignSketchPlacement {
     let identity = [
@@ -71,29 +68,6 @@ fn point() -> SketchPoint {
         ),
         paired_reference: 0,
         coordinates: Point2::new(0.0, 0.0),
-    })
-    .unwrap()
-}
-
-fn relation() -> SketchRelation {
-    SketchRelation::try_new(SketchRelationDraft {
-        id:
-            "f3d:FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat:sketch-relation#40"
-                .to_owned(),
-        record_index: 40,
-        class_tag: "300".to_owned().try_into().unwrap(),
-        byte_offset: 0,
-        state_offset: 0,
-        owner_reference: 1,
-        owner_entity_id: None,
-        auxiliary_references: ReferenceRun::located(Vec::new()),
-        rectangular_counted_reference_count: None,
-        members: Vec::new().try_into().unwrap(),
-        owner_reference_offset: 0,
-        definition: SketchRelationDefinition::new(0, None).unwrap(),
-        entity_genesis: None,
-        return_members: Vec::new().try_into().unwrap(),
-        raw_bytes: vec![0; 24],
     })
     .unwrap()
 }
@@ -220,7 +194,11 @@ fn the_sketch_read_decides_the_provenance_of_sketches() {
     let native = F3dNative {
         design_sketch_placements: vec![placement(20), placement(21)],
         sketch_points: vec![point()],
-        sketch_relations: vec![relation()],
+        sketch_relations: vec![memberless_relation(
+            "f3d:FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat:sketch-relation#40",
+            40,
+            0,
+        )],
         ..F3dNative::default()
     };
     let [planar, spatial] = &native.design_sketch_placements[..] else {

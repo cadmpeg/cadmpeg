@@ -210,7 +210,7 @@ fn counted_owner_runs_validate_owner_membership_order_and_native_offsets() {
 #[test]
 fn counted_owner_runs_shift_qualified_locators_and_project_with_a_named_motion_assumption() {
     for qualified in [false, true] {
-        let (mut bytes, mut scope, owners, mut types) =
+        let (mut bytes, scope, owners, mut types) =
             owner_run_fixture(5, 3, false, false, "Assemble");
         if qualified {
             append_locator_paths(&mut bytes, &mut types, Some((false, 2)));
@@ -224,15 +224,7 @@ fn counted_owner_runs_shift_qualified_locators_and_project_with_a_named_motion_a
             ),
             qualified
         );
-        if let DesignScopePayloadMut::Assemble(slot) = scope.payload_mut() {
-            *slot = Some(decoded);
-        }
-        let projected = crate::design::assembly::project_assembly_joints(
-            &[scope],
-            &[],
-            &crate::design::components::ComponentInserts::default(),
-            &[],
-        );
+        let projected = project_alignment(scope, decoded);
         assert_eq!(projected.joints.len(), 1);
         assert!(projected.losses.iter().any(|loss| loss.code
             == crate::loss::F3dLossCode::AssemblyAdditionalOwnerMotionAssumed.kind()));

@@ -278,40 +278,13 @@ fn a_two_reference_arc_tail_with_the_fixed_line_byte_states_no_fixed_line() {
     );
 }
 
-#[test]
-fn a_curve_record_without_a_usable_curve_identity_gives_up_its_frame() {
-    let damages: [fn(&mut Vec<u8>); 2] = [|bytes| bytes[29] = b'x', |bytes| bytes[70..78].fill(0)];
-    for damage in damages {
-        let mut bytes = curve_record(41);
-        damage(&mut bytes);
-        let sibling_start = bytes.len();
-        bytes.extend_from_slice(&curve_record(42));
-        let (curves, losses, given_up) = decode_two_curves(&bytes, sibling_start, [41, 42]);
-        assert_eq!(
-            curves
-                .iter()
-                .map(|curve| curve.record_index)
-                .collect::<Vec<_>>(),
-            [42]
-        );
-        assert!(losses.is_empty(), "{losses:?}");
-        assert_eq!(
-            given_up
-                .iter()
-                .map(crate::design::decode::record::GivenUpFrame::span)
-                .collect::<Vec<_>>(),
-            [("Design/BulkStream.dat", 0..sibling_start)]
-        );
-    }
-}
-
-#[test]
-fn a_curve_record_whose_entity_id_exceeds_u32_gives_up_its_frame() {
-    let mut bytes = curve_record(41);
-    bytes[7..15].copy_from_slice(&(1u64 << 32).to_le_bytes());
+/// Appends curve record 42 to the damaged first record and requires that only
+/// the sibling decodes and that the first frame is given up.
+#[track_caller]
+fn assert_first_curve_given_up(mut bytes: Vec<u8>, first_id: u64) {
     let sibling_start = bytes.len();
     bytes.extend_from_slice(&curve_record(42));
-    let (curves, losses, given_up) = decode_two_curves(&bytes, sibling_start, [1 << 32, 42]);
+    let (curves, losses, given_up) = decode_two_curves(&bytes, sibling_start, [first_id, 42]);
     assert_eq!(
         curves
             .iter()
@@ -327,6 +300,23 @@ fn a_curve_record_whose_entity_id_exceeds_u32_gives_up_its_frame() {
             .collect::<Vec<_>>(),
         [("Design/BulkStream.dat", 0..sibling_start)]
     );
+}
+
+#[test]
+fn a_curve_record_without_a_usable_curve_identity_gives_up_its_frame() {
+    let damages: [fn(&mut Vec<u8>); 2] = [|bytes| bytes[29] = b'x', |bytes| bytes[70..78].fill(0)];
+    for damage in damages {
+        let mut bytes = curve_record(41);
+        damage(&mut bytes);
+        assert_first_curve_given_up(bytes, 41);
+    }
+}
+
+#[test]
+fn a_curve_record_whose_entity_id_exceeds_u32_gives_up_its_frame() {
+    let mut bytes = curve_record(41);
+    bytes[7..15].copy_from_slice(&(1u64 << 32).to_le_bytes());
+    assert_first_curve_given_up(bytes, 1 << 32);
 }
 
 #[test]

@@ -43,6 +43,7 @@ pub(crate) mod path_carrier;
 pub(crate) mod procedural_support;
 pub(crate) mod producers;
 pub(crate) mod record_archive;
+pub(crate) mod region_selection;
 pub(crate) mod reverse_normal;
 pub(crate) mod sheet_metal_fixture;
 pub(crate) mod sheet_metal_rule;
@@ -72,6 +73,30 @@ pub(crate) fn placed_xref_reference(
         from: "root.f3d".to_owned().try_into().unwrap(),
         relative_path: "part.f3d".to_owned().try_into().unwrap(),
         neutron_role: "role".to_owned().try_into().unwrap(),
+        neutron_data: String::new(),
+        transform: None,
+        current_pose: None,
+        operation_pose: None,
+        contained_poses: Vec::new(),
+        owned_poses: Vec::new(),
+        hidden_contained: Vec::new(),
+    }
+}
+
+/// External reference `ordinal` from `root.f3d` with no placement or pose.
+pub(crate) fn unplaced_xref_reference(
+    ordinal: u32,
+    relative_path: &str,
+    neutron_role: &str,
+) -> crate::records::xref::XrefReference {
+    crate::records::xref::XrefReference {
+        id: format!("f3d:xref:reference#{ordinal}"),
+        ordinal,
+        occurrence_ordinal: 0,
+        placement_source: None,
+        from: "root.f3d".to_owned().try_into().unwrap(),
+        relative_path: relative_path.to_owned().try_into().unwrap(),
+        neutron_role: neutron_role.to_owned().try_into().unwrap(),
         neutron_data: String::new(),
         transform: None,
         current_pose: None,

@@ -6,10 +6,8 @@ use crate::design::decode::parameters::{
     bind_parameter_companion_payloads, companions_past_a_parameter, ParameterCompanionInputs,
 };
 use crate::design::test_support::parameter_record;
-use crate::design::test_support::typed_dimension_frame::{point, sketch};
-use crate::records::parameters::{
-    DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
-};
+use crate::design::test_support::typed_dimension_frame::{owner, point, sketch};
+use crate::records::parameters::DesignParameterCompanion;
 use crate::records::references::DesignClassTag;
 use crate::records::sketch_relations::SketchRelation;
 use crate::test_support::lp_utf16;
@@ -90,30 +88,6 @@ fn group(bytes: &mut Vec<u8>, record_index: u32, loci: [u32; 2]) {
     }
     bytes.push(0);
     assert_eq!(bytes.len() - start, GROUP_LENGTH);
-}
-
-fn owner(
-    record_index: u32,
-    byte_offset: u64,
-    parameter_record_index: u32,
-    companion_record_index: u32,
-) -> DesignParameterOwner {
-    DesignParameterOwner::from_parts(DesignParameterOwnerWire {
-        id: crate::ids::native_design_parameter_owner_id(STREAM, byte_offset),
-        byte_offset,
-        frame_length: 104,
-        class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
-        record_index,
-        scope_record_index: 9,
-        local_ordinal: 0,
-        evaluated_value: cadmpeg_ir::scalar::FiniteReal::try_from(0.1).unwrap(),
-        evaluated_value_offset: byte_offset + 40,
-        parameter_record_index,
-        owned_ordinal: 0,
-        variant: Some(0),
-        companion_record_index,
-    })
-    .unwrap()
 }
 
 fn companion(

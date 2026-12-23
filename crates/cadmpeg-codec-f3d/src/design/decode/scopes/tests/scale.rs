@@ -3,6 +3,7 @@
 use cadmpeg_core::decode::u64_from_index;
 
 use crate::design::decode::scopes::direct_face::exact_scale_operation;
+use crate::design::test_support::append_point_data;
 use crate::records::feature::scope::DesignParameterScope;
 use std::collections::HashMap;
 
@@ -87,7 +88,7 @@ fn modern_scale_fixture() -> (Vec<u8>, DesignParameterScope, usize) {
     bytes[60..64].copy_from_slice(&1u32.to_le_bytes());
     bytes[64..68].copy_from_slice(&1u32.to_le_bytes());
 
-    let position_at = append_point_data(&mut bytes, 105, [104, 103]);
+    let position_at = append_scale_center(&mut bytes);
     let mut scope = scale_scope(317, vec![101, 102, 103, 104, 105]);
     scope.source_kind = Some("Maßstab".to_owned());
     (bytes, scope, position_at)
@@ -110,37 +111,15 @@ fn legacy_scale_fixture(extra_reference: bool) -> (Vec<u8>, DesignParameterScope
     bytes[56..60].copy_from_slice(&1u32.to_le_bytes());
     bytes[60..64].copy_from_slice(&1u32.to_le_bytes());
 
-    let position_at = append_point_data(&mut bytes, 105, [104, 103]);
+    let position_at = append_scale_center(&mut bytes);
     let scope = scale_scope(u64_from_index(frame_length), reference_members);
     (bytes, scope, position_at)
 }
 
-fn append_point_data(bytes: &mut Vec<u8>, record_index: u32, input_records: [u32; 2]) -> usize {
-    let point_at = bytes.len();
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"282");
-    bytes.extend_from_slice(&record_index.to_le_bytes());
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 27]);
-    let position_at = bytes.len();
-    for value in [1.25f64, -2.5, 3.75] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&7u32.to_le_bytes());
-    for _ in 0..3 {
-        bytes.extend_from_slice(&(-1.0f64).to_le_bytes());
-    }
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    for target in input_records {
-        bytes.push(1);
-        bytes.extend_from_slice(&u64::from(target).to_le_bytes());
-        bytes.extend_from_slice(&[0, 0]);
-    }
-    bytes.resize(point_at + 208, 0);
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"259");
-    bytes.extend_from_slice(&record_index.to_le_bytes());
-    position_at
+/// Appends the scale center, point record 105. Returns the offset of its
+/// position.
+fn append_scale_center(bytes: &mut Vec<u8>) -> usize {
+    append_point_data(bytes, 105, [1.25, -2.5, 3.75], 7, [104, 103])[1]
 }
 
 #[test]
@@ -265,7 +244,7 @@ fn matrix_scale_fixture(marker: u8, per_axis: bool) -> (Vec<u8>, DesignParameter
     {
         bytes[at + 132 + 2 * i..at + 134 + 2 * i].copy_from_slice(&code.to_le_bytes());
     }
-    append_point_data(&mut bytes, 105, [104, 103]);
+    append_scale_center(&mut bytes);
     let scope = scale_scope(500, vec![101, 102, 103, 104, 105]);
     (bytes, scope, at)
 }

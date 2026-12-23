@@ -146,16 +146,20 @@ fn region(out: &mut Vec<u8>, ids: &[u64]) {
     out.push(1);
 }
 
-fn parse(
-    bytes: &[u8],
-) -> Option<crate::records::topology::entity_selection::DesignProfileCurveSelection> {
-    let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
-    let header = DesignRecordHeader {
+/// The header of the selection record, at the start of the stream.
+fn selection_header() -> DesignRecordHeader {
+    DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:design-record-header#0".into(),
         record_index: 100,
         class_tag: DesignClassTag::try_from("264".to_owned()).unwrap(),
         byte_offset: 0,
-    };
+    }
+}
+
+fn parse(
+    bytes: &[u8],
+) -> Option<crate::records::topology::entity_selection::DesignProfileCurveSelection> {
+    let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
     crate::test_support::with_decode_context(|ctx| {
         super::super::sketch_profiles::parse_profile_curve_selection(
             ctx,
@@ -163,7 +167,7 @@ fn parse(
             &records,
             &group(),
             0,
-            &header,
+            &selection_header(),
         )
     })
     .unwrap()
@@ -604,13 +608,11 @@ fn sketchless_chain() -> Vec<u8> {
 
 fn sketchless_asset(bytes: &[u8]) -> Option<String> {
     let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
-    let header = DesignRecordHeader {
-        id: "f3d:Design/BulkStream.dat:design-record-header#0".into(),
-        record_index: 100,
-        class_tag: DesignClassTag::try_from("264".to_owned()).unwrap(),
-        byte_offset: 0,
-    };
-    super::super::sketch_profiles::sketchless_profile_selection_asset(bytes, &records, &header)
+    super::super::sketch_profiles::sketchless_profile_selection_asset(
+        bytes,
+        &records,
+        &selection_header(),
+    )
 }
 
 #[test]

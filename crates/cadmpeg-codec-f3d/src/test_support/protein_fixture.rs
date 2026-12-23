@@ -16,11 +16,7 @@ pub(crate) fn generated_instance_properties_for(guid: &str) -> Vec<u8> {
 }
 
 pub(crate) fn generated_colored_instance_properties(guid: &str, color: [f64; 4]) -> Vec<u8> {
-    let mut logical = RECORD_MARKER.to_vec();
-    lp_ascii(&mut logical, "GenericSchema");
-    lp_ascii(&mut logical, guid);
-    lp_ascii(&mut logical, "Prism-001");
-    lp_ascii(&mut logical, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+    let mut logical = instance_head("GenericSchema", guid);
     let value_block = logical.len();
     logical.resize(value_block + 209, 0);
     for (ordinal, value) in color.into_iter().enumerate() {
@@ -36,11 +32,7 @@ pub(crate) fn generated_colored_instance_properties(guid: &str, color: [f64; 4])
 }
 
 pub(crate) fn generated_prism_instance_properties(schema: &str, guid: &str) -> Vec<u8> {
-    let mut logical = RECORD_MARKER.to_vec();
-    lp_ascii(&mut logical, schema);
-    lp_ascii(&mut logical, guid);
-    lp_ascii(&mut logical, "Prism-001");
-    lp_ascii(&mut logical, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+    let mut logical = instance_head(schema, guid);
     let position = logical.len();
     match schema {
         "PrismOpaqueSchema" => {
@@ -63,6 +55,15 @@ pub(crate) fn generated_prism_instance_properties(schema: &str, guid: &str) -> V
         _ => panic!("unsupported generated Prism schema"),
     }
     paged_instance_properties(&logical)
+}
+
+fn instance_head(schema: &str, guid: &str) -> Vec<u8> {
+    let mut logical = RECORD_MARKER.to_vec();
+    lp_ascii(&mut logical, schema);
+    lp_ascii(&mut logical, guid);
+    lp_ascii(&mut logical, "Prism-001");
+    lp_ascii(&mut logical, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+    logical
 }
 
 fn paged_instance_properties(logical: &[u8]) -> Vec<u8> {

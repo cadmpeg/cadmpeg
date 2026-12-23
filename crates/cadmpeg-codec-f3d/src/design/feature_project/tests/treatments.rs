@@ -134,6 +134,28 @@ fn localized_fillet_group_with_role(
     .unwrap()
 }
 
+fn fillet_parameter(
+    owner_index: u32,
+    record_index: u32,
+    source_kind: &str,
+    unit: Option<&str>,
+    value: f64,
+    name: &str,
+) -> DesignParameter {
+    let mut parameter = parse_design_parameter_record(&parameter_record(
+        Some(owner_index),
+        "value",
+        source_kind,
+        unit,
+        name,
+        value,
+    ))
+    .expect("canonical localized Fillet parameter");
+    parameter.id = format!("f3d:native/BulkStream.dat:parameter#{record_index}");
+    parameter.record_index = record_index;
+    parameter
+}
+
 fn localized_fillet_parameter(
     owner_index: u32,
     record_index: u32,
@@ -141,18 +163,7 @@ fn localized_fillet_parameter(
     unit: Option<&str>,
     value: f64,
 ) -> DesignParameter {
-    let mut parameter = parse_design_parameter_record(&parameter_record(
-        Some(owner_index),
-        "value",
-        source_kind,
-        unit,
-        "d1",
-        value,
-    ))
-    .expect("canonical localized Fillet parameter");
-    parameter.id = format!("f3d:native/BulkStream.dat:parameter#{record_index}");
-    parameter.record_index = record_index;
-    parameter
+    fillet_parameter(owner_index, record_index, source_kind, unit, value, "d1")
 }
 
 fn localized_fillet_owner(
@@ -184,18 +195,8 @@ fn named_fillet_parameter(
     unit: Option<&str>,
     value: f64,
 ) -> DesignParameter {
-    let mut parameter = parse_design_parameter_record(&parameter_record(
-        Some(owner_index),
-        "value",
-        source_kind,
-        unit,
-        &format!("d{record_index}"),
-        value,
-    ))
-    .expect("canonical localized Fillet parameter");
-    parameter.id = format!("f3d:native/BulkStream.dat:parameter#{record_index}");
-    parameter.record_index = record_index;
-    parameter
+    let name = format!("d{record_index}");
+    fillet_parameter(owner_index, record_index, source_kind, unit, value, &name)
 }
 
 #[test]

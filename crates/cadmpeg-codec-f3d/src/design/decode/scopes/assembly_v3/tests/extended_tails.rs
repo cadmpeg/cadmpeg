@@ -118,7 +118,7 @@ fn extended_tails_preserve_reference_offsets_and_independent_alignment_lanes() {
 fn extended_tails_keep_counted_owners_and_project_unresolved_operands() {
     for count in [0, 2] {
         for (typed, qualified) in [(false, false), (false, true), (true, false)] {
-            let (mut bytes, mut scope, owners, mut types) =
+            let (mut bytes, scope, owners, mut types) =
                 extended_fixture(typed, true, false, 0, count);
             types.insert(29, (JOINT_TYPE_GUID, 5));
             if qualified {
@@ -133,15 +133,7 @@ fn extended_tails_keep_counted_owners_and_project_unresolved_operands() {
                 if count == 0 { None } else { Some(2) }
             );
             assert!(valid_alignment(&scope, &decoded, &types, &owners));
-            if let DesignScopePayloadMut::Assemble(slot) = scope.payload_mut() {
-                *slot = Some(decoded);
-            }
-            let projected = crate::design::assembly::project_assembly_joints(
-                &[scope],
-                &[],
-                &crate::design::components::ComponentInserts::default(),
-                &[],
-            );
+            let projected = project_alignment(scope, decoded);
             assert_eq!(projected.joints.len(), 1);
             assert_eq!(
                 projected.losses.iter().any(|loss| loss.code

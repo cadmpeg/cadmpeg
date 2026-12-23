@@ -7,7 +7,7 @@ use cadmpeg_ir::{Codec, DecodeOptions};
 use serde_json::Value;
 
 use crate::loss::F3dLossCode;
-use crate::test_support::design_facts::{rows, wire};
+use crate::test_support::design_facts::{rows, sole_operation, wire};
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::through_all_fixture::{f3d_with_cut, Travel};
 use crate::F3dCodec;
@@ -37,14 +37,7 @@ fn extrude_and_assumptions(travel: Travel) -> (Value, Vec<(String, String)>) {
         "the generated design states no feature: {:#?}",
         result.report().losses
     );
-    let mut extrudes = rows(&ir["design"]["features"])
-        .iter()
-        .map(|feature| &feature["definition"]["operation"])
-        .filter(|operation| operation["kind"] == "extrude");
-    let extrude = extrudes
-        .next()
-        .unwrap_or_else(|| panic!("an extrude: {}", ir["design"]["features"]));
-    assert!(extrudes.next().is_none(), "one extrude");
+    let extrude = sole_operation(&ir, "extrude", &result.report().losses).clone();
     let mut assumptions = result
         .report()
         .losses
@@ -53,7 +46,7 @@ fn extrude_and_assumptions(travel: Travel) -> (Value, Vec<(String, String)>) {
         .map(|loss| (loss.code.local_code().to_owned(), loss.message.clone()))
         .collect::<Vec<_>>();
     assumptions.sort();
-    (extrude["value"].clone(), assumptions)
+    (extrude, assumptions)
 }
 
 fn one_sided(control: u32, taper: bool) -> Travel {

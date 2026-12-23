@@ -577,6 +577,25 @@ fn sketch_records_use_the_primary_index_live_copy() {
     assert_eq!(points[0].owner_reference, None);
 }
 
+/// The sketch fixture with `tail` inserted at `tail_at`, and the record offsets
+/// behind it moved by its length.
+fn with_spliced_tail(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+    tail_at: usize,
+    tail: &[u8],
+) -> (Vec<u8>, crate::metastream::MetaStream) {
+    let mut spliced = bytes.to_vec();
+    spliced.splice(tail_at..tail_at, tail.iter().copied());
+    let mut moved = meta.clone();
+    for record in &mut moved.records {
+        if record.bulk_offset > u64_from_index(tail_at) {
+            record.bulk_offset += u64_from_index(tail.len());
+        }
+    }
+    (spliced, moved)
+}
+
 #[test]
 fn every_two_opaque_byte_planar_tail_charges_its_marker_reading() {
     use crate::loss::F3dLossCode;
@@ -604,14 +623,7 @@ fn every_two_opaque_byte_planar_tail_charges_its_marker_reading() {
         tail.extend_from_slice(&[0, 0, 0, 7, 8, marker]);
         tail.extend_from_slice(&1u32.to_le_bytes());
         tail.push(1);
-        let mut short = bytes.clone();
-        short.splice(tail_at..tail_at, tail.iter().copied());
-        let mut short_meta = meta.clone();
-        for record in &mut short_meta.records {
-            if record.bulk_offset > u64_from_index(tail_at) {
-                record.bulk_offset += u64_from_index(tail.len());
-            }
-        }
+        let (short, short_meta) = with_spliced_tail(&bytes, &meta, tail_at, &tail);
         let mut losses = Vec::new();
         let curves = decode_sketch_curve_identities_from_stream(
             &short,
@@ -651,14 +663,7 @@ fn a_planar_tail_that_marks_a_fixed_line_reads_the_fixed_state() {
         tail.extend_from_slice(&[0, 0, fixed, 7, 8, 9, 0]);
         tail.extend_from_slice(&1u32.to_le_bytes());
         tail.push(0);
-        let mut line = bytes.clone();
-        line.splice(tail_at..tail_at, tail.iter().copied());
-        let mut line_meta = meta.clone();
-        for record in &mut line_meta.records {
-            if record.bulk_offset > u64_from_index(tail_at) {
-                record.bulk_offset += u64_from_index(tail.len());
-            }
-        }
+        let (line, line_meta) = with_spliced_tail(&bytes, &meta, tail_at, &tail);
         let mut losses = Vec::new();
         let curves = decode_sketch_curve_identities_from_stream(
             &line,

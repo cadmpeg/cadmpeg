@@ -291,6 +291,44 @@ pub(super) fn primary_record(
     }
 }
 
+/// Appends a class `282` point record that spans 208 bytes and reads `inputs`,
+/// then the second header that closes it. Returns the offsets of the point
+/// record, its position, and its input count.
+pub(super) fn append_point_data(
+    bytes: &mut Vec<u8>,
+    record_index: u32,
+    position: [f64; 3],
+    reference_type: u32,
+    inputs: [u32; 2],
+) -> [usize; 3] {
+    let point_at = bytes.len();
+    bytes.extend_from_slice(&3u32.to_le_bytes());
+    bytes.extend_from_slice(b"282");
+    bytes.extend_from_slice(&record_index.to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 27]);
+    let position_at = bytes.len();
+    for value in position {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&reference_type.to_le_bytes());
+    for _ in 0..3 {
+        bytes.extend_from_slice(&(-1.0f64).to_le_bytes());
+    }
+    let count_at = bytes.len();
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    for target in inputs {
+        bytes.push(1);
+        bytes.extend_from_slice(&u64::from(target).to_le_bytes());
+        bytes.extend_from_slice(&[0, 0]);
+    }
+    bytes.resize(point_at + 208, 0);
+    bytes.extend_from_slice(&3u32.to_le_bytes());
+    bytes.extend_from_slice(b"259");
+    bytes.extend_from_slice(&record_index.to_le_bytes());
+    [point_at, position_at, count_at]
+}
+
 pub(super) fn push_reference(out: &mut Vec<u8>, reference: u32) {
     out.push(1);
     out.extend_from_slice(&reference.to_le_bytes());

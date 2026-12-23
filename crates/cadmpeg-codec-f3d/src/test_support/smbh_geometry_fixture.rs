@@ -512,6 +512,72 @@ pub(crate) fn synthetic_geometry_with_sketch_link_smbh(form: SketchLinkForm<'_>)
     synthetic_geometry_with_added_records(COEDGE_ATTRIBUTE, attribute)
 }
 
+/// Append one wire with its edge from `z` = `height`, numbered from its
+/// coedge record; the wire record precedes the coedge and belongs to shell 3.
+fn push_wire_edge(records: &mut Vec<u8>, coedge: i64, height: f64) {
+    t_ident(records, "wire");
+    t_ref(records, -1);
+    t_long(records, -1);
+    for reference in [-1, -1, coedge, 3, -1] {
+        t_ref(records, reference);
+    }
+    records.push(0x0b);
+    t_end(records);
+
+    t_ident(records, "coedge");
+    t_ref(records, -1);
+    t_long(records, -1);
+    for reference in [-1, coedge, coedge, -1, coedge + 1] {
+        t_ref(records, reference);
+    }
+    records.push(0x0b);
+    t_ref(records, coedge - 1);
+    t_long(records, 0);
+    t_ref(records, -1);
+    t_end(records);
+
+    t_ident(records, "edge");
+    t_ref(records, -1);
+    t_long(records, -1);
+    t_ref(records, -1);
+    t_ref(records, coedge + 2);
+    t_dbl(records, 0.0);
+    t_ref(records, coedge + 3);
+    t_dbl(records, 2.0);
+    t_ref(records, coedge);
+    t_ref(records, coedge + 6);
+    records.push(0x0b);
+    push_u8_string(records, "unknown");
+    t_end(records);
+
+    for (point, index_flag) in [(coedge + 4, 0), (coedge + 5, 1)] {
+        t_ident(records, "vertex");
+        t_ref(records, -1);
+        t_long(records, -1);
+        t_ref(records, -1);
+        t_ref(records, coedge + 1);
+        t_long(records, index_flag);
+        t_ref(records, point);
+        t_end(records);
+    }
+    for position in [[0.0, 0.0, height], [2.0, 0.0, height]] {
+        t_ident(records, "point");
+        t_ref(records, -1);
+        t_long(records, -1);
+        t_ref(records, -1);
+        t_pos(records, position);
+        t_end(records);
+    }
+    t_subident(records, "straight");
+    t_ident(records, "curve");
+    t_ref(records, -1);
+    t_long(records, -1);
+    t_ref(records, -1);
+    t_pos(records, [0.0, 0.0, height]);
+    t_vec(records, [1.0, 0.0, 0.0]);
+    t_end(records);
+}
+
 pub(crate) fn synthetic_wire_body_smbh() -> Vec<u8> {
     let mut records = Vec::new();
     t_ident(&mut records, "asmheader");
@@ -541,67 +607,7 @@ pub(crate) fn synthetic_wire_body_smbh() -> Vec<u8> {
     }
     t_end(&mut records);
 
-    t_ident(&mut records, "wire");
-    t_ref(&mut records, -1);
-    t_long(&mut records, -1);
-    for reference in [-1, -1, 5, 3, -1] {
-        t_ref(&mut records, reference);
-    }
-    records.push(0x0b);
-    t_end(&mut records);
-
-    t_ident(&mut records, "coedge");
-    t_ref(&mut records, -1);
-    t_long(&mut records, -1);
-    for reference in [-1, 5, 5, -1, 6] {
-        t_ref(&mut records, reference);
-    }
-    records.push(0x0b);
-    t_ref(&mut records, 4);
-    t_long(&mut records, 0);
-    t_ref(&mut records, -1);
-    t_end(&mut records);
-
-    t_ident(&mut records, "edge");
-    t_ref(&mut records, -1);
-    t_long(&mut records, -1);
-    t_ref(&mut records, -1);
-    t_ref(&mut records, 7);
-    t_dbl(&mut records, 0.0);
-    t_ref(&mut records, 8);
-    t_dbl(&mut records, 2.0);
-    t_ref(&mut records, 5);
-    t_ref(&mut records, 11);
-    records.push(0x0b);
-    push_u8_string(&mut records, "unknown");
-    t_end(&mut records);
-
-    for (point, index_flag) in [(9, 0), (10, 1)] {
-        t_ident(&mut records, "vertex");
-        t_ref(&mut records, -1);
-        t_long(&mut records, -1);
-        t_ref(&mut records, -1);
-        t_ref(&mut records, 6);
-        t_long(&mut records, index_flag);
-        t_ref(&mut records, point);
-        t_end(&mut records);
-    }
-    for position in [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]] {
-        t_ident(&mut records, "point");
-        t_ref(&mut records, -1);
-        t_long(&mut records, -1);
-        t_ref(&mut records, -1);
-        t_pos(&mut records, position);
-        t_end(&mut records);
-    }
-    t_subident(&mut records, "straight");
-    t_ident(&mut records, "curve");
-    t_ref(&mut records, -1);
-    t_long(&mut records, -1);
-    t_ref(&mut records, -1);
-    t_pos(&mut records, [0.0, 0.0, 0.0]);
-    t_vec(&mut records, [1.0, 0.0, 0.0]);
-    t_end(&mut records);
+    push_wire_edge(&mut records, 5, 0.0);
     t_ident(&mut records, "delta_state");
 
     let mut out = smbh_header_prefix();
@@ -682,67 +688,7 @@ pub(crate) fn synthetic_mixed_face_wire_body_smbh() -> Vec<u8> {
     assert_eq!(updated[3].ref_at(6), Some(19));
 
     let mut appended = Vec::new();
-    t_ident(&mut appended, "wire");
-    t_ref(&mut appended, -1);
-    t_long(&mut appended, -1);
-    for reference in [-1, -1, 20, 3, -1] {
-        t_ref(&mut appended, reference);
-    }
-    appended.push(0x0b);
-    t_end(&mut appended);
-
-    t_ident(&mut appended, "coedge");
-    t_ref(&mut appended, -1);
-    t_long(&mut appended, -1);
-    for reference in [-1, 20, 20, -1, 21] {
-        t_ref(&mut appended, reference);
-    }
-    appended.push(0x0b);
-    t_ref(&mut appended, 19);
-    t_long(&mut appended, 0);
-    t_ref(&mut appended, -1);
-    t_end(&mut appended);
-
-    t_ident(&mut appended, "edge");
-    t_ref(&mut appended, -1);
-    t_long(&mut appended, -1);
-    t_ref(&mut appended, -1);
-    t_ref(&mut appended, 22);
-    t_dbl(&mut appended, 0.0);
-    t_ref(&mut appended, 23);
-    t_dbl(&mut appended, 2.0);
-    t_ref(&mut appended, 20);
-    t_ref(&mut appended, 26);
-    appended.push(0x0b);
-    push_u8_string(&mut appended, "unknown");
-    t_end(&mut appended);
-
-    for (point, index_flag) in [(24, 0), (25, 1)] {
-        t_ident(&mut appended, "vertex");
-        t_ref(&mut appended, -1);
-        t_long(&mut appended, -1);
-        t_ref(&mut appended, -1);
-        t_ref(&mut appended, 21);
-        t_long(&mut appended, index_flag);
-        t_ref(&mut appended, point);
-        t_end(&mut appended);
-    }
-    for position in [[0.0, 0.0, 1.0], [2.0, 0.0, 1.0]] {
-        t_ident(&mut appended, "point");
-        t_ref(&mut appended, -1);
-        t_long(&mut appended, -1);
-        t_ref(&mut appended, -1);
-        t_pos(&mut appended, position);
-        t_end(&mut appended);
-    }
-    t_subident(&mut appended, "straight");
-    t_ident(&mut appended, "curve");
-    t_ref(&mut appended, -1);
-    t_long(&mut appended, -1);
-    t_ref(&mut appended, -1);
-    t_pos(&mut appended, [0.0, 0.0, 1.0]);
-    t_vec(&mut appended, [1.0, 0.0, 0.0]);
-    t_end(&mut appended);
+    push_wire_edge(&mut appended, 20, 1.0);
     insert_before_history(&mut bytes, appended);
     bytes
 }

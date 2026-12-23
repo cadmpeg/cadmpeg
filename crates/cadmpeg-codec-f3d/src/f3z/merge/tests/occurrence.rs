@@ -21,6 +21,7 @@ use super::member_source;
 use crate::f3z::merge::{extend_native, occurrence_key, OccurrenceScope};
 use crate::records::feature::scope_joint::{Operand, OperandContainer, ScopeJoint};
 use crate::records::xref::XrefReference;
+use crate::test_support::unplaced_xref_reference;
 
 #[test]
 fn member_definition_preserves_the_body_transform_inside_each_placement() {
@@ -527,20 +528,8 @@ fn occurrence_merge_scopes_admitted_native_references_and_preserves_configuratio
 fn occurrence_key_preserves_authored_roles() {
     assert!(crate::records::xref::RequiredXrefText::try_from(String::new()).is_err());
     let reference = |role: &str, ordinal: u32| XrefReference {
-        current_pose: None,
-        operation_pose: None,
-        contained_poses: Vec::new(),
-        owned_poses: Vec::new(),
-        hidden_contained: Vec::new(),
         id: "f3d:xref:reference#1".into(),
-        ordinal,
-        occurrence_ordinal: 0,
-        placement_source: None,
-        from: "root.f3d".to_owned().try_into().unwrap(),
-        relative_path: "part.f3d".to_owned().try_into().unwrap(),
-        neutron_role: role.to_owned().try_into().unwrap(),
-        neutron_data: String::new(),
-        transform: None,
+        ..unplaced_xref_reference(ordinal, "part.f3d", role)
     };
 
     assert_eq!(
@@ -562,22 +551,8 @@ fn occurrence_key_preserves_authored_roles() {
 
 #[test]
 fn occurrence_key_separates_same_role_references_with_reset_ordinals() {
-    let reference = |ordinal| XrefReference {
-        current_pose: None,
-        operation_pose: None,
-        contained_poses: Vec::new(),
-        owned_poses: Vec::new(),
-        hidden_contained: Vec::new(),
-        id: format!("f3d:xref:reference#{ordinal}"),
-        ordinal,
-        occurrence_ordinal: 0,
-        placement_source: None,
-        from: "root.f3d".to_owned().try_into().unwrap(),
-        relative_path: format!("part-{ordinal}.f3d").try_into().unwrap(),
-        neutron_role: "same-role".to_owned().try_into().unwrap(),
-        neutron_data: String::new(),
-        transform: None,
-    };
+    let reference =
+        |ordinal| unplaced_xref_reference(ordinal, &format!("part-{ordinal}.f3d"), "same-role");
 
     assert_ne!(
         occurrence_key(&reference(0)),

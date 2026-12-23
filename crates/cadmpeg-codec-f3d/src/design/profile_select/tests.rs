@@ -144,7 +144,7 @@ fn operand(
     .unwrap()
 }
 
-fn placement() -> DesignSketchPlacement {
+pub(super) fn placement() -> DesignSketchPlacement {
     DesignSketchPlacement {
         frame: crate::records::sketch_placement::DesignSketchFrame::new(
             0,

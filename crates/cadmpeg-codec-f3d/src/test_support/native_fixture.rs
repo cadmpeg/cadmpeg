@@ -112,6 +112,15 @@ pub(crate) fn decode_full(bytes: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
         .expect("admit full F3D decode")
 }
 
+/// [`decode_full`], checked against the neutral validation rules.
+#[track_caller]
+pub(crate) fn decode_full_valid(bytes: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
+    let result = decode_full(bytes);
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    assert!(validation.is_ok(), "{validation:#?}");
+    result
+}
+
 /// Decode `bytes` with `options`, retaining every source-backed native arena.
 pub(crate) fn decode_full_with_options(
     bytes: &[u8],
