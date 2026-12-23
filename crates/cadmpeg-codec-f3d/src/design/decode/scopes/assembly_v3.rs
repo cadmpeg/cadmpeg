@@ -163,45 +163,6 @@ pub(super) fn unread_scope_grammar(
     ))
 }
 
-/// Whether the span or the class pair of a scope selects a fixed layout whose
-/// alignment owners are where its reference table lists them. The first
-/// occurrence key of each operand path of such a scope places its occurrence.
-fn fixed_layout_places_occurrences(
-    scope: &DesignParameterScope,
-    alignment: &DesignAssemblyAlignment,
-) -> bool {
-    use crate::design::assembly::{
-        variable_reference_assembly_generation, AssemblyOperandFrameVariant,
-        AssemblyScopeGeneration,
-    };
-    if !matches!(
-        AssemblyScopeGeneration::for_scope(scope).operand_frame_variant(),
-        Some(AssemblyOperandFrameVariant::Standard | AssemblyOperandFrameVariant::Compact)
-    ) {
-        return false;
-    }
-    let table = scope.reference_members();
-    let lanes = alignment.owners.len();
-    let Some(last) = table.len().checked_sub(lanes).filter(|_| lanes == 4) else {
-        return false;
-    };
-    let owners_at = |start: usize| {
-        table
-            .values_in(start..start + lanes)
-            .is_some_and(|mut values| {
-                values.all(|index| alignment.owners.iter().any(|owner| owner.value == *index))
-            })
-    };
-    if variable_reference_assembly_generation(
-        scope.class_tag.as_str(),
-        scope.paired_class_tag.as_str(),
-    ) {
-        table.len() >= 12 && (0..=last).any(owners_at)
-    } else {
-        owners_at(last)
-    }
-}
-
 pub(crate) fn relation_only(
     scope: &DesignParameterScope,
     alignment: &DesignAssemblyAlignment,
@@ -227,7 +188,7 @@ pub(crate) fn relation_only(
         .get(&u64::from(scope.record_index))
         .is_some_and(|(_, version)| *version == 3);
     let places_occurrences = if version_three {
-        fixed_layout_places_occurrences(scope, alignment)
+        alignment.paths_place_occurrences
     } else {
         legacy_five
     };

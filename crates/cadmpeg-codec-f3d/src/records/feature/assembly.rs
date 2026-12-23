@@ -307,6 +307,10 @@ pub(crate) struct DesignAssemblyAlignment {
     /// The kind code after the freedom slots of the joint record of an
     /// `As-built` scope without freedoms.
     pub(crate) joint_code: Option<Located<u32>>,
+    /// Whether the fixed layout that the span or the class pair of a version-3
+    /// `Assemble` scope selects also reads its operand paths. The first
+    /// occurrence key of each path of such a scope places its occurrence.
+    pub(crate) paths_place_occurrences: bool,
     /// Members of a rigid group after the two in `form`, in scope order.
     pub(crate) additional_members: Vec<DesignQualifiedAssemblyOperand>,
 }
@@ -405,6 +409,7 @@ impl DesignAssemblyAlignment {
             additional_tail_reference: None,
             tail_links: None,
             joint_code: None,
+            paths_place_occurrences: false,
             additional_members: Vec::new(),
         })
     }
@@ -584,6 +589,8 @@ struct DesignAssemblyAlignmentSerde {
         deserialize_with = "deserialize_joint_code"
     )]
     joint_code: Option<Located<u32>>,
+    #[serde(default)]
+    paths_place_occurrences: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     additional_operand_frames: Vec<DesignAssemblyOperandFrame>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -678,13 +685,14 @@ impl TryFrom<DesignAssemblyAlignmentSerde> for DesignAssemblyAlignment {
         alignment.additional_tail_reference = wire.additional_tail_reference;
         alignment.tail_links = wire.tail_links;
         alignment.joint_code = wire.joint_code;
+        alignment.paths_place_occurrences = wire.paths_place_occurrences;
         Ok(alignment)
     }
 }
 
 impl Serialize for DesignAssemblyAlignment {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut record = serializer.serialize_struct("DesignAssemblyAlignmentSerde", 17)?;
+        let mut record = serializer.serialize_struct("DesignAssemblyAlignmentSerde", 18)?;
         record.serialize_field("angle", &self.angle.get())?;
         record.serialize_field("offset", &self.offset.map(FiniteReal::get))?;
         record.serialize_field("owner_record_indices", &OwnerRecordIndices(&self.owners))?;
@@ -775,6 +783,9 @@ impl Serialize for DesignAssemblyAlignment {
         }
         if let Some(code) = &self.joint_code {
             record.serialize_field("joint_code", code)?;
+        }
+        if self.paths_place_occurrences {
+            record.serialize_field("paths_place_occurrences", &true)?;
         }
         if let Some(sense) = &self.frame_sense {
             record.serialize_field("frame_sense", sense)?;

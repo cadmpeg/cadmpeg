@@ -145,6 +145,23 @@ fn the_paths_of_a_fixed_span_scope_place_their_occurrences() {
     let decoded = fixture.decode().0.unwrap();
     assert!(!relation_only(&fixture.scope, &decoded, &fixture.types));
 
+    let wire = cadmpeg_core::serde_erase::json::to_value(&decoded).unwrap();
+    let restored: DesignAssemblyAlignment =
+        cadmpeg_core::serde_erase::json::from_value(wire).unwrap();
+    assert_eq!(restored, decoded);
+
+    // The fixed layout of this span takes four parameter owners.
+    let mut fifth_owner = fixed_span(true, false, true);
+    let (_, _, owners, _) = versioned_fixture(3, 4, false, true, false, 0);
+    fifth_owner.owners.push(owners[4].clone());
+    let decoded = fifth_owner.decode().0.unwrap();
+    assert!(is_qualified(&decoded));
+    assert!(relation_only(
+        &fifth_owner.scope,
+        &decoded,
+        &fifth_owner.types
+    ));
+
     let other_span = fixed_span(false, false, true);
     assert_eq!(other_span.scope.frame_length(), 623);
     let decoded = other_span.decode().0.unwrap();

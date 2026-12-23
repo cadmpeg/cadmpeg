@@ -171,9 +171,6 @@ pub(super) fn assembly_alignment(
         Some(5) => by_version(),
         Some(3) if scope.kind() == scope::DesignFeatureKind::Assemble => {
             let stated = by_version()?;
-            if stated.as_ref().is_some_and(is_qualified) {
-                return Ok(stated);
-            }
             let Some(fixed) = by_span()? else {
                 return Ok(stated);
             };
@@ -181,18 +178,24 @@ pub(super) fn assembly_alignment(
                 if !is_qualified(&fixed) {
                     return Ok(Some(stated));
                 }
-                stated.form.clone_from(&fixed.form);
+                let withheld = !is_qualified(&stated);
+                if withheld {
+                    stated.form.clone_from(&fixed.form);
+                }
+                stated.paths_place_occurrences = true;
                 if super::assembly_v3::valid_alignment(
                     scope,
                     &stated,
                     stream_types,
                     parameter_owners,
                 ) {
-                    losses.extend(super::assembly_v3::assumed_operand_paths(
-                        bytes,
-                        scope,
-                        stream_types,
-                    ));
+                    if withheld {
+                        losses.extend(super::assembly_v3::assumed_operand_paths(
+                            bytes,
+                            scope,
+                            stream_types,
+                        ));
+                    }
                     return Ok(Some(stated));
                 }
             }
