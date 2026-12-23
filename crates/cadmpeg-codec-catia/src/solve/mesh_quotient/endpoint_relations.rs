@@ -425,21 +425,26 @@ pub(super) fn propagate_endpoint_relation_domains(
             }
         }
         let mut queue = VecDeque::new();
+        let mut queued = HashSet::new();
         if first_pass && dirty_faces.is_empty() {
             for (face, arcs) in constraints.arcs.iter().enumerate() {
                 for arc in 0..arcs.len() {
+                    queued.insert((face, arc));
                     queue.push_back((face, arc));
                 }
             }
         } else {
             for face in dirty_faces.drain(..) {
                 for &incoming in &constraints.incoming[face] {
-                    queue.push_back(incoming);
+                    if queued.insert(incoming) {
+                        queue.push_back(incoming);
+                    }
                 }
             }
         }
         first_pass = false;
         while let Some((face, arc_index)) = queue.pop_front() {
+            queued.remove(&(face, arc_index));
             let arc = &constraints.arcs[face][arc_index];
             let neighbor_active = &active[arc.neighbor];
             let before = domains[face].len();
@@ -470,7 +475,9 @@ pub(super) fn propagate_endpoint_relation_domains(
                 .iter()
                 .filter(|&&(source, _)| source != arc.neighbor)
             {
-                queue.push_back(incoming);
+                if queued.insert(incoming) {
+                    queue.push_back(incoming);
+                }
             }
         }
         // A pair present with one value in every surviving choice of one face
@@ -1529,6 +1536,43 @@ fn endpoint_relation_requires_one_joint_support_for_all_shared_edges() {
             .collect::<Vec<_>>(),
         vec![1]
     );
+}
+
+#[test]
+fn endpoint_relation_propagation_evaluates_a_waiting_arc_once() {
+    catia_test_context!(ctx);
+    let choice = |id, pair| MeshEndpointRelationChoice {
+        id,
+        selection: MeshEndpointRelationSelection::Enumerated {
+            assignments: vec![id],
+            edge_pairs: vec![(0, pair)],
+        },
+    };
+    let mut domains = vec![
+        vec![choice(0, [0, 1]), choice(1, [0, 2])],
+        vec![choice(0, [0, 1])],
+        vec![choice(0, [0, 1])],
+    ];
+    let constraints = build_endpoint_relation_constraints(
+        &ctx,
+        &domains,
+        &WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS),
+    )
+    .expect("build endpoint relation constraints")
+    .expect("shared-edge relation constraints should build");
+    // The first pass costs 4 units for its choices, 2 for the arc that shrinks
+    // face 0, 5 for the other arcs and 3 for the forced pairs. The second pass
+    // costs 3 + 3.
+    let budget = WorkBudget::new(20);
+    assert!(propagate_endpoint_relation_domains(
+        &ctx,
+        &mut domains,
+        &mut [None],
+        &constraints,
+        &budget,
+    )
+    .expect("propagate endpoint relation domains"));
+    assert_eq!(domains[0].len(), 1);
 }
 
 #[test]

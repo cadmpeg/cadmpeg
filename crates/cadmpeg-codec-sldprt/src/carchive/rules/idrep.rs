@@ -9,7 +9,9 @@ mod tests;
 
 /// `moCStringHandle_c`.
 pub(crate) fn cstringhandle(r: &mut Reader<'_>) -> Res<V> {
-    Ok(V::Str(r.cstring()?))
+    let text = r.cstring()?;
+    r.note_string(&text);
+    Ok(V::Str(text))
 }
 
 /// The most document strings a `moExtObject_c` object writes before its gap.

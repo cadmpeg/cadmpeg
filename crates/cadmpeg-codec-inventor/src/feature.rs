@@ -79,6 +79,8 @@ pub(crate) mod composite;
 
 const EPS_FEATURE_PROJECT_HOLE_E10: f64 = 1.0e-10;
 
+/// Label class name of a flat-pattern definition.
+pub(crate) const FLAT_PATTERN_DEFINITION_KIND: &str = "FlatPatternDefinition";
 pub(crate) const FEATURE_TYPE: [u8; 16] = [
     0x91, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
 ];
@@ -2223,7 +2225,7 @@ const NATIVE_CLASSES: &[([u8; 16], &str)] = &[
             0xaa, 0xf2, 0x10, 0x93, 0xd3, 0x44, 0x20, 0x9a, 0x04, 0xcc, 0x79, 0x96, 0x56, 0xcd,
             0x7e, 0x09,
         ],
-        "FlatPatternDefinition",
+        FLAT_PATTERN_DEFINITION_KIND,
     ),
     (
         [

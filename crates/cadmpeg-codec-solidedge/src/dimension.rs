@@ -4,7 +4,8 @@
 use cadmpeg_core::decode::View;
 
 use crate::layout::{
-    dimension, dimension_compact, dimension_older_402, dimension_older_423, dimension_older_434,
+    dimension, dimension_compact, dimension_legacy_289, dimension_legacy_325, dimension_older_402,
+    dimension_older_423, dimension_older_434,
 };
 
 /// The offsets of one dimension layout: marker, target, repeated target and
@@ -69,7 +70,26 @@ fn read(bytes: &[u8], form: &Form) -> Option<f64> {
 
 /// The value of a dimension object's bytes, or `None` where no layout holds.
 pub(crate) fn value(bytes: &[u8]) -> Option<f64> {
-    FORMS.iter().find_map(|form| read(bytes, form))
+    FORMS.iter().find_map(|form| read(bytes, form)).or_else(|| {
+        let form = match bytes.len() {
+            325 | 332 => Form {
+                marker: dimension_legacy_325::MARKER,
+                marker_value: dimension_legacy_325::MARKER_VALUE,
+                target: dimension_legacy_325::TARGET,
+                target_repeat: dimension_legacy_325::TARGET_REPEAT,
+                value: dimension_legacy_325::VALUE,
+            },
+            289 | 296 => Form {
+                marker: dimension_legacy_289::MARKER,
+                marker_value: dimension_legacy_289::MARKER_VALUE,
+                target: dimension_legacy_289::TARGET,
+                target_repeat: dimension_legacy_289::TARGET_REPEAT,
+                value: dimension_legacy_289::VALUE,
+            },
+            _ => return None,
+        };
+        read(bytes, &form)
+    })
 }
 
 #[cfg(test)]
@@ -108,5 +128,48 @@ mod tests {
         for (size, p) in LAYOUTS {
             assert_eq!(value(&object(size, p, 0x2b, 0.0125)), None);
         }
+    }
+    fn assert_legacy_form(size: usize, target: usize, repeat: usize) {
+        let mut bytes = vec![0; size];
+        bytes[target - 4..target].copy_from_slice(&1_u32.to_le_bytes());
+        bytes[target..target + 4].copy_from_slice(&42_u32.to_le_bytes());
+        bytes[repeat..repeat + 4].copy_from_slice(&42_u32.to_le_bytes());
+        bytes[repeat + 4..repeat + 12].copy_from_slice(&0.0125_f64.to_le_bytes());
+        assert_eq!(value(&bytes), Some(0.0125));
+        for length in [size - 1, size + 1] {
+            let mut changed = bytes.clone();
+            changed.resize(length, 0);
+            assert_eq!(value(&changed), None);
+        }
+        for stored in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut changed = bytes.clone();
+            changed[repeat + 4..repeat + 12].copy_from_slice(&stored.to_le_bytes());
+            assert_eq!(value(&changed), None);
+        }
+        let mut changed = bytes.clone();
+        changed[target..target + 4].fill(0);
+        changed[repeat..repeat + 4].fill(0);
+        assert_eq!(value(&changed), None);
+        bytes[repeat..repeat + 4].copy_from_slice(&43_u32.to_le_bytes());
+        assert_eq!(value(&bytes), None);
+        bytes[repeat..repeat + 4].copy_from_slice(&42_u32.to_le_bytes());
+        bytes[target - 4..target].fill(0);
+        assert_eq!(value(&bytes), None);
+    }
+
+    #[test]
+    fn longer_legacy_dimensions_hold_the_value_at_the_shorter_form_offsets() {
+        assert_legacy_form(332, 96, 138);
+        assert_legacy_form(296, 92, 126);
+    }
+
+    #[test]
+    fn legacy_325_dimension_requires_its_length_marker_targets_and_finite_value() {
+        assert_legacy_form(325, 96, 138);
+    }
+
+    #[test]
+    fn legacy_289_dimension_requires_its_length_marker_targets_and_finite_value() {
+        assert_legacy_form(289, 92, 126);
     }
 }

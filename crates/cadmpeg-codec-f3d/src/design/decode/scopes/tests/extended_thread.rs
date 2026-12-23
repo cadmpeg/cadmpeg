@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::decode::scopes::thread::{
-    exact_thread_construction, thread_modeled_entries_loss, thread_modeled_flag_loss,
+    exact_thread_construction, thread_full_length_loss, thread_modeled_entries_loss,
+    thread_modeled_flag_loss,
 };
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::thread::{
@@ -24,6 +25,7 @@ struct Fixture {
     copy: &'static str,
     full_length: u8,
     modeled_flag: u8,
+    length: f64,
     faces: u32,
     swapped_owners: bool,
 }
@@ -39,6 +41,7 @@ impl Fixture {
             copy: "M10x1.5",
             full_length: 1,
             modeled_flag: 0,
+            length: 2.0,
             faces: 1,
             swapped_owners: false,
         }
@@ -153,7 +156,7 @@ impl Fixture {
                 draft.layout_fixture_tail();
             })
             .unwrap();
-        let owners = [(OFFSET_OWNER, 0u32, offset), (LENGTH_OWNER, 1, 2.0)]
+        let owners = [(OFFSET_OWNER, 0u32, offset), (LENGTH_OWNER, 1, self.length)]
             .into_iter()
             .map(|(index, ordinal, value)| {
                 let owner = crate::design::decode::parameters::parse_parameter_owner(
@@ -269,10 +272,10 @@ fn the_extended_prefix_reads_its_class_designation_copy_and_sense() {
         extended(&construction),
         &DesignThreadExtended {
             external: true,
-            full_length: Some(true),
             right_handed: Some(true),
         }
     );
+    assert_eq!(construction.full_length, Some(true));
 
     let mut class = Fixture::cosmetic();
     class.class = "4g6g";
@@ -370,12 +373,147 @@ fn the_first_marker_byte_is_the_full_length_flag() {
     let mut blind = Fixture::cosmetic();
     blind.full_length = 0;
     assert_eq!(
-        extended(&blind.decode().expect("thread of a set length")).full_length,
+        blind.decode().expect("thread of a set length").full_length,
         Some(false)
     );
     let mut invalid = Fixture::cosmetic();
     invalid.full_length = 2;
     assert!(invalid.decode().is_none());
+}
+
+/// The bytes of `fixture` with the compact construction marker and the extended
+/// compact trailer, which names Hole 94.
+fn hole_owned(fixture: &Fixture) -> Vec<u8> {
+    use crate::layout::thread_extended_standard_trailer as standard_trailer;
+    use crate::layout::thread_standard_construction_tail as scalar;
+
+    let mut bytes = fixture.bytes();
+    let trailer_at = bytes.len() - (standard_trailer::RIGHT_HANDED + 1);
+    let marker_at = trailer_at - scalar::STANDARD_TRAILER;
+    bytes[marker_at..marker_at + 2].copy_from_slice(&[fixture.full_length, 2]);
+    bytes[trailer_at] = 1;
+    let hole_reference = trailer_at + 1;
+    bytes.splice(
+        hole_reference..hole_reference,
+        94u32.to_le_bytes().into_iter().chain([0; 6]),
+    );
+    bytes
+}
+
+const HOLE_OWNED_REFERENCES: [u32; 4] = [OFFSET_OWNER, LENGTH_OWNER, 101, 102];
+
+#[test]
+fn a_hole_owned_extended_thread_reads_the_full_length_flag_and_a_zero_length() {
+    for modeled in [false, true] {
+        for (full_length, length, expected) in [
+            (1, 0.0, Some(Some(true))),
+            (1, 0.2, Some(Some(true))),
+            (0, 0.4, Some(Some(false))),
+            (0, 0.0, None),
+            (2, 0.4, None),
+        ] {
+            let fixture = Fixture {
+                external: 0,
+                class: "6H",
+                full_length,
+                length,
+                ..if modeled {
+                    Fixture::modeled()
+                } else {
+                    Fixture::cosmetic()
+                }
+            };
+            let construction = fixture.decode_bytes_with_references(
+                &hole_owned(&fixture),
+                HOLE_OWNED_REFERENCES.to_vec(),
+                0.0,
+            );
+            let case = (modeled, full_length, length);
+            assert_eq!(
+                construction.as_ref().map(|thread| thread.full_length),
+                expected,
+                "{case:?}"
+            );
+            let Some(construction) = construction else {
+                continue;
+            };
+            assert_eq!(construction.modeled, modeled, "{case:?}");
+            assert_eq!(construction.face_group_record_indices, [101], "{case:?}");
+            assert!(!extended(&construction).external, "{case:?}");
+            assert!(
+                thread_full_length_loss(&hole_owned_scope(), &construction).is_none(),
+                "{case:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_word_prefixed_thread_reads_the_full_length_flag_as_an_assumption() {
+    for (full_length, length, expected) in [
+        (1, 0.0, Some((Some(true), true))),
+        (1, 0.2, Some((Some(true), true))),
+        (0, 0.4, Some((Some(false), false))),
+        (0, 0.0, None),
+    ] {
+        let fixture = Fixture {
+            compact_owned: Some(1),
+            full_length,
+            length,
+            ..Fixture::cosmetic()
+        };
+        let mut bytes = hole_owned(&fixture);
+        // The word-prefixed form has no owner marker before its angle.
+        bytes.drain(20..24);
+        let read = fixture
+            .decode_bytes_with_references(&bytes, HOLE_OWNED_REFERENCES.to_vec(), 0.0)
+            .map(|construction| {
+                assert!(construction.extended.is_none());
+                let loss = thread_full_length_loss(&hole_owned_scope(), &construction);
+                (
+                    construction.full_length,
+                    loss.is_some_and(|loss| {
+                        loss.code == crate::loss::F3dLossCode::ThreadFullLengthAssumed.kind()
+                    }),
+                )
+            });
+        assert_eq!(read, expected, "flag {full_length}, length {length}");
+    }
+}
+
+#[test]
+fn an_external_extended_compact_thread_reads_the_full_length_flag_as_an_assumption() {
+    for (full_length, length, expected) in [(1, 0.0, true), (1, 0.2, true), (0, 0.4, false)] {
+        let fixture = Fixture {
+            full_length,
+            length,
+            ..Fixture::cosmetic()
+        };
+        let construction = fixture.decode_bytes_with_references(
+            &hole_owned(&fixture),
+            HOLE_OWNED_REFERENCES.to_vec(),
+            0.0,
+        );
+        assert_eq!(construction.is_some(), expected, "flag {full_length}");
+        let Some(construction) = construction else {
+            continue;
+        };
+        assert!(extended(&construction).external);
+        assert_eq!(construction.full_length, Some(true));
+        assert_eq!(
+            thread_full_length_loss(&hole_owned_scope(), &construction).map(|loss| loss.code),
+            Some(crate::loss::F3dLossCode::ThreadFullLengthAssumed.kind()),
+            "length {length}"
+        );
+    }
+}
+
+fn hole_owned_scope() -> DesignParameterScope {
+    DesignParameterScope::empty(
+        "f3d:test:extended-thread#100",
+        crate::records::feature::scope::DesignFeatureKind::Thread,
+        SCOPE,
+    )
 }
 
 #[test]
@@ -426,10 +564,10 @@ fn owner_marked_extended_thread_retains_sense_modeled_state_and_face_pairs() {
             extended(&construction),
             &DesignThreadExtended {
                 external: false,
-                full_length: Some(true),
                 right_handed: Some(true),
             }
         );
+        assert_eq!(construction.full_length, Some(true));
     }
 }
 

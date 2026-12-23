@@ -1317,6 +1317,7 @@ mod tail_bodies {
 mod loft_sections;
 mod remove_body_tail;
 mod reverse_normal;
+mod stored_body_identity;
 mod unstored;
 
 mod extrude_extents {
