@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Common settings carriers shared by sheet-metal feature families.
 
-use super::identity::NativeRecordId;
+use super::identity::{Located, NativeRecordId};
+use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const SETTINGS_GUID: &str = "E75C86D6-76D8-4F1F-BC16-AB8CB74958B0";
@@ -123,6 +124,13 @@ pub(crate) struct DesignSheetMetalSettings {
     pub(crate) rule_thickness: Option<cadmpeg_ir::scalar::PositiveReal>,
     /// Byte offset of `rule_thickness`.
     pub(crate) rule_thickness_offset: Option<u64>,
+    /// The rule record's inside bend radius in centimetres.
+    pub(crate) rule_bend_radius: Option<Located<NonNegativeReal>>,
+    /// The K factor of the rule's linear bend allowance.
+    pub(crate) rule_k_factor: Option<Located<FiniteReal>>,
+    /// Whether the rule's bend radius and K factor come from a version-0 rule,
+    /// or its thickness from a rule of a version above 1.
+    pub(crate) rule_values_assumed: bool,
 }
 
 cadmpeg_core::named_optional_field!(deserialize_mask, u32, "mask");
@@ -135,6 +143,17 @@ cadmpeg_core::named_optional_field!(
     deserialize_rule_thickness_offset,
     u64,
     "rule_thickness_offset"
+);
+
+cadmpeg_core::named_optional_field!(
+    deserialize_rule_bend_radius,
+    Located<NonNegativeReal>,
+    "rule_bend_radius"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_rule_k_factor,
+    Located<FiniteReal>,
+    "rule_k_factor"
 );
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -167,6 +186,20 @@ pub(crate) struct DesignSheetMetalSettingsWire {
         deserialize_with = "deserialize_rule_thickness_offset"
     )]
     pub(crate) rule_thickness_offset: Option<u64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_rule_bend_radius"
+    )]
+    pub(crate) rule_bend_radius: Option<Located<NonNegativeReal>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_rule_k_factor"
+    )]
+    pub(crate) rule_k_factor: Option<Located<FiniteReal>>,
+    #[serde(default)]
+    pub(crate) rule_values_assumed: bool,
 }
 
 impl DesignSheetMetalSettings {
@@ -213,6 +246,9 @@ impl TryFrom<DesignSheetMetalSettingsWire> for DesignSheetMetalSettings {
             context_record_index: wire.context_record_index,
             rule_thickness: wire.rule_thickness,
             rule_thickness_offset: wire.rule_thickness_offset,
+            rule_bend_radius: wire.rule_bend_radius,
+            rule_k_factor: wire.rule_k_factor,
+            rule_values_assumed: wire.rule_values_assumed,
         })
     }
 }
@@ -233,6 +269,12 @@ struct DesignSheetMetalSettingsWireRef<'a> {
     rule_thickness: Option<cadmpeg_ir::scalar::PositiveReal>,
     #[serde(skip_serializing_if = "Option::is_none")]
     rule_thickness_offset: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rule_bend_radius: Option<Located<NonNegativeReal>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rule_k_factor: Option<Located<FiniteReal>>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    rule_values_assumed: bool,
 }
 impl Serialize for DesignSheetMetalSettings {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -249,11 +291,14 @@ impl Serialize for DesignSheetMetalSettings {
             context_record_index: self.context_record_index,
             rule_thickness: self.rule_thickness,
             rule_thickness_offset: self.rule_thickness_offset,
+            rule_bend_radius: self.rule_bend_radius,
+            rule_k_factor: self.rule_k_factor,
+            rule_values_assumed: self.rule_values_assumed,
         }
         .serialize(serializer)
     }
 }
-rewrite_native_record!(DesignSheetMetalSettings, []; {id, record_index, byte_offset, paired_byte_offset, mask, inputs, rule_record_index, presentation_record_index, owner_record_index, context_record_index, rule_thickness, rule_thickness_offset});
+rewrite_native_record!(DesignSheetMetalSettings, []; {id, record_index, byte_offset, paired_byte_offset, mask, inputs, rule_record_index, presentation_record_index, owner_record_index, context_record_index, rule_thickness, rule_thickness_offset, rule_bend_radius, rule_k_factor, rule_values_assumed});
 rewrite_native_scalar!(DesignSheetMetalSettingsInputs);
 
 #[cfg(test)]

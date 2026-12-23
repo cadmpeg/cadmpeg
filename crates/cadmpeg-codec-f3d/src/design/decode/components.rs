@@ -1662,6 +1662,13 @@ pub(crate) struct StreamComponents {
     pub(crate) unadmitted_paths: usize,
     /// Component-path records of the stream, whatever their form.
     pub(crate) stored_paths: usize,
+    /// Component definition record to the properties it stores, where it
+    /// stores any.
+    pub(crate) properties:
+        std::collections::BTreeMap<u64, super::component_properties::ComponentProperties>,
+    /// Component definition records that do not have the specified form up to
+    /// the end of their property groups.
+    pub(crate) unread_properties: usize,
 }
 
 impl StreamComponents {
@@ -1704,6 +1711,24 @@ impl StreamComponents {
             .filter(|(_, component)| Some(*component) == self.root_component)
             .map(|(record, _)| record)
             .collect();
+    }
+
+    /// Bind each component definition record to the properties that its
+    /// primary member stores.
+    fn bind_properties<'a>(
+        &mut self,
+        members: impl IntoIterator<Item = (u64, u32, Option<&'a [u8]>)>,
+    ) {
+        for (record, version, member) in members {
+            match member.and_then(|member| {
+                super::component_properties::component_properties(member, version)
+            }) {
+                Some(read) => {
+                    self.properties.insert(record, read);
+                }
+                None => self.unread_properties += 1,
+            }
+        }
     }
 
     /// Bind each definition frame to the naming space of its earliest
@@ -1825,6 +1850,24 @@ pub(crate) fn decode_local_components(
             definitions.push((frame.entity_id, space));
         }
         components.bind_definitions(definitions);
+        components.bind_properties(
+            frames
+                .iter()
+                .filter(|frame| {
+                    frame
+                        .design_type
+                        .type_guid
+                        .as_str()
+                        .eq_ignore_ascii_case(crate::records::body_ownership::COMPONENT_GUID)
+                })
+                .map(|frame| {
+                    (
+                        frame.entity_id,
+                        frame.design_type.version,
+                        bytes.get(frame.start..frame.member_end),
+                    )
+                }),
+        );
         let root_frames = frames.iter().filter(|frame| {
             frame.design_type.module == "Component"
                 && frame
@@ -2562,6 +2605,56 @@ mod tests {
             super::StreamComponents::default(),
         )]);
         assert!(super::revised_definitions_loss(&unrevised).is_none());
+    }
+
+    /// A component definition record that stores `part_number`, or no property
+    /// group.
+    fn aggregate(part_number: Option<&str>) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        indexed_header(&mut bytes, *b"259", 22);
+        bytes.extend_from_slice(&[0; 9]);
+        bytes.extend_from_slice(&1_u32.to_le_bytes());
+        bytes.extend_from_slice(&[0, 1]);
+        bytes.extend_from_slice(&1.0_f32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 8]);
+        bytes.extend_from_slice(&u32::from(part_number.is_some()).to_le_bytes());
+        if let Some(part_number) = part_number {
+            bytes.extend_from_slice(&0_u32.to_le_bytes());
+            bytes.extend_from_slice(&1_u32.to_le_bytes());
+            for text in ["Part Number", part_number] {
+                bytes.extend_from_slice(&u32::try_from(text.len()).unwrap().to_le_bytes());
+                bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+            }
+        }
+        bytes.extend_from_slice(&301_u64.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn each_definition_record_states_its_own_properties() {
+        let (first, other, plain) = (
+            aggregate(Some("W-1")),
+            aggregate(Some("W-2")),
+            aggregate(None),
+        );
+        let mut components = super::StreamComponents::default();
+        components.bind_properties([
+            (22, 23, Some(first.as_slice())),
+            (23, 23, Some(other.as_slice())),
+            (24, 23, Some(plain.as_slice())),
+            (25, 23, Some(&first[..40])),
+            (26, 23, None),
+        ]);
+        let part_numbers = components
+            .properties
+            .iter()
+            .map(|(record, properties)| (*record, properties.part_number.as_deref()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            part_numbers,
+            [(22, Some("W-1")), (23, Some("W-2")), (24, None)]
+        );
+        assert_eq!(components.unread_properties, 2);
     }
 
     fn typed_reference(bytes: &mut Vec<u8>, target: u64, kind: &str) {
