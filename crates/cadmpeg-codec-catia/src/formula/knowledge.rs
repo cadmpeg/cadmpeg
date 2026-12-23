@@ -123,9 +123,11 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
             .is_none_or(|active| !is_false(active.entity, active.catalog))
     }
 
-    /// Admits each member of each parameter set of the part. The structure of a
+    /// Admits each member of each parameter set of the part and returns how
+    /// many non-set members had no read named value. The structure of a
     /// product gives the values of its own sets.
-    pub(super) fn admit_sets(&self, candidates: &mut Candidates) -> Result<(), CodecError> {
+    pub(super) fn admit_sets(&self, candidates: &mut Candidates) -> Result<usize, CodecError> {
+        let mut unread = 0;
         let of_part = |set: &NamedRecord<'_>| self.scope.contains(&set.entity.object_graph);
         for set in self
             .records()
@@ -139,6 +141,7 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
                 }
                 let Some(candidate) = candidates.user(self.ctx, member.entity, member.catalog)?
                 else {
+                    unread += 1;
                     continue;
                 };
                 candidate.parameter.user = true;
@@ -153,7 +156,7 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
                 }
             }
         }
-        Ok(())
+        Ok(unread)
     }
 
     /// Reads the equivalences, the checks, the rules, and the laws.

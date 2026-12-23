@@ -692,6 +692,17 @@ fn finish_decode(
     let named = NamedRecords::new(design.bytes(), &native);
     let mut design_feature_transfer =
         design_feature::transfer_design_features(ctx, &native, &named, &modeling_graph_scope)?;
+    if design_feature_transfer.unpaired_compact_count != 0 {
+        let count = u64_from_index(design_feature_transfer.unpaired_compact_count);
+        report.losses.push(
+            CatiaLossCode::DesignTreeRecordsUnstated
+                .note(format!(
+                    "{count} compact principal-plane or sketch entity record(s) have no paired \
+                     object record or neutral identity and were not stated."
+                ))
+                .with_count(count),
+        );
+    }
     sketch::transfer(
         ctx,
         &native,
@@ -2447,6 +2458,19 @@ fn finish_decode(
                 formula_transfer.unread_value_count
             )));
     }
+    let unread_parameters =
+        formula_transfer.unread_set_member_count + formula_transfer.legacy.unread;
+    if unread_parameters != 0 {
+        let count = u64_from_index(unread_parameters);
+        report.losses.push(
+            CatiaLossCode::HistoryParameterValueUnread
+                .note(format!(
+                    "{count} parameter-set member(s) or legacy inline value(s) do not transfer \
+                     because their stored value has no reading or is not finite."
+                ))
+                .with_count(count),
+        );
+    }
     if formula_transfer.dropped_reference_count != 0 {
         report.losses.push(
             CatiaLossCode::DesignParameterReferenceAsText
@@ -2492,10 +2516,15 @@ fn finish_decode(
         )));
     }
     if formula_transfer.legacy.unnamed != 0 {
-        report.losses.push(CatiaLossCode::HistoryLegacyNamesUnresolved.note(format!(
-            "{} legacy value(s) do not transfer; the string table does not state their roles or texts.",
-            formula_transfer.legacy.unnamed
-        )));
+        let count = u64_from_index(formula_transfer.legacy.unnamed);
+        report.losses.push(
+            CatiaLossCode::HistoryLegacyNamesUnresolved
+                .note(format!(
+                    "{count} legacy value(s) do not transfer; their names, identities, texts, or \
+                     values are absent or unreadable."
+                ))
+                .with_count(count),
+        );
     }
     let (reports, elements) = if ctx.depth() >= cadmpeg_core::decode::DecodeDepth::Design {
         let reports = crate::naming_report::read(design.bytes(), &scan.finjpl_segments);

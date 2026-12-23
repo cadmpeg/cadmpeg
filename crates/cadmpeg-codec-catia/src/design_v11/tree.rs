@@ -331,9 +331,17 @@ impl<'a> Tree<'a> {
             &mut self.group,
             &mut placed,
             &mut self.template_members,
+            &mut self.unstated,
         );
         for set in &mut self.sets {
-            expand_set(named, graph, set, &mut placed, &mut self.template_members);
+            expand_set(
+                named,
+                graph,
+                set,
+                &mut placed,
+                &mut self.template_members,
+                &mut self.unstated,
+            );
         }
     }
 
@@ -434,8 +442,16 @@ fn expand_set<'a>(
     set: &mut Set<'a>,
     placed: &mut HashSet<u32>,
     template_members: &mut HashMap<u32, Vec<u32>>,
+    unstated: &mut Vec<Unstated>,
 ) {
-    expand_list(named, graph, &mut set.members, placed, template_members);
+    expand_list(
+        named,
+        graph,
+        &mut set.members,
+        placed,
+        template_members,
+        unstated,
+    );
 }
 
 fn expand_list<'a>(
@@ -444,12 +460,13 @@ fn expand_list<'a>(
     items: &mut Vec<Item<'a>>,
     placed: &mut HashSet<u32>,
     template_members: &mut HashMap<u32, Vec<u32>>,
+    unstated: &mut Vec<Unstated>,
 ) {
     let original = std::mem::take(items);
     for item in original {
         let mut item = item;
         if let Item::Set(ref mut set) = item {
-            expand_set(named, graph, set, placed, template_members);
+            expand_set(named, graph, set, placed, template_members, unstated);
             items.push(item);
             continue;
         }
@@ -466,6 +483,10 @@ fn expand_list<'a>(
             continue;
         };
         let Some(record) = named.record(graph, udf_id) else {
+            unstated.push(Unstated {
+                record: format!("entity {udf_id}"),
+                reason: "UdfFeature record is absent".to_owned(),
+            });
             continue;
         };
         let mut seen = HashSet::new();
@@ -475,9 +496,23 @@ fn expand_list<'a>(
                 continue;
             }
             let Some(target) = named.record(graph, id) else {
+                unstated.push(Unstated {
+                    record: format!("entity {id}"),
+                    reason: format!("UdfComponents member of entity {udf_id} is absent"),
+                });
                 continue;
             };
             let class = target.class();
+            let op = classes::operation(class);
+            if matches!(op, Operation::Unread) {
+                unstated.push(Unstated {
+                    record: target.object.id.clone(),
+                    reason: format!(
+                        "UdfComponents member of entity {udf_id} has unread class {class}"
+                    ),
+                });
+                continue;
+            }
             if SET_CLASSES.contains(&class)
                 || class == "UdfFeature"
                 || target
@@ -485,11 +520,8 @@ fn expand_list<'a>(
                     .entity("FromExternalSpecification")
                     .is_some()
                 || matches!(
-                    classes::operation(class),
-                    Operation::Native { .. }
-                        | Operation::Stored
-                        | Operation::StoredSolid
-                        | Operation::Unread
+                    op,
+                    Operation::Native { .. } | Operation::Stored | Operation::StoredSolid
                 )
             {
                 continue;

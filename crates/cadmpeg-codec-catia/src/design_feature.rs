@@ -32,6 +32,9 @@ pub(crate) struct DesignFeatureTransfer {
     pub(crate) operations: Vec<OperationRecord>,
     /// Constraint ranges admitted for those sketches.
     pub(crate) constraints: Vec<ConstraintRecord>,
+    /// Compact principal-plane or sketch entity records skipped because no
+    /// paired object record or neutral identity resolved.
+    pub(crate) unpaired_compact_count: usize,
 }
 
 impl DesignFeatureTransfer {
@@ -368,12 +371,14 @@ fn admit_compact_features(
             continue;
         }
         let Some((_, object)) = pairs.pair(graph.id.as_str(), entity.entity_id) else {
+            transfer.unpaired_compact_count += 1;
             continue;
         };
         let native_id = crate::native::design_object_id(graph.byte_offset, entity.entity_id);
         let Some(feature) = history_id(&native_id, &cadmpeg_ir::identity_component!("feature"))?
             .map(FeatureId::from)
         else {
+            transfer.unpaired_compact_count += 1;
             continue;
         };
         if !admitted.insert(feature.clone()) {
@@ -392,6 +397,7 @@ fn admit_compact_features(
         } else {
             let Some(id) = history_id(&native_id, &cadmpeg_ir::identity_component!("sketch"))?
             else {
+                transfer.unpaired_compact_count += 1;
                 continue;
             };
             ctx.charge_entities(1, "admit CATIA design sketch")?;

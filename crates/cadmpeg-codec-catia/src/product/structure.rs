@@ -104,7 +104,11 @@ impl Structure {
         let mut pending = VecDeque::from([root]);
         while let Some(definition_id) = pending.pop_front() {
             let Some(stored) = store.definition(definition_id)? else {
-                return Ok(None);
+                if definition_id == root {
+                    return Ok(None);
+                }
+                structure.unread_instances = true;
+                continue;
             };
             let mut instances = Vec::new();
             for member in stored.components {
@@ -181,7 +185,7 @@ impl Structure {
             for component in instances.iter().filter_map(Instance::embedded) {
                 if let Some(count) = placements.get_mut(&component) {
                     *count -= 1;
-                    if *count == 0 && kept.insert(component) {
+                    if *count == 0 && by_entity.contains_key(&component) && kept.insert(component) {
                         ready.push(component);
                     }
                 }
