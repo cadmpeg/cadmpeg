@@ -2077,7 +2077,8 @@ pub(in crate::writer) fn validate_body_native_key_edits(
                     let stream = native_stream(&assignment.id, ":material-assignment#")?;
                     let offset = assignment.asm_body_key_offset;
                     let of_another_body = baseline_body_bindings.iter().any(|binding| {
-                        binding.asm_body_key_offset() == offset
+                        binding.of_snapshot_map()
+                            && binding.asm_body_key_offset() == offset
                             && binding.stream() == stream
                             && binding.body.as_ref().map_or_else(
                                 || {
