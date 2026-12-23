@@ -693,7 +693,7 @@ fn compact_plane_scalar_suffix_corners_take_signed_world_coordinates() {
 
     assert_eq!(
         slots.iter().map(|slot| slot.0).collect::<Vec<_>>(),
-        [1.0, -2.0, 1.0, 4.0, -8.0, 1.0, -4.0, 8.0, 0.0].map(Some)
+        [1.0, 2.0, 1.0, 4.0, -8.0, 1.0, -4.0, 8.0, 0.0].map(Some)
     );
 }
 

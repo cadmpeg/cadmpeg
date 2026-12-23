@@ -5,7 +5,7 @@ use super::super::reader::{Reader, Stop};
 use super::super::Status;
 use super::{cstring, known, put_cstring, stream, walk_with, walk_with_known};
 use crate::test_support::carchive::{
-    config_object_stream, inline_declaration, integer_parameter_body, name_body,
+    config_object_stream, declaration, inline_declaration, integer_parameter_body, name_body,
     named_feature_object, put_f64s, put_u32, reader_over, real_parameter_body,
     resolved_features_stream, toleranced_and_integer_parameters_stream, AFTER_NAMED_OBJECT,
     NODE_NAME,
@@ -454,6 +454,46 @@ fn the_sketch_handle_rule_reads_its_slot() {
         super::super::rules::sketch::handle(&mut reader),
         Ok(super::super::reader::V::Int(3))
     );
+}
+
+/// A class map that ends at the count of the `ResolvedFeatures` stream and
+/// places `moThing_c` one index above `moFirst_c`, closer than a declaration
+/// allows, is unconfirmed. One that ends at another count gives no map.
+#[test]
+fn a_configuration_map_that_only_matches_the_count_is_unconfirmed() {
+    let tag = |index: u16| (0x8000 | index).to_le_bytes();
+    let opening = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
+    let mut config = declaration("moPart_c");
+    config.extend([0, 0]);
+    config.extend(declaration("moNodeName_c"));
+    config.extend([0xff, 0xfe, 0xff, 0x01, b'A', 0]);
+    config.extend(tag(4));
+    config.extend([0xff, 0xfe, 0xff, 0x01, b'B', 0]);
+    config.extend(declaration("moFirst_c"));
+    config.extend(declaration("moThing_c"));
+    config.extend(opening);
+    for _ in 0..2 {
+        config.extend(tag(8));
+        config.extend(opening);
+    }
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let map = |count: u32| {
+        super::super::configuration_map(&ctx, &config, &count.to_le_bytes(), Some(17_000))
+            .expect("the class walk succeeds")
+            .expect("the stream opens with its count")
+    };
+    let (matched, confirmed) = map(12).expect("a map that matches the count");
+    assert!(!confirmed);
+    let index = |class: &str| {
+        matched
+            .classes
+            .iter()
+            .find_map(|(index, name)| (name == class).then_some(*index))
+    };
+    assert_eq!([index("moFirst_c"), index("moThing_c")], [Some(7), Some(8)]);
+    assert_eq!(map(13).err(), Some(12));
 }
 
 /// Runs the rule that dispatch selects for `class` over `body`, and returns the result and the
@@ -1508,6 +1548,7 @@ fn pattern_seeds_name_map_indices_through_positions() {
         body_sources: None,
         axis_line: false,
         axis_reference: None,
+        axis_entity: None,
         body_carrier: None,
         mirror_plane: None,
         reverse: None,

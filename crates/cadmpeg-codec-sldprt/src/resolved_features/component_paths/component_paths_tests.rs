@@ -6,7 +6,7 @@ use super::{
 };
 use crate::records::FeatureSource;
 use crate::records::{Feature, FeatureInputComponentPathEntry};
-use crate::resolved_features::feature_sources::FeatureSources;
+use crate::resolved_features::feature_sources::FeatureIndex;
 use std::collections::BTreeMap;
 
 #[test]
@@ -43,26 +43,32 @@ fn component_path_type_identities_name_ordered_features() {
         },
     ];
     assert_eq!(
-        component_path_features(&components, &[feature("producer", "42")]),
+        component_path_features(
+            &components,
+            &FeatureIndex::new(&[feature("producer", "42")])
+        ),
         vec!["producer"]
     );
     assert_eq!(
         component_path_features(
             &components,
-            &[feature("first", "42"), feature("second", "42")]
+            &FeatureIndex::new(&[feature("first", "42"), feature("second", "42")])
         ),
         Vec::<String>::new()
     );
     let mut mixed = components;
     mixed[1].type_signature[4..8].copy_from_slice(&43u32.to_le_bytes());
     assert_eq!(
-        component_path_features(&mixed, &[feature("producer", "42"), feature("other", "43")]),
+        component_path_features(
+            &mixed,
+            &FeatureIndex::new(&[feature("producer", "42"), feature("other", "43")])
+        ),
         vec!["producer", "other"]
     );
     assert_eq!(
         component_path_terminal_feature(
             &mixed,
-            &[feature("producer", "42"), feature("other", "43")]
+            &FeatureIndex::new(&[feature("producer", "42"), feature("other", "43")])
         ),
         Some("other".into())
     );
@@ -70,7 +76,7 @@ fn component_path_type_identities_name_ordered_features() {
         surface_selection_producer_features(
             &mixed,
             Some("explicit"),
-            &FeatureSources::new(&[feature("producer", "42"), feature("other", "43")])
+            &FeatureIndex::new(&[feature("producer", "42"), feature("other", "43")])
         ),
         ["producer", "other", "explicit"]
     );
@@ -86,7 +92,7 @@ fn component_path_type_identities_name_ordered_features() {
     assert_eq!(
         component_path_terminal_feature(
             &mixed,
-            &[feature("producer", "42"), feature("other", "43")]
+            &FeatureIndex::new(&[feature("producer", "42"), feature("other", "43")])
         ),
         Some("other".into())
     );
@@ -112,7 +118,7 @@ fn component_path_type_identities_name_ordered_features() {
     assert_eq!(
         component_path_input_features(
             &path,
-            &FeatureSources::new(&[prior, consumer, future]),
+            &FeatureIndex::new(&[prior, consumer, future]),
             "consumer"
         ),
         ["prior"]
