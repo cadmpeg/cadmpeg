@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
-
 use super::*;
 use crate::design::decode::components::{ComponentDefinition, StreamComponents};
 use crate::records::feature::occurrence_transfer::{DesignOccurrenceTransfer, DesignPasteOwner};
@@ -10,112 +8,22 @@ use crate::test_support::occurrence_tree::{
     carrier, guid, occurrence, parents, xref_reference, STREAM,
 };
 use crate::test_support::record_archive::with_secondary_records;
+use crate::test_support::remove_instance::{
+    item_tail, paired, relation_record, removal, tail_reference, typed_reference, RelationForm,
+    State, Tail, APPLIED, COMPANION_TYPE_GUID, NEW_COMPONENT_GROUP_TYPE_GUID, RELATION,
+    RELATION_TAG, REMOVE, REMOVE_TAG,
+};
 use crate::test_support::streams_fixture::design_metastream_with_magic;
 use crate::test_support::zip_fixture::{
     f3d_with_smbh_and_instance_properties_and_design_with_metastream, with_scan,
 };
-use crate::test_support::{indexed_header, local_reference, lp_ascii, lp_utf16};
+use crate::test_support::{local_reference, lp_utf16};
 
-const REMOVE_TAG: [u8; 3] = *b"256";
-const RELATION_TAG: [u8; 3] = *b"257";
-const COMPANION: u64 = 90;
 const OWNER: u64 = 91;
-const REMOVE: u32 = 40;
-const RELATION: u32 = 41;
-/// The timeline item that placed the occurrence.
-const PLACING_ITEM: u64 = 42;
 const CARRIER: u32 = 10;
 const KIND: &str = "RemoveInstance";
 const MOVED_KEY: &str = "11111111-2222-3333-4444-555555555555";
-const NEW_COMPONENT_GROUP_TYPE_GUID: &str = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
-const COMPANION_TYPE_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
-
-fn typed_reference(target: u64, guid: &str) -> Vec<u8> {
-    let mut out = vec![1];
-    out.extend(target.to_le_bytes());
-    lp_ascii(&mut out, guid);
-    out.extend([0; 2]);
-    out
-}
-
-/// The item tail forms of `f3d.md` "Feature item tail".
-#[derive(Debug, Clone, Copy)]
-enum Tail {
-    Plain78,
-    Plain77,
-    /// The 77-byte form without the zero byte of the null reference slot.
-    Plain76,
-    Typed196,
-}
-
-/// The state of an item tail: state bytes, no-result flag, rolled-back flag.
-type State = ([u8; 3], u8, u8);
-
-const APPLIED: State = ([0; 3], 0, 0);
-
-fn tail_reference(form: Tail, target: u64, guid: &str) -> Vec<u8> {
-    match form {
-        Tail::Plain78 | Tail::Plain77 | Tail::Plain76 => local_reference(target),
-        Tail::Typed196 => typed_reference(target, guid),
-    }
-}
-
-fn item_tail(form: Tail, (state, no_result, rolled_back): State) -> Vec<u8> {
-    let mut out = 1_u32.to_le_bytes().to_vec();
-    out.extend([0; 12]);
-    out.extend(state);
-    out.extend(tail_reference(
-        form,
-        COMPANION,
-        "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA",
-    ));
-    if matches!(form, Tail::Plain78 | Tail::Plain77) {
-        out.push(0);
-    }
-    out.extend(u32::MAX.to_le_bytes());
-    out.extend(132_u32.to_le_bytes());
-    out.extend(0.5_f64.to_le_bytes());
-    out.extend(132_u32.to_le_bytes());
-    out.extend(tail_reference(
-        form,
-        COMPANION,
-        "5FBE538E-139B-46D4-BCAF-CC796D1E1F78",
-    ));
-    if matches!(form, Tail::Plain78) {
-        out.push(1);
-    }
-    out.extend([no_result, rolled_back]);
-    out.extend(tail_reference(
-        form,
-        COMPANION,
-        "6CCF41D5-40BE-48ED-A834-18F3EAED6C57",
-    ));
-    out.extend([0; 2]);
-    let length = match form {
-        Tail::Plain78 => 78,
-        Tail::Plain77 => 77,
-        Tail::Plain76 => 76,
-        Tail::Typed196 => 196,
-    };
-    assert_eq!(out.len(), length, "{form:?}");
-    out
-}
-
-/// A `RemoveInstance` record up to its paired header: `captured` bytes after
-/// the indexed header, the relation reference, the key, the history state, the
-/// kind and the item tail.
-fn removal(captured: &[u8], relation: &[u8], key: &str, kind: &str, tail: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    indexed_header(&mut out, REMOVE_TAG, REMOVE);
-    out.extend(captured);
-    out.extend(relation);
-    lp_utf16(&mut out, key);
-    out.extend([0; 7]);
-    out.extend(u32::MAX.to_le_bytes());
-    lp_utf16(&mut out, kind);
-    out.extend(tail);
-    out
-}
+const ENTRY: &str = "Design/BulkStream.dat";
 
 fn plain_removal(state: State) -> Vec<u8> {
     removal(
@@ -133,47 +41,6 @@ fn applied_relation(record: &[u8]) -> Option<u64> {
         Removal::Applied { relation, .. } => Some(relation),
         Removal::Moved | Removal::Inactive(_) => None,
     }
-}
-
-/// The forms of the occurrence relation.
-#[derive(Debug, Clone, Copy)]
-enum RelationForm {
-    Plain57,
-    Plain58,
-    Typed177,
-}
-
-fn relation_record(form: RelationForm, carrier: u64) -> Vec<u8> {
-    let reference = |target: u64, guid: &str| match form {
-        RelationForm::Typed177 => typed_reference(target, guid),
-        RelationForm::Plain57 | RelationForm::Plain58 => local_reference(target),
-    };
-    let mut out = Vec::new();
-    indexed_header(&mut out, RELATION_TAG, RELATION);
-    out.extend([0; 10]);
-    out.extend(reference(carrier, OCCURRENCE_PLACEMENT_TYPE_GUID));
-    if matches!(form, RelationForm::Plain58) {
-        out.push(1);
-    }
-    out.extend([0; 2]);
-    out.extend(reference(COMPANION, COMPANION_TYPE_GUID));
-    out.push(0);
-    out.extend(reference(PLACING_ITEM, NEW_COMPONENT_GROUP_TYPE_GUID));
-    let length = match form {
-        RelationForm::Plain57 => 57,
-        RelationForm::Plain58 => 58,
-        RelationForm::Typed177 => 177,
-    };
-    assert_eq!(out.len(), length, "{form:?}");
-    out
-}
-
-fn paired(tag: [u8; 3], index: u32, owner: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    indexed_header(&mut out, tag, index);
-    out.extend([0; 8]);
-    out.extend(owner);
-    out
 }
 
 /// A type-table row: type, base type, version, add-in and record.
@@ -262,14 +129,11 @@ impl Design<'_> {
     fn read_beside(&self, cuts: CutRemovals) -> Removals {
         let (bytes, meta) = self.streams(MODERN_SERIALIZER_MAGIC);
         let meta = crate::metastream::parse(&meta, "Design1/MetaStream.dat").unwrap();
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
         let mut out = Removals::default();
         StreamRemovals {
-            ctx: &ctx,
             bytes: &bytes,
             meta: &meta,
+            entry: ENTRY,
             scope: STREAM,
             cuts,
             path_unread: false,
@@ -286,44 +150,64 @@ fn archive(design: &Design<'_>, magic: u32) -> Vec<u8> {
     f3d_with_smbh_and_instance_properties_and_design_with_metastream(&[], &[], &bulk, &meta)
 }
 
-/// `archive` with one more member.
-fn with_member(archive: Vec<u8>, name: &str, payload: &[u8]) -> Vec<u8> {
-    use std::io::Write;
-
-    let mut zip = zip::ZipWriter::new_append(std::io::Cursor::new(archive)).unwrap();
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    zip.start_file(name, stored).unwrap();
-    zip.write_all(payload).unwrap();
-    zip.finish().unwrap().into_inner()
-}
-
 fn decoded(archive: &[u8]) -> Removals {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    with_scan(archive, |scan| decode_removals(&ctx, scan, &[]).unwrap())
+    with_scan(archive, |scan| decode_removals(scan, &[]).unwrap())
 }
 
-fn removed(target: u32) -> RemovedOccurrence {
-    RemovedOccurrence {
+fn remove(target: u32) -> AppliedRemove {
+    AppliedRemove {
+        record: RemoveRecord {
+            entry: ENTRY.to_owned(),
+            entity: u64::from(target),
+            offset: Some(0),
+        },
         stream: STREAM.to_owned(),
         target,
         path_unread: false,
     }
 }
 
-fn applied(targets: &[u32]) -> Removals {
+fn removes(targets: &[u32]) -> Removals {
     Removals {
-        applied: targets.iter().copied().map(removed).collect(),
+        applied: targets.iter().copied().map(remove).collect(),
         ..Removals::default()
     }
 }
 
-fn unread() -> Removals {
-    Removals {
-        unread: 1,
-        ..Removals::default()
+/// The carriers of the applied Removes, the losses of the records that
+/// suppress nothing, and the count of the assumption notes.
+type Outcome = (Vec<u32>, Vec<LossNote>, usize);
+
+fn outcome(found: &Removals) -> Outcome {
+    assert!(found.native.further.is_empty() && found.assumed.further.is_empty());
+    (
+        found.applied.iter().map(|remove| remove.target).collect(),
+        found.native.named.clone(),
+        found.assumed.named.len(),
+    )
+}
+
+fn applied(targets: &[u32]) -> Outcome {
+    (targets.to_vec(), Vec::new(), 0)
+}
+
+/// The Remove record of `design`.
+fn record(design: &Design<'_>) -> RemoveRecord {
+    let paired = 11 + 8 + design.relation_owner.len();
+    RemoveRecord {
+        entry: ENTRY.to_owned(),
+        entity: u64::from(REMOVE),
+        offset: Some(design.relation.len() + paired),
     }
+}
+
+/// The outcome of `design` when its record or relation has another form.
+fn unread(design: &Design<'_>) -> Outcome {
+    (Vec::new(), vec![record(design).unread()], 0)
+}
+
+fn assert_unread(design: &Design<'_>) {
+    assert_eq!(outcome(&design.read()), unread(design));
 }
 
 #[test]
@@ -407,8 +291,8 @@ fn an_assumed_state_of_a_remove_that_is_not_applied_keeps_its_loss() {
         }
         .read();
         assert!(found.applied.is_empty(), "{state:?}");
-        assert_eq!(found.unread, 0, "{state:?}");
-        let codes = found.notes.iter().map(|note| note.code.clone());
+        assert!(outcome(&found).1.is_empty(), "{state:?}");
+        let codes = found.assumed.named.iter().map(|note| note.code.clone());
         assert_eq!(codes.collect::<Vec<_>>(), [code.kind()], "{state:?}");
     }
 }
@@ -463,8 +347,8 @@ fn a_no_result_flag_without_a_suppression_state_is_read_as_applied_with_a_loss()
             ..Design::default()
         }
         .read();
-        assert_eq!(found.applied, applied(&[CARRIER]).applied, "{state:?}");
-        let codes = found.notes.iter().map(|note| note.code.clone());
+        assert_eq!(outcome(&found), (vec![CARRIER], Vec::new(), 1), "{state:?}");
+        let codes = found.assumed.named.iter().map(|note| note.code.clone());
         assert_eq!(codes.collect::<Vec<_>>(), [code.kind()], "{state:?}");
     }
 }
@@ -474,7 +358,7 @@ fn a_remove_without_the_specified_form_is_unread() {
     let mut open_tail = plain_removal(APPLIED);
     open_tail.pop();
     let mut separator = plain_removal(APPLIED);
-    separator[prefix::ZERO_RUN_7] = 1;
+    separator[crate::layout::remove_instance_prefix::ZERO_RUN_7] = 1;
     let mut captured = vec![0; 22];
     lp_utf16(&mut captured, MOVED_KEY);
     captured.extend([0; 11]);
@@ -495,12 +379,10 @@ fn a_remove_without_the_specified_form_is_unread() {
     );
     for record in [open_tail, separator, two_keys, no_relation] {
         assert_eq!(read_removal(&record), None);
-        let found = Design {
+        assert_unread(&Design {
             remove: record,
             ..Design::default()
-        }
-        .read();
-        assert_eq!(found, unread());
+        });
     }
 }
 
@@ -555,7 +437,16 @@ fn the_removal_half_of_a_cut_paste_removes_nothing() {
 
 #[test]
 fn a_nonnull_key_that_no_cut_paste_states_is_unread() {
-    assert_eq!(moved().read(), unread());
+    let [note] = &moved().read().native.named[..] else {
+        panic!("one note")
+    };
+    assert_eq!(note.code, F3dLossCode::RemovedOccurrenceNative.kind());
+    assert!(
+        note.message.contains("removal half of a CutPaste"),
+        "{}",
+        note.message
+    );
+    assert_ne!(*note, record(&moved()).unread());
     let partial = CutRemovals {
         named: BTreeSet::new(),
         partial: true,
@@ -571,9 +462,9 @@ fn the_cut_paste_scopes_of_a_stream_name_their_removals() {
         component: 3,
     };
     let mut scope = cut_paste::scope(false, 0);
-    let partial = CutRemovals::of(std::slice::from_ref(&scope), STREAM);
-    assert!(partial.named.is_empty());
-    assert!(partial.partial);
+    let cuts = CutRemovals::by_stream(std::slice::from_ref(&scope));
+    assert!(cuts[STREAM].named.is_empty());
+    assert!(cuts[STREAM].partial);
     scope.occurrence_transfer = Some(DesignOccurrenceTransfer {
         relation_record_index: 14,
         occurrence_record_index: 10,
@@ -588,12 +479,11 @@ fn the_cut_paste_scopes_of_a_stream_name_their_removals() {
             occurrence_key: guid(MOVED_KEY),
         },
     });
-    let named = CutRemovals::of(std::slice::from_ref(&scope), STREAM);
-    assert_eq!(named.named, BTreeSet::from([u64::from(REMOVE)]));
-    assert!(!named.partial);
-    let other = CutRemovals::of(&[scope], "f3d:Design/Other.dat");
-    assert!(other.named.is_empty());
-    assert!(!other.partial);
+    let scopes = [scope];
+    let cuts = CutRemovals::by_stream(&scopes);
+    assert_eq!(cuts.len(), 1);
+    assert_eq!(cuts[STREAM].named, BTreeSet::from([u64::from(REMOVE)]));
+    assert!(!cuts[STREAM].partial);
 }
 
 #[test]
@@ -608,14 +498,14 @@ fn an_applied_remove_names_the_carrier_of_each_relation_form() {
             ..Design::default()
         }
         .read();
-        assert_eq!(found, applied(&[CARRIER]), "{form:?}");
+        assert_eq!(outcome(&found), applied(&[CARRIER]), "{form:?}");
     }
     let found = Design {
         remove_owner: typed_reference(OWNER, OWNER_TYPE),
         ..Design::default()
     }
     .read();
-    assert_eq!(found, applied(&[CARRIER]));
+    assert_eq!(outcome(&found), applied(&[CARRIER]));
 }
 
 #[test]
@@ -629,41 +519,51 @@ fn a_relation_without_the_specified_form_is_unread() {
     let at = 21 + 9 + 4;
     carrier_type[at..at + 36].copy_from_slice(NEW_COMPONENT_GROUP_TYPE_GUID.as_bytes());
     for relation in [zero_run, short, carrier_type] {
-        let found = Design {
+        assert_unread(&Design {
             relation,
             ..Design::default()
-        }
-        .read();
-        assert_eq!(found, unread());
+        });
     }
+}
+
+#[test]
+fn a_record_of_the_remove_type_is_no_relation() {
+    let design = Design {
+        relation_row: (
+            REMOVE_INSTANCE_TYPE_GUID,
+            TIMELINE_ITEM_BASE,
+            3,
+            "Fusion",
+            RELATION,
+        ),
+        ..Design::default()
+    };
+    let found = design.read();
+    assert!(found.applied.is_empty());
+    assert_eq!(found.native.named.len(), 2);
+    assert_eq!(found.native.named[0], record(&design).unread());
 }
 
 #[test]
 fn a_relation_of_another_owner_collection_is_unread() {
-    let found = Design {
+    assert_unread(&Design {
         relation_owner: local_reference(OWNER + 1),
         ..Design::default()
-    }
-    .read();
-    assert_eq!(found, unread());
+    });
 }
 
 #[test]
 fn an_owner_that_is_no_registered_owner_collection_is_unread() {
-    let found = Design {
+    assert_unread(&Design {
         owner_type: COMPANION_TYPE_GUID,
         ..Design::default()
-    }
-    .read();
-    assert_eq!(found, unread());
+    });
     for owner in [0, OWNER + 2] {
-        let found = Design {
+        assert_unread(&Design {
             remove_owner: local_reference(owner),
             relation_owner: local_reference(owner),
             ..Design::default()
-        }
-        .read();
-        assert_eq!(found, unread(), "{owner}");
+        });
     }
 }
 
@@ -693,32 +593,35 @@ fn both_record_versions_are_read() {
             ..Design::default()
         }
         .read();
-        assert_eq!(found, applied(&[CARRIER]), "{version}");
+        assert_eq!(outcome(&found), applied(&[CARRIER]), "{version}");
     }
 }
 
 #[test]
 fn the_design_streams_of_an_archive_give_the_removes() {
-    let stream = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
-    let one = |path_unread, configured| Removals {
-        applied: BTreeSet::from([RemovedOccurrence {
-            stream: stream.clone(),
+    let entry = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    for (magic, path_unread) in [
+        (MODERN_SERIALIZER_MAGIC, false),
+        (MODERN_SERIALIZER_MAGIC - 1, true),
+    ] {
+        let design = Design::default();
+        let expected = AppliedRemove {
+            record: RemoveRecord {
+                entry: entry.to_owned(),
+                ..record(&design)
+            },
+            stream: crate::ids::native_scope(entry),
             target: CARRIER,
             path_unread,
-        }]),
-        configured,
-        ..Removals::default()
-    };
-    let modern = archive(&Design::default(), MODERN_SERIALIZER_MAGIC);
-    assert_eq!(decoded(&modern), one(false, false));
-    let earlier = archive(&Design::default(), MODERN_SERIALIZER_MAGIC - 1);
-    assert_eq!(decoded(&earlier), one(true, false));
-    let configured = with_member(
-        modern,
-        "FusionAssetName[Active]/DesignConfigurationTable.BlobParts/DesignConfigurationTable.t.dsgcfg",
-        b"{}",
-    );
-    assert_eq!(decoded(&configured), one(false, true));
+        };
+        assert_eq!(
+            decoded(&archive(&design, magic)),
+            Removals {
+                applied: vec![expected],
+                ..Removals::default()
+            }
+        );
+    }
 }
 
 #[test]
@@ -730,12 +633,10 @@ fn a_record_that_its_type_row_does_not_register_is_unread() {
         (kind, base, 1, add_in, record),
         (kind, base, version, "Body", record),
     ] {
-        let found = Design {
+        assert_unread(&Design {
             remove_row,
             ..design()
-        }
-        .read();
-        assert_eq!(found, unread(), "{remove_row:?}");
+        });
     }
     let (kind, base, version, add_in, record) = design().relation_row;
     for relation_row in [
@@ -751,21 +652,17 @@ fn a_record_that_its_type_row_does_not_register_is_unread() {
         (kind, base, version, "Body", record),
         (kind, base, version, add_in, REMOVE),
     ] {
-        let found = Design {
+        assert_unread(&Design {
             relation_row,
             ..design()
-        }
-        .read();
-        assert_eq!(found, unread(), "{relation_row:?}");
+        });
     }
     let mut other_tag = design().remove;
     other_tag[4..7].copy_from_slice(&RELATION_TAG);
-    let found = Design {
+    assert_unread(&Design {
         remove: other_tag,
         ..design()
-    }
-    .read();
-    assert_eq!(found, unread());
+    });
 }
 
 fn suppressed(occurrences: &[Occurrence]) -> Vec<Option<bool>> {
@@ -803,13 +700,15 @@ fn a_removed_carrier_leaves_the_other_placements_of_its_component() {
         occurrence("second", &carriers[1]),
     ];
     assert_eq!(occurrences[0].prototype, occurrences[1].prototype);
-    let losses = apply(&mut occurrences, &parents(&[]), &carriers, applied(&[10]));
+    let losses = apply(&mut occurrences, &parents(&[]), &carriers, removes(&[10]));
     assert_eq!(
         codes(&losses),
         [F3dLossCode::RemovedOccurrenceSuppressed.kind()]
     );
     assert!(
-        losses[0].message.starts_with("1 occurrence(s)"),
+        losses[0]
+            .message
+            .contains(" 1 placement(s) of it are stated"),
         "{}",
         losses[0].message
     );
@@ -828,13 +727,15 @@ fn a_removed_carrier_leaves_every_placement_of_its_containing_component() {
         occurrence("inside_second", &carriers[0]),
     ];
     let parents = parents(&[("inside_first", "first"), ("inside_second", "second")]);
-    let losses = apply(&mut occurrences, &parents, &carriers, applied(&[10]));
+    let losses = apply(&mut occurrences, &parents, &carriers, removes(&[10]));
     assert_eq!(
         codes(&losses),
         [F3dLossCode::RemovedOccurrenceSuppressed.kind()]
     );
     assert!(
-        losses[0].message.starts_with("2 occurrence(s)"),
+        losses[0]
+            .message
+            .contains(" 2 placement(s) of it are stated"),
         "{}",
         losses[0].message
     );
@@ -853,13 +754,15 @@ fn an_occurrence_inside_a_removed_one_keeps_its_own_state() {
         occurrence("inside", &carriers[0]),
     ];
     let parents = parents(&[("inside", "outer")]);
-    let losses = apply(&mut occurrences, &parents, &carriers, applied(&[20]));
+    let losses = apply(&mut occurrences, &parents, &carriers, removes(&[20]));
     assert_eq!(
         codes(&losses),
         [F3dLossCode::RemovedOccurrenceSuppressed.kind()]
     );
     assert!(
-        losses[0].message.starts_with("1 occurrence(s)"),
+        losses[0]
+            .message
+            .contains(" 1 placement(s) of it are stated"),
         "{}",
         losses[0].message
     );
@@ -871,31 +774,36 @@ fn an_occurrence_inside_a_removed_one_keeps_its_own_state() {
 fn a_removed_carrier_without_an_occurrence_is_reported() {
     let carriers = [carrier(10)];
     let mut occurrences = vec![occurrence("first", &carriers[0])];
-    let losses = apply(&mut occurrences, &parents(&[]), &carriers, applied(&[12]));
+    let losses = apply(&mut occurrences, &parents(&[]), &carriers, removes(&[12]));
     assert_eq!(
         codes(&losses),
         [F3dLossCode::RemovedOccurrenceNative.kind()]
     );
-    assert!(losses[0].message.starts_with("0 Remove record(s)"));
-    assert!(losses[0]
-        .message
-        .contains("and 1 occurrence(s) that a Remove names"));
+    assert!(
+        losses[0].message.contains("carrier 12 has no neutral"),
+        "{}",
+        losses[0].message
+    );
     assert_eq!(suppressed(&occurrences), vec![None]);
 }
 
 #[test]
-fn an_unread_remove_is_reported_and_removes_nothing() {
+fn an_unread_remove_is_reported_at_its_record_and_removes_nothing() {
     let carriers = [carrier(10)];
     let mut occurrences = vec![occurrence("first", &carriers[0])];
-    let losses = apply(&mut occurrences, &parents(&[]), &carriers, unread());
+    let mut removals = Removals::default();
+    let unread = remove(10).record.unread();
+    removals.native.push(unread.clone(), false);
+    let losses = apply(&mut occurrences, &parents(&[]), &carriers, removals);
+    assert_eq!(losses, [unread]);
     assert_eq!(
-        codes(&losses),
-        [F3dLossCode::RemovedOccurrenceNative.kind()]
+        losses[0].provenance,
+        Some(SourceProvenance::in_stream(
+            "f3d",
+            StreamName::try_from(ENTRY.to_owned()).unwrap(),
+            0
+        ))
     );
-    assert!(losses[0].message.starts_with("1 Remove record(s)"));
-    assert!(losses[0]
-        .message
-        .contains("and 0 occurrence(s) that a Remove names"));
     assert_eq!(suppressed(&occurrences), vec![None]);
     let losses = apply(
         &mut occurrences,
@@ -904,6 +812,87 @@ fn an_unread_remove_is_reported_and_removes_nothing() {
         Removals::default(),
     );
     assert!(losses.is_empty());
+}
+
+#[test]
+fn the_notes_that_name_a_record_are_capped() {
+    let carriers = [carrier(10)];
+    for (target, code) in [
+        (10, F3dLossCode::RemovedOccurrenceSuppressed),
+        (12, F3dLossCode::RemovedOccurrenceNative),
+    ] {
+        for (removes, notes, further) in [
+            (MAX_REMOVE_NOTES, MAX_REMOVE_NOTES, None),
+            (MAX_REMOVE_NOTES + 3, MAX_REMOVE_NOTES + 1, Some(3)),
+        ] {
+            let mut occurrences = vec![occurrence("first", &carriers[0])];
+            let removals = Removals {
+                applied: vec![remove(target); removes],
+                ..Removals::default()
+            };
+            let losses = apply(&mut occurrences, &parents(&[]), &carriers, removals);
+            assert_eq!(codes(&losses), vec![code.kind(); notes]);
+            assert_eq!(losses.last().unwrap().count, further);
+        }
+    }
+}
+
+#[test]
+fn a_further_remove_that_assumes_its_path_keeps_its_text() {
+    let carriers = [carrier(10), carrier(20)];
+    let mut occurrences = vec![
+        occurrence("outer", &carriers[1]),
+        occurrence("inside", &carriers[0]),
+    ];
+    let mut removals = Removals {
+        applied: vec![remove(20); MAX_REMOVE_NOTES + 1],
+        ..Removals::default()
+    };
+    removals.applied.push(AppliedRemove {
+        path_unread: true,
+        ..remove(10)
+    });
+    let parents = parents(&[("inside", "outer")]);
+    let losses = apply(&mut occurrences, &parents, &carriers, removals);
+    let further = losses[MAX_REMOVE_NOTES..]
+        .iter()
+        .map(|loss| (loss.count, loss.message.contains("DR-4344")))
+        .collect::<Vec<_>>();
+    assert_eq!(further, [(Some(1), false), (Some(1), true)]);
+}
+
+#[test]
+fn an_assumed_state_is_reported_at_its_record() {
+    let design = Design {
+        remove: plain_removal(([0; 3], 1, 0)),
+        ..Design::default()
+    };
+    let offset = record(&design).offset.unwrap();
+    let found = design.read();
+    let position = found.assumed.named[0].provenance.as_ref().unwrap();
+    assert_eq!(position.offset, u64_from_index(offset));
+}
+
+#[test]
+fn a_registered_record_that_the_index_does_not_have_is_unread_without_a_position() {
+    let missing = REMOVE + 100;
+    let (kind, base, version, add_in, _) = Design::default().remove_row;
+    let found = Design {
+        remove_row: (kind, base, version, add_in, missing),
+        ..Design::default()
+    }
+    .read();
+    assert!(found.applied.is_empty());
+    let [note] = &found.native.named[..] else {
+        panic!("one note")
+    };
+    assert_eq!(note.provenance, None);
+    assert!(
+        note.message
+            .starts_with(&format!("RemoveInstance record {missing} of")),
+        "{}",
+        note.message
+    );
 }
 
 #[test]
@@ -916,30 +905,15 @@ fn a_stream_with_occurrence_paths_names_the_assumption_for_an_inner_occurrence()
     let parents = parents(&[("inside", "outer")]);
     for (target, assumed) in [(10, true), (20, false)] {
         let removals = Removals {
-            applied: BTreeSet::from([RemovedOccurrence {
+            applied: vec![AppliedRemove {
                 path_unread: true,
-                ..removed(target)
-            }]),
+                ..remove(target)
+            }],
             ..Removals::default()
         };
         let losses = apply(&mut occurrences, &parents, &carriers, removals);
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].message.contains("DR-4344"), assumed, "{target}");
-    }
-}
-
-#[test]
-fn a_configured_design_names_the_assumption_of_its_state() {
-    let carriers = [carrier(10)];
-    for configured in [false, true] {
-        let mut occurrences = vec![occurrence("first", &carriers[0])];
-        let removals = Removals {
-            configured,
-            ..applied(&[10])
-        };
-        let losses = apply(&mut occurrences, &parents(&[]), &carriers, removals);
-        assert_eq!(losses.len(), 1);
-        assert_eq!(losses[0].message.contains("has configurations"), configured);
     }
 }
 
@@ -978,10 +952,10 @@ fn a_child_of_the_stream_root_stands_in_no_component_that_repeats() {
     let parents_of = BTreeMap::from([(child.id.clone(), root)]);
     let mut occurrences = vec![top, child];
     let removals = Removals {
-        applied: BTreeSet::from([RemovedOccurrence {
+        applied: vec![AppliedRemove {
             path_unread: true,
-            ..removed(10)
-        }]),
+            ..remove(10)
+        }],
         ..Removals::default()
     };
     let losses = apply_removals(
@@ -1010,12 +984,17 @@ fn a_root_instance_is_no_removed_occurrence() {
         &parents(&[]),
         &carriers,
         &[],
-        applied(&[60]),
+        removes(&[60]),
         &components,
     );
     assert_eq!(
         codes(&losses),
         [F3dLossCode::RemovedOccurrenceNative.kind()]
+    );
+    assert!(
+        losses[0].message.contains("carrier 60 is a root instance"),
+        "{}",
+        losses[0].message
     );
     assert_eq!(suppressed(&occurrences), vec![None]);
 }
@@ -1032,7 +1011,7 @@ fn an_external_occurrence_is_removed_by_its_placement_carrier() {
         &parents(&[]),
         &carriers,
         &references,
-        applied(&[50]),
+        removes(&[50]),
         &BTreeMap::new(),
     );
     assert_eq!(

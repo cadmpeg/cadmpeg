@@ -5,21 +5,46 @@
 use cadmpeg_core::decode::u64_from_index;
 
 use crate::test_support::component_body_fixture::{append_body_owners, body_type, container_type};
-use crate::test_support::streams_fixture::design_metastream_with_records;
-use crate::test_support::{indexed_header, lp_ascii, lp_utf16};
+use crate::test_support::record_archive::with_secondary_records;
+use crate::test_support::remove_instance::{
+    item_tail, paired, relation_record, removal, retagged, RelationForm, State, Tail, RELATION,
+    REMOVE,
+};
+use crate::test_support::streams_fixture::design_metastream_with_magic;
+use crate::test_support::timeline_fixture::{append_timeline, TIMELINE_TYPE};
+use crate::test_support::{indexed_header, local_reference, lp_ascii, lp_utf16};
+
+/// The owner collection of a Remove and its occurrence relation.
+const OWNER_COLLECTION: u64 = 700;
 
 /// A repeated local module with two children and one existing body-map binding.
 pub(crate) fn nested_local_component_design(body_owners: &[u64]) -> (Vec<u8>, Vec<u8>) {
-    component_design(body_owners, true)
+    component_design(body_owners, true, None, 1234)
 }
 
 /// The nested local module design with its occurrence placement records
 /// removed: three component definitions, one body-map binding, no occurrence.
 pub(crate) fn flat_component_design(body_owners: &[u64]) -> (Vec<u8>, Vec<u8>) {
-    component_design(body_owners, false)
+    component_design(body_owners, false, None, 1234)
 }
 
-fn component_design(body_owners: &[u64], placements: bool) -> (Vec<u8>, Vec<u8>) {
+/// The nested local module design, in streams with the serializer magic
+/// `magic`, with a timeline of one item: a Remove in the state `state` of the
+/// occurrence whose placement carrier is `carrier`.
+pub(crate) fn removed_component_design(
+    carrier: u64,
+    state: State,
+    magic: u32,
+) -> (Vec<u8>, Vec<u8>) {
+    component_design(&[300], true, Some((carrier, state)), magic)
+}
+
+fn component_design(
+    body_owners: &[u64],
+    placements: bool,
+    remove: Option<(u64, State)>,
+    magic: u32,
+) -> (Vec<u8>, Vec<u8>) {
     let mut bulk = Vec::new();
     let mut records = Vec::new();
     for (record, root, context) in [
@@ -113,40 +138,92 @@ fn component_design(body_owners: &[u64], placements: bool) -> (Vec<u8>, Vec<u8>)
     bulk.extend_from_slice(&0_u32.to_le_bytes());
     lp_utf16(&mut bulk, "BREP.module.smbh");
     let containers = append_body_owners(&mut bulk, &mut records, body_owners);
-    let meta = design_metastream_with_records(
-        &[
+    let removal_records = [u64::from(RELATION), u64::from(REMOVE)];
+    let mut types: Vec<(&str, &str, u32, &str, &[u64])> = vec![
+        (
+            crate::records::body_ownership::COMPONENT_GUID,
+            "",
+            2,
+            "Component",
+            &[100, 200, 300],
+        ),
+        (
+            crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
+            "",
+            2,
+            "Component",
+            &placement_records,
+        ),
+        (
+            crate::design::body::BODY_MAP_CARRIER_TYPE_GUID,
+            crate::design::body::BODY_MAP_CARRIER_BASE_TYPE_GUID,
+            crate::design::body::BODY_MAP_CARRIER_TYPE_VERSION,
+            "Body",
+            &[500],
+        ),
+        (
+            "00000000-0000-4000-8000-000000000011",
+            "21F379C8-CAFD-4985-B461-767673A4C502",
+            2,
+            "Component",
+            &[101, 201, 301],
+        ),
+        container_type(&containers),
+        body_type(),
+    ];
+    let mut paired_records = Vec::new();
+    if let Some((carrier, state)) = remove {
+        let owner = local_reference(OWNER_COLLECTION);
+        let class_tag =
+            |row: usize| -> [u8; 3] { (256 + row).to_string().as_bytes().try_into().unwrap() };
+        let relation_tag = class_tag(types.len());
+        let remove_tag = class_tag(types.len() + 1);
+        let relation = relation_record(RelationForm::Plain57, carrier);
+        let removal = removal(
+            &[0; 22],
+            &local_reference(u64::from(RELATION)),
+            "00000000-0000-0000-0000-000000000000",
+            "RemoveInstance",
+            &item_tail(Tail::Plain78, state),
+        );
+        for (record, body, tag) in [
+            (RELATION, relation, relation_tag),
+            (REMOVE, removal, remove_tag),
+        ] {
+            records.push((u64::from(record), u64_from_index(bulk.len())));
+            bulk.extend(retagged(body, tag));
+            paired_records.push((u64::from(record), u64_from_index(bulk.len())));
+            bulk.extend(paired(tag, record, &owner));
+        }
+        types.extend([
             (
-                crate::records::body_ownership::COMPONENT_GUID,
+                crate::records::feature::assembly_features::DERIVED_INSTANCE_RELATION_TYPE_GUID,
+                "D0D7E795-ECF7-48A8-A7A3-F983C5A29F8B",
+                0,
+                "Fusion",
+                &removal_records[..1],
+            ),
+            (
+                "D3DC9613-9714-4DBE-99C4-0A76DB3327F1",
+                "BADF6309-013D-48F0-9AB0-0C05FB086CF4",
+                3,
+                "Fusion",
+                &removal_records[1..],
+            ),
+            (
+                crate::records::feature::occurrence_transfer::OWNER_TYPE,
                 "",
-                2,
-                "Component",
-                &[100, 200, 300],
+                0,
+                "Fusion",
+                &[OWNER_COLLECTION],
             ),
-            (
-                crate::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID,
-                "",
-                2,
-                "Component",
-                &placement_records,
-            ),
-            (
-                crate::design::body::BODY_MAP_CARRIER_TYPE_GUID,
-                crate::design::body::BODY_MAP_CARRIER_BASE_TYPE_GUID,
-                crate::design::body::BODY_MAP_CARRIER_TYPE_VERSION,
-                "Body",
-                &[500],
-            ),
-            (
-                "00000000-0000-4000-8000-000000000011",
-                "21F379C8-CAFD-4985-B461-767673A4C502",
-                2,
-                "Component",
-                &[101, 201, 301],
-            ),
-            container_type(&containers),
-            body_type(),
-        ],
-        &records,
+        ]);
+        append_timeline(&mut bulk, &mut records, types.len(), u64::from(REMOVE));
+        types.push(TIMELINE_TYPE);
+    }
+    let meta = with_secondary_records(
+        design_metastream_with_magic(&types, &records, magic),
+        &paired_records,
     );
     (bulk, meta)
 }

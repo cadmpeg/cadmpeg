@@ -285,8 +285,9 @@ pub(crate) enum F3dLossCode {
     LocalOccurrenceEnvelopeNative,
     /// Occurrences that a Remove takes out of the design, stated as suppressed.
     RemovedOccurrenceSuppressed,
-    /// A Remove record without the specified form or without a neutral
-    /// occurrence of its carrier.
+    /// A Remove record that the decoder cannot apply: without the specified
+    /// form, the removal half of a `CutPaste` that no scope states, or with a
+    /// carrier that is a root instance or has no neutral occurrence.
     RemovedOccurrenceNative,
     /// A hidden path retains carriers without neutral occurrence bindings.
     OccurrenceVisibilityNative,

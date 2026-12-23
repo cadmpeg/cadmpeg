@@ -9001,16 +9001,37 @@ pub(crate) mod copy_paste_identity_source_prefix {
 ///
 /// Spec §3.1. Record length 135 B.
 pub(crate) mod remove_instance_prefix {
-    /// Offset of `source_relation_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const SOURCE_RELATION_REFERENCE: usize = 33;
-    /// Offset of `occurrence_key` (`bytes[76]`). Spec §3.1.
-    pub(crate) const OCCURRENCE_KEY: usize = 44;
     /// Offset of `zero_run_7` (`bytes[7]`). Spec §3.1.
+    #[cfg(test)]
     pub(crate) const ZERO_RUN_7: usize = 120;
+}
+
+/// Byte offsets for the `remove_instance_state_run` record.
+///
+/// Spec §3.1. Record length 91 B.
+///
+/// ```text
+/// Offsets are relative to the occurrence key. The source-relation reference ends at offset 0 and the code units of the item kind start at 91.
+/// ```
+pub(crate) mod remove_instance_state_run {
+    /// Offset of `zero_run_7` (`bytes[7]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_7: usize = 76;
     /// Offset of `history_state` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const HISTORY_STATE: usize = 127;
+    pub(crate) const HISTORY_STATE: usize = 83;
     /// Offset of `kind_length` (`u32`, little-endian). Spec §3.1.
-    pub(crate) const KIND_LENGTH: usize = 131;
+    pub(crate) const KIND_LENGTH: usize = 87;
+}
+
+/// Byte offsets for the `unslotted_item_tail` record.
+///
+/// Spec §3.1. Record length 76 B.
+///
+/// ```text
+/// Offsets are relative to the end of the item kind. The form has no custom label.
+/// ```
+pub(crate) mod unslotted_item_tail {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 76;
 }
 
 /// Byte offsets for the `paste_context_owner_tail` record.

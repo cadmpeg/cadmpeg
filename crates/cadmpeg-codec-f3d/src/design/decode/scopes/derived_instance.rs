@@ -267,9 +267,24 @@ fn read_reference(
     bytes: &[u8],
     at: &mut usize,
 ) -> ReadResult<DesignDerivedInstanceReference> {
+    let reference = take_local_reference(bytes, at).ok_or(ReadError::Form)?;
+    owned_reference(ctx, reference)
+}
+
+/// The target and the inline type GUID of a marked local reference.
+type LocalReference<'a> = (u64, Option<&'a str>);
+
+fn take_local_reference<'a>(bytes: &'a [u8], at: &mut usize) -> Option<LocalReference<'a>> {
     let mut end = *at;
-    let reference = crate::bytes::take_reference(bytes, &mut end).ok_or(ReadError::Form)?;
-    let (target, type_guid) = reference.local().ok_or(ReadError::Form)?;
+    let reference = crate::bytes::take_reference(bytes, &mut end)?.into_local()?;
+    *at = end;
+    Some(reference)
+}
+
+fn owned_reference(
+    ctx: &DecodeContext<'_>,
+    (target, type_guid): LocalReference<'_>,
+) -> ReadResult<DesignDerivedInstanceReference> {
     let type_guid = match type_guid {
         None => None,
         Some(guid) => {
@@ -283,7 +298,6 @@ fn read_reference(
             Some(DesignGuidText::try_from(text).map_err(|_| ReadError::Form)?)
         }
     };
-    *at = end;
     Ok(DesignDerivedInstanceReference { target, type_guid })
 }
 
@@ -398,55 +412,52 @@ fn relation_frame(
     Ok(relation)
 }
 
-/// The occurrence relation that `frame` holds, whichever timeline item its
-/// scope reference names.
-pub(in crate::design::decode) fn occurrence_relation(
-    ctx: &DecodeContext<'_>,
-    frame: &[u8],
-) -> Result<Option<DesignDerivedInstanceRelation>, CodecError> {
-    match relation_members(ctx, frame) {
-        Ok(relation) => Ok(Some(relation)),
-        Err(ReadError::Form) => Ok(None),
-        Err(ReadError::Codec(error)) => Err(error),
-    }
+/// The placement-carrier reference of the occurrence relation that `frame`
+/// holds, whichever timeline item its scope reference names.
+pub(in crate::design::decode) fn relation_carrier(frame: &[u8]) -> Option<LocalReference<'_>> {
+    let references = relation_references(frame)?;
+    references
+        .iter()
+        .all(|(_, guid)| guid.is_none_or(crate::bytes::is_guid_hyphenated))
+        .then_some(references[0])
 }
 
 fn relation_members(
     ctx: &DecodeContext<'_>,
     frame: &[u8],
 ) -> ReadResult<DesignDerivedInstanceRelation> {
-    if frame.get(header_layout::LEN..prefix_layout::REFERENCE_MARKER) != Some(&[0; 10]) {
-        return Err(ReadError::Form);
-    }
-    let mut at = prefix_layout::REFERENCE_MARKER;
-    let carrier_reference = read_reference(ctx, frame, &mut at)?;
-    match frame.get(at) {
-        Some(0) => {
-            if take(frame, &mut at, 2)? != [0; 2] {
-                return Err(ReadError::Form);
-            }
-        }
-        Some(1) => {
-            if take(frame, &mut at, 3)? != [1, 0, 0] {
-                return Err(ReadError::Form);
-            }
-        }
-        _ => return Err(ReadError::Form),
-    }
-    let middle_reference = read_reference(ctx, frame, &mut at)?;
-    if take(frame, &mut at, 1)? != [0] {
-        return Err(ReadError::Form);
-    }
-    let scope_reference = read_reference(ctx, frame, &mut at)?;
-    if at != frame.len() {
-        return Err(ReadError::Form);
-    }
+    let [carrier, middle, scope] = relation_references(frame).ok_or(ReadError::Form)?;
     Ok(DesignDerivedInstanceRelation {
-        carrier_reference,
-        middle_reference,
-        scope_reference,
+        carrier_reference: owned_reference(ctx, carrier)?,
+        middle_reference: owned_reference(ctx, middle)?,
+        scope_reference: owned_reference(ctx, scope)?,
         carrier: None,
     })
+}
+
+/// The carrier, the middle and the scope reference of the occurrence relation
+/// that fills `frame`.
+fn relation_references(frame: &[u8]) -> Option<[LocalReference<'_>; 3]> {
+    if frame.get(header_layout::LEN..prefix_layout::REFERENCE_MARKER)? != [0; 10] {
+        return None;
+    }
+    let mut at = prefix_layout::REFERENCE_MARKER;
+    let carrier = take_local_reference(frame, &mut at)?;
+    let separator: &[u8] = match frame.get(at)? {
+        0 => &[0; 2],
+        _ => &[1, 0, 0],
+    };
+    at = after(frame, at, separator)?;
+    let middle = take_local_reference(frame, &mut at)?;
+    at = after(frame, at, &[0])?;
+    let scope = take_local_reference(frame, &mut at)?;
+    (at == frame.len()).then_some([carrier, middle, scope])
+}
+
+/// The offset after `expected` at `at` of `frame`.
+fn after(frame: &[u8], at: usize, expected: &[u8]) -> Option<usize> {
+    let end = at.checked_add(expected.len())?;
+    (frame.get(at..end)? == expected).then_some(end)
 }
 
 /// The plain relation of a creation step, with whether its carrier reference
