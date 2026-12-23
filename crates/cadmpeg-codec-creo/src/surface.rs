@@ -4271,12 +4271,13 @@ fn named_prototype_frames_cached<'a>(
             let field_end = value_end;
             let mut truncated_at_close = false;
             let scalar_body = payload.get(value_offset) == Some(&psb::token::SCALAR_BODY);
-            if let Some(length) = named_vector_scalar_body_len(
+            let named_vector_length = named_vector_scalar_body_len(
                 &family,
                 name,
                 &payload[value_offset..record_end],
                 cache,
-            ) {
+            );
+            if let Some(length) = named_vector_length {
                 value_end = value_offset + length;
             } else if !scalar_body {
                 let scalar_sequence = matches!(
@@ -4306,6 +4307,7 @@ fn named_prototype_frames_cached<'a>(
                 }
             }
             if scalar_body {
+                let mut bounded = false;
                 if name == "local_sys" {
                     if let Some(length) =
                         bounded_local_system_body_len(&payload[value_offset..value_end], cache)
@@ -4317,11 +4319,27 @@ fn named_prototype_frames_cached<'a>(
                             || prototype_block_close(remaining) == Some(0)
                         {
                             value_end = end;
+                            bounded = true;
                         }
                     }
                 }
                 if let Some(close) = prototype_block_close(&payload[value_offset..value_end]) {
                     value_end = value_offset + close;
+                } else if !bounded && named_vector_length.is_none() {
+                    // No count of slots states where this body ends, and the
+                    // bytes to the next named field can hold surface rows: it
+                    // ends at its first compound close.
+                    if let Some(compound_close) = psb::tokens(&payload[value_offset..value_end])
+                        .find(|token| token.kind == psb::TokenKind::CompoundClose)
+                    {
+                        value_end = value_offset + compound_close.offset;
+                        truncated_at_close = true;
+                        if let Some(close) =
+                            prototype_block_close(&payload[value_offset..value_end])
+                        {
+                            value_end = value_offset + close;
+                        }
+                    }
                 }
             }
             let filter_end = if truncated_at_close {
