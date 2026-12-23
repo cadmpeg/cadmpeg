@@ -698,6 +698,16 @@ pub(super) fn project<'a>(
                 if let Some(reason) = operation::mirror_plane_unresolved(source, &operation) {
                     note(notes, OnshapeLossCode::MirrorPlaneUnresolved, name, &reason);
                 }
+                if let FeatureOperation::SheetMetal(sheet) = &operation {
+                    for assumed in operation::sheet_metal::flange_placement_assumed(&sheet.kind) {
+                        note(
+                            notes,
+                            OnshapeLossCode::SheetMetalFlangePlacementAssumed,
+                            name,
+                            assumed,
+                        );
+                    }
+                }
                 if matches!(operation, FeatureOperation::Split(_)) {
                     if let Some(assumed) = operation::split_side_assumed(source) {
                         note(notes, OnshapeLossCode::SplitSideAssumed, name, assumed);

@@ -141,7 +141,21 @@ fn flange_alignment_names_the_face_that_stays_on_the_edge() {
         let result = review::decode(&bundle("sheetMetalFlange", rows));
         let operation = review::design_operation(result.ir(), "Corner round");
         assert_eq!(operation["value"]["kind"]["value"]["position"], position);
+        assert_eq!(placement_losses(&result, alignment), 1, "{alignment}");
     }
+}
+
+/// The placement losses of `result` that name `reading`.
+fn placement_losses(result: &cadmpeg_ir::codec::DecodeResult, reading: &str) -> usize {
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            loss.code.to_string() == "onshape/sheet-metal.flange-placement-assumed"
+                && loss.message.contains(reading)
+        })
+        .count()
 }
 
 #[test]
@@ -156,6 +170,11 @@ fn only_a_right_angle_flange_states_its_height_datum() {
         let result = review::decode(&bundle("sheetMetalFlange", rows));
         let operation = review::design_operation(result.ir(), "Corner round");
         assert_eq!(operation["value"]["kind"]["value"]["height_datum"], datum);
+        assert_eq!(
+            placement_losses(&result, "intersection of the outer faces"),
+            usize::from(!datum.is_null()),
+            "{angle}"
+        );
     }
 }
 

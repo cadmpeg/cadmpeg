@@ -1377,11 +1377,13 @@ select a minimal-gap control.
 `sheetMetalFlange` selects `edges`. `limitType = BLIND` uses `distance`.
 `angleControlType = BEND_ANGLE` uses `bendAngle` and `oppositeDirection`.
 `flangeAlignment` takes `INNER`, `OUTER`, `MIDDLE`, or `BEND`.
-`OUTER` keeps the outer face of the flange on the selected edge, so the material
-lies inside it. `INNER` keeps the inner face there, so the flange adds its
-thickness outside the edge. `MIDDLE` places the bend tangent to the side face.
-At a right angle, `distance` runs to the intersection of the outer faces. The
-decoder states no height datum for another angle.
+The decoder reads `OUTER` as the outer face of the flange on the selected edge,
+so the material lies inside it, and `INNER` as the inner face there, so the
+flange adds its thickness outside the edge. `MIDDLE` places the bend tangent to
+the side face. At a right angle, the decoder reads `distance` from the
+intersection of the outer faces. It states no height datum for another angle.
+Each of the `OUTER`, `INNER` and right-angle readings charges
+`sheet-metal.flange-placement-assumed` (ONSHAPE-4440).
 `useDefaultRadius` selects the shared radius; otherwise `bendRadius` is active.
 An absent `isPartialFlange` is read as a full-edge flange and charges
 `sheet-metal.controls-assumed`. Partial flanges with bounding entities stay

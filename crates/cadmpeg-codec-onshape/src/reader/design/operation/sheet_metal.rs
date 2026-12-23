@@ -68,6 +68,31 @@ pub(super) fn assumption(source: &Source<'_>) -> Option<super::Assumption> {
         ))
 }
 
+/// The readings of a flange that place its faces and its height datum by assumption.
+pub(in crate::reader::design) fn flange_placement_assumed(
+    kind: &SheetMetalKind,
+) -> impl Iterator<Item = &'static str> {
+    let flange = match kind {
+        SheetMetalKind::Flange(flange) => Some(flange),
+        _ => None,
+    };
+    let face = match flange.and_then(|flange| flange.position.as_ref()) {
+        Some(BendPosition::MaterialInside) => Some(
+            "flangeAlignment OUTER is read as the outer face of the flange on the selected edge (ONSHAPE-4440)",
+        ),
+        Some(BendPosition::MaterialOutside) => Some(
+            "flangeAlignment INNER is read as the inner face of the flange on the selected edge (ONSHAPE-4440)",
+        ),
+        _ => None,
+    };
+    let datum = flange
+        .is_some_and(|flange| flange.height_datum.is_some())
+        .then_some(
+            "the distance of a right-angle flange is read from the intersection of the outer faces (ONSHAPE-4440)",
+        );
+    face.into_iter().chain(datum)
+}
+
 pub(super) fn project<'a>(
     source: &Source<'a>,
     context: &Context<'_, 'a>,
