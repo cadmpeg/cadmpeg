@@ -77,51 +77,63 @@ pub(crate) fn passes_sourced_frame(
     })
 }
 
-/// The component-path carriers whose stored occurrence chain is superseded, by
-/// Design stream and carrier record.
+/// Component-path carriers whose stored occurrence chain leaves its containers,
+/// by Design stream and carrier record.
+#[derive(Debug, Default)]
+pub(crate) struct SupersededPaths<'a> {
+    pub(crate) superseded: BTreeSet<(&'a str, u64)>,
+    /// The carriers that keep their pose, because the chain passes a fixed
+    /// frame with a source reference.
+    pub(crate) kept: BTreeSet<(&'a str, u64)>,
+}
+
+/// The component-path carriers whose stored occurrence chain is superseded.
 ///
 /// The chain lists occurrence carriers from the root component to the target
 /// (spec §1.4, "Local component paths of any length"). It is superseded when
 /// each of its records is an occurrence carrier, the last one is the target,
 /// and one of them does not sit in the component that the record before it
-/// places. A chain that this function cannot follow is not superseded, and
-/// neither is one that reaches the target through a fixed frame with a source
-/// reference.
+/// places. A chain that this function cannot follow is not superseded. One
+/// that reaches the target through a fixed frame with a source reference is
+/// assumed not to be.
 pub(crate) fn superseded_paths<'a>(
     paths: &'a [DesignComponentPath],
     occurrences: &[DesignComponentOccurrence],
     components: &BTreeMap<String, StreamComponents>,
-) -> BTreeSet<(&'a str, u64)> {
+) -> SupersededPaths<'a> {
+    let mut out = SupersededPaths::default();
     if paths.is_empty() {
-        return BTreeSet::new();
+        return out;
     }
     let carriers = carriers_by_record(occurrences);
-    paths
-        .iter()
-        .filter_map(|path| {
-            let stream = crate::ids::native_stream(&path.id)?;
-            let components = components.get(stream)?;
-            let chain = occurrence_chain(path, &components.root_instances)?;
-            let root = components
-                .roots
-                .get(&components.root_component?)?
-                .root_entity;
-            let (target, containers) = chain.split_last()?;
-            let target = *carriers.get(&(stream, *target))?;
-            if passes_sourced_frame(containers, stream, &carriers) {
-                return None;
-            }
-            let (_, contained) = follow_chain(chain, Some(root), (stream, components), &carriers)?;
-            let names = |kind, record_index| {
-                path.elements
-                    .iter()
-                    .any(|element| element.kind == kind && element.record_index == record_index)
-            };
-            let names_target = names(Kind::Component, target.component_record_index)
-                && names(Kind::Occurrence, u64::from(target.record_index));
-            (names_target && !contained).then_some((stream, path.carrier_record_index))
-        })
-        .collect()
+    for (path, sourced) in paths.iter().filter_map(|path| {
+        let stream = crate::ids::native_stream(&path.id)?;
+        let components = components.get(stream)?;
+        let chain = occurrence_chain(path, &components.root_instances)?;
+        let root = components
+            .roots
+            .get(&components.root_component?)?
+            .root_entity;
+        let (target, containers) = chain.split_last()?;
+        let target = *carriers.get(&(stream, *target))?;
+        let sourced = passes_sourced_frame(containers, stream, &carriers);
+        let (_, contained) = follow_chain(chain, Some(root), (stream, components), &carriers)?;
+        let names = |kind, record_index| {
+            path.elements
+                .iter()
+                .any(|element| element.kind == kind && element.record_index == record_index)
+        };
+        let names_target = names(Kind::Component, target.component_record_index)
+            && names(Kind::Occurrence, u64::from(target.record_index));
+        (names_target && !contained).then_some(((stream, path.carrier_record_index), sourced))
+    }) {
+        if sourced {
+            out.kept.insert(path);
+        } else {
+            out.superseded.insert(path);
+        }
+    }
+    out
 }
 
 /// The pose of the one two-element component path that names `carrier`, unless
@@ -144,7 +156,7 @@ pub(crate) fn mark_superseded(
     paths: &[DesignComponentPath],
     components: &BTreeMap<String, StreamComponents>,
 ) {
-    let superseded = superseded_paths(paths, occurrences, components);
+    let superseded = superseded_paths(paths, occurrences, components).superseded;
     for occurrence in occurrences {
         let applies = current_pose(occurrence, &superseded).is_some();
         if let Some(pose) = &mut occurrence.current_pose {

@@ -4,10 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::products::Occurrence;
+use cadmpeg_ir::report::loss::LossNote;
 
 use crate::design::components::paths::{carriers_by_record, follow_chain, passes_sourced_frame};
 use crate::design::components::LocalComponentSources;
 use crate::ids::native_stream;
+use crate::loss::F3dLossCode;
 use crate::records::xref::XrefReference;
 
 /// Marks each own pose whose occurrence chain is the present chain of no
@@ -17,11 +19,12 @@ use crate::records::xref::XrefReference;
 /// owner is not known, or has no unique instantiated component, gets no mark,
 /// and neither does a chain that cannot be followed: one with a record that is
 /// no decoded occurrence, or an occurrence of an unknown component. A chain
-/// through a fixed frame with a source reference gets no mark either.
+/// through a fixed frame with a source reference is assumed to be current.
 pub(crate) fn mark(
     references: &mut [XrefReference],
     sources: &LocalComponentSources<'_>,
     local: &[Occurrence],
+    losses: &mut Vec<LossNote>,
 ) {
     if references
         .iter()
@@ -81,9 +84,17 @@ pub(crate) fn mark(
             let container =
                 crate::xref::owned_path_states_chain(&pose.frame_bytes).then_some(root.root_entity);
             let owners = pose.owner_record_indices.iter().rev().copied();
-            pose.superseded = !passes_sourced_frame(&pose.owner_record_indices, stream, &carriers)
-                && follow_chain(owners, container, (stream, components), &carriers)
-                    .is_some_and(|(holder, contained)| !contained || holder != owner.target);
+            pose.superseded = follow_chain(owners, container, (stream, components), &carriers)
+                .is_some_and(|(holder, contained)| !contained || holder != owner.target);
+            if pose.superseded
+                && passes_sourced_frame(&pose.owner_record_indices, stream, &carriers)
+            {
+                pose.superseded = false;
+                losses.push(F3dLossCode::LocalOccurrenceCarrierAssumed.note(format!(
+                    "component-path carrier {} of external occurrence carrier {} in {stream} is assumed to be current; its occurrence chain passes a fixed local component-occurrence frame with a source reference and is the present chain of no instance",
+                    pose.carrier_record_index, source.carrier_record_index
+                )));
+            }
         }
     }
 }

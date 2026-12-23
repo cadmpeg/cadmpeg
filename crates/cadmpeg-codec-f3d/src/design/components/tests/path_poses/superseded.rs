@@ -119,6 +119,10 @@ fn a_chain_through_a_sourced_frame_outside_its_container_still_poses_the_occurre
                 has(&projection, F3dLossCode::LocalOccurrencePathPoseSuperseded),
                 !posed
             );
+            assert_eq!(
+                has(&projection, F3dLossCode::LocalOccurrenceCarrierAssumed),
+                posed && beside.is_some()
+            );
         }
     }
     // A sourced target follows the rule of the chain.
@@ -266,7 +270,7 @@ fn a_root_contained_occurrence_ignores_the_pose_of_a_former_container() {
             superseded: false,
         });
         let paths = [path];
-        let superseded = superseded_paths(&paths, &carriers, &components);
+        let superseded = superseded_paths(&paths, &carriers, &components).superseded;
         assert_eq!(current_pose(&carriers[at], &superseded).is_some(), posed);
         let projection = project(&carriers, &components, &paths);
         let id = instance(&carriers, &[400]);

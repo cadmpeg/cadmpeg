@@ -670,7 +670,7 @@ where
     });
     out.give_up(&yielded, Cause::Undecoded, |ids| {
         format!(
-            "{} fixed local component-occurrence frame(s) with a source reference yield to a frame of another form that states the same occurrence key: {ids}.",
+            "{} fixed local component-occurrence frame(s) with a source reference yield to a frame of another form that states the same occurrence key and is assumed to be the occurrence: {ids}.",
             yielded.len(),
         )
     })

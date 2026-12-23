@@ -556,6 +556,11 @@ struct Projector<'a> {
     path_poses: PathPoseOutcome,
     /// Component-path carriers whose stored occurrence chain is superseded.
     superseded_paths: BTreeSet<(&'a str, u64)>,
+    /// Component-path carriers that keep their pose although their occurrence
+    /// chain leaves its containers.
+    kept_paths: BTreeSet<(&'a str, u64)>,
+    /// Fixed frames with a source reference whose links a cycle cuts.
+    cut_sourced: Vec<&'a str>,
     derived: DerivedProjectionLosses,
 }
 
@@ -817,6 +822,8 @@ impl<'a> Projector<'a> {
         for (_, key) in native_by_guid.keys() {
             *guid_stream_counts.entry(key.clone()).or_default() += 1;
         }
+        let paths::SupersededPaths { superseded, kept } =
+            paths::superseded_paths(sources.paths, sources.occurrences, sources.components);
         Self {
             sources,
             native_by_guid,
@@ -828,11 +835,9 @@ impl<'a> Projector<'a> {
             rejected: BTreeSet::new(),
             current_poses: 0,
             path_poses: PathPoseOutcome::default(),
-            superseded_paths: paths::superseded_paths(
-                sources.paths,
-                sources.occurrences,
-                sources.components,
-            ),
+            superseded_paths: superseded,
+            kept_paths: kept,
+            cut_sourced: Vec::new(),
             derived: DerivedProjectionLosses::default(),
         }
     }
@@ -1259,7 +1264,9 @@ impl<'a> Projector<'a> {
                     }
                 }
             }
-            cyclic.extend(sourced_cycle_links(&children, components, &cyclic));
+            let sourced = sourced_cycle_links(&children, components, &cyclic);
+            self.cut_sourced.extend(&sourced);
+            cyclic.extend(sourced);
             *self.unplaced.entry(Unplaced::OwnerCycle).or_default() += cyclic.len();
             for carrier in children
                 .values()
@@ -2082,6 +2089,23 @@ impl<'a> Projector<'a> {
                 })
             })
             .collect();
+        if !self.cut_sourced.is_empty() {
+            losses.push(F3dLossCode::LocalOccurrenceCarrierAssumed.note(format!(
+                "in a cycle of the component owner graph, the link of each fixed local component-occurrence frame with a source reference is assumed not to hold: {}",
+                self.cut_sourced.join(", ")
+            )));
+        }
+        if !self.kept_paths.is_empty() {
+            let carriers = self
+                .kept_paths
+                .iter()
+                .map(|(stream, record)| format!("{record} of {stream}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            losses.push(F3dLossCode::LocalOccurrenceCarrierAssumed.note(format!(
+                "component-path carriers whose occurrence chain leaves its containers at or below a fixed local component-occurrence frame with a source reference are assumed to be current: {carriers}"
+            )));
+        }
         if self.current_poses != 0 {
             losses.push(F3dLossCode::LocalOccurrenceCurrentPose.note(format!(
                 "{} local occurrence(s) in the root component take their current pose from a component-path carrier; their stored placements stay in the native frames",

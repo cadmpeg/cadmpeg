@@ -2518,6 +2518,7 @@ impl<'a> F3dDecodeSession<'a> {
                 &mut table.references,
                 &local_sources,
                 &local.occurrences,
+                &mut self.report.losses,
             );
         }
         let external_losses = crate::tree::assemble(

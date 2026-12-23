@@ -621,7 +621,11 @@ fn a_cycle_cuts_the_link_of_a_sourced_frame_before_any_other_link() {
                 .filter_map(|occurrence| occurrence.native_ref.as_ref())
                 .filter_map(|id| id.as_str().rsplit('#').next()?.parse::<u64>().ok())
                 .collect::<BTreeSet<_>>(),
-            projection.losses.iter().any(|loss| loss.code == cycle),
+            [
+                cycle,
+                crate::loss::F3dLossCode::LocalOccurrenceCarrierAssumed.kind(),
+            ]
+            .map(|code| projection.losses.iter().any(|loss| loss.code == code)),
         )
     };
     let bracket = link(400, 159, DOCUMENT_ROOT, false);
@@ -631,21 +635,21 @@ fn a_cycle_cuts_the_link_of_a_sourced_frame_before_any_other_link() {
     let outside = link(402, EMPTY.0, DOCUMENT_ROOT, true);
     assert_eq!(
         placed(&[bracket.clone(), back, outside]),
-        (BTreeSet::from([400, 402]), true)
+        (BTreeSet::from([400, 402]), [true, true])
     );
     // A cycle of three links.
     let nested = link(403, EMPTY.0, COMPONENT_ROOT, true);
     let closing = link(404, 276, EMPTY.1, false);
     assert_eq!(
         placed(&[bracket.clone(), nested, closing]),
-        (BTreeSet::from([400]), true)
+        (BTreeSet::from([400]), [true, true])
     );
     // A cycle of plain links is cut where it is cut without the sourced link,
     // which leads a walk from the first component into the cycle elsewhere.
     let closing = link(405, 276, COMPONENT_ROOT, false);
     let beside = link(406, 276, EMPTY.1, true);
     let alone = placed(&[bracket.clone(), closing.clone()]);
-    assert_eq!(alone, (BTreeSet::new(), true));
+    assert_eq!(alone, (BTreeSet::new(), [true, false]));
     assert_eq!(placed(&[bracket.clone(), closing, beside]), alone);
     // The cut of a plain cycle also opens the cycle of a sourced link beside it.
     let closing = link(405, 276, COMPONENT_ROOT, false);
@@ -665,7 +669,7 @@ fn a_cycle_cuts_the_link_of_a_sourced_frame_before_any_other_link() {
     let nested = link(403, EMPTY.0, COMPONENT_ROOT, true);
     assert_eq!(
         placed(&[bracket, nested]),
-        (BTreeSet::from([400, 403]), false)
+        (BTreeSet::from([400, 403]), [false, false])
     );
 }
 
