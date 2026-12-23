@@ -401,7 +401,7 @@ fn an_owner_that_its_record_does_not_confirm_charges_a_loss() {
         match codes(&record, &record.table(), owners).as_slice() {
             [] => false,
             [code] => {
-                assert_eq!(code, "feature.thread-owner-unresolved");
+                assert_eq!(code, F3dLossCode::ThreadOwnerUnresolved.kind().local_code());
                 true
             }
             several => panic!("{several:?}"),
