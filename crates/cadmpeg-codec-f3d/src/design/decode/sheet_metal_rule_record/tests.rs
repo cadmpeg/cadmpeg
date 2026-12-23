@@ -179,7 +179,6 @@ fn inline_tail_body() -> Vec<u8> {
     entry(&mut bytes, "0.7 mm", 0.07);
     entry(&mut bytes, "1.25 mm", 0.125);
     reference(&mut bytes, 62);
-    bytes.extend(2_u32.to_le_bytes());
     lp_utf16(&mut bytes, "mm");
     bytes.push(1);
     lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000001");

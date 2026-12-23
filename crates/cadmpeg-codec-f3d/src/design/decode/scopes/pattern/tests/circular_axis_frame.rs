@@ -346,3 +346,30 @@ fn circular_pattern_axis_reads_linked_spacing_frame() {
     bytes[49..73].fill(0);
     assert!(parse(&bytes).is_none());
 }
+
+#[test]
+fn a_linked_solved_axis_record_states_the_axis_of_its_plain_form() {
+    let mut plain = rectangular_pattern_direction_frame(8, [0.0, -2.0, 0.0]);
+    plain[89..93].copy_from_slice(&6_u32.to_le_bytes());
+    plain.drain(93..117);
+    plain.remove(170);
+    let read = |bytes: &[u8], paired_at| {
+        super::super::exact_circular_pattern_axis(bytes, 0, paired_at, 20, 23, 10)
+    };
+    let expected = read(&plain, 195).expect("plain solved axis");
+
+    let mut linked = plain.clone();
+    let mut links = Vec::new();
+    push_marked_reference(&mut links, 60);
+    push_marked_reference(&mut links, 70);
+    linked.splice(108..110, links);
+    assert_eq!(read(&linked, 215), Some(expected));
+
+    for offset in [108, 113, 119, 124, 130, 134, 149, 179, 192, 204] {
+        let mut broken = linked.clone();
+        broken[offset] ^= 1;
+        assert!(read(&broken, 215).is_none(), "offset {offset}");
+    }
+    assert!(read(&linked, 195).is_none());
+    assert!(read(&plain, 215).is_none());
+}

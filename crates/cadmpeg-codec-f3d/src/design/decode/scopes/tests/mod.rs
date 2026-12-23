@@ -11,6 +11,7 @@ mod assembly_variable_reference;
 mod chamfer_sets;
 mod combine;
 mod combine_legacy_external;
+mod combine_reference_prologues;
 mod component_pattern;
 mod copy_paste_bodies;
 mod derived_instance;

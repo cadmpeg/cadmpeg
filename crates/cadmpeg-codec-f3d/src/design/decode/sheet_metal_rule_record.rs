@@ -109,7 +109,6 @@ fn inline_factor_tail(
     entry(&mut view)?;
     let thickness = entry(&mut view)?;
     reference(&mut view)?;
-    view.u32_le()?;
     text(&mut view)?;
     if view.u8()? != 1 {
         return None;

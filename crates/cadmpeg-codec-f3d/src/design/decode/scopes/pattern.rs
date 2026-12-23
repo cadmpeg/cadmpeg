@@ -1544,13 +1544,34 @@ fn exact_circular_pattern_axis(
     selection_record_index: u32,
     scope_record_index: u32,
 ) -> Option<patterns::DesignCircularPatternAxis> {
+    use crate::layout::rectangular_pattern_compact_spacing_direction_record as plain;
+    use crate::layout::rectangular_pattern_linked_extent_direction_record as linked_axis;
+    use crate::layout::rectangular_pattern_linked_spacing_direction_record as linked;
+
+    // The linked form stores two references where the plain form stores two
+    // zero bytes.
+    let link_shift = match paired_at.checked_sub(start)? {
+        plain::LEN => 0,
+        linked_axis::LEN => linked_axis::LEN - plain::LEN,
+        _ => return None,
+    };
+    let links_hold = if link_shift == 0 {
+        bytes.get(start + 108..start + 110) == Some(&[0; 2])
+    } else {
+        [linked::SELECTION_LINK_ONE, linked::SELECTION_LINK_TWO]
+            .into_iter()
+            .all(|at| {
+                marked_record_reference(bytes, start + at).is_some()
+                    && bytes.get(start + at + 5..start + at + 11) == Some(&[0; 6])
+            })
+    };
+    let tail = start + link_shift;
     let (class_tag, after_tag) =
         lp_ascii_filtered_view(bytes, start, 0..=2000, u8::is_ascii_graphic)?;
     if class_tag.len() != 3
         || !class_tag.bytes().all(|byte| byte.is_ascii_digit())
         || after_tag != start + 7
         || View::u32_le_at(bytes, after_tag) != Some(record_index)
-        || paired_at.checked_sub(start) != Some(195)
         || bytes.get(start + 11..start + 21) != Some(&[0; 10])
         || View::u32_le_at(bytes, start + 21) != Some(8)
         || bytes.get(start + 73..start + 89) != Some(&[0; 16])
@@ -1558,25 +1579,25 @@ fn exact_circular_pattern_axis(
         || View::u32_le_at(bytes, start + 93) != Some(1)
         || marked_record_reference(bytes, start + 97) != Some(selection_record_index)
         || bytes.get(start + 102..start + 108) != Some(&[0; 6])
-        || bytes.get(start + 108..start + 110) != Some(&[0; 2])
-        || View::u32_le_at(bytes, start + 110) != Some(1)
-        || marked_record_reference(bytes, start + 114).is_none()
-        || bytes.get(start + 119..start + 125) != Some(&[0; 6])
-        || View::u64_le_at(bytes, start + 125) != Some(0x0000_0004_0000_0000)
-        || bytes.get(start + 133..start + 143) != Some(&[0; 10])
+        || !links_hold
+        || View::u32_le_at(bytes, tail + 110) != Some(1)
+        || marked_record_reference(bytes, tail + 114).is_none()
+        || bytes.get(tail + 119..tail + 125) != Some(&[0; 6])
+        || View::u64_le_at(bytes, tail + 125) != Some(0x0000_0004_0000_0000)
+        || bytes.get(tail + 133..tail + 143) != Some(&[0; 10])
     {
         return None;
     }
-    let opaque_index = View::u32_le_at(bytes, start + 143)?;
+    let opaque_index = View::u32_le_at(bytes, tail + 143)?;
     if opaque_index == 0
-        || !View::f64_le_at(bytes, start + 147)?.is_finite()
-        || View::u32_le_at(bytes, start + 155) != Some(opaque_index)
-        || marked_record_reference(bytes, start + 159) != record_index.checked_add(2)
-        || bytes.get(start + 164..start + 172) != Some(&[0; 8])
-        || marked_record_reference(bytes, start + 172) != record_index.checked_add(1)
-        || bytes.get(start + 177..start + 184) != Some(&[0; 7])
-        || marked_record_reference(bytes, start + 184) != Some(scope_record_index)
-        || bytes.get(start + 189..start + 195) != Some(&[0; 6])
+        || !View::f64_le_at(bytes, tail + 147)?.is_finite()
+        || View::u32_le_at(bytes, tail + 155) != Some(opaque_index)
+        || marked_record_reference(bytes, tail + 159) != record_index.checked_add(2)
+        || bytes.get(tail + 164..tail + 172) != Some(&[0; 8])
+        || marked_record_reference(bytes, tail + 172) != record_index.checked_add(1)
+        || bytes.get(tail + 177..tail + 184) != Some(&[0; 7])
+        || marked_record_reference(bytes, tail + 184) != Some(scope_record_index)
+        || bytes.get(tail + 189..tail + 195) != Some(&[0; 6])
     {
         return None;
     }

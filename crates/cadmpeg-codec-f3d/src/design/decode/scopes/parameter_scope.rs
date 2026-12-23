@@ -1231,11 +1231,19 @@ fn decode_header_chunk(
                 parameter_owners,
             )?;
             if let Some(stored) = &construction {
-                let linked = records
+                let linked = matches!(
+                    stored.axis,
+                    crate::records::feature::patterns::DesignCircularPatternAxis::Inline { .. }
+                ) && records
                     .frames(stored.axis_record_index)
                     .any(|(start, end)| {
-                        end.checked_sub(start)
-                            == Some(crate::layout::circular_pattern_linked_axis_record::LEN)
+                        matches!(
+                            end.checked_sub(start),
+                            Some(
+                                crate::layout::circular_pattern_linked_axis_record::LEN
+                                    | crate::layout::rectangular_pattern_linked_extent_direction_record::LEN
+                            )
+                        )
                     });
                 if linked {
                     losses.push(
