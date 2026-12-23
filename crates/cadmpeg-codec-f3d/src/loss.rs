@@ -813,8 +813,10 @@ pub(crate) enum F3dLossCode {
     HistoryTimelineGroupUnread,
     /// A timeline group that no timeline item names is stated as a folder nested in the folder of the group that contains its members.
     HistoryTimelineGroupNestingAssumed,
-    /// A new-component creation step stores a flag byte that this reader does not interpret; the occurrence its carrier reference names is the component's occurrence.
+    /// A new-component creation step stores the scope-member byte where the type table does not state it, or sets its no-result or rolled-back flag; the occurrence its carrier reference names is the component's occurrence.
     HistoryNewComponentStepFlagAssumed,
+    /// A new-component group stores rows or inline type GUIDs, whose layout and meaning are assumed.
+    HistoryNewComponentFormAssumed,
     /// The stored state after a timeline item has no evaluation.
     HistoryStateUnread,
     /// The stored states after the items of a timeline have no evaluations.
@@ -2152,6 +2154,7 @@ impl F3dLossCode {
             Self::HistoryTimelineGroupUnread => "history.timeline-group-unread",
             Self::HistoryTimelineGroupNestingAssumed => "history.timeline-group-nesting-assumed",
             Self::HistoryNewComponentStepFlagAssumed => "history.new-component-step-flag-assumed",
+            Self::HistoryNewComponentFormAssumed => "history.new-component-form-assumed",
             Self::HistoryStateUnread => "history.state-unread",
             Self::HistoryStatesUnread => "history.states-unread",
             Self::HistoryStateBodyOmitted => "history.state-body-omitted",
@@ -3146,6 +3149,7 @@ impl F3dLossCode {
             | Self::HistoryTimelineGroupUnread
             | Self::HistoryTimelineGroupNestingAssumed
             | Self::HistoryNewComponentStepFlagAssumed
+            | Self::HistoryNewComponentFormAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
@@ -3840,6 +3844,7 @@ impl F3dLossCode {
             | Self::HistoryTimelineGroupUnread
             | Self::HistoryTimelineGroupNestingAssumed
             | Self::HistoryNewComponentStepFlagAssumed
+            | Self::HistoryNewComponentFormAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
@@ -4731,6 +4736,7 @@ mod tests {
                 "history.timeline-group-unread",
                 "history.timeline-group-nesting-assumed",
                 "history.new-component-step-flag-assumed",
+                "history.new-component-form-assumed",
                 "history.state-unread",
                 "history.states-unread",
                 "history.state-body-omitted",

@@ -425,27 +425,3 @@ fn relation_frame(
         carrier: None,
     })
 }
-
-/// The plain relation of a creation step, with whether its carrier reference
-/// is followed by the flagged separator `01 00 00` of the 58-byte form.
-pub(in crate::design::decode) fn group_relation(
-    ctx: &DecodeContext<'_>,
-    frame: &[u8],
-    group_record_index: u32,
-    group_type: &str,
-) -> Result<Option<(DesignDerivedInstanceRelation, bool)>, CodecError> {
-    match relation_frame(ctx, frame, group_record_index, group_type) {
-        Ok(relation)
-            if relation.carrier_reference.type_guid.is_none()
-                && relation.middle_reference.type_guid.is_none()
-                && relation.scope_reference.type_guid.is_none() =>
-        {
-            let flagged =
-                frame.get(prefix_layout::REFERENCE_MARKER + reference_layout::LEN) == Some(&1);
-            Ok(Some((relation, flagged)))
-        }
-        Ok(_) => Ok(None),
-        Err(ReadError::Form) => Ok(None),
-        Err(ReadError::Codec(error)) => Err(error),
-    }
-}

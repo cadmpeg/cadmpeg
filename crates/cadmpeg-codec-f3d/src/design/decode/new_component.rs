@@ -4,24 +4,28 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteReal;
 
-use crate::bytes::take_reference;
 use crate::container::ContainerScan;
-use crate::layout::new_component_group_prefix_flagged as flagged;
-use crate::layout::{indexed_design_record_header, new_component_group_prefix};
+use crate::layout::{indexed_design_record_header as header, new_component_group_prefix as prefix};
 use crate::loss::F3dLossCode;
 use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 use crate::records::feature::assembly_features::{
     DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
 };
-use crate::records::feature::new_component::DesignNewComponent;
+use crate::records::feature::new_component::{DesignNewComponent, DesignNewComponentRow};
+
+use super::scope_tables::{stores_member_byte, Fields, REFERENCE_LEN, SCOPE_MEMBER_BYTE};
 
 const GROUP_TYPE: &str = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
 const GROUP_BASE: &str = "BADF6309-013D-48F0-9AB0-0C05FB086CF4";
 const STEP_BASE: &str = "D0D7E795-ECF7-48A8-A7A3-F983C5A29F8B";
+const PATH_LOCATOR_TYPE: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
+/// The zero bytes between the header of a step and its carrier reference.
+const STEP_ZERO_RUN: usize = 10;
 
 fn supported(row: &SegmentTypeData, guid: &str, base: &str, version: u32) -> bool {
     row.type_guid.as_str().eq_ignore_ascii_case(guid)
@@ -33,32 +37,122 @@ fn supported(row: &SegmentTypeData, guid: &str, base: &str, version: u32) -> boo
         && row.module == DESIGN_MODULE_FUSION
 }
 
-fn zeros(bytes: &[u8], range: std::ops::Range<usize>) -> bool {
-    bytes
-        .get(range)
-        .is_some_and(|reserved| reserved.iter().all(|byte| *byte == 0))
+/// The parts of a group before its item tail.
+struct Group {
+    rows: Vec<DesignNewComponentRow>,
+    step: u64,
+    inline_type: bool,
 }
 
-/// The step of a plain group, or of a flagged group whose empty property block
-/// moves the reference four bytes on.
-fn step_reference(group: &[u8]) -> Option<u64> {
-    let header = indexed_design_record_header::LEN;
-    let (at, len) = if zeros(group, header..new_component_group_prefix::STEP_REFERENCE) {
-        (
-            new_component_group_prefix::STEP_REFERENCE,
-            new_component_group_prefix::LEN,
-        )
-    } else if zeros(group, header..flagged::EXTENSION_FLAG)
-        && group.get(flagged::EXTENSION_FLAG) == Some(&1)
-        && zeros(group, flagged::EXTENSION_FLAG + 1..flagged::STEP_REFERENCE)
-    {
-        (flagged::STEP_REFERENCE, flagged::LEN)
-    } else {
+/// The group that `fields` starts with.
+fn read_group(ctx: &DecodeContext<'_>, mut fields: Fields<'_>) -> Option<Group> {
+    fields.zeros(prefix::FLAG - header::LEN)?;
+    if fields.flag()? {
+        fields.zeros(4)?;
+    }
+    let count = fields.count(REFERENCE_LEN + 1)?;
+    ctx.retain_bytes(
+        u64_from_index(count.checked_mul(std::mem::size_of::<DesignNewComponentRow>())?),
+        "retain the rows of an F3D new-component group",
+    )
+    .ok()?;
+    let mut rows = Vec::new();
+    for _ in 0..count {
+        let locator = fields.reference_to(PATH_LOCATOR_TYPE)?;
+        let matrix = if fields.flag()? {
+            None
+        } else {
+            let mut matrix = [FiniteReal::ZERO; 16];
+            for value in &mut matrix {
+                *value = FiniteReal::try_from(f64::from_bits(fields.u64()?)).ok()?;
+            }
+            Some(matrix)
+        };
+        rows.push(DesignNewComponentRow {
+            locator_record_index: u32::try_from(locator).ok()?,
+            matrix,
+        });
+    }
+    Some(Group {
+        rows,
+        step: fields.reference_to(DERIVED_INSTANCE_RELATION_TYPE_GUID)?,
+        inline_type: fields.inline_type,
+    })
+}
+
+/// The occurrence step of a group.
+struct Step {
+    occurrence: u64,
+    member_byte: bool,
+    no_result: bool,
+    rolled_back: bool,
+    inline_type: bool,
+}
+
+/// The step that `fields` holds, when it names `group` and stores the
+/// scope-member byte as `member_byte` states.
+fn read_step(mut fields: Fields<'_>, group: u64, member_byte: bool) -> Option<Step> {
+    fields.zeros(STEP_ZERO_RUN)?;
+    let occurrence = fields.reference_to(OCCURRENCE_PLACEMENT_TYPE_GUID)?;
+    if member_byte && fields.byte()? != SCOPE_MEMBER_BYTE {
         return None;
-    };
-    let mut at = at;
-    let (step, inline) = take_reference(group, &mut at)?.into_local()?;
-    (inline.is_none() && at == len).then_some(step)
+    }
+    let no_result = fields.flag()?;
+    let rolled_back = fields.flag()?;
+    fields.reference()?;
+    fields.zeros(1)?;
+    if fields.reference()? != group {
+        return None;
+    }
+    fields.end()?;
+    Some(Step {
+        occurrence,
+        member_byte,
+        no_result,
+        rolled_back,
+        inline_type: fields.inline_type,
+    })
+}
+
+/// The numbers of groups and steps that are read with an assumption (DR-4065C).
+#[derive(Default)]
+struct Assumed {
+    rows: usize,
+    inline_types: usize,
+    member_bytes: usize,
+    step_flags: usize,
+}
+
+impl Assumed {
+    fn losses(&self) -> impl Iterator<Item = LossNote> {
+        let step = F3dLossCode::HistoryNewComponentStepFlagAssumed;
+        let form = F3dLossCode::HistoryNewComponentFormAssumed;
+        [
+            (
+                form,
+                self.rows,
+                "new-component group(s) store rows of a path locator and a matrix before the step reference; the rows are kept and do not change the occurrence",
+            ),
+            (
+                form,
+                self.inline_types,
+                "new-component group(s) have an inline type GUID in a reference of the group or the step; it is read as a plain reference with that GUID added, and the suppression and rollback flags in the item tail of such a group are not read",
+            ),
+            (
+                step,
+                self.member_bytes,
+                "new-component creation step(s) store a byte of value 1 after the carrier reference in a segment whose type table does not have version 2 as its one row of the scope-member type; it is read as the scope-member byte",
+            ),
+            (
+                step,
+                self.step_flags,
+                "new-component creation step(s) set a byte that is read as the no-result flag or the rolled-back flag; the carrier reference still names the occurrence of the component",
+            ),
+        ]
+        .into_iter()
+        .filter(|(_, count, _)| *count != 0)
+        .map(|(code, count, text)| code.note(format!("{count} {text} (DR-4065C).")))
+    }
 }
 
 /// Read the group and its step only when both primary records and their
@@ -69,7 +163,7 @@ pub(crate) fn decode(
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<DesignNewComponent>, CodecError> {
     let mut out = Vec::new();
-    let mut flagged_steps = 0_usize;
+    let mut assumed = Assumed::default();
     for entry in scan
         .entries
         .iter()
@@ -123,7 +217,13 @@ pub(crate) fn decode(
             .iter()
             .map(|frame| (frame.entity_id, frame))
             .collect::<HashMap<_, _>>();
-        let member_byte = super::scope_tables::stores_member_byte(&meta) == Some(true);
+        let states_member_byte = stores_member_byte(&meta) == Some(true);
+        let mut types = HashMap::new();
+        for row in &meta.types {
+            for entity in row.entities.values() {
+                types.insert(*entity, row.type_guid.as_str());
+            }
+        }
         let step_entities = step_type.entities.values().copied().collect::<HashSet<_>>();
         let occurrence_entities = carrier_type
             .entities
@@ -140,9 +240,14 @@ pub(crate) fn decode(
             if !crate::metastream::indexed_header_selects(group_bytes, *group_tag, entity) {
                 continue;
             }
-            let Some(step_index) = step_reference(group_bytes) else {
+            // A budget that refuses the rows leaves the group unread.
+            let arena = DecodeArena::new();
+            let Ok(read) = ctx.try_transaction(&arena, |task| {
+                read_group(task, Fields::after_header(group_bytes, &types)).ok_or(())
+            }) else {
                 continue;
             };
+            let step_index = read.step;
             if !step_entities.contains(&step_index) {
                 continue;
             }
@@ -158,34 +263,31 @@ pub(crate) fn decode(
             let Some(group_index) = u32::try_from(entity).ok() else {
                 continue;
             };
-            let Some((relation, flagged_step)) =
-                super::scopes::group_relation(ctx, step_bytes, group_index, GROUP_TYPE)?
-            else {
+            let Some(step_read) = [false, true].into_iter().find_map(|member_byte| {
+                read_step(
+                    Fields::after_header(step_bytes, &types),
+                    entity,
+                    member_byte,
+                )
+            }) else {
                 continue;
             };
-            if !relation
-                .carrier_reference
-                .matches_type(OCCURRENCE_PLACEMENT_TYPE_GUID)
-                || !occurrence_entities.contains(&relation.carrier_reference.target)
-            {
+            let occurrence = step_read.occurrence;
+            if !occurrence_entities.contains(&occurrence) {
                 continue;
             }
-            let Some(carrier) = by_record.get(&relation.carrier_reference.target) else {
+            let Some(carrier) = by_record.get(&occurrence) else {
                 continue;
             };
             let Some(carrier_bytes) = bytes.get(carrier.start..carrier.member_end) else {
                 continue;
             };
-            if !crate::metastream::indexed_header_selects(
-                carrier_bytes,
-                *carrier_tag,
-                relation.carrier_reference.target,
-            ) {
+            if !crate::metastream::indexed_header_selects(carrier_bytes, *carrier_tag, occurrence) {
                 continue;
             }
             let (Ok(step_index), Ok(occurrence_index), Ok(group_offset), Ok(step_offset)) = (
                 u32::try_from(step_index),
-                u32::try_from(relation.carrier_reference.target),
+                u32::try_from(occurrence),
                 u64::try_from(group.start),
                 u64::try_from(step.start),
             ) else {
@@ -196,137 +298,32 @@ pub(crate) fn decode(
                 ":design-new-component#",
                 group_offset,
             );
-            let Ok(record) = DesignNewComponent::try_new(
+            let has_rows = !read.rows.is_empty();
+            let record = DesignNewComponent {
                 id,
-                group_offset,
-                group_index,
-                step_index,
-                step_offset,
-                occurrence_index,
-            ) else {
+                byte_offset: group_offset,
+                record_index: group_index,
+                rows: read.rows,
+                step_record_index: step_index,
+                step_byte_offset: step_offset,
+                occurrence_record_index: occurrence_index,
+                no_result: step_read.no_result,
+                rolled_back: step_read.rolled_back,
+            };
+            let Ok(record) = record.admit() else {
                 continue;
             };
             ctx.charge_entities(1, "F3D new-component group")?;
-            flagged_steps += usize::from(flagged_step && !member_byte);
+            assumed.rows += usize::from(has_rows);
+            assumed.inline_types += usize::from(read.inline_type || step_read.inline_type);
+            assumed.member_bytes += usize::from(step_read.member_byte && !states_member_byte);
+            assumed.step_flags += usize::from(step_read.no_result || step_read.rolled_back);
             out.push(record);
         }
     }
-    if flagged_steps != 0 {
-        losses.push(F3dLossCode::HistoryNewComponentStepFlagAssumed.note(format!(
-            "{flagged_steps} new-component creation step(s) store the flagged relation form in a segment whose type table registers no version 2 of the scope-member type; the flag byte is not interpreted and the carrier reference names the component's occurrence."
-        )));
-    }
+    losses.extend(assumed.losses());
     Ok(out)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{decode, step_reference};
-    use crate::layout::new_component_group_prefix as group;
-    use crate::loss::F3dLossCode;
-    use crate::records::feature::assembly_features::{
-        DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
-    };
-    use crate::test_support::streams_fixture::design_metastream_with_records;
-    use crate::test_support::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
-    use crate::test_support::{indexed_header, push_marked_reference, with_decode_context};
-
-    /// The number of decoded groups of a segment that registers the versions
-    /// `versions` of the scope-member type, whose one creation step stores
-    /// the byte `flag` after its carrier reference, and the assumption of
-    /// that byte.
-    fn step(versions: &[u32], flag: bool) -> (usize, bool) {
-        let mut bulk = Vec::new();
-        let mut records = vec![(40, 0)];
-        indexed_header(&mut bulk, *b"256", 40);
-        bulk.resize(group::STEP_REFERENCE, 0);
-        push_marked_reference(&mut bulk, 41);
-        records.push((41, u64::try_from(bulk.len()).unwrap()));
-        indexed_header(&mut bulk, *b"257", 41);
-        bulk.extend_from_slice(&[0; 10]);
-        push_marked_reference(&mut bulk, 42);
-        if flag {
-            bulk.push(1);
-        }
-        bulk.extend_from_slice(&[0; 2]);
-        push_marked_reference(&mut bulk, 43);
-        bulk.push(0);
-        push_marked_reference(&mut bulk, 40);
-        records.push((42, u64::try_from(bulk.len()).unwrap()));
-        indexed_header(&mut bulk, *b"258", 42);
-        let mut types: Vec<(&str, &str, u32, &str, &[u64])> = vec![
-            (super::GROUP_TYPE, super::GROUP_BASE, 2, "Fusion", &[40]),
-            (
-                DERIVED_INSTANCE_RELATION_TYPE_GUID,
-                super::STEP_BASE,
-                0,
-                "Fusion",
-                &[41],
-            ),
-            (OCCURRENCE_PLACEMENT_TYPE_GUID, "", 1, "Fusion", &[42]),
-        ];
-        for version in versions {
-            types.push((
-                crate::design::decode::scope_tables::SCOPE_MEMBER_TYPE,
-                "",
-                *version,
-                "Fusion",
-                &[],
-            ));
-        }
-        let archive = f3d_with_smbh_and_instance_properties_and_design_with_metastream(
-            &[],
-            &[],
-            &bulk,
-            &design_metastream_with_records(&types, &records),
-        );
-        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-            let mut losses = Vec::new();
-            let groups = with_decode_context(|ctx| decode(ctx, scan, &mut losses)).unwrap();
-            let assumed = F3dLossCode::HistoryNewComponentStepFlagAssumed.kind();
-            assert!(losses.iter().all(|loss| loss.code == assumed));
-            (groups.len(), !losses.is_empty())
-        })
-    }
-
-    #[test]
-    fn version_2_of_the_scope_member_type_states_the_byte_of_a_creation_step() {
-        assert_eq!(step(&[2], true), (1, false));
-        assert_eq!(step(&[1], true), (1, true));
-        assert_eq!(step(&[], true), (1, true));
-        assert_eq!(step(&[1, 2], true), (1, true));
-        assert_eq!(step(&[1], false), (1, false));
-        assert_eq!(step(&[2], false), (1, false));
-    }
-
-    #[test]
-    fn a_plain_group_reference_names_its_step_only_when_framed() {
-        let mut bytes = vec![0; group::LEN];
-        bytes[group::STEP_REFERENCE] = 1;
-        bytes[group::STEP_REFERENCE + 1..group::STEP_REFERENCE + 9]
-            .copy_from_slice(&123_u64.to_le_bytes());
-        assert_eq!(step_reference(&bytes), Some(123));
-        bytes[group::STEP_REFERENCE - 1] = 1;
-        assert_eq!(step_reference(&bytes), None);
-        bytes[group::STEP_REFERENCE - 1] = 0;
-        assert_eq!(step_reference(&bytes[..bytes.len() - 1]), None);
-    }
-
-    #[test]
-    fn a_flagged_group_reference_starts_four_bytes_on() {
-        use crate::layout::new_component_group_prefix_flagged as flagged;
-        let mut bytes = vec![0; flagged::LEN];
-        bytes[flagged::EXTENSION_FLAG] = 1;
-        bytes[flagged::STEP_REFERENCE] = 1;
-        bytes[flagged::STEP_REFERENCE + 1..flagged::STEP_REFERENCE + 9]
-            .copy_from_slice(&456_u64.to_le_bytes());
-        assert_eq!(step_reference(&bytes), Some(456));
-        bytes[flagged::STEP_REFERENCE - 1] = 1;
-        assert_eq!(step_reference(&bytes), None);
-        bytes[flagged::STEP_REFERENCE - 1] = 0;
-        bytes[flagged::EXTENSION_FLAG] = 2;
-        assert_eq!(step_reference(&bytes), None);
-        bytes[flagged::EXTENSION_FLAG] = 1;
-        assert_eq!(step_reference(&bytes[..flagged::LEN - 1]), None);
-    }
-}
+mod tests;
