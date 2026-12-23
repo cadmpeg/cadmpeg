@@ -628,7 +628,7 @@ fn a_whole_loop_beside_a_loop_that_touches_it_stays_native() {
         (201, (20.0, 0.0), (30.0, 0.0)),
         (202, (30.0, 0.0), (30.0, 10.0)),
         (203, (30.0, 10.0), (20.0, 10.0)),
-        RECTANGLE[1],
+        (204, (20.0, 10.0), (20.0, 0.0)),
     ];
     let mut apart = SQUARE;
     for (_, start, end) in &mut apart {
@@ -638,7 +638,7 @@ fn a_whole_loop_beside_a_loop_that_touches_it_stays_native() {
     for form in [Form::Counted, Form::Group] {
         for (other, assumed) in [(&apart, true), (&near, false)] {
             let mut segments = RECTANGLE.to_vec();
-            segments.extend(other.iter().filter(|(id, ..)| *id != RIGHT));
+            segments.extend(other);
             let bound = bind_form(
                 form,
                 &segments,
