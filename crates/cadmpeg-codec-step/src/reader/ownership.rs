@@ -2,7 +2,7 @@
 //! Source construction roles survive failure of their neutral owners.
 
 use super::{closure_ids::ClosureIds, source_numeric_id, ValueExt};
-use crate::parse::{Exchange, Value};
+use crate::parse::Exchange;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::{CadIr, SourceGeometryRole, SourceObjectAssociation};
 use std::collections::BTreeSet;
@@ -22,7 +22,9 @@ pub(super) fn mark_supports(
         for partial in &record.partials {
             if construction(&partial.name) || (definition && partial.name == "REPRESENTATION") {
                 for value in &partial.parameters {
-                    collect_supports(value, &mut supports, ctx)?;
+                    super::for_each_reference(value, ctx, "step_reference_walk", &mut |id| {
+                        supports.insert(id);
+                    })?;
                 }
             } else if independent_items(&partial.name) {
                 for items in partial.parameters.iter().filter_map(ValueExt::list) {
@@ -76,28 +78,6 @@ pub(super) fn mark_supports(
         } else if let Some(source) = source {
             source.geometry_role = Some(role);
         }
-    }
-    Ok(())
-}
-
-/// Adds each instance that `value` references to `supports`.
-fn collect_supports(
-    value: &Value,
-    supports: &mut ClosureIds,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    let _nested = ctx.enter_nested("step_reference_walk")?;
-    match value {
-        Value::Reference(id) => {
-            supports.insert(*id);
-        }
-        Value::List(values) => {
-            for value in values {
-                collect_supports(value, supports, ctx)?;
-            }
-        }
-        Value::Typed(_, value) => collect_supports(value, supports, ctx)?,
-        _ => {}
     }
     Ok(())
 }
