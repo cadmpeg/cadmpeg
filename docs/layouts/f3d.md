@@ -13569,28 +13569,23 @@ Parsed by:
 
 ## `constructed_plane_entity_without_id`
 
-Spec §3.1 · layout: byte offsets · size: 135 B
+Spec §3.1 · layout: byte offsets · size: 114 B
 
-Offsets are relative to the plane entity's primary indexed header. The `WorkPlane` scope reference follows at offset 135.
+Offsets are relative to the end of the property block that follows `constructed_plane_entity_prefix`: offset 21 when the presence byte is `0`, and 25 for an empty block. The `WorkPlane` scope reference follows.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/placement_construction/work_planes.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | stores ten zero bytes after its indexed header |
-| 21 | 16 | `lower_corner` | `f64[2]` | little | spec | the f64 lower display corner at offset 21 |
-| 37 | 1 | `zero_byte` | `u8` | little | spec | `u8 0` at offset 37 · value `0` |
-| 38 | 24 | `origin` | `f64[3]` | little | spec | the f64 origin at offset 38 |
-| 62 | 24 | `u_direction` | `f64[3]` | little | spec | the f64 unit u direction at offset 62 |
-| 86 | 24 | `v_direction` | `f64[3]` | little | spec | the f64 unit v direction at offset 86 |
-| 110 | 16 | `upper_corner` | `f64[2]` | little | spec | the f64 upper display corner at offset 110 |
-| 126 | 4 | `ordinal` | `u32` | little | spec | A u32 ordinal at offset 126 |
-| 130 | 5 | `zero_run_5` | `bytes[5]` | little | spec | five zero bytes at offset 130 |
-
-Unstated regions:
-
-- `0..11` (11 B): The indexed Design record header (indexed_design_record_header).
+| 0 | 16 | `lower_corner` | `f64[2]` | little | spec | The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0` |
+| 16 | 1 | `zero_byte` | `u8` | little | spec | The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0` · value `0` |
+| 17 | 24 | `origin` | `f64[3]` | little | spec | The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0` |
+| 41 | 24 | `u_direction` | `f64[3]` | little | spec | The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0` |
+| 65 | 24 | `v_direction` | `f64[3]` | little | spec | The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0` |
+| 89 | 16 | `upper_corner` | `f64[2]` | little | spec | The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0` |
+| 105 | 4 | `ordinal` | `u32` | little | spec | The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0` |
+| 109 | 5 | `zero_run_5` | `bytes[5]` | little | spec | The f64 lower display corner, `u8 0`, the f64 origin, the f64 unit u direction, the f64 unit v direction, the f64 upper display corner, a u32 ordinal, five zero bytes, and a non-null same-segment marked `WorkPlane` scope reference follow the property block of version `0` |
 
 ## `derived_instance_prefix`
 
