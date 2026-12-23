@@ -506,9 +506,11 @@ fn a_joint_owned_by_a_component_of_a_linked_design_picks_in_that_component() {
 /// placed parts, as a decode states them: from the expanded instances through
 /// the poses of the group and the definitions that own their occurrences once.
 /// The root places `sub`, which holds the part `x`, at each of `placements`,
-/// and the parts `c` and `d`.
+/// and the parts `c` and `d`. Where `hosted`, each of `placements` is that of a
+/// component `host` which places `sub` as `s`.
 fn decoded_origin_group(
     placements: &[Transform],
+    hosted: bool,
     members: &[&str],
     flags: Option<crate::records::feature::scope::DesignScopeTailFlags>,
 ) -> (cadmpeg_ir::CadIr, Feature, Vec<LossNote>) {
@@ -524,14 +526,25 @@ fn decoded_origin_group(
         },
     );
     let mut component = ProductDefinition::new(sub.clone(), Storage::Embedded);
+    let mut host = ProductDefinition::new(definition("host"), Storage::Embedded);
     let part = |id| Occurrence::new(id, definition("part"), None);
     for (at, placement) in placements.iter().enumerate() {
-        let placed = occurrence(&format!("s{at}"));
-        let inside = crate::ids::nested_occurrence_id(&placed, &occurrence("x"));
+        let mut placed = occurrence(&format!("s{at}"));
         root.occurrences.push(placed.clone());
+        let mut placement = Some(*placement);
+        if hosted {
+            ir.model.occurrences.push(Occurrence::new(
+                placed.clone(),
+                host.id.clone(),
+                placement.take(),
+            ));
+            placed = crate::ids::nested_occurrence_id(&placed, &occurrence("s"));
+            host.occurrences.push(placed.clone());
+        }
+        let inside = crate::ids::nested_occurrence_id(&placed, &occurrence("x"));
         component.occurrences.push(inside.clone());
         ir.model.occurrences.extend([
-            Occurrence::new(placed, sub.clone(), Some(*placement)),
+            Occurrence::new(placed, sub.clone(), placement),
             part(inside),
         ]);
     }
@@ -541,6 +554,7 @@ fn decoded_origin_group(
     }
     ir.model.product_definitions = vec![
         root,
+        host,
         component,
         ProductDefinition::new(definition("part"), Storage::Embedded),
     ];
@@ -659,7 +673,7 @@ fn an_origin_member_stands_where_the_group_takes_its_pose() {
         (&[near, far][..], &["c", "d"][..], "s0", None, 1),
         (&[unmoved, far][..], &["s1:x", "c"][..], "s1", Some(91.0), 0),
     ] {
-        let (ir, feature, losses) = decoded_origin_group(placements, members, None);
+        let (ir, feature, losses) = decoded_origin_group(placements, false, members, None);
         let mut expected = BTreeSet::from([path(&[origin])]);
         for member in members {
             expected.insert(match *member {
@@ -681,6 +695,19 @@ fn an_origin_member_stands_where_the_group_takes_its_pose() {
     }
 }
 
+/// The path of the origin goes through the occurrence that holds the assumed one,
+/// where the definition of that occurrence is placed twice.
+#[test]
+fn an_origin_member_in_a_nested_component_names_the_occurrence_that_holds_it() {
+    let placements = [along_x(50.0), Transform::identity()];
+    let (_, feature, losses) = decoded_origin_group(&placements, true, &["c"], None);
+    assert_eq!(
+        resolved_members(&feature),
+        &BTreeSet::from([path(&["s1", "s"]), path(&["c"])])
+    );
+    assert_eq!(assumed_origins(&losses), 1, "{losses:?}");
+}
+
 /// A suppressed group moves no member, and its origin is a charged member.
 #[test]
 fn an_origin_member_of_a_suppressed_group_is_assumed_with_a_loss() {
@@ -695,7 +722,7 @@ fn an_origin_member_of_a_suppressed_group_is_assumed_with_a_loss() {
         envelope_offset: None,
     };
     let placements = [along_x(50.0), Transform::identity()];
-    let (ir, feature, losses) = decoded_origin_group(&placements, &["c"], Some(flags));
+    let (ir, feature, losses) = decoded_origin_group(&placements, false, &["c"], Some(flags));
     assert_eq!(
         resolved_members(&feature),
         &BTreeSet::from([path(&["s1"]), path(&["c"])])
@@ -712,7 +739,7 @@ fn an_origin_member_of_a_suppressed_group_is_assumed_with_a_loss() {
 /// origin of the root, with a loss.
 #[test]
 fn an_origin_member_of_an_unplaced_component_is_the_root_with_a_loss() {
-    let (_, feature, losses) = decoded_origin_group(&[], &["c"], None);
+    let (_, feature, losses) = decoded_origin_group(&[], false, &["c"], None);
     assert_eq!(
         resolved_members(&feature),
         &BTreeSet::from([path(&[]), path(&["c"])])
