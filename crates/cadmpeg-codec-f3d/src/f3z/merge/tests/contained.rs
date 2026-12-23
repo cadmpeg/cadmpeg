@@ -76,19 +76,30 @@ fn carrier(
 /// A component-path carrier of the external occurrence itself: the referenced
 /// design's root component, this document's placement 8506, then `owners`.
 fn owned_carrier(entity_id: u64, owners: &[u64], transform: [[f64; 4]; 4]) -> Vec<u8> {
+    let locals = std::iter::once(8506)
+        .chain(owners.iter().copied())
+        .collect::<Vec<_>>();
+    owned_path_carrier(entity_id, &locals, &[8506], transform)
+}
+
+/// [`owned_carrier`] with the local path elements and the closing occurrence
+/// chain given in their stored order.
+fn owned_path_carrier(
+    entity_id: u64,
+    locals: &[u64],
+    closing: &[u64],
+    transform: [[f64; 4]; 4],
+) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3_u32.to_le_bytes());
     bytes.extend_from_slice(b"257");
     bytes.extend_from_slice(&entity_id.to_le_bytes());
     bytes.extend_from_slice(&0_u32.to_le_bytes());
     bytes.push(1);
-    bytes.extend_from_slice(&u32::try_from(2 + owners.len()).unwrap().to_le_bytes());
+    bytes.extend_from_slice(&u32::try_from(1 + locals.len()).unwrap().to_le_bytes());
     bytes.extend(typed_cross_document_reference(250, ROOT_COMPONENT, ROLE));
     bytes.extend_from_slice(&20_u32.to_le_bytes());
-    for (discriminator, target) in std::iter::once(8506)
-        .chain(owners.iter().copied())
-        .enumerate()
-    {
+    for (discriminator, &target) in locals.iter().enumerate() {
         bytes.extend(local_reference(target));
         bytes.extend_from_slice(&u32::try_from(discriminator).unwrap().to_le_bytes());
     }
@@ -97,8 +108,10 @@ fn owned_carrier(entity_id: u64, owners: &[u64], transform: [[f64; 4]; 4]) -> Ve
     for value in transform.into_iter().flatten() {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend(local_reference(8506));
+    bytes.extend_from_slice(&u32::try_from(closing.len()).unwrap().to_le_bytes());
+    for &target in closing {
+        bytes.extend(local_reference(target));
+    }
     bytes.push(2);
     bytes.extend_from_slice(&1_u32.to_le_bytes());
     bytes.extend_from_slice(&42_u32.to_le_bytes());
@@ -474,6 +487,50 @@ fn an_external_occurrence_takes_the_pose_its_contained_occurrences_give() {
     )]);
     assert!((transform.rows()[0][3] - 10.0).abs() < 1e-9);
     assert_eq!(losses, [F3dLossCode::XrefContainedPoseNative.kind()]);
+}
+
+#[test]
+fn an_own_pose_whose_path_lists_the_owners_first_places_the_external_occurrence() {
+    let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
+    let world = translation(20.0, 4.0, 0.0);
+    let read = |locals: &[u64], closing: &[u64]| {
+        let bytes = owned_path_carrier(11, locals, closing, world);
+        let pose = crate::xref::owned_component_path_pose(&bytes, magic).unwrap();
+        (pose.placement_record_index, pose.owner_record_indices)
+    };
+    // The closing chain runs from the outermost owner to the placement, in
+    // whichever order the path lists them.
+    assert_eq!(read(&[9222, 8506], &[9222, 8506]), (8506, vec![9222]));
+    assert_eq!(read(&[8506, 9222], &[9222, 8506]), (8506, vec![9222]));
+    assert_eq!(
+        read(&[9300, 9222, 8506], &[9300, 9222, 8506]),
+        (8506, vec![9222, 9300])
+    );
+    // A chain of other elements leaves the placement-first reading.
+    assert_eq!(read(&[8506, 9222], &[8506]), (8506, vec![9222]));
+    assert_eq!(read(&[8506, 9222], &[9300, 8506]), (8506, vec![9222]));
+
+    // The instance is stored at 10 mm below an owner at 5 mm; its own world
+    // pose of 200 mm is 195 mm below that owner.
+    for locals in [&[9222, 8506][..], &[9300, 9222, 8506][..]] {
+        let bytes = owned_path_carrier(11, locals, locals, world);
+        let pose = crate::xref::owned_component_path_pose(&bytes, magic).unwrap();
+        let reference = with_owned(
+            Vec::new(),
+            vec![XrefOwnedPose {
+                carrier_record_index: pose.carrier_record_index,
+                frame_bytes: bytes.into(),
+                owner_record_indices: pose.owner_record_indices,
+                transform: pose.transform.map(|rows| rows.try_into().unwrap()),
+            }],
+        );
+        assert!(crate::xref::owned_poses_match(&reference));
+        let (transform, losses) = place_reference(reference);
+        for (row, expected) in transform.rows().iter().zip([195.0, 40.0, 0.0]) {
+            assert!((row[3] - expected).abs() < 1e-9, "{:?}", transform.rows());
+        }
+        assert_eq!(losses, [F3dLossCode::XrefOwnedPose.kind()]);
+    }
 }
 
 #[test]
