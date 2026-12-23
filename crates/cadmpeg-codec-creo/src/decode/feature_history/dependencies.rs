@@ -367,14 +367,12 @@ pub(in super::super) fn agreed_feature_replay_edge_ids(
 }
 
 pub(in super::super) fn reconcile_feature_links(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     ir: &CadIr,
     source_carriers: &mut SourceUnitCarriers,
     prototype_dependencies: &BTreeMap<u32, Vec<u32>>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     refresh_feature_outputs(
-        ctx,
         &super::outputs::FeatureOutputIndex::new(scan, ir),
         source_carriers,
     )?;

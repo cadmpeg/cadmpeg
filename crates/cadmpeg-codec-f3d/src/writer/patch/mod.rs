@@ -24,22 +24,22 @@ pub(super) mod parameters;
 pub(crate) mod records;
 mod user_knots;
 use edits::{
-    validate_act_appearance_bindings, validate_act_entity_edits, validate_act_guid_edits,
-    validate_act_link_edits, validate_act_registry_channel_edits, validate_body_color_edits,
-    validate_body_member_edits, validate_body_native_key_edits, validate_body_transform_edits,
-    validate_body_visibility_edits, validate_coedge_sense_edits, validate_configuration_edits,
-    validate_construction_recipe_edits, validate_creation_timestamp_edits, validate_curve_edits,
-    validate_design_type_edits, validate_edge_continuity_edits, validate_edge_ownership_edits,
-    validate_edge_range_edits, validate_entity_header_edits, validate_face_color_edits,
-    validate_face_sense_edits, validate_face_sidedness_edits, validate_history_state_edits,
-    validate_lost_edge_edits, validate_material_assignment_appearances,
-    validate_material_assignment_edits, validate_pcurve_edits, validate_persistent_reference_edits,
-    validate_procedural_curve_edits, validate_procedural_surface_edits,
-    validate_procedural_surface_fit_edits, validate_sketch_curve_edits,
-    validate_sketch_point_edits, validate_sketch_relation_edits, validate_surface_edits,
-    validate_tolerant_coedge_edits, validate_tolerant_edge_edits, validate_tolerant_vertex_edits,
-    validate_transform_hint_edits, validate_vertex_ownership_edits, validate_wire_topology_edits,
-    NurbsCurveEdit, NurbsSurfaceEdit, PatchNatives,
+    assumed_body_display_loss, validate_act_appearance_bindings, validate_act_entity_edits,
+    validate_act_guid_edits, validate_act_link_edits, validate_act_registry_channel_edits,
+    validate_body_color_edits, validate_body_member_edits, validate_body_native_key_edits,
+    validate_body_transform_edits, validate_body_visibility_edits, validate_coedge_sense_edits,
+    validate_configuration_edits, validate_construction_recipe_edits,
+    validate_creation_timestamp_edits, validate_curve_edits, validate_design_type_edits,
+    validate_edge_continuity_edits, validate_edge_ownership_edits, validate_edge_range_edits,
+    validate_entity_header_edits, validate_face_color_edits, validate_face_sense_edits,
+    validate_face_sidedness_edits, validate_history_state_edits, validate_lost_edge_edits,
+    validate_material_assignment_appearances, validate_material_assignment_edits,
+    validate_pcurve_edits, validate_persistent_reference_edits, validate_procedural_curve_edits,
+    validate_procedural_surface_edits, validate_procedural_surface_fit_edits,
+    validate_sketch_curve_edits, validate_sketch_point_edits, validate_sketch_relation_edits,
+    validate_surface_edits, validate_tolerant_coedge_edits, validate_tolerant_edge_edits,
+    validate_tolerant_vertex_edits, validate_transform_hint_edits, validate_vertex_ownership_edits,
+    validate_wire_topology_edits, NurbsCurveEdit, NurbsSurfaceEdit, PatchNatives,
 };
 use geometry::patch_geometry;
 use records::{
@@ -311,6 +311,7 @@ pub(crate) fn write_semantic(
     let body_transform_edits =
         validate_body_transform_edits(&baseline.ir().geometry.bodies, &target.geometry.bodies)?;
     let body_visibility_edits = validate_body_visibility_edits(natives, baseline.ir(), target)?;
+    table_losses.extend(assumed_body_display_loss(&body_visibility_edits));
     let body_native_key_edits = validate_body_native_key_edits(natives)?;
     let transform_hint_edits = validate_transform_hint_edits(natives)?;
     let mut entity_color_edits =
