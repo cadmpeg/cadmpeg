@@ -1,0 +1,1 @@
+Formats: FreeCAD decode indexes the current geometry once for the stored states of every `PartDesign::Body`, instead of once for each Body, and looks up the element names of each state instead of reading every name in the document. Large designs with many Bodies decode faster; the output does not change.

@@ -2728,6 +2728,13 @@ The decoder gives up a part (CADIR §3.3) in these cases:
 | `archive-entry` | `GuiDocument.xml`, when it is not UTF-8 XML, or when a schema-1 document breaks the GUI grammar of §11. | `record.unreadable` |
 | `archive-entry` | `GuiDocument.xml`, when a tag holds more attributes or the text declares more namespace prefixes than the decoder's XML reader admits, when it holds a TechDraw geometry type or a material-list version that the decoder does not read, or when a document of another schema does not read with the schema-1 vocabulary. | `record.undecoded` |
 
+The decoder also gives up one exact shape, and keeps the rest of the document, when its
+`Part` carrier or its B-rep payload breaks the grammar or does not transfer: an unsupported
+or unsolved curve or surface, or a malformed record. The loss is `record.unreadable`, or
+`record.undecoded` for a form that the decoder does not decode, and it names the property.
+The shape states no body, curve or surface. Its native property and entry records stay. A
+resource limit refuses the document.
+
 These codes carry strict floor Warning (CADIR §3.2). Each records input that breaks a stated
 rule, and the decoder reads past it:
 

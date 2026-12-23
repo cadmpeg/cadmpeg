@@ -9,6 +9,7 @@ use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::export::ExportReport;
 
+use super::assert_valid;
 use crate::records::sketch_links::{SketchCurveLink, SketchLinkSense};
 use crate::test_support::assert_written_with_loss;
 use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
@@ -174,6 +175,7 @@ fn body_visibility(
         entity_suffix: 985,
         browser_node_entity: 986,
         visible,
+        display: None,
     })
     .expect("a body visibility")
 }
@@ -1129,6 +1131,123 @@ fn a_tolerant_coedge_record_with_another_range_is_written_with_the_use_curve_ran
     assert_eq!(use_curve.parameter_range.endpoints(), [-2.0, 3.0]);
     assert_eq!(f3d_native(&decoded).tolerant_coedge_parameters.len(), 1);
     assert_eq!(decoded.geometry.bodies.len(), 1);
+}
+
+#[test]
+fn a_line_pcurve_past_its_edge_interval_reads_back_on_the_same_interval() {
+    use cadmpeg_asm::brep::records::{TolerantCoedgeExtension, TolerantCoedgeParameters};
+    use cadmpeg_ir::geometry::pcurve::{
+        Pcurve, PcurveGeneralForm, PcurveGeometry, PcurveMetadata, PcurveNurbs,
+    };
+
+    // A cube with one tolerant coedge. Its edge states [0, 10] mm. Its line
+    // pcurve reaches the edge vertices at 2 and 3, and the coedge states that.
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
+    let coedge = ir.geometry.coedges[0].clone();
+    let face = ir
+        .geometry
+        .loops
+        .iter()
+        .find(|lp| lp.id == coedge.owner_loop)
+        .and_then(|lp| ir.geometry.faces.iter().find(|face| face.id == lp.face))
+        .expect("the coedge has a face");
+    let Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(plane)) = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id == face.surface)
+        .and_then(|surface| surface.geometry.solved())
+    else {
+        panic!("a cube face is a plane");
+    };
+    let origin = plane.origin().get();
+    let normal = *plane.frame().axis().as_raw();
+    let u_axis = *plane.frame().reference().as_raw();
+    let v_axis = cadmpeg_ir::math::Vector3::new(
+        normal.y * u_axis.z - normal.z * u_axis.y,
+        normal.z * u_axis.x - normal.x * u_axis.z,
+        normal.x * u_axis.y - normal.y * u_axis.x,
+    );
+    let ends = ir
+        .geometry
+        .edges
+        .iter()
+        .find(|edge| edge.id == coedge.edge)
+        .and_then(|edge| edge.ends.clone())
+        .expect("a cube edge has two ends");
+    let uv = |vertex: &cadmpeg_ir::ids::VertexId| {
+        let point = ir
+            .geometry
+            .vertices
+            .iter()
+            .find(|candidate| &candidate.id == vertex)
+            .and_then(|vertex| {
+                ir.geometry
+                    .points
+                    .iter()
+                    .find(|point| point.id == vertex.point)
+            })
+            .expect("a vertex has a point")
+            .position()
+            .get();
+        let along = |axis: cadmpeg_ir::math::Vector3| {
+            (point.x - origin.x) * axis.x
+                + (point.y - origin.y) * axis.y
+                + (point.z - origin.z) * axis.z
+        };
+        cadmpeg_ir::math::Point2::new(along(u_axis), along(v_axis))
+    };
+    let (start, end) = (uv(&ends.start), uv(&ends.end));
+    // The line through `start` at 2 and `end` at 3, over the knots [0, 3].
+    let at_zero =
+        cadmpeg_ir::math::Point2::new(3.0 * start.u - 2.0 * end.u, 3.0 * start.v - 2.0 * end.v);
+    let nurbs =
+        PcurveNurbs::from_lanes(1, vec![0.0, 0.0, 3.0, 3.0], vec![at_zero, end], None, false)
+            .expect("a straight pcurve");
+    let pcurve =
+        cadmpeg_ir::ids::PcurveId::mint("generated:test:line-pcurve#0").expect("identity grammar");
+    ir.geometry.pcurves.push(Pcurve {
+        id: pcurve.clone(),
+        geometry: PcurveGeometry::Nurbs { nurbs },
+        metadata: PcurveMetadata::General {
+            form: PcurveGeneralForm::new(Some(false), None, None),
+        },
+    });
+    ir.geometry.coedges[0].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
+        pcurve,
+        isoparametric: None,
+        parameter_range: Some(
+            cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([2.0, 3.0])
+                .expect("a range"),
+        ),
+    }];
+    assert_valid(&ir);
+    f3d_native_mut(&mut ir).tolerant_coedge_parameters = vec![TolerantCoedgeParameters {
+        source_namespace: NativeRecordNamespace::new(crate::ids::ID_FORMAT),
+        coedge: ir.geometry.coedges[0].id.clone(),
+        record_index: 0,
+        parameter_range: cadmpeg_ir::units::FiniteVector::new([2.0, 3.0]).expect("finite interval"),
+        extension: TolerantCoedgeExtension::None {},
+    }];
+
+    let decoded = write_and_decode(&ir);
+    let tolerant = f3d_native(&decoded).tolerant_coedge_parameters;
+    let [record] = tolerant.as_slice() else {
+        panic!("the tolerant coedge reads back");
+    };
+    let use_ = decoded
+        .geometry
+        .coedges
+        .iter()
+        .find(|candidate| candidate.id == record.coedge)
+        .and_then(|coedge| coedge.pcurves.first())
+        .expect("the tolerant coedge keeps its pcurve");
+    assert_eq!(
+        use_.parameter_range
+            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints),
+        Some([2.0, 3.0])
+    );
+    assert_valid(&decoded);
 }
 
 #[test]

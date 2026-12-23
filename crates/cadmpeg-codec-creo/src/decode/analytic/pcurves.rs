@@ -22,14 +22,15 @@ use crate::container::ContainerScan;
 
 use super::super::native::annotate;
 use super::super::surfaces::intersection_resolve::{
-    curve_contains_points, curve_contains_points_with_tolerance,
+    curve_contains_points, curve_contains_stored_sample,
 };
 
 use super::super::surfaces::intersections::carrier_intersection_curve;
 use super::carriers::{placed_carriers, surface_carrier};
 use super::edges::{
     nurbs_control_extent, nurbs_intrinsic_parameter_range, orient_periodic_conic_edge_carrier,
-    periodic_conic_edge_parameter_range, point_pair_alignments,
+    periodic_conic_edge_parameter_range, periodic_conic_edge_parameter_range_containing,
+    point_pair_alignments,
 };
 use super::equations::{CarrierEquation, PlaneEquation};
 use super::planes::point_on_carrier;
@@ -50,6 +51,7 @@ const EPS_ORTHO: f64 = 1.0e-10;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 const EPS_SAMPLED_PLANAR_CIRCLE: f64 = 1.0e-7;
 const EPS_ANGULAR_SAMPLE: f64 = 1.0e-5;
+const EPS_STORED_SAMPLE: f64 = 1.0e-5;
 const EPS_CURVE_SAMPLE: f64 = 1.0e-7;
 const SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT: f64 = 1.0e3;
 const PCURVE_MISMATCH_SAMPLE_LIMIT: usize = 4;
@@ -342,15 +344,7 @@ fn map_two_chart_endpoint_sets(
     let missing_surface_paths = usize::from(!mapped[0]) + usize::from(!mapped[1]);
     let mut unevaluable_paths = 0;
     let mut mismatch = false;
-    let angular = scan
-        .curves
-        .angular_two_chart_curve_ids
-        .contains(&pcurve.curve_id);
-    let agreement_tolerance = if angular {
-        EPS_ANGULAR_SAMPLE
-    } else {
-        EPS_AGREE
-    };
+    let agreement_tolerance = EPS_STORED_SAMPLE;
     // A sample that leaves the finite range is a mapped sample; it agrees
     // with no sample on the other chart.
     for sample in &pcurve.samples {
@@ -473,8 +467,12 @@ pub(in crate::decode) fn mapped_pcurve_endpoints(
         )
     })?;
     Ok(
-        pcurve_endpoint_evidence_from_mapped_with_tolerance(&mapped.mapped, false, EPS_AGREE)
-            .map(|evidence| evidence.points),
+        pcurve_endpoint_evidence_from_mapped_with_tolerance(
+            &mapped.mapped,
+            false,
+            EPS_CURVE_SAMPLE,
+        )
+        .map(|evidence| evidence.points),
     )
 }
 
@@ -1342,7 +1340,7 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
         {
             paths.push(path);
         }
-        process_paths(curve_id, faces, paths, false, false, EPS_AGREE)?;
+        process_paths(curve_id, faces, paths, false, false, EPS_CURVE_SAMPLE)?;
     }
     for pcurve in &scan.curves.two_chart_pcurves {
         let faces = pcurve.faces.map(NonZeroU32::new);
@@ -1402,15 +1400,7 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
         {
             paths.push(path);
         }
-        let endpoint_tolerance = if scan
-            .curves
-            .angular_two_chart_curve_ids
-            .contains(&pcurve.curve_id)
-        {
-            EPS_ANGULAR_SAMPLE
-        } else {
-            EPS_AGREE
-        };
+        let endpoint_tolerance = EPS_STORED_SAMPLE;
         process_paths(
             pcurve.curve_id,
             faces,
@@ -1632,7 +1622,7 @@ pub(in crate::decode) fn linear_pcurve_carrier(
         return Ok(None);
     }
     let constant = |first: f64, second: f64| {
-        (first - second).abs() <= EPS_AGREE * first.abs().max(second.abs()).max(1.0)
+        (first - second).abs() <= EPS_CURVE_SAMPLE * first.abs().max(second.abs()).max(1.0)
     };
     Ok(match surface {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => {
@@ -1772,7 +1762,7 @@ pub(in crate::decode) fn linear_pcurve_carrier(
             }
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface))
-            if start[1] == end[1] =>
+            if constant(start[1], end[1]) =>
         {
             let center = sphere_surface.center().get();
             let axis = sphere_surface.frame().axis().as_raw();
@@ -1792,7 +1782,7 @@ pub(in crate::decode) fn linear_pcurve_carrier(
             )))
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface))
-            if start[0] == end[0] =>
+            if constant(start[0], end[0]) =>
         {
             let axis = sphere_surface.frame().axis().as_raw();
             let ref_direction = sphere_surface.frame().reference().as_raw();
@@ -1814,7 +1804,7 @@ pub(in crate::decode) fn linear_pcurve_carrier(
             )))
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface))
-            if start[1] == end[1] =>
+            if constant(start[1], end[1]) =>
         {
             let center = torus_surface.center().get();
             let axis = torus_surface.frame().axis().as_raw();
@@ -1835,7 +1825,7 @@ pub(in crate::decode) fn linear_pcurve_carrier(
             )))
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface))
-            if start[0] == end[0] =>
+            if constant(start[0], end[0]) =>
         {
             let center = torus_surface.center().get();
             let axis = torus_surface.frame().axis().as_raw();
@@ -1969,11 +1959,7 @@ fn sampled_pcurve_carrier_matches(
         else {
             return Ok(SampledCarrierMatch::Unevaluable);
         };
-        if !curve_contains_points_with_tolerance(
-            carrier,
-            [[point.x, point.y, point.z]; 2],
-            tolerance,
-        ) {
+        if !curve_contains_stored_sample(carrier, [[point.x, point.y, point.z]; 2], tolerance) {
             return Ok(SampledCarrierMatch::Disagrees);
         }
     }
@@ -2097,7 +2083,7 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                         if scan.curves.angular_two_chart_curve_ids.contains(&curve_id) {
                             EPS_ANGULAR_SAMPLE
                         } else {
-                            EPS_CURVE_SAMPLE
+                            EPS_STORED_SAMPLE
                         };
                     let m = sampled_pcurve_carrier_matches(
                         ctx,
@@ -2232,7 +2218,7 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                     if scan.curves.angular_two_chart_curve_ids.contains(&curve_id) {
                         EPS_ANGULAR_SAMPLE
                     } else {
-                        EPS_CURVE_SAMPLE
+                        EPS_STORED_SAMPLE
                     };
                 if sampled_pcurve_carrier_matches(
                     ctx,
@@ -2297,18 +2283,16 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
         let tolerance = if angular {
             EPS_ANGULAR_SAMPLE
         } else {
-            EPS_CURVE_SAMPLE
+            EPS_STORED_SAMPLE
         };
-        if points.is_some_and(|points| {
-            !curve_contains_points_with_tolerance(geometry, points, tolerance)
-        }) {
+        if points.is_some_and(|points| !curve_contains_stored_sample(geometry, points, tolerance)) {
             continue;
         }
         let mut compatible = true;
         for (candidate, _) in &candidates {
-            if points.is_some_and(|points| {
-                !curve_contains_points_with_tolerance(candidate, points, tolerance)
-            }) {
+            if points
+                .is_some_and(|points| !curve_contains_stored_sample(candidate, points, tolerance))
+            {
                 compatible = false;
                 break;
             }
@@ -2318,7 +2302,7 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                         cadmpeg_ir::eval::decode::curve_point(ctx, candidate, parameter),
                     )?)?;
                 if !point.is_some_and(|point| {
-                    curve_contains_points_with_tolerance(
+                    curve_contains_stored_sample(
                         geometry,
                         [[point.x, point.y, point.z]; 2],
                         tolerance,
@@ -2454,7 +2438,9 @@ pub(super) fn solve_pcurve_vertex_domains_with_authoritative_points(
     let agree = |first: [f64; 3], second: [f64; 3]| {
         finite_model_point(first)
             .zip(finite_model_point(second))
-            .is_some_and(|(first, second)| model_points_agree(first, second))
+            .is_some_and(|(first, second)| {
+                model_points_agree_within(first, second, EPS_STORED_SAMPLE)
+            })
     };
     let mut domains = BTreeMap::<u32, Vec<[f64; 3]>>::new();
     for (vertices, points) in constraints {
@@ -2526,9 +2512,9 @@ pub(super) fn solve_pcurve_vertex_domains_with_authoritative_points(
         }
         if let Some(domain) = domains.get_mut(vertex) {
             domain.retain(|candidate| {
-                curves
-                    .iter()
-                    .all(|curve| curve_contains_points(curve, [*candidate, *candidate]))
+                curves.iter().all(|curve| {
+                    curve_contains_stored_sample(curve, [*candidate, *candidate], EPS_STORED_SAMPLE)
+                })
             });
         }
     }
@@ -2827,6 +2813,76 @@ pub(in crate::decode) fn pcurve_backed_periodic_conic_parameter_range(
         return Ok(None);
     };
     orient_periodic_conic_edge_carrier(ctx, geometry, selected, points)
+}
+
+/// Resolve the increasing parameter interval of a periodic conic edge from
+/// one stored two-chart sample interior point on its adjacent transferred
+/// surfaces.
+pub(in crate::decode) fn sampled_pcurve_periodic_conic_parameter_range(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &crate::container::ContainerScan<'_>,
+    geometry: &mut CurveGeometry,
+    incidence: (u32, [u32; 2]),
+    surfaces: &[Surface],
+    points: [[f64; 3]; 2],
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+) -> Result<Option<[f64; 2]>, cadmpeg_core::CodecError> {
+    let (curve_id, _) = incidence;
+    let mut samples = scan
+        .curves
+        .two_chart_pcurves
+        .iter()
+        .filter(|record| record.curve_id == curve_id);
+    let Some(record) = samples.next() else {
+        return Ok(None);
+    };
+    if samples.next().is_some() || record.samples.len() < 3 {
+        return Ok(None);
+    }
+    let sample = record.samples[record.samples.len() / 2];
+    let mut interior: Option<[f64; 3]> = None;
+    for (face, uv) in record.faces.into_iter().zip(sample) {
+        let Some(surface) = unique_model_surface(surfaces, face) else {
+            return Ok(None);
+        };
+        let geometry_surface = source_carriers.surface_geometry(surface);
+        let Some(point) =
+            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                cadmpeg_ir::eval::decode::surface_point(ctx, geometry_surface, uv[0], uv[1]),
+            )?)?
+        else {
+            return Ok(None);
+        };
+        let point = [point.get().x, point.get().y, point.get().z];
+        if let Some(previous) = interior {
+            let scale = point
+                .into_iter()
+                .chain(previous)
+                .map(f64::abs)
+                .fold(1.0, f64::max);
+            if point
+                .into_iter()
+                .zip(previous)
+                .any(|(a, b)| (a - b).abs() > EPS_STORED_SAMPLE * scale)
+            {
+                return Ok(None);
+            }
+        } else {
+            interior = Some(point);
+        }
+    }
+    let Some(interior) = interior else {
+        return Ok(None);
+    };
+    let Some(candidate) = periodic_conic_edge_parameter_range_containing(
+        geometry,
+        points,
+        interior,
+        EPS_STORED_SAMPLE,
+    ) else {
+        return Ok(None);
+    };
+    orient_periodic_conic_edge_carrier(ctx, geometry, candidate, points)
 }
 
 fn oriented_native_pcurve_endpoints(

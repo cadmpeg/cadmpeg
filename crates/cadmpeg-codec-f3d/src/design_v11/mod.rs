@@ -49,6 +49,7 @@ mod image;
 mod input_faces;
 pub(crate) mod joint;
 mod loft;
+mod mesh;
 mod move_faces;
 mod native_values;
 mod operation;
@@ -522,6 +523,7 @@ pub(crate) fn project_with_states(
             &hosted_prefixes,
             &features,
             &scoped_parameters,
+            &ir.model.product_definitions,
             losses,
         );
     }

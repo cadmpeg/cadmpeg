@@ -140,13 +140,21 @@ pub(crate) struct ExactProfiles {
     face_refs: HashMap<String, Vec<crate::carchive::reader::WalkedFaceReference>>,
     plane_face_refs: HashMap<String, HashMap<usize, Vec<usize>>>,
     end_specs: HashMap<String, Vec<crate::carchive::reader::WalkedEndSpec>>,
+    /// The `moFromEndSpec_c` objects that start at a face, by lane id.
+    starts: HashMap<String, Vec<crate::carchive::reader::WalkedStart>>,
+    /// The length dimensions that the stream of each lane and its `Config-N` stream measure.
+    measured_lengths: HashMap<String, Vec<super::setbacks::MeasuredLength>>,
     known_tags: HashMap<String, HashMap<u16, String>>,
     /// The classes that only a long class tag states, by map index.
     long_tags: HashMap<String, HashMap<u32, String>>,
     /// Where the walk of each lane stopped; a lane whose walk reached the
     /// end of its stream has no entry.
     stops: HashMap<String, crate::carchive::WalkStop>,
+    /// The sweeps that the walk of each lane read.
+    sweeps: HashMap<String, Vec<crate::carchive::reader::WalkedSweep>>,
     hole_scopes: HashMap<String, Vec<(u32, Vec<u32>)>>,
+    /// The modeled threads that the walk of each lane read.
+    threads: HashMap<String, Vec<crate::carchive::reader::WalkedThread>>,
     pub(crate) inputs: HashMap<String, Vec<(String, String)>>,
     /// The suppression flag fields the walk of each lane read.
     pub(crate) flag_fields: HashMap<String, super::suppression::WalkedFields>,
@@ -192,6 +200,20 @@ impl ExactProfiles {
         self.known_tags.insert(lane.to_owned(), known_tags);
     }
 
+    /// Keep the length dimensions that the streams of the lane `lane` measure.
+    pub(crate) fn insert_measured_lengths(
+        &mut self,
+        lane: &str,
+        lengths: Vec<super::setbacks::MeasuredLength>,
+    ) {
+        self.measured_lengths.insert(lane.to_owned(), lengths);
+    }
+
+    /// The length dimensions that the streams of the lane `lane` measure.
+    pub(crate) fn measured_lengths(&self, lane: &str) -> &[super::setbacks::MeasuredLength] {
+        self.measured_lengths.get(lane).map_or(&[], Vec::as_slice)
+    }
+
     /// Keep the `moEndSpec_c` objects the walk of the lane `lane` read, in stream order.
     pub(crate) fn insert_end_specs(
         &mut self,
@@ -206,6 +228,20 @@ impl ExactProfiles {
         &self,
     ) -> &HashMap<String, Vec<crate::carchive::reader::WalkedEndSpec>> {
         &self.end_specs
+    }
+
+    /// Keep the `moFromEndSpec_c` objects that start at a face in the lane `lane`.
+    pub(crate) fn insert_starts(
+        &mut self,
+        lane: &str,
+        starts: Vec<crate::carchive::reader::WalkedStart>,
+    ) {
+        self.starts.insert(lane.to_owned(), starts);
+    }
+
+    /// The `moFromEndSpec_c` objects that start at a face, by lane id.
+    pub(crate) fn starts(&self) -> &HashMap<String, Vec<crate::carchive::reader::WalkedStart>> {
+        &self.starts
     }
 
     /// Keep the classes that only a long class tag states in the lane `lane`.
@@ -237,6 +273,49 @@ impl ExactProfiles {
         let token = View::u16_le_at(payload, end.checked_sub(2)?)?;
         let index = is_class_token(token).then_some(token & !CLASS_TAG_BIT)?;
         self.known_tags.get(lane)?.get(&index).map(String::as_str)
+    }
+
+    /// Keep the sweeps the walk of the lane `lane` read.
+    pub(crate) fn insert_sweeps(
+        &mut self,
+        lane: &str,
+        sweeps: Vec<crate::carchive::reader::WalkedSweep>,
+    ) {
+        self.sweeps.insert(lane.to_owned(), sweeps);
+    }
+
+    /// The one sweep named `name` that the walk of the lane `lane` read.
+    pub(crate) fn sweep(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::WalkedSweep> {
+        let mut sweeps = self
+            .sweeps
+            .get(lane)?
+            .iter()
+            .filter(|sweep| sweep.name == name);
+        sweeps.next().filter(|_| sweeps.next().is_none())
+    }
+
+    /// Keep the modeled threads the walk of the lane `lane` read.
+    pub(crate) fn insert_threads(
+        &mut self,
+        lane: &str,
+        threads: Vec<crate::carchive::reader::WalkedThread>,
+    ) {
+        self.threads.insert(lane.to_owned(), threads);
+    }
+
+    /// The one modeled thread named `name` that the walk of the lane `lane` read.
+    pub(crate) fn thread(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::WalkedThread> {
+        let threads = self.threads.get(lane)?;
+        let mut threads = threads.iter().filter(|thread| thread.name == name);
+        threads.next().filter(|_| threads.next().is_none())
     }
 
     /// Keep the hole wizard body scopes the walk of the lane `lane` read.

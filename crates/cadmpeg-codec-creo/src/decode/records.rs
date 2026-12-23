@@ -46,8 +46,8 @@ use super::native_records::{
     CreoType26FiveCoordinateEnvelope, CreoType26SplitCoordinateEnvelope,
 };
 use super::sketch::coordinates::resolved_section_coordinates;
-use super::sketch::equations_scalar::resolved_section_scalar_values;
-use super::sketch::radii::resolved_section_radii;
+use super::sketch::equations_scalar::section_scalar_values_with_coordinates;
+use super::sketch::radii::section_radii_with_coordinates;
 use super::sketch_ids::{
     binary_flag_value, feature_definition_has_sketch_design, feature_definition_record_id,
     sketch_table_headers,
@@ -3356,8 +3356,10 @@ pub(super) fn sketch_records<'a>(
                 .collect::<Vec<_>>(),
             variables: {
                 let resolved_coordinates = resolved_section_coordinates(ctx, definition)?;
-                let resolved_radii = resolved_section_radii(ctx, definition)?;
-                let resolved_scalars = resolved_section_scalar_values(ctx, definition)?;
+                let resolved_radii =
+                    section_radii_with_coordinates(definition, &resolved_coordinates);
+                let resolved_scalars =
+                    section_scalar_values_with_coordinates(definition, &resolved_coordinates);
                 (definition.variables.iter().flat_map(|table| &table.rows))
                     .map(|row| {
                         Ok::<_, CodecError>(CreoSketchVariable {

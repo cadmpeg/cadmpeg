@@ -54,24 +54,22 @@ fn compose_feature_id(feature_id: u32) -> Result<IrFeatureId, cadmpeg_core::Code
 /// Restates the output bodies of every admitted feature from `output_index`,
 /// which indexes the current IR.
 pub(in crate::decode) fn refresh_feature_outputs(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     output_index: &FeatureOutputIndex<'_, '_>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut positions = BTreeMap::new();
     FeatureOutputIndex::index_features(&mut positions, source_carriers.features(), 0);
-    refresh_outputs_from(ctx, output_index, source_carriers, &positions, 0)
+    refresh_outputs_from(output_index, source_carriers, &positions, 0)
 }
 
 fn refresh_outputs_from(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     output_index: &FeatureOutputIndex<'_, '_>,
     source_carriers: &mut SourceUnitCarriers,
     positions: &BTreeMap<String, Option<usize>>,
     start: usize,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let outputs =
-        output_index.outputs_of_each_from(ctx, source_carriers.features(), positions, start)?;
+        output_index.outputs_of_each_from(source_carriers.features(), positions, start)?;
     source_carriers.apply_feature_outputs(start, outputs);
     Ok(())
 }
@@ -183,7 +181,7 @@ pub(super) fn emit_model_features(
         {
             // Only round inference reads earlier outputs during generator admission.
             if pending_outputs {
-                refresh_feature_outputs(ctx, &output_index, source_carriers)?;
+                refresh_feature_outputs(&output_index, source_carriers)?;
             }
             schema_operation(
                 ctx,
@@ -205,7 +203,7 @@ pub(super) fn emit_model_features(
     let mut positions = BTreeMap::new();
     FeatureOutputIndex::index_features(&mut positions, source_carriers.features(), 0);
     if pending_outputs {
-        refresh_outputs_from(ctx, &output_index, source_carriers, &positions, 0)?;
+        refresh_outputs_from(&output_index, source_carriers, &positions, 0)?;
         refreshed = source_carriers.features().len();
     }
     let listing_count = listings.len();
@@ -239,7 +237,7 @@ pub(super) fn emit_model_features(
         {
             refreshed = 0;
         }
-        refresh_outputs_from(ctx, &output_index, source_carriers, &positions, refreshed)?;
+        refresh_outputs_from(&output_index, source_carriers, &positions, refreshed)?;
         refreshed = source_carriers.features().len();
     }
     Ok(geometry_generator_feature_count)
@@ -478,13 +476,7 @@ pub(super) fn finish_feature_transfers(
     let prototype_feature_dependencies = surface_prototype_feature_dependencies(scan)?;
     let feature_ids = source_carriers.feature_ids();
     link_feature_sketch_history(scan, &feature_ids, source_carriers.features_mut())?;
-    reconcile_feature_links(
-        ctx,
-        scan,
-        ir,
-        source_carriers,
-        &prototype_feature_dependencies,
-    )?;
+    reconcile_feature_links(scan, ir, source_carriers, &prototype_feature_dependencies)?;
     let (transferred_feature_dimension_count, dimension_parameters) =
         transfer_feature_dimensions(ctx, scan, annotations, source_carriers)?;
     let transferred_curve_expression_parameter_count = transfer_curve_expression_features(

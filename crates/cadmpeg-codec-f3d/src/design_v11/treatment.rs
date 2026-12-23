@@ -17,6 +17,7 @@ use cadmpeg_ir::scalar::{
 };
 
 use super::body::{chained, ruled, Source, MM_PER_CM};
+use super::read::Read;
 use crate::design::treatment_sets::{self, Bevel, BevelSet, Law, Round, Scalar};
 use crate::loss::F3dLossCode;
 use crate::records::feature::chamfer_set::{DesignChamferCornerType, DesignChamferScope};
@@ -490,13 +491,21 @@ fn assume_bevels(stored: &DesignChamferScope, sets: &[BevelSet<'_>], source: &mu
     }
 }
 
+/// Whether the feature has parameters of each of the roles `current` and none
+/// of the roles `older`.
+fn holds_only(source: &Source<'_>, current: &[&str], older: &[&str]) -> bool {
+    current.iter().all(|role| !source.held(role).is_empty())
+        && older.iter().all(|role| source.held(role).is_empty())
+}
+
 fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
     let BevelSet {
         group,
         bevel,
         chain,
         reversed,
-        shared: _,
+        shared,
+        entry_count,
     } = set;
     let edges = edges(group, chain, source);
     let size = match bevel {
@@ -522,13 +531,30 @@ fn bevel_set(set: BevelSet<'_>, source: &mut Source<'_>) -> ChamferSet {
         source.unstated("the size of a set");
     }
     let sided = matches!(bevel, Bevel::Distances(_) | Bevel::DistanceAngle(_));
-    if sided {
+    let rotate_angle = holds_only(source, &["Rotate Angle"], &["rotateAngle", "Angle"]);
+    let named = match bevel {
+        Bevel::Distances(_) => holds_only(
+            source,
+            &["Distance 1", "Distance 2"],
+            &["leftDistance", "rightDistance"],
+        ),
+        Bevel::DistanceAngle(_) => {
+            rotate_angle && holds_only(source, &["Distance"], &["leftDistance"])
+        }
+        Bevel::Distance(_) | Bevel::Unread => false,
+    };
+    let settled = named
+        && !shared
+        && entry_count == Some(1)
+        && reversed.is_some()
+        && group.is_some_and(|group| Read::one_plain_edge(source.scope, group));
+    if sided && !settled {
         source.assume(
             F3dLossCode::ChamferReferenceFaceAssumed,
-            "the first size of a set is read as the size on its reference face (DR-341)",
+            "the first size of a set that is not known to treat one convex edge between two unsplit plane faces, or whose parameters do not have the current names, is read as the size on its reference face (DR-341)",
         );
     }
-    if matches!(size, Some(ChamferSize::DistanceAngle { .. })) {
+    if matches!(size, Some(ChamferSize::DistanceAngle { .. })) && !settled {
         source.assume(
             F3dLossCode::ChamferAngleReferenceAssumed,
             "the stored angle is read as the angle from the face of the distance (DR-343)",

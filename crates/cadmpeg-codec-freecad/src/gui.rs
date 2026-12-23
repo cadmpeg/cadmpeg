@@ -498,7 +498,21 @@ fn transfer_schema_one(
                 || values.contains_key("PointColor")
                 || lists[..3].iter().any(|name| values.contains_key(name))
             {
-                let counts = unbound_topology(ctx, sources, shape, indexed)?;
+                let counts = match unbound_topology(ctx, sources, shape, indexed) {
+                    Ok(counts) => counts,
+                    Err(error) if crate::brep::pipeline::costs_one_shape(&error) => {
+                        let record = crate::native::native_child_id(
+                            "shape-payload",
+                            &shape.id,
+                            "appearance",
+                        );
+                        losses.push(crate::brep::pipeline::shape_given_up(
+                            record, shape, &error,
+                        )?);
+                        HashMap::new()
+                    }
+                    Err(error) => return Err(error),
+                };
                 lookups.unbound.insert(object_id, counts);
             }
         }
