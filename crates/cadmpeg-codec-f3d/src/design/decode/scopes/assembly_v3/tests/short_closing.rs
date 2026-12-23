@@ -7,9 +7,9 @@ use super::*;
 use crate::records::feature::scope_layout::OptionalTailReference;
 use cadmpeg_core::serde_erase::json;
 
-const SCOPE: u32 = 30;
+pub(super) const SCOPE: u32 = 30;
 /// The construction record of the fixture's second connector.
-const SECOND_CONSTRUCTION: u32 = 20;
+pub(super) const SECOND_CONSTRUCTION: u32 = 20;
 
 /// The record that a reference in the tail's reference slot names.
 const SLOT_TARGET: u32 = 63;
@@ -33,7 +33,7 @@ fn short_closing_fixture_with_slot(
 }
 
 /// [`short_closing_fixture_with_slot`] with the alignment owners of the scope.
-fn short_closing_fixture_with_owners(
+pub(super) fn short_closing_fixture_with_owners(
     associated: [u32; 2],
     slot: OptionalTailReference,
 ) -> (
