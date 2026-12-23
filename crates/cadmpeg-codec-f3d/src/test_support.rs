@@ -44,6 +44,7 @@ pub(crate) mod origin_types;
 pub(crate) mod own_path_fixture;
 pub(crate) mod parameter_machinery;
 pub(crate) mod path_carrier;
+pub(crate) mod placed_carriers;
 pub(crate) mod procedural_support;
 pub(crate) mod producers;
 pub(crate) mod record_archive;

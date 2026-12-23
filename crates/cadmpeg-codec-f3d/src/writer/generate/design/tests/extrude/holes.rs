@@ -39,6 +39,7 @@ use super::{
     blind, entry, kinds, loops, planned, reference_at, sketch_and_extrude_of, square, u32_at,
     u64_at, CONTACT, SIDE, TOLERANCE,
 };
+use crate::test_support::placed_carriers::with_placed_carriers;
 
 /// `lines` (see [`planned`]) then one circle per `(center, radius)`, in cm.
 pub(super) fn with_circles<'a>(
@@ -639,6 +640,18 @@ fn an_extrude_that_states_the_default_nesting_and_side_is_written() {
             report.losses
         );
     }
+}
+
+#[test]
+fn an_extrude_with_placed_carriers_is_written() {
+    let (report, decoded) = write(&with_placed_carriers(plate()));
+    assert_eq!(
+        kinds(&decoded),
+        ["sketch", "extrude"],
+        "{:#?}",
+        report.losses
+    );
+    assert_eq!(decoded.geometry.faces.len(), 7);
 }
 
 #[test]

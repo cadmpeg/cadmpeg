@@ -38,6 +38,7 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::curve_point_solved;
 use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+use cadmpeg_ir::geometry::placement::{curve_in_model, surface_in_model};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -552,6 +553,7 @@ impl<'a> Reduction<'a> {
         }
         self.drop_unwritten_arenas();
         self.strip_carrier_metadata();
+        self.place_carriers();
         self.complete_vertex_free_edges()?;
         self.drop_pole_loops();
         self.write_point_edges_curveless();
@@ -740,6 +742,40 @@ impl<'a> Reduction<'a> {
             "the source-less F3D generator writes neither without its native tolerant record; the target uses the model tolerance",
             tolerances,
         ));
+    }
+
+    /// Write each placed carrier in model coordinates: the B-rep stream has no
+    /// form for a basis with a placement. The parameters stay the same.
+    fn place_carriers(&mut self) {
+        let geometry = &self.ir.geometry;
+        let surfaces = geometry
+            .surfaces
+            .iter()
+            .enumerate()
+            .filter_map(|(at, row)| Some((at, surface_in_model(row.geometry.solved()?)?)))
+            .collect::<Vec<_>>();
+        let curves = geometry
+            .curves
+            .iter()
+            .enumerate()
+            .filter_map(|(at, row)| Some((at, curve_in_model(row.geometry.solved()?)?)))
+            .collect::<Vec<_>>();
+        if surfaces.is_empty() && curves.is_empty() {
+            return;
+        }
+        let geometry = &mut self.ir.to_mut().geometry;
+        for (at, written) in surfaces {
+            match &mut geometry.surfaces[at].geometry {
+                SurfaceGeometry::Solved(solved) => *solved = written,
+                SurfaceGeometry::Procedural { cache, .. } => *cache = Some(written),
+            }
+        }
+        for (at, written) in curves {
+            match &mut geometry.curves[at].geometry {
+                CurveGeometry::Solved(solved) => *solved = written,
+                CurveGeometry::Procedural { cache, .. } => *cache = Some(written),
+            }
+        }
     }
 
     fn tolerant_use_curve_coedges(&self) -> HashSet<String> {
