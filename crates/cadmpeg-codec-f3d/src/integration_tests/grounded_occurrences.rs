@@ -269,21 +269,23 @@ fn an_attributed_frame_states_the_grounding_of_its_occurrence() {
         .model
         .occurrences
         .iter()
-        .map(|occurrence| {
+        .filter_map(|occurrence| {
             let name = ir
                 .model
                 .product_definitions
                 .iter()
                 .find(|definition| definition.id == occurrence.prototype)
-                .and_then(|definition| definition.source_name.clone())
-                .expect("the name of the component");
+                .expect("the component of the occurrence")
+                .source_name
+                .clone()?;
             let design = scope.occurrences.get(&occurrence.id);
-            (name, design.and_then(|design| design.grounded))
+            Some((name, design.and_then(|design| design.grounded)))
         })
         .collect::<BTreeMap<_, _>>();
     let expected = (1..=11)
         .map(|ordinal| (format!("Component{ordinal}"), Some(ordinal <= 2)))
         .collect::<BTreeMap<_, _>>();
     assert_eq!(stated, expected);
-    assert_eq!(ir.model.occurrences.len(), expected.len());
+    // The root occurrence places a component without a name.
+    assert_eq!(ir.model.occurrences.len(), expected.len() + 1);
 }
