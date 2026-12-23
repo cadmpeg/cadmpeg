@@ -21,19 +21,30 @@ check = harness.load("preflight_dependent_goldens")
 SCOPE = """
 def select(root, paths, base_lock=None):
     reached = set()
+    full = any(path.startswith("corpus/") or path.endswith("Cargo.toml") for path in paths)
     for path in paths:
         if path.startswith("crates/cadmpeg-asm/"):
             reached |= {"cadmpeg-asm", "cadmpeg-codec-sat", "cadmpeg-codec-step"}
         elif path.startswith("crates/cadmpeg-codec-sat/"):
             reached.add("cadmpeg-codec-sat")
-    return {"rust": bool(reached), "packages": sorted(reached)}
+        elif path.startswith("crates/cadmpeg-derive/"):
+            reached |= {"cadmpeg-derive", "cadmpeg-asm", "cadmpeg-codec-sat"}
+        elif path == "crates/cadmpeg-fuzz/seeds/sat":
+            reached.add("cadmpeg-codec-sat")
+    if full:
+        reached = {"cadmpeg-asm", "cadmpeg-codec-sat", "cadmpeg-codec-step"}
+    return {"rust": bool(reached), "packages": sorted(reached), "full": full}
+
+
+def readers(root, members):
+    return {"crates/cadmpeg-fuzz/seeds": frozenset({"cadmpeg-codec-sat"})}
 """
 
 
-def manifest(name: str, asm: str | None = None) -> str:
-    """A crate manifest, with `cadmpeg-asm` in the dependency table that `asm` names."""
+def manifest(name: str, table: str | None = None, dependency: str = "cadmpeg-asm") -> str:
+    """A crate manifest, with `dependency` in the table that `table` names."""
     return (f'[package]\nname = "{name}"\n'
-            + (f"[{asm}]\ncadmpeg-asm.workspace = true\n" if asm else ""))
+            + (f"[{table}]\n{dependency}.workspace = true\n" if table else ""))
 
 
 class DependentGoldens(harness.FixtureCase):
@@ -80,9 +91,13 @@ class DependentGoldens(harness.FixtureCase):
                 f"{sat}/src/test_support/step.rs": "use cadmpeg_asm::write;\n"}, "PASS"),
             ("a golden test uses that helper",
              {f"{sat}/src/golden_tests.rs": "use crate::test_support::outer;\n"}, "WARN"),
+            ("a golden test uses it through the root helper module",
+             {f"{sat}/src/golden_tests.rs": "use crate::test_support::write;\n",
+              f"{sat}/src/test_support.rs": None,
+              f"{sat}/src/test_support/mod.rs": "pub use cadmpeg_asm::write;\n"}, "WARN"),
             ("a golden test uses it",
              {f"{sat}/src/golden_tests.rs": "use cadmpeg_asm::write;\n",
-              f"{sat}/src/test_support/outer.rs": "\n"}, "WARN"),
+              f"{sat}/src/test_support/mod.rs": "\n"}, "WARN"),
         ):
             with self.subTest(name):
                 self.repo.commit(files)
@@ -90,6 +105,28 @@ class DependentGoldens(harness.FixtureCase):
                 self.repo.commit({"crates/cadmpeg-asm/src/lib.rs": f"// {name}\n"})
                 results = harness.run_check(check, self.repo.context())
                 self.assertEqual(harness.statuses(results), [status])
+
+    def test_change_below_a_dependency_reaches_the_goldens_above_it(self) -> None:
+        self.repo.commit({
+            "crates/cadmpeg-derive/Cargo.toml": manifest("cadmpeg-derive"),
+            "crates/cadmpeg-asm/Cargo.toml": manifest("cadmpeg-asm", "dependencies", "cadmpeg-derive")})
+        self.repo.git("branch", "-f", "upstream")
+        self.repo.commit({"crates/cadmpeg-derive/src/lib.rs": "\n"})
+        self.assertIn("cadmpeg-codec-sat", harness.run_check(check, self.repo.context())[0].details)
+
+    def test_goldens_reached_by_no_dependency_are_kept(self) -> None:
+        self.repo.commit({
+            "crates/cadmpeg-codec-sat/Cargo.toml": manifest("cadmpeg-codec-sat"),
+            "crates/cadmpeg-fuzz/Cargo.toml": manifest("cadmpeg-fuzz")})
+        step = "crates/cadmpeg-codec-step/src/lib.rs"
+        for path in ("crates/cadmpeg-fuzz/seeds/sat", "corpus/sat/box.sat", "crates/cadmpeg-asm/Cargo.toml"):
+            with self.subTest(path):
+                self.repo.git("branch", "-f", "upstream")
+                self.repo.commit({path: f"# {path}\n[package]\nname = 'cadmpeg-asm'\n",
+                                  step: f"// {path}\n"})
+                results = harness.run_check(check, self.repo.context())
+                self.assertEqual(harness.statuses(results), ["WARN"])
+                self.assertIn("cadmpeg-codec-sat", results[0].details)
 
     def test_sweep_target_exists(self) -> None:
         package, target = check.SWEEP

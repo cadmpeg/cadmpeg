@@ -135,6 +135,8 @@ allocation-counter = "0.8.1"
 # (`cadmpeg-codec-f3d`'s `zip_write`).
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 lzma-rs = "0.3"
+# Select a compression backend only here: committed goldens hold its bytes, and
+# a crate that turns one on changes them in some builds and not in others.
 flate2 = "1"
 # Pure-Rust Zstandard decoder, in place of the `zstd` (libzstd via zstd-sys) binding. Its one
 # user is `cadmpeg-core`; what `ruzstd` leaves unchecked that libzstd checks is listed at the top

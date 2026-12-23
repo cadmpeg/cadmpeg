@@ -31,7 +31,7 @@ ORDER = 75
 
 SCOPE = "scripts/ci_scope.py"
 GOLDEN_MARKERS = ("src/golden_tests.rs", "src/golden_tests", "tests/golden")
-# The package and test target that read every committed golden back.
+# The package and test target that walk every committed golden document.
 SWEEP = ("cadmpeg-test-support", "golden_unknown_key_sweep")
 
 
@@ -143,16 +143,28 @@ def goldens_name(root: Path, directory: str, carriers: set[str]) -> bool:
     return not crates.isdisjoint(re.findall(r"\w+", golden_source(root, directory)))
 
 
-def reached(root: Path, paths: list[str], base_lock: str | None) -> list[str] | None:
+def reached(root: Path, paths: list[str], directories: dict[str, str],
+            base_lock: str | None) -> tuple[set[str], set[str]]:
+    """The packages that CI tests for `paths`, and those that need no dependency to be reached.
+
+    A package can read a changed file itself, and a shared input or a manifest
+    reaches packages in ways that the dependency tables do not show.
+    """
     spec = importlib.util.spec_from_file_location("preflight_dependent_scope",
                                                   root / SCOPE)
     if spec is None or spec.loader is None:
-        return None
+        return set(), set()
     scope = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = scope
     spec.loader.exec_module(scope)
     selection = scope.select(root, paths, base_lock=base_lock)
-    return selection.get("packages", []) if selection.get("rust") else []
+    packages = set(selection["packages"]) if selection["rust"] else set()
+    if selection["full"] or any(PurePosixPath(path).name == "Cargo.lock" for path in paths):
+        return packages, packages
+    read_by = scope.readers(root, tuple(sorted((directory, name) for name, directory in directories.items())))
+    return packages, {name for path in paths
+                      for prefix in (path, *map(str, PurePosixPath(path).parents))
+                      for name in read_by.get(prefix, ())}
 
 
 def run(context):
@@ -178,12 +190,10 @@ def run(context):
         if not changed and not manifests:
             return context.passed("no crate or manifest changed")
         golden = {name for name, directory in directories.items() if has_goldens(root, directory)}
-        dependents = sorted(golden.intersection(
-            reached(root, relevant, context.read_base("Cargo.lock")) or []) - changed)
-        if not manifests:
-            carriers = built_on(root, directories, changed)
-            dependents = [name for name in dependents if name in carriers
-                          or goldens_name(root, directories[name], carriers)]
+        selected, direct = reached(root, relevant, directories, context.read_base("Cargo.lock"))
+        carriers = built_on(root, directories, changed | direct)
+        dependents = [name for name in sorted(golden & selected - changed)
+                      if name in carriers or goldens_name(root, directories[name], carriers)]
     if not dependents:
         return context.passed("no other crate's goldens depend on the changed crates")
     changed_list = ", ".join(sorted(changed)) or "shared inputs"
