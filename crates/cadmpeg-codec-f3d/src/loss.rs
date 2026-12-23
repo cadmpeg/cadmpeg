@@ -491,6 +491,9 @@ pub(crate) enum F3dLossCode {
     /// The first construction-marker byte of a word-prefixed compact Thread or
     /// an external extended compact Thread is read as the full-length flag.
     ThreadFullLengthAssumed,
+    /// The second construction-marker byte of a Thread without the extended
+    /// prefix is read as the end of the face that its length starts from.
+    ThreadEndAssumed,
     /// A Thread scope without the extended prefix stores modeled flag `0`, which is read as a cosmetic thread.
     ThreadModeledFlagAssumed,
     /// An extended Thread prefix stores no face entries for a thread whose
@@ -2034,6 +2037,7 @@ impl F3dLossCode {
             Self::FeatureBoxSupportFlagsAssumed => "feature.box-support-flags-assumed",
             Self::FeatureDefinitionIncomplete => "feature.definition-incomplete",
             Self::ThreadFullLengthAssumed => "feature.thread-full-length-assumed",
+            Self::ThreadEndAssumed => "feature.thread-end-assumed",
             Self::ThreadModeledFlagAssumed => "feature.thread-modeled-flag-assumed",
             Self::ThreadModeledEntriesAbsent => "feature.thread-modeled-entries-absent",
             Self::ThreadDetailNative => "feature.thread-detail-native",
@@ -3084,6 +3088,7 @@ impl F3dLossCode {
             | Self::FeatureFilletSetFlagAssumed
             | Self::FeatureFilletSetInputUnresolved
             | Self::ThreadFullLengthAssumed
+            | Self::ThreadEndAssumed
             | Self::ThreadModeledFlagAssumed
             | Self::ThreadModeledEntriesAbsent
             | Self::ThreadDetailNative
@@ -3793,6 +3798,7 @@ impl F3dLossCode {
             | Self::FeatureFilletSetFlagAssumed
             | Self::FeatureFilletSetInputUnresolved
             | Self::ThreadFullLengthAssumed
+            | Self::ThreadEndAssumed
             | Self::ThreadModeledFlagAssumed
             | Self::ThreadModeledEntriesAbsent
             | Self::ThreadDetailNative
@@ -4581,6 +4587,7 @@ mod tests {
                 "feature.edge-group-members-lost",
                 "feature.definition-incomplete",
                 "feature.thread-full-length-assumed",
+                "feature.thread-end-assumed",
                 "feature.thread-modeled-flag-assumed",
                 "feature.thread-modeled-entries-absent",
                 "feature.thread-detail-native",
