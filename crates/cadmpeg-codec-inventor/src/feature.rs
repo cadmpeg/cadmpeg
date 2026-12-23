@@ -389,6 +389,20 @@ pub(crate) enum PmDcFeaturePropertyKind {
         point: crate::pmdc::PmDcReference,
         value: crate::pmdc::PmDcReference,
     },
+    VariableFilletSet {
+        edges: crate::pmdc::PmDcReference,
+        stations: crate::pmdc::PmDcReference,
+        control: crate::pmdc::PmDcReference,
+    },
+    FilletStation {
+        point: crate::pmdc::PmDcReference,
+        radius: crate::pmdc::PmDcReference,
+        edge: crate::pmdc::PmDcReference,
+    },
+    FilletStations {
+        items: crate::pmdc::PmDcReferenceList,
+        extra: crate::pmdc::PmDcReferenceList,
+    },
     FilletEdgeSet {
         edges: crate::pmdc::PmDcReference,
         radius: crate::pmdc::PmDcReference,
@@ -519,6 +533,7 @@ pub(crate) enum PmDcFeatureReferenceFamily {
     FeatureDimensions,
     ObjectCollection,
     FilletEdgeSets,
+    VariableFilletSets,
     EdgeCollection,
     FaceCollection,
     LoftSections,
@@ -1343,6 +1358,18 @@ fn feature_property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
         PART_OPERATION_TYPE => Some(parse_part_operation),
         EXTENT_TYPE => Some(parse_extent),
         HOLE_TYPE => Some(parse_hole),
+        [0x50, 0xa8, 0x7a, 0xca, 0xd2, 0x11, 0x52, 0x2d, 0x00, 0x08, 0x3e, 0xab, 0x1b, 0x14, 0xdc, 0x09] => {
+            Some(fillet::variable::parse_sets)
+        }
+        [0xb2, 0xe9, 0x99, 0xb7, 0xd2, 0x11, 0x52, 0x2d, 0x00, 0x08, 0x3e, 0xab, 0x1b, 0x14, 0xdc, 0x09] => {
+            Some(fillet::variable::parse_set)
+        }
+        [0x12, 0x31, 0x6e, 0xba, 0xd2, 0x11, 0xde, 0x2c, 0x00, 0x08, 0x3e, 0xab, 0x1b, 0x14, 0xdc, 0x09] => {
+            Some(fillet::variable::parse_stations)
+        }
+        [0x2c, 0x9a, 0xb9, 0x91, 0xd2, 0x11, 0xde, 0x2c, 0x00, 0x08, 0x3e, 0xab, 0x1b, 0x14, 0xdc, 0x09] => {
+            Some(fillet::variable::parse_station)
+        }
         FILLET_TYPE => Some(parse_fillet),
         CHAMFER_TYPE => Some(parse_chamfer),
         FILLET_EDGE_SELECTION_TYPE => Some(parse_fillet_edge_selection),
@@ -3009,15 +3036,26 @@ pub(crate) fn project(
                         || label.class_id() == CORNER_ROUND_CLASS_ID
                     {
                         let corner = label.class_id() == CORNER_ROUND_CLASS_ID;
-                        let reason = fillet::operands(feature, corner, property, |reference| {
-                            length_reference(
-                                feature.identity.segment_token.as_str(),
-                                reference.index(),
-                                &index,
-                            )
-                        })
-                        .err()
-                        .unwrap_or(fillet::NativeReason::Result);
+                        let reason = if feature
+                            .properties
+                            .references()
+                            .get(1)
+                            .is_some_and(|r| r.index() != 0)
+                        {
+                            fillet::variable::read(feature, &index)
+                                .err()
+                                .unwrap_or(fillet::NativeReason::Result)
+                        } else {
+                            fillet::operands(feature, corner, property, |reference| {
+                                length_reference(
+                                    feature.identity.segment_token.as_str(),
+                                    reference.index(),
+                                    &index,
+                                )
+                            })
+                            .err()
+                            .unwrap_or(fillet::NativeReason::Result)
+                        };
                         if let Some(note) = fillet::native_loss(reason, corner) {
                             edge_treatment_losses.push(note);
                         }
@@ -4993,36 +5031,46 @@ fn project_fillet(
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
 ) -> Option<Result<FeatureResult, CodecError>> {
-    let operands = fillet::operands(
-        source,
-        label.class_id() == CORNER_ROUND_CLASS_ID,
-        |reference| {
-            resolve_property(
-                source.identity.segment_token.as_str(),
-                reference.index(),
-                index,
-            )
-        },
-        |reference| {
-            length_reference(
-                source.identity.segment_token.as_str(),
-                reference.index(),
-                index,
-            )
-        },
-    )
-    .ok()?;
-    let sets = operands
-        .into_iter()
-        .map(|operand| FilletSet {
-            edges: if operand.direct {
-                edge_selection::resolve(operand.collection, index)
-            } else {
-                EdgeRead::Native(operand.set.id())
+    let sets = if source
+        .properties
+        .references()
+        .get(1)
+        .is_some_and(|r| r.index() != 0)
+    {
+        fillet::variable::read(source, index).ok()?
+    } else {
+        let operands = fillet::operands(
+            source,
+            label.class_id() == CORNER_ROUND_CLASS_ID,
+            |reference| {
+                resolve_property(
+                    source.identity.segment_token.as_str(),
+                    reference.index(),
+                    index,
+                )
             },
-            radius: operand.radius,
-        })
-        .collect::<Vec<_>>();
+            |reference| {
+                length_reference(
+                    source.identity.segment_token.as_str(),
+                    reference.index(),
+                    index,
+                )
+            },
+        )
+        .ok()?;
+        operands
+            .into_iter()
+            .map(|operand| FilletSet {
+                edges: if operand.direct {
+                    edge_selection::resolve(operand.collection, index)
+                } else {
+                    EdgeRead::Native(operand.set.id())
+                },
+                radius: operand.radius,
+                stations: Vec::new(),
+            })
+            .collect()
+    };
     let operation = Operation::Fillet { sets };
     let result = match versioned_result(ctx, source, ResultSlots::FILLET, index)? {
         Ok(value) => value,
