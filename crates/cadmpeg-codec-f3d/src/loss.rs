@@ -611,6 +611,10 @@ pub(crate) enum F3dLossCode {
     SheetMetalRuleValuesAssumed,
     /// The scalar of a flange or hem scope differs from the thickness of its sheet-metal rule.
     SheetMetalScopeScalarNotThickness,
+    /// The operation frame of a Hem that is no version-7 record, or that does not close in the grammar of its version, is read in the layout of an `EdgeFlange`.
+    HemEarlierFrameAssumed,
+    /// The form word of a Hem is 0, or names no form of its parameters in an assumed frame, and the form is taken from its parameters and bends.
+    HemFormAssumed,
     /// Base flanges with a read operation frame and no admitted side bytes project the Forward material side.
     BaseFlangeSideAssumed,
     /// Decoded feature scopes have no neutral construction-history feature.
@@ -1289,7 +1293,7 @@ pub(crate) enum F3dLossCode {
     FeatureShellTableMembersAssumed,
     FeatureShellRemovedFacesAssumed,
     FeatureShellGroupRolesAssumed,
-    /// A compact, marked, or counted `Shell` prefix stores an offset-21 Boolean whose Shell option is unresolved.
+    /// A compact, marked, or counted `Shell` prefix stores an offset-21 Boolean, and a marked or counted one further bytes, whose Shell options are unresolved.
     FeatureShellPrefixFlagAssumed,
     FeatureShellSlotOrderAssumed,
     /// `SurfaceTrim` group members without a decoded operand record project by group role.
@@ -1996,6 +2000,8 @@ impl F3dLossCode {
             Self::SheetMetalScopeScalarNotThickness => {
                 "feature.sheet-metal-scope-scalar-not-thickness"
             }
+            Self::HemEarlierFrameAssumed => "feature.hem-earlier-frame-assumed",
+            Self::HemFormAssumed => "feature.hem-form-assumed",
             Self::BaseFlangeSideAssumed => "feature.base-flange-side-assumed",
             Self::EmbossControlsNative => "feature.emboss-controls-native",
             Self::FeatureShellAuxiliaryReferencesNative => {
@@ -2703,6 +2709,8 @@ impl F3dLossCode {
             | Self::UnfoldMaterialScalarFactorAssumed
             | Self::SheetMetalRuleValuesAssumed
             | Self::SheetMetalScopeScalarNotThickness
+            | Self::HemEarlierFrameAssumed
+            | Self::HemFormAssumed
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
@@ -3459,6 +3467,8 @@ impl F3dLossCode {
             | Self::UnfoldMaterialScalarFactorAssumed
             | Self::SheetMetalRuleValuesAssumed
             | Self::SheetMetalScopeScalarNotThickness
+            | Self::HemEarlierFrameAssumed
+            | Self::HemFormAssumed
             | Self::UnfoldSettingsRuleReferenceAssumed => LossTaxonomy::FeatureHistoryRetained,
             Self::SettingsLengthUnitCustomAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::SettingsLengthUnitRecordZeroAssumed => LossTaxonomy::DecodeDiagnostic,
@@ -4536,6 +4546,8 @@ mod tests {
                 "feature.sheet-metal-rule-controls-native",
                 "feature.sheet-metal-rule-values-assumed",
                 "feature.sheet-metal-scope-scalar-not-thickness",
+                "feature.hem-earlier-frame-assumed",
+                "feature.hem-form-assumed",
                 "feature.base-flange-side-assumed",
                 "feature.scope-unprojected",
                 "feature.point-direction-inputs-unrepresented",
