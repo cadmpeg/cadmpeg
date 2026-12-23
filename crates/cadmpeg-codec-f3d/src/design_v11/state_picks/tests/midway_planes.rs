@@ -7,7 +7,7 @@ use crate::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_ir::design::construction::kinds::Plane;
 use cadmpeg_ir::design::construction::{Construction, InputReference};
 use cadmpeg_ir::design::ops::datum::DatumElement;
-use cadmpeg_ir::design::selection::{Members, Ordered, Picked};
+use cadmpeg_ir::design::selection::{DefinitionRef, Members, Ordered, PickContext, Picked};
 use cadmpeg_ir::geometry::{
     analytic::PlaneSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
@@ -212,7 +212,7 @@ fn edited_losses(
     }
     (edits.records)(&mut records);
     (edits.ir)(&mut ir);
-    let batch = batch_losses(ir.clone(), &records, &definition, losses.clone());
+    let batch = batch_walk(ir.clone(), &records, &definition, losses.clone());
     resolve(
         &mut ir,
         &records,
@@ -226,20 +226,21 @@ fn edited_losses(
         &mut losses,
     )
     .unwrap();
-    if let Some(batch) = batch {
-        assert_eq!(batch, losses);
+    if let Some((batch_ir, batch_losses)) = batch {
+        assert_eq!(batch_losses, losses);
+        assert_eq!(batch_ir.design.features, ir.design.features);
     }
     losses
 }
 
-/// The losses of the walk of `definition` in a batch with a scope that holds
+/// The document and the losses of the walk of `definition` in a batch with a scope that holds
 /// no feature. `None` where no helper thread is free for a batch.
-fn batch_losses(
+fn batch_walk(
     mut ir: CadIr,
     records: &Records,
     definition: &ProductDefinitionId,
     mut losses: Vec<LossNote>,
-) -> Option<Vec<LossNote>> {
+) -> Option<(CadIr, Vec<LossNote>)> {
     use super::super::{
         apply_scope_outcome, walk_batch_with_base, ScopePickRequest, SharedBaseGeometry,
     };
@@ -268,12 +269,11 @@ fn batch_losses(
             &mut losses,
         );
     }
-    Some(losses)
+    Some((ir, losses))
 }
 
 #[test]
 fn a_plane_midway_between_its_two_faces_has_checked_roles() {
-    let half = 0.5_f64.sqrt();
     for (label, faces, solved) in [
         (
             "parallel faces",
@@ -290,14 +290,6 @@ fn a_plane_midway_between_its_two_faces_has_checked_roles() {
                 (8, Some(([10.0, 0.0, 0.0], [-1.0, 0.0, 0.0]))),
             ],
             ([5.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
-        ),
-        (
-            "faces that meet at a right angle",
-            [
-                (7, Some(([0.0, 0.0, 0.0], X))),
-                (8, Some(([0.0, 0.0, 0.0], Y))),
-            ],
-            ([0.0, 0.0, 6.0], [half, -half, 0.0]),
         ),
     ] {
         assert_eq!(
@@ -421,6 +413,17 @@ fn a_plane_without_two_plain_picks_and_a_solved_frame_keeps_unchecked_roles() {
         );
     })));
     assert!(!plane(&|plane| *picks(plane) = Picks::Unread));
+    assert!(!plane(&|plane| replace_picks(plane, &|picks| {
+        picks[0].target = PickTarget::SketchEntity(
+            cadmpeg_ir::design::ids::SketchEntityId::mint("f3d:model:sketch-entity#1").unwrap(),
+        );
+    })));
+    assert!(!plane(&|plane| replace_picks(plane, &|picks| {
+        picks[0].context = Some(PickContext::Definition(DefinitionRef {
+            definition: ProductDefinitionId::mint("f3d:model:product-definition#1").unwrap(),
+            configuration: None,
+        }));
+    })));
     for resolved in [
         EntityRef::Edge(EdgeId::mint("f3d:brep:entity#1").unwrap()),
         EntityRef::Vertex(VertexId::mint("f3d:brep:entity#1").unwrap()),
@@ -560,6 +563,41 @@ fn a_slot_of_two_faces_in_the_input_states_proves_nothing() {
 }
 
 #[test]
+fn a_candidate_that_one_input_state_does_not_hold_proves_nothing() {
+    let faces = [
+        (7, Some(([0.0, 0.0, 0.0], X))),
+        (8, Some(([10.0, 0.0, 0.0], X))),
+    ];
+    for (dropped, kept) in [(false, 1), (true, 2)] {
+        let losses = edited_losses(
+            "midway",
+            &faces,
+            (&[7], &[8]),
+            ([5.0, 0.0, 0.0], X),
+            [true; 2],
+            1,
+            &Edits {
+                ir: &|ir| {
+                    let mut state = ir.design.evaluations[0].clone();
+                    state.id = EvaluationId::mint("f3d:eval:evaluation#second").unwrap();
+                    if dropped {
+                        let faces = &mut state.content.as_mut().unwrap().delta.records.faces;
+                        faces.remove(0);
+                    }
+                    ir.design.evaluations.push(state);
+                },
+                ..Edits::default()
+            },
+        );
+        assert_eq!(
+            count(&losses, F3dLossCode::WorkPlaneInputRolesUnchecked),
+            kept,
+            "{dropped}"
+        );
+    }
+}
+
+#[test]
 fn a_record_with_another_operand_proves_nothing() {
     let proven = |edit: &dyn Fn(&mut Records)| {
         proven_with(&Edits {
@@ -575,7 +613,12 @@ fn a_record_with_another_operand_proves_nothing() {
     assert!(proven(&|records| {
         records.design_body_recipe_operands.push(body(Some(7)));
     }));
-    let others: [(&str, &dyn Fn(&mut Records)); 7] = [
+    let others: [(&str, &dyn Fn(&mut Records)); 8] = [
+        ("operand group", &|records| {
+            records
+                .design_construction_operand_groups
+                .push(group(0, 100, &[101], DesignOperandRole::BODIES_A));
+        }),
         ("body", &|records| {
             records.design_body_recipe_operands.push(body(None));
         }),
@@ -757,7 +800,15 @@ fn a_plane_that_its_two_picks_do_not_prove_keeps_unchecked_roles() {
     let second = (8, Some(([10.0, 0.0, 0.0], X)));
     let middle = ([5.0, 0.0, 0.0], X);
     let pair: (&[i64], &[i64]) = (&[7], &[8]);
+    let half = 0.5_f64.sqrt();
     for (label, relation, faces, picks, solved) in [
+        (
+            "a bisecting plane of faces that meet",
+            "midway",
+            vec![first, (8, Some(([0.0, 0.0, 0.0], Y)))],
+            pair,
+            ([0.0, 0.0, 6.0], [half, -half, 0.0]),
+        ),
         (
             "another relation",
             "coincident",

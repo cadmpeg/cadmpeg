@@ -83,10 +83,11 @@ fn compact_angle_planes_turn_about_their_sketch_lines(decoded: &DecodeResult) {
             "{reference:?}"
         );
     }
-    assert!(!decoded.report().losses.iter().any(|loss| {
+    let assumed = decoded.report().losses.iter().filter(|loss| {
         loss.code == crate::loss::F3dLossCode::WorkPlaneInputRolesUnchecked.kind()
-            && loss.message.contains("refType 3")
-    }));
+            && loss.message.contains("which is assumed (open item DR-12)")
+    });
+    assert_eq!(assumed.count(), expected.len());
 }
 
 fn controller_manifest_feature_families_and_closed_bodies(decoded: &DecodeResult) {

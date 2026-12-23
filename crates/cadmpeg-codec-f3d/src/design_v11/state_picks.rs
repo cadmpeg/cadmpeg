@@ -1593,8 +1593,8 @@ struct OperandSlots<'a> {
     /// Every vertex-recipe operand record.
     vertex_operands: HashSet<OperandKey<'a>>,
     /// Every edge, entity-selection, or vertex operand record, every body
-    /// operand record that does not name only a face, and every record of
-    /// several face operands.
+    /// operand record that does not name only a face, every record of several
+    /// face operands, and every member of an operand group.
     other_operands: HashSet<OperandKey<'a>>,
     /// Resolved sketch derivation recipe or body sources keyed by `(stream, sketch_ref, member_record)`.
     sketch_derivations: HashMap<OperandKey<'a>, DerivationSlot<'a>>,
@@ -2134,12 +2134,23 @@ impl<'a> OperandSlots<'a> {
             .filter(|&(id, scope, record)| {
                 !face_records.insert((native_stream(id), scope, record))
             });
+        let member_keys = records
+            .design_construction_operand_groups
+            .iter()
+            .flat_map(|group| {
+                let scope = group.scope_record_index;
+                group
+                    .members()
+                    .iter()
+                    .map(move |member| (&group.id, scope, member.value))
+            });
         let other_operands = edge_keys
             .chain(edge_identity_keys)
             .chain(entity_keys)
             .chain(vertex_keys)
             .chain(body_keys)
             .chain(face_keys)
+            .chain(member_keys)
             .filter_map(|(id, scope, record)| Some((native_stream(id)?, scope, record)))
             .collect();
 
@@ -5573,14 +5584,14 @@ impl FeatureWalker<'_, '_> {
     /// What proves each of the two inputs of `plane`, where its solved frame
     /// lies midway between them: the faces that each pick of its one `Midway`
     /// input selects in the input state lie in one plane, the planes of the two
-    /// picks differ, and each is the mirror image of the other in the solved
-    /// plane, within the document tolerances.
+    /// picks are parallel and differ, and each is the mirror image of the other
+    /// in the solved plane, within the document tolerances.
     fn midway(
         &self,
         plane: &Construction<cadmpeg_ir::design::construction::kinds::Plane>,
     ) -> Option<[FaceBasis; 2]> {
         use cadmpeg_ir::design::construction::{InputReference, Relation, Subject};
-        use cadmpeg_ir::math::Vector3;
+        use cadmpeg_ir::math::{portable::Portable, Vector3};
 
         let (Some(solved), [input]) = (&plane.resolved, plane.inputs.as_slice()) else {
             return None;
@@ -5601,6 +5612,9 @@ impl FeatureWalker<'_, '_> {
         let stored = self.states.anchored_states(self.feature, &selection.at);
         let (first, first_basis) = self.selected_plane(&stored, first)?;
         let (second, second_basis) = self.selected_plane(&stored, second)?;
+        if first.1.cross(second.1).norm() > self.angular_tolerance.portable_sin() {
+            return None;
+        }
         let (origin, normal) = (solved.origin.get(), Vector3::from(solved.normal));
         let to_first = Vector3::new(
             first.0.x - origin.x,

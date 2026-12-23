@@ -278,7 +278,7 @@ fn line() -> EntityDefinition<Planar> {
 #[test]
 fn a_compact_angle_plane_turns_the_reference_normal_of_its_sketch_line() {
     const EPS: f64 = 1e-9;
-    let (sin60, cos60) = (0.75_f64.sqrt(), 0.5);
+    let (sin60, cos60, half) = (0.75_f64.sqrt(), 0.5, 0.5_f64.sqrt());
     for (label, along, sketch_y, degrees, normal, reference) in [
         (
             "x axis, from +z",
@@ -304,6 +304,22 @@ fn a_compact_angle_plane_turns_the_reference_normal_of_its_sketch_line() {
             [-cos60, sin60, 0.0],
             [0.0, 1.0, 0.0],
         ),
+        (
+            "-x axis, from +z",
+            [-1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            30.0,
+            [0.0, cos60, sin60],
+            [0.0, 0.0, 1.0],
+        ),
+        (
+            "a skew line, from +z without its part along the line",
+            [half, 0.0, half],
+            [half, 0.0, -half],
+            30.0,
+            [-half * sin60, -cos60, half * sin60],
+            [-half, 0.0, half],
+        ),
     ] {
         let at = [
             START[0] + 20.0 * along[0],
@@ -319,7 +335,11 @@ fn a_compact_angle_plane_turns_the_reference_normal_of_its_sketch_line() {
             CURVE,
         ));
         assert!(matches!(axis, PickTarget::SketchEntity(_)), "{label}");
-        assert!(unchecked.is_none(), "{label}: {unchecked:?}");
+        let note = unchecked.expect(label);
+        assert!(
+            note.contains("which is assumed (open item DR-12)"),
+            "{note}"
+        );
         let (origin, measured) = parent.expect(label);
         assert!(
             (measured - vector(reference)).norm() < EPS,
@@ -397,66 +417,6 @@ fn a_compact_angle_plane_without_a_sketch_line_is_not_checked() {
 }
 
 #[test]
-fn a_line_in_another_direction_at_a_nonzero_angle_states_its_parent_with_an_assumption() {
-    let half = 0.5_f64.sqrt();
-    let (sin30, cos30) = (0.5, 0.75_f64.sqrt());
-    for (along, sketch_y, normal, reference) in [
-        (
-            [half, 0.0, half],
-            [half, 0.0, -half],
-            [-half * cos30, -sin30, half * cos30],
-            [-half, 0.0, half],
-        ),
-        (
-            [-1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, sin30, cos30],
-            [0.0, 0.0, 1.0],
-        ),
-    ] {
-        let (axis, parent, unchecked) = read_back(compact_plane(
-            along,
-            sketch_y,
-            30.0_f64.to_radians(),
-            (normal, START),
-            line(),
-            CURVE,
-        ));
-        assert!(matches!(axis, PickTarget::SketchEntity(_)));
-        let (_, measured) = parent.expect("a parent");
-        assert!((measured - vector(reference)).norm() < 1e-9, "{measured:?}");
-        let note = unchecked.expect("an assumed turn");
-        assert!(note.contains("open item DR-12"), "{note}");
-    }
-}
-
-#[test]
-fn the_turn_is_specified_about_x_and_z_and_for_the_axes_at_the_zero_angle() {
-    for (axis, turned) in [
-        ([1.0, 0.0, 0.0], true),
-        ([0.0, 1.0, 0.0], false),
-        ([0.0, 0.0, 1.0], true),
-    ] {
-        let line = vector(axis);
-        for (line, angle, specified) in [
-            (line, 1.0, turned),
-            (line, 0.0, true),
-            (line.scale(-1.0), 1.0, false),
-            (line.scale(-1.0), 0.0, true),
-        ] {
-            assert_eq!(
-                super::super::line_turn_specified(line, angle, 1e-3),
-                specified,
-                "{line:?} {angle}"
-            );
-        }
-    }
-    let half = 0.5_f64.sqrt();
-    let skew = Vector3::new(half, 0.0, half);
-    assert!(!super::super::line_turn_specified(skew, 0.0, 1e-3));
-}
-
-#[test]
 fn a_line_within_the_angular_tolerance_of_z_is_measured_from_y() {
     const SIN: f64 = 1e-3;
     for (sin, from_y) in [(0.5 * SIN, true), (2.0 * SIN, false)] {
@@ -464,7 +424,6 @@ fn a_line_within_the_angular_tolerance_of_z_is_measured_from_y() {
         let normal = super::super::line_reference_normal(line, SIN).unwrap();
         assert_eq!(normal.y.abs() > 0.5, from_y, "{sin}");
         assert!(normal.dot(line).abs() < 1e-9);
-        assert_eq!(super::super::line_turn_specified(line, 1.0, SIN), from_y);
     }
 }
 
@@ -488,7 +447,7 @@ fn a_defined_line_is_read_from_its_solved_value() {
         CURVE,
     ));
     assert!(parent.is_some());
-    assert!(unchecked.is_none(), "{unchecked:?}");
+    assert!(unchecked.expect("an assumed turn").contains("DR-12"));
 }
 
 #[test]

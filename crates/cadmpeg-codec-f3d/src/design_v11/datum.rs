@@ -732,7 +732,7 @@ fn plane_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static st
             .collect()
     };
     let unchecked = if ref_type == MIDPLANE_REF_TYPE {
-        "no check of the faces that its inputs select in its input state proves those roles against its solved frame"
+        "no check of the faces that its inputs select in its input state proves those roles against its solved frame: a face is not read, the two faces are not parallel, or the frame is not midway between them"
     } else {
         "it does not resolve the inputs to check those roles against its solved frame"
     };
@@ -839,31 +839,14 @@ fn line_angle_parent(
     })
 }
 
-/// Whether the turn of a compact angle plane about a line of unit direction
-/// `line` by `angle` is specified: the line runs along +x or +z, or the angle
-/// is zero and the line is parallel to x, y, or z.
-fn line_turn_specified(line: cadmpeg_ir::math::Vector3, angle: f64, sin_angular: f64) -> bool {
-    use cadmpeg_ir::math::Vector3;
-    let zero = angle.abs() <= sin_angular;
-    [
-        (Vector3::new(1.0, 0.0, 0.0), true),
-        (Vector3::new(0.0, 1.0, 0.0), false),
-        (Vector3::new(0.0, 0.0, 1.0), true),
-    ]
-    .into_iter()
-    .any(|(axis, turned)| {
-        line.cross(axis).norm() <= sin_angular && (zero || turned && line.dot(axis) > 0.0)
-    })
-}
-
 /// The inputs of a work plane whose placement has `refType` 3 and whose
 /// reference table holds the `RotateAngle` owner, one persistent selection,
 /// and the placement: the selection is the `Coincident` axis, and the plane
 /// has an `Angle` relation with the `RotateAngle` parameter. Where the
 /// selection names a sketch line and `line_angle_parent` proves the turn, the
-/// `Angle` relation has the plane it is measured from as a witness, with an
-/// unchecked note where `line_turn_specified` does not hold; otherwise that
-/// parent is unread and an unchecked note says why. `None` for another
+/// `Angle` relation has the plane it is measured from as a witness, and an
+/// unchecked note names the assumed turn; otherwise that parent is unread and
+/// the note says why. `None` for another
 /// `refType`, reference table, or no unique placement; otherwise why the
 /// inputs are not read.
 fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static str>> {
@@ -930,17 +913,8 @@ fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReadin
             .as_ref()
             .and_then(|target| source.read.sketch_line(target));
         let parent = line.and_then(|line| line_angle_parent(source, line, value));
-        let sin_angular = {
-            use cadmpeg_ir::math::portable::Portable;
-            source.read.tolerances.angular.get().portable_sin()
-        };
         let unchecked = match (&line, &parent) {
-            (Some((_, direction)), Some(_))
-                if !line_turn_specified(*direction, value, sin_angular) =>
-            {
-                Some("the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, the sketch line taken as the axis, and no parent-plane selection; its solved frame agrees with the turn that f3d.md §3.1 states, which is assumed for a line of this direction at this angle (open item DR-12)".to_owned())
-            }
-            (_, Some(_)) => None,
+            (_, Some(_)) => Some("the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, the sketch line taken as the axis, and no parent-plane selection; its solved frame agrees with the turn about that line from the reference normal that f3d.md §3.1 states, which is assumed (open item DR-12)".to_owned()),
             (Some(_), None) => Some("the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, the sketch line taken as the axis, and no parent-plane selection, and its solved frame is not the plane of that line at the RotateAngle value to the reference normal that f3d.md §3.1 states, so the parent remains unread".to_owned()),
             (None, None) => Some("the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, taken as the axis, and no parent-plane selection, and the decoder reads no planar sketch line with a solved sketch plane from that selection, so the parent remains unread and the relation is not checked against the solved frame".to_owned()),
         };
