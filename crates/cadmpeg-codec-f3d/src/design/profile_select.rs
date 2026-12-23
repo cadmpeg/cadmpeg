@@ -1463,7 +1463,12 @@ fn bind_one_extrude_profile_selection_indexed(
                     crate::design::profiles::SketchProfileRegion::Loops { .. } => false,
                 })
             }
-            (ProfileRef::Planar(PlanarProfileRef::Native(_)), _) => true,
+            (
+                ProfileRef::Planar(
+                    PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. },
+                ),
+                _,
+            ) => true,
             _ => false,
         };
         if needs_cap {

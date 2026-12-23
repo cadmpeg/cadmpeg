@@ -123,6 +123,11 @@ Save a document with one feature suppressed, move the rollback position, then sa
 
 **Known.** Set kind `1` is a constant radius and set kind `2` is a variable radius (§7.3). A corner round with unequal radii holds one set of kind `1` for each edge.
 
+The short dimension forms in §7.1 supply constant radii and finite
+extrusion depths. A radius slot
+that names another value class is not covered by those forms. The meaning
+of that slot requires an independent check before the decoder can read it.
+
 **Need.** A round with a conic or G2 blend shape and a round with a setback, each with a copy that differs in one value, saved from the Solid Edge user interface.
 
 ### DR-1281. Side value 6
@@ -459,27 +464,24 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 ### DR-4247. Material side of an open profile
 
 **Question.** Which direction do left and right refer to for an open profile?
-Is the selected side the removed material of a cutout and the added material
-of a protrusion? With separate chains in one profile, do the selected regions
-intersect? Which direction applies when a chain contains arcs, or members
-whose stored directions or list order do not connect head to tail? What does
-an empty profile-side reference select for an open protrusion?
+Does the member with the lowest object key set the walk, and does a member that
+joins its stored start reverse the walk? Does the same walk apply to arcs and
+splines? Is the selected side the removed material of a cutout and the added
+material of a protrusion? With separate chains in one profile, which material
+region does the side select? What does an empty profile-side reference select
+for an open protrusion?
 
 **Known.** The slot, its class and its values are in section 6.2. A closed
-profile needs no material side. The decoder assumes the stored start to end of
-line members for chains that connect head to tail in member-list order, and
-charges `feature.open-profile-side-assumed`. It leaves other open profiles
-without a side and charges `feature.open-profile-side-unread` with the reason.
+profile needs no material side. The decoder assumes the walk rules of section
+6.2, expresses the side along the first written member and charges
+`feature.open-profile-side-assumed`. For several chains that agree it charges
+the code a second time. It states no side for chains that disagree.
 
 **Need.** Save a body with an open line cutout and a copy with only the
-material side changed. Repeat with an arc, a connected line and arc, two
-separate chains, reversed member direction, reversed member order and
-reversed profile normal.
-Compare arc endpoints with cylindrical trimmed walls and establish the
-traversal direction about the profile normal. For chains that require
-member reversal, compare profile, group and constraint order and orientation
-fields. Require one direction rule that explains every matched trimmed
-wall. A plane or cylinder carrier alone does not prove a wall match.
-Save an open protrusion with an empty side reference and a copy with an
-explicit side. Compare the side reference, dependent records and trimmed
-walls to establish the meaning of the empty reference.
+material side changed. Repeat with an arc, a connected line and arc, a spline,
+reversed member direction, reversed member order, reversed profile normal and
+an open protrusion. Compare the trimmed walls with the walk. Repeat with two
+separate open chains in matching and in opposing directions, and compare the
+selected material regions. Save an open protrusion with an empty side reference
+and a copy with an explicit side. Compare the side reference, dependent records
+and trimmed walls.

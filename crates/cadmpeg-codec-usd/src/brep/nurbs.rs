@@ -472,10 +472,7 @@ fn remove_knot(
     if removed == 0 {
         return Some(0);
     }
-    for index in last + 1..knots.len() {
-        knots[index - removed] = knots[index];
-    }
-    knots.truncate(knots.len() - removed);
+    knots.drain(last + 1 - removed..=last);
     let fout = (2 * last - multiplicity - degree) / 2;
     let (mut i, mut j) = (fout, fout);
     for step in 1..removed {
@@ -485,11 +482,7 @@ fn remove_knot(
             j -= 1;
         }
     }
-    for index in i + 1..rows.len() {
-        rows[j] = rows[index].clone();
-        j += 1;
-    }
-    rows.truncate(j);
+    rows.drain(j..=i);
     Some(removed)
 }
 

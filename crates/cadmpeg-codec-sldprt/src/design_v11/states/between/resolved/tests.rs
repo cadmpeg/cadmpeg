@@ -456,6 +456,100 @@ fn the_faces_at_its_ends_tell_an_edge_from_the_others_between_its_faces() {
     assert_eq!(edge(&[2, 4]), None);
 }
 
+/// A fillet of edge 4 of the cube, from corner 4 at the left to corner 5 at
+/// the right, whose radii start at the vertex that `start` picks.
+fn variable_fillet(start: &Value) -> FeatureOperation {
+    let station = |fraction: f64, radius: f64| {
+        json!({
+            "at": {"kind": "parameter", "value": {
+                "along": {"kind": "chain"},
+                "fraction": {"kind": "literal", "value": fraction}
+            }},
+            "value": {"kind": "literal", "value": radius}
+        })
+    };
+    let size = json!({"kind": "variable", "value": {
+        "points": [station(0.0, 2.0), station(1.0, 5.0)],
+        "chain_start": start
+    }});
+    operation(
+        "fillet",
+        json!({
+            "sets": [{
+                "kind": "edges",
+                "edges": picks(&[3, 2, 4, 6]),
+                "section": {"size": size},
+                "hold": [null, null]
+            }],
+            "controls": controls()
+        }),
+    )
+}
+
+/// The position of the vertex that the chain start `start` resolves to in
+/// `state`, and the fields that are derived.
+fn chain_start(start: &Value, state: &HeldState) -> (Option<[f64; 3]>, Vec<String>) {
+    let (operation, derived) = resolved(&variable_fillet(start), state).unwrap();
+    let value = json::to_value(operation).unwrap();
+    let start = &value["value"]["sets"][0]["section"]["size"]["value"]["chain_start"];
+    let position = start["picks"]["value"][0].get("resolved").map(|entities| {
+        assert_eq!(entities.as_array().unwrap().len(), 1);
+        assert_eq!(entities[0]["kind"], "vertex");
+        let vertices = &state.records.vertices;
+        let vertex = vertices
+            .iter()
+            .find(|vertex| entities[0]["value"] == vertex.id.as_str())
+            .unwrap();
+        let points = &state.records.points;
+        let point = points.iter().find(|point| point.id == vertex.point);
+        let position = point.unwrap().position().get();
+        [position.x, position.y, position.z]
+    });
+    (position, derived.into_iter().map(String::from).collect())
+}
+
+#[test]
+fn a_chain_start_is_the_end_of_its_edge_at_the_face_it_names() {
+    let state = cube(&FACES);
+    let edge = "definition.operation.value.sets.0.edges.picks.value.0.resolved";
+    let start =
+        "definition.operation.value.sets.0.section.size.value.chain_start.picks.value.0.resolved";
+    for (faces, position) in [
+        ([3, 2, 4], [10.0, 0.0, 10.0]),
+        ([2, 3, 4], [10.0, 0.0, 10.0]),
+        ([3, 2, 6], [0.0, 0.0, 10.0]),
+    ] {
+        assert_eq!(
+            chain_start(&picks(&faces), &state),
+            (Some(position), vec![edge.to_owned(), start.to_owned()])
+        );
+    }
+}
+
+#[test]
+fn a_chain_start_that_names_no_one_vertex_stays_unresolved() {
+    let state = cube(&FACES);
+    let text = json!({"at": {"kind": "input"}, "picks": {"kind": "named", "value": [{
+        "target": {"kind": "native", "value": {}},
+        "native": {"codec": "sldprt", "value": {"kind": "text", "value": "a vertex"}}
+    }]}});
+    // The bottom and the back meet no end of the edge, the top meets both,
+    // and list 9 names no face.
+    for start in [
+        picks(&[3, 2, 1]),
+        picks(&[3, 2, 5]),
+        picks(&[3, 2, 2]),
+        picks(&[3, 2, 9]),
+        picks(&[3, 2]),
+        picks(&[3, 2, 4, 6]),
+        text,
+    ] {
+        let (position, derived) = chain_start(&start, &state);
+        assert_eq!(position, None);
+        assert_eq!(derived.len(), 1);
+    }
+}
+
 #[test]
 fn every_operand_resolves_and_its_path_names_it() {
     let one = || picks(&[3, 2, 4, 6]);

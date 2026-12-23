@@ -5,6 +5,7 @@ use super::component_paths::{
     is_dissected_profile_feature, is_profile_feature_object,
 };
 use super::extrusion_start::WalkedStartTags;
+use super::feature_sources::FeatureIndex;
 use super::is_class_token;
 use super::parameters::value_only_scalar_offset;
 use super::scalars::FeatureObjectNames;
@@ -13,9 +14,10 @@ use super::selections::{
     compact_mixed_component_at, compact_mixed_component_path, compact_profile_general_curve_ref_at,
     component_profile_source_at, component_reference_curve_path_at,
     declared_general_curve_profile_prefix, identified_section_prefix_at,
-    is_component_vector_selector, is_component_vector_selector_for_role, sweep_section_source_at,
-    COMPACT_EDGE_VECTOR_MARKER,
+    is_component_vector_selector, is_component_vector_selector_for_role, section_profile_source_at,
+    sweep_section_source_at, COMPACT_EDGE_VECTOR_MARKER,
 };
+use crate::carchive::reader::{ForeignEntity, WalkedEndSpec, WalkedEndTarget};
 use crate::carchive::rules::endspec::{up_to_vertex_handle_tail, POINT_BYTES};
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::layout::extrusion_end_spec_header as end_spec;
@@ -57,8 +59,18 @@ pub(crate) enum Termination {
         reference: FaceReference,
         /// The surface selection that holds the face.
         selection: Option<String>,
+        /// The face that the archive walk read: a face of another document, or a face that the compact
+        /// scan does not reach.
+        walked: Option<WalkedFace>,
         identity: String,
     },
+}
+
+/// A face by the `FACE_ID_2001` list of its reference: a face of this part, or of `foreign`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WalkedFace {
+    pub(crate) list: Vec<u32>,
+    pub(crate) foreign: Option<ForeignEntity>,
 }
 
 /// A lane reference with its fallback or a resolved consensus reference.
@@ -249,26 +261,26 @@ pub(crate) struct StartOffset {
     pub(crate) span: Option<[f64; 3]>,
 }
 
-/// The end specs whose reversal word is `1`, by extrusion record id.
+/// The end specs whose reversal word is `1`, by extrusion record id. `walked` holds the end specs
+/// of the lane walks.
 pub(crate) fn reversed_end_specs(
     ctx: &DecodeContext<'_>,
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    walked: &WalkedStartTags,
 ) -> Result<HashMap<String, Vec<EndSpecAnchor>>, cadmpeg_core::CodecError> {
-    Ok(
-        end_specs(ctx, histories, lanes, &WalkedStartTags::default())?
-            .anchors
-            .into_iter()
-            .map(|(record, anchors)| {
-                let reversed = anchors
-                    .into_iter()
-                    .flatten()
-                    .filter(|anchor| anchor.reversed)
-                    .collect();
-                (record, reversed)
-            })
-            .collect(),
-    )
+    Ok(end_specs(ctx, histories, lanes, walked)?
+        .anchors
+        .into_iter()
+        .map(|(record, anchors)| {
+            let reversed = anchors
+                .into_iter()
+                .flatten()
+                .filter(|anchor| anchor.reversed)
+                .collect();
+            (record, reversed)
+        })
+        .collect())
 }
 
 /// What the end specs of an extrusion state in every lane that holds it.
@@ -749,6 +761,17 @@ fn end_specs(
                     }
                 }
             }
+            let mut ends = walked
+                .ends(&lane.id)
+                .iter()
+                .filter(|walked| (start..end).contains(&walked.kind_at));
+            if let (Some(walked), None) = (ends.next(), ends.next()) {
+                if candidates.is_empty() {
+                    candidates.extend(walked_end(lane, feature_id, lane_key, lane_index, walked));
+                } else if let [(vote, ..)] = candidates.as_mut_slice() {
+                    foreign_face(vote, lane_key, walked);
+                }
+            }
             let grouped = (grouped_blind.get(feature_id.as_str()) == Some(&1)).then_some((
                 Termination::Blind { depth_m: None },
                 None,
@@ -886,7 +909,10 @@ fn layout_depth_dimension_travel(
 /// The start point, the end point and the direction that a length dimension
 /// writes after its value at `value`, in model coordinates, where its point
 /// frame is written.
-fn dimension_points(payload: &[u8], value: usize) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
+pub(super) fn dimension_points(
+    payload: &[u8],
+    value: usize,
+) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
     [DEPTH_DIMENSION_TRAVEL, DEPTH_DIMENSION_TRAVEL_EXTRA_ZERO]
         .iter()
         .find_map(|layout| layout_dimension_points(payload, value, layout))
@@ -1057,7 +1083,7 @@ fn compact_termination_face_vote(
     lane_key: &str,
     offset: usize,
 ) -> Termination {
-    let reference = format!("sldprt:feature-input:single-face-ref:{lane_key}:{offset}");
+    let reference = single_face_reference(lane_key, offset);
     let selection = lane.surface_selections.iter().find(|selection| {
         selection.feature_ref == feature_ref
             && usize::try_from(selection.offset).ok() == Some(offset)
@@ -1093,6 +1119,7 @@ fn compact_termination_face_vote(
             canonical: canonical_reference,
         },
         selection: selection.map(|selection| selection.id.clone()),
+        walked: None,
         identity,
     }
 }
@@ -1289,7 +1316,7 @@ pub(crate) fn enrich_history_sweep_profiles(
                 .iter()
                 .filter_map(|(_, prefix)| *prefix)
                 .filter(|prefix| {
-                    component_profile_source_at(&lane.native_payload[..end], *prefix).is_some()
+                    section_profile_source_at(&lane.native_payload[..end], *prefix).is_some()
                 })
                 .collect::<Vec<_>>();
             let mut profile_offset = None;
@@ -1555,7 +1582,7 @@ pub(crate) struct CombinePath {
 pub(crate) fn combine_path(
     path: &str,
     consumer: &crate::records::Feature,
-    histories: &[crate::records::FeatureHistory],
+    features: &FeatureIndex<'_>,
     lanes: &[FeatureInputLane],
 ) -> Option<CombinePath> {
     let (prefix, offset) = path.rsplit_once(':')?;
@@ -1568,27 +1595,20 @@ pub(crate) fn combine_path(
             == lane_key
     })?;
     let components = compact_body_component_path_at(&lane.native_payload, offset)?;
-    let records = histories
-        .iter()
-        .flat_map(|history| &history.features)
-        .collect::<Vec<_>>();
-    let producer = component_path_terminal_feature(&components, records.iter().copied())?;
+    let producer = component_path_terminal_feature(&components, features)?;
     let precedes = |native: &str| {
-        records
-            .iter()
-            .copied()
-            .find(|record| record.id == native)
-            .is_some_and(|record| component_feature_precedes(record.into(), consumer.into()))
+        features
+            .first_by_id(native)
+            .is_some_and(|record| component_feature_precedes(record, consumer.into()))
     };
     if !precedes(&producer) {
         return None;
     }
     let mut dependencies = Vec::new();
     for component in &components {
-        if let Some(record) = component_path_terminal_feature(
-            std::slice::from_ref(component),
-            records.iter().copied(),
-        ) {
+        if let Some(record) =
+            component_path_terminal_feature(std::slice::from_ref(component), features)
+        {
             if precedes(&record) && !dependencies.contains(&record) {
                 dependencies.push(record);
             }
@@ -1624,6 +1644,7 @@ pub(crate) fn sweep_reference_paths(
         .iter()
         .flat_map(|history| &history.features)
         .collect::<Vec<_>>();
+    let features = FeatureIndex::new(history_features.iter().copied());
     let mut votes = HashMap::<String, Vec<Option<SweepReferencePath>>>::new();
     for lane in lanes {
         let mut classes = lane
@@ -1700,32 +1721,18 @@ pub(crate) fn sweep_reference_paths(
                         let Some(Some(components)) = candidates.pop() else {
                             return None;
                         };
-                        let mut records = Vec::new();
-                        let terminal = component_path_terminal_feature(
-                            &components,
-                            history_features.iter().copied(),
-                        );
-                        if let Some(producer) = terminal
-                            .as_deref()
-                            .and_then(|id| history_features.iter().copied().find(|f| f.id == id))
-                        {
-                            if component_feature_precedes(producer.into(), (*feature).into()) {
-                                for id in component_path_features(
-                                    &components,
-                                    history_features.iter().copied(),
-                                ) {
-                                    let Some(source) =
-                                        history_features.iter().copied().find(|f| f.id == id)
-                                    else {
-                                        continue;
-                                    };
-                                    if component_feature_precedes(source.into(), (*feature).into())
-                                    {
-                                        records.push(id);
-                                    }
-                                }
-                            }
-                        }
+                        let precedes = |id: &String| {
+                            features.first_by_id(id).is_some_and(|source| {
+                                component_feature_precedes(source, (*feature).into())
+                            })
+                        };
+                        let records = component_path_terminal_feature(&components, &features)
+                            .filter(precedes)
+                            .map(|_| component_path_features(&components, &features))
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter(precedes)
+                            .collect();
                         let native = format!(
                             "sldprt:feature-input:component-reference-curve:{lane_key}:{wrapper}"
                         );
@@ -1970,6 +1977,107 @@ fn compact_extrusion_two_direction_blind_at(payload: &[u8], offset: usize) -> Op
         return None;
     }
     compact_extrusion_second_direction_code(payload, offset)
+}
+
+/// The termination of an end spec that the archive walk read in a form that the compact scan does
+/// not know: a one-direction traversal, or an end at one face or vertex.
+fn walked_end(
+    lane: &FeatureInputLane,
+    feature_id: &str,
+    lane_key: &str,
+    lane_index: usize,
+    walked: &WalkedEndSpec,
+) -> Option<(Termination, Option<EndSpecAnchor>, Option<[f64; 3]>)> {
+    let payload = &lane.native_payload;
+    let offset = walked.header.checked_sub(end_spec::ZERO_AFTER_CLASS)?;
+    let word = |at: usize| View::u32_le_at(payload, offset + at);
+    let kind = View::u32_le_at(payload, walked.kind_at)?;
+    let one_direction = word(end_spec::DIRECTION_COUNT)? == 1;
+    let termination = match (kind, &walked.target) {
+        (1, _) if one_direction => Termination::ThroughAll,
+        (2, _) if one_direction => Termination::ThroughNext,
+        (3, Some(WalkedEndTarget::Vertex { at })) => Termination::ToVertex {
+            reference: format!("sldprt:feature-input:point-ref:{lane_key}:{at}"),
+            point: stored_vertex_point(payload, *at, walked.end),
+        },
+        (
+            4,
+            Some(WalkedEndTarget::Face {
+                marker,
+                list,
+                foreign,
+            }),
+        ) => {
+            let mut vote = compact_termination_face_vote(
+                FaceCondition::ToFace,
+                lane,
+                feature_id,
+                lane_key,
+                *marker,
+            );
+            if let (
+                Termination::Face {
+                    selection: None,
+                    walked,
+                    identity,
+                    ..
+                },
+                Some(list),
+            ) = (&mut vote, list)
+            {
+                // Each lane writes the reference at an offset of its own; the list is the face's.
+                *identity = format!("{foreign:?}:{list:?}");
+                *walked = Some(WalkedFace {
+                    list: list.clone(),
+                    foreign: foreign.clone(),
+                });
+            }
+            vote
+        }
+        _ => return None,
+    };
+    let anchor = EndSpecAnchor {
+        lane: lane_index,
+        offset,
+        reversed: word(end_spec::REVERSAL)? == 1,
+        outside: word(end_spec::BOOLEAN_WORD)? == 1,
+    };
+    Some((termination, Some(anchor), None))
+}
+
+/// Gives the face vote `vote` of the compact scan the face of another document that the archive
+/// walk read at the same reference. The surface selection of the reference holds the identity of
+/// that face, which names no face of this part.
+fn foreign_face(vote: &mut Termination, lane_key: &str, end: &WalkedEndSpec) {
+    let Some(WalkedEndTarget::Face {
+        marker,
+        list: Some(list),
+        foreign: Some(foreign),
+    }) = &end.target
+    else {
+        return;
+    };
+    let Termination::Face {
+        reference: FaceReference::Lane { reference, .. },
+        walked,
+        identity,
+        ..
+    } = vote
+    else {
+        return;
+    };
+    if *reference == single_face_reference(lane_key, *marker) {
+        *identity = format!("{:?}:{list:?}", Some(foreign));
+        *walked = Some(WalkedFace {
+            list: list.clone(),
+            foreign: Some(foreign.clone()),
+        });
+    }
+}
+
+/// The reference of the face reference whose marker stands at `marker` in the lane `lane_key`.
+fn single_face_reference(lane_key: &str, marker: usize) -> String {
+    format!("sldprt:feature-input:single-face-ref:{lane_key}:{marker}")
 }
 
 /// Mid-plane is one symmetric extent in either direction count; the stored
@@ -2527,6 +2635,9 @@ struct LegacyFacePathSearch<'a, 'b> {
     entries: Vec<FeatureInputComponentPathEntry>,
     complete: Option<Vec<FeatureInputComponentPathEntry>>,
     ambiguous: bool,
+    /// The cursor, remaining entry count and slot form of each state from
+    /// which no terminal is reachable.
+    failed: HashSet<(usize, usize, bool)>,
 }
 
 impl LegacyFacePathSearch<'_, '_> {
@@ -2554,21 +2665,27 @@ impl LegacyFacePathSearch<'_, '_> {
             })
     }
 
+    /// Collects the complete paths from `cursor`. Returns whether any path
+    /// from it reaches a terminal.
     fn visit(
         &mut self,
         cursor: usize,
         remaining: usize,
         has_path_slots: bool,
-    ) -> Result<(), cadmpeg_core::CodecError> {
+    ) -> Result<bool, cadmpeg_core::CodecError> {
         const OPERATION: &str = "decode SLDPRT legacy face component path";
         if self.ambiguous {
-            return Ok(());
+            return Ok(true);
+        }
+        let state = (cursor, remaining, has_path_slots);
+        if self.failed.contains(&state) {
+            return Ok(false);
         }
         let ctx = self.ctx;
         let _depth = ctx.enter_nested(OPERATION)?;
         if remaining == 0 {
             if !self.terminal_at(cursor) {
-                return Ok(());
+                return Ok(false);
             }
             if let Some(complete) = &self.complete {
                 if complete != &self.entries {
@@ -2579,11 +2696,12 @@ impl LegacyFacePathSearch<'_, '_> {
                 complete.extend_from_slice(&self.entries);
                 self.complete = Some(complete);
             }
-            return Ok(());
+            return Ok(true);
         }
         let Some(entry) = self.entry_at(cursor) else {
-            return Ok(());
+            return Ok(false);
         };
+        let mut reached = false;
         for with_local_id in [true, false] {
             let mut entry = entry.clone();
             let end = if with_local_id {
@@ -2612,13 +2730,16 @@ impl LegacyFacePathSearch<'_, '_> {
                         .get(next..next + gap)
                         .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
                     {
-                        self.visit(next + gap, remaining - 1, has_path_slots)?;
+                        reached |= self.visit(next + gap, remaining - 1, has_path_slots)?;
                     }
                 }
             }
             self.entries.truncate(entry_count);
         }
-        Ok(())
+        if !reached {
+            self.failed.insert(state);
+        }
+        Ok(reached)
     }
 }
 
@@ -2653,6 +2774,7 @@ fn legacy_single_face_reference_path_at(
         entries: Vec::new(),
         complete: None,
         ambiguous: false,
+        failed: HashSet::new(),
     };
     for control in [body + 44, body + 48, body + 84, body + 88] {
         let Some(prefix) = payload.get(control..control + 40) else {

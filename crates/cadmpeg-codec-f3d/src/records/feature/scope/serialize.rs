@@ -369,6 +369,7 @@ impl Serialize for DesignParameterScope {
                 "work_plane_input_selections",
                 frame.input_selections.as_ref()
             );
+            emit_opt!("work_plane_entity", frame.work_plane_entity);
         }
         emit_opt!("work_axis_construction", self.work_axis_construction());
         if let Some(frame) = self.joint_origin_frame() {

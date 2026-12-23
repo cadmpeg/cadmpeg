@@ -1899,171 +1899,139 @@ pub(super) fn inferred_point_coordinates_by_index(
             indices.insert(*index);
         }
     }
+    let mut neighbors = HashMap::<u32, Vec<(u32, f64)>>::new();
+    for &([first, second], distance) in &constraints {
+        neighbors.entry(first).or_default().push((second, distance));
+        if first != second {
+            neighbors.entry(second).or_default().push((first, distance));
+        }
+    }
     let mut domains = HashMap::new();
-    for index in indices {
-        let mut domain = Vec::new();
-        domain.extend_from_slice(&candidates);
-        domains.insert(index, domain);
+    for &index in &indices {
+        domains.insert(index, candidates.clone());
     }
-    loop {
-        let mut previous = HashMap::new();
-        for (&index, domain) in &domains {
-            let mut copied = Vec::new();
-            copied.extend_from_slice(domain);
-            previous.insert(index, copied);
-        }
-        for (index, domain) in &mut domains {
-            let mut kept = 0;
-            for read in 0..domain.len() {
-                let candidate = domain[read];
-                let mut supported = true;
-                for (endpoints, distance) in &constraints {
-                    let other = match endpoints {
-                        [left, other] if left == index => other,
-                        [other, right] if right == index => other,
-                        _ => continue,
-                    };
-                    if other == index {
-                        if !same_dimension_length(*distance, 0.0) {
-                            supported = false;
-                            break;
-                        }
-                    } else {
-                        let mut matched = false;
-                        if let Some(other_domain) = previous.get(other) {
-                            for point in other_domain {
-                                if same_dimension_length(
-                                    (candidate[0] - point[0]).hypot(candidate[1] - point[1]),
-                                    *distance,
-                                ) {
-                                    matched = true;
-                                    break;
-                                }
-                            }
-                        }
-                        if !matched {
-                            supported = false;
-                            break;
-                        }
-                    }
-                }
-                if supported {
-                    domain[kept] = candidate;
-                    kept += 1;
-                }
-            }
-            domain.truncate(kept);
-        }
-        if domains == previous {
-            break;
-        }
-    }
-    let mut result = HashMap::new();
-    for (&index, domain) in &domains {
-        let [point] = domain.as_slice() else {
+    let mut queued = indices.clone();
+    let mut pending = Vec::new();
+    pending.extend(indices);
+    while let Some(index) = pending.pop() {
+        queued.remove(&index);
+        let Some(mut domain) = domains.remove(&index) else {
             continue;
         };
-        if !point_distance_component_has_solution(ctx, index, &domains, &constraints)? {
+        let constraints = neighbors.get(&index).map_or(&[][..], Vec::as_slice);
+        let before = domain.len();
+        domain.retain(|candidate| {
+            constraints.iter().all(|(other, distance)| {
+                if *other == index {
+                    return same_dimension_length(*distance, 0.0);
+                }
+                domains.get(other).is_some_and(|points| {
+                    points
+                        .iter()
+                        .any(|point| points_at_distance(*candidate, *point, *distance))
+                })
+            })
+        });
+        if domain.len() != before {
+            for (other, _) in constraints {
+                if *other != index && queued.insert(*other) {
+                    pending.push(*other);
+                }
+            }
+        }
+        domains.insert(index, domain);
+    }
+    let mut result = HashMap::new();
+    let mut visited = HashSet::new();
+    for &seed in domains.keys() {
+        if visited.contains(&seed) {
             continue;
         }
-        result.insert(index, *point);
+        let component = point_distance_component(seed, &neighbors);
+        visited.extend(component.iter().copied());
+        let mut solved = Vec::new();
+        for index in &component {
+            if let Some([point]) = domains.get(index).map(Vec::as_slice) {
+                solved.push((*index, *point));
+            }
+        }
+        if !solved.is_empty()
+            && point_distance_component_has_solution(ctx, component, &domains, &neighbors)?
+        {
+            result.extend(solved);
+        }
     }
     Ok(result)
 }
 
-fn point_distance_component_has_solution(
-    ctx: &DecodeContext<'_>,
-    seed: u32,
-    domains: &HashMap<u32, Vec<[f64; 2]>>,
-    constraints: &[([u32; 2], f64)],
-) -> Result<bool, CodecError> {
-    let mut component = HashSet::new();
-    component.insert(seed);
-    let mut pending = Vec::new();
-    pending.push(seed);
-    while let Some(index) = pending.pop() {
-        for (endpoints, _) in constraints {
-            if !endpoints.contains(&index) {
-                continue;
-            }
-            for endpoint in endpoints {
-                if component.insert(*endpoint) {
-                    pending.push(*endpoint);
-                }
+fn points_at_distance(first: [f64; 2], second: [f64; 2], distance: f64) -> bool {
+    same_dimension_length((first[0] - second[0]).hypot(first[1] - second[1]), distance)
+}
+
+/// The indices that distance constraints join to `seed`, with `seed`.
+fn point_distance_component(seed: u32, neighbors: &HashMap<u32, Vec<(u32, f64)>>) -> Vec<u32> {
+    let mut reached = HashSet::new();
+    reached.insert(seed);
+    let mut component = Vec::new();
+    component.push(seed);
+    let mut next = 0;
+    while let Some(index) = component.get(next).copied() {
+        next += 1;
+        for (other, _) in neighbors.get(&index).into_iter().flatten() {
+            if reached.insert(*other) {
+                component.push(*other);
             }
         }
     }
-    let mut unassigned = Vec::new();
-    unassigned.extend(component);
+    component
+}
+
+fn point_distance_component_has_solution(
+    ctx: &DecodeContext<'_>,
+    mut unassigned: Vec<u32>,
+    domains: &HashMap<u32, Vec<[f64; 2]>>,
+    neighbors: &HashMap<u32, Vec<(u32, f64)>>,
+) -> Result<bool, CodecError> {
     let domain_key = |index: &u32| {
         let length = domains.get(index).map(Vec::len);
         std::cmp::Reverse((length.is_none(), length))
     };
     unassigned.sort_unstable_by_key(|left| domain_key(left));
-    point_distance_assignment_exists(ctx, &unassigned, domains, constraints)
-}
-
-fn point_distance_assignment_exists(
-    ctx: &DecodeContext<'_>,
-    unassigned: &[u32],
-    domains: &HashMap<u32, Vec<[f64; 2]>>,
-    constraints: &[([u32; 2], f64)],
-) -> Result<bool, CodecError> {
-    if unassigned.is_empty() {
-        return Ok(true);
-    }
     let mut next = ctx.alloc_filled(unassigned.len(), 0usize, POINT_SOLVER_OPERATION)?;
-    let mut assigned =
-        ctx.alloc_filled(unassigned.len(), None::<[f64; 2]>, POINT_SOLVER_OPERATION)?;
+    let mut assigned = HashMap::<u32, [f64; 2]>::new();
     let mut depth = 0;
     loop {
-        let position = unassigned.len() - 1 - depth;
-        let index = unassigned[position];
+        let index = unassigned[unassigned.len() - 1 - depth];
         let candidate = domains
             .get(&index)
             .and_then(|domain| domain.get(next[depth]))
             .copied();
         let Some(candidate) = candidate else {
-            assigned[position] = None;
             next[depth] = 0;
             if depth == 0 {
                 return Ok(false);
             }
             depth -= 1;
-            assigned[unassigned.len() - 1 - depth] = None;
+            assigned.remove(&unassigned[unassigned.len() - 1 - depth]);
             continue;
         };
         next[depth] += 1;
-        let mut compatible = true;
-        for (endpoints, distance) in constraints {
-            let other = match endpoints {
-                [left, other] if *left == index => *other,
-                [other, right] if *right == index => *other,
-                _ => continue,
-            };
-            if other == index {
-                if !same_dimension_length(*distance, 0.0) {
-                    compatible = false;
-                    break;
+        let compatible = neighbors
+            .get(&index)
+            .into_iter()
+            .flatten()
+            .all(|(other, distance)| {
+                if *other == index {
+                    return same_dimension_length(*distance, 0.0);
                 }
-            } else if let Some(point) = unassigned
-                .iter()
-                .position(|index| *index == other)
-                .and_then(|position| assigned[position])
-            {
-                if !same_dimension_length(
-                    (candidate[0] - point[0]).hypot(candidate[1] - point[1]),
-                    *distance,
-                ) {
-                    compatible = false;
-                    break;
-                }
-            }
-        }
+                assigned
+                    .get(other)
+                    .is_none_or(|point| points_at_distance(candidate, *point, *distance))
+            });
         if !compatible {
             continue;
         }
-        assigned[position] = Some(candidate);
+        assigned.insert(index, candidate);
         depth += 1;
         if depth == unassigned.len() {
             return Ok(true);

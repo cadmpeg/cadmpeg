@@ -27,6 +27,7 @@ use crate::resolved_features::sweeps::SweepOperands;
 use crate::resolved_features::terminations::CombineSelection;
 
 mod class_operations;
+mod helix;
 
 /// The operation that a record of `class` alone, with the dimensions
 /// `dimensions`, states beside operands that the loss names.
@@ -374,7 +375,7 @@ fn a_fitted_helix_without_d4_keeps_its_height_and_turns() {
     use cadmpeg_ir::scalar::{Angle, NonZeroLength};
 
     let ir = part_with_history(
-        br#"<Keywords><Feature Name="Coil" id="9"><Dimension Name="D3">20mm</Dimension><Dimension Name="Lead">2mm</Dimension><Dimension Name="D5">10</Dimension><Dimension Name="D7">90deg</Dimension></Feature></Keywords>"#,
+        br#"<Keywords><Feature Name="Coil" id="9"><Dimension Name="D3">20mm</Dimension><Dimension Name="Lead">3mm</Dimension><Dimension Name="D5">10</Dimension><Dimension Name="D7">90deg</Dimension></Feature></Keywords>"#,
         &[("moHelix_c", "Coil", 9)],
     );
     let native = crate::test_support::native::load_under(

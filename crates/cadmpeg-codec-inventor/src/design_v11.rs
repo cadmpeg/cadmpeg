@@ -13,6 +13,7 @@ use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus, StateBase};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
+use cadmpeg_ir::design::ops::sheet_metal::{SheetMetal, SheetMetalKind};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
@@ -218,47 +219,27 @@ pub(crate) fn for_each_resolved_evaluation(
     mut visit: impl FnMut(usize, Result<ResolvedState, StateResolutionError>),
 ) {
     let mut resolver = ir.evaluation_resolver();
-    let count = ir.design.evaluations.len();
-    let mut id_at = HashMap::with_capacity(count);
-    for (index, evaluation) in ir.design.evaluations.iter().enumerate() {
+    let evaluations = &ir.design.evaluations;
+    let mut id_at = HashMap::with_capacity(evaluations.len());
+    for (index, evaluation) in evaluations.iter().enumerate() {
         id_at.entry(evaluation.id.as_str()).or_insert(index);
     }
-    let mut remaining: Vec<usize> = (0..count).collect();
-    let mut done = vec![false; ir.design.evaluations.len()];
-    loop {
-        let mut later = Vec::new();
-        let mut progressed = false;
-        for index in remaining.drain(..) {
-            let ready = match ir.design.evaluations[index]
-                .content
-                .as_ref()
-                .map(|content| &content.base)
-            {
-                Some(StateBase::Evaluation(base)) => {
-                    id_at.get(base.as_str()).is_some_and(|base| done[*base])
-                }
-                _ => true,
-            };
-            if !ready {
-                later.push(index);
-                continue;
-            }
-            let result = resolver.resolve(&ir.design.evaluations[index].id, limits);
-            done[index] = true;
-            progressed = true;
-            visit(index, result);
+    let base_of = |index: usize| match &evaluations[index].content.as_ref()?.base {
+        StateBase::Evaluation(base) => id_at.get(base.as_str()).copied(),
+        _ => None,
+    };
+    let mut reached = vec![false; evaluations.len()];
+    let mut chain = Vec::new();
+    for start in 0..evaluations.len() {
+        let mut next = Some(start);
+        while let Some(index) = next.filter(|&index| !reached[index]) {
+            reached[index] = true;
+            chain.push(index);
+            next = base_of(index);
         }
-        if later.is_empty() {
-            break;
+        while let Some(index) = chain.pop() {
+            visit(index, resolver.resolve(&evaluations[index].id, limits));
         }
-        if !progressed {
-            for index in later {
-                let result = resolver.resolve(&ir.design.evaluations[index].id, limits);
-                visit(index, result);
-            }
-            break;
-        }
-        remaining = later;
     }
 }
 
@@ -435,6 +416,21 @@ fn project_history(
         {
             losses.push(InventorLossCode::FeatureWorkFrameAxesNative.note(format!(
                 "User coordinate system {} {AXES_REFUSED}; it states no frame.",
+                node.id
+            )));
+        }
+        if matches!(node.kind, NodeKind::FlatPattern) {
+            losses.push(
+                InventorLossCode::FeatureFlatPatternFixedFaceUnstated.note(format!(
+                    "Flat pattern {} has no decoded fixed-face reference; fixed is unstated.",
+                    node.id
+                )),
+            );
+        }
+        if matches!(&node.kind, NodeKind::Feature(family) if family == crate::feature::FLAT_PATTERN_DEFINITION_KIND)
+        {
+            losses.push(InventorLossCode::FeatureFlatPatternDefinitionAssumed.note(format!(
+                "Flat-pattern definition {} reads as a flat-pattern operation: decoded references do not establish whether it is a settings record or a separate step, and neither reading changes the folded part.",
                 node.id
             )));
         }
@@ -646,8 +642,16 @@ fn node_operation(
         NodeKind::Feature(family) if family == crate::feature::face_draft::KIND => {
             Ok(FeatureOperation::unresolved(OperationFamily::Draft))
         }
-        NodeKind::Feature(family) => native(family),
-        NodeKind::FlatPattern => native(crate::design::scope::FLAT_PATTERN_KIND),
+        NodeKind::Feature(family) if family != crate::feature::FLAT_PATTERN_DEFINITION_KIND => {
+            native(family)
+        }
+        NodeKind::Feature(_) | NodeKind::FlatPattern => {
+            Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
+                kind: SheetMetalKind::FlatPattern { fixed: None },
+                native_options: BTreeMap::default(),
+                source_settings: BTreeMap::default(),
+            })))
+        }
     }
 }
 
