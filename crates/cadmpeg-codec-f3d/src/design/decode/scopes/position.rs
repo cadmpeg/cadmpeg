@@ -61,7 +61,7 @@ pub(super) fn assumed_prefix(
     positions: &DesignCapturedPositions,
 ) -> Option<LossNote> {
     let assumption = match &positions.prefix {
-        None => "the bytes before the row count are not a joint list, and the row is read at the fixed place of a one-joint prefix",
+        None => "the bytes before the row count are not read as a joint list with its rows, and the row is read at the fixed place of a one-joint prefix",
         Some(prefix)
             if !prefix.joints.is_empty()
                 && matches!(registered(scope, types), Some(PositionLayout::V6)) =>
@@ -110,7 +110,7 @@ pub(in crate::design) fn decode(
     let Some(bounded) = bytes.get(..end) else {
         return Ok(None);
     };
-    let general = match read_prefix(ctx, bounded, scope, layout)? {
+    let general = match read_prefix(ctx, bounded, scope, layout) {
         Some((prefix, view, count)) => {
             read_rows(ctx, bounded, view, count)?.map(|rows| (Some(prefix), rows))
         }
@@ -232,21 +232,15 @@ fn read_prefix<'a>(
     bytes: &'a [u8],
     scope: &DesignParameterScope,
     layout: PositionLayout,
-) -> Result<Option<(DesignCapturedPrefix, View<'a>, usize)>, CodecError> {
-    let Some((mut view, flag, joint_count)) = joint_list(bytes, scope, layout) else {
-        return Ok(None);
-    };
+) -> Option<(DesignCapturedPrefix, View<'a>, usize)> {
+    let (mut view, flag, joint_count) = joint_list(bytes, scope, layout)?;
     let mut joints = Vec::new();
     for _ in 0..joint_count {
-        let Some(joint) = read_joint(ctx, bytes, &mut view, layout)? else {
-            return Ok(None);
-        };
-        joints.push(joint);
+        joints.push(read_joint(ctx, bytes, &mut view, layout)?);
     }
-    let count = view
-        .u32_le()
-        .and_then(|count| view.counted(u64::from(count), row::LEN));
-    Ok(count.map(|count| (DesignCapturedPrefix { flag, joints }, view, count.get())))
+    let count = view.u32_le()?;
+    let count = view.counted(u64::from(count), row::LEN)?.get();
+    Some((DesignCapturedPrefix { flag, joints }, view, count))
 }
 
 fn joint_list<'a>(
@@ -304,67 +298,53 @@ fn read_joint(
     bytes: &[u8],
     view: &mut View<'_>,
     layout: PositionLayout,
-) -> Result<Option<DesignCapturedJoint>, CodecError> {
+) -> Option<DesignCapturedJoint> {
     let start = view.position();
     let leading = if matches!(layout, PositionLayout::V4) {
         None
     } else {
-        match read_freedoms(ctx, bytes, view)? {
-            Some(freedoms) => Some(freedoms),
-            None => return Ok(None),
-        }
+        Some(read_freedoms(ctx, bytes, view)?)
     };
-    let references = (|| {
-        let references = [read_reference(bytes, view)?, read_reference(bytes, view)?];
-        Some((references, view.u32_le()?))
-    })();
-    let Some((references, selector)) = references else {
-        return Ok(None);
-    };
+    let references = [read_reference(bytes, view)?, read_reference(bytes, view)?];
+    let selector = view.u32_le()?;
     let freedoms = match leading {
         Some(freedoms) => freedoms,
-        None => match read_freedoms(ctx, bytes, view)? {
-            Some(freedoms) => freedoms,
-            None => return Ok(None),
-        },
+        None => read_freedoms(ctx, bytes, view)?,
     };
-    retain::<DesignCapturedJoint>(ctx, view.position() - start)?;
-    Ok(Some(DesignCapturedJoint {
+    keep::<DesignCapturedJoint>(ctx, view.position() - start)?;
+    Some(DesignCapturedJoint {
         references,
         selector,
         freedoms,
-    }))
+    })
 }
 
-/// Charge one record of a joint list and the text of its `encoded` bytes.
-fn retain<T>(ctx: &DecodeContext<'_>, encoded: usize) -> Result<(), CodecError> {
-    ctx.retain_bytes(
-        u64_from_index(std::mem::size_of::<T>() + encoded),
-        "retain an F3D captured-position joint",
+/// Admit one record of a joint list and the text of its `encoded` bytes. The
+/// rows do not need the joints, so a refusal does not stop the decode.
+fn keep<T>(ctx: &DecodeContext<'_>, encoded: usize) -> Option<()> {
+    ctx.admit_optional(
+        u64_from_index(std::mem::size_of::<T>() + 2 * encoded),
+        0,
+        "keep an F3D captured-position joint",
     )
+    .ok()
 }
 
 fn read_freedoms(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     view: &mut View<'_>,
-) -> Result<Option<Vec<DesignCapturedFreedom>>, CodecError> {
-    let count = view
-        .u32_le()
-        .and_then(|count| view.counted(u64::from(count), FREEDOM_MIN_LEN));
-    let Some(count) = count else {
-        return Ok(None);
-    };
+) -> Option<Vec<DesignCapturedFreedom>> {
+    let count = view.u32_le()?;
+    let count = view.counted(u64::from(count), FREEDOM_MIN_LEN)?.get();
     let mut freedoms = Vec::new();
-    for _ in 0..count.get() {
+    for _ in 0..count {
         let start = view.position();
-        let Some(freedom) = read_freedom(bytes, view) else {
-            return Ok(None);
-        };
-        retain::<DesignCapturedFreedom>(ctx, view.position() - start)?;
+        let freedom = read_freedom(bytes, view)?;
+        keep::<DesignCapturedFreedom>(ctx, view.position() - start)?;
         freedoms.push(freedom);
     }
-    Ok(Some(freedoms))
+    Some(freedoms)
 }
 
 fn read_freedom(bytes: &[u8], view: &mut View<'_>) -> Option<DesignCapturedFreedom> {

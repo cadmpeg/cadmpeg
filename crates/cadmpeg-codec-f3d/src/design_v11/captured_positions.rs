@@ -7,6 +7,47 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 
 use crate::records::feature::position::DesignCapturedPositions;
+use crate::records::feature::scope::DesignParameterScope;
+
+/// What the native operation states of a captured Position.
+pub(super) struct Stated {
+    /// `None` when the budget refuses the rows.
+    pub(super) options: Option<NativeOptions>,
+    /// The stored values that the operation does not state.
+    pub(super) omitted: String,
+}
+
+pub(super) fn state(
+    ctx: &DecodeContext<'_>,
+    scope: &DesignParameterScope,
+    positions: &DesignCapturedPositions,
+) -> Stated {
+    let rows = positions.rows.len();
+    let (options, stated) = match options(ctx, positions) {
+        Ok(options) => (
+            Some(options),
+            format!("states the occurrences of its {rows} captured rows only as record numbers"),
+        ),
+        Err(limit) => (
+            None,
+            format!(
+                "does not state its {rows} captured rows, because the {} budget cannot hold them",
+                limit.dimension.as_str()
+            ),
+        ),
+    };
+    let prefix = positions.prefix.as_ref().map_or_else(
+        || "the unread bytes before the row".to_owned(),
+        |prefix| format!("the {} joints that the scope lists", prefix.joints.len()),
+    );
+    Stated {
+        options,
+        omitted: format!(
+            "the design operation {stated}, and states neither the flags of the scope and its rows, {prefix}, nor its {} referenced records",
+            scope.reference_members().len()
+        ),
+    }
+}
 
 /// Each captured row as an option of the native operation. No operation of
 /// CADIR v11 states captured poses, so the operation stays native.
@@ -15,7 +56,7 @@ use crate::records::feature::position::DesignCapturedPositions;
 /// the list of its sixteen row-major matrix coefficients. The list holds only
 /// the record number where the row omits its matrix. A refused budget leaves
 /// every row out.
-pub(super) fn options(
+fn options(
     ctx: &DecodeContext<'_>,
     positions: &DesignCapturedPositions,
 ) -> Result<NativeOptions, ResourceLimit> {
@@ -101,7 +142,13 @@ mod tests {
         let mut policy = cadmpeg_core::decode::DecodePolicy::service();
         policy.limits.max_retained_bytes = 64;
         crate::test_support::with_decode_policy(&policy, |ctx| {
-            assert!(super::options(ctx, &positions).is_err());
+            let (_, scope, _) = crate::test_support::position::fixture(&[]);
+            let stated = state(ctx, &scope, &positions);
+            assert!(stated.options.is_none());
+            assert!(stated
+                .omitted
+                .contains("does not state its 2 captured rows"));
+            assert!(stated.omitted.contains("the unread bytes before the row"));
             assert!(ctx.resource_refusal().is_none());
         });
     }

@@ -950,6 +950,7 @@ fn captured_position_scope_wire_checks_exact_row_extent_and_offsets() {
     ]);
     scope.captured_positions = Some(
         json::from_value(cadmpeg_core::json!({
+            "prefix": {},
             "rows": [
                 {"target": {"value": 700, "offset": 35}},
                 {"target": {"value": 703, "offset": 48}, "matrix": {

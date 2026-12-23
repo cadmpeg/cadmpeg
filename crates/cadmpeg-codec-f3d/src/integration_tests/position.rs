@@ -10,9 +10,9 @@ const MATRIX: [[f64; 4]; 4] = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
-/// A design with one captured Position of two rows. `framed` keeps the count
-/// of its reference table, without which the record has no scope.
-fn position_member(framed: bool) -> Vec<u8> {
+/// A design with one captured Position of two rows. `change` takes the stream
+/// that ends with the scope frame, and the offset of its reference count.
+fn position_member(change: fn(&mut Vec<u8>, usize)) -> Vec<u8> {
     const PLACEMENT: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
     const POSITION: &str = "8EE00B00-76BB-49AB-8C25-E837FEC5BDA5";
     const LOCATOR: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
@@ -22,9 +22,10 @@ fn position_member(framed: bool) -> Vec<u8> {
     const OTHER: &str = "00000000-0000-4000-8000-000000000002";
     let (mut bulk, scope, mut types) =
         crate::test_support::position::fixture(&[Some(MATRIX), None]);
-    if !framed {
-        bulk[usize::try_from(scope.reference_count_offset()).unwrap()] = 0;
-    }
+    change(
+        &mut bulk,
+        usize::try_from(scope.reference_count_offset()).unwrap(),
+    );
     let locator_at = bulk.len();
     crate::test_support::position::append_locator_path(
         &mut bulk,
@@ -90,20 +91,52 @@ fn position_member(framed: bool) -> Vec<u8> {
 }
 
 #[test]
-fn position_record_without_a_scope_reports_its_unread_rows() {
-    let unparsed = crate::loss::F3dLossCode::PositionEnvelopeUnparsed.kind();
-    for (framed, count) in [(true, 0), (false, 1)] {
-        let decoded = super::decode(position_member(framed));
+fn position_reports_an_unread_record_an_unread_envelope_and_an_assumed_joint_order() {
+    use crate::layout::captured_position_prefix as prefix;
+    use crate::loss::F3dLossCode::{PositionEnvelopeUnparsed, PositionPrefixAssumed};
+    let unparsed = PositionEnvelopeUnparsed.kind();
+    let assumed = PositionPrefixAssumed.kind();
+    let cases: [(fn(&mut Vec<u8>, usize), bool, Option<_>); 4] = [
+        (|_, _| {}, true, None),
+        // Without its reference count, the record has no scope.
+        (|bulk, count_at| bulk[count_at] = 0, false, Some(&unparsed)),
+        // A row flag is zero or one.
+        (|bulk, _| bulk[prefix::LEN] = 2, true, Some(&unparsed)),
+        (
+            |bulk, _| {
+                let mut joint = 0_u32.to_le_bytes().to_vec();
+                joint.extend(crate::test_support::position::reference(801, false));
+                joint.extend(crate::test_support::position::reference(802, false));
+                joint.extend_from_slice(&2_u32.to_le_bytes());
+                bulk[prefix::JOINT_COUNT] = 1;
+                bulk.splice(prefix::ROW_COUNT..prefix::ROW_COUNT, joint);
+            },
+            true,
+            Some(&assumed),
+        ),
+    ];
+    for (ordinal, (change, scoped, expected)) in cases.into_iter().enumerate() {
+        let decoded = super::decode(position_member(change));
         let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
         assert_eq!(
             native
                 .design_parameter_scopes
                 .iter()
                 .any(|scope| scope.record_index == 500),
-            framed
+            scoped,
+            "case {ordinal}"
         );
-        let losses = decoded.report().losses.iter();
-        assert_eq!(losses.filter(|loss| loss.code == unparsed).count(), count);
+        assert_eq!(
+            decoded
+                .report()
+                .losses
+                .iter()
+                .map(|loss| &loss.code)
+                .filter(|code| [&unparsed, &assumed].contains(code))
+                .collect::<Vec<_>>(),
+            expected.into_iter().collect::<Vec<_>>(),
+            "case {ordinal}"
+        );
         super::assert_valid(&decoded);
     }
 }
@@ -111,7 +144,7 @@ fn position_record_without_a_scope_reports_its_unread_rows() {
 #[test]
 fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
     let role = crate::test_support::assembly_fixture::XREF_ROLE;
-    let position_member = position_member(true);
+    let position_member = position_member(|_, _| {});
     let decoded = super::decode(position_member.clone());
     let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
     let scope = native
@@ -160,6 +193,7 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
             && loss
                 .message
                 .contains("2 captured rows only as record numbers")
+            && loss.message.contains("the flags of the scope and its rows")
             && loss.message.contains("the 0 joints that the scope lists")
             && loss.message.contains("its 1 referenced records")
     }));

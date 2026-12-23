@@ -2658,7 +2658,7 @@ A suppressed edge-treatment scope resolves its recipes against the unique termin
 
 #### Captured component positions
 
-A Position scope has type GUID `8EE00B00-76BB-49AB-8C25-E837FEC5BDA5`, version 4, 5, or 6. Its stored kind can be `Position` or `Posición`. Its ordered-reference count can be zero. The prefix has these parts in this order:
+A Position scope has type GUID `8EE00B00-76BB-49AB-8C25-E837FEC5BDA5`, version 4, 5, or 6. Its stored kind text is localized, for example `Position` or `Posición`; the type GUID identifies the scope. Its ordered-reference count can be zero. The prefix has these parts in this order:
 
 1. The eleven-byte indexed header, nine zero bytes, and a flag byte, `0` or `1`.
 2. A u32 zero, when the flag byte is `1` or the version is 6.
@@ -2666,7 +2666,7 @@ A Position scope has type GUID `8EE00B00-76BB-49AB-8C25-E837FEC5BDA5`, version 4
 4. A u32 row count and the rows. The count includes every row in source order; repeated targets remain separate rows. An empty row sequence has count zero.
 5. The Position suffix.
 
-A version-4 joint stores two references, a u32 that is 0 or 2, a u32 freedom count, and the freedoms. A version-5 joint stores the freedom count, the freedoms, the two references, and the u32. The field order of a version-6 joint is not established: the version-5 order is the assumed reading, and a version-6 scope with a joint carries `feature.position-prefix-assumed`. A freedom stores a u32, an f64, an optional reference, a u32 reference word, a u32 code, an f64, and a byte. The first u32 is 2 and the last byte is 1; a different value does not change the frame. The reference word is 2 when the reference is present, and 1 or 3 when it is not. The first reference of a joint can name a record of a different document. When the references of the scope store an inline type GUID, each row and joint reference stores one.
+A version-4 joint stores two references, a u32 that is 0 or 2, a u32 freedom count, and the freedoms. A version-5 joint stores the freedom count, the freedoms, the two references, and the u32. The field order of a version-6 joint is not established: the version-5 order is the assumed reading, and a version-6 scope with a joint carries `feature.position-prefix-assumed`. A freedom stores a u32, an f64, an optional reference, a u32 reference word, a u32 code, an f64, and a byte. The first u32 is 2 and the last byte is 1. The reference word is 2 when the reference is present, and 1 or 3 when it is not. A different value in these fields does not change the frame. The first reference of a joint can name a record of a different document. When the references of the scope store an inline type GUID, each row and joint reference stores one.
 
 The 33-byte prefix form without joints stores the eleven-byte indexed header, nine zero bytes at offset 11, the flag byte at offset 20, the u32 zero at offset 21, the u32 joint count zero at offset 25, and the u32 row count at offset 29. When the u32 zero is absent, the row count is at offset 25 and the prefix spans 29 bytes.
 
@@ -2676,7 +2676,7 @@ The Position suffix spans 83 bytes in versions 5 and 6 between the rows and the 
 
 The version-4 suffix omits the u32 zero and spans 79 bytes.
 
-In a version-4 scope with one joint, one freedom that has a reference, and one row with a matrix, the prefix before the ordered-reference count spans 319 bytes. A u32 row count of one occurs at offset 95. The 141-byte row at offset 99 stores one matrix, with coefficients starting at offset 112. The version-4 suffix starts at offset 240 with the u32 GUID length, followed by the same UTF-16LE null GUID and three zero bytes. When the bytes before this row count are not a joint list, or the rows after a joint list do not end at the suffix, the row at offset 99 is read, the prefix stays unread, and the scope carries `feature.position-prefix-assumed`.
+In a version-4 scope with one joint, one freedom that has a reference, and one row with a matrix, the prefix before the ordered-reference count spans 319 bytes. A u32 row count of one occurs at offset 95. The 141-byte row at offset 99 stores one matrix, with coefficients starting at offset 112. The version-4 suffix starts at offset 240 with the u32 GUID length, followed by the same UTF-16LE null GUID and three zero bytes. When the bytes before this row count are not a joint list, or the rows after a joint list do not end at the suffix, the row at offset 99 is read when its record index is not zero, the prefix stays unread, and the scope carries `feature.position-prefix-assumed`.
 
 Each row target selects an operand-path locator of type `2E3AC990-483D-4A55-8662-C064B976A957`. Version 4 uses locator version 2 or 3, and version 5 uses locator version 3. The 62-byte version-3 identity locator stores u32 discriminator one at offset 56. Version 6 uses locator version 5. The locator's backlink names the Position scope. Its ordered typed path records and wrapper use the assembly operand-path envelope. The ordinary marker-one wrapper is valid for a version-4 identity locator. A version-4 identity locator also uses a 37-byte wrapper of type `FF415D89-A1DB-44AC-B824-E9A772B86ED4`, version 1. The indexed header precedes ten zero bytes, marker zero at offset 21, u32 one at offset 22, and a marked reference to path record `N+1` at offset 26.
 

@@ -634,7 +634,7 @@ fn captured_position_record_refuses_a_prefix_or_rows_of_another_length() {
 }
 
 #[test]
-fn position_charges_the_freedoms_of_a_joint() {
+fn position_leaves_its_joints_unread_when_the_budget_refuses_them() {
     let local = reference(801, false);
     let freedoms = vec![(None, 1, 6, 0.5); 4096];
     let joints = [(local.as_slice(), 802, 2, freedoms.as_slice())];
@@ -643,19 +643,20 @@ fn position_charges_the_freedoms_of_a_joint() {
         flag: false,
         typed: false,
         joints: &joints,
-        rows: &[],
+        rows: &[(0, 700, None)],
     };
     let (bytes, _) = record.bytes();
     let types = std::collections::HashMap::from([(500, (TYPE_GUID, 5))]);
     let scope = admit(&bytes).unwrap();
+    assert!(read(&bytes, &scope, &types).is_some());
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
     policy.limits.max_retained_bytes = 256 * 1024;
     crate::test_support::with_decode_policy(&policy, |ctx| {
-        assert!(matches!(
-            decode(ctx, &bytes, &records, &scope, &types),
-            Err(CodecError::ResourceLimit(_))
-        ));
+        assert!(decode(ctx, &bytes, &records, &scope, &types)
+            .unwrap()
+            .is_none());
+        assert!(ctx.resource_refusal().is_none());
     });
 }
 

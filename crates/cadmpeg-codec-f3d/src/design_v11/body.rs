@@ -653,36 +653,18 @@ pub(super) fn project(
                     )));
                 }
             } else if let Some(positions) = &scope.captured_positions {
-                let rows = positions.rows.len();
-                let (options, stated) = match super::captured_positions::options(ctx, positions) {
-                    Ok(options) => (
-                        Some(options),
-                        format!("states the occurrences of its {rows} captured rows only as record numbers"),
-                    ),
-                    Err(limit) => (
-                        None,
-                        format!(
-                            "does not state its {rows} captured rows, because the {} budget cannot hold them",
-                            limit.dimension.as_str()
-                        ),
-                    ),
-                };
-                if options.is_none() || losses.len() == charged {
-                    let prefix = positions.prefix.as_ref().map_or_else(
-                        || "the unread bytes before the row".to_owned(),
-                        |prefix| format!("the {} joints that the scope lists", prefix.joints.len()),
+                let stated = super::captured_positions::state(ctx, scope, positions);
+                if stated.options.is_none() || losses.len() == charged {
+                    losses.push(
+                        F3dLossCode::FeatureNativeValueOmitted
+                            .note(format!("feature {}: {}.", feature.id, stated.omitted)),
                     );
-                    losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
-                        "feature {}: the design operation {stated}, and states neither the flags of the scope, {prefix}, nor its {} referenced records.",
-                        feature.id,
-                        scope.reference_members().len()
-                    )));
                 }
                 if let FeatureOperation::Native { native_options, .. }
                 | FeatureOperation::Unresolved { native_options, .. } =
                     &mut feature.definition.operation
                 {
-                    for (key, option) in options.into_iter().flatten() {
+                    for (key, option) in stated.options.into_iter().flatten() {
                         native_options.entry(key).or_insert(option);
                     }
                 }
