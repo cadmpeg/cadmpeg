@@ -10,8 +10,8 @@ use crate::records::presentation::{APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBR
 use crate::test_support::appearance_fixture::{
     f3d_with_appearance_record, f3d_with_appearance_record_and_assets, f3d_with_body_libraries,
     f3d_with_body_visual, f3d_with_body_visual_and_assets, f3d_with_material_appearance,
-    f3d_with_painted_face, f3d_with_unnamed_body, FaceEntry, MaterialAppearance, UnnamedBody,
-    BODY_VISUAL, EARLIER_BODY_PRESENTATION, FEATURE_APPEARANCE,
+    f3d_with_painted_face, f3d_with_unnamed_body, FaceEntry, MaterialAppearance, RecordType,
+    UnnamedBody, BODY_VISUAL, BROWSER_NODE, EARLIER_BODY_PRESENTATION, FEATURE_APPEARANCE,
 };
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 
@@ -151,6 +151,7 @@ const UNNAMED: UnnamedBody<'_> = UnnamedBody {
     version: 18,
     guid: true,
     nodes: &[],
+    node_type: BROWSER_NODE,
     other: None,
 };
 const LIBRARIES: [&str; 2] = [APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID];
@@ -263,6 +264,28 @@ fn a_browser_node_of_the_body_or_of_no_body_agrees_with_the_body_map() {
             };
             let bound = vec![BODY_VISUAL.to_owned()];
             assert_eq!(unnamed_body(stated), (bound, 0, 0), "{library} {nodes:?}");
+        }
+    }
+}
+
+/// Records of other types store the members of a browser node too, with a
+/// reference to a record that is no body.
+#[test]
+fn a_record_of_another_type_is_no_browser_node() {
+    let later = RecordType {
+        version: BROWSER_NODE.version + 1,
+        ..BROWSER_NODE
+    };
+    for library in LIBRARIES {
+        for node_type in [FEATURE_APPEARANCE, later] {
+            let stated = UnnamedBody {
+                library,
+                nodes: &[(1, 1)],
+                node_type,
+                ..UNNAMED
+            };
+            let bound = vec![BODY_VISUAL.to_owned()];
+            assert_eq!(unnamed_body(stated), (bound, 0, 0), "{library}");
         }
     }
 }

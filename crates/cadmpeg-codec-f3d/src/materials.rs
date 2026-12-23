@@ -2133,7 +2133,7 @@ fn collect_body_appearances(
     if bodies.is_empty() {
         return Ok(out);
     }
-    let stream_nodes = crate::design::decode::body::scanned_browser_nodes(bytes);
+    let stream_nodes = crate::design::decode::presentation::browser_node_guids(bytes, metadata)?;
     let nodes = &stream_nodes.named;
     let mut unnamed_set = Vec::new();
     let mut owned = BTreeSet::new();
@@ -2413,11 +2413,11 @@ fn dedup_browser_body_appearances(
 pub(crate) fn browser_body_appearances(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
+    nodes: &std::collections::HashMap<String, u64>,
 ) -> Result<Vec<(u64, DesignVisualToken)>, CodecError> {
-    let nodes = crate::design::decode::body::scanned_browser_node_entities(bytes);
     dedup_browser_body_appearances(
         ctx,
-        body_record_appearances(&lp_utf16_strings(bytes), &nodes),
+        body_record_appearances(&lp_utf16_strings(bytes), nodes),
     )
 }
 

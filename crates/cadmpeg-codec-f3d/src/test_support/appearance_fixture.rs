@@ -9,9 +9,11 @@ use super::streams_fixture::{
 };
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
 use super::{lp_ascii, lp_utf16};
+use crate::records::entity_header::{DESIGN_MODULE_BODY, DESIGN_MODULE_FUSION};
 use crate::records::presentation::{
     APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_BASE_TYPE_GUID, BODY_PRESENTATION_TYPE_GUID,
-    BODY_PRESENTATION_TYPE_VERSION, PHYSICAL_MATERIAL_LIBRARY_ID,
+    BODY_PRESENTATION_TYPE_VERSION, BROWSER_NODE_BASE_TYPE_GUID, BROWSER_NODE_TYPE_GUID,
+    BROWSER_NODE_TYPE_VERSION, PHYSICAL_MATERIAL_LIBRARY_ID,
 };
 
 /// The generated body and the browser-node GUID that names it.
@@ -25,7 +27,7 @@ pub(crate) const FACE_GUID: &str = "9a771b97-502c-4105-8693-54105a75c1dc";
 
 const APPEARANCE_RECORD: u64 = 1985;
 const MATERIAL_RECORD: u64 = 1986;
-const NODE_RECORD: u64 = 1987;
+const NODE_RECORDS: [&[u64]; 2] = [&[1987], &[1988]];
 
 /// The visual token and the colour of an appearance of an archive.
 pub(crate) type Asset<'a> = (&'a str, [f64; 4]);
@@ -50,6 +52,13 @@ pub(crate) const FEATURE_APPEARANCE: RecordType = RecordType {
     guid: "BFB592FE-03DD-4DAA-A4AC-14D02ABB672A",
     base: "5662F619-2281-4AD9-93DC-1FCFDA1062E7",
     version: 0,
+};
+
+/// The browser node of a body.
+pub(crate) const BROWSER_NODE: RecordType = RecordType {
+    guid: BROWSER_NODE_TYPE_GUID,
+    base: BROWSER_NODE_BASE_TYPE_GUID,
+    version: BROWSER_NODE_TYPE_VERSION,
 };
 
 /// Type GUID, base type GUID, version, module, and entities.
@@ -94,8 +103,13 @@ impl Design {
         let mut header = Vec::new();
         lp_ascii(&mut header, &(256 + self.types.len()).to_string());
         header.extend_from_slice(&entity.to_le_bytes());
+        let module = if of.guid == BROWSER_NODE_TYPE_GUID {
+            DESIGN_MODULE_FUSION
+        } else {
+            DESIGN_MODULE_BODY
+        };
         self.types
-            .push((of.guid, of.base, of.version, "Body", entities));
+            .push((of.guid, of.base, of.version, module, entities));
         header
     }
 
@@ -152,18 +166,21 @@ impl Design {
         self.records.push((APPEARANCE_RECORD, start));
     }
 
-    /// Add a record that stores one browser-node member with the GUID `guid`
-    /// for each of `nodes`: the byte after the hidden flag, and the entity.
-    fn add_browser_nodes(&mut self, guid: &str, nodes: &[(u8, u64)]) {
-        let start = u64::try_from(self.bulk.len()).expect("record offset");
-        let mut record = self.register(FEATURE_APPEARANCE, NODE_RECORD, &[NODE_RECORD]);
-        for (flagged, entity) in nodes {
+    /// Add a record of type `of` with the members of a browser node with the
+    /// GUID `guid` for each of `nodes`: the byte after the hidden flag, and the
+    /// entity.
+    fn add_browser_nodes(&mut self, of: RecordType, guid: &str, nodes: &[(u8, u64)]) {
+        assert!(nodes.len() <= NODE_RECORDS.len());
+        for ((flagged, entity), record_ids) in nodes.iter().zip(NODE_RECORDS) {
+            let start = u64::try_from(self.bulk.len()).expect("record offset");
+            let mut record = self.register(of, record_ids[0], record_ids);
+            record.extend_from_slice(&[0; 6]);
             lp_utf16(&mut record, guid);
             record.extend_from_slice(&[0, *flagged, 1]);
             record.extend_from_slice(&entity.to_le_bytes());
+            self.bulk.extend(record);
+            self.records.push((record_ids[0], start));
         }
-        self.bulk.extend(record);
-        self.records.push((NODE_RECORD, start));
     }
 
     fn body_record(&self) -> (usize, usize) {
@@ -427,6 +444,8 @@ pub(crate) struct UnnamedBody<'a> {
     /// The byte after the hidden flag and the entity of each browser node with
     /// the GUID of the record.
     pub(crate) nodes: &'a [(u8, u64)],
+    /// The type of the records of `nodes`.
+    pub(crate) node_type: RecordType,
     /// The visual token of a second record, which names the body, and whether
     /// the archive holds its appearance.
     pub(crate) other: Option<(&'a str, bool)>,
@@ -437,7 +456,7 @@ pub(crate) fn f3d_with_unnamed_body(smbh: &[u8], stated: UnnamedBody<'_>) -> Vec
     design.replace_in_body(APPEARANCE_LIBRARY_ID, stated.library);
     design.replace_in_body(NODE_GUID, if stated.guid { UNNAMED_GUID } else { "" });
     if !stated.nodes.is_empty() {
-        design.add_browser_nodes(UNNAMED_GUID, stated.nodes);
+        design.add_browser_nodes(stated.node_type, UNNAMED_GUID, stated.nodes);
     }
     let mut visuals = vec![BODY_VISUAL];
     if let Some((visual, asset)) = stated.other {

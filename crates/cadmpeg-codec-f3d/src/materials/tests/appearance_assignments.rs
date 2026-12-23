@@ -5,6 +5,7 @@ use crate::bytes::lp_utf16_bytes;
 #[test]
 fn browser_body_appearance_joins_through_browser_node_guid() {
     let mut bytes = vec![0u8; 8];
+    let mut nodes = std::collections::HashMap::new();
     let records = [
         (
             "1b5e92d0-eade-40d5-ab4d-35af2eb411b4",
@@ -31,15 +32,12 @@ fn browser_body_appearance_joins_through_browser_node_guid() {
         ] {
             bytes.extend(lp_utf16_bytes(value).expect("fixture UTF-16 code-unit count fits u32"));
         }
-        bytes.extend(lp_utf16_bytes(node_guid).expect("fixture UTF-16 code-unit count fits u32"));
-        bytes.push(0);
-        bytes.extend([0x01, 0x01]);
-        bytes.extend(entity_suffix.to_le_bytes());
+        nodes.insert(node_guid.to_owned(), entity_suffix);
     }
 
     assert_eq!(
         crate::test_support::with_decode_context(|ctx| {
-            crate::materials::browser_body_appearances(ctx, &bytes).unwrap()
+            crate::materials::browser_body_appearances(ctx, &bytes, &nodes).unwrap()
         }),
         [
             (

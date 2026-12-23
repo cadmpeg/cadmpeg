@@ -1849,103 +1849,6 @@ fn typed_browser_node_hidden_flags_from_parts(
     out
 }
 
-/// Map each browser-node GUID to its Design entity suffix.
-///
-/// The GUID is the stable join between browser presentation records; the
-/// adjacent entity suffix joins the node back to the Design body map.
-#[cfg(test)]
-pub(crate) fn scanned_browser_node_entities(bytes: &[u8]) -> HashMap<String, u64> {
-    scanned_browser_nodes(bytes).named
-}
-
-/// The browser-node GUIDs of one Design stream, in lower case.
-pub(crate) struct ScannedBrowserNodes {
-    /// The entity suffix of each GUID that names one entity, from the nodes
-    /// that store one in the byte after the hidden flag.
-    pub(crate) named: HashMap<String, u64>,
-    /// The entity suffix of each GUID, from the nodes of both forms, and none
-    /// for a GUID that several entities have.
-    pub(crate) every: HashMap<String, Option<u64>>,
-}
-
-pub(crate) fn scanned_browser_nodes(bytes: &[u8]) -> ScannedBrowserNodes {
-    fn insert(nodes: &mut HashMap<String, Option<u64>>, guid: String, suffix: u64) {
-        nodes
-            .entry(guid)
-            .and_modify(|entity| {
-                if *entity != Some(suffix) {
-                    *entity = None;
-                }
-            })
-            .or_insert(Some(suffix));
-    }
-    let mut named = HashMap::new();
-    let mut every = HashMap::new();
-    for record in scan_browser_node_identities(bytes) {
-        let guid = record.guid.to_ascii_lowercase();
-        if record.flagged {
-            insert(&mut named, guid.clone(), record.entity_suffix);
-        }
-        // A marked reference has a nonzero target.
-        if record.entity_suffix != 0 {
-            insert(&mut every, guid, record.entity_suffix);
-        }
-    }
-    ScannedBrowserNodes {
-        named: named
-            .into_iter()
-            .filter_map(|(guid, entity)| Some((guid, entity?)))
-            .collect(),
-        every,
-    }
-}
-
-#[derive(Debug)]
-struct ScannedBrowserNodeIdentity {
-    guid: String,
-    /// The byte after the hidden flag.
-    flagged: bool,
-    entity_suffix: u64,
-}
-
-fn scan_browser_node_identities(bytes: &[u8]) -> Vec<ScannedBrowserNodeIdentity> {
-    const GUID_CHARS: usize = 36;
-    const GUID_CHARS_U32: u32 = 36;
-    const GUID_BYTES: usize = GUID_CHARS * 2;
-    let mut out = Vec::new();
-    let mut at = 0usize;
-    while at + 4 + GUID_BYTES + 3 + 8 <= bytes.len() {
-        if View::u32_le_at(bytes, at) != Some(GUID_CHARS_U32)
-            || !is_utf16_guid(&bytes[at + 4..at + 4 + GUID_BYTES])
-        {
-            at += 1;
-            continue;
-        }
-        let flag_at = at + 4 + GUID_BYTES;
-        if let Some([flagged @ (0 | 1), 1]) = bytes.get(flag_at + 1..flag_at + 3) {
-            if let (0 | 1, Some(member)) = (bytes[flag_at], View::u64_le_at(bytes, flag_at + 3)) {
-                let mut guid = String::new();
-                for pair in bytes[at + 4..at + 4 + GUID_BYTES].chunks_exact(2) {
-                    guid.push(char::from(pair[0]));
-                }
-                out.push(ScannedBrowserNodeIdentity {
-                    guid,
-                    flagged: *flagged == 1,
-                    entity_suffix: member,
-                });
-            }
-        }
-        at += 1;
-    }
-    out
-}
-
-fn is_utf16_guid(bytes: &[u8]) -> bool {
-    bytes
-        .chunks_exact(2)
-        .all(|pair| pair[1] == 0 && (pair[0].is_ascii_hexdigit() || pair[0] == b'-'))
-}
-
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::decode::u64_from_index;
@@ -3254,16 +3157,6 @@ mod tests {
         };
         let selected = typed_browser_node_hidden_flags(&bytes, &metadata).unwrap();
         assert!(selected.get(&42).unwrap().hidden);
-    }
-
-    #[test]
-    fn scanned_browser_guids_drop_ambiguous_entities() {
-        const GUID: &str = "AAAAAAAA-BBBB-8CCC-9DDD-EEEEEEEEEEEE";
-        let mut bytes = Vec::new();
-        push_browser_node(&mut bytes, 100, GUID, false, 42);
-        push_browser_node(&mut bytes, 101, GUID, true, 43);
-        let entities = super::scanned_browser_node_entities(&bytes);
-        assert!(entities.is_empty());
     }
 
     #[test]
