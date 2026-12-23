@@ -159,7 +159,13 @@ pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
     } else {
         false
     };
+    let edge = r.last_class().is_some_and(|c| &*c == "moEdgeRef_c") && r.eq(h + 20, &MARKER);
+    let [from, _] = r.hop_marks();
     let result = ref_inner(r);
+    if edge && result.is_ok() {
+        let entries = r.pu32(h + 8)?;
+        r.note_edge_ref(h + 20, entries, from);
+    }
     if pushed {
         r.end_face_ref(result.is_ok());
     }
