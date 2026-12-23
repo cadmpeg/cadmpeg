@@ -30,7 +30,7 @@ use crate::carchive::reader::{PatternBodyCarrier, WalkedEntity};
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::records;
-use crate::resolved_features::patterns::PatternOperands;
+use crate::resolved_features::patterns::{PatternDirection, PatternOperands};
 use crate::resolved_features::walked_patterns::{walked_circular, EPS_FULL_TURN_RAD};
 
 mod copies;
@@ -272,18 +272,21 @@ impl Reader<'_> {
         (!seeds.is_empty()).then_some((seeds, partly))
     }
 
-    /// The edge that gives the direction `index`, where each direction of the
-    /// pattern is given by an edge that the record stores.
-    fn direction_edge(
-        &mut self,
-        operands: &PatternOperands<'_>,
-        index: usize,
-    ) -> Option<OrderedSelection> {
-        let stored = self.context.read.edges(self.record)?;
-        if stored.edges.len() != operands.directions.len() {
-            return None;
-        }
-        let edge = self.bounded(stored.edges.get(index)?)?;
+    /// The edge or the sketch line that gives the direction `index`, where each
+    /// direction of the pattern is given by an edge that the record stores, or
+    /// each by a sketch line that a reference names.
+    fn direction_edge(&mut self, directions: usize, index: usize) -> Option<OrderedSelection> {
+        let stored = self.context.read.edges(self.record);
+        let edge = match stored.filter(|stored| stored.edges.len() == directions) {
+            Some(stored) => self.bounded(stored.edges.get(index)?)?,
+            None => {
+                let lines = self.context.read.walked_lines(self.record);
+                if lines.len() != directions {
+                    return None;
+                }
+                self.sketch_line(lines.get(index)?)?
+            }
+        };
         let picks = picks::named(std::iter::once(Some(edge)))?;
         Some(self.selection(picks))
     }
@@ -302,7 +305,7 @@ impl Reader<'_> {
 
     fn linear_run(
         &mut self,
-        operands: &PatternOperands<'_>,
+        directions: &[PatternDirection],
         index: usize,
         count: &str,
         pitch: &str,
@@ -312,14 +315,14 @@ impl Reader<'_> {
             .read
             .seeds(self.record)
             .and_then(|(_, list)| list.reverse);
-        let direction = match &operands.directions[..] {
-            directions @ ([_] | [_, _]) => directions.get(index).copied(),
+        let direction = match directions {
+            [_] | [_, _] => directions.get(index).copied(),
             _ => None,
         };
         let reversed =
             direction.and_then(|direction| walked.map(|flags| flags[index]).or(direction.reversed));
         let resolved = direction.map(|direction| direction.line);
-        let edge = self.direction_edge(operands, index);
+        let edge = self.direction_edge(directions.len(), index);
         let face = match edge {
             Some(_) => None,
             None => self.direction_face(index),
@@ -369,8 +372,18 @@ impl Reader<'_> {
         let second = parameters.contains_key("D2")
             || parameters.contains_key("D4")
             || operands.directions.len() == 2;
-        let first = self.linear_run(operands, 0, count, pitch);
-        let second = second.then(|| self.linear_run(operands, 1, "D2", "D4"));
+        let lines = if operands.directions.is_empty() {
+            self.context.read.walked_lines(self.record)
+        } else {
+            &[]
+        };
+        let held = lines.iter().map(PatternDirection::of_line).collect();
+        let directions = match held {
+            Some(held) if lines.len() == 1 + usize::from(second) => held,
+            _ => operands.directions.clone(),
+        };
+        let first = self.linear_run(&directions, 0, count, pitch);
+        let second = second.then(|| self.linear_run(&directions, 1, "D2", "D4"));
         let unsided = |run: &LinearRun| run.direction.resolved.is_some() && run.run.sides.is_none();
         if unsided(&first) || second.as_ref().is_some_and(unsided) {
             self.unread("the sense of a direction of a linear pattern");
