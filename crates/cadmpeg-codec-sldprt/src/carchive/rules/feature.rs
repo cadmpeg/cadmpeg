@@ -33,6 +33,7 @@ pub(crate) mod ref_plane;
 mod revolve_head;
 mod short_head;
 mod sketched_bend;
+mod sweep_options;
 mod thread;
 
 /// Version preference for the named-object header (DR-1245).
@@ -1288,8 +1289,7 @@ mod tests;
 
 use super::super::declaration::{declaration_at, Declaration, LONGEST_NAME};
 use super::super::reader::{
-    bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, ThreadValues, WalkedMirror,
-    WalkedSweep, WalkedThread, WalkedThreadEnd, V,
+    MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, ThreadValues, V, WalkedMirror, WalkedSweep, WalkedSweepCurve, WalkedThread, WalkedThreadEnd, bad,
 };
 use super::endspec::{
     up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
@@ -4225,12 +4225,15 @@ fn turn_block_after_zeros(reader: &Reader<'_>, at: usize) -> Res<Option<usize>> 
 /// Notes the features of the `section` and the `path` of the sweep whose feature head is `head`,
 /// where it has a name.
 fn note_sweep(reader: &mut Reader<'_>, head: &V, section: Option<&Ptr>, path: &Ptr) {
+    let options = sweep_options::at(reader, reader.p);
     if let V::Str(name) = head.get("name") {
         let source = |curve: &Ptr| curve.value().and_then(curve_source);
         reader.sweeps.push(WalkedSweep {
             name: name.clone(),
             section: section.and_then(source),
             path: source(path),
+            options,
+            curve: WalkedSweepCurve::Unread,
         });
     }
 }
@@ -4362,11 +4365,13 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         let guide = if let Some(mark) = mark {
             reader.p = mark - SWEEP_GUIDE_LEAD;
             let guide = reader.ptr(None)?;
+            sweep_options::note_curve(reader, &guide);
             reader.p = mark + SWEEP_GUIDE_MARK.len();
             guide
         } else {
             reader.skip(105);
             let guide = reader.ptr(None)?;
+            sweep_options::note_curve(reader, &guide);
             reader.skip(17);
             guide
         };
@@ -4506,6 +4511,7 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         };
         reader.p = end;
         let guide = reader.ptr(None)?;
+        sweep_options::note_curve(reader, &guide);
         return Ok(V::map([
             ("n", count),
             ("profile", V::from(profile)),

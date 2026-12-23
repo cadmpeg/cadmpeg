@@ -632,7 +632,7 @@ pub(crate) struct WalkedFaceReference {
 }
 
 /// The sources of a sweep that the walk read, by the numbers of their features.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedSweep {
     /// The name of the sweep feature.
     pub(crate) name: String,
@@ -640,6 +640,28 @@ pub(crate) struct WalkedSweep {
     pub(crate) section: Option<u32>,
     /// The feature of the path.
     pub(crate) path: Option<u32>,
+    pub(crate) options: Option<WalkedSweepOptions>,
+    pub(crate) curve: WalkedSweepCurve,
+}
+
+/// The curve feature that the pointer after the options of a sweep refers to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WalkedSweepCurve {
+    /// The walk did not read the pointer or the class that it refers to.
+    Unread,
+    /// The pointer is null.
+    None,
+    /// The class of the curve feature.
+    Class(String),
+}
+
+/// The options of a sweep that the walk read.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct WalkedSweepOptions {
+    /// The wall type of a thin sweep.
+    pub(crate) thin: Option<u32>,
+    /// The diameter in metres of a generated circular section.
+    pub(crate) diameter_m: Option<f64>,
 }
 
 /// The values of a cosmetic thread (`moCThreadData_c`) that the walk read.
