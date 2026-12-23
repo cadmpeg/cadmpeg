@@ -18,7 +18,9 @@ use crate::container::ContainerScan;
 use super::super::native::annotate;
 use super::super::uniqueness::exactly_one;
 use crate::decode::analytic::carriers::placed_carriers;
-use crate::decode::analytic::equations::{CarrierEquation, CylinderEquation, PlaneEquation};
+use crate::decode::analytic::equations::{
+    CarrierEquation, CylinderEquation, PlaneEquation, SphereEquation,
+};
 use crate::decode::analytic::pcurves::{
     canonicalized_pcurve_endpoints, ModelSurfaceIndex, ModelSurfacePositions, NamedSurfaces,
 };
@@ -203,10 +205,13 @@ fn shared_cylinder_generator_line(
     );
     (crate::vecmath::dot(off_axis, off_axis).sqrt() <= EPS_SHARED_CYLINDER_AGREEMENT * scale)
         .then_some(())?;
-    generator_paths
-        .iter()
-        .any(|path| path_maps_onto_once(*path, start, end))
-        .then_some(())?;
+    if !generator_paths.is_empty()
+        && !generator_paths
+            .iter()
+            .any(|path| path_maps_onto_once(*path, start, end))
+    {
+        return None;
+    }
     let direction = crate::vecmath::normalize(displacement)?;
     cadmpeg_ir::geometry::analytic::LineCurve::try_new(
         cadmpeg_ir::math::Point3::from(points[0]),
@@ -214,6 +219,70 @@ fn shared_cylinder_generator_line(
     )
     .ok()
     .map(|line| CurveGeometry::Solved(SolvedCurveGeometry::Line(line)))
+}
+
+fn same_sphere(first: SphereEquation, second: SphereEquation) -> bool {
+    let scale = first
+        .center
+        .into_iter()
+        .chain(second.center)
+        .chain([first.radius, second.radius])
+        .map(f64::abs)
+        .fold(1.0, f64::max);
+    (first.radius - second.radius).abs() <= EPS_SHARED_CYLINDER_AGREEMENT * scale
+        && first
+            .center
+            .into_iter()
+            .zip(second.center)
+            .all(|(first, second)| (first - second).abs() <= EPS_SHARED_CYLINDER_AGREEMENT * scale)
+}
+
+/// The resolved circle of another edge between the same two faces of one
+/// sphere that contains both solved endpoints of `row`.
+fn shared_sphere_seam_circle(
+    scan: &ContainerScan,
+    curves: &[Curve],
+    rows: &[crate::curve::CurveTopologyRow],
+    row: &crate::curve::CurveTopologyRow,
+    points: [[f64; 3]; 2],
+) -> Option<CurveGeometry> {
+    let pair = |faces: [Option<std::num::NonZeroU32>; 2]| {
+        let mut ids: Vec<u32> = faces
+            .into_iter()
+            .flatten()
+            .map(std::num::NonZero::get)
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+    let target = pair(row.faces);
+    let mut found: Option<CurveGeometry> = None;
+    for sibling in rows {
+        if sibling.id == row.id || pair(sibling.faces) != target {
+            continue;
+        }
+        let (namespace, _) = scan.curves.curve_namespace(sibling.id);
+        let Ok(id) = crate::identity::compose_checked::<CurveId>(namespace, sibling.id) else {
+            continue;
+        };
+        let Some(curve) = curves.iter().find(|curve| curve.id == id) else {
+            continue;
+        };
+        let CurveGeometry::Solved(SolvedCurveGeometry::Circle(_)) = &curve.geometry else {
+            continue;
+        };
+        if !curve_contains_points(&curve.geometry, points) {
+            continue;
+        }
+        if found
+            .as_ref()
+            .is_some_and(|existing| existing != &curve.geometry)
+        {
+            return None;
+        }
+        found = Some(curve.geometry.clone());
+    }
+    found
 }
 
 /// Whether a mapped face path yields `start` and `end` in exactly one order.
@@ -556,7 +625,26 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
                 select_fc14_axis_coordinate_candidate(candidates, held)
             }
         })
-        .or_else(|| shared_carrier_lines.remove(&row.id));
+        .or_else(|| shared_carrier_lines.remove(&row.id))
+        .or_else(|| {
+            let points = points?;
+            matches!(
+                (first, second),
+                (
+                    CarrierEquation::Sphere(first),
+                    CarrierEquation::Sphere(second)
+                ) if same_sphere(first, second)
+            )
+            .then_some(())?;
+            shared_sphere_seam_circle(
+                scan,
+                &ir.geometry.curves,
+                &joined_topology_rows,
+                row,
+                points,
+            )
+            .map(|geometry| (geometry, "shared_sphere_seam_circle"))
+        });
         let Some((geometry, tag)) = resolved else {
             continue;
         };
@@ -890,7 +978,7 @@ mod tests {
     }
 
     #[test]
-    fn shared_cylinder_generator_line_needs_one_generator_and_a_path_onto_it() {
+    fn shared_cylinder_generator_line_needs_one_generator_and_agreeing_paths() {
         use crate::decode::analytic::equations::CylinderEquation;
 
         let cylinder = |origin, radius| CylinderEquation {
@@ -904,9 +992,9 @@ mod tests {
             cylinder([0.0, 0.0, 5.0], 2.0),
         ];
         let points = [[2.0, 0.0, 0.0], [2.0, 0.0, 6.0]];
-        for path in [points, [points[1], points[0]]] {
+        for paths in [Vec::new(), vec![points], vec![[points[1], points[0]]]] {
             let Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(line))) =
-                super::shared_cylinder_generator_line(faces, points, &[path])
+                super::shared_cylinder_generator_line(faces, points, &paths)
             else {
                 panic!("generator through the solved endpoints");
             };
@@ -915,7 +1003,8 @@ mod tests {
             assert_eq!([origin.x, origin.y, origin.z], points[0]);
             assert_eq!([direction.x, direction.y, direction.z], [0.0, 0.0, 1.0]);
         }
-        assert!(super::shared_cylinder_generator_line(faces, points, &[]).is_none());
+        let mismatch = [[0.0, 2.0, 0.0], [0.0, 2.0, 6.0]];
+        assert!(super::shared_cylinder_generator_line(faces, points, &[mismatch]).is_none());
         let skew = [[2.0, 0.0, 0.0], [0.0, 2.0, 6.0]];
         assert!(super::shared_cylinder_generator_line(faces, skew, &[skew]).is_none());
         let outside = [[2.5, 0.0, 0.0], [2.5, 0.0, 6.0]];
@@ -929,6 +1018,76 @@ mod tests {
                     .is_none()
             );
         }
+    }
+
+    #[test]
+    fn shared_sphere_seam_circle_requires_one_agreeing_sibling_circle() {
+        use cadmpeg_ir::geometry::Curve;
+
+        let mut scan = crate::test_support::empty_container_scan();
+        let face = |id| std::num::NonZeroU32::new(id).expect("nonzero face");
+        let row = |id, faces| curve::CurveTopologyRow {
+            id,
+            type_byte: 1,
+            feature_id: 1,
+            directions: [1, 1],
+            faces,
+            next_edges: [0, 0],
+            offset: 0,
+        };
+        let curve = |id: u32, circle: bool| {
+            let geometry = if circle {
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                        Point3::new(0.0, 0.0, 0.0),
+                        Vector3::new(0.0, 0.0, 1.0),
+                        Vector3::new(1.0, 0.0, 0.0),
+                        2.0,
+                    )
+                    .expect("circle fixture"),
+                ))
+            } else {
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                        Point3::new(0.0, 0.0, 0.0),
+                        Vector3::new(1.0, 0.0, 0.0),
+                    )
+                    .expect("line fixture"),
+                ))
+            };
+            Curve {
+                parameter_range: None,
+                id: crate::identity::compose_checked::<CurveId>(
+                    &crate::identity::VISIBGEOM_CURVE,
+                    id,
+                )
+                .expect("curve id"),
+                geometry,
+                source_object: None,
+            }
+        };
+        let rows = [
+            row(10, [Some(face(1)), Some(face(2))]),
+            row(11, [Some(face(2)), Some(face(1))]),
+            row(12, [Some(face(1)), Some(face(3))]),
+        ];
+        scan.curves.topology_rows.extend(rows.iter().cloned());
+        let curves = [curve(10, true), curve(12, true)];
+        let points = [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0]];
+        let geometry = super::shared_sphere_seam_circle(&scan, &curves, &rows, &rows[1], points)
+            .expect("one sibling circle through both endpoints");
+        assert!(matches!(
+            geometry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
+        ));
+        let off_circle = [[2.0, 0.0, 0.0], [0.0, 0.0, 2.0]];
+        assert!(
+            super::shared_sphere_seam_circle(&scan, &curves, &rows, &rows[1], off_circle).is_none()
+        );
+        let line_only = [curve(10, false), curve(12, true)];
+        assert!(
+            super::shared_sphere_seam_circle(&scan, &line_only, &rows, &rows[1], points).is_none()
+        );
     }
 
     #[test]

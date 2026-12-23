@@ -2810,11 +2810,19 @@ When both face references resolve to placed cylinders that define one
 cylinder, the cylinder pair does not place the edge. When both endpoint vertex
 orbits have solved points on that cylinder and the displacement between them is
 parallel to its axis, the edge carrier is the generator line through the two
-points if a chart path of one of the two faces has one `u` value and mapping
-its first and last chart points through that face's placed chart yields the
-two solved points in exactly one order. The chart paths are the faces' pcurve
-endpoint pairs and two-chart pcurve rows. Coincident solved points, points off
-one generator, or no such path leave the edge unresolved.
+points. The chart paths are the faces' pcurve endpoint pairs and two-chart
+pcurve rows. When the faces supply no chart path, the solved endpoints alone
+place the generator line. When they supply chart paths, at least one path must
+have one `u` value and map its first and last chart points through that face's
+placed chart onto the two solved points in exactly one order. Coincident solved
+points, points off one generator, or chart paths that map onto neither order
+leave the edge unresolved.
+
+When both face references resolve to placed spheres that define one sphere and
+a sibling edge between the same two faces already has a solved circle through
+both solved endpoints of this edge, that circle is the edge carrier. No
+sibling circle, several disagreeing sibling circles, or an endpoint off the
+sibling circle leave the edge unresolved.
 
 An edge between two placed cone charts has a straight generator carrier when
 each chart supplies a unique constant-angle path with distinct axial endpoints,
