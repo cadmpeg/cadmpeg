@@ -1403,9 +1403,9 @@ impl Structure<'_, '_> {
         let mut product = ProductDefinition::new(pid.clone(), Storage::Embedded);
         product.kind = Some(ProductDefinitionKind::Part);
         let part = self.index.parts.get(&reference).copied();
-        let name = part
-            .and_then(|part| part.get("name"))
-            .and_then(Value::as_str);
+        let (name, placed_name) = part
+            .and_then(|part| self.index.part_name(part))
+            .map_or((None, false), |(name, placed)| (Some(name), placed));
         let (document, element) = self.index.studio_key(instance);
         let unique_name = name.is_some_and(|name| {
             self.index
@@ -1453,6 +1453,13 @@ impl Structure<'_, '_> {
             eid
         };
         if let Some(body) = matched {
+            if placed_name && external_body.is_none() && !single_part {
+                self.report.push_coded(
+                    &native,
+                    OnshapeLossCode::AssemblyPartNameAssumed,
+                    "the part record states no name; the part takes the final body that carries the name of its instances without their number",
+                );
+            }
             // Spellings of one part reference that bind the same final body
             // place the definition that lists it first.
             if let Some((owner, representation)) = self.claimed.get(body) {

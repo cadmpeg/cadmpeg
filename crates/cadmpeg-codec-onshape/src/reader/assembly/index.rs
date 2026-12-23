@@ -20,6 +20,8 @@ pub(super) struct Index<'a> {
     pub subassemblies: BTreeMap<DefinitionKey, (usize, &'a Value)>,
     pub parts: BTreeMap<ReferenceKey, &'a Value>,
     pub names: BTreeMap<(String, String, String), usize>,
+    /// The part name that the instances of a part state; none where they disagree or state none.
+    placed_names: BTreeMap<ReferenceKey, Option<&'a str>>,
     pub studios: BTreeMap<StudioKey, usize>,
     pub native_features: BTreeMap<(String, String), &'a Value>,
     external: BTreeMap<StudioKey, Option<&'a str>>,
@@ -43,6 +45,7 @@ impl<'a> Index<'a> {
             subassemblies: BTreeMap::new(),
             parts: BTreeMap::new(),
             names: BTreeMap::new(),
+            placed_names: BTreeMap::new(),
             studios: BTreeMap::new(),
             native_features: BTreeMap::new(),
             external: BTreeMap::new(),
@@ -189,6 +192,26 @@ impl<'a> Index<'a> {
                 }
             }
         }
+        let instances = std::iter::once(definition.get("rootAssembly"))
+            .chain(index.subassemblies.values().map(|(_, sub)| Some(*sub)))
+            .flatten()
+            .filter_map(|assembly| assembly.get("instances").and_then(Value::as_array))
+            .flatten()
+            .filter(|instance| instance.get("type").and_then(Value::as_str) == Some("Part"));
+        let mut placed_names = BTreeMap::<ReferenceKey, Option<&'a str>>::new();
+        for instance in instances {
+            ctx.charge_entities(1, "Onshape instance name index")?;
+            let name = placed_part_name(instance);
+            placed_names
+                .entry(index.reference(instance))
+                .and_modify(|known| {
+                    if *known != name {
+                        *known = None;
+                    }
+                })
+                .or_insert(name);
+        }
+        index.placed_names = placed_names;
         for (position, part) in source_rows(
             definition,
             "parts",
@@ -220,7 +243,7 @@ impl<'a> Index<'a> {
                 }
             }
             *index.studios.entry(studio.clone()).or_default() += 1;
-            if let Some(name) = part.get("name").and_then(Value::as_str) {
+            if let Some((name, _)) = index.part_name(part) {
                 let (document, element) = studio;
                 *index
                     .names
@@ -255,6 +278,18 @@ impl<'a> Index<'a> {
             }
         }
         Ok(index)
+    }
+
+    /// The name of a part record, and whether only the instances of the part state it.
+    pub(super) fn part_name(&self, part: &'a Value) -> Option<(&'a str, bool)> {
+        let stated = part.get("name").and_then(Value::as_str);
+        if stated.is_none_or(|name| name.trim().is_empty()) {
+            let placed = self.placed_names.get(&self.reference(part));
+            if let Some(name) = placed.copied().flatten() {
+                return Some((name, true));
+            }
+        }
+        stated.map(|name| (name, false))
     }
 
     /// The stated document microversion. An empty value is an omitted one;
@@ -355,6 +390,17 @@ fn nonempty<'a>(row: &'a Value, field: &str) -> Option<&'a str> {
     row.get(field)
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
+}
+
+/// The part name in the name of an instance: `Lid` in `Lid <2>`.
+fn placed_part_name(instance: &Value) -> Option<&str> {
+    let (name, number) = nonempty(instance, "name")?
+        .strip_suffix('>')?
+        .rsplit_once(" <")?;
+    (!name.trim().is_empty()
+        && !number.is_empty()
+        && number.bytes().all(|digit| digit.is_ascii_digit()))
+    .then_some(name)
 }
 
 fn string(row: &Value, field: &str) -> String {
