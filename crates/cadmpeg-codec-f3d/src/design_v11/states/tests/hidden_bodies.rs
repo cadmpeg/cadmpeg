@@ -315,16 +315,44 @@ fn a_consumed_body_whose_scopes_no_item_owns_stays_in_the_states_and_charges_a_l
                 loss.code,
                 F3dLossCode::HistoryStateBodyConsumerUnresolved.kind()
             );
-            assert!(
-                loss.message.contains("f3d:brep:entity#hidden")
-                    && loss
-                        .message
-                        .contains(&format!("record {REMOVAL} of {PAIR_STREAM}")),
-                "{}",
-                loss.message
+            assert_eq!(
+                loss.message,
+                format!(
+                    "scope {}: the states after its timeline items keep the bodies f3d:brep:entity#hidden whose removal has no one known timeline item: the head of BREP.x holds them, and the consuming scopes record 40 of f3d:Design/BulkStream.dat select them.",
+                    design.scope.definition
+                )
             );
         }
     }
+    let scopes = BTreeSet::from([
+        (PAIR_STREAM.to_owned(), REMOVAL),
+        (PAIR_STREAM.to_owned(), 41),
+    ]);
+    let consumed = Consumed {
+        placed: BTreeMap::from([(7, None), (8, None)]),
+        scopes: BTreeMap::from([(7, scopes.clone()), (8, scopes)]),
+        ..Consumed::default()
+    };
+    let mut head = read(2, Topology::default(), Vec::new());
+    head.read.head_consumed =
+        BTreeMap::from([(7, body("hidden", None).id), (8, body("other", None).id)]);
+    let losses = unresolved_consumers(
+        &design.scope.definition,
+        "BREP.x",
+        &consumed,
+        &head.read,
+        &[evaluation(vec![body("hidden", None), body("other", None)])],
+    );
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}");
+    };
+    assert_eq!(
+        loss.message,
+        format!(
+            "scope {}: the states after its timeline items keep the bodies f3d:brep:entity#hidden, f3d:brep:entity#other whose removal has no one known timeline item: the head of BREP.x holds them, and the consuming scopes record 40 of f3d:Design/BulkStream.dat, record 41 of f3d:Design/BulkStream.dat select them.",
+            design.scope.definition
+        )
+    );
 }
 
 /// The consumed bodies of the one history of `design`, whose body map has one

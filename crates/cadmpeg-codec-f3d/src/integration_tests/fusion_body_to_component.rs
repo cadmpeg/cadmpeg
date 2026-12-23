@@ -151,7 +151,12 @@ fn a_body_whose_removal_scope_has_no_one_owner_stays_in_the_states_and_a_loss_na
         let named = kept
             .iter()
             .copied()
-            .filter(|body| loss.message.contains(&format!("{} ", body.as_str())))
+            .filter(|body| {
+                loss.message.contains(&format!(
+                    ": the states after its timeline items keep the bodies {} whose removal has no one known timeline item: ",
+                    body.as_str()
+                ))
+            })
             .collect::<Vec<_>>();
         let [body] = named[..] else {
             panic!("one body: {}", loss.message);

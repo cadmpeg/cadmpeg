@@ -1781,7 +1781,7 @@ fn unresolved_consumers(
                 .map(|(design, record)| format!("record {record} of {design}"))
                 .collect::<Vec<_>>();
             F3dLossCode::HistoryStateBodyConsumerUnresolved.note(format!(
-                "scope {definition}: the states after its timeline items keep the bodies {} of the head of {stream}: the consuming scopes {} select them, and no one timeline item is known to own these scopes.",
+                "scope {definition}: the states after its timeline items keep the bodies {} whose removal has no one known timeline item: the head of {stream} holds them, and the consuming scopes {} select them.",
                 join(bodies.into_iter().map(BodyId::as_str)),
                 join(scopes.iter().map(String::as_str))
             ))
