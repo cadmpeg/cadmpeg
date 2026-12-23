@@ -390,7 +390,9 @@ fn consumed_pair(design: &Design, consumers: &[u64], owned: bool) -> Consumed {
     let fidelity = no_fidelity();
     let tails = Tails::new();
     let pairs = std::collections::HashMap::new();
-    let shared_ids = crate::design_v11::states::SharedDocumentIds::default();
+    let shared_ids = crate::design_v11::states::SharedDocumentIds::new(
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+    );
     let mut losses = Vec::new();
     let mut head_consumed = BTreeMap::new();
     crate::test_support::with_decode_context(|ctx| {
