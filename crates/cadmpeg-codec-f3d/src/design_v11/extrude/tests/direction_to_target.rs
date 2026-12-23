@@ -50,21 +50,24 @@ fn a_target_face_gives_the_direction() {
     }
 }
 
-/// The offset moves the end of the travel along the plane normal.
+/// The offset moves the end of the travel along the plane normal. An offset
+/// that moves it across the start plane, or off it, is charged.
 #[test]
 fn a_target_plane_gives_the_direction_with_its_offset() {
-    for (z, offset, expected) in [
-        (12.0, 0.0, false),
-        (-12.0, 0.0, true),
-        (-12.0, 2.0, true),
-        (-12.0, -2.0, true),
-        (-12.0, 14.0, false),
+    for (z, offset, expected, assumed) in [
+        (12.0, 0.0, false, false),
+        (-12.0, 0.0, true, false),
+        (-12.0, 2.0, true, false),
+        (-12.0, -2.0, true, false),
+        (-12.0, 14.0, false, true),
+        (12.0, -14.0, true, true),
+        (0.0, 2.0, false, true),
     ] {
         let document =
             with_plane(over_face(to_target(false), UP, false), z).groups([end(1, 130, 131)]);
         let stated = length(document, "Side1Offset", offset).stated();
         assert_eq!(reversed(&stated), Some(expected), "{z} {offset}");
-        assert!(!stated.noted(ASSUMED), "{z} {offset}");
+        assert_eq!(stated.noted(ASSUMED), assumed, "{z} {offset}");
         assert!(matches!(limits(&stated).1, Limit::ToPlane(_)));
     }
 }
@@ -160,18 +163,108 @@ fn a_target_plane_of_another_component_gives_no_direction() {
     }
 }
 
-/// The two sides of a two-sided extrusion keep the stored direction reversal.
+/// The extrusion and the target plane share a component that is not the one of
+/// the profile sketch.
 #[test]
-fn two_targets_keep_the_stored_reversal() {
-    for stored in [false, true] {
-        let form = Form {
-            reversed: stored,
-            ..to(DesignExtrudeExtent::TwoSidedToFaces)
-        };
-        let stated = with_plane(over_face_at(-8.0, form, UP, false), 12.0)
-            .groups([end(1, 120, 121), end(2, 130, 131)])
-            .stated();
-        assert_eq!(reversed(&stated), Some(stored));
-        assert!(!stated.noted(ASSUMED));
+fn a_profile_sketch_of_another_component_gives_no_direction() {
+    let mut document =
+        with_plane(over_face(to_target(false), UP, false), -12.0).groups([end(1, 130, 131)]);
+    let [extrusion, plane] = &mut document.records.design_parameter_scopes[..] else {
+        panic!("expected the extrusion and the plane")
+    };
+    extrusion.product_owner = Some(DesignScopeOwner::Document);
+    plane.product_owner = Some(DesignScopeOwner::Document);
+    let mut sketch = work_plane(50);
+    sketch.product_owner = None;
+    document.records.design_parameter_scopes.push(sketch);
+    document.records.design_sketch_placements[0].scope_record_index = Some(50);
+    assert!(document.stated().noted(ASSUMED));
+}
+
+/// Two targets keep the stored direction reversal. It is charged unless the
+/// first target lies ahead of the start in that direction and the second behind
+/// it, with and without their offsets.
+#[test]
+fn two_targets_that_do_not_lie_on_their_sides_are_charged() {
+    for (first, second, offset, stored, assumed) in [
+        (12.0, -7.0, 0.0, false, false),
+        (12.0, -7.0, -1.0, false, false),
+        (12.0, -7.0, -14.0, false, true),
+        (12.0, -7.0, 0.0, true, true),
+        (-8.0, 12.0, 0.0, false, true),
+        (-8.0, 12.0, 0.0, true, false),
+        (12.0, 5.0, 0.0, false, true),
+    ] {
+        for extent in [
+            DesignExtrudeExtent::TwoSidedToFaces,
+            DesignExtrudeExtent::TwoSidedToTargetsOptionZero,
+            DesignExtrudeExtent::TwoSidedToTargetsOptionTwo,
+        ] {
+            let form = Form {
+                reversed: stored,
+                ..to(extent)
+            };
+            let document = with_plane(over_face_at(first, form, UP, false), second)
+                .groups([end(1, 120, 121), end(2, 130, 131)]);
+            let stated = length(document, "Side1Offset", offset).stated();
+            assert_eq!(reversed(&stated), Some(stored), "{first} {second}");
+            assert_eq!(
+                stated.noted(ASSUMED),
+                assumed,
+                "{first} {second} {offset} {stored}"
+            );
+        }
+    }
+}
+
+/// `document` with the plane face of slot 9 at z 0 as its profile in place of
+/// the sketch. The outward normal of the face is +Z, or -Z where `down`. The
+/// operation field lies at scope offset `operation`.
+fn of_face(mut document: Document, down: bool, operation: u64) -> Document {
+    let scope = &mut document.records.design_parameter_scopes[0];
+    let at = scope.byte_offset() + operation;
+    let stored = scope.extrude_mut().unwrap();
+    stored.extrude_profile = None;
+    let Some(DesignExtrudePrologue::ReferenceAware {
+        operation_offset, ..
+    }) = &mut stored.extrude_prologue
+    else {
+        panic!("reference-aware prologue")
+    };
+    *operation_offset = at;
+    let across = Vector3::new(0.0, 1.0, 0.0);
+    let plane = PlaneSurface::try_new(Point3::new(0.0, 0.0, 0.0), UP, across).unwrap();
+    scope.input_states[0].entities.push(DesignInputEntity {
+        entity: DesignGroupEntity::Face,
+        slot: 9,
+        witness: Witness {
+            surface: Some(InlineSurface::Plane(plane)),
+            ..Witness::default()
+        },
+        reversed: down,
+        plain_edge: false,
+    });
+    document
+        .records
+        .design_face_operands
+        .push(face_operand(101, 9));
+    document
+}
+
+/// The outward normal of a profile face is the profile normal where the
+/// prologue states it. Where it does not, the byte gives the direction.
+#[test]
+fn a_profile_face_gives_the_profile_plane() {
+    for (z, down, operation, expected, assumed) in [
+        (8.0, false, 28, false, false),
+        (-8.0, false, 28, true, false),
+        (8.0, true, 28, true, false),
+        (-8.0, true, 28, false, false),
+        (-8.0, false, 20, false, true),
+    ] {
+        let document = over_face_at(z, to_target(false), UP, false).groups([end(1, 120, 121)]);
+        let stated = of_face(document, down, operation).stated();
+        assert_eq!(reversed(&stated), Some(expected), "{z} {down} {operation}");
+        assert_eq!(stated.noted(ASSUMED), assumed, "{z} {down} {operation}");
     }
 }

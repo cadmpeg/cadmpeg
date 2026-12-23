@@ -2406,7 +2406,8 @@ impl<'a> Read<'a> {
         Some((placement_origin(placement, false), normal))
     }
 
-    /// Whether the component of the profile sketch owns the scope `plane`.
+    /// Whether the component of the profile sketch, or of `scope` where no sketch
+    /// holds the profile, owns the scope `plane`.
     pub(super) fn shares_profile_component(
         &self,
         scope: &'a DesignParameterScope,

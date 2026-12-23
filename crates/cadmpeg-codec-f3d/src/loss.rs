@@ -999,7 +999,7 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeStartOffsetDirectionAssumed,
     /// An Extrude reads the offset of a target along the outward normal of the target face.
     FeatureExtrudeTargetOffsetAssumed,
-    /// A one-sided Extrude to a target takes its direction from the stored direction reversal.
+    /// The places of the start and the targets of an Extrude do not settle its direction (DR-461).
     FeatureExtrudeTargetDirectionAssumed,
     FeatureExtrudeZeroSideTaperIgnored,
     /// The taper of an Intersect, of a Cut with a wall thickness, or of a Cut

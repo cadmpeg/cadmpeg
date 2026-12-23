@@ -816,13 +816,17 @@ fn extent(
             | Form::TwoSidedToTargetsOptionTwo
             | Form::TwoSidedToFaces,
         ) => {
-            let [first, second] = faces.two_ends();
-            (
-                Some(stored_reversed),
-                target(-along, second, 1, source),
-                target(along, first, 0, source),
-                Sides::Two,
-            )
+            let ends = faces.two_ends();
+            let [first, second] = ends;
+            let start = target(-along, second, 1, source);
+            let end = target(along, first, 0, source);
+            if !target_side::divide(ends, along, prologue, measures, faces, source) {
+                losses.push(target_direction(
+                    source,
+                    "by its stored direction reversal: its first target is not read ahead of its start and its second target behind it",
+                ));
+            }
+            (Some(stored_reversed), start, end, Sides::Two)
         }
         Some(Form::SymmetricDistance) => {
             let amount = measures.along.as_ref().and_then(|along| along.length(sign));
@@ -858,24 +862,22 @@ fn extent(
             Sides::Symmetric,
         ),
         Some(Form::OneSidedToFace) => {
-            let toward = target_side::reversed_to(faces.end(), prologue, measures, faces, source);
-            let reversed = toward.unwrap_or(stored_reversed);
+            let toward = target_side::toward(faces.end(), prologue, measures, faces, source);
+            let reversed = toward.as_ref().map_or(stored_reversed, |to| to.reversed);
             let along = if reversed { -1.0 } else { 1.0 };
             let end = target(along, faces.end(), 0, source);
             let assumed = match toward {
                 None => Some("by its stored direction reversal: its start and its target are not read as two distinct planes parallel to the profile plane"),
-                Some(false) if stored_reversed => {
+                Some(to) if to.by_offset => {
+                    Some("to its target plane as its offset moves it across the start plane")
+                }
+                Some(to) if stored_reversed && !to.reversed => {
                     Some("along the profile normal to its target, against its stored direction reversal")
                 }
                 Some(_) => None,
             };
             if let Some(reading) = assumed {
-                losses.push(
-                    F3dLossCode::FeatureExtrudeTargetDirectionAssumed.note(format!(
-                        "Extrude {} travels {reading} (DR-461).",
-                        source.feature
-                    )),
-                );
+                losses.push(target_direction(source, reading));
             }
             (Some(reversed), Limit::AtOrigin, end, Sides::One)
         }
@@ -1065,6 +1067,14 @@ fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
     let outward = source.read.outward(source.scope, group)?.unit()?;
     let normal: Vector3 = source.read.profile_normal(source.scope)?;
     Some(outward.dot(normal)).filter(|cosine| cosine.abs() > EPS_FACING)
+}
+
+/// The assumed `reading` of the direction of an extrusion to a target.
+fn target_direction(source: &Source<'_>, reading: &str) -> LossNote {
+    F3dLossCode::FeatureExtrudeTargetDirectionAssumed.note(format!(
+        "Extrude {} travels {reading} (DR-461).",
+        source.feature
+    ))
 }
 
 /// Whether an extrusion with a selected-face start holds no start group, and
