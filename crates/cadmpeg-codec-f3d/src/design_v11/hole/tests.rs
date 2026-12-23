@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    group, names, reference, scope, scope_at, Document, Stated, SCOPE, STREAM,
+    face_operand_draft, group, names, reference, scope, scope_at, Document, Stated, SCOPE, STREAM,
 };
 use crate::records::dimensions::DesignRecipeReference;
 use crate::records::feature::hole::{DesignHoleExtent, DesignHoleStandard};
@@ -18,6 +18,7 @@ use crate::records::topology::body_recipe::{
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
 use crate::records::topology::historical_context::DesignHistoricalFaceSupportContext;
+use crate::test_support::design_type_row;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -77,35 +78,9 @@ fn face_at(
     recipe_kind: crate::records::recipes::ConstructionRecipeKind,
 ) -> DesignFaceOperand {
     DesignFaceOperand::try_new(DesignFaceOperandDraft {
-        id: format!("{STREAM}:face-operand#{record}"),
-        scope_record_index: SCOPE,
-        scope_reference_ordinal: ordinal,
-        group: None,
-        record_index: record,
-        byte_offset: 10,
-        class_tag: "256".to_owned().try_into().unwrap(),
-        paired_byte_offset: 30,
-        paired_class_tag: "257".to_owned().try_into().unwrap(),
-        recipe_record_index: record + 3,
-        recipe_record_byte_offset: 40,
-        recipe_id: format!("{STREAM}:construction-recipe#{}", record + 3),
-        recipe_prefix_offset: 51,
-        recipe_prefix_bytes: Vec::new(),
-        recipe_references: Vec::new(),
         recipe_kind,
-        recipe_program_offset: 60,
-        recipe_program: vec![0, -1],
-        recipe_nodes: Vec::new(),
-        candidate_faces: Vec::new(),
-        unreferenced_candidate_faces: Vec::new(),
-        alternate_selector_candidate_faces: Vec::new(),
-        preceding_candidate_faces: Vec::new(),
-        changed_candidate_faces: Vec::new(),
-        historical_support_contexts: Vec::new(),
-        resolved_face_slots: Vec::new(),
-        resolved_active_face: None,
         next_record_index: 90,
-        next_byte_offset: 70,
+        ..face_operand_draft(record, ordinal)
     })
     .unwrap()
 }
@@ -173,35 +148,6 @@ fn a_simple_hole_states_its_point_travel_diameter_and_depth() {
     assert_eq!(names(targets), [81]);
 }
 
-/// The type-table row that registers `entities` under `type_guid`.
-fn type_row(
-    type_guid: &str,
-    version: u32,
-    entities: &[u32],
-) -> crate::records::entity_header::SegmentType {
-    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
-    use crate::records::identity::ReferenceRun;
-    SegmentType::try_new(
-        "f3d:Design/MetaStream.dat:design-type#0".into(),
-        SegmentTypeData {
-            byte_offset: 0,
-            type_guid: type_guid.to_owned().try_into().unwrap(),
-            type_guid_offset: 0,
-            base_type_guid: BaseTypeGuid::Absent,
-            version,
-            version_offset: 0,
-            module: "Fusion".into(),
-            entities: ReferenceRun::located(
-                entities
-                    .iter()
-                    .map(|&entity| located(u64::from(entity)))
-                    .collect(),
-            ),
-        },
-    )
-    .unwrap()
-}
-
 /// The target records of a hole with `groups`, `None` where they are unread,
 /// and the losses of the hole.
 fn target_records(
@@ -244,7 +190,7 @@ fn a_hole_names_every_member_of_its_body_group_as_a_target() {
         let read = |ordinal, role| {
             target_records(
                 vec![group(ordinal, 80, &[81, 91, 101], role)],
-                Some(type_row(BODY_GUID, 1, registered)),
+                Some(design_type_row(BODY_GUID, 1, "Fusion", registered)),
             )
         };
         let first = read(0, DesignOperandRole::BODIES_A);
@@ -269,13 +215,13 @@ fn a_hole_without_one_group_of_whole_bodies_keeps_its_targets_unread() {
                 bodies(1, 80, DesignOperandRole::BODIES_A),
                 bodies(2, 90, DesignOperandRole::BODIES_B),
             ],
-            Some(type_row(BODY_GUID, 1, &[81, 91])),
+            Some(design_type_row(BODY_GUID, 1, "Fusion", &[81, 91])),
         ),
-        (one(), Some(type_row(other, 1, &[81]))),
-        (one(), Some(type_row(BODY_GUID, 2, &[81]))),
+        (one(), Some(design_type_row(other, 1, "Fusion", &[81]))),
+        (one(), Some(design_type_row(BODY_GUID, 2, "Fusion", &[81]))),
         (
             vec![bodies(1, 80, DesignOperandRole::BODIES_B)],
-            Some(type_row(other, 1, &[81])),
+            Some(design_type_row(other, 1, "Fusion", &[81])),
         ),
     ] {
         let (records, losses) = target_records(groups, row);

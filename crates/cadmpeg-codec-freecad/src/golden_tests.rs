@@ -17,12 +17,11 @@ use std::io::Cursor;
 use std::path::Path;
 
 use cadmpeg_codec_step::StepCodec;
-use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::compare::texts_agree;
 use cadmpeg_test_support::golden::{
-    snapshot_text, Branch, Harness, NATIVE_ELISION_KEY, NATIVE_ELISION_MARKER,
+    inspect_snapshot, snapshot_text, Branch, Harness, NATIVE_ELISION_KEY, NATIVE_ELISION_MARKER,
 };
 
 use super::FcstdCodec;
@@ -49,21 +48,10 @@ fn harness() -> Harness {
 /// The branches this codec pins, in golden-directory order.
 fn branches() -> [Branch; 3] {
     [
-        Branch::named("inspect", inspect_snapshot),
+        Branch::named("inspect", |bytes| inspect_snapshot(&FcstdCodec, bytes)),
         Branch::named("decode", decode_snapshot),
         Branch::named("encode", encode_snapshot),
     ]
-}
-
-/// Serializes one container summary. An inspect error is frozen too: refusing a
-/// container is contract-relevant behavior, so this never panics on codec
-/// output.
-fn inspect_snapshot(bytes: &[u8]) -> String {
-    let value = match FcstdCodec.inspect(&mut Cursor::new(bytes), &InspectOptions::default()) {
-        Ok(summary) => json::to_value(&summary).expect("serialize inspect summary"),
-        Err(error) => cadmpeg_core::json!({ "inspect_error": error.to_string() }),
-    };
-    snapshot_text(&value)
 }
 
 /// Serializes one decoded document: the IR, the decode report, and source
@@ -344,7 +332,9 @@ fn golden_snapshots_hold() {
 /// Putting the same bytes through a branch twice produces identical text.
 #[test]
 fn golden_inspect_is_deterministic() {
-    harness().check_determinism(&[Branch::named("inspect", inspect_snapshot)]);
+    harness().check_determinism(&[Branch::named("inspect", |bytes| {
+        inspect_snapshot(&FcstdCodec, bytes)
+    })]);
 }
 
 macro_rules! golden_determinism {

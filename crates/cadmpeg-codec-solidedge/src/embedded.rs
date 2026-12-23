@@ -21,9 +21,9 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::assembly::{occurrence_id, placement, REFERENCE_CLASSES, SITE_CLASSES};
 use crate::container::DocStreams;
-use crate::features::counted_name_end;
 use crate::layout::{external_reference, inter_part_node, reference_engine, weld_part_tail};
 use crate::loss::SolidEdgeLossCode;
+use crate::proxy::counted_name_end;
 use crate::psm::{Cluster, SpaceMap, TypeTable, SPACE_MAP_STREAM, TYPE_TABLE_STREAM};
 use crate::settings::CLUSTER_STREAM;
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::compact_identity;
 use crate::design::decode::operands::entity_selections::parse_work_point_sketch_point_frame;
+use crate::design::test_support::selection_envelope_head;
 use crate::test_support::indexed_header;
 use crate::test_support::lp_utf16;
 
@@ -47,17 +49,14 @@ fn direct_sketch_point_selection_reads_owner_and_persistent_ids() {
 /// `identity` after its indexed header.
 fn sketch_point_selection(identity: &[u8]) -> Vec<u8> {
     let record_index = 100;
-    let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"290", record_index);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.push(1);
-    bytes.extend_from_slice(&(record_index + 3).to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    lp_utf16(&mut bytes, "7b3dec6f-f69c-4bfa-a537-9274f341c66e");
-    lp_utf16(&mut bytes, "2b40eee7-408c-429b-9216-8b6f7e9a62c9");
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 4]);
+    let mut bytes = selection_envelope_head(
+        *b"290",
+        record_index,
+        record_index + 3,
+        None,
+        1,
+        "2b40eee7-408c-429b-9216-8b6f7e9a62c9",
+    );
     indexed_header(&mut bytes, *b"260", record_index);
     indexed_header(&mut bytes, *b"278", record_index + 1);
     indexed_header(&mut bytes, *b"364", record_index + 2);
@@ -65,13 +64,6 @@ fn sketch_point_selection(identity: &[u8]) -> Vec<u8> {
     bytes.extend_from_slice(identity);
     indexed_header(&mut bytes, *b"348", record_index + 4);
     bytes
-}
-
-fn compact_identity(sketch: u64, point: u64) -> Vec<u8> {
-    let mut identity = vec![0; 10];
-    identity.extend_from_slice(&sketch.to_le_bytes());
-    identity.extend_from_slice(&point.to_le_bytes());
-    identity
 }
 
 #[test]

@@ -24,12 +24,14 @@ use zip::CompressionMethod;
 
 use crate::loss::F3dLossCode;
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
-use crate::test_support::native_fixture::TestEncode;
 use crate::test_support::procedural_fixture::{
     generated_form_two_par_int_cur, push_optional_value_quartet, push_revision_cl_scale,
 };
+use crate::test_support::procedural_support::variable_blend_construction;
+use crate::test_support::round_trip::rewrite_and_decode;
+use crate::test_support::round_trip::{decode_smbh, into_source_less, write_and_decode};
 use crate::test_support::smbh_blends_fixture::{
-    append_generated_variable_blend_side, synthetic_rational_cyl_spl_sur_smbh,
+    append_generated_blend_side, synthetic_rational_cyl_spl_sur_smbh,
     synthetic_ref_cyl_spl_sur_smbh, synthetic_revision_ref_directrix_cyl_spl_sur_smbh,
     synthetic_variable_blend_smbh_with_selector, synthetic_vertex_blend_smbh,
 };
@@ -224,8 +226,8 @@ fn generated_revision_g2_blend_round_trips() {
     let smbh = synthetic_revision_surface_smbh("g2_blend_spl_sur", |surface| {
         t_dbl(surface, 1.0);
         t_dbl(surface, 1.0);
-        append_generated_variable_blend_side(surface, "left", 1.0);
-        append_generated_variable_blend_side(surface, "right", 4.0);
+        append_generated_blend_side(surface, "blend_support_surface", 1.0, 0);
+        append_generated_blend_side(surface, "blendsupcur", 4.0, 5);
         surface.extend_from_slice(&generated_curve_block());
         surface.push(0x0a);
         t_dbl(surface, -1.5);
@@ -252,8 +254,8 @@ fn generated_parameterized_revision_g2_blend_round_trips() {
     let smbh = synthetic_revision_surface_smbh("g2_blend_spl_sur", |surface| {
         t_dbl(surface, 1.0);
         t_dbl(surface, 1.0);
-        append_generated_variable_blend_side(surface, "left", 1.0);
-        append_generated_variable_blend_side(surface, "right", 4.0);
+        append_generated_blend_side(surface, "blend_support_surface", 1.0, 0);
+        append_generated_blend_side(surface, "blendsupcur", 4.0, 5);
         surface.extend_from_slice(&generated_curve_block());
         surface.push(0x0a);
         t_dbl(surface, -1.5);
@@ -274,12 +276,7 @@ fn generated_parameterized_revision_g2_blend_round_trips() {
     });
     assert_revision_surface_round_trip(smbh.clone(), "revision_g2_blend");
 
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&smbh)),
-            &DecodeOptions::default(),
-        )
-        .expect("parameterized revision g2 blend decode");
+    let result = decode_smbh(&smbh, "parameterized revision g2 blend decode");
     let procedural = &result.ir().geometry.procedural_surfaces[0];
     assert_eq!(procedural.cache_fit_tolerance(), None);
     let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::RevisionG2Blend {
@@ -356,55 +353,33 @@ fn generated_revision_offset_with_inline_untyped_support_decodes() {
 
 #[test]
 fn generated_single_radius_variable_blend_decodes_explicit_circular_cross_section() {
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_variable_blend_smbh_with_selector(
-                "srf_srf_v_bl_spl_sur",
-                false,
-                Some(0),
-                [None, None],
-            ))),
-            &DecodeOptions::default(),
-        )
-        .expect("single-radius selector-zero decode");
-    let ProceduralSurfaceDefinition::VariableBlend(definition_payload) =
-        &decoded.ir().geometry.procedural_surfaces[0].definition()
-    else {
-        panic!("expected variable blend")
-    };
-    let construction = &definition_payload.construction().to_raw();
+    let decoded = decode_smbh(
+        &synthetic_variable_blend_smbh_with_selector(
+            "srf_srf_v_bl_spl_sur",
+            false,
+            Some(0),
+            [None, None],
+        ),
+        "single-radius selector-zero decode",
+    );
+    let construction = &variable_blend_construction(decoded.ir());
 
     assert!(matches!(
         &construction.cross_section,
         Some(cadmpeg_ir::geometry::variable_blends::VariableBlendCrossSection::Circular {})
     ));
     let expected = construction.clone();
-    let (mut source_less, _, _) = decoded.into_parts();
-    source_less.source = None;
-    source_less
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
-    let mut encoded = Vec::new();
-    F3dCodec
-        .plan(EncodeInput::new(&source_less, None))
-        .and_then(|plan| plan.write_to(&mut encoded))
-        .expect("selector-zero source-less encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("selector-zero round trip");
-    assert!(matches!(
-        &round_trip.ir().geometry.procedural_surfaces[0].definition(), ProceduralSurfaceDefinition::VariableBlend(definition_payload) if matches!((definition_payload.construction(),), (construction,) if construction.to_raw() == expected)));
+    let source_less = into_source_less(decoded);
+    let round_trip = write_and_decode(
+        &source_less,
+        "selector-zero source-less encode",
+        "selector-zero round trip",
+    );
+    assert_eq!(variable_blend_construction(round_trip.ir()), expected);
 }
 
 #[test]
 fn generated_variable_blend_round_trips_parameterized_cross_sections() {
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::variable_blends::VariableBlendCrossSection;
 
     for (selector, expected_cross_section) in [
@@ -421,23 +396,16 @@ fn generated_variable_blend_round_trips_parameterized_cross_sections() {
             },
         ),
     ] {
-        let decoded = F3dCodec
-            .decode(
-                &mut Cursor::new(f3d_with_smbh(&synthetic_variable_blend_smbh_with_selector(
-                    "srf_srf_v_bl_spl_sur",
-                    false,
-                    Some(selector),
-                    [None, None],
-                ))),
-                &DecodeOptions::default(),
-            )
-            .expect("parameterized cross-section decode");
-        let ProceduralSurfaceDefinition::VariableBlend(definition_payload) =
-            &decoded.ir().geometry.procedural_surfaces[0].definition()
-        else {
-            panic!("expected variable blend")
-        };
-        let construction = &definition_payload.construction().to_raw();
+        let decoded = decode_smbh(
+            &synthetic_variable_blend_smbh_with_selector(
+                "srf_srf_v_bl_spl_sur",
+                false,
+                Some(selector),
+                [None, None],
+            ),
+            "parameterized cross-section decode",
+        );
+        let construction = &variable_blend_construction(decoded.ir());
 
         assert_eq!(
             construction.cross_section.as_ref(),
@@ -445,30 +413,18 @@ fn generated_variable_blend_round_trips_parameterized_cross_sections() {
         );
 
         let expected = construction.clone();
-        let (mut source_less, _, _) = decoded.into_parts();
-        source_less.source = None;
-        source_less
-            .set_native_unknowns(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                "f3d",
-                &[],
-            )
-            .unwrap();
-        let mut encoded = Vec::new();
-        F3dCodec
-            .encode(&source_less, &mut encoded)
-            .expect("parameterized cross-section source-less encode");
-        let round_trip = F3dCodec
-            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-            .expect("parameterized cross-section round trip");
-        assert!(matches!(
-            &round_trip.ir().geometry.procedural_surfaces[0].definition(), ProceduralSurfaceDefinition::VariableBlend(definition_payload) if matches!((definition_payload.construction(),), (construction,) if construction.to_raw() == expected)));
+        let source_less = into_source_less(decoded);
+        let round_trip = write_and_decode(
+            &source_less,
+            "parameterized cross-section source-less encode",
+            "parameterized cross-section round trip",
+        );
+        assert_eq!(variable_blend_construction(round_trip.ir()), expected);
     }
 }
 
 #[test]
 fn generated_variable_blend_round_trips_unclassified_bare_cross_sections() {
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::variable_blends::{
         VariableBlendBareCrossSection, VariableBlendCrossSection,
     };
@@ -479,23 +435,16 @@ fn generated_variable_blend_round_trips_unclassified_bare_cross_sections() {
         (5, VariableBlendBareCrossSection::Selector5),
         (6, VariableBlendBareCrossSection::Selector6),
     ] {
-        let decoded = F3dCodec
-            .decode(
-                &mut Cursor::new(f3d_with_smbh(&synthetic_variable_blend_smbh_with_selector(
-                    "srf_srf_v_bl_spl_sur",
-                    false,
-                    Some(selector),
-                    [None, None],
-                ))),
-                &DecodeOptions::default(),
-            )
-            .expect("bare cross-section decode");
-        let ProceduralSurfaceDefinition::VariableBlend(definition_payload) =
-            &decoded.ir().geometry.procedural_surfaces[0].definition()
-        else {
-            panic!("expected variable blend")
-        };
-        let construction = &definition_payload.construction().to_raw();
+        let decoded = decode_smbh(
+            &synthetic_variable_blend_smbh_with_selector(
+                "srf_srf_v_bl_spl_sur",
+                false,
+                Some(selector),
+                [None, None],
+            ),
+            "bare cross-section decode",
+        );
+        let construction = &variable_blend_construction(decoded.ir());
 
         assert_eq!(
             construction.cross_section,
@@ -503,24 +452,16 @@ fn generated_variable_blend_round_trips_unclassified_bare_cross_sections() {
         );
 
         let expected_construction = construction.clone();
-        let (mut source_less, _, _) = decoded.into_parts();
-        source_less.source = None;
-        source_less
-            .set_native_unknowns(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                "f3d",
-                &[],
-            )
-            .unwrap();
-        let mut encoded = Vec::new();
-        F3dCodec
-            .encode(&source_less, &mut encoded)
-            .expect("bare cross-section source-less encode");
-        let round_trip = F3dCodec
-            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-            .expect("bare cross-section round trip");
-        assert!(matches!(
-            &round_trip.ir().geometry.procedural_surfaces[0].definition(), ProceduralSurfaceDefinition::VariableBlend(definition_payload) if matches!((definition_payload.construction(),), (construction,) if construction.to_raw() == expected_construction)));
+        let source_less = into_source_less(decoded);
+        let round_trip = write_and_decode(
+            &source_less,
+            "bare cross-section source-less encode",
+            "bare cross-section round trip",
+        );
+        assert_eq!(
+            variable_blend_construction(round_trip.ir()),
+            expected_construction
+        );
     }
 }
 
@@ -569,12 +510,7 @@ fn generated_parameterized_revision_compound_loft_round_trips() {
     });
     assert_revision_surface_round_trip(smbh.clone(), "revision_compound_loft");
 
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&smbh)),
-            &DecodeOptions::default(),
-        )
-        .expect("parameterized revision compound loft decode");
+    let result = decode_smbh(&smbh, "parameterized revision compound loft decode");
     let procedural = &result.ir().geometry.procedural_surfaces[0];
     assert_eq!(procedural.cache_fit_tolerance(), None);
     let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::RevisionCompoundLoft { construction } =
@@ -1129,21 +1065,21 @@ fn generated_f3d_rewrites_translational_extrusion_header() {
 
 #[test]
 fn generated_f3d_rewrites_procedural_surface_fit_tolerance() {
-    let source = f3d_with_smbh(&synthetic_cyl_spl_sur_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("generated procedural-surface decode");
+    let decoded = decode_smbh(
+        &synthetic_cyl_spl_sur_smbh(),
+        "generated procedural-surface decode",
+    );
     let (mut edited, _, fidelity) = decoded.into_parts();
     edited.geometry.procedural_surfaces[0]
         .set_cache_fit_tolerance(Some(0.075))
         .unwrap();
 
-    let mut regenerated = Vec::new();
-    crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
-        .expect("procedural-surface fit regeneration");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(regenerated), &DecodeOptions::default())
-        .expect("regenerated procedural-surface decode");
+    let round_trip = rewrite_and_decode(
+        &edited,
+        &fidelity,
+        "procedural-surface fit regeneration",
+        "regenerated procedural-surface decode",
+    );
     assert_eq!(
         round_trip.ir().geometry.procedural_surfaces[0]
             .cache_fit_tolerance()
@@ -1364,10 +1300,7 @@ fn generated_f3d_rewrites_rational_nurbs_surface_weights() {
 fn generated_f3d_rewrites_extrusion_directrix_control_points() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 
-    let source = f3d_with_smbh(&synthetic_cyl_spl_sur_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
-        .expect("generated extrusion decode");
+    let decoded = decode_smbh(&synthetic_cyl_spl_sur_smbh(), "generated extrusion decode");
     let (mut edited, _, fidelity) = decoded.into_parts();
     let ProceduralSurfaceDefinition::Extrusion(definition_payload) =
         edited.geometry.procedural_surfaces[0].definition()
@@ -1400,12 +1333,12 @@ fn generated_f3d_rewrites_extrusion_directrix_control_points() {
     .unwrap();
     let expected = nurbs.clone();
 
-    let mut regenerated = Vec::new();
-    crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
-        .expect("extrusion-directrix regeneration");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(regenerated), &DecodeOptions::default())
-        .expect("regenerated extrusion decode");
+    let round_trip = rewrite_and_decode(
+        &edited,
+        &fidelity,
+        "extrusion-directrix regeneration",
+        "regenerated extrusion decode",
+    );
     let curve = round_trip
         .ir()
         .geometry

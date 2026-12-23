@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 
 use crate::feature::node::{Node, NodeKind, Nodes};
 use crate::feature::operation::{Operation, SplitTool};
+use crate::test_support::design_node;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
@@ -23,18 +24,8 @@ struct FeatureRead {
 fn feature(key: &str, ordinal: u64, kind: NodeKind, operation: Option<Operation>) -> FeatureRead {
     FeatureRead {
         node: Node {
-            id: FeatureId::mint(format!("inventor:design:feature#{key}")).expect("id"),
-            record: format!("inventor:pmdc:feature#{key}"),
-            ordinal,
-            name: Some(key.to_owned()),
-            suppressed: Some(false),
-            placed: true,
-            below_end: false,
-            flat_pattern: false,
-            holder: crate::feature::history::WorkGeometryHolder::User,
-            inputs: Vec::new(),
-            shown: None,
             kind,
+            ..design_node(key, ordinal)
         },
         operation,
     }
@@ -214,6 +205,23 @@ fn project_over(
         },
         document,
     )
+}
+
+/// The evidence of a part whose active state is the state at ordinal 0.
+fn evidence_at_first_state<'a>(
+    bodies: &'a [HeldBody],
+    features: &'a [FeatureHistoryState],
+    states: &'a BTreeMap<u32, StateRecords>,
+) -> Evidence<'a> {
+    Evidence {
+        bodies,
+        active: Some(StateRef {
+            ordinal: 0,
+            state_id: 12,
+        }),
+        features,
+        states,
+    }
 }
 
 fn project_with_evidence(
@@ -408,15 +416,7 @@ fn a_base_state_the_current_geometry_holds_is_the_current_state() {
     let states = BTreeMap::from([(0, state(vec![body(7)]))]);
     let (losses, _) = project_with_evidence(
         &mut ir,
-        Evidence {
-            bodies: &bodies,
-            active: Some(StateRef {
-                ordinal: 0,
-                state_id: 12,
-            }),
-            features: &[],
-            states: &states,
-        },
+        evidence_at_first_state(&bodies, &[], &states),
         Vec::new(),
     );
     assert!(losses.is_empty(), "{losses:?}");
@@ -439,18 +439,14 @@ fn a_rolled_back_split_enters_the_current_state() {
     let states = BTreeMap::from([(0, state(vec![body(7)]))]);
     let (losses, _) = project_with_evidence(
         &mut ir,
-        Evidence {
-            bodies: &bodies,
-            active: Some(StateRef {
-                ordinal: 0,
-                state_id: 12,
-            }),
-            features: &[
+        evidence_at_first_state(
+            &bodies,
+            &[
                 bound_history("a", "extrude", 0, None),
                 bound_history("s", "split_body", 1, Some(7)),
             ],
-            states: &states,
-        },
+            &states,
+        ),
         Vec::new(),
     );
     assert!(losses.is_empty(), "{losses:?}");
@@ -468,15 +464,7 @@ fn a_base_followed_only_by_sketches_holds_the_current_state() {
     let states = BTreeMap::from([(0, state(vec![body(7)]))]);
     let (losses, _) = project_with_evidence(
         &mut ir,
-        Evidence {
-            bodies: &bodies,
-            active: Some(StateRef {
-                ordinal: 0,
-                state_id: 12,
-            }),
-            features: &[],
-            states: &states,
-        },
+        evidence_at_first_state(&bodies, &[], &states),
         Vec::new(),
     );
     assert!(losses.is_empty(), "{losses:?}");

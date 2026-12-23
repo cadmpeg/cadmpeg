@@ -5,12 +5,12 @@ use super::super::super::{EntitySelectionPathResolution, ScopedExtrudeProfileRes
 use super::{divided_rectangle, xy_sketch, TOLERANCE};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::geometry::ProfileGeometryWork;
+use crate::design::profile_select::tests::placement;
 use crate::design::profiles::PlanarProfileRef;
 use crate::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistoricalTopology};
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::sketch_geometry::SketchCurveIdentity;
-use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::entity_selection::{
     DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,
@@ -18,6 +18,8 @@ use crate::records::topology::entity_selection::{
 };
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::extrusion::distance;
+use crate::test_support::operand_group_frame;
+use crate::test_support::stream_sketch_curve;
 
 fn group() -> DesignConstructionOperandGroup {
     DesignConstructionOperandGroup::try_from(
@@ -41,21 +43,7 @@ fn group() -> DesignConstructionOperandGroup {
             ],
             lost_edge_references: Vec::new(),
             frame: crate::records::topology::construction::DesignConstructionOperandGroupFrame::try_from(
-                crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                    member_count_offset: 0,
-                    auxiliary_records: Vec::new(),
-                    auxiliary_paths: Vec::new(),
-                    trailing_records: Vec::new(),
-                    trailing_transforms: Vec::new(),
-                    trailing_dual_transforms: Vec::new(),
-                    trailing_flags: Vec::new(),
-                    opaque_index: 1,
-                    opaque_index_offset: 18,
-                    opaque_scalar: 0.0,
-                    opaque_scalar_offset: 22,
-                    variant: false,
-                    closing_flag: false,
-                },
+                operand_group_frame(0, 18),
             )
             .unwrap(),
             operand_role:
@@ -71,49 +59,6 @@ fn group() -> DesignConstructionOperandGroup {
         },
     )
     .unwrap()
-}
-
-fn placement() -> DesignSketchPlacement {
-    DesignSketchPlacement {
-        frame: crate::records::sketch_placement::DesignSketchFrame::new(
-            0,
-            crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
-        )
-        .unwrap(),
-        id: "stream:placement".into(),
-        scope_record_index: Some(7),
-        entity_id: crate::records::identity::DesignEntityId::try_from("Sketch_42".to_owned())
-            .expect("valid entity ID"),
-
-        visibility: None,
-        display_name: None,
-
-        class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned()).unwrap(),
-        record_index: 20,
-
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned())
-            .unwrap(),
-    }
-}
-
-fn curve(record_index: u32, primary_id: u64, secondary_id: u64) -> SketchCurveIdentity {
-    SketchCurveIdentity {
-        id: format!("stream:curve-{record_index}"),
-        record_index,
-        owner_reference: Some(42),
-        geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("450".to_owned()).unwrap(),
-        byte_offset: 0,
-        geometry_offset: 0,
-        entity_genesis: None,
-        primary_id: std::num::NonZeroU64::new(primary_id).unwrap(),
-        secondary_id,
-        geometry: None,
-        planar_z_noise: None,
-        tail_marker: None,
-        construction: None,
-        fixed: None,
-    }
 }
 
 fn selection() -> DesignProfileCurveSelection {
@@ -258,7 +203,7 @@ fn select_through(
         .iter()
         .enumerate()
         .map(|(i, _)| {
-            curve(
+            stream_sketch_curve(
                 u32::try_from(i + 1).unwrap(),
                 u64::try_from(i + 1).unwrap(),
                 0,
@@ -391,7 +336,7 @@ fn an_absent_boundary_member_keeps_the_selection_native() {
 
 #[test]
 fn several_live_records_for_one_identity_keep_the_selection_native() {
-    assert!(select(|_, curves| curves.push(curve(99, 1, 0)), 2.0).is_none());
+    assert!(select(|_, curves| curves.push(stream_sketch_curve(99, 1, 0)), 2.0).is_none());
 }
 
 #[test]

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed-reference profile selections that list Sketch curve loops.
 
+use crate::test_support::operand_group_frame;
+use crate::test_support::typed_local_reference;
 use cadmpeg_core::decode::u64_from_index;
 
 use crate::records::decal::DesignRecordHeader;
@@ -17,11 +19,7 @@ use crate::test_support::lp_utf16;
 const TYPE: &str = "11111111-2222-3333-4444-555555555555";
 
 fn typed_reference(out: &mut Vec<u8>, target: u32) {
-    out.push(1);
-    out.extend_from_slice(&u64::from(target).to_le_bytes());
-    out.extend_from_slice(&36u32.to_le_bytes());
-    out.extend_from_slice(TYPE.as_bytes());
-    out.extend_from_slice(&[0, 0]);
+    typed_local_reference(out, u64::from(target), TYPE);
 }
 
 fn header(out: &mut Vec<u8>, class_tag: &[u8; 3], record_index: u32) {
@@ -45,22 +43,13 @@ fn group() -> DesignConstructionOperandGroup {
         lost_edge_references: Vec::new(),
         frame: DesignConstructionOperandGroupFrame::try_from(
             DesignConstructionOperandGroupFrameDraft {
-                member_count_offset: 1021,
-                auxiliary_records: Vec::new(),
-                auxiliary_paths: Vec::new(),
                 trailing_records: vec![Located {
                     value: 300,
                     offset: 1100,
                 }],
-                trailing_transforms: Vec::new(),
-                trailing_dual_transforms: Vec::new(),
-                trailing_flags: Vec::new(),
                 opaque_index: 100,
-                opaque_index_offset: 1128,
                 opaque_scalar: 0.5,
-                opaque_scalar_offset: 1132,
-                variant: false,
-                closing_flag: false,
+                ..operand_group_frame(1021, 1128)
             },
         )
         .unwrap(),
@@ -157,16 +146,20 @@ fn region(out: &mut Vec<u8>, ids: &[u64]) {
     out.push(1);
 }
 
-fn parse(
-    bytes: &[u8],
-) -> Option<crate::records::topology::entity_selection::DesignProfileCurveSelection> {
-    let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
-    let header = DesignRecordHeader {
+/// The header of the selection record, at the start of the stream.
+fn selection_header() -> DesignRecordHeader {
+    DesignRecordHeader {
         id: "f3d:Design/BulkStream.dat:design-record-header#0".into(),
         record_index: 100,
         class_tag: DesignClassTag::try_from("264".to_owned()).unwrap(),
         byte_offset: 0,
-    };
+    }
+}
+
+fn parse(
+    bytes: &[u8],
+) -> Option<crate::records::topology::entity_selection::DesignProfileCurveSelection> {
+    let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
     crate::test_support::with_decode_context(|ctx| {
         super::super::sketch_profiles::parse_profile_curve_selection(
             ctx,
@@ -174,7 +167,7 @@ fn parse(
             &records,
             &group(),
             0,
-            &header,
+            &selection_header(),
         )
     })
     .unwrap()
@@ -279,11 +272,7 @@ fn typed_profile_selection_rejects_a_chain_without_the_scope_record_or_exact_end
 }
 
 fn typed_reference_of(out: &mut Vec<u8>, target: u32, guid: &str) {
-    out.push(1);
-    out.extend_from_slice(&u64::from(target).to_le_bytes());
-    out.extend_from_slice(&36u32.to_le_bytes());
-    out.extend_from_slice(guid.as_bytes());
-    out.extend_from_slice(&[0, 0]);
+    typed_local_reference(out, u64::from(target), guid);
 }
 
 #[test]
@@ -619,13 +608,11 @@ fn sketchless_chain() -> Vec<u8> {
 
 fn sketchless_asset(bytes: &[u8]) -> Option<String> {
     let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
-    let header = DesignRecordHeader {
-        id: "f3d:Design/BulkStream.dat:design-record-header#0".into(),
-        record_index: 100,
-        class_tag: DesignClassTag::try_from("264".to_owned()).unwrap(),
-        byte_offset: 0,
-    };
-    super::super::sketch_profiles::sketchless_profile_selection_asset(bytes, &records, &header)
+    super::super::sketch_profiles::sketchless_profile_selection_asset(
+        bytes,
+        &records,
+        &selection_header(),
+    )
 }
 
 #[test]
@@ -901,6 +888,7 @@ fn sketchless_notes_require_an_extrude_profile_role_and_native_outcome() {
                         start: TravelStart::Unread,
                         sides: TravelSides::Unread,
                     },
+                    absent_curves: None,
                     properties: Default::default(),
                 };
                 for role in [

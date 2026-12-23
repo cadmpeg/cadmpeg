@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Faces bounded by an edge closed on one point.
 
+use cadmpeg_ir::geometry::analytic::{CircleCurve, ConeSurface, DegenerateCurve};
+use cadmpeg_ir::geometry::{PlacedCurve, SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::topology::{FaceLoops, Sense};
+use cadmpeg_ir::CadIr;
 
+use super::face_records::{push_corners, push_face, push_loop, push_side, push_surface};
 use super::{area, FACETED_AREA_RATIO};
 use crate::{Options, Tessellator};
 
@@ -30,54 +36,21 @@ enum Apex {
 /// The cone of base radius 1 about `z` that narrows up `+z` at half angle
 /// `APEX_HALF_ANGLE` from its base circle at `z = 0` to its apex. Its outer
 /// loop is the base circle; its inner loop is one edge of form `apex`.
-fn cone_to_apex(apex: Apex) -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
-    use cadmpeg_ir::geometry::analytic::{CircleCurve, ConeSurface, DegenerateCurve};
-    use cadmpeg_ir::geometry::{
-        Curve, CurveGeometry, PlacedCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
-        SurfaceGeometry,
-    };
-    use cadmpeg_ir::ids::{
-        CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ShellId, SurfaceId, VertexId,
-    };
-    use cadmpeg_ir::topology::{
-        Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
-        Sense, Vertex,
-    };
-
+fn cone_to_apex(apex: Apex) -> (CadIr, FaceId) {
     let top = Point3::new(0.0, 0.0, 1.0 / APEX_HALF_ANGLE.tan());
     let corners = [Point3::new(1.0, 0.0, 0.0), top];
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    let surface = SurfaceId::mint("test:model:surface#cone").unwrap();
-    let face = FaceId::mint("test:model:face#cone").unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-            ConeSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, -1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-                1.0,
-                APEX_HALF_ANGLE,
-            )
-            .unwrap(),
-        )),
-    });
-    let vertex = |index: usize| VertexId::mint(format!("test:model:vertex#{index}")).unwrap();
-    for (index, corner) in corners.iter().enumerate() {
-        let point = PointId::mint(format!("test:model:point#{index}")).unwrap();
-        ir.geometry.points.push(Point::new(
-            point.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(*corner).unwrap(),
-            None,
-        ));
-        ir.geometry.vertices.push(Vertex {
-            id: vertex(index),
-            point,
-            tolerance: None,
-        });
-    }
+    let mut ir = CadIr::empty();
+    let cone = ConeSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, -1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+        1.0,
+        APEX_HALF_ANGLE,
+    )
+    .unwrap();
+    push_surface(&mut ir, "cone", SolvedSurfaceGeometry::Cone(cone));
+    push_corners(&mut ir, &corners);
     let point = |at: Point3| SolvedCurveGeometry::Degenerate(DegenerateCurve::try_new(at).unwrap());
     let apex_curve = match apex {
         Apex::Placed => SolvedCurveGeometry::Transformed(
@@ -102,59 +75,23 @@ fn cone_to_apex(apex: Apex) -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::FaceId) {
                 .unwrap(),
             ),
             (!matches!(apex, Apex::UnrangedBase)).then_some([0.0, std::f64::consts::TAU]),
-            (0, 0),
+            [0, 0],
         ),
         (
             apex_curve,
             matches!(apex, Apex::Ranged).then_some([0.0, 1.0]),
-            (1, usize::from(!matches!(apex, Apex::Open))),
+            [1, usize::from(!matches!(apex, Apex::Open))],
         ),
     ];
     let mut loops = Vec::new();
-    for (index, (geometry, range, (start, end))) in edges.into_iter().enumerate() {
-        let curve = CurveId::mint(format!("test:model:curve#{index}")).unwrap();
-        let edge = EdgeId::mint(format!("test:model:edge#{index}")).unwrap();
-        let coedge = CoedgeId::mint(format!("test:model:coedge#{index}")).unwrap();
-        let loop_id = LoopId::mint(format!("test:model:loop#{index}")).unwrap();
-        ir.geometry.curves.push(Curve {
-            id: curve.clone(),
-            source_object: None,
-            parameter_range: None,
-            geometry: CurveGeometry::Solved(geometry),
-        });
-        ir.geometry.edges.push(Edge {
-            id: edge.clone(),
-            carrier: EdgeCarrier::new(Some(curve), range).unwrap(),
-            ends: Some(EdgeEnds::new(vertex(start), vertex(end))),
-            tolerance: None,
-        });
-        ir.geometry.coedges.push(Coedge {
-            id: coedge.clone(),
-            owner_loop: loop_id.clone(),
-            edge,
-            radial_next: coedge.clone(),
-            sense: Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
-        ir.geometry.loops.push(Loop {
-            id: loop_id.clone(),
-            face: face.clone(),
-            boundary: LoopBoundary::Ring(LoopRing::new(vec![coedge], Vec::new()).unwrap()),
-        });
-        loops.push(loop_id);
+    for (index, (geometry, range, ends)) in edges.into_iter().enumerate() {
+        let key = index.to_string();
+        let coedge = push_side(&mut ir, &key, &key, geometry, range, ends, Sense::Forward);
+        loops.push(push_loop(&mut ir, "cone", &key, vec![coedge]));
     }
     let apex_loop = loops.pop().unwrap();
-    ir.geometry.faces.push(Face {
-        id: face.clone(),
-        shell: ShellId::mint("test:model:shell#cone").unwrap(),
-        surface,
-        sense: Sense::Forward,
-        loops: FaceLoops::classified(loops.pop().unwrap(), vec![apex_loop]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    let loops = FaceLoops::classified(loops.pop().unwrap(), vec![apex_loop]);
+    let face = push_face(&mut ir, "cone", "cone", Sense::Forward, loops);
     (ir, face)
 }
 

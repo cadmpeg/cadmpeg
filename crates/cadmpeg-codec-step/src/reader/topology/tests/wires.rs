@@ -3,32 +3,26 @@
 
 #![allow(clippy::default_trait_access)]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
 use crate::loss::StepLossCode;
+use crate::test_support::exchange::decode_source;
 use crate::test_support::exchange::equivalent_seam_source;
-use crate::StepCodec;
+use crate::test_support::has_loss;
+use crate::test_support::{assert_valid, reports_loss, retains_record};
 
 #[test]
 fn base_edges_without_curve_carriers_remain_topological_edges() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace("#19=EDGE_CURVE('',#6,#7,#57,.T.);", "#19=EDGE('',#6,#7);")
-            .replace("#20=EDGE_CURVE('',#7,#8,#17,.T.);", "#20=EDGE('',#7,#8);")
-            .replace("#21=EDGE_CURVE('',#8,#6,#18,.T.);", "#21=EDGE('',#8,#6);")
-            .replace("#16=LINE('',#3,#13);", "#16=UNSUPPORTED_CURVE('',());")
-            .replace("#17=LINE('',#4,#14);", "#17=UNSUPPORTED_CURVE('',());")
-            .replace("#18=LINE('',#5,#15);", "#18=UNSUPPORTED_CURVE('',());")
-            .replace(
-                "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
-                "#57=UNSUPPORTED_CURVE('',());",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode base edges");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace("#19=EDGE_CURVE('',#6,#7,#57,.T.);", "#19=EDGE('',#6,#7);")
+        .replace("#20=EDGE_CURVE('',#7,#8,#17,.T.);", "#20=EDGE('',#7,#8);")
+        .replace("#21=EDGE_CURVE('',#8,#6,#18,.T.);", "#21=EDGE('',#8,#6);")
+        .replace("#16=LINE('',#3,#13);", "#16=UNSUPPORTED_CURVE('',());")
+        .replace("#17=LINE('',#4,#14);", "#17=UNSUPPORTED_CURVE('',());")
+        .replace("#18=LINE('',#5,#15);", "#18=UNSUPPORTED_CURVE('',());")
+        .replace(
+            "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
+            "#57=UNSUPPORTED_CURVE('',());",
+        );
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.edges.len(), 3);
@@ -38,66 +32,52 @@ fn base_edges_without_curve_carriers_remain_topological_edges() {
         .edges
         .iter()
         .all(|edge| edge.curve().is_none()));
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::EdgeNoSurfaceOrCurveForPcurve.kind()
-            && loss
-                .message
-                .contains("edge #19 has no decoded surface or curve carrier")
-    }));
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::DecodeWarning.kind()
-            && loss
-                .message
-                .contains("STEP edge #19 has no 3D curve carrier")
-    }));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert!(has_loss(
+        &decoded.report().losses,
+        StepLossCode::EdgeNoSurfaceOrCurveForPcurve.kind(),
+        &["edge #19 has no decoded surface or curve carrier"]
+    ));
+    assert!(has_loss(
+        &decoded.report().losses,
+        StepLossCode::DecodeWarning.kind(),
+        &["STEP edge #19 has no 3D curve carrier"]
+    ));
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn unresolved_vertex_point_does_not_enter_a_topology_draft() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#3=CARTESIAN_POINT('',(0.,0.,0.));",
-                "#3=UNSUPPORTED_POINT('',());",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode missing vertex point carrier");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21").replace(
+        "#3=CARTESIAN_POINT('',(0.,0.,0.));",
+        "#3=UNSUPPORTED_POINT('',());",
+    );
+    let decoded = decode_source(source);
 
     assert!(decoded.ir().geometry.bodies.is_empty());
     assert!(decoded.ir().geometry.vertices.is_empty());
-    assert!(decoded.report().losses.iter().any(|loss| loss
-        .message
-        .contains("VERTEX_POINT #6 has unresolved point carrier #3")));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert!(reports_loss(
+        decoded.report(),
+        "VERTEX_POINT #6 has unresolved point carrier #3"
+    ));
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn shell_wire_edge_applies_edge_and_occurrence_sense() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-                "#31=SHELL_BASED_WIREFRAME_MODEL('',(#33));",
-            )
-            .replace(
-                "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
-                "#33=WIRE_SHELL('',(#25));",
-            )
-            .replace(
-                "#19=EDGE_CURVE('',#6,#7,#57,.T.);",
-                "#19=EDGE_CURVE('',#6,#7,#57,.F.);",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode oriented wire edge");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+            "#31=SHELL_BASED_WIREFRAME_MODEL('',(#33));",
+        )
+        .replace(
+            "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
+            "#33=WIRE_SHELL('',(#25));",
+        )
+        .replace(
+            "#19=EDGE_CURVE('',#6,#7,#57,.T.);",
+            "#19=EDGE_CURVE('',#6,#7,#57,.F.);",
+        );
+    let decoded = decode_source(source);
 
     let first = decoded
         .ir()
@@ -118,24 +98,17 @@ fn shell_wire_edge_applies_edge_and_occurrence_sense() {
 
 #[test]
 fn disconnected_edge_loop_is_not_committed() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#19=EDGE_CURVE('',#6,#7,#57,.T.);",
-                "#19=EDGE_CURVE('',#6,#8,#57,.T.);",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode disconnected edge loop");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21").replace(
+        "#19=EDGE_CURVE('',#6,#7,#57,.T.);",
+        "#19=EDGE_CURVE('',#6,#8,#57,.T.);",
+    );
+    let decoded = decode_source(source);
 
     assert!(decoded.ir().geometry.bodies.is_empty());
-    assert!(decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena")
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:shell_based_surface_model#31"));
+    assert!(retains_record(
+        decoded.ir(),
+        "step:data:shell_based_surface_model#31"
+    ));
     assert!(decoded
         .report()
         .losses
@@ -145,39 +118,31 @@ fn disconnected_edge_loop_is_not_committed() {
 
 #[test]
 fn single_edge_loop_must_close_at_its_endpoint() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#25=EDGE_LOOP('',(#22,#23,#24));",
-                "#25=EDGE_LOOP('',(#22));",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode open single-edge loop");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21").replace(
+        "#25=EDGE_LOOP('',(#22,#23,#24));",
+        "#25=EDGE_LOOP('',(#22));",
+    );
+    let decoded = decode_source(source);
 
     assert!(decoded.ir().geometry.bodies.is_empty());
-    assert!(decoded.report().losses.iter().any(|loss| loss
-        .message
-        .contains("STEP topology root #31 rejected: edge loop continuity #25")));
+    assert!(reports_loss(
+        decoded.report(),
+        "STEP topology root #31 rejected: edge loop continuity #25"
+    ));
 }
 
 #[test]
 fn seam_edge_preserves_its_explicit_pcurve_reference() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#22=ORIENTED_EDGE('',*,*,#19,.T.);",
-                "#22=SEAM_EDGE('',*,*,#19,.T.,#56);",
-            )
-            .replace(
-                "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
-                "#57=SEAM_CURVE('',#16,(#56),.PCURVE_S1.);",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode seam edge");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "#22=ORIENTED_EDGE('',*,*,#19,.T.);",
+            "#22=SEAM_EDGE('',*,*,#19,.T.,#56);",
+        )
+        .replace(
+            "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
+            "#57=SEAM_CURVE('',#16,(#56),.PCURVE_S1.);",
+        );
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert!(decoded.ir().geometry.coedges.iter().any(|coedge| {
@@ -186,9 +151,7 @@ fn seam_edge_preserves_its_explicit_pcurve_reference() {
             .iter()
             .any(|use_| use_.pcurve.as_str() == "step:data:pcurve#56")
     }));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
@@ -202,9 +165,7 @@ fn seam_edge_does_not_guess_an_unlisted_pcurve_reference() {
             "ENDSEC;\nEND-ISO-10303-21;",
             "#72=CARTESIAN_POINT('',(0.,0.));\n#73=LINE('',#72,#53);\n#74=DEFINITIONAL_REPRESENTATION('',(#73),#50);\n#75=PCURVE('',#28,#74);\nENDSEC;\nEND-ISO-10303-21;",
         );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode seam edge with an unlisted pcurve");
+    let decoded = decode_source(source);
 
     assert!(decoded.ir().geometry.coedges.iter().all(|coedge| {
         coedge
@@ -216,15 +177,12 @@ fn seam_edge_does_not_guess_an_unlisted_pcurve_reference() {
         loss.code == StepLossCode::SeamEdgePcurveUnresolved.kind()
             && loss.severity == cadmpeg_ir::report::Severity::Warning
     }));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn seam_edge_rejects_an_explicit_pcurve_outside_its_curve() {
-    let source = String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace(
             "#22=ORIENTED_EDGE('',*,*,#19,.T.);",
             "#22=SEAM_EDGE('',*,*,#19,.T.,#75);",
@@ -237,9 +195,7 @@ fn seam_edge_rejects_an_explicit_pcurve_outside_its_curve() {
             "ENDSEC;\nEND-ISO-10303-21;",
             "#72=CARTESIAN_POINT('',(0.,0.));\n#73=LINE('',#72,#53);\n#74=DEFINITIONAL_REPRESENTATION('',(#73),#50);\n#75=PCURVE('',#28,#74);\nENDSEC;\nEND-ISO-10303-21;",
         );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode seam edge with an unlisted pcurve");
+    let decoded = decode_source(source);
 
     assert!(decoded.ir().geometry.coedges.iter().all(|coedge| {
         coedge
@@ -247,29 +203,23 @@ fn seam_edge_rejects_an_explicit_pcurve_outside_its_curve() {
             .iter()
             .all(|use_| use_.pcurve.as_str() != "step:data:pcurve#75")
     }));
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::SeamEdgePcurveUnresolved.kind()
-            && loss.message.contains("SEAM_EDGE #22")
-            && loss.message.contains("belongs to its edge curve")
-    }));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert!(has_loss(
+        &decoded.report().losses,
+        StepLossCode::SeamEdgePcurveUnresolved.kind(),
+        &["SEAM_EDGE #22", "belongs to its edge curve"]
+    ));
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn surface_curve_without_a_basis_keeps_a_curve_less_edge_and_reports_loss() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace("#16=LINE('',#3,#13);", "#16=UNSUPPORTED_CURVE('',());")
-            .replace(
-                "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
-                "#57=SURFACE_CURVE('',*,(#56),.PCURVE_S1.);",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode surface curve without basis");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace("#16=LINE('',#3,#13);", "#16=UNSUPPORTED_CURVE('',());")
+        .replace(
+            "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
+            "#57=SURFACE_CURVE('',*,(#56),.PCURVE_S1.);",
+        );
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert!(decoded
@@ -279,39 +229,33 @@ fn surface_curve_without_a_basis_keeps_a_curve_less_edge_and_reports_loss() {
         .iter()
         .find(|edge| edge.id.as_str() == "step:data:edge#19")
         .is_some_and(|edge| edge.curve().is_none()));
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("STEP edge curve #19: surface-curve #57 has no resolvable basis")
-    }));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert!(reports_loss(
+        decoded.report(),
+        "STEP edge curve #19: surface-curve #57 has no resolvable basis"
+    ));
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn subedge_inherits_parent_edge_geometry_without_losing_topology() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#19=EDGE_CURVE('',#6,#7,#57,.T.);",
-                "#19=(EDGE('',#6,#7) SUBEDGE('',#58));",
-            )
-            .replace(
-                "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
-                "#57=SURFACE_CURVE('',#18,(#56),.PCURVE_S1.);\n#58=EDGE_CURVE('',#6,#7,#18,.F.);",
-            )
-            .replace(
-                "#20=EDGE_CURVE('',#7,#8,#17,.T.);",
-                "#20=EDGE_CURVE('',#7,#8,#16,.T.);",
-            )
-            .replace(
-                "#21=EDGE_CURVE('',#8,#6,#18,.T.);",
-                "#21=EDGE_CURVE('',#8,#6,#17,.T.);",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode subedge");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "#19=EDGE_CURVE('',#6,#7,#57,.T.);",
+            "#19=(EDGE('',#6,#7) SUBEDGE('',#58));",
+        )
+        .replace(
+            "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
+            "#57=SURFACE_CURVE('',#18,(#56),.PCURVE_S1.);\n#58=EDGE_CURVE('',#6,#7,#18,.F.);",
+        )
+        .replace(
+            "#20=EDGE_CURVE('',#7,#8,#17,.T.);",
+            "#20=EDGE_CURVE('',#7,#8,#16,.T.);",
+        )
+        .replace(
+            "#21=EDGE_CURVE('',#8,#6,#18,.T.);",
+            "#21=EDGE_CURVE('',#8,#6,#17,.T.);",
+        );
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert!(decoded.ir().geometry.edges.iter().any(|edge| {
@@ -326,57 +270,45 @@ fn subedge_inherits_parent_edge_geometry_without_losing_topology() {
         .expect("STEP unknown arena")
         .iter()
         .all(|record| record.id.as_str() != "step:data:subedge#19"));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn shell_based_wireframe_model_owns_wire_shell_edges() {
     use cadmpeg_ir::topology::BodyKind;
 
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-                "#31=SHELL_BASED_WIREFRAME_MODEL('',(#33));",
-            )
-            .replace(
-                "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
-                "#33=WIRE_SHELL('',(#25));",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode shell-based wireframe model");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+            "#31=SHELL_BASED_WIREFRAME_MODEL('',(#33));",
+        )
+        .replace(
+            "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
+            "#33=WIRE_SHELL('',(#25));",
+        );
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.bodies[0].kind, BodyKind::Wire);
     assert_eq!(decoded.ir().geometry.edges.len(), 3);
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn a_wireframe_model_whose_shells_all_fail_drops_them_with_it() {
     let model = "#31=SHELL_BASED_WIREFRAME_MODEL('',(#33));";
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace("#31=SHELL_BASED_SURFACE_MODEL('',(#33));", model)
-            .replace(
-                "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
-                "#33=WIRE_SHELL('',(#26));",
-            );
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace("#31=SHELL_BASED_SURFACE_MODEL('',(#33));", model)
+        .replace(
+            "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
+            "#33=WIRE_SHELL('',(#26));",
+        );
     let head = format!(
         "part data_record stream=\"\" offset={} length={} record=",
         source.find(model).expect("the model"),
         model.len()
     );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("salvage mode admits the document without the model");
+    let decoded = decode_source(source);
 
     assert!(decoded.ir().geometry.bodies.is_empty());
     let charges = decoded
@@ -406,35 +338,28 @@ fn a_wireframe_model_whose_shells_all_fail_drops_them_with_it() {
 fn shell_based_wireframe_model_retains_vertex_shells() {
     use cadmpeg_ir::topology::BodyKind;
 
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-                "#31=SHELL_BASED_WIREFRAME_MODEL('',(#33));",
-            )
-            .replace(
-                "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
-                "#33=VERTEX_SHELL('',#34);\n#34=VERTEX_LOOP('',#6);",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode vertex shell");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+            "#31=SHELL_BASED_WIREFRAME_MODEL('',(#33));",
+        )
+        .replace(
+            "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
+            "#33=VERTEX_SHELL('',#34);\n#34=VERTEX_LOOP('',#6);",
+        );
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.bodies[0].kind, BodyKind::Wire);
     assert_eq!(decoded.ir().geometry.shells[0].free_vertices().count(), 1);
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn connected_edge_sub_set_is_accepted_as_a_wire_boundary() {
     use cadmpeg_ir::topology::BodyKind;
 
-    let source = String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace(
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
             "#31=EDGE_BASED_WIREFRAME_MODEL('',(#33));",
@@ -443,69 +368,49 @@ fn connected_edge_sub_set_is_accepted_as_a_wire_boundary() {
             "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
             "#33=CONNECTED_EDGE_SUB_SET('',(#19,#20,#21),#34);\n#34=CONNECTED_EDGE_SET('',(#19,#20,#21));",
         );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode connected edge sub set");
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.bodies[0].kind, BodyKind::Wire);
     assert_eq!(decoded.ir().geometry.edges.len(), 3);
-    assert!(!decoded
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("has no resolvable parent")));
-    assert!(decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena")
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:connected_edge_set#34"));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert!(!reports_loss(decoded.report(), "has no resolvable parent"));
+    assert!(retains_record(
+        decoded.ir(),
+        "step:data:connected_edge_set#34"
+    ));
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn connected_edge_sub_set_keeps_topology_when_parent_is_invalid() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-                "#31=EDGE_BASED_WIREFRAME_MODEL('',(#33));",
-            )
-            .replace(
-                "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
-                "#33=CONNECTED_EDGE_SUB_SET('',(#19,#20,#21),#34);\n#34=UNSUPPORTED_SET('',());",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode subset with invalid parent");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+            "#31=EDGE_BASED_WIREFRAME_MODEL('',(#33));",
+        )
+        .replace(
+            "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
+            "#33=CONNECTED_EDGE_SUB_SET('',(#19,#20,#21),#34);\n#34=UNSUPPORTED_SET('',());",
+        );
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("parent #34 does not resolve")));
-    assert!(decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena")
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:connected_edge_sub_set#33"));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert!(reports_loss(
+        decoded.report(),
+        "parent #34 does not resolve"
+    ));
+    assert!(retains_record(
+        decoded.ir(),
+        "step:data:connected_edge_sub_set#33"
+    ));
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn connected_edge_set_resolves_direct_oriented_and_seam_members() {
     use cadmpeg_ir::topology::BodyKind;
 
-    let source = String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace(
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
             "#31=EDGE_BASED_WIREFRAME_MODEL('',(#70));",
@@ -514,9 +419,7 @@ fn connected_edge_set_resolves_direct_oriented_and_seam_members() {
             "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
             "#70=CONNECTED_EDGE_SET('',(#71,#72,#73));\n#71=ORIENTED_EDGE('',*,*,#19,.F.);\n#72=SEAM_EDGE('',*,*,#20,.T.,#56);\n#73=ORIENTED_EDGE('',*,*,#21,.T.);",
         );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode direct oriented and seam edge members");
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.bodies[0].kind, BodyKind::Wire);
@@ -542,109 +445,81 @@ fn connected_edge_set_resolves_direct_oriented_and_seam_members() {
         .end
         .as_str()
         .contains("vertex#6"));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn complex_edge_and_oriented_edge_instances_use_named_attributes() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#19=EDGE_CURVE('',#6,#7,#57,.T.);",
-                "#19=(EDGE('',#6,#7) EDGE_CURVE('',#57,.T.));",
-            )
-            .replace(
-                "#22=ORIENTED_EDGE('',*,*,#19,.T.);",
-                "#22=(EDGE('',*,*) ORIENTED_EDGE('',#19,.T.));",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode complex edge instances");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "#19=EDGE_CURVE('',#6,#7,#57,.T.);",
+            "#19=(EDGE('',#6,#7) EDGE_CURVE('',#57,.T.));",
+        )
+        .replace(
+            "#22=ORIENTED_EDGE('',*,*,#19,.T.);",
+            "#22=(EDGE('',*,*) ORIENTED_EDGE('',#19,.T.));",
+        );
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.edges.len(), 3);
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn complex_vertex_point_instances_retain_their_point_carriers() {
-    let source =
-        String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-            .expect("fixture is UTF-8")
-            .replace(
-                "#6=VERTEX_POINT('',#3);",
-                "#6=(VERTEX('',*) VERTEX_POINT('',#3));",
-            )
-            .replace(
-                "#7=VERTEX_POINT('',#4);",
-                "#7=(VERTEX('',*) VERTEX_POINT('',#4));",
-            )
-            .replace(
-                "#8=VERTEX_POINT('',#5);",
-                "#8=(VERTEX('',*) VERTEX_POINT('',#5));",
-            );
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode complex vertex points");
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
+        .replace(
+            "#6=VERTEX_POINT('',#3);",
+            "#6=(VERTEX('',*) VERTEX_POINT('',#3));",
+        )
+        .replace(
+            "#7=VERTEX_POINT('',#4);",
+            "#7=(VERTEX('',*) VERTEX_POINT('',#4));",
+        )
+        .replace(
+            "#8=VERTEX_POINT('',#5);",
+            "#8=(VERTEX('',*) VERTEX_POINT('',#5));",
+        );
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.vertices.len(), 3);
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn shared_edge_wire_model_marks_every_representation_typed() {
-    let source = String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace(
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
             "#31=EDGE_BASED_WIREFRAME_MODEL('',(#70));\n#70=CONNECTED_EDGE_SET('',(#19,#20,#21));\n#71=MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',(#31),#2);",
         )
         .replace("#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);", "#33=OPEN_SHELL('',(#29));");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode shared wire model representations");
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-    assert!(!decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena")
-        .iter()
-        .any(|record| {
-            record.id.as_str() == "step:data:manifold_surface_shape_representation#71"
-        }));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert!(!retains_record(
+        decoded.ir(),
+        "step:data:manifold_surface_shape_representation#71"
+    ));
+    assert_valid(decoded.ir());
 }
 
 #[test]
 fn complex_representation_items_reach_edge_based_wire_models() {
     use cadmpeg_ir::topology::BodyKind;
 
-    let source = String::from_utf8(include_bytes!("../../../../tests/fixtures/ap214_sheet.p21").to_vec())
-        .expect("fixture is UTF-8")
+    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
         .replace(
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
             "#31=EDGE_BASED_WIREFRAME_MODEL('',(#70));\n#70=CONNECTED_EDGE_SET('',(#19,#20,#21));\n#71=(MANIFOLD_SURFACE_SHAPE_REPRESENTATION() REPRESENTATION('',(#31),#2) SHAPE_REPRESENTATION());",
         )
         .replace("#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);", "#33=OPEN_SHELL('',(#29));");
-    let decoded = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("decode complex wire representation");
+    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.bodies[0].kind, BodyKind::Wire);
     assert_eq!(decoded.ir().geometry.edges.len(), 3);
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:#?}", validation.findings);
+    assert_valid(decoded.ir());
 }

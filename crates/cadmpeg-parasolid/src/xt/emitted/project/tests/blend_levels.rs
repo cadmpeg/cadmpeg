@@ -1,37 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests of the order in which blend caches solve.
 
-use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
 use cadmpeg_ir::geometry::legacy_cache::CacheContract;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
-use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::geometry::{ProceduralSurface, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, ProceduralSurfaceId, ShellId, SurfaceId};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
 
+use super::{key, plane};
 use crate::xt::emitted::project::site::blend_support_levels;
 use crate::xt::emitted::project::ProjectedBrep;
-
-fn key(name: &str) -> String {
-    format!("test:model:entity#synthetic:{name}")
-}
-
-fn plane(name: &str, normal: Vector3) -> Surface {
-    Surface {
-        id: SurfaceId::mint(key(name)).unwrap(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                normal,
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-    }
-}
 
 /// Add a constant-radius blend of `radius` on `supports`, with no cache, and
 /// one face on it.

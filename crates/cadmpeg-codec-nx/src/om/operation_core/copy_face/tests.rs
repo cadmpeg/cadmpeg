@@ -2,6 +2,9 @@
 use super::read;
 use crate::om::operation_core::{core_for_decode, OperationCore};
 use crate::om::operation_record::OperationPayload;
+use crate::om::tests::assert_classes_required;
+use crate::test_support::test_bytes::with_byte;
+use crate::test_support::type_definitions;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -44,10 +47,8 @@ fn face_copy_admits_signed_recipe_and_complete_wire_with_exact_limits() {
     trailing.push(0);
     assert!(json::from_value::<OperationCore>(wire(trailing)).is_err());
     for offset in [0, 7, 8, bytes.len() - 3] {
-        let mut invalid = bytes.clone();
-        invalid[offset] = 0;
         assert!(
-            json::from_value::<OperationCore>(wire(invalid)).is_err(),
+            json::from_value::<OperationCore>(wire(with_byte(&bytes, offset, 0))).is_err(),
             "offset {offset}"
         );
     }
@@ -55,26 +56,16 @@ fn face_copy_admits_signed_recipe_and_complete_wire_with_exact_limits() {
 #[test]
 fn face_copy_requires_each_component_in_the_owning_registry() {
     let bytes = core();
-    let mut classes: Vec<_> = super::CLASSES
-        .into_iter()
-        .enumerate()
-        .map(|(offset, name)| crate::om::TypeDefinition {
-            offset,
-            name,
-            registry_tail: &[],
-        })
-        .collect();
+    let mut classes = type_definitions(super::CLASSES);
     crate::test_support::with_decode_context(|_ctx| {
         let payload = OperationPayload::new(&bytes, 0, "COPY_FACE").unwrap();
         assert_eq!(
             core_for_decode(payload, &classes).unwrap().byte_len(),
             bytes.len()
         );
-        for index in 0..classes.len() {
-            let name = classes[index].name;
-            classes[index].name = "UGS::OTHER";
-            assert!(core_for_decode(payload, &classes).is_none());
-            classes[index].name = name;
-        }
+        let count = classes.len();
+        assert_classes_required(&mut classes, 0..count, |classes| {
+            core_for_decode(payload, classes).is_some()
+        });
     });
 }

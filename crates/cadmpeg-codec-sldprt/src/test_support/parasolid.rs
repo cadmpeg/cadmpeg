@@ -2,6 +2,11 @@
 //! Synthetic Parasolid stream and B-rep body byte builders for crate tests.
 #![allow(clippy::unwrap_used)]
 
+use cadmpeg_parasolid::test_support::parasolid::{
+    attribute_definition, attribute_name, entity53_color, face_color_definition_records,
+    int_attribute, int_value, FACE_COLOR_DEFINITION_ID,
+};
+use cadmpeg_parasolid::test_support::transmit::transmit_prefix;
 use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
 
 pub(crate) mod construction_curve;
@@ -32,11 +37,7 @@ pub(crate) fn parasolid_payload(description: &str, schema: &str) -> Vec<u8> {
 /// A transmit stream: `PS`, the big-endian `u32` description length and
 /// description, the `u32` schema length and schema token, then `body`.
 pub(crate) fn parasolid_with_body(description: &str, schema: &str, body: &[u8]) -> Vec<u8> {
-    let mut b = b"PS".to_vec();
-    b.extend_from_slice(&u32::try_from(description.len()).unwrap().to_be_bytes());
-    b.extend_from_slice(description.as_bytes());
-    b.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
-    b.extend_from_slice(schema.as_bytes());
+    let mut b = transmit_prefix(description.as_bytes(), schema.as_bytes());
     b.extend_from_slice(body);
     b
 }
@@ -63,40 +64,6 @@ pub(crate) fn legacy_probe_payload(stream: &[u8], decoys: usize) -> Vec<u8> {
     payload.resize(payload.len() + 4096, 0);
     payload.extend_from_slice(&member);
     payload
-}
-
-const MAGIC: [u8; 8] = [0xc2, 0xbc, 0x92, 0x8f, 0x99, 0x6e, 0x00, 0x00];
-
-pub(crate) fn be16(b: &mut Vec<u8>, v: u16) {
-    b.extend_from_slice(&v.to_be_bytes());
-}
-
-pub(crate) fn be32(b: &mut Vec<u8>, v: u32) {
-    b.extend_from_slice(&v.to_be_bytes());
-}
-
-pub(crate) fn bef64(b: &mut Vec<u8>, v: f64) {
-    b.extend_from_slice(&v.to_be_bytes());
-}
-
-/// A compact analytic plane carrier (tag `00 32`, 9 f64): origin, normal, refdir.
-pub(crate) fn plane_carrier(
-    attr: u16,
-    origin: [f64; 3],
-    normal: [f64; 3],
-    refdir: [f64; 3],
-) -> Vec<u8> {
-    let mut b = vec![0x00, 0x32];
-    be16(&mut b, attr);
-    be32(&mut b, 0); // ordinal
-    for _ in 0..5 {
-        be16(&mut b, 0); // refs[5]
-    }
-    b.push(0x2b); // marker
-    for v in origin.into_iter().chain(normal).chain(refdir) {
-        bef64(&mut b, v);
-    }
-    b
 }
 
 /// A face on a rolling-ball blend of radius 0.1 m between the floor `z = 0` and
@@ -238,12 +205,12 @@ pub(crate) fn closed_cylinder_body() -> Vec<u8> {
     nodes.stream_body()
 }
 
-/// The octant of the unit sphere 100 bounded by three great-circle edges:
-/// EDGE 40 on the circle 72 about `+z` from `(1,0,0)` to `(0,1,0)`, EDGE 41
-/// on the circle 70 about `+x` to `(0,0,1)`, and EDGE 42 on the circle 71
-/// about `+y` back to `(1,0,0)`. FIN `30 + i` ends at VERTEX
-/// `50 + (i + 1) % 3`; VERTEXes 50, 51, and 52 are at POINTs 60, 61, and 62.
-pub(crate) fn sphere_patch_body() -> Vec<u8> {
+/// One sheet face bounded by one loop of three FINs: BODY 900, SHELL 901,
+/// REGION 902, FACE 10 on surface 100, LOOP 20, and for `i` in `0..3` the FIN
+/// `30 + i` of EDGE `40 + i` on `curves[i]`, which ends at VERTEX
+/// `50 + (i + 1) % 3`. VERTEXes 50, 51, and 52 are at POINTs 60, 61, and 62.
+/// The caller adds surface 100, the curves, and the points.
+fn three_fin_sheet(curves: [u16; 3]) -> XtNodes {
     let mut nodes = XtNodes::new();
     nodes
         .body(900, 3, 901, 902)
@@ -251,7 +218,7 @@ pub(crate) fn sphere_patch_body() -> Vec<u8> {
         .shell(901, 900, 902, 10)
         .face(10, 901, 20, 100, true, (1, 1), 1)
         .loop_(20, 30, 10, 1);
-    for i in 0..3 {
+    for (i, curve) in (0..3).zip(curves) {
         nodes
             .fin(
                 30 + i,
@@ -263,9 +230,19 @@ pub(crate) fn sphere_patch_body() -> Vec<u8> {
                 40 + i,
                 true,
             )
-            .edge(40 + i, 30 + i, [72, 70, 71][usize::from(i)])
+            .edge(40 + i, 30 + i, curve)
             .vertex(50 + i, 30 + (i + 2) % 3, 60 + i);
     }
+    nodes
+}
+
+/// The octant of the unit sphere 100 bounded by three great-circle edges:
+/// EDGE 40 on the circle 72 about `+z` from `(1,0,0)` to `(0,1,0)`, EDGE 41
+/// on the circle 70 about `+x` to `(0,0,1)`, and EDGE 42 on the circle 71
+/// about `+y` back to `(1,0,0)`. FIN `30 + i` ends at VERTEX
+/// `50 + (i + 1) % 3`; VERTEXes 50, 51, and 52 are at POINTs 60, 61, and 62.
+pub(crate) fn sphere_patch_body() -> Vec<u8> {
+    let mut nodes = three_fin_sheet([72, 70, 71]);
     nodes
         .point(60, [1.0, 0.0, 0.0])
         .point(61, [0.0, 1.0, 0.0])
@@ -277,395 +254,36 @@ pub(crate) fn sphere_patch_body() -> Vec<u8> {
     nodes.stream_body()
 }
 
-/// Bridge `00 0e`: `refs[2]` = loop head, `refs[4]` = surface carrier.
-pub(crate) fn bridge(attr: u16, loop_attr: u16, surface_attr: u16) -> Vec<u8> {
-    let mut b = vec![0x00, 0x0e];
-    be16(&mut b, attr); // p+0
-    be32(&mut b, 0); // p+2 seq
-    be16(&mut b, 0); // p+6 ref0
-    b.extend_from_slice(&MAGIC); // p+8..16
-    let refs = [0u16, 0, loop_attr, 0, surface_attr];
-    for r in refs {
-        be16(&mut b, r); // p+16..26
-    }
-    b.push(0x2b); // p+26 marker
-    b.extend_from_slice(&[0u8; 10]); // p+27..37 tail
-    b
-}
-
-pub(crate) const FACE_COLOR_DEFINITION_ID: u16 = 16;
-
 /// Add the `SDL/TYSA_COLOUR` KEY 15 and its `ATTRIB_DEF`
 /// [`FACE_COLOR_DEFINITION_ID`] to `nodes`.
 pub(crate) fn face_color_definition(nodes: &mut XtNodes) {
-    let family = b"SDL/TYSA_COLOUR";
-    let mut key = vec![0x00, 0x4f];
-    be32(
-        &mut key,
-        u32::try_from(family.len()).expect("length fits u32"),
-    );
-    be16(&mut key, 15);
-    key.extend_from_slice(family);
-    let mut definition = vec![0x00, 0x50];
-    be32(&mut definition, 1);
-    be16(&mut definition, FACE_COLOR_DEFINITION_ID);
-    be16(&mut definition, 1);
-    be16(&mut definition, 15);
-    be32(&mut definition, 8001);
-    definition.extend([0; 8]);
-    be16(&mut definition, 1);
-    definition.extend([0; 14]);
-    definition.push(2);
-    nodes.record(&key).record(&definition);
+    for record in face_color_definition_records() {
+        nodes.record(&record);
+    }
+}
+
+/// Records on `nodes` a color attribute of face `face` whose slots are `first_slot`, four zeros and
+/// `attr`, then the color record `attr` of `rgb`.
+pub(crate) fn record_face_color(
+    nodes: &mut XtNodes,
+    face: u16,
+    first_slot: u16,
+    attr: u16,
+    rgb: [f64; 3],
+) {
+    nodes.record(&entity51(
+        1,
+        face,
+        FACE_COLOR_DEFINITION_ID,
+        &[first_slot, 0, 0, 0, 0, attr],
+    ));
+    nodes.record(&entity53_color(attr, rgb));
 }
 
 pub(crate) fn entity51(flags: u32, attr: u16, disc: u16, slots: &[u16]) -> Vec<u8> {
-    let slot_count = match u8::try_from(flags).expect("flags fit u8") {
-        flo @ 1..=0x20 => 5 + usize::from(flo),
-        flo => panic!("unsupported synthetic entity flo {flo}"),
-    };
-    assert!(slots.len() <= slot_count, "too many synthetic entity slots");
-    let mut b = vec![0x00, 0x51];
-    be32(&mut b, flags);
-    be16(&mut b, attr);
-    be32(&mut b, 1);
-    be16(&mut b, disc);
-    for slot in slots {
-        be16(&mut b, (*slot).max(1));
-    }
-    for _ in slots.len()..slot_count {
-        be16(&mut b, 1);
-    }
-    b
-}
-
-pub(crate) fn entity53_color(attr: u16, rgb: [f64; 3]) -> Vec<u8> {
-    let mut b = vec![0x00, 0x53];
-    be32(&mut b, 3);
-    be16(&mut b, attr);
-    for value in rgb {
-        bef64(&mut b, value);
-    }
-    b
-}
-
-/// Loop head `00 0f`: `refs[1]` = first coedge, `refs[2]` = owning bridge.
-pub(crate) fn loop_head(attr: u16, first_coedge: u16, bridge_attr: u16) -> Vec<u8> {
-    let mut b = vec![0x00, 0x0f];
-    be16(&mut b, attr); // p+0
-    be32(&mut b, 0); // p+2 seq
-    let refs = [0u16, first_coedge, bridge_attr, 0];
-    for r in refs {
-        be16(&mut b, r); // p+6..14
-    }
-    b
-}
-
-pub(crate) fn framed_topology_loop(
-    attr: u16,
-    node: u32,
-    refs: [u16; 4],
-    tripled: bool,
-    first_of_type: bool,
-) -> Vec<u8> {
-    let mut bytes = vec![0, 0x0f];
-    if first_of_type {
-        bytes.push(0xff);
-    }
-    be16(&mut bytes, attr);
-    be32(&mut bytes, node);
-    for reference in refs {
-        be16(&mut bytes, reference);
-        if tripled {
-            bytes.push(1);
-        }
-    }
-    bytes
-}
-
-pub(crate) fn tripled_coedge(
-    attr: u16,
-    owner_loop: u16,
-    next: u16,
-    start_vuse: u16,
-    edge_use: u16,
-) -> Vec<u8> {
-    let mut b = vec![0x00, 0x11];
-    be16(&mut b, attr);
-    for reference in [0, owner_loop, 0, next, start_vuse, 0, edge_use, 0, 0] {
-        be16(&mut b, reference);
-        b.push(1);
-    }
-    b.push(0x2b);
-    b
-}
-
-pub(crate) fn framed_topology_fin(
-    attr: u16,
-    refs: [u16; 9],
-    tripled: bool,
-    first_of_type: bool,
-    reversed: bool,
-) -> Vec<u8> {
-    let mut bytes = vec![0, 0x11];
-    if first_of_type {
-        bytes.push(0xff);
-    }
-    be16(&mut bytes, attr);
-    for reference in refs {
-        be16(&mut bytes, reference);
-        if tripled {
-            bytes.push(1);
-        }
-    }
-    bytes.push(if reversed { 0x2d } else { 0x2b });
-    bytes
-}
-
-/// Edge-use `00 10`: `refs[3]` = support curve carrier (0 = none).
-pub(crate) fn edge_use(attr: u16, curve_attr: u16) -> Vec<u8> {
-    edge_use_with_canonical(attr, 0, curve_attr, 900)
-}
-
-/// Bare edge-use `refs[0]` names the forward coedge that stores the edge
-/// direction. A zero canonical reference is reserved for compact fixtures
-/// whose unique forward coedge supplies the same relation.
-fn edge_use_with_canonical(
-    attr: u16,
-    canonical_coedge: u16,
-    curve_attr: u16,
-    owner: u16,
-) -> Vec<u8> {
-    let mut b = vec![0x00, 0x10];
-    be16(&mut b, attr); // p+0
-    be32(&mut b, 0); // p+2 seq
-    be16(&mut b, 0); // p+6 ref0
-    b.extend_from_slice(&MAGIC); // p+8..16
-    let refs = [canonical_coedge, 0, 0, curve_attr, 0, 0];
-    for r in refs {
-        be16(&mut b, r); // p+16..28
-    }
-    be16(&mut b, owner);
-    b
-}
-
-fn tripled_vertex_use(attr: u16, point_attr: u16) -> Vec<u8> {
-    framed_topology_vertex(attr, 0, [0, 0, 0, 0, point_attr], None, 0, true, false)
-}
-
-pub(crate) fn framed_topology_vertex(
-    attr: u16,
-    node: u32,
-    refs: [u16; 5],
-    tolerance: Option<f64>,
-    owner: u16,
-    tripled: bool,
-    first_of_type: bool,
-) -> Vec<u8> {
-    let mut bytes = vec![0, 0x12];
-    if first_of_type {
-        bytes.push(0xff);
-    }
-    be16(&mut bytes, attr);
-    be32(&mut bytes, node);
-    for reference in refs {
-        be16(&mut bytes, reference);
-        if tripled {
-            bytes.push(1);
-        }
-    }
-    if let Some(tolerance) = tolerance {
-        bef64(&mut bytes, tolerance);
-    } else {
-        bytes.extend(MAGIC);
-    }
-    be16(&mut bytes, owner);
-    if tripled {
-        bytes.push(1);
-    }
-    bytes
-}
-
-fn fixture_vertex_owner_offsets(bytes: &[u8]) -> Vec<usize> {
-    let mut offsets = Vec::new();
-    for off in 0..bytes.len().saturating_sub(27) {
-        if bytes.get(off..off + 2) != Some(&[0, 0x12]) {
-            continue;
-        }
-        let p = off + 2 + usize::from(bytes.get(off + 2) == Some(&0xff));
-        for (tolerance, owner_at, tripled) in [(16, 24, false), (21, 29, true)] {
-            if bytes.get(p + tolerance..p + tolerance + MAGIC.len()) != Some(MAGIC.as_slice()) {
-                continue;
-            }
-            if bytes.get(p + owner_at..p + owner_at + 2) != Some(&[0, 0]) {
-                continue;
-            }
-            if tripled && bytes.get(p + owner_at + 2) != Some(&1) {
-                continue;
-            }
-            offsets.push(p + owner_at);
-        }
-    }
-    offsets
-}
-
-fn bind_fixture_vertex_owners(bytes: &mut [u8], owner: u16) {
-    for at in fixture_vertex_owner_offsets(bytes) {
-        bytes[at..at + 2].copy_from_slice(&owner.to_be_bytes());
-    }
-}
-
-/// World point `00 1d`: xyz f64 BE (metres) at body+14.
-pub(crate) fn world_point(attr: u16, xyz: [f64; 3]) -> Vec<u8> {
-    let mut b = vec![0x00, 0x1d];
-    be16(&mut b, attr); // p+0
-    be32(&mut b, 0); // p+2 seq
-    for _ in 0..4 {
-        be16(&mut b, 0); // p+6..14 refs[4]
-    }
-    for v in xyz {
-        bef64(&mut b, v); // p+14..38
-    }
-    b
-}
-
-pub(crate) fn tripled_world_point(attr: u16, xyz: [f64; 3]) -> Vec<u8> {
-    let mut b = vec![0x00, 0x1d];
-    be16(&mut b, attr);
-    be32(&mut b, 0);
-    for reference in [0u16, 0, 0, 0] {
-        be16(&mut b, reference);
-        b.push(1);
-    }
-    for value in xyz {
-        bef64(&mut b, value);
-    }
-    b
-}
-
-pub(crate) fn tripled_triangle_body() -> Vec<u8> {
-    let mut b = Vec::new();
-    b.extend(plane_carrier(
-        100,
-        [0.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [0.0, 1.0, 0.0],
-    ));
-    b.extend(bridge(10, 20, 100));
-    b.extend(loop_head(20, 30, 10));
-    b.extend(tripled_coedge(30, 20, 31, 50, 40));
-    b.extend(tripled_coedge(31, 20, 32, 51, 41));
-    b.extend(tripled_coedge(32, 20, 30, 52, 42));
-    b.extend(edge_use(40, 0));
-    b.extend(edge_use(41, 0));
-    b.extend(edge_use(42, 0));
-    b.extend(tripled_vertex_use(50, 60));
-    b.extend(tripled_vertex_use(51, 61));
-    b.extend(tripled_vertex_use(52, 62));
-    b.extend(tripled_world_point(60, [0.0, 0.0, 0.0]));
-    b.extend(tripled_world_point(61, [1.0, 0.0, 0.0]));
-    b.extend(tripled_world_point(62, [0.0, 1.0, 0.0]));
-    typed_single_face_ownership(&mut b, 900, 901, 902, 10, 100, 1);
-    b
-}
-
-fn typed_ref(bytes: &mut Vec<u8>, value: u32) {
-    assert!(
-        value <= 0x7fff,
-        "synthetic typed reference must fit one cell"
-    );
-    be16(bytes, u16::try_from(value).expect("value fits u16"));
-}
-
-fn typed_prefix(bytes: &mut Vec<u8>, tag: [u8; 2], attr: u16, node_id: u32) {
-    bytes.extend_from_slice(&tag);
-    bytes.push(0xff);
-    be16(bytes, attr);
-    be32(bytes, node_id);
-}
-
-/// Append one validated XT ownership graph for a compact face bridge.
-pub(crate) fn typed_single_face_ownership(
-    bytes: &mut Vec<u8>,
-    body_attr: u16,
-    shell_attr: u16,
-    region_attr: u16,
-    face_attr: u16,
-    surface_attr: u16,
-    body_type: u8,
-) {
-    bind_fixture_vertex_owners(bytes, body_attr);
-    typed_prefix(
-        bytes,
-        [0x00, 0x0c],
-        body_attr,
-        100_000 + u32::from(body_attr),
-    );
-    for value in [5, 6, 1, 1, 1, 1] {
-        typed_ref(bytes, value);
-    }
-    bef64(bytes, 1000.0);
-    bef64(bytes, 1.0e-8);
-    for value in [1, 1, 1] {
-        typed_ref(bytes, value);
-    }
-    bytes.push(1);
-    typed_ref(bytes, 2);
-    bytes.push(body_type);
-    bytes.push(1);
-    for value in [u32::from(shell_attr), 1, 1, 1, 1, 1, 1] {
-        typed_ref(bytes, value);
-    }
-    typed_ref(bytes, u32::from(region_attr));
-    typed_ref(bytes, 1);
-    typed_ref(bytes, 1);
-    typed_ref(bytes, 1);
-
-    typed_prefix(
-        bytes,
-        [0x00, 0x0d],
-        shell_attr,
-        200_000 + u32::from(shell_attr),
-    );
-    for value in [
-        1,
-        u32::from(body_attr),
-        1,
-        1,
-        1,
-        1,
-        u32::from(region_attr),
-        1,
-    ] {
-        typed_ref(bytes, value);
-    }
-
-    typed_prefix(
-        bytes,
-        [0x00, 0x13],
-        region_attr,
-        300_000 + u32::from(region_attr),
-    );
-    for value in [1, u32::from(body_attr), 1, 1, u32::from(shell_attr)] {
-        typed_ref(bytes, value);
-    }
-    bytes.push(b'S');
-
-    typed_prefix(
-        bytes,
-        [0x00, 0x0e],
-        face_attr,
-        400_000 + u32::from(face_attr),
-    );
-    typed_ref(bytes, 1);
-    bytes.extend_from_slice(&MAGIC);
-    for value in [1, 1, 0, u32::from(shell_attr), u32::from(surface_attr)] {
-        typed_ref(bytes, value);
-    }
-    bytes.push(0x2b);
-    for _ in 0..5 {
-        typed_ref(bytes, 1);
-    }
+    // A SOLIDWORKS slot states the null reference as 1, never 0.
+    let slots = slots.iter().map(|slot| (*slot).max(1)).collect::<Vec<_>>();
+    cadmpeg_parasolid::test_support::parasolid::entity51(flags, attr, disc, &slots)
 }
 
 /// One triangular face of a [`triangle_sheet`]. The face is node `base`, its
@@ -871,53 +489,6 @@ pub(crate) fn triangle_body_with_resolution(linear_resolution: f64) -> Vec<u8> {
 /// The nodes of [`triangle_body`], for fixtures that add records to them.
 pub(crate) fn triangle_nodes() -> cadmpeg_parasolid::test_support::xt_nodes::XtNodes {
     triangle_sheet(&[Triangle::at(10, [0.0, 0.0, 0.0])])
-}
-
-/// A bare `00 4f` KEY record naming an attribute family.
-pub(crate) fn attribute_name(node: u16, name: &str) -> Vec<u8> {
-    let mut b = vec![0x00, 0x4f];
-    b.extend(u32::try_from(name.len()).unwrap().to_be_bytes());
-    b.extend(node.to_be_bytes());
-    b.extend(name.as_bytes());
-    b
-}
-
-/// A bare `00 50` `ATTRIB_DEF` record named by KEY `identifier`.
-pub(crate) fn attribute_definition(node: u16, identifier: u16, fields: &[u8]) -> Vec<u8> {
-    let mut b = vec![0x00, 0x50];
-    b.extend(u32::try_from(fields.len()).unwrap().to_be_bytes());
-    b.extend(node.to_be_bytes());
-    b.extend(1_u16.to_be_bytes());
-    b.extend(identifier.to_be_bytes());
-    b.extend(9000_u32.to_be_bytes());
-    b.extend([0; 8]);
-    b.extend(1_u16.to_be_bytes());
-    b.extend([0; 14]);
-    b.extend(fields);
-    b
-}
-
-/// A bare `00 52` `INT_VALUES` record with one value.
-pub(crate) fn int_value(node: u16, value: u32) -> Vec<u8> {
-    let mut b = vec![0x00, 0x52];
-    b.extend(1_u32.to_be_bytes());
-    b.extend(node.to_be_bytes());
-    b.extend(value.to_be_bytes());
-    b
-}
-
-/// A bare `00 51` ATTRIBUTE whose one field names `INT_VALUES` node `value_node`.
-pub(crate) fn int_attribute(node: u16, definition: u16, owner: u16, value_node: u16) -> Vec<u8> {
-    let mut b = vec![0x00, 0x51];
-    b.extend(1_u32.to_be_bytes());
-    b.extend(node.to_be_bytes());
-    b.extend(u32::from(node).to_be_bytes());
-    b.extend(definition.to_be_bytes());
-    b.extend(owner.to_be_bytes());
-    for reference in [1_u16, 1, 1, 1, value_node] {
-        b.extend(reference.to_be_bytes());
-    }
-    b
 }
 
 /// Add the KEY `base` naming `family`, its `ATTRIB_DEF` `base + 1` with
@@ -1161,27 +732,7 @@ pub(super) fn elliptical_sketch_body() -> Vec<u8> {
 /// to `(1,0,0)`. FIN `30 + i` ends at VERTEX `50 + (i + 1) % 3`; VERTEXes 50,
 /// 51, and 52 are at POINTs 60, 61, and 62.
 pub(super) fn arc_sketch_body() -> Vec<u8> {
-    let mut nodes = XtNodes::new();
-    nodes
-        .body(900, 3, 901, 902)
-        .region(902, 900, 901, (1, 1), b'S')
-        .shell(901, 900, 902, 10)
-        .face(10, 901, 20, 100, true, (1, 1), 1)
-        .loop_(20, 30, 10, 1);
-    for i in 0..3 {
-        nodes.fin(
-            30 + i,
-            20,
-            30 + (i + 1) % 3,
-            30 + (i + 2) % 3,
-            50 + (i + 1) % 3,
-            1,
-            40 + i,
-            true,
-        );
-        nodes.edge(40 + i, 30 + i, 70 + i);
-        nodes.vertex(50 + i, 30 + (i + 2) % 3, 60 + i);
-    }
+    let mut nodes = three_fin_sheet([70, 71, 72]);
     nodes
         .point(60, [1.0, 0.0, 0.0])
         .point(61, [0.0, 1.0, 0.0])

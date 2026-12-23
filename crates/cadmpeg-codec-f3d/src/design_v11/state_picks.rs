@@ -60,8 +60,8 @@ use cadmpeg_ir::Exactness;
 use self::tail_slots::{TailBodies, TailSlot};
 use super::exactness::{self, Mark};
 use super::records::Records;
+use super::unresolved_reason;
 use crate::design::decode::body_reference_tails::TailBodyNodes;
-use crate::design::unique;
 use crate::history::face_resolution::historical_brep_source;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
@@ -69,6 +69,7 @@ use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignMemberEvidence,
     DesignUnresolvedMember, DesignUnresolvedMemberReason,
 };
+use cadmpeg_core::collections::unique_values;
 
 mod body_identity;
 mod consumed_slots;
@@ -570,6 +571,7 @@ fn walk_feature_in_scope(
         assumed_identity: std::cell::Cell::new(false),
         assumed_tail: std::cell::Cell::new(false),
         assumed_body: std::cell::Cell::new(false),
+        target_bodies: Vec::new(),
         prefix: env.prefix,
         brep_source,
         feature: &feature.id,
@@ -776,6 +778,7 @@ fn resolve_inner(
             assumed_identity: std::cell::Cell::new(false),
             assumed_tail: std::cell::Cell::new(false),
             assumed_body: std::cell::Cell::new(false),
+            target_bodies: Vec::new(),
             prefix: &prefix,
             brep_source,
             feature: &feature.id,
@@ -1624,6 +1627,9 @@ struct OperandSlots<'a> {
     /// Every body operand whose design link and agreeing face clauses name two
     /// bodies.
     disputed_bodies: HashSet<OperandKey<'a>>,
+    /// The BREP stream and the body slot of each `Combine` tool of another
+    /// component.
+    component_bodies: HashMap<OperandKey<'a>, Option<(&'a str, i64)>>,
     faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edge_sources: HashMap<OperandKey<'a>, Option<&'a str>>,
@@ -1737,25 +1743,21 @@ impl<'a> OperandSlots<'a> {
         scope_histories: &HashMap<String, String>,
         losses: &mut Vec<LossNote>,
     ) -> Self {
-        let bodies = unique(
-            records
-                .design_body_recipe_operands
-                .iter()
-                .filter_map(|operand| {
-                    let stream = native_stream(&operand.id)?;
-                    if operand.resolved_body_slot.is_none() && operand.resolved_face_slot.is_none()
-                    {
-                        return None;
-                    }
-                    Some((
-                        (stream, operand.scope_record_index, operand.record_index()),
-                        BodyRecipeSlots {
-                            body: operand.resolved_body_slot,
-                            face: operand.resolved_face_slot,
-                        },
-                    ))
-                }),
-        );
+        let bodies = unique_values(records.design_body_recipe_operands.iter().filter_map(
+            |operand| {
+                let stream = native_stream(&operand.id)?;
+                if operand.resolved_body_slot.is_none() && operand.resolved_face_slot.is_none() {
+                    return None;
+                }
+                Some((
+                    (stream, operand.scope_record_index, operand.record_index()),
+                    BodyRecipeSlots {
+                        body: operand.resolved_body_slot,
+                        face: operand.resolved_face_slot,
+                    },
+                ))
+            },
+        ));
 
         let disputed_bodies = records
             .design_body_recipe_operands
@@ -1767,8 +1769,22 @@ impl<'a> OperandSlots<'a> {
             })
             .collect();
 
+        let component_bodies = unique_values(
+            records
+                .design_body_recipe_operands
+                .iter()
+                .filter_map(|operand| {
+                    let stream = native_stream(&operand.id)?;
+                    let body = operand.component_body.as_ref()?;
+                    Some((
+                        (stream, operand.scope_record_index, operand.record_index()),
+                        (body.brep_source.as_str(), body.slot),
+                    ))
+                }),
+        );
+
         let mut faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>> =
-            unique(records.design_face_operands.iter().filter_map(|operand| {
+            unique_values(records.design_face_operands.iter().filter_map(|operand| {
                 let stream = native_stream(&operand.id)?;
                 (!operand.resolved_face_slots.is_empty()).then_some((
                     (stream, operand.scope_record_index, operand.record_index()),
@@ -1932,7 +1948,7 @@ impl<'a> OperandSlots<'a> {
         }
 
         let mut edges = group_edges;
-        for (key, slots) in unique(records.design_edge_identity_operands.iter().filter_map(
+        for (key, slots) in unique_values(records.design_edge_identity_operands.iter().filter_map(
             |operand| {
                 let stream = native_stream(&operand.id)?;
                 let slots = match operand.resolved_edge_slot {
@@ -1963,23 +1979,25 @@ impl<'a> OperandSlots<'a> {
                     .push(operand);
             }
         }
-        for (key, slot) in unique(records.design_edge_operands.iter().filter_map(|operand| {
-            let stream = native_stream(&operand.id)?;
-            let key = (stream, operand.scope_record_index, operand.record_index());
-            if matches!(
-                member_unresolved.get(&key).map(|entry| entry.reason),
-                Some(DesignUnresolvedMemberReason::ConflictingIdentities)
-            ) {
-                return None;
-            }
-            Some((
-                key,
-                (
-                    crate::design::edge_resolve::resolved_edge_operand(operand)?,
-                    crate::design::edge_resolve::side_neighbor_assumed(operand),
-                ),
-            ))
-        })) {
+        for (key, slot) in
+            unique_values(records.design_edge_operands.iter().filter_map(|operand| {
+                let stream = native_stream(&operand.id)?;
+                let key = (stream, operand.scope_record_index, operand.record_index());
+                if matches!(
+                    member_unresolved.get(&key).map(|entry| entry.reason),
+                    Some(DesignUnresolvedMemberReason::ConflictingIdentities)
+                ) {
+                    return None;
+                }
+                Some((
+                    key,
+                    (
+                        crate::design::edge_resolve::resolved_edge_operand(operand)?,
+                        crate::design::edge_resolve::side_neighbor_assumed(operand),
+                    ),
+                ))
+            }))
+        {
             if let Some((_, true)) = slot {
                 for operand in assumptions.get(&key).into_iter().flatten() {
                     crate::design::edge_resolve::note_side_neighbor_assumption(operand, losses);
@@ -1995,29 +2013,34 @@ impl<'a> OperandSlots<'a> {
                 .or_insert(slot.map(|(slot, inferred)| (vec![slot], inferred)));
         }
         let mut edge_sources = HashMap::new();
-        for (key, source) in unique(records.design_edge_operands.iter().filter_map(|operand| {
-            let stream = native_stream(&operand.id)?;
-            let key = (stream, operand.scope_record_index, operand.record_index());
-            if matches!(
-                member_unresolved.get(&key).map(|entry| entry.reason),
-                Some(DesignUnresolvedMemberReason::ConflictingIdentities)
-            ) {
-                return None;
-            }
-            crate::design::edge_resolve::resolved_edge_operand(operand)?;
-            Some((key, operand.resolved_edge_source.as_deref()?))
-        })) {
+        for (key, source) in
+            unique_values(records.design_edge_operands.iter().filter_map(|operand| {
+                let stream = native_stream(&operand.id)?;
+                let key = (stream, operand.scope_record_index, operand.record_index());
+                if matches!(
+                    member_unresolved.get(&key).map(|entry| entry.reason),
+                    Some(DesignUnresolvedMemberReason::ConflictingIdentities)
+                ) {
+                    return None;
+                }
+                crate::design::edge_resolve::resolved_edge_operand(operand)?;
+                Some((key, operand.resolved_edge_source.as_deref()?))
+            }))
+        {
             edge_sources.insert(key, source);
         }
-        for (key, slot) in unique(records.design_entity_selection_operands.iter().filter_map(
-            |operand| {
-                let stream = native_stream(&operand.id)?;
-                Some((
-                    (stream, operand.scope_record_index, operand.record_index()),
-                    operand.resolved_edge_slot?,
-                ))
-            },
-        )) {
+        for (key, slot) in unique_values(
+            records
+                .design_entity_selection_operands
+                .iter()
+                .filter_map(|operand| {
+                    let stream = native_stream(&operand.id)?;
+                    Some((
+                        (stream, operand.scope_record_index, operand.record_index()),
+                        operand.resolved_edge_slot?,
+                    ))
+                }),
+        ) {
             edges
                 .entry(key)
                 .or_insert(slot.map(|slot| (vec![slot], false)));
@@ -2083,7 +2106,7 @@ impl<'a> OperandSlots<'a> {
                 }
             }
         }
-        let vertices = unique(vertex_entries.into_iter());
+        let vertices = unique_values(vertex_entries);
         let vertex_operands = records
             .design_edge_treatment_vertex_operands
             .iter()
@@ -2098,7 +2121,7 @@ impl<'a> OperandSlots<'a> {
             .collect();
 
         let changed_reference_candidates =
-            unique(records.design_edge_operands.iter().filter_map(|operand| {
+            unique_values(records.design_edge_operands.iter().filter_map(|operand| {
                 Some((
                     (
                         native_stream(&operand.id)?,
@@ -2114,6 +2137,7 @@ impl<'a> OperandSlots<'a> {
             datum_face_candidates,
             bodies,
             disputed_bodies,
+            component_bodies,
             faces,
             edges,
             edge_sources,
@@ -2623,12 +2647,16 @@ impl OverlayTopoLayer {
                 .insert(vertex.id.as_str().to_owned(), vertex.point.clone());
         }
         for curve in &topology.curves {
-            if let Some(inline) = curve.geometry.solved().and_then(solved_curve_to_inline) {
+            if let Some(inline) = curve.geometry.solved().and_then(InlineCurve::from_solved) {
                 self.curves.insert(curve.id.as_str().to_owned(), inline);
             }
         }
         for surface in &topology.surfaces {
-            if let Some(inline) = surface.geometry.solved().and_then(solved_surface_to_inline) {
+            if let Some(inline) = surface
+                .geometry
+                .solved()
+                .and_then(InlineSurface::from_solved)
+            {
                 self.surfaces.insert(surface.id.as_str().to_owned(), inline);
             }
         }
@@ -2969,11 +2997,13 @@ impl<'a> TopoIndex<'a> {
         match &self.base {
             BaseTopoLayer::Borrowed(b) => {
                 let (solved, cell) = b.curves.get(curve_id)?;
-                cell.get_or_init(|| solved_curve_to_inline(solved)).clone()
+                cell.get_or_init(|| InlineCurve::from_solved(solved))
+                    .clone()
             }
             BaseTopoLayer::Shared(s) => {
                 let (solved, cell) = s.curves.get(curve_id)?;
-                cell.get_or_init(|| solved_curve_to_inline(solved)).clone()
+                cell.get_or_init(|| InlineCurve::from_solved(solved))
+                    .clone()
             }
         }
     }
@@ -2985,12 +3015,12 @@ impl<'a> TopoIndex<'a> {
         match &self.base {
             BaseTopoLayer::Borrowed(b) => {
                 let (solved, cell) = b.surfaces.get(surface_id)?;
-                cell.get_or_init(|| solved_surface_to_inline(solved))
+                cell.get_or_init(|| InlineSurface::from_solved(solved))
                     .clone()
             }
             BaseTopoLayer::Shared(s) => {
                 let (solved, cell) = s.surfaces.get(surface_id)?;
-                cell.get_or_init(|| solved_surface_to_inline(solved))
+                cell.get_or_init(|| InlineSurface::from_solved(solved))
                     .clone()
             }
         }
@@ -3747,21 +3777,6 @@ fn integer_native_record(pick: &Picked) -> Option<u32> {
     u32::try_from(value).ok()
 }
 
-fn map_unresolved_reason(reason: DesignUnresolvedMemberReason) -> UnresolvedPickReason {
-    match reason {
-        DesignUnresolvedMemberReason::NotFound => UnresolvedPickReason::NotFound,
-        DesignUnresolvedMemberReason::ConflictingIdentities => {
-            UnresolvedPickReason::ConflictingIdentities
-        }
-        DesignUnresolvedMemberReason::MultipleCandidates => {
-            UnresolvedPickReason::MultipleCandidates
-        }
-        DesignUnresolvedMemberReason::DifferentEvaluation => {
-            UnresolvedPickReason::DifferentEvaluation
-        }
-    }
-}
-
 /// Clears the resolved entities of `picks`. Where the picks that a rule
 /// resolves to are no longer distinct without them, the rule states no such
 /// picks. Returns the number of picks that stated resolved entities.
@@ -3859,6 +3874,29 @@ fn container_rollback_position(
 fn parse_entity_slot(id: &str) -> Option<i64> {
     let (_, slot_text) = id.rsplit_once(":entity#")?;
     slot_text.parse::<i64>().ok()
+}
+
+/// The entities that the named picks of `selection` resolve to.
+fn named_entities<O: MemberOrder>(selection: &Selection<O>) -> Vec<EntityRef> {
+    let Picks::Named(members) = &selection.picks else {
+        return Vec::new();
+    };
+    members
+        .as_slice()
+        .iter()
+        .filter_map(|pick| pick.resolved.as_ref())
+        .flatten()
+        .cloned()
+        .collect()
+}
+
+/// Whether an entity id names the BREP stream `source`. The id of an entity of
+/// the only model BREP can name no stream.
+fn id_names_brep(id: &str, source: &str) -> bool {
+    id.split_once(":entity#")
+        .and_then(|(namespace, _)| namespace.strip_suffix("/brep"))
+        .and_then(|namespace| namespace.strip_suffix(source))
+        .is_some_and(|namespace| namespace.ends_with("brep/"))
 }
 
 fn entity_matches_slot(id: &str, prefix: &str, brep_source: Option<&str>, slot: i64) -> bool {
@@ -3977,191 +4015,130 @@ fn apply_delta(
     }
 }
 
-/// Owned reachability graph over `ir.geometry` for extracting current-state extents.
-struct OwnedReach {
-    body_regions: FastMap<String, Vec<String>>,
-    region_shells: FastMap<String, Vec<String>>,
-    shell_faces: FastMap<String, Vec<FaceId>>,
-    shell_edges: FastMap<String, Vec<EdgeId>>,
-    shell_vertices: FastMap<String, Vec<VertexId>>,
-    face_loops: FastMap<String, Vec<String>>,
-    loop_edges: FastMap<String, Vec<EdgeId>>,
-    loop_vertices: FastMap<String, Vec<VertexId>>,
-    edge_vertices: FastMap<String, Vec<VertexId>>,
-    body_set: FastSet<String>,
+/// Reachability graph over a topology for extracting current-state extents. `N`
+/// names a record; `V`, `E` and `F` hold vertex, edge and face ids.
+struct Reach<N, V, E, F> {
+    body_regions: FastMap<N, Vec<N>>,
+    region_shells: FastMap<N, Vec<N>>,
+    shell_faces: FastMap<N, Vec<F>>,
+    shell_edges: FastMap<N, Vec<E>>,
+    shell_vertices: FastMap<N, Vec<V>>,
+    face_loops: FastMap<N, Vec<N>>,
+    loop_edges: FastMap<N, Vec<E>>,
+    loop_vertices: FastMap<N, Vec<V>>,
+    edge_vertices: FastMap<N, Vec<V>>,
+    body_set: FastSet<N>,
 }
+
+/// Owns its ids, so that it outlives edits of `ir`.
+type OwnedReach = Reach<String, VertexId, EdgeId, FaceId>;
+type BorrowedReach<'a> = Reach<&'a str, &'a VertexId, &'a EdgeId, &'a FaceId>;
 
 impl OwnedReach {
     fn from_topology(geometry: &Topology) -> Self {
-        let mut body_regions = FastMap::<String, Vec<String>>::default();
+        Self::index(
+            geometry,
+            str::to_owned,
+            VertexId::clone,
+            EdgeId::clone,
+            FaceId::clone,
+        )
+    }
+}
+
+impl<'a> BorrowedReach<'a> {
+    fn from_topology(geometry: &'a Topology) -> Self {
+        Self::index(
+            geometry,
+            |name| name,
+            |vertex| vertex,
+            |edge| edge,
+            |face| face,
+        )
+    }
+}
+
+impl<N: Eq + std::hash::Hash, V, E, F> Reach<N, V, E, F> {
+    fn index<'t>(
+        geometry: &'t Topology,
+        name: impl Fn(&'t str) -> N,
+        vertex_id: impl Fn(&'t VertexId) -> V,
+        edge_id: impl Fn(&'t EdgeId) -> E,
+        face_id: impl Fn(&'t FaceId) -> F,
+    ) -> Self {
+        let mut body_regions = FastMap::<N, Vec<N>>::default();
         for region in &geometry.regions {
             body_regions
-                .entry(region.body.as_str().to_owned())
+                .entry(name(region.body.as_str()))
                 .or_default()
-                .push(region.id.as_str().to_owned());
+                .push(name(region.id.as_str()));
         }
         let edge_by_id: FastMap<&str, &EdgeId> = geometry
             .edges
             .iter()
             .map(|edge| (edge.id.as_str(), &edge.id))
             .collect();
-        let mut edge_vertices = FastMap::<String, Vec<VertexId>>::default();
+        let mut edge_vertices = FastMap::<N, Vec<V>>::default();
         for edge in &geometry.edges {
-            let vertices: Vec<VertexId> = edge.vertices().cloned().collect();
+            let vertices: Vec<V> = edge.vertices().map(&vertex_id).collect();
             if !vertices.is_empty() {
-                edge_vertices.insert(edge.id.as_str().to_owned(), vertices);
+                edge_vertices.insert(name(edge.id.as_str()), vertices);
             }
         }
-        let mut region_shells = FastMap::<String, Vec<String>>::default();
-        let mut shell_edges = FastMap::<String, Vec<EdgeId>>::default();
-        let mut shell_vertices = FastMap::<String, Vec<VertexId>>::default();
+        let mut region_shells = FastMap::<N, Vec<N>>::default();
+        let mut shell_edges = FastMap::<N, Vec<E>>::default();
+        let mut shell_vertices = FastMap::<N, Vec<V>>::default();
         for shell in &geometry.shells {
             region_shells
-                .entry(shell.region.as_str().to_owned())
+                .entry(name(shell.region.as_str()))
                 .or_default()
-                .push(shell.id.as_str().to_owned());
+                .push(name(shell.id.as_str()));
             for member in &shell.members {
                 if let Some(&edge) = edge_by_id.get(member.as_str()) {
                     shell_edges
-                        .entry(shell.id.as_str().to_owned())
+                        .entry(name(shell.id.as_str()))
                         .or_default()
-                        .push(edge.clone());
+                        .push(edge_id(edge));
                 }
             }
-            let free: Vec<VertexId> = shell.free_vertices().cloned().collect();
+            let free: Vec<V> = shell.free_vertices().map(&vertex_id).collect();
             if !free.is_empty() {
-                shell_vertices.insert(shell.id.as_str().to_owned(), free);
+                shell_vertices.insert(name(shell.id.as_str()), free);
             }
         }
-        let mut shell_faces = FastMap::<String, Vec<FaceId>>::default();
+        let mut shell_faces = FastMap::<N, Vec<F>>::default();
         for face in &geometry.faces {
             shell_faces
-                .entry(face.shell.as_str().to_owned())
+                .entry(name(face.shell.as_str()))
                 .or_default()
-                .push(face.id.clone());
+                .push(face_id(&face.id));
         }
-        let mut face_loops = FastMap::<String, Vec<String>>::default();
-        let mut loop_vertices = FastMap::<String, Vec<VertexId>>::default();
+        let mut face_loops = FastMap::<N, Vec<N>>::default();
+        let mut loop_vertices = FastMap::<N, Vec<V>>::default();
         for loop_rec in &geometry.loops {
             face_loops
-                .entry(loop_rec.face.as_str().to_owned())
+                .entry(name(loop_rec.face.as_str()))
                 .or_default()
-                .push(loop_rec.id.as_str().to_owned());
-            let verts: Vec<VertexId> = loop_rec.vertices().cloned().collect();
+                .push(name(loop_rec.id.as_str()));
+            let verts: Vec<V> = loop_rec.vertices().map(&vertex_id).collect();
             if !verts.is_empty() {
-                loop_vertices.insert(loop_rec.id.as_str().to_owned(), verts);
+                loop_vertices.insert(name(loop_rec.id.as_str()), verts);
             }
         }
-        let mut loop_edges = FastMap::<String, Vec<EdgeId>>::default();
+        let mut loop_edges = FastMap::<N, Vec<E>>::default();
         for coedge in &geometry.coedges {
             if let Some(&edge) = edge_by_id.get(coedge.edge.as_str()) {
                 loop_edges
-                    .entry(coedge.owner_loop.as_str().to_owned())
+                    .entry(name(coedge.owner_loop.as_str()))
                     .or_default()
-                    .push(edge.clone());
+                    .push(edge_id(edge));
             }
         }
         let body_set = geometry
             .bodies
             .iter()
-            .map(|b| b.id.as_str().to_owned())
+            .map(|body| name(body.id.as_str()))
             .collect();
-        Self {
-            body_regions,
-            region_shells,
-            shell_faces,
-            shell_edges,
-            shell_vertices,
-            face_loops,
-            loop_edges,
-            loop_vertices,
-            edge_vertices,
-            body_set,
-        }
-    }
-}
-
-struct BorrowedReach<'a> {
-    body_regions: FastMap<&'a str, Vec<&'a str>>,
-    region_shells: FastMap<&'a str, Vec<&'a str>>,
-    shell_faces: FastMap<&'a str, Vec<&'a FaceId>>,
-    shell_edges: FastMap<&'a str, Vec<&'a EdgeId>>,
-    shell_vertices: FastMap<&'a str, Vec<&'a VertexId>>,
-    face_loops: FastMap<&'a str, Vec<&'a str>>,
-    loop_edges: FastMap<&'a str, Vec<&'a EdgeId>>,
-    loop_vertices: FastMap<&'a str, Vec<&'a VertexId>>,
-    edge_vertices: FastMap<&'a str, Vec<&'a VertexId>>,
-    body_set: FastSet<&'a str>,
-}
-
-impl<'a> BorrowedReach<'a> {
-    fn from_topology(geometry: &'a Topology) -> Self {
-        let mut body_regions = FastMap::<&'a str, Vec<&'a str>>::default();
-        for region in &geometry.regions {
-            body_regions
-                .entry(region.body.as_str())
-                .or_default()
-                .push(region.id.as_str());
-        }
-        let edge_by_id: FastMap<&'a str, &'a EdgeId> = geometry
-            .edges
-            .iter()
-            .map(|edge| (edge.id.as_str(), &edge.id))
-            .collect();
-        let mut edge_vertices = FastMap::<&'a str, Vec<&'a VertexId>>::default();
-        for edge in &geometry.edges {
-            let vertices = edge.vertices().collect::<Vec<_>>();
-            if !vertices.is_empty() {
-                edge_vertices.insert(edge.id.as_str(), vertices);
-            }
-        }
-        let mut region_shells = FastMap::<&'a str, Vec<&'a str>>::default();
-        let mut shell_edges = FastMap::<&'a str, Vec<&'a EdgeId>>::default();
-        let mut shell_vertices = FastMap::<&'a str, Vec<&'a VertexId>>::default();
-        for shell in &geometry.shells {
-            region_shells
-                .entry(shell.region.as_str())
-                .or_default()
-                .push(shell.id.as_str());
-            for member in &shell.members {
-                if let Some(&edge) = edge_by_id.get(member.as_str()) {
-                    shell_edges.entry(shell.id.as_str()).or_default().push(edge);
-                }
-            }
-            let free = shell.free_vertices().collect::<Vec<_>>();
-            if !free.is_empty() {
-                shell_vertices.insert(shell.id.as_str(), free);
-            }
-        }
-        let mut shell_faces = FastMap::<&'a str, Vec<&'a FaceId>>::default();
-        for face in &geometry.faces {
-            shell_faces
-                .entry(face.shell.as_str())
-                .or_default()
-                .push(&face.id);
-        }
-        let mut face_loops = FastMap::<&'a str, Vec<&'a str>>::default();
-        let mut loop_vertices = FastMap::<&'a str, Vec<&'a VertexId>>::default();
-        for loop_rec in &geometry.loops {
-            face_loops
-                .entry(loop_rec.face.as_str())
-                .or_default()
-                .push(loop_rec.id.as_str());
-            let verts = loop_rec.vertices().collect::<Vec<_>>();
-            if !verts.is_empty() {
-                loop_vertices.insert(loop_rec.id.as_str(), verts);
-            }
-        }
-        let mut loop_edges = FastMap::<&'a str, Vec<&'a EdgeId>>::default();
-        for coedge in &geometry.coedges {
-            if let Some(&edge) = edge_by_id.get(coedge.edge.as_str()) {
-                loop_edges
-                    .entry(coedge.owner_loop.as_str())
-                    .or_default()
-                    .push(edge);
-            }
-        }
-        let body_set = geometry.bodies.iter().map(|b| b.id.as_str()).collect();
         Self {
             body_regions,
             region_shells,
@@ -4190,141 +4167,53 @@ trait ReachData {
     fn for_edge_vertices(&self, edge: &str, f: &mut dyn FnMut(&VertexId));
 }
 
-impl ReachData for OwnedReach {
+impl<N, V, E, F> ReachData for Reach<N, V, E, F>
+where
+    N: std::borrow::Borrow<str> + Eq + std::hash::Hash,
+    V: std::borrow::Borrow<VertexId>,
+    E: std::borrow::Borrow<EdgeId>,
+    F: std::borrow::Borrow<FaceId>,
+{
     fn has_body(&self, body: &str) -> bool {
         self.body_set.contains(body)
     }
     fn for_body_regions(&self, body: &str, f: &mut dyn FnMut(&str)) {
-        if let Some(items) = self.body_regions.get(body) {
-            for item in items {
-                f(item.as_str());
-            }
-        }
+        for_listed(&self.body_regions, body, f);
     }
     fn for_region_shells(&self, region: &str, f: &mut dyn FnMut(&str)) {
-        if let Some(items) = self.region_shells.get(region) {
-            for item in items {
-                f(item.as_str());
-            }
-        }
+        for_listed(&self.region_shells, region, f);
     }
     fn for_shell_vertices(&self, shell: &str, f: &mut dyn FnMut(&VertexId)) {
-        if let Some(items) = self.shell_vertices.get(shell) {
-            for item in items {
-                f(item);
-            }
-        }
+        for_listed(&self.shell_vertices, shell, f);
     }
     fn for_shell_edges(&self, shell: &str, f: &mut dyn FnMut(&EdgeId)) {
-        if let Some(items) = self.shell_edges.get(shell) {
-            for item in items {
-                f(item);
-            }
-        }
+        for_listed(&self.shell_edges, shell, f);
     }
     fn for_shell_faces(&self, shell: &str, f: &mut dyn FnMut(&FaceId)) {
-        if let Some(items) = self.shell_faces.get(shell) {
-            for item in items {
-                f(item);
-            }
-        }
+        for_listed(&self.shell_faces, shell, f);
     }
     fn for_face_loops(&self, face: &str, f: &mut dyn FnMut(&str)) {
-        if let Some(items) = self.face_loops.get(face) {
-            for item in items {
-                f(item.as_str());
-            }
-        }
+        for_listed(&self.face_loops, face, f);
     }
     fn for_loop_vertices(&self, loop_id: &str, f: &mut dyn FnMut(&VertexId)) {
-        if let Some(items) = self.loop_vertices.get(loop_id) {
-            for item in items {
-                f(item);
-            }
-        }
+        for_listed(&self.loop_vertices, loop_id, f);
     }
     fn for_loop_edges(&self, loop_id: &str, f: &mut dyn FnMut(&EdgeId)) {
-        if let Some(items) = self.loop_edges.get(loop_id) {
-            for item in items {
-                f(item);
-            }
-        }
+        for_listed(&self.loop_edges, loop_id, f);
     }
     fn for_edge_vertices(&self, edge: &str, f: &mut dyn FnMut(&VertexId)) {
-        if let Some(items) = self.edge_vertices.get(edge) {
-            for item in items {
-                f(item);
-            }
-        }
+        for_listed(&self.edge_vertices, edge, f);
     }
 }
 
-impl ReachData for BorrowedReach<'_> {
-    fn has_body(&self, body: &str) -> bool {
-        self.body_set.contains(body)
-    }
-    fn for_body_regions(&self, body: &str, f: &mut dyn FnMut(&str)) {
-        if let Some(items) = self.body_regions.get(body) {
-            for &item in items {
-                f(item);
-            }
-        }
-    }
-    fn for_region_shells(&self, region: &str, f: &mut dyn FnMut(&str)) {
-        if let Some(items) = self.region_shells.get(region) {
-            for &item in items {
-                f(item);
-            }
-        }
-    }
-    fn for_shell_vertices(&self, shell: &str, f: &mut dyn FnMut(&VertexId)) {
-        if let Some(items) = self.shell_vertices.get(shell) {
-            for &item in items {
-                f(item);
-            }
-        }
-    }
-    fn for_shell_edges(&self, shell: &str, f: &mut dyn FnMut(&EdgeId)) {
-        if let Some(items) = self.shell_edges.get(shell) {
-            for &item in items {
-                f(item);
-            }
-        }
-    }
-    fn for_shell_faces(&self, shell: &str, f: &mut dyn FnMut(&FaceId)) {
-        if let Some(items) = self.shell_faces.get(shell) {
-            for &item in items {
-                f(item);
-            }
-        }
-    }
-    fn for_face_loops(&self, face: &str, f: &mut dyn FnMut(&str)) {
-        if let Some(items) = self.face_loops.get(face) {
-            for &item in items {
-                f(item);
-            }
-        }
-    }
-    fn for_loop_vertices(&self, loop_id: &str, f: &mut dyn FnMut(&VertexId)) {
-        if let Some(items) = self.loop_vertices.get(loop_id) {
-            for &item in items {
-                f(item);
-            }
-        }
-    }
-    fn for_loop_edges(&self, loop_id: &str, f: &mut dyn FnMut(&EdgeId)) {
-        if let Some(items) = self.loop_edges.get(loop_id) {
-            for &item in items {
-                f(item);
-            }
-        }
-    }
-    fn for_edge_vertices(&self, edge: &str, f: &mut dyn FnMut(&VertexId)) {
-        if let Some(items) = self.edge_vertices.get(edge) {
-            for &item in items {
-                f(item);
-            }
-        }
+fn for_listed<N, V, T>(map: &FastMap<N, Vec<V>>, key: &str, f: &mut dyn FnMut(&T))
+where
+    N: std::borrow::Borrow<str> + Eq + std::hash::Hash,
+    V: std::borrow::Borrow<T>,
+    T: ?Sized,
+{
+    for item in map.get(key).into_iter().flatten() {
+        f(item.borrow());
     }
 }
 
@@ -4419,6 +4308,9 @@ struct FeatureWalker<'a, 'b> {
     /// Whether a pick took one of the two bodies that the design link and the
     /// face clauses of its operand name, with no browser node that names it.
     assumed_body: std::cell::Cell<bool>,
+    /// The bodies that the target of a `Combine` selects, while its tools
+    /// resolve.
+    target_bodies: Vec<EntityRef>,
     prefix: &'a str,
     brep_source: Option<&'a str>,
     feature: &'a FeatureId,
@@ -4693,6 +4585,20 @@ impl FeatureWalker<'_, '_> {
                 return Some(found);
             }
         }
+        if slot_resolution.is_none() {
+            if let Some(&Some((source, slot))) =
+                tail_key.and_then(|key| self.slots.component_bodies.get(&key))
+            {
+                let body = self.states.match_slot(
+                    stored,
+                    self.prefix,
+                    Some(source),
+                    EntityKind::Body,
+                    slot,
+                )?;
+                return id_names_brep(body.id(), source).then(|| (vec![body], Exactness::Derived));
+            }
+        }
         let (kind, slots, inferred) = slot_resolution?;
         let source = if kind == EntityKind::Edge && !asm_slot_direct {
             u32::try_from(value)
@@ -4903,8 +4809,13 @@ impl FeatureWalker<'_, '_> {
                     continue;
                 }
             }
-            if let Some((entities, exactness)) =
-                self.resolve_pick_entity(stored, pick, expected, asm_slot_direct)
+            if let Some((entities, exactness)) = self
+                .resolve_pick_entity(stored, pick, expected, asm_slot_direct)
+                .filter(|(entities, _)| {
+                    entities
+                        .iter()
+                        .all(|entity| !self.target_bodies.contains(entity))
+                })
             {
                 pick.resolved = Some(entities);
                 if matches!(pick.resolution, Some(PickResolution::Unresolved(_))) {
@@ -5022,7 +4933,7 @@ impl FeatureWalker<'_, '_> {
                 }
             }
             return Some(PickResolution::Unresolved(UnresolvedPick {
-                reason: map_unresolved_reason(unresolved.reason),
+                reason: unresolved_reason(unresolved.reason),
                 candidates: (!candidates.is_empty()).then_some(candidates),
             }));
         }
@@ -6112,7 +6023,12 @@ impl FeatureWalker<'_, '_> {
                 if let Some(target) = &mut combine.target {
                     self.selection("target", target, ExpectedKind::Body);
                 }
+                self.target_bodies = combine
+                    .target
+                    .as_ref()
+                    .map_or_else(Vec::new, named_entities);
                 self.selection("tools", &mut combine.tools, ExpectedKind::Body);
+                self.target_bodies.clear();
                 self.native_options(&mut combine.native_options);
             }
             FeatureOperation::Split(split) => {
@@ -6898,42 +6814,6 @@ fn populate_edge_witness(pick: &mut Picked, edge: &EdgeId, forward: bool, topo: 
         if let Some(curve) = inline_curve {
             witness.curves.push(curve);
         }
-    }
-}
-
-fn solved_curve_to_inline(curve: &SolvedCurveGeometry) -> Option<InlineCurve> {
-    match curve {
-        SolvedCurveGeometry::Line(c) => Some(InlineCurve::Line(*c)),
-        SolvedCurveGeometry::Circle(c) => Some(InlineCurve::Circle(*c)),
-        SolvedCurveGeometry::Ellipse(c) => Some(InlineCurve::Ellipse(*c)),
-        SolvedCurveGeometry::Parabola(c) => Some(InlineCurve::Parabola(*c)),
-        SolvedCurveGeometry::Hyperbola(c) => Some(InlineCurve::Hyperbola(*c)),
-        SolvedCurveGeometry::Nurbs(c) => Some(InlineCurve::Nurbs(c.clone())),
-        SolvedCurveGeometry::Polyline(c) => Some(InlineCurve::Polyline(c.clone())),
-        SolvedCurveGeometry::Transformed(placed) => Some(InlineCurve::Transformed {
-            basis: Box::new(solved_curve_to_inline(placed.basis())?),
-            transform: *placed.transform(),
-        }),
-        SolvedCurveGeometry::Degenerate(_)
-        | SolvedCurveGeometry::Composite { .. }
-        | SolvedCurveGeometry::Unknown { .. } => None,
-    }
-}
-
-fn solved_surface_to_inline(surface: &SolvedSurfaceGeometry) -> Option<InlineSurface> {
-    match surface {
-        SolvedSurfaceGeometry::Plane(s) => Some(InlineSurface::Plane(*s)),
-        SolvedSurfaceGeometry::Cylinder(s) => Some(InlineSurface::Cylinder(*s)),
-        SolvedSurfaceGeometry::Cone(s) => Some(InlineSurface::Cone(*s)),
-        SolvedSurfaceGeometry::Sphere(s) => Some(InlineSurface::Sphere(*s)),
-        SolvedSurfaceGeometry::Torus(s) => Some(InlineSurface::Torus(*s)),
-        SolvedSurfaceGeometry::Nurbs(s) => Some(InlineSurface::Nurbs(s.clone())),
-        SolvedSurfaceGeometry::Polygonal(s) => Some(InlineSurface::Polygonal(s.clone())),
-        SolvedSurfaceGeometry::Transformed(placed) => Some(InlineSurface::Transformed {
-            basis: Box::new(solved_surface_to_inline(placed.basis())?),
-            transform: *placed.transform(),
-        }),
-        SolvedSurfaceGeometry::Unknown { .. } => None,
     }
 }
 

@@ -25,6 +25,7 @@ use crate::design::ops::sheet_metal::{
 };
 use crate::design::refs::EntityRef;
 use crate::design::selection::{Anchor, MemberOrder, PickTarget, Picked, Picks, Selection};
+use crate::disjoint_set;
 use crate::geometry::SolvedSurfaceGeometry;
 use crate::ids::VertexId;
 use crate::math::Point3;
@@ -262,13 +263,6 @@ fn position(topology: &StateTopology<'_>, vertex: &str) -> Option<Point3> {
     Some(topology.points.get(point)?.position().get())
 }
 
-pub(super) fn literal<T: Copy>(dimension: &Dimension<T>) -> Option<T> {
-    match dimension {
-        Dimension::Literal(value) => Some(*value),
-        Dimension::Parameter(_) | Dimension::Negated(_) => None,
-    }
-}
-
 /// The checks of one feature definition.
 struct Probe<'p, 'a> {
     index: &'p DesignIndex<'a>,
@@ -412,8 +406,8 @@ impl<'a> Probe<'_, 'a> {
                 if let Some(FlangeWidth::FromEnds { first, second }) = &flange.width {
                     self.setbacks_fit(
                         &flange.edges,
-                        first.as_ref().and_then(literal),
-                        second.as_ref().and_then(literal),
+                        first.as_ref().and_then(Dimension::literal),
+                        second.as_ref().and_then(Dimension::literal),
                     );
                 }
             }
@@ -423,8 +417,8 @@ impl<'a> Probe<'_, 'a> {
                 ..
             } => self.setbacks_fit(
                 edges,
-                first.as_ref().and_then(literal),
-                second.as_ref().and_then(literal),
+                first.as_ref().and_then(Dimension::literal),
+                second.as_ref().and_then(Dimension::literal),
             ),
             _ => {}
         }
@@ -931,13 +925,6 @@ fn shared_sheet<'a>(topology: &StateTopology<'a>, edge: &str) -> Shared<'a> {
 /// The number of pieces the faces of `sheet` form, joined across every edge
 /// they share but those in `cut`.
 fn pieces(topology: &StateTopology<'_>, sheet: &str, cut: &BTreeSet<&str>) -> usize {
-    fn root(parent: &mut [usize], mut at: usize) -> usize {
-        while parent[at] != at {
-            parent[at] = parent[parent[at]];
-            at = parent[at];
-        }
-        at
-    }
     let faces: Vec<&str> = topology
         .faces
         .keys()
@@ -959,12 +946,11 @@ fn pieces(topology: &StateTopology<'_>, sheet: &str, cut: &BTreeSet<&str>) -> us
             .filter_map(|face| slot.get(face).copied())
             .collect();
         for pair in slots.windows(2) {
-            let (first, second) = (root(&mut parent, pair[0]), root(&mut parent, pair[1]));
-            parent[first] = second;
+            disjoint_set::union(&mut parent, pair[1], pair[0]);
         }
     }
     (0..faces.len())
-        .filter(|&at| root(&mut parent, at) == at)
+        .filter(|&at| disjoint_set::root(&mut parent, at) == at)
         .count()
 }
 

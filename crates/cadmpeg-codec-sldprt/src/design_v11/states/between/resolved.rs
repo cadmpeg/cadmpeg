@@ -325,7 +325,7 @@ impl<'a> Records<'a> {
             }
         }
         let curves = solved
-            .and_then(solved_curve_to_inline)
+            .and_then(InlineCurve::from_solved)
             .into_iter()
             .collect::<Vec<_>>();
         let witness = Witness {
@@ -348,25 +348,6 @@ fn is_line_geometry(mut geometry: &SolvedCurveGeometry) -> bool {
         geometry = placed.basis();
     }
     matches!(geometry, SolvedCurveGeometry::Line(_))
-}
-
-fn solved_curve_to_inline(curve: &SolvedCurveGeometry) -> Option<InlineCurve> {
-    match curve {
-        SolvedCurveGeometry::Line(c) => Some(InlineCurve::Line(*c)),
-        SolvedCurveGeometry::Circle(c) => Some(InlineCurve::Circle(*c)),
-        SolvedCurveGeometry::Ellipse(c) => Some(InlineCurve::Ellipse(*c)),
-        SolvedCurveGeometry::Parabola(c) => Some(InlineCurve::Parabola(*c)),
-        SolvedCurveGeometry::Hyperbola(c) => Some(InlineCurve::Hyperbola(*c)),
-        SolvedCurveGeometry::Nurbs(c) => Some(InlineCurve::Nurbs(c.clone())),
-        SolvedCurveGeometry::Polyline(c) => Some(InlineCurve::Polyline(c.clone())),
-        SolvedCurveGeometry::Transformed(placed) => Some(InlineCurve::Transformed {
-            basis: Box::new(solved_curve_to_inline(placed.basis())?),
-            transform: *placed.transform(),
-        }),
-        SolvedCurveGeometry::Degenerate(_)
-        | SolvedCurveGeometry::Composite { .. }
-        | SolvedCurveGeometry::Unknown { .. } => None,
-    }
 }
 
 fn one<T>(mut items: impl Iterator<Item = T>) -> Option<T> {

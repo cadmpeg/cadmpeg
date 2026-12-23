@@ -9,11 +9,11 @@ use cadmpeg_ir::topology::LoopBoundary;
 use cadmpeg_ir::CadIr;
 
 use crate::test_support::container::{make_block, outer_header, sldprt_with_body};
-use crate::test_support::parasolid::sequence::{sequence_of, F, NULL_REAL};
 use crate::test_support::parasolid::{triangle_sheet, Triangle};
 use crate::SldprtCodec;
+use cadmpeg_parasolid::test_support::sequence::{sequence_of, F, NULL_REAL};
 
-fn decode_file(file: Vec<u8>) -> (CadIr, Vec<LossNote>) {
+pub(super) fn decode_file(file: Vec<u8>) -> (CadIr, Vec<LossNote>) {
     let result = SldprtCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .unwrap();
@@ -41,7 +41,7 @@ pub(super) fn two_loop_face_nodes(point: bool) -> Vec<Node> {
         ]),
         (19, 3, vec![I(2), P(1), P(2), P(1), P(1), P(4), C(b'S')]),
         (13, 4, vec![I(3), P(1), P(2), P(1), P(5), P(1), P(1), P(3), P(1)]),
-        (14, 5, crate::test_support::parasolid::sequence::face_fields()),
+        (14, 5, cadmpeg_parasolid::test_support::sequence::face_fields()),
         (15, 6, vec![I(5), P(1), P(7), P(5), P(11)]),
         (15, 11, vec![I(11), P(1), P(12), P(5), P(1)]),
         (17, 7, vec![P(1), P(6), P(7), P(7), P(9), P(1), P(8), P(1), P(1), C(b'+')]),

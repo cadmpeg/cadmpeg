@@ -12,39 +12,26 @@ pub(crate) struct Utf16View<'a> {
 
 impl<'a> Utf16View<'a> {
     pub(crate) fn new(raw: &'a [u8]) -> Option<Self> {
-        if !raw.len().is_multiple_of(2) {
-            return None;
-        }
-        let mut ascii_units = 0_usize;
-        for chunk in raw.chunks_exact(2) {
-            if chunk[1] == 0 && chunk[0] < 0x80 {
-                ascii_units += 1;
-            } else {
-                let mut view = View::over_retained(&raw[ascii_units * 2..]);
-                let mut utf8_len = ascii_units;
-                for character in char::decode_utf16(std::iter::from_fn(|| view.u16_le())) {
-                    utf8_len = utf8_len.checked_add(character.ok()?.len_utf8())?;
-                }
-                return Some(Self { raw, utf8_len });
-            }
-        }
-        Some(Self {
-            raw,
-            utf8_len: ascii_units,
-        })
+        Self::scan(raw, |_| false)
     }
 
     /// Validate UTF-16LE bytes while rejecting any Unicode control character
     /// immediately during the single scan (avoids allocating or scanning past
     /// random binary prefixes in speculative scans).
     pub(crate) fn new_no_control(raw: &'a [u8]) -> Option<Self> {
+        Self::scan(raw, char::is_control)
+    }
+
+    /// Validate UTF-16LE bytes, stopping at the first character that `rejects`
+    /// matches.
+    fn scan(raw: &'a [u8], rejects: impl Fn(char) -> bool) -> Option<Self> {
         if !raw.len().is_multiple_of(2) {
             return None;
         }
         let mut ascii_units = 0_usize;
         for chunk in raw.chunks_exact(2) {
             if chunk[1] == 0 && chunk[0] < 0x80 {
-                if chunk[0] < 0x20 || chunk[0] == 0x7f {
+                if rejects(char::from(chunk[0])) {
                     return None;
                 }
                 ascii_units += 1;
@@ -53,7 +40,7 @@ impl<'a> Utf16View<'a> {
                 let mut utf8_len = ascii_units;
                 for character in char::decode_utf16(std::iter::from_fn(|| view.u16_le())) {
                     let ch = character.ok()?;
-                    if ch.is_control() {
+                    if rejects(ch) {
                         return None;
                     }
                     utf8_len = utf8_len.checked_add(ch.len_utf8())?;

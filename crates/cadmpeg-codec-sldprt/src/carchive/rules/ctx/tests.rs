@@ -1,21 +1,13 @@
 //! Byte-level tests of the context rules.
 
-use std::collections::HashMap;
+use crate::test_support::carchive::declaration;
+use crate::test_support::carchive::read_with;
+use crate::test_support::{cstring, put_cstring};
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-use super::super::super::reader::{ComponentPath, Reader, V};
+use super::super::super::reader::{ComponentPath, V};
 use crate::test_support::carchive::{
-    inline_declaration, old_context_component, put_empty_cstring, put_u32, reader_over,
+    inline_declaration, old_context_component, put_empty_cstring, put_u32,
 };
-
-/// A Unicode `CString` of `text`.
-fn put_cstring(bytes: &mut Vec<u8>, text: &str) {
-    bytes.extend_from_slice(&[0xff, 0xfe, 0xff, u8::try_from(text.len()).expect("short")]);
-    for unit in text.encode_utf16() {
-        bytes.extend_from_slice(&unit.to_le_bytes());
-    }
-}
 
 #[test]
 fn a_nested_external_feature_ends_with_its_minus_one() {
@@ -39,25 +31,11 @@ fn a_nested_external_feature_ends_with_its_minus_one() {
     let end = bytes.len();
     put_u32(&mut bytes, 0xa6);
     put_cstring(&mut bytes, "Default");
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &bytes);
-    let value = super::extfeature(&mut reader).expect("external feature");
-    assert_eq!(value.get("b0"), &V::from(u32::MAX));
-    assert_eq!(reader.p, end);
-}
-/// An inline class declaration: the new-class tag, the schema word and the
-/// framed class name.
-fn declare(name: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 1, 0];
-    bytes.extend_from_slice(
-        &u16::try_from(name.len())
-            .expect("name fits u16")
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(name.as_bytes());
-    bytes
+    read_with(&bytes, None, |reader| {
+        let value = super::extfeature(reader).expect("external feature");
+        assert_eq!(value.get("b0"), &V::from(u32::MAX));
+        assert_eq!(reader.p, end);
+    });
 }
 
 /// The empty Unicode `CString`.
@@ -67,17 +45,17 @@ const EMPTY_STRING: [u8; 4] = [0xff, 0xfe, 0xff, 0];
 /// names a `moReferenceChain_c` holding an empty `moExtFeatureList_c`,
 /// followed by `number`.
 fn chain_item(class: &str, number: u32) -> Vec<u8> {
-    let mut bytes = declare(class);
+    let mut bytes = declaration(class);
     bytes.extend_from_slice(&[0, 0]);
     for value in [1_u32, 0x4000_0000, 0xffff_ffff, 0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     bytes.extend_from_slice(&EMPTY_STRING);
-    bytes.extend(declare("moChainComponent_c"));
+    bytes.extend(declaration("moChainComponent_c"));
     bytes.extend_from_slice(&[2, 0]);
-    bytes.extend(declare("moReferenceChain_c"));
+    bytes.extend(declaration("moReferenceChain_c"));
     bytes.extend_from_slice(&[0, 0]);
-    bytes.extend(declare("moExtFeatureList_c"));
+    bytes.extend(declaration("moExtFeatureList_c"));
     bytes.extend_from_slice(&0_u32.to_le_bytes());
     bytes.extend_from_slice(&7_u32.to_le_bytes());
     bytes.extend_from_slice(&EMPTY_STRING);
@@ -89,14 +67,12 @@ fn chain_item(class: &str, number: u32) -> Vec<u8> {
 /// The reader position after the object `class` at the start of `bytes`, or
 /// the reader's error.
 fn read_object(bytes: &[u8], class: &str) -> Result<usize, String> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(10000));
-    reader
-        .ptr(Some(&[class]))
-        .map_err(|stop| format!("{stop:?}"))?;
-    Ok(reader.p)
+    read_with(bytes, Some(10000), |reader| {
+        reader
+            .ptr(Some(&[class]))
+            .map_err(|stop| format!("{stop:?}"))?;
+        Ok(reader.p)
+    })
 }
 
 #[test]
@@ -119,11 +95,11 @@ fn a_history_component_item_followed_by_another_object_stops_at_its_end() {
 #[test]
 fn a_chain_component_that_does_not_open_with_u16_two_is_refused() {
     let mut bytes = chain_item("moHistoryCompItemData_c", 203);
-    let at = declare("moHistoryCompItemData_c").len()
+    let at = declaration("moHistoryCompItemData_c").len()
         + 2
         + 16
         + EMPTY_STRING.len()
-        + declare("moChainComponent_c").len();
+        + declaration("moChainComponent_c").len();
     bytes[at] = 3;
     assert!(read_object(&bytes, "moHistoryCompItemData_c").is_err());
 }
@@ -141,20 +117,6 @@ fn the_component_and_feature_items_share_one_layout() {
 
 use super::extfeature;
 use crate::carchive::reader::Stop;
-
-/// A framed UTF-16 `CString` of `text`.
-fn cstring(text: &str) -> Vec<u8> {
-    let mut bytes = vec![
-        0xff,
-        0xfe,
-        0xff,
-        u8::try_from(text.len()).expect("short text"),
-    ];
-    for unit in text.encode_utf16() {
-        bytes.extend_from_slice(&unit.to_le_bytes());
-    }
-    bytes
-}
 
 /// A `moExtFeature_c` object with null path and title pointers: the three
 /// bytes, the time stamp, three strings, `byte_and_string` (the zero byte and
@@ -188,13 +150,11 @@ fn read_ext_feature(bytes: &[u8]) -> Result<(i64, usize), Stop> {
 
 /// [`read_ext_feature`] in a file of swVersion `version`.
 fn read_ext_feature_of(bytes: &[u8], version: u32) -> Result<(i64, usize), Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
-    let object = extfeature(&mut reader)?;
-    let last = object.get("b0").as_int().expect("a word");
-    Ok((last, reader.p))
+    read_with(bytes, Some(version), |reader| {
+        let object = extfeature(reader)?;
+        let last = object.get("b0").as_int().expect("a word");
+        Ok((last, reader.p))
+    })
 }
 
 #[test]
@@ -301,12 +261,10 @@ fn old_form_context(flag: u32) -> Vec<u8> {
 /// Reads the context component body at the start of `bytes` in a file of `swVersion` `version`;
 /// returns its value and where the read ended.
 fn read_context(bytes: &[u8], version: u32) -> Result<(V, usize), Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
-    let value = super::contextcomp(&mut reader)?;
-    Ok((value, reader.p))
+    read_with(bytes, Some(version), |reader| {
+        let value = super::contextcomp(reader)?;
+        Ok((value, reader.p))
+    })
 }
 
 #[test]
@@ -399,8 +357,8 @@ fn four_string_ext_feature(extra: bool) -> Vec<u8> {
 /// A component of `class` whose context component (class tag `0x8002` once declared) holds
 /// `entity` in place, then `after`; and where the context component ends.
 fn component_with_entity_in_place(class: &str, entity: &[u8], after: &[u8]) -> (Vec<u8>, usize) {
-    let mut bytes = declare(class);
-    bytes.extend(declare("moContextChainComponent_c"));
+    let mut bytes = declaration(class);
+    bytes.extend(declaration("moContextChainComponent_c"));
     bytes.extend(old_context_component(4, 0, entity));
     let end = bytes.len();
     bytes.extend_from_slice(after);
@@ -416,14 +374,14 @@ fn next_context(lead: &[u8]) -> Vec<u8> {
 
 /// A declared `moCStringHandle_c`.
 fn string_handle() -> Vec<u8> {
-    let mut bytes = declare("moCStringHandle_c");
+    let mut bytes = declaration("moCStringHandle_c");
     put_cstring(&mut bytes, "e");
     bytes
 }
 
 /// A declared `moEdgeRef_c` with no hops and its eight-byte trailer.
 fn edge_reference() -> Vec<u8> {
-    let mut bytes = declare("moEdgeRef_c");
+    let mut bytes = declaration("moEdgeRef_c");
     for value in [1, 0, 0, 0x200, 7] {
         put_u32(&mut bytes, value);
     }
@@ -437,12 +395,10 @@ fn edge_reference() -> Vec<u8> {
 
 /// Where the read of the object of `class` at the start of `bytes` ends in a file of `version`.
 fn read_object_at(bytes: &[u8], class: &str, version: u32) -> Result<usize, Stop> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
-    reader.ptr(Some(&[class]))?;
-    Ok(reader.p)
+    read_with(bytes, Some(version), |reader| {
+        reader.ptr(Some(&[class]))?;
+        Ok(reader.p)
+    })
 }
 
 #[test]
@@ -501,11 +457,11 @@ fn a_loop_whose_context_component_holds_its_entity_keeps_its_byte_and_null_point
 /// A `moReferenceChain_c` object of one level: the document pointer `document`, the instance name
 /// `instance` and the configuration name `configuration`.
 fn reference_chain(document: &[u8], instance: &str, configuration: &str) -> Vec<u8> {
-    let mut bytes = declare("moReferenceChain_c");
+    let mut bytes = declaration("moReferenceChain_c");
     bytes.extend([0, 0]);
-    bytes.extend(declare("moExtFeatureList_c"));
+    bytes.extend(declaration("moExtFeatureList_c"));
     put_u32(&mut bytes, 1);
-    bytes.extend(declare("moExtFeature_c"));
+    bytes.extend(declaration("moExtFeature_c"));
     bytes.extend(document);
     bytes.extend([0, 0, 3, 0, 0, 1, 2, 3, 4]);
     for _ in 0..3 {
@@ -516,7 +472,7 @@ fn reference_chain(document: &[u8], instance: &str, configuration: &str) -> Vec<
     put_u32(&mut bytes, u32::MAX);
     bytes.push(0);
     put_u32(&mut bytes, 24);
-    bytes.extend(declare("moCStringHandle_c"));
+    bytes.extend(declaration("moCStringHandle_c"));
     put_cstring(&mut bytes, instance);
     bytes.extend([0, 0]);
     put_u32(&mut bytes, u32::MAX);
@@ -528,7 +484,7 @@ fn reference_chain(document: &[u8], instance: &str, configuration: &str) -> Vec<
 
 /// A `moContextChainComponent_c` object with `chain`: of form A, or of form B where `own`.
 fn context_component(chain: &[u8], own: bool) -> Vec<u8> {
-    let mut bytes = declare("moContextChainComponent_c");
+    let mut bytes = declaration("moContextChainComponent_c");
     bytes.extend([2, 0]);
     bytes.extend(chain);
     // The component is a back-reference; u16 0 and the kind 4 follow it.
@@ -555,7 +511,7 @@ fn context_component(chain: &[u8], own: bool) -> Vec<u8> {
 
 #[test]
 fn a_context_component_gives_the_place_of_its_entity_or_of_the_part() {
-    let mut document = declare("moCStringHandle_c");
+    let mut document = declaration("moCStringHandle_c");
     put_cstring(&mut document, "C:\\work\\Rig.SLDASM");
     let mut bytes = context_component(&reference_chain(&document, "Plate-2", "Default"), false);
     // The five declarations before the document's object take two indices each.
@@ -564,6 +520,45 @@ fn a_context_component_gives_the_place_of_its_entity_or_of_the_part() {
         &reference_chain(&shared.to_le_bytes(), "Belt-1", ""),
         true,
     ));
+    read_with(&bytes, Some(17000), |reader| {
+        for _ in 0..2 {
+            reader
+                .ptr(Some(&["moContextChainComponent_c"]))
+                .expect("a component");
+        }
+        assert_eq!(reader.p, bytes.len());
+        let places = reader
+            .contexts
+            .iter()
+            .map(|context| (context.own, (*context.path).clone()))
+            .collect::<Vec<_>>();
+        let place = |instance: &str, configuration: Option<&str>| ComponentPath {
+            assembly: "C:\\work\\Rig.SLDASM".into(),
+            instances: vec![instance.into()],
+            configuration: configuration.map(str::to_owned),
+        };
+        assert_eq!(
+            places,
+            [
+                (false, place("Plate-2", Some("Default"))),
+                (true, place("Belt-1", None)),
+            ]
+        );
+    });
+}
+
+#[test]
+fn a_component_path_takes_a_level_that_an_earlier_path_wrote() {
+    let mut document = declare("moCStringHandle_c");
+    put_cstring(&mut document, "C:\\work\\Rig.SLDASM");
+    let mut bytes = context_component(&reference_chain(&document, "Frame-1", "Default"), true);
+    // The external feature is the object of the fourth declaration, the document of the fifth.
+    let (upper, shared) = (7_u16, 9_u16);
+    let mut chain = reference_chain(&shared.to_le_bytes(), "Plate-2", "Default");
+    let count = declare("moReferenceChain_c").len() + 2 + declare("moExtFeatureList_c").len();
+    chain[count] = 2;
+    chain.splice(count + 4..count + 4, upper.to_le_bytes());
+    bytes.extend(context_component(&chain, false));
     let arena = DecodeArena::new();
     let (ctx, _root) =
         DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
@@ -573,22 +568,14 @@ fn a_context_component_gives_the_place_of_its_entity_or_of_the_part() {
             .ptr(Some(&["moContextChainComponent_c"]))
             .expect("a component");
     }
-    assert_eq!(reader.p, bytes.len());
-    let places = reader
-        .contexts
-        .iter()
-        .map(|context| (context.own, (*context.path).clone()))
-        .collect::<Vec<_>>();
-    let place = |instance: &str, configuration: Option<&str>| ComponentPath {
-        assembly: "C:\\work\\Rig.SLDASM".into(),
-        instances: vec![instance.into()],
-        configuration: configuration.map(str::to_owned),
-    };
+    let place = reader.contexts.last().expect("a place");
+    assert!(!place.own);
     assert_eq!(
-        places,
-        [
-            (false, place("Plate-2", Some("Default"))),
-            (true, place("Belt-1", None)),
-        ]
+        *place.path,
+        ComponentPath {
+            assembly: "C:\\work\\Rig.SLDASM".into(),
+            instances: vec!["Frame-1".into(), "Plate-2".into()],
+            configuration: Some("Default".into()),
+        }
     );
 }

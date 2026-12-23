@@ -2,6 +2,7 @@
 //! The exactness of a model feature, parameter or configuration that a design
 //! record restates names the fields of the design record (§10).
 
+use cadmpeg_core::bytes::find;
 use cadmpeg_ir::Exactness;
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -98,10 +99,7 @@ fn a_design_record_keeps_the_provenance_the_host_notes() {
             br#"<Arrangement Default="NO""#.as_slice(),
         ),
     ] {
-        let offset = bytes
-            .windows(element.len())
-            .position(|window| window == element)
-            .expect("arrangement element");
+        let offset = find(&bytes, element).expect("arrangement element");
         let note = provenance.get(arrangement).expect(arrangement);
         assert_eq!(note.stream(), "nx:container", "{arrangement}");
         assert_eq!(note.offset, u64::try_from(offset).ok(), "{arrangement}");

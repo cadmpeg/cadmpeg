@@ -13,7 +13,7 @@ use cadmpeg_ir::math::Point3;
 
 use crate::wire::bytes::{allocation_reference, AllocationReference, AllocationReferenceEncoding};
 use crate::wire::records::{
-    parse_consolidated_allocation_record, ConsolidatedFamily as Family,
+    parse_consolidated_allocation_record, physical_offset, ConsolidatedFamily as Family,
     ConsolidatedFrameFlag as Flag, ConsolidatedRecord, SourceExtent,
 };
 
@@ -162,24 +162,21 @@ fn uncompressed_bounds_trailer(bytes: &[u8], count: u8) -> Option<&[u8]> {
 }
 
 fn uncompressed_lump(bytes: &[u8]) -> Option<Vec<AllocationReference>> {
-    let (count, mut at) = match *bytes.first()? {
-        0x08 => (usize::from(*bytes.get(1)?), 2),
-        lead => (usize::from(lead.checked_sub(0x80)?), 1),
-    };
-    if count == 0 {
-        return None;
-    }
-    let refs = (0..count)
-        .map(|_| allocation_reference(bytes, &mut at))
-        .collect::<Option<Vec<_>>>()?;
+    let (refs, at) = counted_allocation_references(bytes)?;
     let mut tail = View::over_retained(bytes.get(at..)?);
-    if tail.u32_le()? != u32::try_from(count).ok()? || tail.take(2)? != [0x03, 0x00] {
+    if tail.u32_le()? != u32::try_from(refs.len()).ok()? || tail.take(2)? != [0x03, 0x00] {
         return None;
     }
     tail.is_empty().then_some(refs)
 }
 
 fn shell_container(bytes: &[u8]) -> Option<Vec<AllocationReference>> {
+    let (refs, at) = counted_allocation_references(bytes)?;
+    (at == bytes.len()).then_some(refs)
+}
+
+/// A non-empty counted reference lane and the offset that follows it.
+fn counted_allocation_references(bytes: &[u8]) -> Option<(Vec<AllocationReference>, usize)> {
     let (count, mut at) = match *bytes.first()? {
         0x08 => (usize::from(*bytes.get(1)?), 2),
         lead => (usize::from(lead.checked_sub(0x80)?), 1),
@@ -190,7 +187,7 @@ fn shell_container(bytes: &[u8]) -> Option<Vec<AllocationReference>> {
     let refs = (0..count)
         .map(|_| allocation_reference(bytes, &mut at))
         .collect::<Option<Vec<_>>>()?;
-    (at == bytes.len()).then_some(refs)
+    Some((refs, at))
 }
 
 fn backward_shell_distance(bytes: &[u8]) -> Option<usize> {
@@ -697,21 +694,6 @@ impl Allocations {
     }
 }
 
-pub(in crate::families::freeform) fn file_offset(
-    source: &[SourceExtent],
-    logical: usize,
-) -> Option<usize> {
-    let mut offset = logical;
-    for extent in source {
-        let range = extent.range();
-        if offset < range.len() {
-            return range.start.checked_add(offset);
-        }
-        offset -= range.len();
-    }
-    None
-}
-
 // resource-cap: MAX_VERTEX_RETRIES = 4
 const MAX_VERTEX_RETRIES: usize = 3;
 const ANCHOR_AGREEMENT_MM: f64 = 0.0004;
@@ -722,9 +704,12 @@ const DISPUTED_VERTEX_PENALTY: u8 = 16;
 type Sites = BTreeMap<(usize, usize), BTreeMap<usize, Option<Point3>>>;
 
 fn add_site(sites: &mut Sites, body: (usize, usize), id: usize, point: Point3) {
+    keep_agreeing_point(sites.entry(body).or_default(), id, point);
+}
+
+/// Keep the first point of `id` while every later reading agrees with it.
+fn keep_agreeing_point(sites: &mut BTreeMap<usize, Option<Point3>>, id: usize, point: Point3) {
     sites
-        .entry(body)
-        .or_default()
         .entry(id)
         .and_modify(|prior| {
             if prior.is_some_and(|p| p.distance(point) > ANCHOR_AGREEMENT_MM) {
@@ -826,9 +811,10 @@ fn selected_groups(
                     .get(next..next + 3)
                     .is_some_and(|r| legacy_body(r, &bytes))
             {
-                if let Some(body) = file_offset(extents, alloc.records[next].byte_offset()) {
+                if let Some(body) = physical_offset(extents, alloc.records[next].byte_offset()) {
                     legacy_bodies.insert((source, body));
-                    if let Some(root) = file_offset(extents, alloc.records[index].byte_offset()) {
+                    if let Some(root) = physical_offset(extents, alloc.records[index].byte_offset())
+                    {
                         legacy_roots.entry((source, body)).or_default().insert(root);
                     }
                 }
@@ -900,7 +886,7 @@ pub(super) fn patches(
         .collect::<BTreeMap<_, _>>();
     if let Some(selected) = &selected {
         for &start in &selected.groups {
-            let physical = file_offset(&sources[selected.source], start).ok_or_else(|| {
+            let physical = physical_offset(&sources[selected.source], start).ok_or_else(|| {
                 cadmpeg_core::CodecError::malformed(
                     "governing sheet root is outside its logical source",
                 )
@@ -972,7 +958,7 @@ pub(super) fn patches(
                             |idx, reference, end_anchored| {
                                 alloc.resolve(idx, reference, end_anchored)
                             },
-                            |pos| file_offset(extents, pos),
+                            |pos| physical_offset(extents, pos),
                         );
                     }
                 }
@@ -1097,7 +1083,7 @@ pub(super) fn patches(
             let frame = alloc.records.get(target)?;
             (frame.family() == family && frame.class() == class).then_some(target)
         };
-        let physical = |position| file_offset(extents, position);
+        let physical = |position| physical_offset(extents, position);
         let decode_uncached =
             |uncached: &[ConsolidatedRecord],
              tensor_refusals: &mut BTreeMap<usize, Vec<cadmpeg_ir::report::loss::LossNote>>|

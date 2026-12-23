@@ -3,7 +3,8 @@
 #![allow(clippy::default_trait_access)]
 
 use super::reports::edgeless_doc;
-use crate::{export::write_step, loss::StepLossCode, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::written_step;
+use crate::{loss::StepLossCode, StepSchema};
 use cadmpeg_ir::{
     geometry::{Curve, CurveGeometry, SolvedCurveGeometry},
     ids::CurveId,
@@ -28,15 +29,8 @@ fn support_ownership_survives_the_absence_of_projected_topology() {
             instance_path: Vec::new(),
         });
         ir.geometry.surfaces.push(surface);
-        let mut bytes = Vec::new();
-        let report = write_step(
-            &ir,
-            &mut bytes,
-            StepSchema::Ap242Edition3,
-            &StepWriteOptions::default(),
-        )
-        .unwrap();
-        let written = std::str::from_utf8(&bytes).unwrap();
+        let (bytes, report) = written_step(&ir, StepSchema::Ap242Edition3);
+        let written = &bytes;
         let support = role == cadmpeg_ir::SourceGeometryRole::Support;
         assert_eq!(written.contains("PLANE("), !support);
         assert_eq!(
@@ -52,17 +46,8 @@ fn support_ownership_survives_the_absence_of_projected_topology() {
 #[test]
 fn failed_face_does_not_promote_its_surface_to_a_geometric_set() {
     let ir = edgeless_doc();
-    let mut bytes = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-    assert!(!std::str::from_utf8(&bytes)
-        .unwrap()
-        .contains("GEOMETRIC_SET("));
+    let (bytes, report) = written_step(&ir, StepSchema::Ap242Edition3);
+    assert!(!bytes.contains("GEOMETRIC_SET("));
     assert!(!report.losses.is_empty());
 }
 
@@ -74,17 +59,8 @@ fn an_unwritten_vertex_does_not_promote_its_support_point() {
     ir.geometry
         .vertices
         .push(fixture.geometry.vertices.remove(0));
-    let mut bytes = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-    assert!(!std::str::from_utf8(&bytes)
-        .unwrap()
-        .contains("GEOMETRIC_CURVE_SET("));
+    let (bytes, report) = written_step(&ir, StepSchema::Ap242Edition3);
+    assert!(!bytes.contains("GEOMETRIC_CURVE_SET("));
     assert!(report.losses.iter().any(|loss| {
         loss.code == StepLossCode::GeometryCarrierNotWritten.kind()
             && loss.message.contains(ir.geometry.points[0].id.as_str())
@@ -105,16 +81,10 @@ fn independent_curve_preserves_its_active_parameter_interval() {
         parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new([2.0, 3.0]),
         source_object: None,
     });
-    let mut bytes = Vec::new();
-    write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let bytes = written_step(&ir, StepSchema::Ap242Edition3).0;
     let (exchange, _) =
-        crate::test_support::with_service_context(&bytes, crate::parse::parse_inner).unwrap();
+        crate::test_support::with_service_context(bytes.as_bytes(), crate::parse::parse_inner)
+            .unwrap();
     let trimmed = exchange
         .records()
         .values()
@@ -178,16 +148,10 @@ fn independent_exact_surface_preserves_its_active_uv_rectangle() {
             ),
         )
         .unwrap();
-    let mut bytes = Vec::new();
-    write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let bytes = written_step(&ir, StepSchema::Ap242Edition3).0;
     let (exchange, _) =
-        crate::test_support::with_service_context(&bytes, crate::parse::parse_inner).unwrap();
+        crate::test_support::with_service_context(bytes.as_bytes(), crate::parse::parse_inner)
+            .unwrap();
     let root = exchange
         .records()
         .values()
@@ -252,17 +216,12 @@ fn procedural_support_is_not_an_export_root_with_optional_subset_senses() {
                 source_object: None,
             });
             ir.geometry.procedural_surfaces.push(construction);
-            let mut bytes = Vec::new();
-            let report = write_step(
-                &ir,
-                &mut bytes,
-                StepSchema::Ap242Edition3,
-                &StepWriteOptions::default(),
+            let (bytes, report) = written_step(&ir, StepSchema::Ap242Edition3);
+            let (exchange, _) = crate::test_support::with_service_context(
+                bytes.as_bytes(),
+                crate::parse::parse_inner,
             )
             .unwrap();
-            let (exchange, _) =
-                crate::test_support::with_service_context(&bytes, crate::parse::parse_inner)
-                    .unwrap();
             let members: Vec<_> = exchange
                 .records()
                 .values()
@@ -331,16 +290,10 @@ fn standalone_subset_curve_does_not_export_its_untrimmed_basis_as_a_root() {
         },
     });
     ir.geometry.procedural_curves.push(construction);
-    let mut bytes = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
+    let (bytes, report) = written_step(&ir, StepSchema::Ap242Edition3);
     let (exchange, _) =
-        crate::test_support::with_service_context(&bytes, crate::parse::parse_inner).unwrap();
+        crate::test_support::with_service_context(bytes.as_bytes(), crate::parse::parse_inner)
+            .unwrap();
     let root = exchange
         .records()
         .values()
@@ -402,16 +355,10 @@ fn failed_composite_curve_does_not_export_its_children_as_roots() {
                 self_intersect: Some(false),
             }),
         });
-        let mut bytes = Vec::new();
-        let report = write_step(
-            &ir,
-            &mut bytes,
-            StepSchema::Ap242Edition3,
-            &StepWriteOptions::default(),
-        )
-        .unwrap();
+        let (bytes, report) = written_step(&ir, StepSchema::Ap242Edition3);
         let (exchange, _) =
-            crate::test_support::with_service_context(&bytes, crate::parse::parse_inner).unwrap();
+            crate::test_support::with_service_context(bytes.as_bytes(), crate::parse::parse_inner)
+                .unwrap();
         let root = exchange
             .records()
             .values()
