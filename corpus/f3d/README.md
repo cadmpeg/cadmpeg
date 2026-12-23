@@ -316,6 +316,15 @@ Built through the Fusion API in Fusion `2706.1.17`. `Sketch1` has a circle of ra
 | `reverse_normal_loft_control.f3d` | `Loft1` only | 1 surface body | `0` | `1025.2187` | 1 cone face |
 | `reverse_normal_loft.f3d` | `Loft1`, then `Reverse Normal` of the Loft body | 1 surface body | `0` | `1025.2187` | 1 cone face |
 
+### Stitches
+
+Built through the Fusion API in Fusion `2706.1.17` in a new, empty design. `SurfaceStitch1` joins every surface body of the design with a tolerance of `0.1 mm` and the operation New Body; no input body remains.
+
+| File | Input surfaces | Bodies | Volume (mm³) | Area (mm²) | Faces |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `stitch_two_surfaces.f3d` | Two surface extrudes of `20 mm`, from lines of `40` and `30 mm` that meet at `(40, 0) mm` | 1 surface body | `0` | `1400` | 2 |
+| `stitch_closed_box.f3d` | Four walls of a `40 × 30 × 10 mm` box, a bottom patch, and a top patch | 1 solid body | `12000` | `3800` | 6 |
+
 ### Reverse Normal
 
 Authored in Fusion `2706.1.17`.

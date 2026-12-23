@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bodies that a `Combine`, Remove, or `Extrude` scope names as consumed.
+//! Bodies that a `Combine`, Remove, `SurfaceStitch`, or `Extrude` scope names
+//! as consumed.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -27,6 +28,7 @@ use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut
 
 pub(crate) const COMBINE_TYPE_GUID: &str = "2A94257F-2020-4B19-9A68-103A2672F1B7";
 pub(crate) const REMOVE_BODY_TYPE_GUID: &str = "4A782808-FBDD-4351-A10A-F7AE5693D330";
+pub(crate) const SURFACE_STITCH_TYPE_GUID: &str = "16722593-7399-4963-9EB3-656FE1949577";
 pub(crate) const EXTRUDE_TYPE_GUID: &str = "DD405BC2-D673-44F0-8833-5CB2A1C186C7";
 const EXTRUDE_TYPE_VERSION: u32 = 8;
 const OPERAND_GROUP_TYPE_GUID: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
@@ -163,22 +165,30 @@ struct ConsumedNode {
     assumed: bool,
 }
 
-/// The hidden browser nodes that consuming scopes name. An `Extrude` names
-/// them in its consumed-node run. A join `Extrude` of type version `8` names
-/// its hidden participants too when another participant that it names stores
-/// hidden flag `0` or is `listed` in a Body container. A `Combine` or a join
-/// whose runs read ends a named body that its consumed-node run omits only
-/// where no other scope that is a timeline item ends the body. Each
-/// `RemoveBody` scope consumes for the item that owns it too.
+/// The hidden browser nodes that consuming scopes name. An `Extrude` or a
+/// `SurfaceStitch` names them in its consumed-node run. A join `Extrude` of
+/// type version `8` names its hidden participants too when another participant
+/// that it names stores hidden flag `0` or is `listed` in a Body container. A
+/// `Combine`, a `SurfaceStitch`, or a join whose runs read ends a named body
+/// that its consumed-node run omits only where no other scope that is a
+/// timeline item ends the body. Each `RemoveBody` scope consumes for the item
+/// that owns it too.
 fn consumed_nodes(
     root: View<'_>,
     meta: &MetaStream,
     listed: impl Fn(u64) -> bool,
 ) -> Result<Vec<ConsumedNode>, CodecError> {
     let mut consumers = entities_of(meta, |guid| {
-        [COMBINE_TYPE_GUID, REMOVE_BODY_TYPE_GUID]
-            .iter()
-            .any(|consumer| consumer.eq_ignore_ascii_case(guid))
+        [
+            COMBINE_TYPE_GUID,
+            REMOVE_BODY_TYPE_GUID,
+            SURFACE_STITCH_TYPE_GUID,
+        ]
+        .iter()
+        .any(|consumer| consumer.eq_ignore_ascii_case(guid))
+    });
+    let stitches = entities_of(meta, |guid| {
+        SURFACE_STITCH_TYPE_GUID.eq_ignore_ascii_case(guid)
     });
     let extrudes: Vec<(u64, u32)> = meta
         .types
@@ -211,11 +221,14 @@ fn consumed_nodes(
         let frame = frames.get(scope)?;
         consumed_node_run(bytes.get(frame.start..frame.member_end)?, &nodes, &groups)
     };
-    for (scope, version) in extrudes {
+    let extrudes = extrudes
+        .into_iter()
+        .map(|(scope, version)| (scope, Some(version)));
+    for (scope, version) in extrudes.chain(stitches.into_iter().map(|scope| (scope, None))) {
         let Some(frame) = frames.get(&scope) else {
             continue;
         };
-        if version == EXTRUDE_TYPE_VERSION && is_join_extrude(bytes, *frame) {
+        if version == Some(EXTRUDE_TYPE_VERSION) && is_join_extrude(bytes, *frame) {
             joins.insert(scope);
         }
         let Some(run) = run_of(&scope) else {
@@ -231,7 +244,7 @@ fn consumed_nodes(
             };
             consumed.push(ConsumedNode {
                 scope,
-                extrude: true,
+                extrude: version.is_some(),
                 record: node,
                 entity: references.entity,
                 node: browser_node(node, references.entity, references.creating_scope),
@@ -408,12 +421,12 @@ fn removal_items(
         .collect()
 }
 
-/// The browser nodes of the bodies that an `Extrude` or `Combine` scope
-/// consumes. Three counted runs end where the counted GUID of the scope
-/// starts: the created browser `nodes`, the consumed browser `nodes`, and the
-/// body-operand `groups`. The ordered-reference table of the scope follows
-/// the GUID. `None` unless exactly one counted GUID of the scope stands
-/// between three such runs and a table.
+/// The browser nodes of the bodies that an `Extrude`, `Combine`, or
+/// `SurfaceStitch` scope consumes. Three counted runs end where the counted
+/// GUID of the scope starts: the created browser `nodes`, the consumed browser
+/// `nodes`, and the body-operand `groups`. The ordered-reference table of the
+/// scope follows the GUID. `None` unless exactly one counted GUID of the scope
+/// stands between three such runs and a table.
 fn consumed_node_run(
     record: &[u8],
     nodes: &HashSet<u64>,

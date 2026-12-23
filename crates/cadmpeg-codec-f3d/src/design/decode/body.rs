@@ -2920,6 +2920,56 @@ mod tests {
     }
 
     #[test]
+    fn a_stitch_removes_a_surface_that_is_hidden_and_in_no_container() {
+        use crate::design::decode::body_consumers::SURFACE_STITCH_TYPE_GUID;
+        use crate::test_support::component_body_fixture::{
+            BodyConsumer, HistoryOnlyContainer as Container, BODY_CONSUMER_NODE,
+        };
+        let stitch = BodyConsumer {
+            scope_version: 0,
+            consumed_run: Some(&[BODY_CONSUMER_NODE]),
+            ..BodyConsumer::of(SURFACE_STITCH_TYPE_GUID)
+        };
+        let shown = BodyConsumer {
+            hidden: 0,
+            ..stitch
+        };
+        let run_alone = BodyConsumer {
+            selection_owner: None,
+            ..stitch
+        };
+        let selection_alone = BodyConsumer {
+            consumed_run: None,
+            ..stitch
+        };
+        let neither = BodyConsumer {
+            consumed_run: None,
+            ..run_alone
+        };
+        for (container, selected, expected) in [
+            (Container::Lists(&[]), stitch, true),
+            (Container::Lists(&[]), run_alone, true),
+            (Container::Lists(&[]), selection_alone, true),
+            (Container::Lists(&[]), neither, false),
+            (Container::Lists(&[350]), stitch, false),
+            (Container::Lists(&[]), shown, false),
+            (Container::Absent, stitch, false),
+        ] {
+            for typed_references in [false, true] {
+                let selected = BodyConsumer {
+                    typed_references,
+                    ..selected
+                };
+                assert_eq!(
+                    bindings_with_consumer(&[(0, 350, None)], container, true, Some(selected)),
+                    [(350, expected)],
+                    "typed {typed_references}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_join_extrude_participant_leaves_the_model_with_a_bound_cluster() {
         use crate::test_support::component_body_fixture::{
             BodyConsumer, HistoryOnlyContainer as Container,
