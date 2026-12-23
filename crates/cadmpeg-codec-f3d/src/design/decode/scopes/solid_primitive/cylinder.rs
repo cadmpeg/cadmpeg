@@ -145,7 +145,7 @@ fn cylinder_run(members: &[u32], prefix_references: [u32; 4]) -> Option<usize> {
 
 /// The three counted reference runs that fill `bytes`: the created bodies, the
 /// consumed bodies and the target body group. A zero u32 can precede them.
-fn read_bodies(bytes: &[u8]) -> Option<DesignCylinderBodies> {
+pub(super) fn read_bodies(bytes: &[u8]) -> Option<DesignCylinderBodies> {
     [0, LEADING_WORD_LEN]
         .into_iter()
         .filter(|lead| {

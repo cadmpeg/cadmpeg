@@ -61,6 +61,7 @@ mod fusion_mirror_component;
 mod fusion_mirror_remove;
 mod fusion_occurrence_placements;
 mod fusion_patterns;
+mod fusion_pipes;
 mod fusion_profile_regions;
 mod fusion_reverse_normal;
 mod fusion_rigid_as_built;

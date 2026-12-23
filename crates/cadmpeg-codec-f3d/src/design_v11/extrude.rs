@@ -556,7 +556,8 @@ pub(super) fn profile(source: &mut Source<'_>) -> OrderedSelection {
     )
 }
 
-/// The bodies that an extrusion or a revolution acts on.
+/// The bodies that an extrusion, a revolution, a pipe, or a solid primitive acts
+/// on.
 pub(super) fn targets(operation: DesignExtrudeOperation, source: &mut Source<'_>) -> Targets {
     let bodies = |group: &&Group| {
         matches!(
