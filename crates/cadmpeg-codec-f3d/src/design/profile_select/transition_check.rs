@@ -2,7 +2,7 @@
 //! Compare the regions that a stored transition shows with the rings of the
 //! stored profile.
 
-use super::own_rings::{self, Ring};
+use super::own_rings::{self, Coincident, Ring};
 use super::{
     native_stream, profile_curve_selection_candidates, DesignOperandRole, DesignParameterScope,
     ScopedExtrudeProfileResolution, SketchCurveSelectionResolution,
@@ -321,7 +321,7 @@ fn of_operand(
                 resolution.entities,
             );
             let region = match rings {
-                Some(rings) => own_rings::region(&rings, sketch, resolution)?,
+                Some(rings) => own_rings::region(&rings, sketch, resolution, Coincident::Refused)?,
                 None => None,
             };
             match region {
@@ -343,7 +343,8 @@ fn of_group(
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<Stored>, CodecError> {
-    let Some(own) = own_rings::of_extrude(scope, selection, resolution)? else {
+    let Some(own) = own_rings::of_extrude(scope, selection, resolution, Coincident::Refused)?
+    else {
         return of_open_group(scope, sketch, selection, resolution);
     };
     let PlanarProfileRef::SketchRegions {
@@ -512,7 +513,9 @@ fn of_open_group(
                     continue;
                 }
                 exterior.append(&mut holes);
-                if let Some(region) = own_rings::region(&exterior, sketch, resolution)? {
+                if let Some(region) =
+                    own_rings::region(&exterior, sketch, resolution, Coincident::Refused)?
+                {
                     if !stored.closed.contains(&region) {
                         stored.closed.push(region);
                     }
