@@ -20,16 +20,23 @@ pub(super) fn arc_local_parameter(start: f64, end: f64, local: f64) -> Option<Fi
     FiniteReal::new(start + local)
 }
 
+/// Zero-based distinct-knot span of a one-based arc number. `first_arc` is the
+/// stored index of the knot where arc one starts; it is negative when the knots
+/// before that arc are not stored.
+pub(super) fn arc_span(first_arc: i32, arc: u32) -> Option<usize> {
+    usize::try_from(i64::from(arc) - 1 + i64::from(first_arc)).ok()
+}
+
 /// Resolve two current limits through their one-based distinct-knot arcs.
 pub(super) fn current_limits(
     arcs: [u16; 2],
+    first_arc: i32,
     locals: [f64; 2],
     mut span: impl FnMut(usize) -> Option<[f64; 2]>,
 ) -> Option<[FiniteReal; 2]> {
     let mut limits = [FiniteReal::ZERO; 2];
     for index in 0..2 {
-        let arc = usize::from(arcs[index].checked_sub(1)?);
-        let [start, end] = span(arc)?;
+        let [start, end] = span(arc_span(first_arc, u32::from(arcs[index]))?)?;
         limits[index] = arc_local_parameter(start, end, locals[index])?;
     }
     (limits[0] < limits[1]).then_some(limits)

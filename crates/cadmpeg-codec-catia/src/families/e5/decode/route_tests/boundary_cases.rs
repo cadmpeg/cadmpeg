@@ -2,49 +2,134 @@
 //! boundary cases tests.
 
 use super::{
-    boundary_curve, e5_boundary_curve, e5_circle_carriers_have_same_ordered_sweep,
+    e5_boundary_curve, e5_circle_carriers_have_same_ordered_sweep,
     e5_occurrence_intersection_context, equivalent_e5_curve_carriers, finite_lane, finite_pair,
-    fixture_pcurve_on_surface, jet_pcurve, line_pcurve, native_line, positive, quintic_jet_pcurve,
-    rational_pcurve_arc, xy_plane, xy_plane_record, CurveGeometry, E5Pcurve, E5Surface,
-    NurbsSurface, PcurveGeometry, PcurveNurbs, Point2, Point3, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, SurfaceGeometry, SurfaceId, Vector3, EPS_E5_DECODE_EXACT_GEOMETRY,
+    fixture_carrier, fixture_pcurve_on_surface, jet_pcurve, positive, quintic_jet_pcurve,
+    rational_pcurve_arc, CurveGeometry, E5Pcurve, E5Surface, NurbsSurface, PcurveGeometry,
+    PcurveNurbs, Point2, Point3, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    SurfaceId, Vector3, EPS_E5_DECODE_EXACT_GEOMETRY,
 };
-
-/// Asserts that a line whose parameter points overflow gives no curve on the XY plane.
-#[track_caller]
-fn assert_overflowing_line_rejected(u_direction: f64, range: [f64; 2]) {
-    assert!(boundary_curve(
-        &xy_plane(Point3::new(0.0, 0.0, 0.0)),
-        &native_line([f64::MAX, 0.0], [u_direction, 0.0], range),
-        &line_pcurve([f64::MAX, 0.0], [u_direction, 0.0]),
-        range,
-        [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-    )
-    .is_none());
-}
 
 #[test]
 fn e5_boundary_line_rejects_overflowing_uv_start() {
-    assert_overflowing_line_rejected(f64::MAX, [1.0, 2.0]);
+    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("valid PlaneSurface fixture"),
+    ));
+    let native = E5Pcurve::Line {
+        surface: 0,
+        origin: finite_pair([f64::MAX, 0.0]),
+        direction: finite_pair([f64::MAX, 0.0]),
+        range: finite_pair([1.0, 2.0]),
+    };
+    let pcurve = PcurveGeometry::Line(
+        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+            Point2::new(f64::MAX, 0.0),
+            Point2::new(f64::MAX, 0.0),
+        )
+        .expect("valid LinePcurve fixture"),
+    );
+    assert!(
+        crate::test_support::with_service_context(|ctx| e5_boundary_curve(
+            ctx,
+            &fixture_carrier(&surface, finite_pair([1.0, 1.0])),
+            &native,
+            &pcurve,
+            (
+                [1.0, 2.0],
+                [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)]
+            ),
+            &mut crate::nurbs::LaneRefusals::new()
+        ))
+        .expect("build the E5 boundary curve")
+        .is_none()
+    );
 }
 
 #[test]
 fn e5_boundary_line_rejects_overflowing_uv_end() {
-    assert_overflowing_line_rejected(f64::MAX * 0.5, [0.0, 1.0]);
+    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("finite plane"),
+    ));
+    let native = E5Pcurve::Line {
+        surface: 0,
+        origin: finite_pair([f64::MAX, 0.0]),
+        direction: finite_pair([f64::MAX * 0.5, 0.0]),
+        range: finite_pair([0.0, 1.0]),
+    };
+    let pcurve = PcurveGeometry::Line(
+        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+            Point2::new(f64::MAX, 0.0),
+            Point2::new(f64::MAX * 0.5, 0.0),
+        )
+        .expect("finite line pcurve"),
+    );
+    assert!(
+        crate::test_support::with_service_context(|ctx| e5_boundary_curve(
+            ctx,
+            &fixture_carrier(&surface, finite_pair([1.0, 1.0])),
+            &native,
+            &pcurve,
+            (
+                [0.0, 1.0],
+                [Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)]
+            ),
+            &mut crate::nurbs::LaneRefusals::new()
+        ))
+        .expect("build the E5 boundary curve")
+        .is_none()
+    );
 }
 
 #[test]
 fn e5_plane_boundary_line_keeps_finite_wide_parameter_endpoints() {
+    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("finite plane"),
+    ));
     let direction = 1.0e-7;
     let range = [-f64::MAX, f64::MAX];
+    let native = E5Pcurve::Line {
+        surface: 0,
+        origin: finite_pair([0.0, 0.0]),
+        direction: finite_pair([direction, 0.0]),
+        range: finite_pair(range),
+    };
+    let pcurve = PcurveGeometry::Line(
+        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+            Point2::new(0.0, 0.0),
+            Point2::new(direction, 0.0),
+        )
+        .expect("finite line pcurve"),
+    );
     let bound = f64::MAX * direction;
-    let (curve, curve_range) = boundary_curve(
-        &xy_plane(Point3::new(0.0, 0.0, 0.0)),
-        &native_line([0.0, 0.0], [direction, 0.0], range),
-        &line_pcurve([0.0, 0.0], [direction, 0.0]),
-        range,
-        [Point3::new(-bound, 0.0, 0.0), Point3::new(bound, 0.0, 0.0)],
-    )
+    let (curve, curve_range) = crate::test_support::with_service_context(|ctx| {
+        e5_boundary_curve(
+            ctx,
+            &fixture_carrier(&surface, finite_pair([1.0, 1.0])),
+            &native,
+            &pcurve,
+            (
+                range,
+                [Point3::new(-bound, 0.0, 0.0), Point3::new(bound, 0.0, 0.0)],
+            ),
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
+    .expect("build the E5 boundary curve")
     .expect("finite line carrier across a wide parameter range");
     assert!(matches!(
         curve,
@@ -55,14 +140,42 @@ fn e5_plane_boundary_line_keeps_finite_wide_parameter_endpoints() {
 
 #[test]
 fn e5_boundary_line_normalizes_subnormal_chord() {
+    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("valid PlaneSurface fixture"),
+    ));
     let tiny = f64::from_bits(1);
-    let (curve, range) = boundary_curve(
-        &xy_plane(Point3::new(0.0, 0.0, 0.0)),
-        &native_line([0.0, 0.0], [tiny, 0.0], [0.0, 1.0]),
-        &line_pcurve([0.0, 0.0], [1.0, 0.0]),
-        [0.0, tiny],
-        [Point3::new(0.0, 0.0, 0.0), Point3::new(tiny, 0.0, 0.0)],
-    )
+    let native = E5Pcurve::Line {
+        surface: 0,
+        origin: finite_pair([0.0, 0.0]),
+        direction: finite_pair([tiny, 0.0]),
+        range: finite_pair([0.0, 1.0]),
+    };
+    let pcurve = PcurveGeometry::Line(
+        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+            Point2::new(0.0, 0.0),
+            Point2::new(1.0, 0.0),
+        )
+        .expect("valid LinePcurve fixture"),
+    );
+    let (curve, range) = crate::test_support::with_service_context(|ctx| {
+        e5_boundary_curve(
+            ctx,
+            &fixture_carrier(&surface, finite_pair([1.0, 1.0])),
+            &native,
+            &pcurve,
+            (
+                [0.0, tiny],
+                [Point3::new(0.0, 0.0, 0.0), Point3::new(tiny, 0.0, 0.0)],
+            ),
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
+    .expect("build the E5 boundary curve")
     .expect("subnormal line chord");
     assert_eq!(range, [0.0, tiny]);
     assert!(
@@ -87,7 +200,7 @@ fn e5_plane_circle_boundary_lifts_to_world_circle_carrier() {
     let native = crate::families::e5::graph::E5Pcurve::Circle {
         surface: 0,
         center: finite_pair([4.0, 5.0]),
-        codes: [0, 0],
+        arcs: [1, 1],
         radius: positive(2.0),
         range: finite_pair([0.0, std::f64::consts::PI]),
         tail: finite_pair([0.0, 0.0]),
@@ -103,14 +216,13 @@ fn e5_plane_circle_boundary_lifts_to_world_circle_carrier() {
     let (curve, range) = crate::test_support::with_service_context(|ctx| {
         e5_boundary_curve(
             ctx,
-            &surface,
+            &fixture_carrier(&surface, finite_pair([1.0, 1.0])),
             &native,
             &pcurve,
             (
                 [0.0, std::f64::consts::FRAC_PI_2],
                 [Point3::new(7.0, 7.0, 3.0), Point3::new(5.0, 9.0, 3.0)],
             ),
-            finite_pair([1.0, 1.0]),
             &mut crate::nurbs::LaneRefusals::new(),
         )
     })
@@ -134,14 +246,13 @@ fn e5_plane_circle_boundary_lifts_to_world_circle_carrier() {
     let (curve, range) = crate::test_support::with_service_context(|ctx| {
         e5_boundary_curve(
             ctx,
-            &surface,
+            &fixture_carrier(&surface, finite_pair([-1.0, -1.0])),
             &native,
             &pcurve,
             (
                 [0.0, std::f64::consts::FRAC_PI_2],
                 [Point3::new(-5.0, -3.0, 3.0), Point3::new(-3.0, -5.0, 3.0)],
             ),
-            finite_pair([-1.0, -1.0]),
             &mut crate::nurbs::LaneRefusals::new(),
         )
     })
@@ -197,14 +308,13 @@ fn e5_plane_jet_boundary_lifts_control_net_affinely() {
     let (curve, range) = crate::test_support::with_service_context(|ctx| {
         e5_boundary_curve(
             ctx,
-            &surface,
+            &fixture_carrier(&surface, finite_pair([1.0, 1.0])),
             &native,
             &pcurve,
             (
                 [0.0, 1.0],
                 [Point3::new(1.0, 2.0, 3.0), Point3::new(2.0, 4.0, 3.0)],
             ),
-            finite_pair([1.0, 1.0]),
             &mut crate::nurbs::LaneRefusals::new(),
         )
     })
@@ -227,9 +337,17 @@ fn e5_plane_jet_boundary_lifts_control_net_affinely() {
 #[test]
 fn e5_plane_jet_boundary_rejects_nonfinite_world_poles() {
     let large = f64::MAX * 0.75;
-    let surface = xy_plane(Point3::new(large, 0.0, 0.0));
+    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+            Point3::new(large, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("valid PlaneSurface fixture"),
+    ));
     let native = E5Pcurve::Jet {
         surface: 0,
+        first_arc: 0,
         sites: Vec::new(),
         range: finite_pair([0.0, 1.0]),
     };
@@ -243,17 +361,24 @@ fn e5_plane_jet_boundary_rejects_nonfinite_world_poles() {
         )
         .expect("valid finite pcurve carrier"),
     };
-    assert!(boundary_curve(
-        &surface,
-        &native,
-        &pcurve,
-        [0.0, 1.0],
-        [
-            Point3::new(f64::MAX, 0.0, 0.0),
-            Point3::new(f64::MAX, 1.0, 0.0),
-        ],
-    )
-    .is_none());
+    assert!(
+        crate::test_support::with_service_context(|ctx| e5_boundary_curve(
+            ctx,
+            &fixture_carrier(&surface, finite_pair([1.0, 1.0])),
+            &native,
+            &pcurve,
+            (
+                [0.0, 1.0],
+                [
+                    Point3::new(f64::MAX, 0.0, 0.0),
+                    Point3::new(f64::MAX, 1.0, 0.0)
+                ]
+            ),
+            &mut crate::nurbs::LaneRefusals::new()
+        ))
+        .expect("build the E5 boundary curve")
+        .is_none()
+    );
 }
 
 #[test]
@@ -368,6 +493,8 @@ fn e5_nonplanar_jet_normalizes_positions_and_derivatives() {
             .expect("valid CylinderSurface fixture"),
         )),
         uv_scale: finite_pair([0.5, 1.0]),
+        procedure: None,
+        assumed_form: false,
     };
     let pcurve = jet_pcurve(
         7,
@@ -430,12 +557,15 @@ fn e5_nurbs_pcurve_evaluates_on_nurbs_surface() {
             .expect("valid planar NURBS surface"),
         )),
         uv_scale: finite_pair([1.0, 1.0]),
+        procedure: None,
+        assumed_form: false,
     };
     let pcurve = E5Pcurve::Nurbs {
         surface: 7,
         degree: 1,
         knots: finite_lane(&[0.0, 0.0, 1.0, 1.0]),
         control_points: vec![finite_pair([0.0, 0.0]), finite_pair([1.0, 1.0])],
+        weights: None,
         range: finite_pair([0.0, 1.0]),
     };
 
@@ -477,6 +607,8 @@ fn e5_cone_jet_uses_the_carrier_chart_for_positions_and_derivatives() {
             .expect("valid ConeSurface fixture"),
         )),
         uv_scale: finite_pair([0.5, half_angle.cos() / 4.0]),
+        procedure: None,
+        assumed_form: false,
     };
     let pcurve = jet_pcurve(
         7,
@@ -530,7 +662,21 @@ fn e5_cone_jet_uses_the_carrier_chart_for_positions_and_derivatives() {
 
 #[test]
 fn e5_pcurve_on_surface_rejects_nonfinite_scaled_line() {
-    let surface = xy_plane_record([f64::MAX, 1.0]);
+    let surface = crate::families::e5::records::E5Surface {
+        pos: 0,
+        record_id: 7,
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("valid PlaneSurface fixture"),
+        )),
+        uv_scale: finite_pair([f64::MAX, 1.0]),
+        procedure: None,
+        assumed_form: false,
+    };
     let pcurve = crate::families::e5::graph::E5Pcurve::Line {
         surface: 7,
         origin: finite_pair([2.0, 0.0]),
@@ -545,11 +691,25 @@ fn e5_pcurve_on_surface_rejects_nonfinite_scaled_line() {
 
 #[test]
 fn e5_pcurve_on_surface_rejects_nonfinite_scaled_circle() {
-    let surface = xy_plane_record([f64::MAX, 1.0]);
+    let surface = crate::families::e5::records::E5Surface {
+        pos: 0,
+        record_id: 7,
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("valid PlaneSurface fixture"),
+        )),
+        uv_scale: finite_pair([f64::MAX, 1.0]),
+        procedure: None,
+        assumed_form: false,
+    };
     let pcurve = crate::families::e5::graph::E5Pcurve::Circle {
         surface: 7,
         center: finite_pair([2.0, 0.0]),
-        codes: [0, 0],
+        arcs: [1, 1],
         radius: positive(1.0),
         range: finite_pair([0.0, 1.0]),
         tail: finite_pair([0.0, 0.0]),
@@ -562,7 +722,21 @@ fn e5_pcurve_on_surface_rejects_nonfinite_scaled_circle() {
 
 #[test]
 fn e5_pcurve_on_surface_rejects_nonfinite_generated_jet_poles() {
-    let surface = xy_plane_record([1.0, 1.0]);
+    let surface = crate::families::e5::records::E5Surface {
+        pos: 0,
+        record_id: 7,
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("valid PlaneSurface fixture"),
+        )),
+        uv_scale: finite_pair([1.0, 1.0]),
+        procedure: None,
+        assumed_form: false,
+    };
     let pcurve = jet_pcurve(
         7,
         vec![0.0, 1.0],
@@ -580,11 +754,18 @@ fn e5_pcurve_on_surface_rejects_nonfinite_generated_jet_poles() {
 
 #[test]
 fn e5_boundary_circle_rejects_nonfinite_center() {
-    let surface = xy_plane(Point3::new(f64::MAX, 0.0, 0.0));
+    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+            Point3::new(f64::MAX, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("valid PlaneSurface fixture"),
+    ));
     let native = crate::families::e5::graph::E5Pcurve::Circle {
         surface: 0,
         center: finite_pair([f64::MAX, 0.0]),
-        codes: [0, 0],
+        arcs: [1, 1],
         radius: positive(1.0),
         range: finite_pair([0.0, 1.0]),
         tail: finite_pair([0.0, 0.0]),
@@ -597,17 +778,24 @@ fn e5_boundary_circle_rejects_nonfinite_center() {
         "test record",
     )
     .expect("finite native circle");
-    assert!(boundary_curve(
-        &surface,
-        &native,
-        &pcurve,
-        [0.0, 1.0],
-        [
-            Point3::new(f64::MAX, 0.0, 0.0),
-            Point3::new(f64::MAX, 1.0, 0.0),
-        ],
-    )
-    .is_none());
+    assert!(
+        crate::test_support::with_service_context(|ctx| e5_boundary_curve(
+            ctx,
+            &fixture_carrier(&surface, finite_pair([1.0, 1.0])),
+            &native,
+            &pcurve,
+            (
+                [0.0, 1.0],
+                [
+                    Point3::new(f64::MAX, 0.0, 0.0),
+                    Point3::new(f64::MAX, 1.0, 0.0)
+                ]
+            ),
+            &mut crate::nurbs::LaneRefusals::new()
+        ))
+        .expect("build the E5 boundary curve")
+        .is_none()
+    );
 }
 
 #[test]
@@ -626,11 +814,13 @@ fn e5_nonplanar_circle_scales_its_rational_uv_control_net() {
             .expect("valid TorusSurface fixture"),
         )),
         uv_scale: finite_pair([0.2, 0.5]),
+        procedure: None,
+        assumed_form: false,
     };
     let pcurve = crate::families::e5::graph::E5Pcurve::Circle {
         surface: 7,
         center: finite_pair([10.0, 4.0]),
-        codes: [0, 0],
+        arcs: [1, 1],
         radius: positive(2.0),
         range: finite_pair([0.0, std::f64::consts::PI]),
         tail: finite_pair([0.0, 0.0]),
@@ -761,4 +951,54 @@ fn e5_plane_nurbs_lift_keeps_poles_and_rational_weights() {
     )
     .expect("valid rational NURBS");
     assert_eq!(lifted.pole_rows().weights(), Some(vec![1.0, 2.0]));
+}
+
+#[test]
+fn e5_sampled_inverse_keeps_a_grid_parameter_when_refinement_leaves_the_tube() {
+    let surface = super::plane_surface();
+    let pcurve = E5Pcurve::Nurbs {
+        surface: 7,
+        degree: 1,
+        knots: vec![
+            super::finite(0.0),
+            super::finite(0.0),
+            super::finite(0.427_415_083),
+            super::finite(0.439_318_400_9),
+            super::finite(0.713_047_158_1),
+            super::finite(0.885_943_668_9),
+            super::finite(0.888_836_142_5),
+            super::finite(1.0),
+            super::finite(1.0),
+        ],
+        control_points: vec![
+            finite_pair([-0.572_457_802_7, 1.325_019_368_2]),
+            finite_pair([1.056_328_213_9, 1.524_104_085_4]),
+            finite_pair([0.817_587_836_7, -1.493_822_871_3]),
+            finite_pair([1.102_071_506_1, -1.179_710_147_2]),
+            finite_pair([0.818_100_982_9, -0.932_918_921]),
+            finite_pair([0.997_274_380_3, -0.486_816_883]),
+            finite_pair([-0.900_183_988_5, -1.344_784_610_5]),
+        ],
+        weights: None,
+        range: finite_pair([0.0, 1.0]),
+    };
+    let point = Point3::new(0.967_063_793_262, -0.501_303_262_642, 0.0);
+    let recovered = crate::test_support::with_service_context(|ctx| {
+        super::super::e5_sampled_parameter_of_point(
+            ctx,
+            &pcurve,
+            &surface,
+            (point, super::super::E5_ENDPOINT_MATCH_TOLERANCE),
+        )
+    })
+    .expect("invert the NURBS occurrence")
+    .expect("in-tolerance grid parameter");
+    let distance = crate::test_support::with_service_context(|ctx| {
+        super::super::e5_lift_pcurve_at(ctx, &pcurve, &surface, recovered)
+    })
+    .expect("lift the recovered parameter")
+    .expect("finite lift")
+    .distance(point);
+    assert!(distance <= super::super::E5_ENDPOINT_MATCH_TOLERANCE);
+    assert!((recovered - 0.890_625).abs() <= 1.0e-9);
 }
