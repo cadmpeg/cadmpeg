@@ -71,6 +71,23 @@ impl Reader<'_> {
         Some(selection)
     }
 
+    /// `bodies`, which the object of the record names, with the text `stored`
+    /// of the bodies that the record also stores as its native text.
+    fn beside<O: MemberOrder>(
+        &mut self,
+        mut bodies: Selection<O>,
+        stored: Option<String>,
+    ) -> Selection<O> {
+        if let Some(stored) = stored {
+            bodies.native = vec![stored].try_into().ok();
+            let feature = &self.feature.id;
+            if self.out.named_bodies.last() != Some(feature) {
+                self.out.named_bodies.push(feature.clone());
+            }
+        }
+        bodies
+    }
+
     /// The body selection the record stores, where its lanes hold one.
     fn body_selection(&self) -> Option<&FeatureInputBodySelection> {
         let mut selections = self
@@ -98,7 +115,14 @@ impl Reader<'_> {
                 .collect()
         });
         if let Some(bodies) = self.walked_bodies() {
-            return bodies;
+            let ids = selection.map(|selection| {
+                let ids = selection.local_body_ids.iter().map(u32::to_string);
+                format!(
+                    "sldprt:feature-input:local-body-ids:{}",
+                    ids.collect::<Vec<_>>().join(",")
+                )
+            });
+            return self.beside(bodies, ids);
         }
         match picks.map(Members::new) {
             Some(Ok(picks)) => self.selection(Picks::Named(picks)),
@@ -111,7 +135,14 @@ pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
     let stored = reader.context.read.objects.combines.get(&reader.record.id);
     let (target, tools) = reader
         .walked_combine()
-        .map_or((None, None), |(target, tools)| (Some(target), Some(tools)));
+        .map_or((None, None), |(target, tools)| {
+            let paths = stored.map(|stored| (stored.target.clone(), stored.tools.clone()));
+            let (first, others) = paths.unzip();
+            (
+                Some(reader.beside(target, first)),
+                Some(reader.beside(tools, others)),
+            )
+        });
     let target = Some(
         target
             .or_else(|| reader.body(&stored?.target))
