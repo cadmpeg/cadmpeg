@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{bind_combine_tools, tool_occurrence_losses};
+use super::{bind_body_operands, bind_combine_tools, tool_occurrence_losses};
 use crate::history_records::{
     AsmDeltaState, AsmHistoricalBodyDesignLink, AsmHistoricalTopology, AsmHistory,
 };
@@ -24,6 +24,7 @@ use crate::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
     DesignComponentBody, DesignOperandOwner,
 };
+use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::report::loss::LossNote;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -48,7 +49,8 @@ fn history(source: &str, states: &[(i64, Links<'_>)]) -> AsmHistory {
         false,
         states
             .iter()
-            .map(|&(state_id, links)| {
+            .enumerate()
+            .map(|(position, &(state_id, links))| {
                 (
                     AsmDeltaState {
                         id: format!(
@@ -60,7 +62,7 @@ fn history(source: &str, states: &[(i64, Links<'_>)]) -> AsmHistory {
                         version_flag: 1,
                         state_flag: 0,
                         previous_ref: None,
-                        next_ref: None,
+                        next_ref: states.get(position + 1).map(|&(state_id, _)| state_id),
                         node_index: state_id,
                         partner_ref: None,
                         owner_ref: 0,
@@ -380,6 +382,37 @@ fn a_tool_that_loses_its_slot_loses_the_losses_of_that_slot() {
     assert_eq!(kept(CONTEXTS[0], 4), [0, 1]);
     assert_eq!(kept(CONTEXTS[0], 1), [0]);
     assert_eq!(kept(CONTEXTS[1], 4), [0]);
+}
+
+#[test]
+fn a_tool_of_another_component_loses_the_inferred_history_of_its_state_pair() {
+    let histories = ["a", "b"].map(|source| history(source, &[(2, &[]), (1, &[])]));
+    let inferred = |context: &str| {
+        let mut operands = [
+            operand(TARGET, 1, CONTEXTS[0], 1),
+            operand(TOOL, 3, context, 4),
+        ];
+        for operand in &mut operands {
+            for reference in operand.reference_bindings_mut() {
+                *reference.candidate_faces =
+                    vec![FaceId::mint("f3d:brep/a.smbh/brep:entity#1").unwrap()];
+            }
+        }
+        bind_body_operands(
+            &mut operands,
+            &[recipe(TARGET, "301", 7), recipe(TOOL, "1092", 7)],
+            &[combine()],
+            &components(),
+            &histories,
+        )
+        .unwrap()
+        .into_iter()
+        .filter(|(_, loss)| loss.code == F3dLossCode::HistoricalBodyRecipeHistoryInferred.kind())
+        .map(|(position, _)| position)
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(inferred(CONTEXTS[0]), [0, 1]);
+    assert_eq!(inferred(CONTEXTS[1]), [0]);
 }
 
 /// `id` in the archive member with the document prefix `part@`.

@@ -2,8 +2,12 @@
 //! Bind the tools of a `Combine` that belong to another component than its
 //! target.
 
-use super::body_recipe_operands::body_link_length_assumed;
+use super::binding_histories::BindingHistories;
+use super::body_recipe_operands::{
+    bind_body_recipe_operand_history_candidates, body_link_length_assumed,
+};
 use super::face_resolution::historical_brep_source;
+use super::linked_states::inferred_history_losses;
 use super::selection::history_of_blob;
 use super::{finalized_documents, projection_was_finalized};
 use crate::history_records::fast_map::FastMap;
@@ -19,6 +23,33 @@ use crate::records::topology::body_recipe::{DesignBodyRecipeOperand, DesignCompo
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::BTreeSet;
+
+/// Bind each body operand to a body of the state before its feature, then the
+/// tools of each `Combine`. Each loss comes with the position of its operand.
+pub(crate) fn bind_body_operands(
+    operands: &mut [DesignBodyRecipeOperand],
+    recipes: &[ConstructionRecipe],
+    scopes: &[DesignParameterScope],
+    naming_spaces: &[DesignComponentNamingSpace],
+    histories: &[AsmHistory],
+) -> Result<Vec<(usize, LossNote)>, cadmpeg_core::CodecError> {
+    let mut losses = inferred_history_losses(operands, scopes, histories);
+    losses.extend(bind_body_recipe_operand_history_candidates(
+        operands,
+        recipes,
+        scopes,
+        BindingHistories::Shared(histories),
+    )?);
+    bind_combine_tools(
+        operands,
+        recipes,
+        scopes,
+        naming_spaces,
+        histories,
+        &mut losses,
+    );
+    Ok(losses)
+}
 
 /// Take from each `Combine` tool the body slot that the tool cannot select.
 ///

@@ -142,7 +142,7 @@ fn an_operand_charges_the_inferred_history_only_when_several_histories_hold_its_
     let scopes = [scope()];
     let shared = [history("first"), history("second")];
     let losses = inferred_history_losses(&operands, &scopes, &shared);
-    let [loss] = losses.as_slice() else {
+    let [(0, loss)] = losses.as_slice() else {
         panic!("expected one loss, got {losses:?}");
     };
     assert_eq!(
