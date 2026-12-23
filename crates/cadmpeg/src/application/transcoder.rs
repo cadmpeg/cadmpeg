@@ -519,6 +519,21 @@ pub(crate) struct OpenedConversion {
     assets: loader::companions::Directory,
 }
 
+fn format_uses_file_spool(format: Format) -> bool {
+    if format == Format::Cadir {
+        return true;
+    }
+    #[cfg(feature = "step")]
+    if format == Format::Step {
+        return true;
+    }
+    #[cfg(feature = "usd")]
+    if format == Format::Usd {
+        return true;
+    }
+    false
+}
+
 /// Loads a conversion without validating, planning, or writing it.
 ///
 /// Applies destination admission. The load applies the decode's strictness.
@@ -538,7 +553,7 @@ pub(crate) fn open_conversion(
         .map_err(ApplicationError::from)?;
 
     let spool = match &destination {
-        ResolvedDestination::File(path) if format == Format::Cadir && !policy.dry_run => {
+        ResolvedDestination::File(path) if format_uses_file_spool(format) && !policy.dry_run => {
             PayloadSpool::beside(path)
         }
         ResolvedDestination::File(_) | ResolvedDestination::Stdout => None,
@@ -555,7 +570,11 @@ pub(crate) fn open_conversion(
         source.path,
         &source.options,
         source.forced,
-        spool.as_ref(),
+        if format == Format::Cadir {
+            spool.as_ref()
+        } else {
+            None
+        },
         readers,
     )?;
     Ok(OpenedConversion {
