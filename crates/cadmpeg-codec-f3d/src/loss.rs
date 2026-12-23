@@ -91,6 +91,8 @@ pub(crate) enum F3dLossCode {
     UnfoldMaterialScalarFactorAssumed,
     UnfoldSettingsRuleReferenceAssumed,
     BendStationaryRoleAssumed,
+    /// The angle of each line of a Bend is taken from the order of the reference table.
+    BendLineOwnerOrderAssumed,
     /// A displayed path matches several neutral occurrences.
     SceneOverrideAmbiguous,
     /// A displayed path has no neutral occurrence.
@@ -667,6 +669,8 @@ pub(crate) enum F3dLossCode {
     EmbossPrefixUnparsed,
     EmbossDepthSignAssumed,
     EmbossScalarOwnerAssumed,
+    /// A source member of a mesh operation reads as its whole mesh body.
+    MeshSourceWholeBodyAssumed,
     /// A duplicate scope envelope that differs from the kept envelope in
     /// payload or history state was superseded by the primary-indexed
     /// envelope, or by the later envelope when the two differ only in their
@@ -681,6 +685,9 @@ pub(crate) enum F3dLossCode {
     /// Decoded parameters set the flag byte of a nine-byte or ten-byte
     /// expression trailer that the decoder reads as the driven flag.
     ParameterDrivenFlagAssumed,
+    /// The payload of a parameter companion passes a parameter with the null
+    /// owner in the wide form.
+    ParameterCompanionPayloadAssumed,
     /// Decoded parameter owners store a set final flag byte in the compact trailer.
     ParameterOwnerTrailerFlagUninterpreted,
     /// Decoded compact null-owner parameters have no owner binding.
@@ -1644,6 +1651,7 @@ impl F3dLossCode {
                 "feature.unfold-settings-rule-reference-assumed"
             }
             Self::BendStationaryRoleAssumed => "feature.bend-stationary-role-assumed",
+            Self::BendLineOwnerOrderAssumed => "feature.bend-line-owner-order-assumed",
             Self::FilletCachedParameterAssumed => "feature.fillet-cached-parameter-assumed",
             Self::FilletParameterUnitAssumed => "feature.fillet-parameter-unit-assumed",
             Self::UnfoldSelectionSlotsAssumed => "feature.unfold-selection-slots-assumed",
@@ -1976,6 +1984,7 @@ impl F3dLossCode {
             Self::EmbossPrefixUnparsed => "feature.emboss-prefix-unparsed",
             Self::EmbossDepthSignAssumed => "feature.emboss-depth-sign-assumed",
             Self::EmbossScalarOwnerAssumed => "feature.emboss-scalar-owner-assumed",
+            Self::MeshSourceWholeBodyAssumed => "feature.mesh-source-whole-body-assumed",
             Self::AlignOperandsUnresolved => "feature.align-operands-unresolved",
             Self::AlignEnvelopeUnparsed => "feature.align-envelope-unparsed",
             Self::AlignConstructionUnparsed => "feature.align-construction-unparsed",
@@ -2013,6 +2022,7 @@ impl F3dLossCode {
             Self::ParameterTrailerFlagUninterpreted => "parameter.trailer-flag-uninterpreted",
             Self::ParameterHeaderFlagUninterpreted => "parameter.header-flag-uninterpreted",
             Self::ParameterDrivenFlagAssumed => "parameter.driven-flag-assumed",
+            Self::ParameterCompanionPayloadAssumed => "parameter.companion-payload-assumed",
             Self::ParameterOwnerTrailerFlagUninterpreted => {
                 "parameter.owner-trailer-flag-uninterpreted"
             }
@@ -2645,6 +2655,7 @@ impl F3dLossCode {
             Self::SceneVisibilityNative => Severity::Warning,
             Self::SettingsUpAxisRecordZeroAssumed => Severity::Warning,
             Self::BendStationaryRoleAssumed
+            | Self::BendLineOwnerOrderAssumed
             | Self::MeshInlineFrameAssumed
             | Self::MeshInlineCurrentAssumed
             | Self::FilletCachedParameterAssumed
@@ -2978,6 +2989,7 @@ impl F3dLossCode {
             | Self::EmbossPrefixUnparsed
             | Self::EmbossDepthSignAssumed
             | Self::EmbossScalarOwnerAssumed
+            | Self::MeshSourceWholeBodyAssumed
             | Self::AlignOperandsUnresolved
             | Self::AlignEnvelopeUnparsed
             | Self::AlignConstructionUnparsed
@@ -2991,6 +3003,7 @@ impl F3dLossCode {
             | Self::ParameterTrailerFlagUninterpreted
             | Self::ParameterHeaderFlagUninterpreted
             | Self::ParameterDrivenFlagAssumed
+            | Self::ParameterCompanionPayloadAssumed
             | Self::ParameterOwnerTrailerFlagUninterpreted
             | Self::ParameterOwnerUnstored
             | Self::ParameterUnitUntyped
@@ -3392,6 +3405,7 @@ impl F3dLossCode {
             Self::SceneVisibilityNative => LossTaxonomy::RecordNotTyped,
             Self::SettingsUpAxisRecordZeroAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::BendStationaryRoleAssumed
+            | Self::BendLineOwnerOrderAssumed
             | Self::MeshInlineFrameAssumed
             | Self::MeshInlineCurrentAssumed
             | Self::FilletCachedParameterAssumed
@@ -3666,6 +3680,7 @@ impl F3dLossCode {
             | Self::EmbossPrefixUnparsed
             | Self::EmbossDepthSignAssumed
             | Self::EmbossScalarOwnerAssumed
+            | Self::MeshSourceWholeBodyAssumed
             | Self::AlignOperandsUnresolved
             | Self::AlignEnvelopeUnparsed
             | Self::AlignConstructionUnparsed
@@ -3678,6 +3693,7 @@ impl F3dLossCode {
             | Self::ParameterTrailerFlagUninterpreted
             | Self::ParameterHeaderFlagUninterpreted
             | Self::ParameterDrivenFlagAssumed
+            | Self::ParameterCompanionPayloadAssumed
             | Self::ParameterOwnerTrailerFlagUninterpreted
             | Self::ParameterOwnerUnstored
             | Self::ParameterUnitUntyped
@@ -4248,6 +4264,7 @@ mod tests {
                 "feature.unfold-material-scalar-factor-assumed",
                 "feature.unfold-settings-rule-reference-assumed",
                 "feature.bend-stationary-role-assumed",
+                "feature.bend-line-owner-order-assumed",
                 "scene.override-ambiguous",
                 "scene.override-unbound",
                 "assembly.operation-table-pose",
@@ -4513,11 +4530,13 @@ mod tests {
                 "feature.emboss-prefix-unparsed",
                 "feature.emboss-depth-sign-assumed",
                 "feature.emboss-scalar-owner-assumed",
+                "feature.mesh-source-whole-body-assumed",
                 "feature.scope-envelope-superseded",
                 "parameter.unprojected",
                 "parameter.trailer-flag-uninterpreted",
                 "parameter.header-flag-uninterpreted",
                 "parameter.driven-flag-assumed",
+                "parameter.companion-payload-assumed",
                 "parameter.owner-trailer-flag-uninterpreted",
                 "parameter.owner-unstored",
                 "parameter.owner-unrecognized",
