@@ -357,6 +357,7 @@ pub(crate) fn walk_batch_with_base(
             request.inputs.scope_histories,
             request.head_consumed,
         );
+        let copy_sources = body_identity::copy_sources(records, request.head_consumed);
         let needs_sketch_derivation = !(slots.sketch_derivations.is_empty()
             && slots.sketch_derivation_candidates.is_empty()
             && slots.sketch_derivation_entities.is_empty());
@@ -366,6 +367,7 @@ pub(crate) fn walk_batch_with_base(
             tails: &tails,
             identities: &identities,
             identity_creators: &identity_creators,
+            copy_sources: &copy_sources,
             consumed_slots: &consumed_slots,
             prefix: &prefix,
             scope_histories: request.inputs.scope_histories,
@@ -525,6 +527,7 @@ struct ScopeWalkEnv<'a, 'b> {
     tails: &'a TailBodies<'a>,
     identities: &'a body_identity::Bodies,
     identity_creators: &'a body_identity::Creators,
+    copy_sources: &'a body_identity::CopySources<'a>,
     consumed_slots: &'a consumed_slots::ConsumedSlots<'b>,
     prefix: &'a str,
     scope_histories: &'a HashMap<String, String>,
@@ -561,6 +564,7 @@ fn walk_feature_in_scope(
         )
         .then_some(env.identities),
         identity_creators: env.identity_creators,
+        copy_sources: env.copy_sources.get(native_ref),
         consumed_slots: env.consumed_slots,
         assumed_consumed: std::cell::RefCell::default(),
         assumed_identity: std::cell::Cell::new(false),
@@ -629,7 +633,7 @@ fn walk_feature_in_scope(
     }
     if walker.assumed_identity.get() {
         losses.push(F3dLossCode::FeatureBodyDesignLinkAssumed.note(format!(
-            "feature {}: its stored Design link or body browser node is assumed to select the unique body of the body map of its Design stream as its input body; cached resolutions require membership in every stored input state, and an unstored input names the single body made by its preceding creator",
+            "feature {}: its stored Design link, body browser node or source body suffix is assumed to select the unique body of the body map of its Design stream as its input body; cached resolutions require membership in every stored input state, and an unstored input names the single body made by its preceding creator",
             feature.id
         )));
     }
@@ -727,6 +731,7 @@ fn resolve_inner(
         scope_histories,
         head_consumed,
     );
+    let copy_sources = body_identity::copy_sources(records, head_consumed);
     let scopes_by_id: FastMap<&str, (&str, u32)> = records
         .design_parameter_scopes
         .iter()
@@ -765,6 +770,7 @@ fn resolve_inner(
             )
             .then_some(&identities),
             identity_creators: &identity_creators,
+            copy_sources: copy_sources.get(native_ref),
             consumed_slots: &consumed_slots,
             assumed_consumed: std::cell::RefCell::default(),
             assumed_identity: std::cell::Cell::new(false),
@@ -833,7 +839,7 @@ fn resolve_inner(
         }
         if walker.assumed_identity.get() {
             losses.push(F3dLossCode::FeatureBodyDesignLinkAssumed.note(format!(
-                "feature {}: its stored Design link or body browser node is assumed to select the unique body of the body map of its Design stream as its input body; cached resolutions require membership in every stored input state, and an unstored input names the single body made by its preceding creator",
+                "feature {}: its stored Design link, body browser node or source body suffix is assumed to select the unique body of the body map of its Design stream as its input body; cached resolutions require membership in every stored input state, and an unstored input names the single body made by its preceding creator",
                 feature.id
             )));
         }
@@ -4401,6 +4407,8 @@ struct FeatureWalker<'a, 'b> {
     tails: &'a TailBodies<'a>,
     identities: Option<&'a body_identity::Bodies>,
     identity_creators: &'a body_identity::Creators,
+    /// The bodies that the source suffixes of a body paste name.
+    copy_sources: Option<&'a BTreeMap<u64, BodyId>>,
     consumed_slots: &'a consumed_slots::ConsumedSlots<'b>,
     /// The slots that a pick leaves out because they are assumed to belong to
     /// a consumed body.
@@ -5246,6 +5254,41 @@ impl FeatureWalker<'_, '_> {
                     );
                 }
             }
+        }
+    }
+
+    /// Resolves the picks of a body paste, which name body entity suffixes and
+    /// no operand records, to the bodies that every stored input state holds.
+    fn copied_bodies<O: MemberOrder>(&mut self, at: &str, selection: &mut Selection<O>) {
+        let (Some(sources), Picks::Named(members)) = (self.copy_sources, &mut selection.picks)
+        else {
+            return;
+        };
+        let stored = self.states.anchored_states(self.feature, &selection.at);
+        let mut picks = members.as_slice().to_vec();
+        let mut new_marks = Vec::new();
+        for (index, pick) in picks.iter_mut().enumerate() {
+            let body = integer_native_record(pick)
+                .and_then(|suffix| sources.get(&u64::from(suffix)))
+                .and_then(|body| body_identity::bound(body, &self.states.pool, &stored));
+            let Some(body) = body else {
+                continue;
+            };
+            pick.resolved = Some(vec![EntityRef::Body(body)]);
+            new_marks.push(Mark {
+                feature: self.feature.clone(),
+                field: format!("value.{at}.picks.value.{index}.resolved"),
+                exactness: Exactness::Inferred,
+            });
+        }
+        if new_marks.is_empty() {
+            return;
+        }
+        if let Ok(rebuilt) = Members::new(picks) {
+            *members = rebuilt;
+            self.changed = true;
+            self.assumed_identity.set(true);
+            self.marks.extend(new_marks);
         }
     }
 
@@ -6269,7 +6312,7 @@ impl FeatureWalker<'_, '_> {
                 self.native_options(&mut sweep.native_options);
             }
             FeatureOperation::Extract(extract) => {
-                self.selection("source", &mut extract.source, ExpectedKind::Any);
+                self.copied_bodies("source", &mut extract.source);
                 self.native_options(&mut extract.native_options);
             }
             FeatureOperation::BoundaryFill(fill) => {
