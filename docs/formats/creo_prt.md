@@ -3238,6 +3238,14 @@ when their surface owners are not admitted. A materialized identifier that
 matches only a reference's low byte does not change that boundary. Multiple
 complete counted-body suffix readings leave the boundary unresolved.
 
+A compact reference of two bytes can also give a second suffix start at its low
+byte. When the materialized face identifiers do not select one start, a row of
+raw type `00`, `01`, `06`, or `08` takes the one competing start whose preceding
+body is one complete eight-slot endpoint scalar frame. Its nonzero faces exist,
+and each other start is at the low byte of its two-byte first reference.
+Otherwise, and when no start or more than one start has such a body, the
+boundary is unresolved.
+
 For raw curve type `08`, a complete named `crv_pnt_arr f9 <rows> 04`
 matrix or a complete `fc <rows>` matrix declares a four-column extent.
 Its replay scope consists of the physical `crv_array`, nonzero `feat_id`,
