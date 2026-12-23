@@ -525,14 +525,17 @@ pub(super) fn exact_shell_wall_slots(
         WallSlotPrefix::Marked => &[shell_marked::SLOT_MARKER],
         WallSlotPrefix::Counted => &[shell_counted::SLOT_MARKER, shell_counted::PREFIX_BYTE],
     };
-    let mut stored_options = String::new();
-    for &offset in option_bytes {
-        let at = start.checked_add(offset)?;
-        stored_options.push_str(&format!(
-            " It also stores byte {} at byte {at} (primary-header offset {offset}), whose option is unresolved (DR-625).",
-            bytes.get(at)?
-        ));
-    }
+    let stored_options = option_bytes
+        .iter()
+        .map(|offset| {
+            let at = start.checked_add(*offset)?;
+            Some(format!(
+                " It also stores byte {} at byte {at} (primary-header offset {offset}), whose option is unresolved (DR-625).",
+                bytes.get(at)?
+            ))
+        })
+        .collect::<Option<Vec<_>>>()?
+        .concat();
     if let Some((flag, header_offset, name)) = prefix_flag {
         losses.push(crate::loss::F3dLossCode::FeatureShellPrefixFlagAssumed.note(format!(
             "Shell scope {} stores Boolean {} at byte {} (primary-header offset {header_offset} of its {name} prefix); the Shell option this Boolean selects is unresolved (DR-315), and the present wall slot sets the wall direction.{stored_options}",
