@@ -1,0 +1,219 @@
+//! The end of an extrusion whose end spec only the archive walk reads.
+
+use super::*;
+use crate::carchive::reader::{ForeignEntity, WalkedEndSpec, WalkedEndTarget};
+use crate::resolved_features::extrusion_start::WalkedStartTags;
+use crate::resolved_features::profiles::ExactProfiles;
+use crate::resolved_features::terminations::{
+    end_spec, extrusion_end_specs, foreign_face, reversed_end_specs, single_face_reference,
+    FaceCondition, FaceReference, Termination,
+};
+
+/// Where the end type of the lane's end spec stands.
+const KIND_AT: usize = 60;
+
+/// The history and the lane of an extrusion whose end spec has `directions`, the reversal word 1
+/// and the end type `kind`, `gap` bytes after the first end type's place. No form of the compact
+/// scan follows it, and the walk read one end spec for each of `targets`.
+fn extrusion(
+    directions: u32,
+    kind: u32,
+    gap: usize,
+    targets: &[Option<WalkedEndTarget>],
+) -> (Vec<FeatureHistory>, FeatureInputLane, WalkedStartTags) {
+    let mut payload = vec![0_u8; 400];
+    payload[KIND_AT - 14..KIND_AT - 10].copy_from_slice(&directions.to_le_bytes());
+    payload[KIND_AT - 6] = 1;
+    payload[KIND_AT] = 3;
+    payload[KIND_AT + gap..KIND_AT + gap + 4].copy_from_slice(&kind.to_le_bytes());
+    let histories = vec![FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![Feature {
+            id: "extrusion".into(),
+            parent: "history".into(),
+            xml_tag: "Extrusion".into(),
+            tree_parent: None,
+            source_id: FeatureSource::from_value(10),
+            ordinal: 10,
+            name: "extrusion".into(),
+            kind: "Boss-Extrude".into(),
+            input_class: Some("moExtrusion_c".into()),
+            suppressed: false,
+            parameters: BTreeMap::new(),
+            dimension_properties: BTreeMap::new(),
+            properties: BTreeMap::new(),
+            text: None,
+            content: Vec::new(),
+        }],
+    }];
+    let lane = FeatureInputLane {
+        id: "lane#7".into(),
+        configuration: None,
+        native_payload: payload.into(),
+        classes: Vec::new(),
+        names: vec![FeatureInputName {
+            id: "extrusion-name".into(),
+            parent: "lane#7".into(),
+            ordinal: 0,
+            offset: 10,
+            value: "extrusion".into(),
+            object_id: ObjectId::from_value(10),
+        }],
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: Vec::new(),
+    };
+    let mut exact = ExactProfiles::default();
+    exact.insert_end_specs(
+        &lane.id,
+        targets
+            .iter()
+            .map(|target| WalkedEndSpec {
+                header: KIND_AT - 16,
+                kind_at: KIND_AT + gap,
+                end: 200,
+                target: target.clone(),
+            })
+            .collect(),
+    );
+    (histories, lane, WalkedStartTags::of(&exact))
+}
+
+/// The end spec of [`extrusion`] whose first end type is `kind`.
+fn walked(
+    directions: u32,
+    kind: u32,
+    targets: &[Option<WalkedEndTarget>],
+) -> crate::resolved_features::terminations::EndSpec {
+    let (histories, lane, walked) = extrusion(directions, kind, 0, targets);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    extrusion_end_specs(&ctx, &histories, std::slice::from_ref(&lane), &walked)
+        .unwrap()
+        .remove("extrusion")
+        .expect("the extrusion's end spec")
+}
+
+/// The writer clears the reversal word of the header, also where a second end after a direction's
+/// end states the end type.
+#[test]
+fn the_reversal_of_a_walked_end_stands_in_its_header() {
+    for gap in [0, 18] {
+        let face = WalkedEndTarget::Face {
+            marker: 120,
+            list: None,
+            foreign: None,
+        };
+        let (histories, lane, walked) = extrusion(1, 4, gap, &[Some(face)]);
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let lanes = std::slice::from_ref(&lane);
+        let spec = extrusion_end_specs(&ctx, &histories, lanes, &walked)
+            .unwrap()
+            .remove("extrusion")
+            .unwrap();
+        assert!(matches!(spec.termination, Some(Termination::Face { .. })));
+        assert_eq!(spec.reversed, Some(true));
+        let anchors = reversed_end_specs(&ctx, &histories, lanes, &walked)
+            .unwrap()
+            .remove("extrusion")
+            .unwrap();
+        let [anchor] = anchors.as_slice() else {
+            panic!("one end spec: {anchors:?}")
+        };
+        assert_eq!(anchor.offset + end_spec::REVERSAL, KIND_AT - 6);
+        // Without the walk, the writer finds no end spec to clear.
+        let unwalked = WalkedStartTags::default();
+        assert!(reversed_end_specs(&ctx, &histories, lanes, &unwalked)
+            .unwrap()
+            .get("extrusion")
+            .is_none_or(Vec::is_empty));
+    }
+}
+
+#[test]
+fn a_walked_one_direction_traversal_gives_the_end_and_its_side() {
+    let all = walked(1, 1, &[None]);
+    assert!(matches!(all.termination, Some(Termination::ThroughAll)));
+    assert_eq!(all.reversed, Some(true));
+    assert!(!all.outside);
+    let next = walked(1, 2, &[None]);
+    assert!(matches!(next.termination, Some(Termination::ThroughNext)));
+    // A second direction, two end specs, and an end type with no target give no end.
+    assert!(walked(0, 1, &[None]).termination.is_none());
+    assert!(walked(1, 1, &[None, None]).termination.is_none());
+    assert!(walked(1, 4, &[None]).termination.is_none());
+}
+
+#[test]
+fn a_walked_face_keeps_whether_it_is_of_another_part() {
+    let face = |foreign: Option<ForeignEntity>| {
+        let target = WalkedEndTarget::Face {
+            marker: 120,
+            list: Some(vec![81, 1123, 7, 0, 1, 1, 0]),
+            foreign,
+        };
+        let Some(Termination::Face {
+            condition: FaceCondition::ToFace,
+            reference: FaceReference::Lane { reference, .. },
+            selection: None,
+            walked: Some(face),
+            ..
+        }) = walked(1, 4, &[Some(target)]).termination
+        else {
+            panic!("an end at a face")
+        };
+        assert_eq!(reference, "sldprt:feature-input:single-face-ref:7:120");
+        assert_eq!(face.list, [81, 1123, 7, 0, 1, 1, 0]);
+        face.foreign
+    };
+    assert_eq!(face(None), None);
+    let foreign = Some(ForeignEntity::default());
+    assert_eq!(face(foreign.clone()), foreign);
+}
+
+#[test]
+fn a_compact_face_takes_the_walked_face_of_another_part_at_its_reference() {
+    let walked = |marker: usize, foreign: Option<ForeignEntity>| {
+        let mut vote = Termination::Face {
+            condition: FaceCondition::ToFace,
+            reference: FaceReference::Lane {
+                reference: single_face_reference("7", 120),
+                canonical: Some("component ids".into()),
+            },
+            selection: Some("selection".into()),
+            walked: None,
+            identity: "component ids||".into(),
+        };
+        let end = WalkedEndSpec {
+            header: 44,
+            kind_at: 60,
+            end: 200,
+            target: Some(WalkedEndTarget::Face {
+                marker,
+                list: Some(vec![81, 1123, 7]),
+                foreign,
+            }),
+        };
+        foreign_face(&mut vote, "7", &end);
+        let Termination::Face { walked, .. } = vote else {
+            panic!("an end at a face")
+        };
+        walked
+    };
+    let foreign = Some(ForeignEntity::default());
+    let face = walked(120, foreign.clone()).expect("the face of another part");
+    assert_eq!(face.list, [81, 1123, 7]);
+    assert_eq!(face.foreign, foreign);
+    // The compact scan keeps a face of this part and the face of another reference.
+    assert_eq!(walked(120, None), None);
+    assert_eq!(walked(121, foreign), None);
+}

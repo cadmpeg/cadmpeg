@@ -7265,6 +7265,24 @@ pub(crate) mod sheet_metal_settings_leading_prefix {
     pub(crate) const ZERO_RUN_12: usize = 21;
 }
 
+/// Byte offsets for the `component_aggregate_head` record.
+///
+/// Spec §3.1. Record length 21 B.
+///
+/// ```text
+/// Start of a component aggregate, up to the content of its property block.
+/// ```
+pub(crate) mod component_aggregate_head {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 21;
+    /// Offset of `zero` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO: usize = 11;
+    /// Stated value of `zero` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO_VALUE: [u8; 9] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `property_block` (`u8`). Spec §3.1.
+    pub(crate) const PROPERTY_BLOCK: usize = 20;
+}
+
 /// Byte offsets for the `local_component_occurrence_prefix` record.
 ///
 /// Spec §3.1. Record length 209 B.
@@ -12447,12 +12465,20 @@ pub(crate) mod edge_flange_reference_side_wide {
 
 /// Byte offsets for the `edge_flange_reference_side_v7` record.
 ///
-/// Spec §3.1. Record length 33 B.
+/// Spec §3.1. Record length 31 B.
 ///
 /// ```text
-/// Offsets are relative to the reference-side discriminator.
+/// Offsets are relative to the reference-side discriminator. The nullable offset-owner and target-group references follow this block.
 /// ```
 pub(crate) mod edge_flange_reference_side_v7 {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 31;
+    /// Offset of `side_zero` (`bytes[10]`). Spec §3.1.
+    pub(crate) const SIDE_ZERO: usize = 5;
+    /// Offset of `radius_control` (`f64`, little-endian). Spec §3.1.
+    pub(crate) const RADIUS_CONTROL: usize = 15;
+    /// Offset of `radius_zero` (`bytes[4]`). Spec §3.1.
+    pub(crate) const RADIUS_ZERO: usize = 27;
     /// Stated value of `radius_control_code` (`u32`). Spec §3.1.
     pub(crate) const RADIUS_CONTROL_CODE_VALUE: u32 = 0x0000_0002;
 }

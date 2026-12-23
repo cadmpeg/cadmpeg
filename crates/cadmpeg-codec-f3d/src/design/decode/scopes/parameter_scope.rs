@@ -70,8 +70,8 @@ use super::surfaces::exact_surface_untrim_operation;
 use super::surfaces::surface_extend_loss;
 use super::thicken_shell::exact_thicken_operation;
 use super::thread::{
-    exact_thread_construction, thread_construction_loss, thread_modeled_entries_loss,
-    thread_modeled_flag_loss,
+    exact_thread_construction, thread_construction_loss, thread_full_length_loss,
+    thread_modeled_entries_loss, thread_modeled_flag_loss,
 };
 use super::work_geometry::{
     direct_joint_origin_frame, exact_joint_origin_frame, exact_work_plane_frame,
@@ -1139,6 +1139,11 @@ fn decode_header_chunk(
                 construction
                     .as_ref()
                     .and_then(|construction| thread_modeled_flag_loss(&scope, construction)),
+            );
+            losses.extend(
+                construction
+                    .as_ref()
+                    .and_then(|construction| thread_full_length_loss(&scope, construction)),
             );
             losses.extend(
                 construction.as_ref().and_then(|construction| {

@@ -69,6 +69,8 @@ pub(crate) struct Walk {
     pub(crate) texts: Vec<reader::WalkedText>,
     /// Walked `moFaceRef_c` face references, in stream order.
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
+    /// Every `moEndSpec_c` object read, in stream order.
+    pub(crate) end_specs: Vec<reader::WalkedEndSpec>,
     /// Indices into `face_refs` by enclosing `moCompRefPlane_c` tag position.
     pub(crate) plane_face_refs: std::collections::HashMap<usize, Vec<usize>>,
     /// Class names known from `Config-N` and walked declarations, by u16 map tag.
@@ -425,6 +427,7 @@ fn read<'b>(
         sketch_planes: r.sketch_planes,
         texts: r.texts,
         face_refs: r.face_refs,
+        end_specs: r.end_specs,
         plane_face_refs: r.plane_face_refs.into_map(),
         known_tags,
         long_tags,
@@ -863,13 +866,19 @@ fn known_map(checkpoint: &reader::Checkpoint) -> BTreeMap<u32, String> {
 
 /// The version the walk reads a configuration with: the declared `swVersion`
 /// when it is a number, else the u32 at offset 22 of the `Config-N` stream
-/// when it lies in 9000..=40000. `None` when the file declares neither: the
-/// walk does not substitute a grammar for an undeclared dialect.
-pub(crate) fn walk_version(declared: Option<&str>, config: &[u8]) -> Option<u32> {
-    if let Some(version) = declared.and_then(|value| value.trim().parse::<u32>().ok()) {
-        return Some(version);
-    }
-    View::u32_le_at(config, 22).filter(|value| (9000..=40000).contains(value))
+/// when it lies in 9000..=40000, else `storage`, the version that the
+/// `_MO_VERSION_<n>` storage names give. `None` when the file states none of
+/// them: the walk does not substitute a grammar for an undeclared dialect.
+pub(crate) fn walk_version(
+    declared: Option<&str>,
+    config: &[u8],
+    storage: Option<&str>,
+) -> Option<u32> {
+    let decimal = |value: &str| value.trim().parse::<u32>().ok();
+    declared
+        .and_then(decimal)
+        .or_else(|| View::u32_le_at(config, 22).filter(|value| (9000..=40000).contains(value)))
+        .or_else(|| storage.and_then(decimal))
 }
 
 #[derive(Debug, Default)]

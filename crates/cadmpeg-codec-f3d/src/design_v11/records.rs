@@ -39,11 +39,12 @@ use crate::records::inline_mesh::DesignInlineMesh;
 use crate::records::mesh::DesignMeshFeature;
 use crate::records::parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner};
 use crate::records::placement_construction::DesignPlacementConstruction;
-use crate::records::recipes::DesignComponentNamingSpace;
+use crate::records::recipes::{ConstructionRecipe, DesignComponentNamingSpace};
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::records::sketch_geometry::{
     SketchCurveIdentity, SketchDerivation, SketchPoint, SketchSurface, SketchText,
 };
+use crate::records::sketch_links::PersistentDesignLink;
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::sketch_relations::SketchRelation;
 use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
@@ -538,6 +539,8 @@ macro_rules! declare_records {
 }
 
 declare_records! {
+    construction_recipes: ConstructionRecipe, |record| &record.id;
+    persistent_design_links: PersistentDesignLink, |record| &record.id;
     design_feature_timelines: DesignFeatureTimeline, |record| record.id();
     design_new_components: DesignNewComponent, |record| &record.id;
     design_timeline_groups: DesignTimelineGroup, |record| &record.id;

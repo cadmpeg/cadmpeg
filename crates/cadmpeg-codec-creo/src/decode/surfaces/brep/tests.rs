@@ -25,6 +25,7 @@ mod body_index;
 mod chart_hole_order;
 mod chord_arc;
 mod component_topology;
+mod disjoint_regions;
 mod eligible_index;
 mod face_references;
 mod loop_ring;
