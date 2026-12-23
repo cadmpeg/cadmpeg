@@ -21,6 +21,7 @@ use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::sketch_placement::{
     DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
 };
+use crate::test_support::sketch_curve_identity;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::Point2;
 
@@ -180,23 +181,14 @@ fn group() -> DesignDimensionLocusGroup {
 }
 
 fn curve(record_index: u32, secondary_id: u64) -> SketchCurveIdentity {
-    SketchCurveIdentity {
-        id: format!("{STREAM}:sketch-curve#{record_index}"),
+    sketch_curve_identity(
+        format!("{STREAM}:sketch-curve#{record_index}"),
         record_index,
-        owner_reference: Some(100),
-        geometry_group: None,
-        class_tag: tag("262"),
-        byte_offset: 0,
-        geometry_offset: 0,
-        entity_genesis: None,
-        primary_id: std::num::NonZeroU64::new(u64::from(record_index)).unwrap(),
+        100,
+        "262",
+        u64::from(record_index),
         secondary_id,
-        geometry: None,
-        planar_z_noise: None,
-        tail_marker: None,
-        construction: None,
-        fixed: None,
-    }
+    )
 }
 
 /// The native reference and pairs of each offset that the frame and `groups`

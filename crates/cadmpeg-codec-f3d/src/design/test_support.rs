@@ -25,6 +25,46 @@ pub(crate) fn sketch_frame() -> crate::design::sketches::SketchFrame {
     .unwrap()
 }
 
+/// A sketch on the plane z = 0 whose profiles are `loops`, each use forward.
+pub(crate) fn sketch_of_loops(
+    id: cadmpeg_ir::design::ids::SketchId,
+    loops: Vec<Vec<cadmpeg_ir::design::ids::SketchEntityId>>,
+) -> crate::design::sketches::Sketch {
+    use crate::design::sketches::{Sketch, SketchEntityUse};
+    let profiles = loops
+        .into_iter()
+        .map(|ids| {
+            ids.into_iter()
+                .map(|entity| SketchEntityUse {
+                    entity,
+                    reversed: false,
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    Sketch {
+        id,
+        name: None,
+        visible: None,
+        frame: sketch_frame(),
+        origin: None,
+        profiles,
+        native_ref: None,
+    }
+}
+
+/// [`sketch_of_loops`] over the entities of `loops`.
+pub(crate) fn sketch_with_loops(
+    id: cadmpeg_ir::design::ids::SketchId,
+    loops: &[&[crate::design::sketches::SketchEntity]],
+) -> crate::design::sketches::Sketch {
+    let loops = loops
+        .iter()
+        .map(|entities| entities.iter().map(|entity| entity.id().clone()).collect())
+        .collect();
+    sketch_of_loops(id, loops)
+}
+
 /// The planar sketches of `inputs` with their profiles closed.
 pub(crate) fn project_sketch_design(
     ctx: &DecodeContext<'_>,

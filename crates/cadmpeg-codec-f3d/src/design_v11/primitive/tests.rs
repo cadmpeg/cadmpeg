@@ -154,22 +154,27 @@ fn a_cylinder_at_the_origin_without_a_placement_record_has_no_placement() {
     assert_eq!(primitive(&stated).placement, None);
 }
 
-#[test]
-fn a_box_states_its_sizes_along_the_axes_of_its_frame() {
+/// A 2 by 3 box of `height` whose frame is offset by `offset_x` and `offset_y`.
+fn stated_box(height: f64, offset_x: f64, offset_y: f64) -> Stated {
     let stored: DesignBoxPrimitive = json::from_value(cadmpeg_core::json!({
         "length":2.0,"length_record_index":61,"length_offset":0,
         "width":3.0,"width_record_index":62,"width_offset":0,
-        "height":4.0,"height_record_index":63,"height_offset":0,
-        "offset_x":-1.0,"offset_x_record_index":64,"offset_x_offset":0,
-        "offset_y":2.0,"offset_y_record_index":65,"offset_y_offset":0,
+        "height":height,"height_record_index":63,"height_offset":0,
+        "offset_x":offset_x,"offset_x_record_index":64,"offset_x_offset":0,
+        "offset_y":offset_y,"offset_y_record_index":65,"offset_y_offset":0,
         "operation":"new_body","operation_offset":0
     }))
     .unwrap();
-    let stated = stated(DesignFeatureKind::BoxPrimitive, |payload| {
+    stated(DesignFeatureKind::BoxPrimitive, |payload| {
         if let DesignScopePayloadMut::BoxPrimitive(slot) = payload {
             *slot = Some(stored);
         }
-    });
+    })
+}
+
+#[test]
+fn a_box_states_its_sizes_along_the_axes_of_its_frame() {
+    let stated = stated_box(4.0, -1.0, 2.0);
     assert!(stated.complete());
     assert_eq!(
         primitive(&stated).shape,
@@ -286,20 +291,7 @@ fn a_box_reads_its_placement_before_its_owners_whatever_the_target_group_positio
 
 #[test]
 fn a_box_of_negative_height_runs_against_the_z_axis_of_its_frame() {
-    let stored: DesignBoxPrimitive = json::from_value(cadmpeg_core::json!({
-        "length":2.0,"length_record_index":61,"length_offset":0,
-        "width":3.0,"width_record_index":62,"width_offset":0,
-        "height":-4.0,"height_record_index":63,"height_offset":0,
-        "offset_x":0.0,"offset_x_record_index":64,"offset_x_offset":0,
-        "offset_y":0.0,"offset_y_record_index":65,"offset_y_offset":0,
-        "operation":"new_body","operation_offset":0
-    }))
-    .unwrap();
-    let stated = stated(DesignFeatureKind::BoxPrimitive, |payload| {
-        if let DesignScopePayloadMut::BoxPrimitive(slot) = payload {
-            *slot = Some(stored);
-        }
-    });
+    let stated = stated_box(-4.0, 0.0, 0.0);
     assert!(stated.complete());
     assert_eq!(
         primitive(&stated).shape,

@@ -602,36 +602,17 @@ fn write_golden(path: &Path, bytes: &[u8]) {
     std::fs::write(path, bytes).unwrap_or_else(|error| panic!("write {}: {error}", path.display()));
 }
 
-fn compare_text(update: bool, path: &Path, actual: &str, failures: &mut Vec<String>) {
-    let failure = match std::fs::read_to_string(path) {
-        Ok(expected) => {
-            let expected = expected.replace("\r\n", "\n");
-            let actual = actual.replace("\r\n", "\n");
-            snapshots_agree(&expected, &actual)
-                .err()
-                .map(|mismatch| format!("{}: diverged {mismatch}", path.display()))
-        }
-        Err(error) => Some(format!(
-            "{}: cannot read golden ({error}); regenerate with `UPDATE_GOLDEN=1 cargo test -p cadmpeg-codec-f3d golden`",
-            path.display()
-        )),
-    };
-    let Some(failure) = failure else { return };
-    if update {
-        write_golden(path, actual.as_bytes());
-    } else {
-        failures.push(failure);
-    }
-}
-
-fn compare_bytes(update: bool, path: &Path, actual: &[u8], failures: &mut Vec<String>) {
-    let failure = match std::fs::read(path) {
-        Ok(expected) if expected == actual => None,
-        Ok(expected) => Some(format!(
-            "{}: {}",
-            path.display(),
-            first_byte_diff(&expected, actual)
-        )),
+/// Reports the comparison of `actual` with the golden at `path`; in update mode,
+/// rewrites a rejected golden instead.
+fn settle(
+    update: bool,
+    path: &Path,
+    actual: &[u8],
+    verdict: std::io::Result<Option<String>>,
+    failures: &mut Vec<String>,
+) {
+    let failure = match verdict {
+        Ok(failure) => failure,
         Err(error) => Some(format!(
             "{}: cannot read golden ({error}); regenerate with `UPDATE_GOLDEN=1 cargo test -p cadmpeg-codec-f3d golden`",
             path.display()
@@ -643,6 +624,25 @@ fn compare_bytes(update: bool, path: &Path, actual: &[u8], failures: &mut Vec<St
     } else {
         failures.push(failure);
     }
+}
+
+fn compare_text(update: bool, path: &Path, actual: &str, failures: &mut Vec<String>) {
+    let verdict = std::fs::read_to_string(path).map(|expected| {
+        let expected = expected.replace("\r\n", "\n");
+        let actual = actual.replace("\r\n", "\n");
+        snapshots_agree(&expected, &actual)
+            .err()
+            .map(|mismatch| format!("{}: diverged {mismatch}", path.display()))
+    });
+    settle(update, path, actual.as_bytes(), verdict, failures);
+}
+
+fn compare_bytes(update: bool, path: &Path, actual: &[u8], failures: &mut Vec<String>) {
+    let verdict = std::fs::read(path).map(|expected| {
+        (expected != actual)
+            .then(|| format!("{}: {}", path.display(), first_byte_diff(&expected, actual)))
+    });
+    settle(update, path, actual, verdict, failures);
 }
 
 /// Serializes the document a generated container decodes to, with every
@@ -669,9 +669,11 @@ fn generated_container_snapshot(bytes: &[u8]) -> String {
 /// Compares produced bytes against a golden container by the document each
 /// decodes to, tolerating last-place disagreement in decoded numbers.
 fn compare_decoded_bytes(update: bool, path: &Path, actual: &[u8], failures: &mut Vec<String>) {
-    let failure = match std::fs::read(path) {
-        Ok(expected) if expected == actual => None,
-        Ok(expected) => snapshots_agree(
+    let verdict = std::fs::read(path).map(|expected| {
+        if expected == actual {
+            return None;
+        }
+        snapshots_agree(
             &generated_container_snapshot(&expected),
             &generated_container_snapshot(actual),
         )
@@ -682,18 +684,9 @@ fn compare_decoded_bytes(update: bool, path: &Path, actual: &[u8], failures: &mu
                 path.display(),
                 first_byte_diff(&expected, actual)
             )
-        }),
-        Err(error) => Some(format!(
-            "{}: cannot read golden ({error}); regenerate with `UPDATE_GOLDEN=1 cargo test -p cadmpeg-codec-f3d golden`",
-            path.display()
-        )),
-    };
-    let Some(failure) = failure else { return };
-    if update {
-        write_golden(path, actual);
-    } else {
-        failures.push(failure);
-    }
+        })
+    });
+    settle(update, path, actual, verdict, failures);
 }
 
 fn remove_if_exists(path: &Path) {

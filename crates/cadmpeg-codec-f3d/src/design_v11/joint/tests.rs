@@ -4,11 +4,10 @@ use super::*;
 use cadmpeg_ir::design::feature::FeatureDefinition;
 use cadmpeg_ir::products::{ExternalDocument, Storage};
 
-use crate::records::feature::assembly_features::{
-    DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
-};
+use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::feature::joint_motion::{DesignJointLimitLanes, DesignJointRest};
 use crate::records::identity::Located;
+use crate::test_support::component_occurrence;
 
 mod slots;
 
@@ -31,33 +30,7 @@ const CARRIED: &str = "e1ac1a2e-15ee-4bb1-b9ab-1f1b3ec6ad54";
 
 /// The record that carries `c` under the occurrence key [`CARRIED`].
 fn carrier() -> DesignComponentOccurrence {
-    DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
-        id: format!("{STREAM}:design-component-occurrence#40"),
-        class_tag: crate::records::references::DesignClassTag::try_from("339".to_owned()).unwrap(),
-        record_index: 40,
-        byte_offset: 40,
-        component_record_index: 159,
-        component_guid: "2ad641b3-9ea3-4e5f-a4da-926c3faeccae"
-            .to_owned()
-            .try_into()
-            .unwrap(),
-        occurrence_guid: crate::records::mesh::DesignRelaxedGuidText::try_from(CARRIED.to_owned())
-            .unwrap()
-            .into(),
-        placement: DesignComponentOccurrencePlacement::Explicit {
-            ordinal: std::num::NonZeroU32::new(1).unwrap(),
-            transform: [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ]
-            .try_into()
-            .unwrap(),
-        },
-        owner_entity: 6,
-    })
-    .unwrap()
+    component_occurrence(STREAM, 40, 159, CARRIED)
 }
 
 /// A root that places `a` and `b`, a part of `a` that places `c`, which
@@ -230,6 +203,50 @@ fn restate_with(
     sources: &[(u32, Source<'_>)],
 ) -> (Vec<LossNote>, Vec<FeatureId>) {
     restate_keyed(features, joints, sources, &[])
+}
+
+/// The rigid group of `feature`.
+#[track_caller]
+fn rigid_group(feature: &Feature) -> &cadmpeg_ir::design::ops::assembly::RigidGroup {
+    let FeatureOperation::RigidGroup(group) = &feature.definition.operation else {
+        panic!("a rigid group: {:?}", feature.definition.operation)
+    };
+    group
+}
+
+/// The one loss of a restatement that leaves the joint `feature` unresolved.
+#[track_caller]
+fn unresolved_joint_loss<'l>(feature: &Feature, losses: &'l [LossNote]) -> &'l LossNote {
+    assert_eq!(
+        feature.definition.operation,
+        FeatureOperation::unresolved(OperationFamily::Joint)
+    );
+    let [loss] = losses else {
+        panic!("one loss: {losses:?}")
+    };
+    loss
+}
+
+/// A joint origin feature.
+fn joint_origin(key: &str) -> Feature {
+    design(
+        key,
+        FeatureOperation::Native {
+            kind: codec_name("JointOrigin").unwrap(),
+            marker: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        },
+    )
+}
+
+/// The context of the one pick of each connector of the joint of `feature`.
+fn pick_contexts(feature: &Feature) -> Vec<Option<PickContext>> {
+    the_joint(feature)
+        .connectors
+        .iter()
+        .map(|connector| only_pick(construction(connector)).context.clone())
+        .collect()
 }
 
 /// [`restate_with`], where `carriers` key the occurrences.
@@ -501,18 +518,7 @@ fn a_slider_on_a_joint_origin_keeps_a_disabled_rest_as_a_source_setting() {
         ],
     );
     let motion = motion(50, &[8], Some(lanes((1, 1), 0.0, 2.0, Some((0, 1.5)))));
-    let mut features = [
-        design(
-            "origin",
-            FeatureOperation::Native {
-                kind: codec_name("JointOrigin").unwrap(),
-                marker: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-            },
-        ),
-        unresolved("slide", &joint),
-    ];
+    let mut features = [joint_origin("origin"), unresolved("slide", &joint)];
     let losses = restate(
         &mut features,
         &[joint],
@@ -701,9 +707,7 @@ fn an_as_built_group_states_its_members_and_keeps_their_locators() {
         )],
     );
     assert!(losses.is_empty(), "{losses:?}");
-    let FeatureOperation::RigidGroup(group) = &features[0].definition.operation else {
-        panic!("a rigid group: {:?}", features[0].definition.operation)
-    };
+    let group = rigid_group(&features[0]);
     assert_eq!(
         group.members,
         [path(&["a"]), path(&["b"]), path(&["a", "c"])].into()
@@ -806,13 +810,7 @@ fn a_group_with_one_occurrence_member_stays_unresolved() {
             },
         )],
     );
-    assert_eq!(
-        features[0].definition.operation,
-        FeatureOperation::unresolved(OperationFamily::Joint)
-    );
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:?}")
-    };
+    let loss = unresolved_joint_loss(&features[0], &losses);
     assert!(
         loss.message.contains("f3d:model:feature#lone"),
         "{}",
@@ -840,11 +838,7 @@ fn a_feature_of_an_operand_component_keeps_it_and_picks_through_the_scope_defini
     let (losses, cleared) = restate_with(&mut features, &[fixed_pair], &[(82, Source::default())]);
     assert!(losses.is_empty(), "{losses:?}");
     assert_eq!(features[0].component, Some(definition("part-b")));
-    let contexts = the_joint(&features[0])
-        .connectors
-        .iter()
-        .map(|connector| only_pick(construction(connector)).context.clone())
-        .collect::<Vec<_>>();
+    let contexts = pick_contexts(&features[0]);
     let through = |names: &[&str]| {
         Some(PickContext::InContext {
             assembly: DefinitionRef {
@@ -887,11 +881,7 @@ fn a_rigid_as_built_joint_of_an_operand_component_leaves_the_component_out() {
     assert!(losses.is_empty(), "{losses:?}");
     assert_eq!(features[0].component, None);
     assert_eq!(cleared, [features[0].id.clone()]);
-    let contexts = the_joint(&features[0])
-        .connectors
-        .iter()
-        .map(|connector| only_pick(construction(connector)).context.clone())
-        .collect::<Vec<_>>();
+    let contexts = pick_contexts(&features[0]);
     assert_eq!(
         contexts,
         [
@@ -928,9 +918,7 @@ fn a_group_of_an_operand_component_roots_at_the_scope_and_cuts_the_definition() 
     );
     assert!(losses.is_empty(), "{losses:?}");
     assert_eq!(features[0].component, None);
-    let FeatureOperation::RigidGroup(group) = &features[0].definition.operation else {
-        panic!("a rigid group")
-    };
+    let group = rigid_group(&features[0]);
     assert_eq!(group.members, [path(&["a"]), path(&["b"])].into());
     assert_eq!(cleared, [features[0].id.clone()]);
 }
@@ -1014,9 +1002,7 @@ fn an_operand_below_the_held_occurrences_picks_its_component_through_native_step
         )],
     );
     assert!(losses.is_empty(), "{losses:?}");
-    let FeatureOperation::RigidGroup(group) = &features[0].definition.operation else {
-        panic!("a rigid group")
-    };
+    let group = rigid_group(&features[0]);
     assert_eq!(group.members, [path(&["a"]), path(&["a", "c"])].into());
     assert_eq!(
         group
@@ -1038,13 +1024,7 @@ fn a_joint_on_an_occurrence_of_no_definition_stays_unresolved() {
     );
     let mut features = [unresolved("dangling", &dangling)];
     let losses = restate(&mut features, &[dangling], &[(83, Source::default())]);
-    assert_eq!(
-        features[0].definition.operation,
-        FeatureOperation::unresolved(OperationFamily::Joint)
-    );
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:?}")
-    };
+    let loss = unresolved_joint_loss(&features[0], &losses);
     assert!(
         loss.message.contains("f3d:model:feature#dangling"),
         "{}",
@@ -1132,13 +1112,7 @@ fn a_coupling_of_a_joint_with_no_design_feature_stays_unresolved() {
     );
     let mut features = [unresolved("second", &second), unresolved("link", &link)];
     let losses = restate(&mut features, &[first, second, link], &[]);
-    assert_eq!(
-        features[1].definition.operation,
-        FeatureOperation::unresolved(OperationFamily::Joint)
-    );
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:?}")
-    };
+    let loss = unresolved_joint_loss(&features[1], &losses);
     assert_eq!(
         loss.code,
         F3dLossCode::AssemblyDesignJointUnprojected.kind()
@@ -1279,9 +1253,7 @@ fn a_group_listing_of_a_partly_descended_member_keeps_every_stored_key() {
         &[carrier()],
     );
     assert!(losses.is_empty(), "{losses:?}");
-    let FeatureOperation::RigidGroup(group) = &features[0].definition.operation else {
-        panic!("a rigid group: {:?}", features[0].definition.operation)
-    };
+    let group = rigid_group(&features[0]);
     assert_eq!(group.members, [path(&["a"]), path(&["b"])].into());
     assert_eq!(
         group
@@ -1326,9 +1298,7 @@ fn a_root_group_keeps_the_scope_definition_as_its_component() {
     );
     assert!(losses.is_empty(), "{losses:?}");
     assert_eq!(features[0].component, Some(definition("root")));
-    let FeatureOperation::RigidGroup(group) = &features[0].definition.operation else {
-        panic!("a rigid group")
-    };
+    let group = rigid_group(&features[0]);
     assert_eq!(group.members, [path(&["a"]), path(&["b"])].into());
     assert!(cleared.is_empty());
 }
@@ -1422,11 +1392,7 @@ fn a_root_operand_of_an_unplaced_component_feature_is_picked_in_the_scope_defini
     let mut features = [feature];
     let losses = restate(&mut features, &[pair], &[(94, Source::default())]);
     assert!(losses.is_empty(), "{losses:?}");
-    let contexts = the_joint(&features[0])
-        .connectors
-        .iter()
-        .map(|connector| only_pick(construction(connector)).context.clone())
-        .collect::<Vec<_>>();
+    let contexts = pick_contexts(&features[0]);
     assert_eq!(
         contexts,
         [
@@ -1455,15 +1421,7 @@ fn a_datum_of_another_definition_is_picked_through_its_occurrence() {
             connector(on("a"), STORED),
         ],
     );
-    let mut origin = design(
-        "b-origin",
-        FeatureOperation::Native {
-            kind: codec_name("JointOrigin").unwrap(),
-            marker: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        },
-    );
+    let mut origin = joint_origin("b-origin");
     origin.component = Some(definition("part-b"));
     let mut features = [origin, unresolved("datum-pair", &pair)];
     let losses = restate(&mut features, &[pair], &[(91, Source::default())]);
@@ -1495,15 +1453,7 @@ fn a_datum_of_an_unplaced_definition_is_picked_in_it() {
             connector(on("a"), STORED),
         ],
     );
-    let mut origin = design(
-        "loose-origin",
-        FeatureOperation::Native {
-            kind: codec_name("JointOrigin").unwrap(),
-            marker: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        },
-    );
+    let mut origin = joint_origin("loose-origin");
     origin.component = Some(definition("loose"));
     let mut features = [origin, unresolved("loose-pair", &pair)];
     let losses = restate(&mut features, &[pair], &[(93, Source::default())]);
@@ -1686,9 +1636,7 @@ fn a_group_root_member_names_the_owning_definition() {
         )],
     );
     assert!(losses.is_empty(), "{losses:?}");
-    let FeatureOperation::RigidGroup(group) = &features[0].definition.operation else {
-        panic!("rigid group")
-    };
+    let group = rigid_group(&features[0]);
     assert_eq!(group.members, [path(&[]), path(&["c"])].into());
     assert_eq!(features[0].component, Some(definition("part-a")));
 }

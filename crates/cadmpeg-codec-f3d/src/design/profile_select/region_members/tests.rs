@@ -3,6 +3,7 @@
 use super::*;
 use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::{SketchFrame, SketchGeometry};
+use crate::test_support::stream_sketch_curve;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -51,23 +52,7 @@ fn an_unlisted_corner_arc_closes_the_selected_region() {
         native_ref: None,
     };
     let curves = (1u32..=5)
-        .map(|primary| SketchCurveIdentity {
-            id: format!("stream:curve-{primary}"),
-            record_index: primary,
-            owner_reference: Some(42),
-            geometry_group: None,
-            class_tag: "450".to_owned().try_into().unwrap(),
-            byte_offset: 0,
-            geometry_offset: 0,
-            entity_genesis: None,
-            primary_id: u64::from(primary).try_into().unwrap(),
-            secondary_id: 0,
-            geometry: None,
-            planar_z_noise: None,
-            tail_marker: None,
-            construction: None,
-            fixed: None,
-        })
+        .map(|primary| stream_sketch_curve(primary, u64::from(primary), 0))
         .collect::<Vec<_>>();
     let members = (1..=4).map(|primary| cadmpeg_core::json!({"kind_offset":0,"curve_primary_id":primary,"curve_primary_id_offset":0,"incidence_words_offset":0,"incidence_words":[0,0,0,0,1,1,0,0],"kind":3})).collect::<Vec<_>>();
     let profile: DesignSketchProfileOperand = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
@@ -184,21 +169,8 @@ fn sketch_of(id: SketchId) -> Sketch {
 
 fn curve_identity(primary: u32, tail_marker: Option<u8>) -> SketchCurveIdentity {
     SketchCurveIdentity {
-        id: format!("stream:curve-{primary}"),
-        record_index: primary,
-        owner_reference: Some(42),
-        geometry_group: None,
-        class_tag: "450".to_owned().try_into().unwrap(),
-        byte_offset: 0,
-        geometry_offset: 0,
-        entity_genesis: None,
-        primary_id: u64::from(primary).try_into().unwrap(),
-        secondary_id: 0,
-        geometry: None,
-        planar_z_noise: None,
         tail_marker,
-        construction: None,
-        fixed: None,
+        ..stream_sketch_curve(primary, u64::from(primary), 0)
     }
 }
 

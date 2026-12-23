@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{curve, group, operand, placement};
+use super::{group, operand, placement, stream_sketch_curve};
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use crate::ids::neutral_sketch_curve_id;
 use crate::record_ids::neutral_sketch_id;
@@ -11,7 +11,10 @@ use cadmpeg_ir::math::Point2;
 fn sweep_path_binds_a_complete_ordered_multi_member_curve_selection() {
     let placement = placement();
     let sketch = neutral_sketch_id(&placement);
-    let curves = [curve(30, 100, 101), curve(31, 200, 201)];
+    let curves = [
+        stream_sketch_curve(30, 100, 101),
+        stream_sketch_curve(31, 200, 201),
+    ];
     let line = |id, start, end| {
         SketchEntity::new(
             id,

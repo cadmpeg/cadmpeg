@@ -10,6 +10,7 @@ use crate::records::topology::construction::{
     DesignConstructionOperandGroupFrameDraft, DesignConstructionOperandRole, DesignGroupSelection,
 };
 use crate::records::topology::extrude_selection::DesignOperandRole;
+use crate::test_support::history::history_scope;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -17,14 +18,7 @@ const STREAM: &str = "f3d:Design/BulkStream.dat";
 const GROUP: &str = "f3d:Design/BulkStream.dat:operand-group#90";
 
 fn scope(kind: DesignFeatureKind, previous: Option<i64>) -> DesignParameterScope {
-    let mut scope = DesignParameterScope::empty(&format!("{STREAM}:scope#80"), kind, 80);
-    scope
-        .try_edit(|draft| {
-            draft.previous_history_state_id = previous;
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    scope
+    history_scope(&format!("{STREAM}:scope#80"), kind, 80, None, previous)
 }
 
 fn history(id: &str, topology: AsmHistoricalTopology) -> AsmHistory {

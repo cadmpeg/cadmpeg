@@ -27,17 +27,19 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
 /// The ids of a member's bodies as the member states them alone, each with
 /// its scope qualified by `key`.
 fn qualified_bodies(alone: &EditableDecodeResult, key: &str) -> BTreeSet<String> {
-    alone
+    body_ids(alone)
+        .iter()
+        .map(|id| format!("f3d:{key}@{}", id.strip_prefix("f3d:").unwrap()))
+        .collect()
+}
+
+fn body_ids(decoded: &EditableDecodeResult) -> BTreeSet<String> {
+    decoded
         .ir()
         .geometry
         .bodies
         .iter()
-        .map(|body| {
-            format!(
-                "f3d:{key}@{}",
-                body.id.as_str().strip_prefix("f3d:").unwrap()
-            )
-        })
+        .map(|body| body.id.as_str().to_owned())
         .collect()
 }
 
@@ -99,13 +101,7 @@ fn records_of_each_member_take_its_definition_key() {
         ],
     ));
 
-    let bodies = decoded
-        .ir()
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.as_str().to_owned())
-        .collect::<BTreeSet<_>>();
+    let bodies = body_ids(&decoded);
     let mut expected = qualified_bodies(&alone, "first.f3d");
     expected.extend(qualified_bodies(&alone, "second.f3d"));
     assert_eq!(bodies, expected);
@@ -172,16 +168,7 @@ fn a_member_placed_twice_is_read_once() {
         .filter(|occurrence| occurrence.prototype.as_str() == definition)
         .count();
     assert_eq!(placements, 2);
-    assert_eq!(
-        decoded
-            .ir()
-            .geometry
-            .bodies
-            .iter()
-            .map(|body| body.id.as_str().to_owned())
-            .collect::<BTreeSet<_>>(),
-        qualified_bodies(&alone, "comp.f3d")
-    );
+    assert_eq!(body_ids(&decoded), qualified_bodies(&alone, "comp.f3d"));
     assert_eq!(
         decoded
             .source_fidelity()
@@ -295,16 +282,7 @@ fn a_path_key_escapes_each_byte_outside_the_kept_set() {
         member_definitions(&decoded),
         [format!("f3d:xref:product-definition#{key}")]
     );
-    assert_eq!(
-        decoded
-            .ir()
-            .geometry
-            .bodies
-            .iter()
-            .map(|body| body.id.as_str().to_owned())
-            .collect::<BTreeSet<_>>(),
-        qualified_bodies(&alone, key)
-    );
+    assert_eq!(body_ids(&decoded), qualified_bodies(&alone, key));
     assert_eq!(scope_findings(&decoded), Vec::<String>::new());
 }
 
@@ -335,16 +313,7 @@ fn a_repeated_middle_member_and_its_member_are_read_once() {
     );
     assert_eq!(placements_of(&decoded, middle_definition).count(), 2);
     assert_eq!(placements_of(&decoded, leaf_definition).count(), 1);
-    assert_eq!(
-        decoded
-            .ir()
-            .geometry
-            .bodies
-            .iter()
-            .map(|body| body.id.as_str().to_owned())
-            .collect::<BTreeSet<_>>(),
-        qualified_bodies(&alone, "leaf.f3d")
-    );
+    assert_eq!(body_ids(&decoded), qualified_bodies(&alone, "leaf.f3d"));
     assert_eq!(scope_findings(&decoded), Vec::<String>::new());
 }
 

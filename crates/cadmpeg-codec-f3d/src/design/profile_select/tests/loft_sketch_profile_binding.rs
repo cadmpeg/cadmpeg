@@ -10,6 +10,7 @@ use crate::record_ids::neutral_sketch_id;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::extrude_selection::DesignOperandRole;
+use crate::test_support::stream_sketch_curve;
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 
@@ -75,7 +76,10 @@ fn binding_with_regions(
             )
         })
         .collect();
-    let mut curves = [super::curve(31, 11, 115), super::curve(32, 12, 116)];
+    let mut curves = [
+        stream_sketch_curve(31, 11, 115),
+        stream_sketch_curve(32, 12, 116),
+    ];
     for curve in &mut curves {
         curve.id = format!("{STREAM}:curve-{}", curve.primary_id);
         curve.owner_reference = Some(172);

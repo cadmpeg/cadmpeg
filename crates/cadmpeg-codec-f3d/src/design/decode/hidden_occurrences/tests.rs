@@ -5,10 +5,9 @@ use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::Occurrence;
 
 use super::{apply_hidden_occurrences, decode_stream, record_contained};
-use crate::records::feature::assembly_features::{
-    DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
-};
+use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::hidden_occurrences::{DesignHiddenOccurrence, HiddenPart};
+use crate::test_support::component_occurrence;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
@@ -105,28 +104,12 @@ fn guid(text: &str) -> crate::records::mesh::DesignRelaxedGuidText {
 }
 
 fn carrier(record_index: u32) -> DesignComponentOccurrence {
-    DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
-        id: format!("{STREAM}:design-component-occurrence#{record_index}"),
-        class_tag: crate::records::references::DesignClassTag::try_from("339".to_owned()).unwrap(),
+    component_occurrence(
+        STREAM,
         record_index,
-        byte_offset: u64::from(record_index),
-        component_record_index: 159,
-        component_guid: guid("2ad641b3-9ea3-4e5f-a4da-926c3faeccae"),
-        occurrence_guid: guid("e1ac1a2e-15ee-4bb1-b9ab-1f1b3ec6ad54").into(),
-        placement: DesignComponentOccurrencePlacement::Explicit {
-            ordinal: std::num::NonZeroU32::new(1).unwrap(),
-            transform: [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ]
-            .try_into()
-            .unwrap(),
-        },
-        owner_entity: 6,
-    })
-    .unwrap()
+        159,
+        "e1ac1a2e-15ee-4bb1-b9ab-1f1b3ec6ad54",
+    )
 }
 
 fn occurrence_id(name: &str) -> OccurrenceId {

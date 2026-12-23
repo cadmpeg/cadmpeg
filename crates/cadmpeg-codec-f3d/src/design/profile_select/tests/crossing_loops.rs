@@ -6,109 +6,64 @@ use crate::records::topology::entity_selection::{
     DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,
 };
 
-/// Square 1 with both diagonals: primary ids 1..=4 are the sides and 5, 6 the
-/// diagonals.
-fn x_braced_square() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>) {
-    let sketch_id = neutral_sketch_id(&placement());
-    let ends = [
-        ((0.0, 0.0), (10.0, 0.0)),
-        ((10.0, 0.0), (10.0, 10.0)),
-        ((10.0, 10.0), (0.0, 10.0)),
-        ((0.0, 10.0), (0.0, 0.0)),
-        ((0.0, 0.0), (10.0, 10.0)),
-        ((10.0, 0.0), (0.0, 10.0)),
-    ];
+/// A line entity and a curve identity for each of `ends`, with the primaries
+/// numbered from 1.
+fn numbered_lines(
+    sketch_id: &SketchId,
+    ends: &[LineEnds],
+) -> (Vec<SketchEntity>, Vec<SketchCurveIdentity>) {
     let entities = ends
         .iter()
         .zip(1u64..)
         .map(|((start, end), primary)| {
             SketchEntity::new(
-                neutral_sketch_curve_id(&sketch_id, primary, 0),
+                neutral_sketch_curve_id(sketch_id, primary, 0),
                 sketch_id.clone(),
                 SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
                     .unwrap(),
             )
         })
+        .collect::<Vec<_>>();
+    let identities = (1u32..)
+        .take(entities.len())
+        .map(|primary| stream_sketch_curve(30 + primary, u64::from(primary), 0))
         .collect();
-    let identities = (1u32..=6)
-        .map(|primary| curve(30 + primary, u64::from(primary), 0))
-        .collect();
-    let sketch = Sketch {
-        id: sketch_id,
-        name: None,
-        visible: None,
-        frame: crate::design::sketches::SketchFrame::new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        origin: None,
-        profiles: Vec::new(),
-        native_ref: None,
-    };
+    (entities, identities)
+}
+
+/// Square 1 with both diagonals: primary ids 1..=4 are the sides and 5, 6 the
+/// diagonals.
+fn x_braced_square() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>) {
+    let sketch_id = neutral_sketch_id(&placement());
+    let (entities, identities) = numbered_lines(
+        &sketch_id,
+        &[
+            ((0.0, 0.0), (10.0, 0.0)),
+            ((10.0, 0.0), (10.0, 10.0)),
+            ((10.0, 10.0), (0.0, 10.0)),
+            ((0.0, 10.0), (0.0, 0.0)),
+            ((0.0, 0.0), (10.0, 10.0)),
+            ((10.0, 0.0), (0.0, 10.0)),
+        ],
+    );
+    let sketch = crate::design::test_support::sketch_of_loops(sketch_id, Vec::new());
     (sketch, entities, identities)
 }
 
-fn loop_selection(
-    record_index: u32,
-    ordinal: u32,
-    primaries: &[u64],
-) -> DesignProfileCurveSelection {
-    let mut selection = DesignProfileCurveSelection {
-        id: format!("stream:profile-{record_index}"),
-        scope_record_index: 7,
-        group_record_index: 9,
-        group_member_ordinal: ordinal,
-        record_index,
-        byte_offset: 100,
-        owner_text: "42".into(),
-        owner_text_offset: 200,
-        sketch_scope_record_index: 7,
-        sketch_scope_offset: 300,
-        scope_sketch_containers: Vec::new(),
-        identity_record_offset: 500,
-        identity_end_offset: 0,
-        lost_reference_records: Vec::new(),
-        groups: vec![
-            crate::records::topology::entity_selection::DesignProfileRegionGroup {
-                region: vec![DesignProfileCurveLoop {
-                    outer: true,
-                    entries: primaries
-                        .iter()
-                        .zip(0u64..)
-                        .map(|(primary, index)| DesignProfileCurveEntry {
-                            primary_id: *primary,
-                            primary_id_offset: 588 + 40 * index,
-                            secondary_id: 0,
-                            entry_fields: [1, 1, 1],
-                            assumed_kind: None,
-                        })
-                        .collect(),
-                }],
-                further: vec![],
-            },
-        ],
-    };
-    selection.identity_end_offset = selection.lists_end().unwrap();
-    selection
-}
-
-fn resolve_with_work(
-    primaries: &[u64],
+/// The regions that one profile group selects through `selections` in the
+/// sketch of `fixture`, with no history.
+fn resolve_selections(
+    fixture: (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>),
+    selections: &[DesignProfileCurveSelection],
     work: &ProfileGeometryWork,
 ) -> Option<crate::design::profiles::ProfileRef> {
-    let (sketch, entities, identities) = x_braced_square();
+    let (sketch, entities, identities) = fixture;
     let group = group();
     let placements = [placement()];
     let sketches = [sketch];
-    let selections = [
-        loop_selection(10, 0, primaries),
-        loop_selection(11, 1, primaries),
-    ];
     let mut resolution =
         planar_resolution(&[], &placements, &identities, &sketches, &entities).path_resolution();
-    resolution.profile_curves = &selections;
+    resolution.profile_curves = selections;
     let scope_histories = HashMap::new();
     crate::test_support::with_decode_context(|ctx| {
         let scoped = ExtrudeProfileResolution {
@@ -126,6 +81,20 @@ fn resolve_with_work(
         super::super::resolve_profile_curve_arrangement_regions(&group, &resolution, scoped)
     })
     .unwrap()
+}
+
+fn resolve_with_work(
+    primaries: &[u64],
+    work: &ProfileGeometryWork,
+) -> Option<crate::design::profiles::ProfileRef> {
+    resolve_selections(
+        x_braced_square(),
+        &[
+            loop_selection(10, 0, primaries, true),
+            loop_selection(11, 1, primaries, true),
+        ],
+        work,
+    )
 }
 
 #[test]
@@ -168,36 +137,24 @@ fn an_unresolved_self_crossing_loop_reports_no_assumption() {
 
 fn square_with_island() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>) {
     let (sketch, _, _) = x_braced_square();
-    let ends = [
-        ((0.0, 0.0), (10.0, 0.0)),
-        ((10.0, 0.0), (10.0, 10.0)),
-        ((10.0, 10.0), (0.0, 10.0)),
-        ((0.0, 10.0), (0.0, 0.0)),
-        ((4.0, 4.0), (6.0, 4.0)),
-        ((6.0, 4.0), (6.0, 6.0)),
-        ((6.0, 6.0), (4.0, 6.0)),
-        ((4.0, 6.0), (4.0, 4.0)),
-    ];
-    let entities = ends
-        .iter()
-        .zip(1u64..)
-        .map(|((start, end), primary)| {
-            SketchEntity::new(
-                neutral_sketch_curve_id(&sketch.id, primary, 0),
-                sketch.id.clone(),
-                SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
-                    .unwrap(),
-            )
-        })
-        .collect();
-    let identities = (1u32..=8)
-        .map(|primary| curve(30 + primary, u64::from(primary), 0))
-        .collect();
+    let (entities, identities) = numbered_lines(
+        &sketch.id,
+        &[
+            ((0.0, 0.0), (10.0, 0.0)),
+            ((10.0, 0.0), (10.0, 10.0)),
+            ((10.0, 10.0), (0.0, 10.0)),
+            ((0.0, 10.0), (0.0, 0.0)),
+            ((4.0, 4.0), (6.0, 4.0)),
+            ((6.0, 4.0), (6.0, 6.0)),
+            ((6.0, 6.0), (4.0, 6.0)),
+            ((4.0, 6.0), (4.0, 4.0)),
+        ],
+    );
     (sketch, entities, identities)
 }
 
 fn holed_selection(record_index: u32, ordinal: u32, hole_flag: u32) -> DesignProfileCurveSelection {
-    let mut selection = loop_selection(record_index, ordinal, &[1, 2, 3, 4]);
+    let mut selection = loop_selection(record_index, ordinal, &[1, 2, 3, 4], true);
     for entry in &mut selection.groups[0].region[0].entries {
         entry.entry_fields = [0, 1, 1];
     }
@@ -230,34 +187,14 @@ fn resolve_holed(
     hole_flag: u32,
     work: &ProfileGeometryWork,
 ) -> Option<crate::design::profiles::ProfileRef> {
-    let (sketch, entities, identities) = square_with_island();
-    let group = group();
-    let placements = [placement()];
-    let sketches = [sketch];
-    let selections = [
-        holed_selection(10, 0, hole_flag),
-        holed_selection(11, 1, hole_flag),
-    ];
-    let mut resolution =
-        planar_resolution(&[], &placements, &identities, &sketches, &entities).path_resolution();
-    resolution.profile_curves = &selections;
-    let scope_histories = HashMap::new();
-    crate::test_support::with_decode_context(|ctx| {
-        let scoped = ExtrudeProfileResolution {
-            entities: &[],
-            spatial_sketches: &[],
-            spatial_entities: &[],
-            histories: &[],
-            scope_histories: &scope_histories,
-            linear_tolerance: 1.0e-7,
-            angular_tolerance: 1.0e-9,
-            profile_work: work,
-            ctx,
-        }
-        .scoped(&[]);
-        super::super::resolve_profile_curve_arrangement_regions(&group, &resolution, scoped)
-    })
-    .unwrap()
+    resolve_selections(
+        square_with_island(),
+        &[
+            holed_selection(10, 0, hole_flag),
+            holed_selection(11, 1, hole_flag),
+        ],
+        work,
+    )
 }
 
 #[test]
@@ -327,7 +264,7 @@ fn line_divided_circle() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>
     sketch.profiles = vec![uses(&square.iter().collect::<Vec<_>>()), uses(&[&circle])];
     let identities = [1u32, 2, 4, 5, 6, 7]
         .into_iter()
-        .map(|primary| curve(30 + primary, u64::from(primary), 0))
+        .map(|primary| stream_sketch_curve(30 + primary, u64::from(primary), 0))
         .collect();
     let mut entities = vec![circle, line];
     entities.extend(square);
@@ -336,7 +273,7 @@ fn line_divided_circle() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>
 
 /// One group: the whole circle, then the halves above and below the line.
 fn divided_circle_selection(record_index: u32, ordinal: u32) -> DesignProfileCurveSelection {
-    let mut selection = loop_selection(record_index, ordinal, &[1]);
+    let mut selection = loop_selection(record_index, ordinal, &[1], true);
     selection.groups[0].region[0].entries[0].entry_fields = [0, 1, 1];
     let entry = |primary, direction| DesignProfileCurveEntry {
         primary_id: primary,
@@ -383,35 +320,13 @@ fn divided_circle_selection(record_index: u32, ordinal: u32) -> DesignProfileCur
 fn a_group_whose_first_region_is_the_union_of_its_further_regions_selects_the_further_regions() {
     let (sketch, entities, identities) = line_divided_circle();
     let line = entities[1].id().clone();
-    let group = group();
-    let placements = [placement()];
-    let sketches = [sketch];
     let selections = [
         divided_circle_selection(10, 0),
         divided_circle_selection(11, 1),
     ];
-    let mut resolution =
-        planar_resolution(&[], &placements, &identities, &sketches, &entities).path_resolution();
-    resolution.profile_curves = &selections;
-    let scope_histories = HashMap::new();
     let work = ProfileGeometryWork::new();
-    let profile = crate::test_support::with_decode_context(|ctx| {
-        let scoped = ExtrudeProfileResolution {
-            entities: &[],
-            spatial_sketches: &[],
-            spatial_entities: &[],
-            histories: &[],
-            scope_histories: &scope_histories,
-            linear_tolerance: 1.0e-7,
-            angular_tolerance: 1.0e-9,
-            profile_work: &work,
-            ctx,
-        }
-        .scoped(&[]);
-        super::super::resolve_profile_curve_arrangement_regions(&group, &resolution, scoped)
-    })
-    .unwrap()
-    .expect("the two halves");
+    let profile = resolve_selections((sketch, entities, identities), &selections, &work)
+        .expect("the two halves");
     let crate::design::profiles::ProfileRef::Planar(
         crate::design::profiles::PlanarProfileRef::SketchRegions { regions, .. },
     ) = profile
@@ -443,7 +358,7 @@ fn a_holed_profile_reports_pruned_crossing_runs_and_obeys_the_assumption_policy(
         sketch.id.clone(),
         SketchGeometry::line(Point2::new(5.0, -3.0), Point2::new(5.0, 2.0)).unwrap(),
     ));
-    identities.push(curve(39, 9, 0));
+    identities.push(stream_sketch_curve(39, 9, 0));
     let group = group();
     let placements = [placement()];
     let sketches = [sketch];
@@ -505,22 +420,7 @@ fn divided_square(extra: &[LineEnds]) -> (Sketch, Vec<SketchEntity>, Vec<SketchC
         ((0.0, 2.0), (4.0, 2.0)),
     ];
     ends.extend_from_slice(extra);
-    let entities = ends
-        .iter()
-        .zip(1u64..)
-        .map(|((start, end), primary)| {
-            SketchEntity::new(
-                neutral_sketch_curve_id(&sketch.id, primary, 0),
-                sketch.id.clone(),
-                SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
-                    .unwrap(),
-            )
-        })
-        .collect::<Vec<_>>();
-    let identities = (1u32..)
-        .take(entities.len())
-        .map(|primary| curve(30 + primary, u64::from(primary), 0))
-        .collect();
+    let (entities, identities) = numbered_lines(&sketch.id, &ends);
     (sketch, entities, identities)
 }
 
@@ -533,7 +433,7 @@ fn union_group_selection(
     first: &[(u64, [u32; 3])],
     further: &[&[(u64, [u32; 3])]],
 ) -> DesignProfileCurveSelection {
-    let mut selection = loop_selection(record_index, ordinal, &[1]);
+    let mut selection = loop_selection(record_index, ordinal, &[1], true);
     let entries = |entries: &[(u64, [u32; 3])]| {
         vec![DesignProfileCurveLoop {
             outer: true,
@@ -603,34 +503,12 @@ fn resolve_divided_square(
     upper.extend(upper_top);
     upper.push((4, [0, 1, 2]));
     let upper = upper.as_slice();
-    let group = group();
-    let placements = [placement()];
-    let sketches = [sketch];
     let selections = [
         union_group_selection(10, 0, &first, &[lower, upper]),
         union_group_selection(11, 1, &first, &[lower, upper]),
     ];
-    let mut resolution =
-        planar_resolution(&[], &placements, &identities, &sketches, &entities).path_resolution();
-    resolution.profile_curves = &selections;
-    let scope_histories = HashMap::new();
     let work = ProfileGeometryWork::new();
-    let profile = crate::test_support::with_decode_context(|ctx| {
-        let scoped = ExtrudeProfileResolution {
-            entities: &[],
-            spatial_sketches: &[],
-            spatial_entities: &[],
-            histories: &[],
-            scope_histories: &scope_histories,
-            linear_tolerance: 1.0e-7,
-            angular_tolerance: 1.0e-9,
-            profile_work: &work,
-            ctx,
-        }
-        .scoped(&[]);
-        super::super::resolve_profile_curve_arrangement_regions(&group, &resolution, scoped)
-    })
-    .unwrap()?;
+    let profile = resolve_selections((sketch, entities, identities), &selections, &work)?;
     let crate::design::profiles::ProfileRef::Planar(
         crate::design::profiles::PlanarProfileRef::SketchRegions { regions, .. },
     ) = profile

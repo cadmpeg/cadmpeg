@@ -18,6 +18,7 @@ use crate::records::topology::entity_selection::{
 };
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::test_support::extrusion::distance;
+use crate::test_support::stream_sketch_curve;
 
 fn group() -> DesignConstructionOperandGroup {
     DesignConstructionOperandGroup::try_from(
@@ -93,26 +94,6 @@ fn placement() -> DesignSketchPlacement {
 
         paired_class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned())
             .unwrap(),
-    }
-}
-
-fn curve(record_index: u32, primary_id: u64, secondary_id: u64) -> SketchCurveIdentity {
-    SketchCurveIdentity {
-        id: format!("stream:curve-{record_index}"),
-        record_index,
-        owner_reference: Some(42),
-        geometry_group: None,
-        class_tag: crate::records::references::DesignClassTag::try_from("450".to_owned()).unwrap(),
-        byte_offset: 0,
-        geometry_offset: 0,
-        entity_genesis: None,
-        primary_id: std::num::NonZeroU64::new(primary_id).unwrap(),
-        secondary_id,
-        geometry: None,
-        planar_z_noise: None,
-        tail_marker: None,
-        construction: None,
-        fixed: None,
     }
 }
 
@@ -258,7 +239,7 @@ fn select_through(
         .iter()
         .enumerate()
         .map(|(i, _)| {
-            curve(
+            stream_sketch_curve(
                 u32::try_from(i + 1).unwrap(),
                 u64::try_from(i + 1).unwrap(),
                 0,
@@ -391,7 +372,7 @@ fn an_absent_boundary_member_keeps_the_selection_native() {
 
 #[test]
 fn several_live_records_for_one_identity_keep_the_selection_native() {
-    assert!(select(|_, curves| curves.push(curve(99, 1, 0)), 2.0).is_none());
+    assert!(select(|_, curves| curves.push(stream_sketch_curve(99, 1, 0)), 2.0).is_none());
 }
 
 #[test]

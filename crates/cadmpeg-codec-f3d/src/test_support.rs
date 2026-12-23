@@ -77,6 +77,93 @@ pub(crate) fn bare_face(id: &str, shell: &str) -> cadmpeg_ir::topology::Face {
     }
 }
 
+/// The occurrence record `record_index` of the stream `stream`, which places
+/// the component record `component_record_index` under `occurrence_guid`.
+pub(crate) fn component_occurrence(
+    stream: &str,
+    record_index: u32,
+    component_record_index: u64,
+    occurrence_guid: &str,
+) -> crate::records::feature::assembly_features::DesignComponentOccurrence {
+    use crate::records::feature::assembly_features::{
+        DesignComponentOccurrence, DesignComponentOccurrenceDraft,
+        DesignComponentOccurrencePlacement,
+    };
+    DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
+        id: format!("{stream}:design-component-occurrence#{record_index}"),
+        class_tag: crate::records::references::DesignClassTag::try_from("339".to_owned()).unwrap(),
+        record_index,
+        byte_offset: u64::from(record_index),
+        component_record_index,
+        component_guid: "2ad641b3-9ea3-4e5f-a4da-926c3faeccae"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        occurrence_guid: crate::records::mesh::DesignRelaxedGuidText::try_from(
+            occurrence_guid.to_owned(),
+        )
+        .unwrap()
+        .into(),
+        placement: DesignComponentOccurrencePlacement::Explicit {
+            ordinal: std::num::NonZeroU32::new(1).unwrap(),
+            transform: [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ]
+            .try_into()
+            .unwrap(),
+        },
+        owner_entity: 6,
+    })
+    .unwrap()
+}
+
+/// A sketch curve identity that holds no geometry and no construction fact.
+pub(crate) fn sketch_curve_identity(
+    id: String,
+    record_index: u32,
+    owner_reference: u32,
+    class_tag: &str,
+    primary_id: u64,
+    secondary_id: u64,
+) -> crate::records::sketch_geometry::SketchCurveIdentity {
+    crate::records::sketch_geometry::SketchCurveIdentity {
+        id,
+        record_index,
+        owner_reference: Some(owner_reference),
+        geometry_group: None,
+        class_tag: class_tag.to_owned().try_into().expect("class tag"),
+        byte_offset: 0,
+        geometry_offset: 0,
+        entity_genesis: None,
+        primary_id: std::num::NonZeroU64::new(primary_id).expect("curve identity"),
+        secondary_id,
+        geometry: None,
+        planar_z_noise: None,
+        tail_marker: None,
+        construction: None,
+        fixed: None,
+    }
+}
+
+/// The curve `stream:curve-{record_index}` of owner 42.
+pub(crate) fn stream_sketch_curve(
+    record_index: u32,
+    primary_id: u64,
+    secondary_id: u64,
+) -> crate::records::sketch_geometry::SketchCurveIdentity {
+    sketch_curve_identity(
+        format!("stream:curve-{record_index}"),
+        record_index,
+        42,
+        "450",
+        primary_id,
+        secondary_id,
+    )
+}
+
 pub(crate) fn with_decode_context<T>(
     f: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
 ) -> T {
@@ -606,4 +693,37 @@ pub(crate) fn assert_pinned_acceptance(bytes: Vec<u8>) {
     F3dCodec
         .decode(&mut std::io::Cursor::new(bytes), &options)
         .expect("a pinned decode accepts the undecoded give-ups");
+}
+
+/// The type-table row that registers `entities` under `type_guid`.
+pub(crate) fn design_type_row(
+    type_guid: &str,
+    version: u32,
+    module: &str,
+    entities: &[u32],
+) -> crate::records::entity_header::SegmentType {
+    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use crate::records::identity::{Located, ReferenceRun};
+    SegmentType::try_new(
+        "f3d:Design/MetaStream.dat:design-type#0".into(),
+        SegmentTypeData {
+            byte_offset: 0,
+            type_guid: type_guid.to_owned().try_into().unwrap(),
+            type_guid_offset: 0,
+            base_type_guid: BaseTypeGuid::Absent,
+            version,
+            version_offset: 0,
+            module: module.to_owned(),
+            entities: ReferenceRun::located(
+                entities
+                    .iter()
+                    .map(|&entity| Located {
+                        value: u64::from(entity),
+                        offset: 0,
+                    })
+                    .collect(),
+            ),
+        },
+    )
+    .unwrap()
 }

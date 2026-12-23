@@ -21,15 +21,14 @@ use crate::design::assembly::operand_keys::OperandKeys;
 use crate::design::parameters::{Owner, Parameter, Value};
 use crate::design_v11::parameters::OwnerPlace;
 use crate::loss::F3dLossCode;
-use crate::records::feature::assembly_features::{
-    DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
-};
+use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::feature::geometric_relationship::{
     DesignGeometricConstraint, DesignGeometricForm, DesignGeometricOperand,
     DesignGeometricRelationship, DesignGeometricSide,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::ReferenceRun;
+use crate::test_support::component_occurrence;
 
 fn param_id(name: &str) -> ParameterId {
     ParameterId::mint(format!("f3d:design:parameter#{name}")).unwrap()
@@ -113,36 +112,6 @@ fn relationship_scope(
     s
 }
 
-fn occurrence_carrier(rec_idx: u32, guid: &str) -> DesignComponentOccurrence {
-    DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
-        id: format!("{STREAM}:design-component-occurrence#{rec_idx}"),
-        class_tag: crate::records::references::DesignClassTag::try_from("339".to_owned()).unwrap(),
-        record_index: rec_idx,
-        byte_offset: u64::from(rec_idx),
-        component_record_index: u64::from(rec_idx + 100),
-        component_guid: "2ad641b3-9ea3-4e5f-a4da-926c3faeccae"
-            .to_owned()
-            .try_into()
-            .unwrap(),
-        occurrence_guid: crate::records::mesh::DesignRelaxedGuidText::try_from(guid.to_owned())
-            .unwrap()
-            .into(),
-        placement: DesignComponentOccurrencePlacement::Explicit {
-            ordinal: std::num::NonZeroU32::new(1).unwrap(),
-            transform: [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ]
-            .try_into()
-            .unwrap(),
-        },
-        owner_entity: 6,
-    })
-    .unwrap()
-}
-
 struct GeometricModel {
     model: Model,
     carriers: Vec<DesignComponentOccurrence>,
@@ -151,8 +120,10 @@ struct GeometricModel {
 impl GeometricModel {
     fn new() -> Self {
         let mut model = Model::new();
-        let occ_a_carrier = occurrence_carrier(30, "a0a0a0a0-1111-4222-8333-000000000001");
-        let occ_b_carrier = occurrence_carrier(50, "b0b0b0b0-1111-4222-8333-000000000002");
+        let occ_a_carrier =
+            component_occurrence(STREAM, 30, 130, "a0a0a0a0-1111-4222-8333-000000000001");
+        let occ_b_carrier =
+            component_occurrence(STREAM, 50, 150, "b0b0b0b0-1111-4222-8333-000000000002");
         model.occurrences[0].native_ref =
             cadmpeg_ir::native::native_record_id(occ_a_carrier.id.clone());
         model.occurrences[1].native_ref =

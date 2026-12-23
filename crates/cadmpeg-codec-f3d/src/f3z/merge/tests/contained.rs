@@ -901,6 +901,17 @@ fn conflicting_contained_carriers_keep_the_child_and_place_the_insertion() {
     );
 }
 
+/// Adds a copy of occurrence `source` as `id`, with its own definition and the
+/// parent of `source`.
+fn repeat_occurrence(ir: &mut cadmpeg_ir::CadIr, parents: &mut Parents, source: usize, id: &str) {
+    let mut repeated = ir.model.occurrences[source].clone();
+    repeated.id = OccurrenceId::mint(id).unwrap();
+    repeated.prototype =
+        cadmpeg_ir::ids::ProductDefinitionId::mint(format!("{}/definition", repeated.id)).unwrap();
+    parents.push((repeated.id.as_str().to_owned(), parents[source].1.clone()));
+    ir.model.occurrences.push(repeated);
+}
+
 #[test]
 fn repeated_contained_design_records_keep_an_ambiguous_target_native() {
     let (ir, losses, _) = placed_reference_edit(
@@ -910,15 +921,12 @@ fn repeated_contained_design_records_keep_an_ambiguous_target_native() {
         ),
         10.0,
         |ir, parents| {
-            let mut repeated = ir.model.occurrences[5].clone();
-            repeated.id =
-                OccurrenceId::mint("f3d:role/occurrence-0@model:occurrence#repeated-child")
-                    .unwrap();
-            repeated.prototype =
-                cadmpeg_ir::ids::ProductDefinitionId::mint(format!("{}/definition", repeated.id))
-                    .unwrap();
-            parents.push((repeated.id.as_str().to_owned(), parents[5].1.clone()));
-            ir.model.occurrences.push(repeated);
+            repeat_occurrence(
+                ir,
+                parents,
+                5,
+                "f3d:role/occurrence-0@model:occurrence#repeated-child",
+            );
         },
     );
     assert!((ir.model.occurrences[5].transform.unwrap().rows()[0][3] - 30.0).abs() < 1e-9);
@@ -941,13 +949,7 @@ fn repeated_insertions_require_a_unique_owner_qualified_component_path() {
         ),
         10.0,
         |ir, parents| {
-            let mut repeated = ir.model.occurrences[3].clone();
-            repeated.id = OccurrenceId::mint("f3d:model:occurrence#repeated-insertion").unwrap();
-            repeated.prototype =
-                cadmpeg_ir::ids::ProductDefinitionId::mint(format!("{}/definition", repeated.id))
-                    .unwrap();
-            parents.push((repeated.id.as_str().to_owned(), parents[3].1.clone()));
-            ir.model.occurrences.push(repeated);
+            repeat_occurrence(ir, parents, 3, "f3d:model:occurrence#repeated-insertion");
         },
     );
     assert!((ir.model.occurrences[3].transform.unwrap().rows()[0][3] - 10.0).abs() < 1e-9);
