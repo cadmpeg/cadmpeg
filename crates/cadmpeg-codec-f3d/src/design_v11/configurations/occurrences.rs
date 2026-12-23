@@ -12,30 +12,49 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::Design;
-use cadmpeg_ir::ids::OccurrenceId;
+use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::F3dLossCode;
+use crate::records::feature::assembly_features::DesignDerivedInstanceConstruction;
+use crate::records::feature::scope::DesignParameterScope;
+
+/// A feature that places an occurrence.
+struct Creator<'a> {
+    feature: &'a FeatureId,
+    /// Its base suppression.
+    suppressed: bool,
+    /// Its position in the features of the design.
+    position: usize,
+    /// It copies an occurrence of the component, so the suppression of an
+    /// earlier item can suppress it.
+    copies: bool,
+}
+
+impl Creator<'_> {
+    fn cell(&self, features: &BTreeMap<FeatureId, FeatureStateOverride>) -> Option<bool> {
+        features
+            .get(self.feature)
+            .and_then(|state| state.suppressed)
+    }
+}
 
 /// The features that place one occurrence, with its base state.
 struct Placement<'a> {
+    prototype: &'a ProductDefinitionId,
     suppressed: bool,
     /// Whether it is assumed that the suppression of one of the features
     /// takes the occurrence out of the product.
     assumed: bool,
-    /// Each feature with its base suppression.
-    by: Vec<(&'a FeatureId, bool)>,
+    by: Vec<Creator<'a>>,
 }
 
 impl Placement<'_> {
     fn state(&self, features: &BTreeMap<FeatureId, FeatureStateOverride>) -> bool {
-        self.by.iter().all(|(feature, base)| {
-            features
-                .get(*feature)
-                .and_then(|state| state.suppressed)
-                .unwrap_or(*base)
-        })
+        self.by
+            .iter()
+            .all(|creator| creator.cell(features).unwrap_or(creator.suppressed))
     }
 
     /// Whether the base state of the occurrence is that of its features.
@@ -51,22 +70,28 @@ impl<'a> Placements<'a> {
     pub(super) fn new(features: &'a [Feature], occurrences: &'a [Occurrence]) -> Self {
         let base = occurrences
             .iter()
-            .map(|occurrence| (&occurrence.id, occurrence.suppressed == Some(true)))
+            .map(|occurrence| (&occurrence.id, occurrence))
             .collect::<BTreeMap<_, _>>();
         let mut placements = BTreeMap::new();
-        for feature in features {
-            let (placed, assumed) = placed(&feature.definition.operation);
+        for (position, feature) in features.iter().enumerate() {
+            let (placed, assumed, copies) = placed(&feature.definition.operation);
             for id in placed {
-                let Some(suppressed) = base.get(id) else {
+                let Some(occurrence) = base.get(id) else {
                     continue;
                 };
                 let placement = placements.entry(id).or_insert_with(|| Placement {
-                    suppressed: *suppressed,
+                    prototype: &occurrence.prototype,
+                    suppressed: occurrence.suppressed == Some(true),
                     assumed: false,
                     by: Vec::new(),
                 });
                 placement.assumed |= assumed;
-                placement.by.push((&feature.id, suppressed_base(feature)));
+                placement.by.push(Creator {
+                    feature: &feature.id,
+                    suppressed: suppressed_base(feature),
+                    position,
+                    copies,
+                });
             }
         }
         Self(placements)
@@ -97,17 +122,75 @@ impl<'a> Placements<'a> {
             .collect()
     }
 
+    /// The occurrences that can change with another occurrence of their
+    /// component: a feature of the other one takes in `features` another state
+    /// than its base state, which both share, and a feature that copies the
+    /// component has no state there. `ordered` asks that the copying feature
+    /// is the later one.
+    fn dependents(
+        &self,
+        features: &BTreeMap<FeatureId, FeatureStateOverride>,
+        ordered: bool,
+    ) -> BTreeSet<&'a OccurrenceId> {
+        let mut changed = BTreeMap::<_, Vec<_>>::new();
+        for (id, placement) in &self.0 {
+            for creator in &placement.by {
+                if creator
+                    .cell(features)
+                    .is_some_and(|cell| cell != creator.suppressed)
+                {
+                    changed
+                        .entry((placement.prototype, creator.suppressed))
+                        .or_default()
+                        .push((*id, creator.position));
+                }
+            }
+        }
+        self.0
+            .iter()
+            .filter(|(_, placement)| {
+                placement.agrees() && placement.state(features) == placement.suppressed
+            })
+            .filter(|(id, placement)| {
+                changed
+                    .get(&(placement.prototype, placement.suppressed))
+                    .is_some_and(|sources| {
+                        placement.by.iter().any(|creator| {
+                            creator.copies
+                                && creator.cell(features).is_none()
+                                && sources.iter().any(|(source, position)| {
+                                    source != *id && (!ordered || *position < creator.position)
+                                })
+                        })
+                    })
+            })
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
     /// Whether each occurrence state of `overrides` follows from its feature
-    /// states.
+    /// states, or states as present an occurrence that can change with them.
     pub(super) fn follow(&self, overrides: &Overrides) -> bool {
         if overrides.occurrences.is_empty() {
             return true;
         }
-        let states = self.states(&overrides.features);
+        let mut states = self.states(&overrides.features);
+        for id in self.dependents(&overrides.features, false) {
+            if self.0.get(id).is_some_and(|placement| placement.suppressed) {
+                states.insert(id.clone(), present());
+            }
+        }
         overrides
             .occurrences
             .iter()
             .all(|(id, state)| states.get(id) == Some(state))
+    }
+}
+
+fn present() -> OccurrenceOverride {
+    OccurrenceOverride {
+        suppressed: Some(false),
+        ..OccurrenceOverride::default()
     }
 }
 
@@ -122,10 +205,11 @@ fn item_kind(settings: &NativeOptions) -> Option<&str> {
     }
 }
 
-/// The occurrences that `operation` creates, and whether it is assumed that
-/// its suppression takes them out of the product. A `CutPaste` moves an
+/// The occurrences that `operation` creates, whether it is assumed that its
+/// suppression takes them out of the product, and whether it copies an
+/// occurrence. A `CutPaste` moves an
 /// occurrence that another feature creates.
-fn placed(operation: &FeatureOperation) -> (Vec<&OccurrenceId>, bool) {
+fn placed(operation: &FeatureOperation) -> (Vec<&OccurrenceId>, bool, bool) {
     let (occurrences, settings) = match operation {
         FeatureOperation::Place(place) => (vec![&place.occurrence], &place.source_settings),
         FeatureOperation::PlaceSet(set) => (set.occurrences.iter().collect(), &set.source_settings),
@@ -136,13 +220,18 @@ fn placed(operation: &FeatureOperation) -> (Vec<&OccurrenceId>, bool) {
                     .flat_map(|instance| &instance.occurrences)
                     .collect(),
                 true,
+                true,
             );
         }
-        _ => return (Vec::new(), false),
+        _ => return (Vec::new(), false, false),
     };
     match item_kind(settings) {
-        Some("CutPaste") => (Vec::new(), false),
-        kind => (occurrences, kind == Some("Component Insert")),
+        Some("CutPaste") => (Vec::new(), false, false),
+        kind => (
+            occurrences,
+            kind == Some("Component Insert"),
+            matches!(kind, Some("CopyPaste" | "DerivedInstance")),
+        ),
     }
 }
 
@@ -168,10 +257,13 @@ fn open(operation: &FeatureOperation) -> bool {
 
 /// State in each configuration that is not active the suppression of the
 /// occurrences whose state its features change. A loss names the states that
-/// the features leave open.
+/// the features leave open. The scopes `scopes` tell the copies that store
+/// no placement, whose occurrences are suppressed whatever their feature
+/// states.
 pub(in crate::design_v11) fn state(
     design: &mut Design,
     occurrences: &[Occurrence],
+    scopes: &[DesignParameterScope],
     losses: &mut Vec<LossNote>,
 ) {
     if design.configurations.is_empty() {
@@ -183,7 +275,23 @@ pub(in crate::design_v11) fn state(
         .iter()
         .filter_map(|scope| scope.active_configuration.as_ref())
         .collect::<BTreeSet<_>>();
+    let unplaced = scopes
+        .iter()
+        .filter(|scope| {
+            scope
+                .derived_instance_construction()
+                .is_some_and(DesignDerivedInstanceConstruction::places_no_source)
+        })
+        .map(crate::record_ids::neutral_feature_id)
+        .collect::<BTreeSet<_>>();
+    let is_unplaced = |placement: &Placement<'_>| {
+        placement
+            .by
+            .iter()
+            .any(|creator| unplaced.contains(creator.feature))
+    };
     let mut assumed = 0_usize;
+    let mut dependent = Vec::new();
     let mut unnamed = Vec::new();
     let mut alone = BTreeSet::new();
     for configuration in &mut design.configurations {
@@ -222,12 +330,24 @@ pub(in crate::design_v11) fn state(
                     .map(|occurrence| occurrence.id.as_str()),
             );
         }
+        for id in placements.dependents(&configuration.overrides.features, true) {
+            let Some(placement) = placements.0.get(id).filter(|held| !is_unplaced(held)) else {
+                continue;
+            };
+            dependent.push(format!("{id} in {}", configuration.id));
+            if placement.suppressed {
+                configuration
+                    .overrides
+                    .occurrences
+                    .insert(id.clone(), present());
+            }
+        }
         configuration.overrides.occurrences.extend(states);
     }
     let differing = placements
         .0
         .iter()
-        .filter(|(_, placement)| !placement.agrees())
+        .filter(|(_, placement)| !placement.agrees() && !is_unplaced(placement))
         .map(|(id, _)| id.as_str())
         .collect::<Vec<_>>();
     if assumed != 0 {
@@ -245,6 +365,11 @@ pub(in crate::design_v11) fn state(
             unnamed.len(),
             "configuration cell(s) change the suppression of a feature that does not name each occurrence that it creates; an occurrence that is not named keeps its state of the active configuration",
             unnamed.join("; "),
+        ),
+        (
+            dependent.len(),
+            "occurrence(s) are stated as present in a configuration whose row changes an earlier item of the same component and has no cell for the item that copies it; that item can take the suppression of the earlier one",
+            dependent.join("; "),
         ),
         (
             alone.len(),

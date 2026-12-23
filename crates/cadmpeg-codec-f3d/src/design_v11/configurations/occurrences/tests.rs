@@ -87,6 +87,16 @@ fn stated(
     occurrences: &[Occurrence],
     cells: &[(&Feature, bool)],
 ) -> (Vec<(OccurrenceId, Option<bool>)>, usize) {
+    stated_beside(&[], features, occurrences, cells)
+}
+
+/// [`stated`] beside the parameter scopes `scopes`.
+fn stated_beside(
+    scopes: &[DesignParameterScope],
+    features: Vec<Feature>,
+    occurrences: &[Occurrence],
+    cells: &[(&Feature, bool)],
+) -> (Vec<(OccurrenceId, Option<bool>)>, usize) {
     let active = configuration("active", &[]);
     let mut design = Design {
         scopes: vec![DesignScope {
@@ -104,7 +114,7 @@ fn stated(
         ..Design::default()
     };
     let mut losses = Vec::new();
-    state(&mut design, occurrences, &mut losses);
+    state(&mut design, occurrences, scopes, &mut losses);
     let code = F3dLossCode::FeatureOccurrenceSuppressionAssumed.kind();
     assert!(losses.iter().all(|loss| loss.code == code), "{losses:?}");
     assert_eq!(design.configurations[0].overrides, Overrides::default());
@@ -206,4 +216,76 @@ fn a_state_that_the_features_leave_open_is_charged() {
         stated(vec![paste.clone()], &[copy], &[(&paste, false)]),
         (Vec::new(), 1)
     );
+}
+
+/// The paste follows the insert in the active row, and the row has a cell for
+/// the insert alone.
+#[test]
+fn a_copy_without_a_cell_stays_present_with_a_loss_where_its_source_changes() {
+    for active in [true, false] {
+        let part = occurrence("part", active.then_some(true));
+        let copy = occurrence("copy", active.then_some(true));
+        let insert = feature("insert", active, places("DerivedInstance", &part));
+        let paste = feature("paste", active, places("CopyPaste", &copy));
+        let occurrences = [part, copy];
+        let [part, copy] = [&occurrences[0].id, &occurrences[1].id];
+        let mut expected = vec![(part.clone(), Some(!active))];
+        if active {
+            expected.insert(0, (copy.clone(), Some(false)));
+        }
+        let features = vec![insert.clone(), paste.clone()];
+        assert_eq!(
+            stated(features.clone(), &occurrences, &[(&insert, !active)]),
+            (expected, 1)
+        );
+        // The earlier item does not depend on the paste.
+        assert_eq!(
+            stated(features.clone(), &occurrences, &[(&paste, !active)]),
+            (vec![(copy.clone(), Some(!active))], 0)
+        );
+        let both = [(&insert, !active), (&paste, active)];
+        assert_eq!(
+            stated(features, &occurrences, &both),
+            (vec![(part.clone(), Some(!active))], 0)
+        );
+    }
+}
+
+/// A mirror whose source is removed stores no placement, and its copy is out
+/// of the product while its feature is active.
+#[test]
+fn a_copy_that_stores_no_placement_is_not_charged() {
+    use crate::records::feature::assembly_features::{
+        DesignDerivedInstancePlacement, DesignDerivedInstanceReference,
+    };
+    use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+    let mut scope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#30",
+        DesignFeatureKind::DerivedInstance,
+        30,
+    );
+    if let DesignScopePayloadMut::DerivedInstance(slot) = scope.payload_mut() {
+        *slot = Some(DesignDerivedInstanceConstruction {
+            reference: DesignDerivedInstanceReference::plain(1),
+            placements: Vec::new(),
+            auxiliary_pairs: Vec::new(),
+            repeated_references: Vec::new(),
+            primary_reference: DesignDerivedInstanceReference::plain(2),
+            context_placement: DesignDerivedInstancePlacement::Identity { flag_offset: 233 },
+            trailer_guid: "12345678-1234-4234-8234-123456789abc"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            sources: Vec::new(),
+        });
+    }
+    let copy = occurrence("copy", Some(true));
+    let mut mirror = feature("mirror", false, places("DerivedInstance", &copy));
+    mirror.id = crate::record_ids::neutral_feature_id(&scope);
+    let occurrences = [copy];
+    assert_eq!(
+        stated_beside(&[scope], vec![mirror.clone()], &occurrences, &[]),
+        (Vec::new(), 0)
+    );
+    assert_eq!(stated(vec![mirror], &occurrences, &[]), (Vec::new(), 1));
 }
