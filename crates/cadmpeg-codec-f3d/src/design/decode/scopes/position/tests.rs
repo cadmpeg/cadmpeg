@@ -805,15 +805,22 @@ fn a_budget_that_refuses_the_rows_leaves_the_position_unread_and_the_decode_runn
         let (bytes, _) = record.bytes();
         let types = std::collections::HashMap::from([(500, (TYPE_GUID, version))]);
         let scope = admit(&bytes).unwrap();
-        assert_eq!(read(&bytes, &scope, &types).unwrap().rows.len(), 4096);
         let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+        crate::test_support::with_decode_context(|ctx| {
+            let available = ctx.retained_bytes_available();
+            let read = decode(ctx, &bytes, &records, &scope, &types, None).unwrap();
+            assert_eq!(read.unwrap().rows.len(), 4096);
+            assert!(ctx.retained_bytes_available() < available);
+        });
         let mut policy = cadmpeg_core::decode::DecodePolicy::service();
         policy.limits.max_retained_bytes = 64 * 1024;
         crate::test_support::with_decode_policy(&policy, |ctx| {
+            let available = ctx.retained_bytes_available();
             assert!(decode(ctx, &bytes, &records, &scope, &types, None)
                 .unwrap()
                 .is_none());
             assert!(ctx.resource_refusal().is_none());
+            assert_eq!(ctx.retained_bytes_available(), available);
         });
     }
 }
@@ -834,23 +841,22 @@ fn a_version_four_position_keeps_its_fixed_row_when_a_budget_refuses_its_joint_l
     let types = std::collections::HashMap::from([(500, (TYPE_GUID, 4))]);
     let scope = admit(&bytes).unwrap();
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let mut prefixes = std::collections::BTreeSet::new();
+    let mut readings = Vec::new();
     for limit in (0..8192).step_by(8) {
         let mut policy = cadmpeg_core::decode::DecodePolicy::service();
         policy.limits.max_retained_bytes = limit;
         crate::test_support::with_decode_policy(&policy, |ctx| {
             let read = decode(ctx, &bytes, &records, &scope, &types, None).unwrap();
             assert!(ctx.resource_refusal().is_none());
-            prefixes.insert(read.map(|positions| {
+            readings.push(read.map(|positions| {
                 assert_eq!(positions.rows[0].target.value, 700);
                 positions.prefix.is_some()
             }));
         });
     }
-    assert_eq!(
-        prefixes.into_iter().collect::<Vec<_>>(),
-        [None, Some(false), Some(true)]
-    );
+    // A larger budget never reads less.
+    readings.dedup();
+    assert_eq!(readings, [None, Some(false), Some(true)]);
 }
 
 #[test]
