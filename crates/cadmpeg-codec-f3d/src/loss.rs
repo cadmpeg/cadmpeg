@@ -725,7 +725,7 @@ pub(crate) enum F3dLossCode {
     FaceAppearanceUnresolved,
     /// Bodies do not state an appearance whose visual token their records store.
     BodyAppearanceUnread,
-    /// The physical material of a body that a snapshot body map joins is no decoded material.
+    /// No single decoded material is the physical material of a body that a snapshot body map joins.
     BodyPhysicalMaterialUnresolved,
     /// Body-presentation records of a type version without a settled meaning are read as the others.
     BodyPresentationVersionAssumed,
@@ -4632,6 +4632,7 @@ mod tests {
                 "material.face-appearance-ambiguous",
                 "material.face-appearance-unresolved",
                 "material.body-appearance-unread",
+                "material.body-physical-material-unresolved",
                 "material.body-presentation-version-assumed",
                 "material.body-appearance-owner-assumed",
                 "parameter.expression-unbound",

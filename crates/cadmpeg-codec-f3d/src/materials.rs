@@ -1078,18 +1078,22 @@ pub(crate) fn bind_with_body_bindings<'a>(
     } = assets;
     let mut index = AppearanceIndex::new(&appearances);
     let mut shared_presets = 0_usize;
+    let mut undecoded = BTreeSet::new();
     for assignment in assignments {
         let by_token = index.token(&appearances, &assignment.visual_guid);
         if !matches!(by_token, Selection::Absent) {
             continue;
         }
+        let id = crate::ids::appearance_id(assignment.visual_guid.identity_key());
         match index.assignment(&appearances, assignment) {
             Selection::One(_) | Selection::Assumed(_) => continue,
             Selection::Several => shared_presets += 1,
-            Selection::Absent => {}
+            Selection::Absent => {
+                undecoded.insert(id.clone());
+            }
         }
         appearances.push(Appearance {
-            id: crate::ids::appearance_id(assignment.visual_guid.identity_key()),
+            id,
             name: (assignment
                 .visual_preset
                 .as_ref()
@@ -1289,6 +1293,12 @@ pub(crate) fn bind_with_body_bindings<'a>(
     let mut versions = 0_usize;
     let mut owners = 0_usize;
     let mut assumed_tokens = 0_usize;
+    let mut unread_assignments = 0_usize;
+    let snapshot_bodies = body_bindings
+        .iter()
+        .filter(|binding| binding.of_snapshot_map())
+        .filter_map(|binding| binding.body.as_ref())
+        .collect::<BTreeSet<_>>();
     stored_appearances.retain(|body| !selections.several.contains(body));
     for binding in &bindings {
         if let AppearanceTarget::Body(body) = &binding.target.entity {
@@ -1297,7 +1307,15 @@ pub(crate) fn bind_with_body_bindings<'a>(
             versions += usize::from(version_assumed.contains(&shown));
             owners += usize::from(owner_assumed.contains(&shown));
             assumed_tokens += usize::from(selections.assumed.contains(&shown));
+            unread_assignments += usize::from(
+                snapshot_bodies.contains(body) && undecoded.contains(&binding.appearance),
+            );
         }
+    }
+    if unread_assignments != 0 {
+        losses.push(F3dLossCode::BodyAppearanceUnread.note(format!(
+            "{unread_assignments} body or bodies of a snapshot body map have a material assignment whose visual token no decoded appearance has; each keeps an appearance that states the token only."
+        )));
     }
     if assumed_tokens != 0 {
         losses.push(F3dLossCode::VisualTokenAssumed.note(format!(
@@ -3173,7 +3191,7 @@ fn resolve_body_physical_materials(
             let Some(phys_def) = phys_def else {
                 if binding.is_some_and(DesignBodyBinding::of_snapshot_map) {
                     losses.push(F3dLossCode::BodyPhysicalMaterialUnresolved.note(format!(
-                        "Body-presentation owner {owner_id} (ASM body key {}) names the physical material {}, which is no decoded material; its physical material and density stay unbound.",
+                        "Body-presentation owner {owner_id} (ASM body key {}) names the physical material {}, which no single decoded material is; its physical material and density stay unbound.",
                         map_pair.asm_key, material.physical_token
                     )));
                 }
