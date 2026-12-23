@@ -20,6 +20,8 @@ pub(crate) mod e5;
 pub(crate) mod freeform;
 mod knot_lane;
 pub(crate) mod named_carrier;
+pub(crate) mod object_frames;
+mod spline_record;
 pub(crate) mod standard;
 pub(crate) mod stored_elements;
 pub(crate) mod zero_entity;

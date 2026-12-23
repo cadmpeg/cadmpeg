@@ -3869,7 +3869,7 @@ fn standard_object_evidence(
         let stored_pcurves = if requested_pcurves.is_empty() {
             Vec::new()
         } else {
-            crate::families::a5a8::records::object_stream_pcurves(stream)
+            crate::families::a5a8::records::object_stream_pcurves(stream, frames.iter().copied())
         };
         for pcurve in stored_pcurves
             .into_iter()
