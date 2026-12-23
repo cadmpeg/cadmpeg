@@ -689,7 +689,7 @@ fn equal_content_covers_each_stated_value_and_no_texture_identifier() {
     }));
     assert!(!changed(&|second| {
         second.properties.insert(
-            "surface_roughness".to_owned().try_into().unwrap(),
+            cadmpeg_core::text::NonBlankString::new("surface_roughness").unwrap(),
             0.5_f64.try_into().unwrap(),
         );
     }));
