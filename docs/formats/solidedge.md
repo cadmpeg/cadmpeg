@@ -3132,6 +3132,7 @@ these object identifiers after the end of its function name:
 | Bytes after the name | Object |
 | ---: | --- |
 | 68 | the `CLSID_JProfile` open profile (§5.3) |
+| 96 | `Double Value Object` sheet thickness |
 | 124 | `Double Value Object` thickness side |
 | 152 | `Double Value Object` extent kind, `13` for a finite extent (§6.2) |
 | 180 | `Double Value Object` projection side |
@@ -3144,12 +3145,8 @@ flange against the profile normal, `2` along it, and `3` to both sides of the
 profile plane. The extent distance is the distance from the profile plane for
 a one-sided extent and the total extent for the symmetric extent `3`.
 
-The thickness side at offset 124 is `1` or `2`. It selects the side of the
-open profile on which the sheet thickness lies: value `2` places the
-thickness on the other side of the profile from value `1`. The thickness side
-and the projection side are independent: each of the four combinations of
-thickness side `1` or `2` with projection side `1` or `2` is stored, and
-projection side `3` is stored with either thickness side.
+The thickness side at offset 124 is `1` or `2`. It selects the side of the open
+profile on which the thickness lies.
 
 The decoder resolves the stored profile identifier to a sketch owned by the
 feature or to a listed standalone sketch. It states a readable profile, inside
@@ -3157,7 +3154,33 @@ bend radius and finite extent as a typed contour flange. The extent amount is
 always positive. Projection side `1` puts it at the start of the span, against
 the profile normal, side `2` at the end, along the normal, and side `3` gives a
 symmetric total amount.
-The stored scalar fields also remain native options. Thickness side, neutral
+
+The decoder states a one-sided thickness, with the side relative to the
+direction of the first curve of the sketch. The value is the sheet thickness at
+offset 96.
+
+The decoder assumes that the member list of the profile (§5.1) gives the
+direction of a walk along the open chain of lines and arcs, and that value `1`
+is the left of the walk, with the profile normal towards the viewer, and value
+`2` the right (DR-4247). It assumes that the projection side does not change the
+thickness side. The start of the walk is read in this way:
+
+- The walk starts at the free end of the first listed member and goes towards
+  the other members.
+- When the profile has one member, the walk follows its stored direction.
+- When the first listed member has a neighbour at each end, the walk goes
+  towards the neighbour that is listed first.
+
+The decoder charges `sheet-metal.contour-thickness-assumed` for each stated
+thickness side. It charges the code also when the slot at offset 96 does not
+read and the value is the thickness of the sheet-metal rule (§15.1). Without a
+rule, the value stays unstated with `sheet-metal.contour-flange-unread`.
+
+A closed or branched profile, separate chains, an unread member or a curve that
+is not a line or an arc leaves the side unstated with
+`sheet-metal.contour-flange-unread`.
+
+The stored scalar fields also remain native options. Neutral
 factor, relief and width semantics remain incomplete and retain
 `sheet-metal.contour-flange-unread`. A field that does not read adds the same
 loss code and names the field.
