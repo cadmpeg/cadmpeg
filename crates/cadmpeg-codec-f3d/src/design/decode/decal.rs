@@ -411,8 +411,13 @@ fn parse_decal_placement_record(
             .filter(|(placement, _)| placement.admit(u64::MAX).is_ok())
         },
     );
-    let frame = frames.next()?;
-    frames.next().is_none().then_some(frame)
+    let (first, end) = frames.next()?;
+    let same_frame = |(other, other_end): (DesignDecalPlacement, usize)| {
+        other_end == end
+            && (other.normal, other.origin, &other.image_name)
+                == (first.normal, first.origin, &first.image_name)
+    };
+    frames.all(same_frame).then_some((first, end))
 }
 
 fn parse_decal_asset_record(
@@ -685,6 +690,28 @@ pub(crate) mod tests {
         }
     }
 
+    /// With the scope index 257, the f32 value `1.0` and the two low bytes of the
+    /// index also read as a zero byte, a f32 value, and a reference to record 1.
+    #[test]
+    fn a_placement_record_that_two_layouts_close_keeps_its_one_frame() {
+        let mut placement = placement_record(false, 0, [0, 1, 4]);
+        let scope_at = 36 + 3 * 8 + 4 + 24 + 3 + 11 + 16 + 4;
+        assert_eq!(placement[scope_at..scope_at + 5], [1, 21, 0, 0, 0]);
+        placement[scope_at + 1..scope_at + 3].fill(1);
+        let image = placed_image(0x01, &placement).expect("Decal image");
+        assert!(image.placement_layout_is_assumed());
+        let placement = image.placement.expect("placement frame");
+        assert_eq!(
+            [
+                placement.scalar_separator,
+                placement.reference_separator,
+                placement.normal_gap
+            ],
+            [0, 1, 4]
+        );
+        assert_eq!(placement.origin, [1.0, 2.0, 0.0]);
+    }
+
     #[test]
     fn typed_decal_placement_record_requires_its_reference_type_guids() {
         let base = placement_record(true, 0, [0, 0, 4]);
@@ -726,6 +753,12 @@ pub(crate) mod tests {
         cases.push(("index run short of the image-asset record", indices));
         cases.push(("gap of three bytes", placement_record(false, 0, [1, 0, 3])));
         cases.push(("gap of six bytes", placement_record(false, 0, [1, 0, 6])));
+        for separator in [0, 1] {
+            cases.push((
+                "gap of five bytes and no zero byte before the f32 value",
+                placement_record(false, 0, [0, separator, 5]),
+            ));
+        }
         cases.push((
             "separator of two bytes",
             placement_record(false, 0, [1, 2, 4]),

@@ -82,7 +82,7 @@ impl DesignDecalPlacement {
         ]
     }
 
-    /// Whether type version `7` stores this layout with references of this form.
+    /// Whether the specification states this layout with references of this form.
     fn has_stated_layout(&self, typed: bool) -> bool {
         !typed && self.layout() == [1, 1, 4]
     }
@@ -374,7 +374,7 @@ impl DesignDecalImage {
     pub(crate) fn scope_byte_offset(&self) -> u64 {
         self.scope.offset
     }
-    /// Whether the placement record has another layout than type version `7`.
+    /// Whether the placement record has another layout than the specification states.
     pub(crate) fn placement_layout_is_assumed(&self) -> bool {
         self.placement
             .as_ref()

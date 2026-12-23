@@ -156,7 +156,7 @@ fn place(
     if layout_is_assumed {
         source.assume(
             F3dLossCode::DecalPlacementLayoutAssumed,
-            "the frame is read at the one position that closes the placement record (DR-484)",
+            "the frame is read in the first known layout that closes the placement record (DR-484)",
         );
     }
     if !stored.normal_is_parallel_to_axes() {

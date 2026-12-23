@@ -196,6 +196,16 @@ fn decal_image_wire_admits_a_placement_frame_before_the_asset_record() {
             "{field}"
         );
     }
+    for separator in [0, 1] {
+        let mut refused = value.clone();
+        refused["placement"]["scalar_separator"] = cadmpeg_core::json!(0);
+        refused["placement"]["reference_separator"] = cadmpeg_core::json!(separator);
+        refused["placement"]["normal_gap"] = cadmpeg_core::json!(5);
+        assert!(
+            json::from_value::<crate::records::decal::DesignDecalImage>(refused).is_err(),
+            "{separator}"
+        );
+    }
     let mut null = value;
     null["placement"] = serde_json::Value::Null;
     assert!(json::from_value::<crate::records::decal::DesignDecalImage>(null).is_err());

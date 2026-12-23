@@ -1005,14 +1005,14 @@ name = "leading_reference"
 offset = 21
 type = "bytes[51]"
 source = "spec"
-anchor = "Type version `5` stores each reference of the record as a 51-byte typed local reference"
+anchor = "a 51-byte typed local reference occurs at offset 21 and the vertex count at offset 72"
 
 [[record.field]]
 name = "vertex_count"
 offset = 72
 type = "u32"
 source = "spec"
-anchor = "or at offset 72 after a typed reference"
+anchor = "a 51-byte typed local reference occurs at offset 21 and the vertex count at offset 72"
 
 
 [[record]]
