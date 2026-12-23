@@ -159,6 +159,59 @@ fn a_face_token_that_several_appearances_have_takes_one_or_charges_a_loss() {
     }
 }
 
+/// Two entries of one face GUID whose tokens differ in letter case alone are
+/// two candidates when they select two appearances.
+#[test]
+fn face_tokens_in_two_letter_cases_are_two_candidates_when_they_select_two_appearances() {
+    use crate::loss::F3dLossCode::{self, FaceAppearanceAmbiguous, VisualTokenAssumed};
+
+    let lower = "abcdef01-2222-3333-4444-555555555555";
+    let upper = "ABCDEF01-2222-3333-4444-555555555555";
+    for (second_token, entries, expected, code) in [
+        (
+            Some(upper),
+            [lower, upper],
+            None,
+            Some(FaceAppearanceAmbiguous),
+        ),
+        (
+            Some(upper),
+            [upper, lower],
+            None,
+            Some(FaceAppearanceAmbiguous),
+        ),
+        (
+            Some(upper),
+            [upper, upper],
+            Some(1),
+            Some(VisualTokenAssumed),
+        ),
+        (None, [lower, upper], Some(0), None),
+        (None, [upper, lower], Some(0), None),
+    ] {
+        let mut ir = model();
+        ir.model.appearances[0].visual_guid = Some(lower.into());
+        ir.model.appearances[1].visual_guid = second_token.map(Into::into);
+        ir.model.appearances[1].base_color = Color::new(0.5, 0.5, 0.5, 1.0);
+        let losses = super::super::resolve_face_appearance_bindings(
+            &mut ir,
+            &entries.map(|token| assignment(FACE_GUID, token)),
+        )
+        .expect("the entries are admitted");
+        let codes = losses.iter().map(|loss| &loss.code);
+        let wanted = code.map(F3dLossCode::kind);
+        assert_eq!(
+            codes.collect::<Vec<_>>(),
+            wanted.iter().collect::<Vec<_>>(),
+            "{entries:?}"
+        );
+        let bound = ir.model.appearance_bindings.iter();
+        let bound = bound.map(|binding| &binding.appearance).collect::<Vec<_>>();
+        let expected = expected.map(|index: usize| &ir.model.appearances[index].id);
+        assert_eq!(bound, expected.into_iter().collect::<Vec<_>>());
+    }
+}
+
 fn synthetic_body_presentation_payloads(entity: u64, body_name: &str) -> (Vec<u8>, Vec<u8>) {
     use crate::records::entity_header::DESIGN_MODULE_BODY;
     use crate::records::presentation::{

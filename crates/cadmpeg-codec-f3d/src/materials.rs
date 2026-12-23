@@ -1232,6 +1232,15 @@ pub(crate) fn bind_with_body_bindings<'a>(
     }
     let mut record_binding = |over: &BodyAppearance| {
         let selection = index.token(&appearances, &over.visual_guid);
+        // An assignment with the same visual token gives the body the
+        // appearance of its preset.
+        if selection == Selection::Absent
+            && !selections
+                .assigned
+                .contains(&(over.body.clone(), over.visual_guid.to_ascii_lowercase()))
+        {
+            selections.absent.insert(over.body.clone());
+        }
         let Some(appearance) = selections.select(&over.body, selection) else {
             return Ok::<_, CodecError>(None);
         };
@@ -1297,6 +1306,15 @@ pub(crate) fn bind_with_body_bindings<'a>(
         losses.push(F3dLossCode::BodyAppearanceUnread.note(format!(
             "{} body or bodies do not take an appearance that their records name, because several decoded appearances that differ have its visual token (DR-4246A); each keeps the appearance that another record gives it, or states none.",
             selections.several.len()
+        )));
+    }
+    selections
+        .absent
+        .retain(|body| !stored_appearances.contains(body));
+    if !selections.absent.is_empty() {
+        losses.push(F3dLossCode::BodyAppearanceUnread.note(format!(
+            "{} body or bodies do not take an appearance that a record names, because no decoded appearance has its visual token; each keeps the appearance that another record gives it, or states none.",
+            selections.absent.len()
         )));
     }
     if versions != 0 {
@@ -2447,6 +2465,9 @@ fn bind_bodies(
         else {
             continue;
         };
+        selections
+            .assigned
+            .insert((body.clone(), assignment.visual_guid.to_ascii_lowercase()));
         let selection = index.assignment(appearances, assignment);
         let Some(appearance) = selections.select(&body, selection) else {
             continue;

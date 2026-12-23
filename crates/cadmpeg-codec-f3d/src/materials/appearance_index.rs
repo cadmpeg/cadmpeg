@@ -144,13 +144,18 @@ impl AppearanceIndex {
     }
 }
 
-/// The bodies with a record whose visual token or preset several appearances
-/// have.
+/// The bodies with a record whose visual token or preset does not select one
+/// appearance alone.
 #[derive(Default)]
 pub(super) struct BodySelections {
     /// The bodies with a [`Selection::Assumed`] appearance.
     pub(super) assumed: BTreeSet<(BodyId, AppearanceId)>,
     pub(super) several: BTreeSet<BodyId>,
+    /// The visual tokens of the material assignments of the bodies, in lower
+    /// case.
+    pub(super) assigned: BTreeSet<(BodyId, String)>,
+    /// The bodies with a record whose visual token no appearance has.
+    pub(super) absent: BTreeSet<BodyId>,
 }
 
 impl BodySelections {
