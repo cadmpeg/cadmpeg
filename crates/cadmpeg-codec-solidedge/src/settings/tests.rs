@@ -191,9 +191,73 @@ fn a_set_with_another_index_states_no_document_units() {
 }
 
 #[test]
+fn unread_units_name_what_is_absent() {
+    let length = [("DefaultDistancePrimary", RecordValue::Word(2, 61))];
+    let angle = [("DefaultAnglePrimary", RecordValue::Word(2, 357))];
+    let mut elsewhere = property_set(5, &length);
+    elsewhere.extend(property_set(1, &length));
+    elsewhere.extend(property_set(5, &length));
+    for (bytes, reason) in [
+        (
+            property_set(2, &angle),
+            "the PSMcluster0 property set with index 2 stores no DefaultDistancePrimary code",
+        ),
+        (
+            property_set(1, &angle),
+            "PSMcluster0 has no complete property set with index 2, and no other complete set stores DefaultDistancePrimary",
+        ),
+        (
+            elsewhere,
+            "PSMcluster0 has no complete property set with index 2; DefaultDistancePrimary is stored at index 1, 5",
+        ),
+    ] {
+        let mut losses = Vec::new();
+        assert!(unit_system(&sets(&bytes), &mut losses).is_none());
+        assert_eq!(losses.len(), 1);
+        assert_eq!(losses[0].code.local_code(), "units.unread");
+        assert_eq!(
+            losses[0].message,
+            format!("{reason}; the document unit system is not transferred")
+        );
+    }
+}
+
+#[test]
 fn truncated_set_yields_no_set() {
     let bytes = units(61, 357);
     assert!(sets(&bytes[..bytes.len() - 3]).is_empty());
+}
+
+#[test]
+fn a_name_field_can_be_longer_than_its_name() {
+    for fill in ["\0", "\0\0\0\0\0\0"] {
+        let bytes = property_set(
+            2,
+            &[
+                (
+                    &format!("DefaultDistancePrimary{fill}"),
+                    RecordValue::Word(2, 64),
+                ),
+                (
+                    &format!("DefaultAnglePrimary{fill}"),
+                    RecordValue::Word(2, 357),
+                ),
+            ],
+        );
+        let mut losses = Vec::new();
+        let system = unit_system(&sets(&bytes), &mut losses).expect("valid property set");
+        assert_eq!(system.length, UnitSymbol::In);
+        assert!(losses.is_empty());
+    }
+}
+
+#[test]
+fn text_after_the_end_of_a_name_yields_no_set() {
+    let bytes = property_set(
+        2,
+        &[("DefaultDistancePrimary\0x", RecordValue::Word(2, 64))],
+    );
+    assert!(sets(&bytes).is_empty());
 }
 
 #[test]

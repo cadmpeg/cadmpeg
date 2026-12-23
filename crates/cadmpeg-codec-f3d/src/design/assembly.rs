@@ -3,6 +3,7 @@
 mod motion_link;
 pub(crate) mod operand_keys;
 pub(crate) mod rigid_group_poses;
+pub(crate) mod separate_joint;
 
 use cadmpeg_core::decode::u64_from_index;
 
@@ -1351,18 +1352,18 @@ pub(crate) fn scope_joint_motion<'a>(
     }
 }
 
-/// The decoded motions that bind to an `Assemble` scope's joint: the joint
-/// record's index is one less than the scope's.
+/// The decoded motions that bind to an `Assemble` scope's joint: those of its
+/// [`separate_joint::joint_record`].
 pub(crate) fn scope_joint_motions<'a>(
     scope: &DesignParameterScope,
     stream: &str,
     motions: &'a [crate::records::feature::joint_motion::DesignJointMotion],
 ) -> Vec<&'a crate::records::feature::joint_motion::DesignJointMotion> {
+    let joint = separate_joint::joint_record(scope);
     motions
         .iter()
         .filter(|motion| {
-            native_stream(&motion.id) == Some(stream)
-                && motion.joint_record_index.checked_add(1) == Some(scope.record_index)
+            native_stream(&motion.id) == Some(stream) && Some(motion.joint_record_index) == joint
         })
         .collect()
 }

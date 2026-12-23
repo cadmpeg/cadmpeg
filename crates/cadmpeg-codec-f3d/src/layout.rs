@@ -13064,44 +13064,112 @@ pub(crate) mod sketch_item_geometry_member_run_head {
     pub(crate) const MEMBER_COUNT: usize = 1;
 }
 
-/// Byte offsets for the `sketch_item_curve_tail_points` record.
+/// Byte offsets for the `sketch_curve_members_v7` record.
 ///
-/// Spec §Records of a Sketch item. Record length 42 B.
+/// Spec §3.1. Record length 8 B.
 ///
 /// ```text
-/// The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to the end of the two or three point references (`p = 3`), or to offset 19 of a conic's nested sketch-curve sequence (sketch_conic_curve_members_head). The sketch container reference follows.
+/// Base-type version 7. Offsets are relative to the end of the point-reference slots. A u32 count and that many references follow, then sketch_curve_members_end.
 /// ```
-pub(crate) mod sketch_item_curve_tail_points {
-    /// Record length in bytes. Spec §Records of a Sketch item.
-    pub(crate) const LEN: usize = 42;
-    /// Offset of `pad` (`bytes[3]`). Spec §Records of a Sketch item.
-    pub(crate) const PAD: usize = 0;
-    /// Offset of `curve_flag_a` (`u8`). Spec §Records of a Sketch item.
+pub(crate) mod sketch_curve_members_v7 {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 8;
+    /// Offset of `construction` (`u8`). Spec §3.1.
+    pub(crate) const CONSTRUCTION: usize = 0;
+    /// Offset of `flag_z` (`u8`). Spec §3.1.
+    pub(crate) const FLAG_Z: usize = 1;
+    /// Offset of `zero_a` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_A: usize = 2;
+    /// Offset of `fixed` (`u8`). Spec §3.1.
+    pub(crate) const FIXED: usize = 3;
+    /// Offset of `curve_flag_a` (`u8`). Spec §3.1.
+    pub(crate) const CURVE_FLAG_A: usize = 4;
+    /// Offset of `reference_flag_b` (`u8`). Spec §3.1.
+    pub(crate) const REFERENCE_FLAG_B: usize = 5;
+    /// Offset of `zero_b` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_B: usize = 6;
+    /// Offset of `flag_i` (`u8`). Spec §3.1.
+    pub(crate) const FLAG_I: usize = 7;
+}
+
+/// Byte offsets for the `sketch_curve_members_v8` record.
+///
+/// Spec §3.1. Record length 11 B.
+///
+/// ```text
+/// Base-type version 8. Offsets are relative to the end of the point-reference slots. A u32 count and that many references follow, then sketch_curve_members_end.
+/// ```
+pub(crate) mod sketch_curve_members_v8 {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 11;
+    /// Offset of `flag_g` (`u8`). Spec §3.1.
+    pub(crate) const FLAG_G: usize = 0;
+    /// Offset of `zero_a` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_A: usize = 1;
+    /// Offset of `fixed` (`u8`). Spec §3.1.
+    pub(crate) const FIXED: usize = 2;
+    /// Offset of `curve_flag_a` (`u8`). Spec §3.1.
     pub(crate) const CURVE_FLAG_A: usize = 3;
-    /// Offset of `reference_flag_b` (`u8`). Spec §Records of a Sketch item.
+    /// Offset of `reference_flag_b` (`u8`). Spec §3.1.
     pub(crate) const REFERENCE_FLAG_B: usize = 4;
-    /// Offset of `zero_pair` (`bytes[2]`). Spec §Records of a Sketch item.
+    /// Offset of `zero_b` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_B: usize = 5;
+    /// Offset of `construction` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const CONSTRUCTION: usize = 6;
+    /// Offset of `flag_i` (`u8`). Spec §3.1.
+    pub(crate) const FLAG_I: usize = 10;
+}
+
+/// Byte offsets for the `sketch_curve_members_v9` record.
+///
+/// Spec §3.1. Record length 12 B.
+///
+/// ```text
+/// Base-type version 9. Offsets are relative to the end of the point-reference slots, or to offset 19 of the nested sequence of a conic (sketch_conic_curve_members_head). A u32 count and that many references follow, then sketch_curve_members_end.
+/// ```
+pub(crate) mod sketch_curve_members_v9 {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 12;
+    /// Offset of `flag_g` (`u8`). Spec §3.1.
+    pub(crate) const FLAG_G: usize = 0;
+    /// Offset of `zero_a` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_A: usize = 1;
+    /// Offset of `fixed` (`u8`). Spec §3.1.
+    pub(crate) const FIXED: usize = 2;
+    /// Offset of `curve_flag_a` (`u8`). Spec §3.1.
+    pub(crate) const CURVE_FLAG_A: usize = 3;
+    /// Offset of `reference_flag_b` (`u8`). Spec §3.1.
+    pub(crate) const REFERENCE_FLAG_B: usize = 4;
+    /// Offset of `zero_pair` (`bytes[2]`). Spec §3.1.
     pub(crate) const ZERO_PAIR: usize = 5;
-    /// Offset of `construction_flag` (`u32`, little-endian). Spec §Records of a Sketch item.
-    pub(crate) const CONSTRUCTION_FLAG: usize = 7;
-    /// Offset of `marker` (`u8`). Spec §Records of a Sketch item.
-    pub(crate) const MARKER: usize = 11;
-    /// Stated value of `marker` (`u8`). Spec §Records of a Sketch item.
-    pub(crate) const MARKER_VALUE: u8 = 1;
-    /// Offset of `zero_run_4` (`bytes[4]`). Spec §Records of a Sketch item.
-    pub(crate) const ZERO_RUN_4: usize = 12;
-    /// Offset of `projected_marker` (`u8`). Spec §Records of a Sketch item.
-    pub(crate) const PROJECTED_MARKER: usize = 16;
-    /// Offset of `scale_a` (`f32`, little-endian). Spec §Records of a Sketch item.
-    pub(crate) const SCALE_A: usize = 29;
-    /// Stated value of `scale_a` (`f32`). Spec §Records of a Sketch item.
+    /// Offset of `construction` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const CONSTRUCTION: usize = 7;
+    /// Offset of `flag_i` (`u8`). Spec §3.1.
+    pub(crate) const FLAG_I: usize = 11;
+}
+
+/// Byte offsets for the `sketch_curve_members_end` record.
+///
+/// Spec §3.1. Record length 22 B.
+///
+/// ```text
+/// Offsets are relative to the end of the counted reference list of the base members.
+/// ```
+pub(crate) mod sketch_curve_members_end {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 22;
+    /// Offset of `projected_marker` (`u8`). Spec §3.1.
+    pub(crate) const PROJECTED_MARKER: usize = 0;
+    /// Offset of `scale_a` (`f32`, little-endian). Spec §3.1.
+    pub(crate) const SCALE_A: usize = 13;
+    /// Stated value of `scale_a` (`f32`). Spec §3.1.
     pub(crate) const SCALE_A_VALUE: f32 = 1.0;
-    /// Offset of `scale_b` (`f32`, little-endian). Spec §Records of a Sketch item.
-    pub(crate) const SCALE_B: usize = 33;
-    /// Stated value of `scale_b` (`f32`). Spec §Records of a Sketch item.
+    /// Offset of `scale_b` (`f32`, little-endian). Spec §3.1.
+    pub(crate) const SCALE_B: usize = 17;
+    /// Stated value of `scale_b` (`f32`). Spec §3.1.
     pub(crate) const SCALE_B_VALUE: f32 = 1.0;
-    /// Offset of `zero_run_5` (`bytes[5]`). Spec §Records of a Sketch item.
-    pub(crate) const ZERO_RUN_5: usize = 37;
+    /// Offset of `zero` (`u8`). Spec §3.1.
+    pub(crate) const ZERO: usize = 21;
 }
 
 /// Byte offsets for the `sketch_conic_curve_members_head` record.
@@ -13109,7 +13177,7 @@ pub(crate) mod sketch_item_curve_tail_points {
 /// Spec §3.1. Record length 19 B.
 ///
 /// ```text
-/// Offsets are relative to the nested header at the conic frame's member end. The curve tail (sketch_item_curve_tail_points) follows at offset 19.
+/// Offsets are relative to the nested header at the conic frame's member end. The base members (sketch_curve_members_v9 for base-type version 9) follow at offset 19.
 /// ```
 pub(crate) mod sketch_conic_curve_members_head {
     /// Record length in bytes. Spec §3.1.

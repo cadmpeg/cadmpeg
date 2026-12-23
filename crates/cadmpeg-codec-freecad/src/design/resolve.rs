@@ -10,6 +10,7 @@ use cadmpeg_ir::index::FastBuildHasher;
 
 use super::feature::ReadFeature;
 use super::operand::{ReadEdges, Resolvable};
+use super::placed;
 use super::PropertyRecord;
 use crate::topology_transfer::TopologyOccurrence;
 
@@ -1201,7 +1202,11 @@ fn edge_witness(
             0.5 * (a.z + b.z),
         ))
     });
-    let (point, direction) = match curve.and_then(|c| Some((c.geometry.solved()?, c))) {
+    let shown = curve.and_then(|curve| Some((placed::curve(curve)?, curve)));
+    let shown = shown
+        .as_ref()
+        .map(|(geometry, curve)| (geometry.as_ref(), *curve));
+    let (point, direction) = match shown {
         Some((SolvedCurveGeometry::Line(line), curve)) => {
             let dir = line.direction();
             let pt = midpoint
@@ -1262,8 +1267,8 @@ fn face_witness(
 
     let face = &topology.faces[*lookup.faces.get(face_id)?];
     let surface_record = &topology.surfaces[*lookup.surfaces.get(face.surface.as_str())?];
-    let solved = surface_record.geometry.solved()?;
-    let (point, direction, surface) = match solved {
+    let shown = placed::surface(surface_record)?;
+    let (point, direction, surface) = match shown.as_ref() {
         SolvedSurfaceGeometry::Plane(plane) => {
             let normal = *plane.frame().axis();
             let normal = if matches!(face.sense, cadmpeg_ir::topology::Sense::Forward) {

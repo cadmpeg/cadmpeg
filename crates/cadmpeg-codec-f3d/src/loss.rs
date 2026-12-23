@@ -177,21 +177,9 @@ pub(crate) enum F3dLossCode {
     /// Sketch points with the record form and flags of a fixed point that
     /// project to a planar sketch entity are read as fixed points.
     SketchFixedPointAssumed,
-    /// Planar sketch-curve tails with two opaque bytes read the byte before
-    /// the u32 lane as the tail marker.
-    SketchCurveTailMarkerAssumed,
-    /// Planar sketch-curve tails with a first pad byte of `1` read their
-    /// construction state from that byte after three opaque bytes, u32 `0`,
-    /// and flag byte `1`, or from the u32 lane after two opaque bytes and
-    /// lane `1` or third pad byte `1`.
+    /// Sketch curves with construction value `2`, or whose base members do not
+    /// have the layout of their base-type version, are read as profile geometry.
     SketchCurveTailConstructionAssumed,
-    /// Planar sketch-line tails after two inline-typed point references, other
-    /// than the spline control-frame tail, are read with the pad and fields of
-    /// the eleven-byte reference tail.
-    SketchTypedCurveTailAssumed,
-    /// Elliptical sketch curves without the tail form that states their
-    /// construction lane are read as profile geometry.
-    SketchEllipseConstructionAssumed,
     /// Planar sketch lines that store a unit auxiliary normal and `1` in the
     /// third pad byte after two point references, and that project to a
     /// planar sketch entity, are read as fixed lines.
@@ -670,9 +658,6 @@ pub(crate) enum F3dLossCode {
     /// faces of its role-0x4 body as candidates is read with that operand as
     /// no extent face.
     HoleThroughAllBodyFaceAssumed,
-    /// The members of the role-0x8 body group of a Hole are read as its
-    /// participant bodies.
-    HoleParticipantBodiesAssumed,
     /// A participant body of a Hole is read as a whole body, and the type table
     /// registers no record for it.
     HoleParticipantBodyUnverified,
@@ -808,6 +793,8 @@ pub(crate) enum F3dLossCode {
     /// Sketch derivation records that do not decode, or whose results name
     /// no decoded sketch record: their results stay free entities.
     SketchDerivationUndecoded,
+    /// Spatial sketch curves and surfaces without a decoded construction flag
+    /// are read as non-construction geometry.
     SketchSpatialConstructionAssumed,
     /// Body ownership outside a sketch group scope stays in the model.
     DesignScopeBodyUnspanned,
@@ -1000,10 +987,6 @@ pub(crate) enum F3dLossCode {
     SketchCurveUnprofiled,
     /// A sketch curve outside every closed profile loop bounds a region an Extrude selects.
     SketchCurveUnprofiledSelected,
-    /// Conic sketch curves whose frame does not end with the nested
-    /// sketch-curve sequence in the form that DR-1243 gives keep their
-    /// construction state unread and are read as profile geometry.
-    SketchConicConstructionAssumed,
     /// A sketch curve outside whole-entity loops bounds a closed planar region.
     SketchCurveRegionBoundary,
     /// Design dimension parameters have no parameter-backed sketch constraint.
@@ -1144,9 +1127,9 @@ pub(crate) enum F3dLossCode {
     /// Extrude profile selections assume that an inserted region's holes belong to the selected
     /// profile.
     FeatureProfileRegionHoleInferred,
-    /// Extrude profile selections assume that a whole-loop region also
-    /// covers the sketch loops inside it that its hole list does not name, and
-    /// divide it into the atomic regions of the loop nesting.
+    /// Extrude profile selections assume that a whole-loop region, whose
+    /// stored rings do not state its loops with their pieces, also covers the
+    /// sketch loops inside it that its hole list does not name.
     FeatureProfileRegionDivisionAssumed,
     /// Extrude profile selections assume the smallest concentric sketch-circle ring set that
     /// covers a cap bounded by a preceding body cylinder.
@@ -1787,10 +1770,7 @@ impl F3dLossCode {
             Self::ConstructionTrackingPathUntyped => "feature.tracking-path-untyped",
             Self::ConstructionClosingFlagAssumed => "feature.construction-closing-flag-assumed",
             Self::SketchFixedPointAssumed => "sketch.fixed-point-assumed",
-            Self::SketchCurveTailMarkerAssumed => "sketch.curve-tail-marker-assumed",
             Self::SketchCurveTailConstructionAssumed => "sketch.curve-tail-construction-assumed",
-            Self::SketchTypedCurveTailAssumed => "sketch.typed-curve-tail-assumed",
-            Self::SketchEllipseConstructionAssumed => "sketch.ellipse-construction-assumed",
             Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
             Self::SketchOriginAssumed => "sketch.origin-assumed",
             Self::SketchOffsetOneOperandAssumed => "sketch.offset-one-operand-assumed",
@@ -2111,7 +2091,6 @@ impl F3dLossCode {
             Self::HoleParametersIndependentAssumed => "feature.hole-parameters-independent-assumed",
             Self::HoleExtentLeadingWordAssumed => "feature.hole-extent-leading-word-assumed",
             Self::HoleThroughAllBodyFaceAssumed => "feature.hole-through-all-body-face-assumed",
-            Self::HoleParticipantBodiesAssumed => "feature.hole-participant-bodies-assumed",
             Self::HoleParticipantBodyUnverified => "feature.hole-participant-body-unverified",
             Self::HoleThroughAllAssumed => "feature.hole-through-all-assumed",
             Self::HoleTerminationUnresolved => "feature.hole-termination-unresolved",
@@ -2260,7 +2239,6 @@ impl F3dLossCode {
             Self::SketchProfileSearchCapped => "sketch.profile-search-capped",
             Self::SketchCurveUnprofiled => "sketch.curve-unprofiled",
             Self::SketchCurveUnprofiledSelected => "sketch.curve-unprofiled-selected",
-            Self::SketchConicConstructionAssumed => "sketch.conic-construction-assumed",
             Self::SketchCurveRegionBoundary => "sketch.curve-region-boundary",
             Self::DimensionUnprojected => "dimension.unprojected",
             Self::FeatureSketchProfileFlagsAssumed => "feature.sketch-profile-flags-assumed",
@@ -2929,10 +2907,7 @@ impl F3dLossCode {
             | Self::ConstructionTrackingPathUntyped
             | Self::ConstructionClosingFlagAssumed
             | Self::SketchFixedPointAssumed
-            | Self::SketchCurveTailMarkerAssumed
             | Self::SketchCurveTailConstructionAssumed
-            | Self::SketchTypedCurveTailAssumed
-            | Self::SketchEllipseConstructionAssumed
             | Self::SketchFixedLineAssumed
             | Self::DimensionPairedFlagAssumed
             | Self::DimensionCompanionRelationAssumed
@@ -3104,7 +3079,6 @@ impl F3dLossCode {
             | Self::HoleParametersIndependentAssumed
             | Self::HoleExtentLeadingWordAssumed
             | Self::HoleThroughAllBodyFaceAssumed
-            | Self::HoleParticipantBodiesAssumed
             | Self::HoleParticipantBodyUnverified
             | Self::HoleThroughAllAssumed
             | Self::HoleStartFaceAssumed
@@ -3522,7 +3496,6 @@ impl F3dLossCode {
             | Self::DesignSketchDerivationHistoryAssumed
             | Self::DesignSketchDerivationModeNative
             | Self::SketchDerivationUndecoded
-            | Self::SketchConicConstructionAssumed
             | Self::DesignSketchDimensionUnbound
             | Self::SketchRelationFinalByteAssumed
             | Self::TopologyFaceBoundaryUnstated => Severity::Warning,
@@ -3635,10 +3608,7 @@ impl F3dLossCode {
             | Self::ScopeOwnerKindAssumed
             | Self::ConstructionClosingFlagAssumed
             | Self::SketchFixedPointAssumed
-            | Self::SketchCurveTailMarkerAssumed
             | Self::SketchCurveTailConstructionAssumed
-            | Self::SketchTypedCurveTailAssumed
-            | Self::SketchEllipseConstructionAssumed
             | Self::SketchFixedLineAssumed
             | Self::DimensionPairedFlagAssumed
             | Self::DimensionCompanionRelationAssumed
@@ -3700,7 +3670,6 @@ impl F3dLossCode {
             | Self::MeshWrapperBytesUninterpreted
             | Self::MeshOwnerBytesUninterpreted
             | Self::MeshScopePrefixUninterpreted
-            | Self::SketchConicConstructionAssumed
             | Self::XrefLineageDisagrees
             | Self::XrefPropertyUninterpreted
             | Self::XrefIdentityBlank
@@ -3817,7 +3786,6 @@ impl F3dLossCode {
             | Self::HoleParametersIndependentAssumed
             | Self::HoleExtentLeadingWordAssumed
             | Self::HoleThroughAllBodyFaceAssumed
-            | Self::HoleParticipantBodiesAssumed
             | Self::HoleParticipantBodyUnverified
             | Self::HoleThroughAllAssumed
             | Self::HoleStartFaceAssumed
@@ -4487,10 +4455,7 @@ mod tests {
                 "feature.tracking-path-untyped",
                 "feature.construction-closing-flag-assumed",
                 "sketch.fixed-point-assumed",
-                "sketch.curve-tail-marker-assumed",
                 "sketch.curve-tail-construction-assumed",
-                "sketch.typed-curve-tail-assumed",
-                "sketch.ellipse-construction-assumed",
                 "sketch.fixed-line-assumed",
                 "sketch.origin-assumed",
                 "sketch.offset-one-operand-assumed",
@@ -4705,7 +4670,6 @@ mod tests {
                 "feature.hole-parameters-independent-assumed",
                 "feature.hole-extent-leading-word-assumed",
                 "feature.hole-through-all-body-face-assumed",
-                "feature.hole-participant-bodies-assumed",
                 "feature.hole-participant-body-unverified",
                 "feature.hole-through-all-assumed",
                 "feature.hole-termination-unresolved",
@@ -4840,7 +4804,6 @@ mod tests {
                 "sketch.fixed-lane-unassigned",
                 "sketch.curve-unprofiled",
                 "sketch.curve-unprofiled-selected",
-                "sketch.conic-construction-assumed",
                 "sketch.curve-region-boundary",
                 "dimension.unprojected",
                 "feature.extrude-profile-group-native",

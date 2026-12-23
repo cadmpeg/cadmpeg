@@ -63,13 +63,15 @@ All integer fields are little-endian.
 | Offset | Field |
 | ---: | --- |
 | 0 | `u32` name byte count `n` |
-| 4 | name: `n` bytes of UTF-16LE, ending with one NUL code unit |
+| 4 | name: `n` bytes of UTF-16LE, filled with NUL code units |
 | 4 + `n` | `u32` record identifier |
 | 8 + `n` | `u32` flag |
 | 12 + `n` | `u32` value type |
 | 16 + `n` | value |
 
-`n` is even and includes the NUL code unit. The value type sets the value
+`n` is even. The name ends before the first NUL code unit, and every code unit
+from there to the end of the field is NUL. A field has at least one NUL code
+unit and can have more. The value type sets the value
 width:
 
 | Type | Value |
@@ -650,6 +652,32 @@ axis towards the local y axis. The byte at offset 34 is the direction in
 which the arc runs from the start angle to the end angle: `1` from the local
 x axis towards the local y axis, `0` in the opposite sense. Any other value is
 read as `1` with `sketch.arc-direction-assumed`.
+The design arc runs counterclockwise. An arc with direction `0` states the
+stored end angle as its start angle and the stored start angle as its end
+angle. When the end angle is then below the start angle, the start angle is
+less by whole turns, so that it is below the end angle.
+
+A member of class `Elliptical Arc Object` is an arc of an ellipse, in an
+object of 71 bytes. Lengths are in the profile frame:
+
+| Offset | Field |
+| ---: | --- |
+| 10 | two `f64`: centre x and y |
+| 26 | two `f64`: x and y of the axis vector |
+| 42 | `f64` ratio of the other radius to the length of the axis vector |
+| 50 | `u8` direction, with the values of an arc |
+| 51 | `f64` start angle |
+| 59 | `f64` end angle |
+
+The length of the axis vector is one radius. An angle `t` gives the point
+centre + cos `t` · `a` + ratio · sin `t` · `b`, where `a` is the axis vector
+and `b` is `a` turned by 90 degrees from the local x axis towards the local y
+axis. The end angle agrees with this rule. The decoder reads the start angle
+with the same rule and charges `sketch.elliptical-arc-assumed` (DR-3807). When
+the ratio is more than `1`, the sketch states the other radius as the major
+one and turns both angles by 90 degrees. The two angles are in the order that
+an arc states them. A zero axis vector or a ratio that is
+not positive makes the member unread with `sketch.unread`.
 
 A member of class `CLSID_JBspCurve2d` is a spline curve.
 The `u32` at object offset 18 is the pole count `n`.
@@ -690,6 +718,26 @@ repeated profile identifier is invalid. The decoder leaves out a profile that
 does not read and keeps the others with the extent offsets of the full run (§6). It marks the feature members unstated and charges
 `feature.extent-unread`. A run without a profile that reads leaves the feature
 unresolved.
+
+The profiles of a run are assumed to bound one set of regions, with
+`feature.profile-combination-assumed` (DR-1283). Their loops nest alternately:
+a profile that lies completely inside another profile bounds holes in it.
+Chains of several profiles that close only together bound one region and count
+as one profile here. In these two cases the decoder states one sketch. It has
+the identifier and the frame of the first profile and holds the curves of all
+profiles in that frame. Its native option `solidedge:combined-profiles` lists
+the profile identifiers in stored order. A native option of profile `k` of the
+run, for `k` from 2, has `-k` after its name.
+
+The decoder states one sketch for each profile in all other cases:
+
+- No profile lies inside another profile, and each profile closes alone.
+- A profile is partly inside another profile: one of its loops is inside a
+  loop of the other profile, and one is not.
+- The profiles have different planes or opposite normals.
+- Loops cross or touch, or a chain stays open after all profiles are joined.
+- A profile holds a spline or a curve that does not read, or the profile is a
+  standalone sketch (§5.1).
 
 A feature with function `JMLoftedProtrusionFunction` stores the identifiers
 of its section profiles in loft order. The first is the `u32` 72 bytes after
@@ -905,29 +953,30 @@ feature, value `2` sweeps towards the profile normal and value `1` away
 from it. Value `6` extends a cutout of kind `14` or `16` to both sides of the
 profile plane.
 
-The profile side is a `Double Value Object` of an extruded feature. Value `1`
+The profile side is a `Double Value Object` of an extruded or revolved feature. Value `1`
 is the left side of the profile and value `2` is the right side. The slot
 names no object in the first feature of a document. For a closed profile, the
 profile side does not change the extent, the side or the geometry of the
 feature.
 
 A profile is open when a curve end does not meet another curve end. Points,
-full circles and closed loops that touch do not make a profile open. For an
-open profile, the direction that left and right refer to is not settled
-(DR-4247). The decoder assumes these rules and charges
-`feature.open-profile-side-assumed` for each side that it states:
+full circles and closed loops that touch do not make a profile open. Profiles
+that the decoder states as one sketch (§5.3) are closed. These
+rules give the side of an open profile:
 
 - The chain member that comes first in the member list (§5.1) sets the chain
   walk. If another member joins its stored start, the walk goes towards that
   start. Otherwise the walk goes towards its stored end. The object
-  identifiers of the members do not change the walk.
+  identifiers of the members do not change the walk. When other members join
+  both ends of the first member, its walk is an assumption, and the decoder
+  charges `feature.open-profile-side-assumed` (DR-4247).
 - Value `1` selects the left of this walk, with the profile normal towards the
   viewer. Value `2` selects the right.
 - The selected side is the material that a cutout removes and that a protrusion
   adds.
-- The same walk applies to lines, arcs and clamped splines. An arc travels from
-  its stored start angle to its stored end angle in its stored direction. A
-  clamped spline travels from its first pole to its last pole.
+- The same walk applies to lines, arcs, elliptical arcs and clamped splines. An
+  arc travels from its stored start angle to its stored end angle in its stored
+  direction. A clamped spline travels from its first pole to its last pole.
 
 The decoder states `solidedge:open-profile-side` as native text `left` or
 `right` relative to the first curve of the chain in the sketch, in the
@@ -938,9 +987,26 @@ opposite side. A sketch arc runs counterclockwise, so a clockwise stored arc
 reverses the statement. Reversed directions and unordered members are
 permitted.
 The decoder determines the side of each separate chain independently and
-states a side only when all open chains give the same result. For several
-chains it charges `feature.open-profile-side-assumed` a second time, because
-their material region is a further assumption (DR-4247).
+states a side only when all open chains give the same result.
+
+Each open chain of a cutout removes its side along the extension of the chain,
+also where the extensions of two chains cross. The cutout removes the union of
+these sides. When one profile holds all the chains, the stored value selects
+the side of each chain. When several profiles are open, each one removes the
+left of its walk, for both stored values.
+
+Several open chains of a protrusion are read with the stored value. For them
+the decoder charges `feature.open-profile-side-assumed`, because their material
+region is an assumption (DR-4247).
+
+A revolved protrusion or cutout with an open profile uses the same slot, walk,
+material rule and statement. The open ends do not have to lie on the revolution
+axis. The selected side is a side of the chain in the profile plane, and the
+revolution sweeps it. The decoder adds no closing line for the side. Several
+open chains of a revolved cutout or protrusion are read as those of an extruded
+cutout in one profile, and the decoder charges
+`feature.open-profile-side-assumed`, because their material region is an
+assumption (DR-4247).
 
 For an open profile, a branch in an open chain, an unread member, an unclamped
 spline end, conflicting chain sides, an unread slot or a value other than `1`
@@ -1253,6 +1319,11 @@ Its object identifiers after the end of its function name are:
 72 bytes after the name. A round of the three edges that meet at one corner
 holds three sets of kind `1`, one for each edge, each with its own radius.
 
+A radius slot can name a `Double Value Object` in place of a `CLSID_JDim`. The
+decoder reads its value (§6.1) as the constant radius of the set in metres and
+charges `feature.round-radius-assumed`. A value that is not a positive length
+leaves the round unresolved.
+
 Set kind `2` is a variable radius. In a round of one set of kind `2`, the
 radius slot of the set holds `0`. The vertex proxies follow: `m` consecutive
 `CLSID_JMTopologyProxy` identifiers, 20 bytes apart, start 168 bytes after the
@@ -1299,6 +1370,15 @@ these object identifiers after the end of its function name:
 Type `4` hollows the body inward by the thickness, with the open faces
 removed.
 
+The proxy of the open faces holds one face record (§7.6) for each open face.
+Its stated record count is the number of open faces. A thin wall reads each
+record as one face pick with the stored surface, named by the object
+identifier of the proxy and the zero-based index of the record. As §7.6
+states, a face record that does not state a surface is a pick without a
+surface, and a record of an edge or a vertex leaves the selection unread. The
+selection is not complete if a record states no surface or the number of
+records differs from the stated count.
+
 ### 7.6 Topology proxies
 
 A `CLSID_JMTopologyProxy` object holds the geometry of the entity it selects,
@@ -1315,6 +1395,7 @@ bytes of the identifier give the geometry class:
 | `92 DA 66 66 16 3A` | circular edge | `u8` `15`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0` |
 | `BE DA BE 91 16 3A` | cylindrical face | `u8` `23`, `f64` point on the axis (3), `f64` unit axis (3), `f64` radius vector (3) |
 | `16 66 43 6B 16 3A` | circular arc | `u8` `16`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0`, `f64` end angle |
+| `2E 54 C8 71 16 3A` | spline edge | the spline edge record, which starts with `u8` `27` |
 | `A0 09 1D 96 16 3A` | face with another surface | `u8` `24`, then for a spline surface the spline record |
 
 A proxy starts with these fields:
@@ -1347,6 +1428,26 @@ repeated knot written out. The degree of a direction is its knot count less its
 pole count less one. A record with another flag, a non-finite value, a weight
 that is not positive, or knots that do not form a knot vector does not state a
 surface.
+
+The spline edge record holds a curve. Its offsets are relative to the kind
+byte:
+
+| Record offset | Field |
+| ---: | --- |
+| 0 | `u8` `27` |
+| 1 | `u32` pole count `n` |
+| 5 | `n` poles of three `f64` |
+
+The `u32` rational flag follows the poles and is `0`. The knot vector follows
+as a `u32` knot count and that number of `f64` knots, with every repeated knot
+written out. The degree is the knot count less `n` less one. The knots do not
+have to start at `0`: they keep the values of the part of the curve that the
+edge covers. The first and the last knot have the multiplicity of the degree
+plus one, so the edge starts at the first pole and ends at the last pole. The
+decoder does not read the 13 bytes after the last knot. A record with another
+flag, a non-finite value, or knots that do not form a knot vector does not
+state an edge. A curve without that end multiplicity, or with equal first and
+last poles, states no end points.
 
 A proxy that selects several faces holds one geometry class identifier and one
 geometry record for each face. Two records can state the same cylinder, because
@@ -1429,6 +1530,14 @@ object stores:
 | 106 | `u32` identifier of the `CLSID_JMPart` object with function `JMFastPatternFunction` |
 | 337 | `u32` identifier of the seed feature |
 
+An older group form stores both identifiers later. The decoder uses it when
+offset 107, and not offset 106, names the pattern part (§4.2):
+
+| Offset | Field |
+| ---: | --- |
+| 107 | `u32` identifier of the pattern part |
+| 339 | `u32` identifier of the seed feature |
+
 The profile of the `JMFastPatternFunction` object (§5.3) has one
 `CLSID_JPattern2d` member.
 
@@ -1444,6 +1553,13 @@ occurrence of the GUID `{0145EEC0-1602-11CE-B7EE-08003601E53B}` in it. With
 | `E` + 34 | `f64` first spacing, or the angle between instances |
 | `E` + 42 | `f64` second spacing |
 
+An older object of class `Rectangular Pattern Object` can store each of these
+fields 8 bytes earlier: the kind at `E` + 6, the counts at `E` + 18 and
+`E` + 22, and the spacings at `E` + 26 and `E` + 34. The decoder uses this form
+only when the word at `E` + 14 is not a pattern kind and the word at `E` + 6 is
+`2`. This class name does not state the kind: a circular pattern uses it too.
+The rectangular kind of the earlier form is not read. `feature.legacy-operands-assumed` applies.
+
 The `CLSID_JPattern2d` object references its sketch geometry by
 `u32` triples of `0x10`, `0x80000000` and an object identifier. A
 rectangular pattern references four `CLSID_JLine2d` objects that run round
@@ -1451,6 +1567,8 @@ the rectangle from the first instance to the last. The first line runs from
 the seed position along the first direction. The second line runs along the
 second direction. The first count and spacing apply along the first
 direction, and the second count and spacing along the second direction.
+A second count of `1` with a second spacing of zero states one row: the
+pattern has no second run, and a copy of it (§9.14) has the second index `0`.
 
 A circular pattern references one `CLSID_JArc2d` object. Its centre is on
 the pattern axis, which is normal to the profile plane. The first count is
@@ -3330,8 +3448,8 @@ direction of the first curve of the sketch. The value is the sheet thickness at
 offset 96.
 
 The decoder assumes that the member list of the profile (§5.1) gives the
-direction of a walk along the open chain of lines and arcs, and that value `1`
-is the left of the walk, with the profile normal towards the viewer, and value
+direction of a walk along the open chain of lines, arcs and elliptical arcs,
+and that value `1` is the left of the walk, with the profile normal towards the viewer, and value
 `2` the right (DR-4247). It assumes that the projection side does not change the
 thickness side. The start of the walk is read in this way:
 
@@ -3347,7 +3465,7 @@ read and the value is the thickness of the sheet-metal rule (§15.1). Without a
 rule, the value stays unstated with `sheet-metal.contour-flange-unread`.
 
 A closed or branched profile, separate chains, an unread member or a curve that
-is not a line or an arc leaves the side unstated with
+is not a line, an arc or an elliptical arc leaves the side unstated with
 `sheet-metal.contour-flange-unread`.
 
 The stored scalar fields also remain native options. Neutral
