@@ -30,8 +30,10 @@ def select(root, paths, base_lock=None):
 """
 
 
-def manifest(name: str) -> str:
-    return f'[package]\nname = "{name}"\n'
+def manifest(name: str, asm: str | None = None) -> str:
+    """A crate manifest, with `cadmpeg-asm` in the dependency table that `asm` names."""
+    return (f'[package]\nname = "{name}"\n'
+            + (f"[{asm}]\ncadmpeg-asm.workspace = true\n" if asm else ""))
 
 
 class DependentGoldens(harness.FixtureCase):
@@ -41,9 +43,9 @@ class DependentGoldens(harness.FixtureCase):
             check.SCOPE: SCOPE,
             "crates/cadmpeg-asm/Cargo.toml": manifest("cadmpeg-asm"),
             "crates/cadmpeg-asm/src/lib.rs": "\n",
-            "crates/cadmpeg-codec-sat/Cargo.toml": manifest("cadmpeg-codec-sat"),
+            "crates/cadmpeg-codec-sat/Cargo.toml": manifest("cadmpeg-codec-sat", "dependencies"),
             "crates/cadmpeg-codec-sat/src/golden_tests.rs": "\n",
-            "crates/cadmpeg-codec-step/Cargo.toml": manifest("cadmpeg-codec-step"),
+            "crates/cadmpeg-codec-step/Cargo.toml": manifest("cadmpeg-codec-step", "dependencies"),
             "crates/cadmpeg-codec-step/src/lib.rs": "\n",
         })
         self.repo.branch()
@@ -54,10 +56,45 @@ class DependentGoldens(harness.FixtureCase):
         self.assertEqual(harness.statuses(results), ["WARN"])
         self.assertIn("cadmpeg-codec-sat", results[0].details)
         self.assertNotIn("cadmpeg-codec-step", results[0].details)
-        self.assertIn("run: cargo test-fast golden",
+        command = ("cargo test -q --no-fail-fast -p cadmpeg-codec-sat -p cadmpeg-test-support "
+                   "--lib --test golden_unknown_key_sweep -- golden")
+        self.assertIn(f"run: {command}", results[0].details)
+        self.assertIn(f"regenerate intended changes with UPDATE_GOLDEN=1 {command}",
                       results[0].details)
-        self.assertIn("regenerate intended changes with UPDATE_GOLDEN=1 cargo test-fast golden",
-                      results[0].details)
+
+    def test_command_includes_the_goldens_of_a_changed_crate(self) -> None:
+        self.repo.commit({"crates/cadmpeg-asm/src/golden_tests.rs": "\n"})
+        self.repo.commit({"crates/cadmpeg-asm/src/lib.rs": "// body kind\n"})
+        results = harness.run_check(check, self.repo.context())
+        self.assertTrue(any("-p cadmpeg-asm -p cadmpeg-codec-sat " in detail
+                            for detail in results[0].details), results[0].details)
+
+    def test_dev_dependency_reaches_only_goldens_that_use_it(self) -> None:
+        sat = "crates/cadmpeg-codec-sat"
+        self.repo.commit({f"{sat}/Cargo.toml": manifest("cadmpeg-codec-sat", "dev-dependencies")})
+        for name, files, status in (
+            ("no golden test uses it", {f"{sat}/src/golden_tests.rs": "fn decode() {}\n"}, "PASS"),
+            ("an unused helper uses it", {
+                f"{sat}/src/test_support.rs": "mod outer;\nmod step;\n",
+                f"{sat}/src/test_support/outer.rs": "use super::step;\n",
+                f"{sat}/src/test_support/step.rs": "use cadmpeg_asm::write;\n"}, "PASS"),
+            ("a golden test uses that helper",
+             {f"{sat}/src/golden_tests.rs": "use crate::test_support::outer;\n"}, "WARN"),
+            ("a golden test uses it",
+             {f"{sat}/src/golden_tests.rs": "use cadmpeg_asm::write;\n",
+              f"{sat}/src/test_support/outer.rs": "\n"}, "WARN"),
+        ):
+            with self.subTest(name):
+                self.repo.commit(files)
+                self.repo.git("branch", "-f", "upstream")
+                self.repo.commit({"crates/cadmpeg-asm/src/lib.rs": f"// {name}\n"})
+                results = harness.run_check(check, self.repo.context())
+                self.assertEqual(harness.statuses(results), [status])
+
+    def test_sweep_target_exists(self) -> None:
+        package, target = check.SWEEP
+        self.assertTrue((Path(__file__).resolve().parent.parent
+                         / f"crates/{package}/tests/{target}.rs").is_file())
 
     def test_leaf_codec_passes(self) -> None:
         self.repo.commit({"crates/cadmpeg-codec-sat/src/lib.rs": "\n"})
