@@ -834,7 +834,7 @@ fn spine_contact_pcurve_inverts_linear_and_rational_support_parameters() {
             nurbs.degree(),
             nurbs.knots().to_vec(),
             nurbs.pole_rows().raw_points(),
-            Some(vec![1.0; 3]),
+            Some([1.0; 3].to_vec()),
             nurbs.periodic(),
         )
         .unwrap();

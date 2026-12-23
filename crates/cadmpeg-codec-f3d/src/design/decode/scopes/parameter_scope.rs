@@ -70,8 +70,8 @@ use super::surfaces::exact_surface_untrim_operation;
 use super::surfaces::surface_extend_loss;
 use super::thicken_shell::exact_thicken_operation;
 use super::thread::{
-    exact_thread_construction, thread_construction_loss, thread_modeled_entries_loss,
-    thread_modeled_flag_loss,
+    exact_thread_construction, thread_construction_loss, thread_full_length_loss,
+    thread_modeled_entries_loss, thread_modeled_flag_loss,
 };
 use super::work_geometry::{
     direct_joint_origin_frame, exact_joint_origin_frame, exact_work_plane_frame,
@@ -1025,10 +1025,10 @@ fn decode_header_chunk(
             let construction =
                 exact_fixed_fillet_parameters(bytes, records, &scope, parameters, parameter_owners);
             let sets = fillet_set_list(bytes, records, &scope, parameters, parameter_owners)
-                .map(|(sets, padding_holds_bytes)| {
-                    if padding_holds_bytes {
+                .map(|(sets, third_flag_is_set)| {
+                    if third_flag_is_set {
                         losses.push(crate::loss::F3dLossCode::FeatureFilletPaddingAssumed.note(format!(
-                            "Fillet {} stores nonzero bytes in the padding of its compact flag run or set frames; they are read as padding (DR-390).",
+                            "Fillet {} stores a nonzero third byte in its compact flag run; it is read as padding (DR-390).",
                             scope.id
                         )));
                     }
@@ -1139,6 +1139,11 @@ fn decode_header_chunk(
                 construction
                     .as_ref()
                     .and_then(|construction| thread_modeled_flag_loss(&scope, construction)),
+            );
+            losses.extend(
+                construction
+                    .as_ref()
+                    .and_then(|construction| thread_full_length_loss(&scope, construction)),
             );
             losses.extend(
                 construction.as_ref().and_then(|construction| {

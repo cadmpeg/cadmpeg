@@ -122,9 +122,20 @@ pub(crate) fn joint_record_version(
         .map(|row| row.version)
 }
 
-/// A record of freedom entries that binds no joint record.
+/// The joint motions of a design, and the motion records that are not read
+/// whole.
+#[derive(Debug, Default)]
+pub(crate) struct JointMotions {
+    pub(crate) motions: Vec<DesignJointMotion>,
+    /// The records of freedom entries that bind no joint record.
+    pub(crate) unbound: Vec<SkippedMotion>,
+    /// The registered motion records that do not follow the member grammar.
+    pub(crate) ungrammatical: Vec<SkippedMotion>,
+}
+
+/// A motion record that is not read whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct UnboundMotion {
+pub(crate) struct SkippedMotion {
     /// The native scope of its stream.
     pub(crate) stream: String,
     pub(crate) record_index: u32,
@@ -139,15 +150,13 @@ struct AsBuiltJoints<'a> {
 }
 
 /// Decode the motion of every joint whose motion record carries freedom
-/// entries, in every Design `BulkStream`, and the records of freedom entries
-/// that bind no joint record.
+/// entries, in every Design `BulkStream`.
 pub(crate) fn decode_joint_motions(
     scan: &ContainerScan<'_>,
     scopes: &[DesignParameterScope],
     types: &[SegmentType],
-) -> Result<(Vec<DesignJointMotion>, Vec<UnboundMotion>), CodecError> {
-    let mut out = Vec::new();
-    let mut unbound = Vec::new();
+) -> Result<JointMotions, CodecError> {
+    let mut out = JointMotions::default();
     for entry in scan
         .entries
         .iter()
@@ -189,16 +198,35 @@ pub(crate) fn decode_joint_motions(
                 .collect(),
         };
         let records = scan.design_record_offsets(&entry.name)?;
-        let (motions, skipped) =
-            decode_stream(bytes, &entry.name, &records, &assemble_scopes, &as_built);
-        unbound.extend(skipped.into_iter().map(|record_index| UnboundMotion {
-            stream: stream.clone(),
-            record_index,
-        }));
-        out.extend(motions);
+        let decoded = decode_stream(bytes, &entry.name, &records, &assemble_scopes, &as_built);
+        let skipped = |records: Vec<u32>| {
+            records.into_iter().map(|record_index| SkippedMotion {
+                stream: stream.clone(),
+                record_index,
+            })
+        };
+        out.unbound.extend(skipped(decoded.unbound));
+        out.ungrammatical.extend(skipped(decoded.ungrammatical));
+        out.motions.extend(decoded.motions);
     }
-    out.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok((out, unbound))
+    out.motions.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(out)
+}
+
+/// The loss of the registered motion records whose freedoms are read by a
+/// search for the bytes of an entry.
+pub(crate) fn motion_record_loss(ungrammatical: &[SkippedMotion]) -> Option<LossNote> {
+    (!ungrammatical.is_empty()).then(|| {
+        F3dLossCode::AssemblyJointMotionRecordAssumed.note(format!(
+            "{} joint motion record(s) do not follow the member grammar; the freedoms, and the joint kind, are those of the entries found by their bytes, and a freedom that is driven or limited can be missing: {}",
+            ungrammatical.len(),
+            ungrammatical
+                .iter()
+                .map(|record| format!("{}#{}", record.stream, record.record_index))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+    })
 }
 
 /// The loss of the joint scopes that bind no motion record and take the
@@ -208,7 +236,7 @@ pub(crate) fn decode_joint_motions(
 pub(crate) fn assumed_motion_loss(
     scopes: &[DesignParameterScope],
     motions: &[DesignJointMotion],
-    unbound: &[UnboundMotion],
+    unbound: &[SkippedMotion],
     joints: &[ScopeJoint],
 ) -> Option<LossNote> {
     let projected: HashSet<&str> = joints.iter().map(|joint| joint.scope.as_str()).collect();
@@ -266,8 +294,16 @@ fn scopes_without_motion<'s>(
         .collect()
 }
 
-/// The motions of one stream, and the index of each record of π freedom
-/// entries that binds no joint record. `assemble_scopes` names the decoded
+/// The motions of one stream.
+struct StreamMotions {
+    motions: Vec<DesignJointMotion>,
+    /// The index of each record of π freedom entries that binds no joint record.
+    unbound: Vec<u32>,
+    /// The index of each registered motion record outside the member grammar.
+    ungrammatical: Vec<u32>,
+}
+
+/// The motions of one stream. `assemble_scopes` names the decoded
 /// scopes of the stream and whether each is an `Assemble` scope.
 fn decode_stream(
     bytes: &[u8],
@@ -275,10 +311,10 @@ fn decode_stream(
     records: &IndexedRecordOffsets,
     assemble_scopes: &HashMap<u32, bool>,
     as_built: &AsBuiltJoints<'_>,
-) -> (Vec<DesignJointMotion>, Vec<u32>) {
+) -> StreamMotions {
     // A record ends at the next indexed header of any record.
     let record_end = |start: usize| records.next_offset(start + 1).unwrap_or(bytes.len());
-    let mut by_record = registered_records(bytes, records, &record_end, as_built);
+    let (mut by_record, ungrammatical) = registered_records(bytes, records, &record_end, as_built);
     // A registered record is read by its grammar and is not searched.
     let registered: HashSet<usize> = by_record.iter().map(|record| record.start).collect();
     // Freedom entries of the other records, grouped by the record that holds
@@ -336,6 +372,7 @@ fn decode_stream(
                 word,
                 maximum: zero_second_value.then_some(0.0),
                 value,
+                expression: None,
             },
             locked: Located {
                 value: bytes.get(at + entry::LOCKED) == Some(&1),
@@ -420,9 +457,9 @@ fn decode_stream(
             .into_iter()
             .map(|entry| (entry.code, entry.word))
             .unzip();
-        let usual = words
-            .iter()
-            .all(|entry| entry.word == UNDRIVEN_WORD && entry.maximum.is_none());
+        let usual = words.iter().all(|entry| {
+            entry.word == UNDRIVEN_WORD && entry.maximum.is_none() && entry.expression.is_none()
+        });
         let lanes = freedom_lanes(
             bytes,
             joint_start,
@@ -511,7 +548,11 @@ fn decode_stream(
             activation: None,
         });
     }
-    (out, unbound)
+    StreamMotions {
+        motions: out,
+        unbound,
+        ungrammatical,
+    }
 }
 
 /// Keep the first of several motion records that name one joint and store the
@@ -581,26 +622,35 @@ fn merge_instances(motions: &mut Vec<DesignJointMotion>) {
     });
 }
 
-/// The registered motion records of a stream, in record order. A record that
-/// does not follow the grammar is left to the search for its entries.
+/// The registered motion records of a stream, in record order, and the index of
+/// each registered record that does not follow the grammar, which is left to the
+/// search for its entries.
 fn registered_records(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     record_end: &dyn Fn(usize) -> usize,
     as_built: &AsBuiltJoints<'_>,
-) -> Vec<EntryRecord> {
-    let mut registered = as_built
+) -> (Vec<EntryRecord>, Vec<u32>) {
+    let mut registered = Vec::new();
+    let mut ungrammatical = Vec::new();
+    for (entity, (_, version)) in as_built
         .types
         .iter()
         .filter(|(_, (guid, _))| guid.eq_ignore_ascii_case(MOTION_TYPE_GUID))
-        .filter_map(|(entity, (_, version))| {
-            let index = u32::try_from(*entity).ok()?;
-            let start = *records.offsets(index).first()?;
-            let motion =
-                entries::registered_motion(bytes, start, record_end(start), *version, |target| {
-                    as_built.types.get(&target).map(|(guid, _)| *guid)
-                })?;
-            Some(EntryRecord {
+    {
+        let Ok(index) = u32::try_from(*entity) else {
+            continue;
+        };
+        let Some(&start) = records.offsets(index).first() else {
+            continue;
+        };
+        let motion =
+            entries::registered_motion(bytes, start, record_end(start), *version, |target| {
+                as_built.types.get(&target).map(|(guid, _)| *guid)
+            });
+        match motion {
+            None => ungrammatical.push(index),
+            Some(motion) => registered.push(EntryRecord {
                 start,
                 index,
                 entries: motion.entries,
@@ -608,11 +658,12 @@ fn registered_records(
                     joint: motion.joint,
                     activation: motion.activation,
                 },
-            })
-        })
-        .collect::<Vec<_>>();
+            }),
+        }
+    }
     registered.sort_by_key(|record| record.start);
-    registered
+    ungrammatical.sort_unstable();
+    (registered, ungrammatical)
 }
 
 /// One freedom lane of a joint record that stores its freedoms itself.

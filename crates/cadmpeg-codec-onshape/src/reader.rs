@@ -1046,6 +1046,7 @@ fn studio_in(
             let operation = match feature.get("featureType").and_then(Value::as_str) {
                 Some("sweep") if sweep::validate_record(feature).is_ok() => Some(Operation::Sweep),
                 Some("shell") if features::shell_record_valid(feature) => Some(Operation::Shell),
+                Some("split" | "splitPart") => Some(Operation::Sweep),
                 _ => None,
             };
             if let Some(operation) = operation {

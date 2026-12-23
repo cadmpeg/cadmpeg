@@ -1132,7 +1132,7 @@ angle. `oppositeDirection` reverses the offset distance.
 `FEATURE`, and `FACE`. `entities` selects part seeds. Face seeds use
 `faces` or `entities`. `instanceFunction.featureIds` lists feature seeds in order.
 `reapplyFeatures` selects regeneration of feature instances.
-For circular feature patterns, `fullFeaturePattern: true` selects the whole
+For linear and circular feature patterns, `fullFeaturePattern: true` selects the whole
 feature. `fullFeaturePattern: false` selects only its new geometry; the reader
 decodes whole-feature copies and charges `history.parameter-not-projected` for
 the parameter. Feature seeds select results of preceding timeline features.
@@ -1146,6 +1146,9 @@ When both parameters are present, `directionOne` selects the first direction.
 `hasSecondDir` enables `directionTwo`, `distanceTwo`, and `instanceCountTwo`.
 `oppositeDirection` and `isCentered` control the first run.
 `oppositeDirectionTwo` and `isCenteredTwo` control the second run.
+A first or second direction that selects a default plane uses its normal.
+The normals of `Top`, `Front`, and `Right` are +Z, -Y, and +X.
+The direction retains its selection and reversal flag.
 A circular pattern stores `axis`, `angle`, and `instanceCount`.
 `equalSpace: true` makes `angle` the total angular extent;
 a full turn distributes the instances around the axis without a repeated
@@ -1154,7 +1157,7 @@ endpoint. With `equalSpace` false, `angle` is the increment between instances.
 A pattern or revolve `axis` query that selects one cylindrical face takes the
 axis of that face's cylinder: the stored surface `origin` and `axis` in the
 rollback state before the feature. A revolve that takes its axis from a face
-depends on the rollback producer of that face. A circular `PART` pattern with
+depends on the rollback producer of that face. A linear or circular `PART` pattern with
 `operationType` `ADD`, a stored `defaultScope` row with the value false and an
 empty `booleanScope` merges into no body, so its instances stay new bodies, as
 with `NEW`. Without a stored `defaultScope` row, the default scope applies and
@@ -1181,8 +1184,15 @@ and the opposite side when it is false; an absent `keepFront` is then read as
 false. The decoder reads the front side as the side the tool's oriented
 normal points to and charges `history.split-side-assumed` for each one-side
 split (ONSHAPE-042).
+A single construction-plane creation query names the plane feature as the tool.
+The plane must precede the split, be unsuppressed, and have a resolved frame.
+Default planes use the same rule. A plane tool for `PART` still requires every
+target body to resolve at the feature input.
 `FACE` cuts `faceTargets` with
-`faceTools`. `projectionType` selects `NORMAL_TO_TARGET` or `DIRECTION`.
+`faceTools`. A plane tool uses intersection. A stored `projectionType`,
+`directionQuery` or `useSketchPlaneDirection` has no effect on a plane tool.
+The front side of the default plane `Front` is the side of its normal `-Y`.
+Other tools with no `projectionType` remain unresolved. `projectionType` selects `NORMAL_TO_TARGET` or `DIRECTION`.
 `DIRECTION` uses the sketch normal when `useSketchPlaneDirection` is true;
 otherwise `directionQuery` supplies the direction. Active `useTrimmed` and
 `keepToolSurfaces` controls require an unresolved operation. Unread parameters

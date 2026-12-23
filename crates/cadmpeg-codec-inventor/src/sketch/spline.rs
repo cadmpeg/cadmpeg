@@ -95,11 +95,8 @@ fn reals(
     let count = cursor.view().counted(u64::from(count), 8).ok_or_else(|| {
         CodecError::malformed("Inventor spline scalar count exceeds remaining payload")
     })?;
-    let mut values = ctx.alloc_filled(
-        count.get(),
-        FiniteReal::ZERO,
-        "read Inventor spline scalars",
-    )?;
+    let mut values =
+        ctx.alloc_filled_bounded(count, FiniteReal::ZERO, "read Inventor spline scalars")?;
     for value in &mut values {
         *value = cursor.f64("spline scalar")?;
     }
@@ -139,11 +136,8 @@ fn curve(ctx: &DecodeContext<'_>, cursor: &mut Cursor<'_>) -> Result<SplineCurve
         .ok_or_else(|| {
             CodecError::malformed("Inventor spline pole count exceeds remaining payload")
         })?;
-    let mut poles = ctx.alloc_filled(
-        count.get(),
-        [FiniteReal::ZERO; 2],
-        "read Inventor spline poles",
-    )?;
+    let mut poles =
+        ctx.alloc_filled_bounded(count, [FiniteReal::ZERO; 2], "read Inventor spline poles")?;
     for pole in &mut poles {
         *pole = super::point2(cursor, "spline pole")?;
     }

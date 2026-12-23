@@ -637,16 +637,34 @@ feature.
 A profile is open when a curve end does not meet another curve end. Points,
 full circles and closed loops that touch do not make a profile open. For an
 open profile, the direction that left and right refer to is not settled
-(DR-4247). For open chains of line members, the decoder assumes the stored
-direction of the members, with the profile normal towards the viewer. It
-states `solidedge:open-profile-side` as native text `left` or `right` on the
-typed extrusion and charges `feature.open-profile-side-assumed`. The
-assumption requires that each member starts where the member before it in the
-chain ends, and that the member list stores the members in that order.
+(DR-4247). The decoder assumes these rules and charges
+`feature.open-profile-side-assumed` for each side that it states:
 
-Any other open profile, an unread slot or a value other than `1` or `2` keeps
-its extent and gets `feature.open-profile-side-unread`, with the reason. A
-closed profile states no open-profile side and gets no loss for that side.
+- The member with the lowest object key sets the chain walk. If another member
+  joins its stored start, the walk goes towards that start. Otherwise the walk
+  goes towards its stored end.
+- Value `1` selects the left of this walk, with the profile normal towards the
+  viewer. Value `2` selects the right.
+- The selected side is the material that a cutout removes and that a protrusion
+  adds.
+- The same walk applies to lines, arcs and clamped splines. An arc travels from
+  its stored start angle to its stored end angle in its stored direction. A
+  clamped spline travels from its first pole to its last pole.
+
+The decoder states `solidedge:open-profile-side` as native text `left` or
+`right` relative to the first curve of the chain in the sketch, in the
+direction that the sketch states for it. A sketch arc runs counterclockwise,
+so a clockwise stored arc reverses the statement. The decoder keeps the
+member order. Reversed directions and unordered members are permitted.
+The decoder determines the side of each separate chain independently and
+states a side only when all open chains give the same result. For several
+chains it charges `feature.open-profile-side-assumed` a second time, because
+their material region is a further assumption (DR-4247).
+
+For an open profile, a branch in an open chain, an unread member, an unclamped
+spline end, conflicting chain sides, an unread slot or a value other than `1`
+or `2` gets `feature.open-profile-side-unread`, with the reason. A closed
+profile states no open-profile side and gets no loss for that side.
 
 For a feature with several profiles, a null profile-side reference is read
 as no profile-side selection with `feature.profile-side-assumed`. A nonzero
@@ -852,6 +870,14 @@ Older layouts hold the same fields at an earlier offset: `p` is 128 in the
 434-byte layout, 124 in the 423-byte layout, and 116 in the 395-byte and
 402-byte layouts.
 
+The 325-byte dimension form stores marker `1` at offset 92, target `T`
+at 96, repeated target `T` at 138, and the `f64` value at 142.
+The 289-byte form stores marker `1` at 88, target `T` at 92, repeated
+target `T` at 126, and the `f64` value at 130. The target must be nonzero.
+These forms require the stated object length. Their values supply round
+radii in metres. The older operand class mapping reports
+`feature.legacy-operands-assumed`.
+
 ### 7.2 Holes
 
 A `CLSID_JMPart` feature with function `JMHoleFunction` stores these object
@@ -982,9 +1008,9 @@ removed.
 ### 7.6 Topology proxies
 
 A `CLSID_JMTopologyProxy` object holds the geometry of the entity it selects,
-in the part frame and in metres. The geometry class identifier is the first
+in the part frame and in metres. A geometry class identifier is a
 16-byte sequence in the object whose last ten bytes are `CE 11 9A 5E 08 00 36
-9B 41 02`. The geometry record starts at the byte after it. The first six
+9B 41 02`. A geometry record starts at the byte after it. The first six
 bytes of the identifier give the geometry class:
 
 | First six bytes | Selected entity | Geometry record |
@@ -995,6 +1021,15 @@ bytes of the identifier give the geometry class:
 | `92 DA 66 66 16 3A` | circular edge | `u8` `15`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0` |
 | `BE DA BE 91 16 3A` | cylindrical face | `u8` `23`, `f64` point on the axis (3), `f64` unit axis (3), `f64` radius vector (3) |
 | `16 66 43 6B 16 3A` | circular arc | `u8` `16`, `f64` center (3), `f64` unit axis (3), `f64` start vector (3), `f64` `1`, `f64` `0`, `f64` end angle |
+
+A proxy that selects several edges holds one geometry class identifier and one
+geometry record for each edge, one after the other. Each record is one selected
+edge. A record that repeats an earlier record states its edge once. When some
+records do not read, the decoder states the edges that read. Each other record
+is a pick without geometry, named by the object identifier of the proxy and the
+zero-based index of the record, and the feature charges
+`feature.selection-unread`. A flange or a hem charges
+`sheet-metal.flange-field-unread` or `sheet-metal.hem-field-unread` instead.
 
 The fields at record offsets 1, 25 and 49 have the same positions as
 the center, normal and radius vector of the arc record in §15.6. The arc
