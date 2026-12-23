@@ -31,6 +31,7 @@ fn shell_removed_face_group_selection_supplies_input_witness_and_sides() {
         outward_offset: 0,
         wall_slots: None,
         prefix_flag: None,
+        group_record_index: None,
         auxiliary_references: Vec::new(),
     });
     shell_scope
@@ -104,6 +105,7 @@ fn body_shell() -> Document {
         outward_offset: 0,
         wall_slots: None,
         prefix_flag: None,
+        group_record_index: None,
         auxiliary_references: Vec::new(),
     });
     Document::new([shell_scope]).groups([group(0, 100, &[101], DesignOperandRole::BODIES_A)])
@@ -198,25 +200,61 @@ fn a_cornered_shell_names_the_table_references_outside_its_groups_and_walls() {
     assert!(picks(&shell.removed).is_empty());
 }
 
+/// `document` with the group `named` in the frame of its shell and with the
+/// groups `unclosed` that do not close.
+fn framed(mut document: Document, named: Option<u32>, unclosed: &[u32]) -> Document {
+    let scope = &mut document.records.design_parameter_scopes[0];
+    scope.unclosed_construction_operand_groups = unclosed.to_vec();
+    let DesignScopePayloadMut::Shell(Some(stored)) = scope.payload_mut() else {
+        panic!("shell scope")
+    };
+    stored.group_record_index = named;
+    document
+}
+
 #[test]
-fn a_shell_with_an_unclosed_group_leaves_its_removed_faces_unread() {
-    for mut document in [
-        body_shell(),
-        cornered_body_shell(&[100, 101, 102, 300, 301]),
-    ] {
-        document.records.design_parameter_scopes[0].unclosed_construction_operand_groups =
-            vec![102];
-        let stated = document.stated();
-        assert!(noted_with(
+fn a_shell_whose_frame_names_an_unclosed_group_leaves_its_removed_faces_unread() {
+    for named in [Some(102), None] {
+        for document in [
+            body_shell(),
+            cornered_body_shell(&[102, 100, 101, 300, 301]),
+        ] {
+            let stated = framed(document, named, &[102]).stated();
+            assert!(noted_with(
+                &stated,
+                F3dLossCode::FeatureDesignOperandOmitted,
+                "the removed faces, because the construction group that can hold them does not close"
+            ));
+            let FeatureOperation::Shell(shell) = stated.operation else {
+                panic!("expected a shell")
+            };
+            assert_eq!(picks(shell.bodies.as_ref().unwrap()).len(), 1);
+            assert!(matches!(shell.removed.picks, Picks::Unread));
+        }
+    }
+}
+
+#[test]
+fn a_shell_whose_frame_names_its_body_group_stays_closed_beside_an_unclosed_group() {
+    let compact = {
+        let mut document = body_shell();
+        let scope = &mut document.records.design_parameter_scopes[0];
+        *scope = referring(scope.clone(), &[100, 101, 102, 300]);
+        document
+    };
+    for document in [compact, cornered_body_shell(&[100, 101, 102, 300, 301])] {
+        let stated = framed(document, Some(100), &[102]).stated();
+        assert!(stated.noted(F3dLossCode::FeatureShellTableMembersAssumed));
+        assert!(!noted_with(
             &stated,
             F3dLossCode::FeatureDesignOperandOmitted,
-            "the removed faces, because a construction group of the scope does not close"
+            "the removed faces"
         ));
         let FeatureOperation::Shell(shell) = stated.operation else {
             panic!("expected a shell")
         };
-        assert_eq!(picks(shell.bodies.as_ref().unwrap()).len(), 1);
-        assert!(matches!(shell.removed.picks, Picks::Unread));
+        assert!(matches!(shell.removed.picks, Picks::Named(_)));
+        assert!(picks(&shell.removed).is_empty());
     }
 }
 

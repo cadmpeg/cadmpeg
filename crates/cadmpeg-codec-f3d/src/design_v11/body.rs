@@ -1468,8 +1468,8 @@ fn delete_faces(heal: Heal, source: &mut Source<'_>) -> FeatureOperation {
     }))
 }
 
-/// The cornered form lists its groups, their members and its walls. The shell
-/// is read from them although the reference table names other records.
+/// The cornered form lists its body and removed-face groups, their members and
+/// its walls. The shell is read from them although the reference table names other records.
 fn assume_cornered_table(
     stored: &crate::records::feature::direct_face::DesignShellOperation,
     slots: &crate::records::feature::direct_face::DesignShellWallSlots,
@@ -1504,7 +1504,7 @@ fn assume_cornered_table(
         source.assume(
             F3dLossCode::FeatureShellTableMembersAssumed,
             format_args!(
-                "the shell is read from its groups and walls although the reference table also names the records {others:?} (DR-330)"
+                "the shell is read from its body and removed-face groups and its walls although the reference table also names the records {others:?} (DR-330)"
             ),
         );
     }
@@ -1593,7 +1593,13 @@ fn shell(
         !source.read.groups(source.scope).iter().any(|group| {
             group.role() == DesignOperandRole::ROLE_0X10 && !group.members().is_empty()
         });
-    let unclosed = !source.scope.unclosed_construction_operand_groups.is_empty();
+    // The frame names one group. Another group of the table that does not close
+    // leaves the operand that the named group states.
+    let unclosed_groups = &source.scope.unclosed_construction_operand_groups;
+    let unclosed = match stored.group_record_index {
+        Some(group) => unclosed_groups.contains(&group),
+        None => !unclosed_groups.is_empty(),
+    };
     let removed = match removed {
         None if bodies.is_some() && removes_nothing && !unclosed => {
             selections::selection(Vec::new()).unwrap_or_else(|_| selections::unread())
@@ -1602,7 +1608,7 @@ fn shell(
             let operand = if removed.is_none() && !removes_nothing {
                 "the removed faces (DR-3805)"
             } else if removed.is_none() && unclosed {
-                "the removed faces, because a construction group of the scope does not close"
+                "the removed faces, because the construction group that can hold them does not close"
             } else {
                 "the removed faces"
             };
