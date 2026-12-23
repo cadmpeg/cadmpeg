@@ -12,6 +12,7 @@ use super::{
     assert_design_survives_cadir, decode, design_findings, entity, has_loss, operation, selections,
 };
 use crate::loss::CatiaLossCode;
+use crate::native::CatiaNative;
 use crate::test_support::test_container::outer_container_catpart;
 use crate::test_support::test_feature_tree::{compact, escaped, part, CATALOG, FTR_LIST, PAD};
 use crate::test_support::test_object_graph::{
@@ -106,13 +107,29 @@ fn profile_keys(profiles: &[u8]) -> Vec<u8> {
     payload
 }
 
-/// A `ProfileList` key and the reference list of `members`.
+/// The persistent identity that the body of a profile part lists for `member`.
+fn listed_identity(member: u8) -> u32 {
+    0x2000 + u32::from(member)
+}
+
+/// A `ProfileList` key and the reference list of `members`, each with the
+/// identity that the body lists for it.
 fn profile_list(members: &[u8]) -> Vec<u8> {
     let mut payload = field_key(PROFILE_LIST_NAME);
     payload.extend([0x81 + u8::try_from(members.len()).unwrap(), 0x81]);
     for member in members {
-        payload.extend([0x81 + member, 0x82]);
+        payload.push(0x81 + member);
+        payload.extend(escaped(listed_identity(*member)));
     }
+    payload.push(0xfe);
+    payload
+}
+
+/// [`profile_list`] of `member` with `identity` as its identity token.
+fn profile_list_stating(member: u8, identity: &[u8]) -> Vec<u8> {
+    let mut payload = field_key(PROFILE_LIST_NAME);
+    payload.extend([0x82, 0x81, 0x81 + member]);
+    payload.extend(identity);
     payload.push(0xfe);
     payload
 }
@@ -140,12 +157,25 @@ fn profile_part(
     roster: &[u8],
     records: Vec<ProfileRecord>,
 ) -> EditableDecodeResult {
+    let listed = |member| escaped(listed_identity(member));
+    listed_profile_part(members, listed, solid, roster, records)
+}
+
+/// [`profile_part`] with `listed` as the identity token that the body stores
+/// for each member.
+fn listed_profile_part(
+    members: &[u8],
+    listed: impl Fn(u8) -> Vec<u8>,
+    solid: u8,
+    roster: &[u8],
+    records: Vec<ProfileRecord>,
+) -> EditableDecodeResult {
     let mut tree = part();
     tree.remove(4);
     let mut body = vec![FTR_LIST, 0x81 + u8::try_from(members.len()).unwrap(), 0x81];
     for member in members {
         body.push(0x81 + member);
-        body.extend(escaped(0x2000 + u32::from(*member)));
+        body.extend(listed(*member));
     }
     body.push(0xfe);
     tree[1].2 = body;
@@ -314,7 +344,7 @@ fn a_profile_that_selects_a_part_of_its_sources_is_unread() {
     let mut bare = field_key(PROFILE_LIST_NAME);
     bare.extend([0x8a, 0xfe]);
     let mut reference = profile_list(&[9]);
-    reference.truncate(reference.len() - 2);
+    reference.truncate(reference.len() - 6);
     reference.extend([0x81, 0x85, 0xfe]);
     for (case, payload) in [
         ("an extra field alongside ProfileList", extra_field),
@@ -425,4 +455,78 @@ fn a_profile_that_is_not_one_profile_record_with_one_sketch_is_unread() {
         ],
     );
     assert_takes_whole_sketch(&cycle);
+}
+
+/// The object record of entity `entity`.
+fn object_record(result: &EditableDecodeResult, entity: u32) -> String {
+    let namespace = result.ir().native.namespace_any("catia");
+    let native =
+        CatiaNative::load(namespace.expect("native namespace")).expect("load CATIA native records");
+    native
+        .object_graphs
+        .iter()
+        .flat_map(|graph| &graph.records)
+        .find(|record| record.entity_id() == Some(entity))
+        .expect("object record")
+        .id
+        .clone()
+}
+
+/// A Pad of entity 5 whose `Profile` states sketch 9 with `identity`.
+fn pad_stating(identity: &[u8]) -> Vec<ProfileRecord> {
+    vec![
+        feature(5, PAD, &profile_keys(&[11])),
+        owned(11, 5, PROFILE_CLASS, &profile_list_stating(9, identity)),
+    ]
+}
+
+#[test]
+fn a_profile_member_of_another_identity_takes_no_sketch() {
+    let other = listed_identity(9) ^ 1;
+    let result = profile_part(&[9, 5], PAD, &[0xfe], pad_stating(&escaped(other)));
+    let record = object_record(&result, 11);
+    let pick = selections::picked_record(PickTarget::Native { within: None }, &record).unwrap();
+    assert_eq!(
+        extrudes(&result)[0].1.profile,
+        selections::named(Anchor::Input, vec![pick]).unwrap()
+    );
+    assert!(has_loss(
+        &result,
+        CatiaLossCode::DesignProfileIdentityMismatch,
+        &format!("member {other}, body {}", listed_identity(9))
+    ));
+    assert!(!has_loss(
+        &result,
+        CatiaLossCode::DesignProfileContoursAssumed,
+        ""
+    ));
+    assert!(!has_loss(&result, CatiaLossCode::DesignProfileUnread, ""));
+    assert_design_survives_cadir(result.ir());
+}
+
+/// An identity of zero, or a sketch that the body does not list, states
+/// nothing to compare.
+#[test]
+fn a_profile_identity_that_one_side_does_not_state_is_not_compared() {
+    let stated = escaped(listed_identity(9) ^ 1);
+    for (case, result) in [
+        (
+            "zero in the profile",
+            profile_part(&[9, 5], PAD, &[0xfe], pad_stating(&[0x81])),
+        ),
+        (
+            "zero in the body",
+            listed_profile_part(&[9, 5], |_| vec![0x81], PAD, &[0xfe], pad_stating(&stated)),
+        ),
+        (
+            "a sketch that the body does not list",
+            profile_part(&[5], PAD, &[0xfe], pad_stating(&stated)),
+        ),
+    ] {
+        assert_takes_whole_sketch(&result);
+        assert!(
+            !has_loss(&result, CatiaLossCode::DesignProfileIdentityMismatch, ""),
+            "{case}"
+        );
+    }
 }
