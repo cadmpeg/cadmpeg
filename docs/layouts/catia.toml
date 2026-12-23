@@ -1636,7 +1636,7 @@ anchor = "7C 0B <declared_len:u32le> <payload[declared_len-6]> FE 7C 02"
 
 [[record.code]]
 path = "crates/cadmpeg-codec-catia/src/value_block.rs"
-contains = "bytes.get(terminator) != Some(&0xfe) || bytes.get(next..next + 2) != Some(&[0x7c, 0x02])"
+contains = "(*terminator == 0xfe && bytes.get(frame.end..)?.starts_with(&[0x7c, 0x02]))"
 note = "The parser checks the `FE` terminator at `pos + declared_len` and requires `7C 02` immediately after it."
 
 [[record]]
