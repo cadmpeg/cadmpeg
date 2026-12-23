@@ -24,6 +24,8 @@ const TOP: u64 = 109;
 const LEFT: u64 = 112;
 const DIVIDER: u64 = 115;
 const UNLISTED: u64 = 118;
+/// A curve that is construction geometry.
+const CONSTRUCTION: u64 = 121;
 
 type Segment = (u64, (f64, f64), (f64, f64));
 /// A stored curve: its identity, its piece and the number of its pieces.
@@ -144,12 +146,14 @@ fn bind_with_work(
     let entities = segments
         .iter()
         .map(|(id, start, end)| {
-            SketchEntity::new(
+            let mut entity = SketchEntity::new(
                 neutral_sketch_curve_id(&sketch_id, *id, secondary(*id)),
                 sketch_id.clone(),
                 SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
                     .unwrap(),
-            )
+            );
+            entity.construction = *id == CONSTRUCTION;
+            entity
         })
         .collect::<Vec<_>>();
     let sketches = [Sketch {
@@ -481,6 +485,38 @@ fn a_whole_loop_without_a_stored_curve_stays_native_with_a_loss() {
         ProfileRef::Planar(PlanarProfileRef::SketchSelection { .. } | PlanarProfileRef::Native(_))
     ));
     assert!(bound.holds(F3dLossCode::FeatureProfileRegionUnresolved));
+}
+
+/// A stored curve that is construction geometry now, or that was moved away
+/// from its ring, bounds no profile. The whole loop holds every other one.
+#[test]
+fn a_stored_curve_that_left_the_profile_contradicts_no_whole_loop() {
+    let crossing = (8.0, 0.0);
+    for (id, start, end, assumed) in [
+        (CONSTRUCTION, crossing, (8.0, 10.0), true),
+        (UNLISTED, (30.0, 0.0), (30.0, 10.0), true),
+        (UNLISTED, crossing, (8.0, 10.0), false),
+    ] {
+        let mut segments = RECTANGLE.to_vec();
+        segments.push((id, start, end));
+        let mut members = RECTANGLE.map(|(id, ..)| (id, [1, 1])).to_vec();
+        members.push((id, [1, 1]));
+        for form in [Form::Counted, Form::Group] {
+            let bound = bind_form(form, &segments, &[&RECTANGLE], &[(0, false, &members)], &[]);
+            assert_eq!(
+                bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed),
+                assumed,
+                "{id} {start:?} {:?}",
+                bound.losses
+            );
+            if assumed {
+                assert_eq!(
+                    bound.regions(),
+                    [SketchProfileRegion::loops(0, Vec::new()).unwrap()]
+                );
+            }
+        }
+    }
 }
 
 /// Bind two stored regions that are both the rectangle without the square. A
