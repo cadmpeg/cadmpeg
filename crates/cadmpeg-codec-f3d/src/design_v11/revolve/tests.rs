@@ -3,19 +3,19 @@
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::options::{BodyForm, Boolean};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, NativeOption};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::*;
 use crate::design_v11::body::tests::{
-    datum, edge_at, entity, group, names, picks, reference, scope, state, work_plane, Document,
-    Stated,
+    datum, edge_at, entity, group, names, noted_with, picks, reference, scope, state, work_plane,
+    Document, Stated,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
-use crate::records::feature::swept_selection::DesignSweptSelection;
+use crate::records::feature::swept_selection::{DesignAxisSense, DesignSweptSelection};
 use crate::test_support::origin_types::{component_row, origin_design_types};
 
 fn revolution(stored: &serde_json::Value) -> DesignParameterScope {
@@ -24,6 +24,7 @@ fn revolution(stored: &serde_json::Value) -> DesignParameterScope {
     scope.swept_selection = Some(DesignSweptSelection {
         profile: None,
         axis: Some(axis()),
+        axis_sense: None,
         inferred: false,
     });
     scope
@@ -243,6 +244,41 @@ fn an_axis_against_its_selected_line_reverses_the_input() {
     let across = turned_about(UnitVector3::X_AXIS, false);
     let line = revolve(&across).axis.as_ref().unwrap();
     assert_eq!(line.inputs[0].reversed, None);
+}
+
+/// An assumed axis direction charges its loss, and the side of the profile
+/// plane that the turn starts toward stays a native option.
+#[test]
+fn an_assumed_axis_direction_is_charged_and_keeps_the_stored_side() {
+    for reversed in [false, true] {
+        let mut stored = turn();
+        stored["reversed"] = reversed.into();
+        for (sense, basis) in [
+            (
+                DesignAxisSense::NamedCurves,
+                "that the profile selection names",
+            ),
+            (DesignAxisSense::SketchCurves, "of the profile sketch"),
+            (DesignAxisSense::SelectedLine, "of the selected line"),
+        ] {
+            let mut scope = revolution(&stored);
+            scope.swept_selection.as_mut().unwrap().axis_sense = Some(sense);
+            let stated = Document::new([scope]).groups(groups()).stated();
+            let code = F3dLossCode::FeatureRevolveAxisSenseAssumed;
+            assert!(noted_with(&stated, code, basis));
+            let revolve = revolve(&stated);
+            assert_eq!(revolve.axis.as_ref().unwrap().resolved, Some(axis()));
+            assert_eq!(
+                revolve.native_options[&cadmpeg_ir::codec_name!("f3d:turns_against_normal")],
+                NativeOption::Bool(Dimension::Literal(reversed))
+            );
+            let direction = json::to_value(UnitVector3::Z_AXIS).unwrap();
+            assert_eq!(stated.inexact(), [(direction, Exactness::Inferred)]);
+        }
+        let shown = self::stated(&stored);
+        assert!(!shown.noted(F3dLossCode::FeatureRevolveAxisSenseAssumed));
+        assert!(revolve(&shown).native_options.is_empty());
+    }
 }
 
 /// The records state no side for either of two targets.

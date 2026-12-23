@@ -155,6 +155,7 @@ mod cap_regions;
 mod compact_members;
 pub(crate) mod face_profile_sets;
 mod group_union;
+pub(crate) mod named_curves;
 mod own_rings;
 mod region_members;
 mod spatial_regions;

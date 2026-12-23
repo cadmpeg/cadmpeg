@@ -2,19 +2,20 @@
 
 use std::collections::BTreeSet;
 
-use crate::design::sketches::{SketchEntityUse, SketchGeometry};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::PositiveAngle;
 use cadmpeg_ir::units::FinitePoint3;
 
 use super::*;
+use crate::design::sketches::Sketch;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::DesignRevolveTravel;
+use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::topology::construction::DesignConstructionOperandRole;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
+use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use crate::test_support::extrusion::{group, profile_group};
+use crate::test_support::region_selection::{fixture_with_pieces, line, sketch_placement};
 
 fn scope(operation: DesignExtrudeOperation, angle: PositiveAngle) -> DesignParameterScope {
     DesignParameterScope::empty(
@@ -68,11 +69,25 @@ fn edge() -> DesignEdgeOperand {
     .unwrap()
 }
 
-/// The axis of a revolution with one profile group, oriented by a line at `u`
-/// beside it.
-fn oriented(scope: &DesignParameterScope, u: f64) -> Option<AxisValue> {
+/// The sketch records that direct an axis.
+struct Drawn {
+    sketch: Sketch,
+    entities: Vec<SketchEntity>,
+    curves: Vec<SketchCurveIdentity>,
+    /// The boundary that the profile selection stores.
+    operand: Option<DesignSketchProfileOperand>,
+}
+
+/// The axis along +y of a revolution of `profile`, after its direction is
+/// read, and what an assumed direction follows.
+fn directed(
+    scope: &DesignParameterScope,
+    drawn: Drawn,
+    profile: Option<PlanarProfileRef>,
+) -> (Option<AxisValue>, Option<DesignAxisSense>) {
     let axis = DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X21);
-    let groups = [profile_group(12, 100), group(12, 105, &[106], axis)];
+    let mut groups = [profile_group(12, 100), group(12, 105, &[106], axis)];
+    groups[0].sketch_profile = drawn.operand;
     let edges = [edge()];
     let sources = Sources {
         groups: &groups,
@@ -93,32 +108,51 @@ fn oriented(scope: &DesignParameterScope, u: f64) -> Option<AxisValue> {
     };
     assert_eq!(revolution.group, groups[0].id);
     assert_eq!(revolution.axis, Some(axis_value(1.0)));
-    let id = SketchId::mint("f3d:model:sketch#1").unwrap();
-    let line = SketchEntity::new(
-        SketchEntityId::mint("f3d:model:sketch-entity#1").unwrap(),
-        id.clone(),
-        SketchGeometry::line(Point2::new(u, 0.0), Point2::new(u, 5.0)).unwrap(),
-    );
-    let sketch = Sketch {
-        id: id.clone(),
-        name: None,
-        visible: None,
-        frame: crate::design::sketches::SketchFrame::new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        origin: None,
-        profiles: vec![vec![SketchEntityUse {
-            entity: line.id().clone(),
-            reversed: false,
-        }]],
-        native_ref: None,
+    revolution.profile = profile;
+    let resolution = SketchProfileResolution {
+        profile_curves: &[],
+        entities: &[],
+        entity_selection_operands: &[],
+        placements: &[sketch_placement()],
+        curve_identities: &drawn.curves,
+        sketches: &[drawn.sketch],
+        sketch_entities: &drawn.entities,
+        spatial_sketches: &[],
+        spatial_sketch_entities: &[],
+        linear_tolerance: 1e-6,
+        angular_tolerance: 1e-6,
     };
-    revolution.profile = Some(PlanarProfileRef::Sketch(id));
-    orient(&mut revolutions, &[sketch], &[line], (1e-6, 1e-6));
-    revolutions.pop()?.axis
+    orient(&mut revolutions, &groups, &resolution);
+    let [revolution] = revolutions.as_slice() else {
+        panic!("expected one revolution")
+    };
+    (revolution.axis.clone(), revolution.axis_sense)
+}
+
+/// A sketch with one upright line at each of `places`, whose profile selection
+/// names the lines `named`, counted from one.
+fn drawn(places: &[f64], named: &[u32]) -> Drawn {
+    let lines = places.iter().map(|u| line((*u, 0.0), (*u, 5.0))).collect();
+    let members: Vec<_> = named.iter().map(|name| (*name, false, [1, 1])).collect();
+    let (sketch, entities, curves, scope) = fixture_with_pieces(lines, &[&[0]], &members);
+    Drawn {
+        sketch,
+        entities,
+        curves,
+        operand: scope.extrude_profile().cloned(),
+    }
+}
+
+/// The axis of a revolution of a whole sketch with one line at `u`.
+fn oriented(scope: &DesignParameterScope, u: f64) -> (Option<AxisValue>, Option<DesignAxisSense>) {
+    let drawn = drawn(&[u], &[]);
+    let whole = PlanarProfileRef::Sketch(drawn.sketch.id.clone());
+    directed(scope, drawn, Some(whole))
+}
+
+fn quarter() -> DesignParameterScope {
+    let angle = PositiveAngle::new(std::f64::consts::FRAC_PI_2).unwrap();
+    scope(DesignExtrudeOperation::NewBody, angle)
 }
 
 /// f3d.md: the axis is the cross product of the direction from the axis to the
@@ -131,16 +165,64 @@ fn an_axis_is_directed_by_the_side_of_its_profile() {
         DesignExtrudeOperation::Join,
     ] {
         let scope = scope(operation, quarter);
-        assert_eq!(oriented(&scope, -2.0), Some(axis_value(1.0)));
-        assert_eq!(oriented(&scope, 2.0), Some(axis_value(-1.0)));
-        assert_eq!(oriented(&scope, 0.0), None);
+        assert_eq!(oriented(&scope, -2.0), (Some(axis_value(1.0)), None));
+        assert_eq!(oriented(&scope, 2.0), (Some(axis_value(-1.0)), None));
     }
+}
+
+/// f3d.md: where the profile shows no side of the axis, the direction follows
+/// the named curves, then the curves of the sketch, then the selected line.
+#[test]
+fn an_axis_whose_profile_shows_no_side_has_an_assumed_direction() {
+    let native = |drawn: &Drawn| {
+        PlanarProfileRef::sketch_selection(drawn.sketch.id.clone(), vec!["group".to_owned()]).ok()
+    };
+    let cases: [(&[f64], &[u32], f64, DesignAxisSense); 6] = [
+        (&[2.0, -2.0, -3.0], &[1], -1.0, DesignAxisSense::NamedCurves),
+        (&[-2.0, 2.0, 3.0], &[1], 1.0, DesignAxisSense::NamedCurves),
+        (&[2.0, 3.0, -2.0], &[], -1.0, DesignAxisSense::SketchCurves),
+        (&[-2.0, -3.0, 2.0], &[9], 1.0, DesignAxisSense::SketchCurves),
+        (&[2.0, -2.0], &[1, 2], 1.0, DesignAxisSense::SelectedLine),
+        (&[0.0], &[1], 1.0, DesignAxisSense::SelectedLine),
+    ];
+    for (places, named, y, sense) in cases {
+        let expected = (Some(axis_value(y)), Some(sense));
+        let selection = drawn(places, named);
+        let profile = native(&selection);
+        assert_eq!(directed(&quarter(), selection, profile), expected);
+        // The selection names its sketch where no profile is bound.
+        assert_eq!(directed(&quarter(), drawn(places, named), None), expected);
+    }
+    let selected = (Some(axis_value(1.0)), Some(DesignAxisSense::SelectedLine));
+    assert_eq!(oriented(&quarter(), 0.0), selected);
+    let mut unnamed = drawn(&[2.0], &[]);
+    unnamed.operand = None;
+    assert_eq!(directed(&quarter(), unnamed, None), selected);
+    let mut construction = drawn(&[2.0], &[]);
+    construction.entities[0].construction = true;
+    assert_eq!(directed(&quarter(), construction, None), selected);
+}
+
+/// f3d.md: a negative angle turns the profile toward the negative normal.
+#[test]
+fn a_negative_angle_reverses_an_assumed_side() {
+    let mut scope = quarter();
+    let DesignScopePayload::Revolve(Some(stored)) = scope.payload() else {
+        panic!("expected a revolution")
+    };
+    let mut stored = *stored;
+    stored.reversed = true;
+    scope = DesignParameterScope::empty(&scope.id, DesignScopePayload::Revolve(Some(stored)), 12);
+    let sense = Some(DesignAxisSense::NamedCurves);
+    let directed = |u| directed(&scope, drawn(&[u], &[1]), None);
+    assert_eq!(directed(2.0), (Some(axis_value(1.0)), sense));
+    assert_eq!(directed(-2.0), (Some(axis_value(-1.0)), sense));
 }
 
 #[test]
 fn a_full_turn_keeps_the_axis_of_its_record() {
     let scope = scope(DesignExtrudeOperation::NewBody, PositiveAngle::FULL_TURN);
     for u in [-2.0, 0.0, 2.0] {
-        assert_eq!(oriented(&scope, u), Some(axis_value(1.0)));
+        assert_eq!(oriented(&scope, u), (Some(axis_value(1.0)), None));
     }
 }
