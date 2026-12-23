@@ -700,12 +700,14 @@ function or pattern feature in the feature order (§4) creates the part body.
 The extent kind is a `Double Value Object`. Value `13` is a finite extent,
 value `14` ends at the next face, value `15` runs between two limiting
 planes or a start plane and an end face, and value `16` is an extent through
-all material. Value `17` is a full turn of a revolved feature (§6.4). For kind `15`, slot +268 names the start
+all material. For kind `15`, slot +268 names the start
 `ReferencePlaneObject` (§8.2); this can be the profile plane. Slot +296 names
 an end reference plane, which can be tilted to the profile plane. Otherwise,
 +296 is zero and +240 names an end-face `CLSID_JMTopologyProxy`. Slot +128 holds
 side `1` or `2`. All these
 offsets count from the function-name end, before the multiple-profile shift.
+
+Extent kind `17` is a full turn of a revolved feature (§6.4).
 
 A missing slot, a zero start reference, a reference outside the cluster, or
 a limiting plane or end face of another class leaves the feature unresolved
