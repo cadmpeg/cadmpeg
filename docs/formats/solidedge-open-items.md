@@ -58,8 +58,16 @@ then suppress its owner. Compare the external-reference objects and the rebuilt
 limits.
 Extent kind `15` uses a start reference plane at +268 and an end reference
 plane at +296, or zero at +296 and an end-face topology proxy at +240.
-The side slot holds `1` or `2`. The end reference plane
+The side slot holds `1` or `2`, or names no object. The end reference plane
 can be tilted. The decoder charges `feature.limit-planes-assumed` (§6.2).
+The meaning of the side for two planes that cross inside the profile is open;
+the decoder keeps the stored order with `feature.limit-order-assumed`. Save one
+extent between crossing planes with side `1` and with side `2`, and compare the
+walls. The part of a picked body that ends the extent is open; the decoder
+charges `feature.limit-body-assumed`. Save an extent that ends at a
+construction surface which the profile sweep meets twice, with both sides.
+The feature that supplies a picked body is not stated: the decoder does not
+read the creator of the body record in §12.3.
 Need the persistent reference from the end-face proxy to its upstream face
 under parameter edits and feature suppression.
 Hole extent kind `14` uses the §6.2 next-face reading with
@@ -73,11 +81,11 @@ parameters fixed.
 
 ### DR-1097. Body role values and the position of body records
 
-**Question.** Which role number does a design sheet body or a design wire body carry, what does bit `0x0040` of the flag word of a body entry state, what does the entry ordinal of §12.2 count, what is the layout of a body record whose byte 3 is not `0x84`, and does the feature list of a body record name the target bodies of a Boolean feature in a part with two design bodies?
+**Question.** Which role number does a design sheet body or a design wire body carry, what does bit `0x0040` of the flag word of a body entry state, what does the entry ordinal of §12.2 count, what is the layout of a body record whose byte 3 is not `0x84`, does the feature list of a body record name the target bodies of a Boolean feature in a part with two design bodies, what do the two words of value 1 in an older design body record state, and does an older owner state the number of its body records?
 
-**Known.** Only the role numbers 86 and 96 occur in the documents read; a sheet-metal body and a design body added after the first carry 86. §12.3 states the field that locates the first body record and the record layout, including the variable tail. In the documents read, the only bit of the flag word that changes with display, style, name, active body, or body type is `0x0800`; bit `0x00100000` is clear when all features of the body are suppressed. The entry ordinal of a part with one body takes the values 1 to 5 as features are added, suppressed, or rolled back. A converted construction body adds a record whose byte 3 is not `0x84`. In documents with one design body, the record lists the Boolean features of the body. No document read with two design bodies relates a cutout or a hole to one record.
+**Known.** Only the role numbers 86 and 96 occur in the documents read; a sheet-metal body and a design body added after the first carry 86. §12.3 states the field that locates the first body record and the record layout, including the variable tail. In the documents read, the only bit of the flag word that changes with display, style, name, active body, or body type is `0x0800`; bit `0x00100000` is clear when all features of the body are suppressed. The entry ordinal of a part with one body takes the values 1 to 5 as features are added, suppressed, or rolled back. A converted construction body adds a record whose byte 3 is not `0x84`. In documents with one design body, the record lists the Boolean features of the body. No document read with two design bodies relates a cutout or a hole to one record. §12.3 states the older record form. An older owner without body records states no features of its body; the decoder then assumes that each protrusion and pattern joined the one design body (§12.2).
 
-**Need.** A part with a design sheet body and a part with a design wire body, a part whose body entry sets bit `0x0040` with a stated cause, and a part with a converted construction body together with the same part before the conversion. Start from a metric part template with one 100 mm x 100 mm x 20 mm extruded protrusion. Use Add Body and make a second 100 mm x 100 mm x 20 mm protrusion 50 mm from the first. Save one copy for each of these changes: a 10 mm deep circular cutout of 20 mm diameter in the first body; the same cutout in the second body; one cutout through both bodies; a 10 mm hole in the second body. Save a further copy of the first state with a pattern of a protrusion whose instances do not touch the seed. Export STEP of each copy. Compare the body records, their feature lists and the cutout and hole objects.
+**Need.** An older part with two separate protrusions that a third protrusion joins, saved after each of the three steps, once as a part and once as a sheet-metal part. A part with a design sheet body and a part with a design wire body, a part whose body entry sets bit `0x0040` with a stated cause, and a part with a converted construction body together with the same part before the conversion. Start from a metric part template with one 100 mm x 100 mm x 20 mm extruded protrusion. Use Add Body and make a second 100 mm x 100 mm x 20 mm protrusion 50 mm from the first. Save one copy for each of these changes: a 10 mm deep circular cutout of 20 mm diameter in the first body; the same cutout in the second body; one cutout through both bodies; a 10 mm hole in the second body. Save a further copy of the first state with a pattern of a protrusion whose instances do not touch the seed. Export STEP of each copy. Compare the body records, their feature lists and the cutout and hole objects.
 
 **Note.** A design sheet body and a design wire body cannot be created through the producer's automation interface: converting an open construction surface to a design body produces no model.
 

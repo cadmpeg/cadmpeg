@@ -1542,6 +1542,9 @@ struct Consumed {
     /// The timeline index of the first consumer of each body, by body-map
     /// key, or `None` where no timeline item consumes it.
     placed: BTreeMap<u64, Option<usize>>,
+    /// The Design stream and record index of the consuming scopes that select
+    /// each body, by key.
+    scopes: BTreeMap<u64, BTreeSet<(String, u64)>>,
     /// The owner of each placed body, and how it takes it, by key.
     owners: BTreeMap<u64, (ProductDefinitionId, Rule)>,
     /// The keys of the consumed bodies whose owner is not known.
@@ -2138,12 +2141,7 @@ fn unheld(
     owner: Option<&ProductDefinitionId>,
     evaluations: &[Evaluation],
 ) -> Option<LossNote> {
-    let held = evaluations
-        .iter()
-        .filter_map(|evaluation| evaluation.content.as_ref())
-        .flat_map(|content| &content.delta.records.bodies)
-        .map(|body| &body.id)
-        .collect::<HashSet<_>>();
+    let held = stated_bodies(evaluations);
     let unnamed = read
         .head_unnamed
         .iter()
@@ -2162,6 +2160,55 @@ fn unheld(
             join(bodies.into_iter().map(BodyId::as_str))
         ))
     })
+}
+
+/// The losses of the bodies of the head of the history `stream` that the
+/// states of `evaluations` hold although consuming scopes select them, one
+/// for each set of scopes: no timeline item is known to own these scopes.
+fn unresolved_consumers(
+    definition: &ProductDefinitionId,
+    stream: &str,
+    consumed: &Consumed,
+    read: &Read,
+    evaluations: &[Evaluation],
+) -> Vec<LossNote> {
+    let held = stated_bodies(evaluations);
+    let mut kept = BTreeMap::<_, BTreeSet<&BodyId>>::new();
+    for (key, scopes) in &consumed.scopes {
+        if consumed.placed.get(key) != Some(&None) {
+            continue;
+        }
+        if let Some(body) = read
+            .head_consumed
+            .get(key)
+            .filter(|body| held.contains(body))
+        {
+            kept.entry(scopes).or_default().insert(body);
+        }
+    }
+    kept.into_iter()
+        .map(|(scopes, bodies)| {
+            let scopes = scopes
+                .iter()
+                .map(|(design, record)| format!("record {record} of {design}"))
+                .collect::<Vec<_>>();
+            F3dLossCode::HistoryStateBodyConsumerUnresolved.note(format!(
+                "scope {definition}: the states after its timeline items keep the bodies {} whose removal has no one known timeline item: the head of {stream} holds them, and the consuming scopes {} select them.",
+                join(bodies.into_iter().map(BodyId::as_str)),
+                join(scopes.iter().map(String::as_str))
+            ))
+        })
+        .collect()
+}
+
+/// The bodies that the states of `evaluations` insert.
+fn stated_bodies(evaluations: &[Evaluation]) -> HashSet<&BodyId> {
+    evaluations
+        .iter()
+        .filter_map(|evaluation| evaluation.content.as_ref())
+        .flat_map(|content| &content.delta.records.bodies)
+        .map(|body| &body.id)
+        .collect()
 }
 
 /// The bodies that the states give an owner the file does not state for
@@ -2621,6 +2668,13 @@ impl<'r> Reader<'r, '_> {
                     owner.as_ref(),
                     out,
                 ));
+                self.losses.extend(unresolved_consumers(
+                    &scope.definition,
+                    history.blob.stream,
+                    consumed,
+                    &walk.read,
+                    out,
+                ));
             }
         }
         self.losses
@@ -2784,6 +2838,14 @@ impl<'r> Reader<'r, '_> {
                 entry.0.extend(pair.peers.iter().cloned());
                 entry.1.extend(&pair.definition);
                 entry.2.extend(&pair.container_owner);
+            }
+            if !binding.consumers.is_empty() {
+                let scopes = binding.consumers.iter();
+                out[at]
+                    .scopes
+                    .entry(key)
+                    .or_default()
+                    .extend(scopes.map(|scope| (stream.to_owned(), *scope)));
             }
             let consumer = binding
                 .consumers

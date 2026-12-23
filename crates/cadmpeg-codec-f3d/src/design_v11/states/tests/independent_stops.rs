@@ -246,6 +246,108 @@ fn independent_states_are_emitted_after_another_history_stops() {
     }
 }
 
+/// The walk reads no earlier state of the contradicted history, whose only
+/// step leaves its head.
+#[test]
+fn a_history_that_stops_at_its_last_item_leaves_the_states_of_the_others() {
+    let design = design(&["a", "b", "c", "d", "e"], "e", Vec::new());
+    let y = |at| points(vec![point("q", at)]);
+    let outcome = run(
+        &design,
+        vec![
+            bound(1, 1, None),
+            bound(0, 3, Some(2)),
+            bound(1, 2, Some(1)),
+            bound(1, 4, Some(2)),
+            bound(0, 4, Some(2)),
+        ],
+        &[
+            Stored {
+                name: "BREP.x",
+                states: &[1, 2, 3, 4],
+            },
+            Stored {
+                name: "BREP.y",
+                states: &[1, 2, 4],
+            },
+        ],
+        &[
+            Ok(read(4, points(vec![point("p", 4.0)]), Vec::new())),
+            Ok(read(
+                4,
+                y(4.0),
+                vec![
+                    (want(2, &[]), Ok(records(y(2.0)))),
+                    (want(1, &[]), Ok(records(y(1.0)))),
+                ],
+            )),
+        ],
+        &[Consumed::default(), Consumed::default()],
+        &no_fidelity(),
+    );
+    let [d, c, a] = outcome.evaluations.as_slice() else {
+        panic!("three evaluations: {:#?}", outcome.losses);
+    };
+    assert_eq!(
+        [&d.of, &c.of, &a.of],
+        [&after("d"), &after("c"), &after("a")]
+    );
+    assert_eq!(content(d).1.removed, [RecordRef::Point(point("p", 0.0).id)]);
+    assert_eq!(content(c).1.records.points, [point("q", 2.0)]);
+    assert_eq!(content(a).1.records.points, [point("q", 1.0)]);
+    let unread = outcome
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::HistoryStateUnread.kind())
+        .collect::<Vec<_>>();
+    let [loss] = unread[..] else {
+        panic!("one loss: {unread:#?}");
+    };
+    for (name, named) in [("a", false), ("b", true), ("c", false), ("d", false)] {
+        assert_eq!(
+            loss.message
+                .contains(&format!("features {}", feature_id(name).as_str())),
+            named,
+            "{name}: {}",
+            loss.message
+        );
+    }
+}
+
+#[test]
+fn the_state_before_the_one_item_of_a_history_holds_none_of_its_records() {
+    let design = design(&["a", "b", "c"], "c", Vec::new());
+    let y = |at| points(vec![point("q", at)]);
+    let outcome = run(
+        &design,
+        vec![bound(1, 1, None), bound(0, 1, None), bound(1, 2, Some(1))],
+        &[
+            Stored {
+                name: "BREP.x",
+                states: &[1],
+            },
+            Stored {
+                name: "BREP.y",
+                states: &[1, 2],
+            },
+        ],
+        &[
+            Ok(read(1, points(vec![point("p", 1.0)]), Vec::new())),
+            Ok(read(2, y(2.0), vec![(want(1, &[]), Ok(records(y(1.0))))])),
+        ],
+        &[Consumed::default(), Consumed::default()],
+        &no_fidelity(),
+    );
+    assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
+    let [b, a] = outcome.evaluations.as_slice() else {
+        panic!("two evaluations: {:#?}", outcome.evaluations);
+    };
+    assert_eq!([&b.of, &a.of], [&after("b"), &after("a")]);
+    assert_eq!(content(b).1.records.points, [point("q", 1.0)]);
+    assert!(content(a).1.records.points.is_empty());
+    assert_eq!(content(a).1.removed, [RecordRef::Point(point("p", 0.0).id)]);
+}
+
 #[test]
 fn a_history_that_shares_a_consumed_body_stops_with_the_contradicted_one() {
     let design = design(&["a", "b", "c", "d", "e"], "e", Vec::new());

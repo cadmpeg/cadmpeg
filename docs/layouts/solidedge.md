@@ -2938,6 +2938,41 @@ Unstated regions:
 - `0..88` (88 B): Fields before the marker are not read.
 - `96..126` (30 B): Fields between the target references are not read.
 
+## `topology_proxy`
+
+Spec §7.6 · layout: byte offsets · size: 34 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/proxy.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 16 | 1 | `marker` | `u8` | little | spec | \| 16 \| `u8` `0xC8` \| · value `200` |
+| 17 | 1 | `entity_kind` | `u8` | little | spec | \| 17 \| `u8` entity kind: |
+| 21 | 4 | `body_key` | `u32` | little | spec | \| 21 \| `u32` body identifier (§12.1) for entity kind `15` \| |
+| 30 | 4 | `face_name_count` | `u32` | little | spec | \| 30 \| `u32` count of named faces, `0` for entity kind `15` \| |
+
+Unstated regions:
+
+- `0..16` (16 B): Fields before the marker are not read.
+- `18..21` (3 B): Fields before the body identifier are not read.
+- `25..30` (5 B): Fields before the face name count are not read.
+
+## `spline_face`
+
+Spec §7.6 · layout: byte offsets · size: 9 B
+
+Offsets are relative to the kind byte. The poles follow the record.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/proxy.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `kind` | `u8` | little | spec | \| 0 \| `u8` `24` \| · value `24` |
+| 1 | 4 | `u_count` | `u32` | little | spec | \| 1 \| `u32` pole count `nu` in the u direction \| |
+| 5 | 4 | `v_count` | `u32` | little | spec | \| 5 \| `u32` pole count `nv` in the v direction \| |
+
 ## `part_owner_bodies`
 
 Spec §12.3 · layout: byte offsets · size: 60 B
@@ -3023,6 +3058,66 @@ Parsed by:
 | 8 | 1 | `one` | `u8` | little | spec | \| 8 \| `u8` `1` \| · value `1` |
 | 9 | 4 | `feature` | `u32` | little | spec | \| 9 \| `u32` identifier of the feature object \| |
 | 13 | 4 | `feature_count` | `u32` | little | spec | \| 13 \| `u32` feature count `m` \| |
+
+## `part_owner_older_body_start`
+
+Spec §12.3 · layout: byte offsets · size: 410 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/body_records/older.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 399 | 11 | `prefix` | `bytes[11]` | little | spec | are `01 00 01` and eight zero bytes · value `[1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]` |
+
+Unstated regions:
+
+- `0..399` (399 B): Offsets count from the end of the entry table.
+
+## `part_owner_older_body_record`
+
+Spec §12.3 · layout: byte offsets · size: 17 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/body_records/older.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `flags` | `u8` | little | spec | \| 0 \| `u8` flags \| |
+| 1 | 1 | `zero` | `u8` | little | spec | \| 1 \| `u8` value `0` \| · value `0` |
+| 2 | 1 | `kind` | `u8` | little | spec | \| 2 \| `u8` body kind: `1` design body, `2` construction body \| |
+| 3 | 1 | `marker` | `u8` | little | spec | \| 3 \| `u8` marker: `0x06` for a design body, `0x05` for a construction body \| |
+| 4 | 4 | `creator` | `u32` | little | spec | \| 4 \| `u32` identifier of the creator object \| |
+| 8 | 4 | `style` | `u32` | little | spec | \| 8 \| `u32` style of the body \| |
+| 12 | 1 | `one` | `u8` | little | spec | \| 12 \| `u8` value `1` \| · value `1` |
+| 13 | 4 | `creator_repeat` | `u32` | little | spec | \| 13 \| `u32` identifier of the creator object again \| |
+
+## `part_owner_older_body_ones`
+
+Spec §12.3 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/body_records/older.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `one` | `u32` | little | spec | two `u32` words of value 1 follow · value `1` |
+| 4 | 4 | `one_repeat` | `u32` | little | spec | two `u32` words of value 1 follow · value `1` |
+
+## `part_owner_function_end`
+
+Spec §12.3 · layout: byte offsets · size: 68 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/body_records/older.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `reference_count` | `u32` | little | spec | The first four of these bytes are the `u32` value 2 · value `2` |
+
+Unstated regions:
+
+- `4..68` (64 B): The bytes after the count are not read.
 
 ## Not tabulated
 

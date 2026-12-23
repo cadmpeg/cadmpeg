@@ -115,6 +115,8 @@ pub(super) struct DesignNative {
     pub(super) body_history_tails: crate::history::body_history_tail::BodyHistoryTails,
     /// The ASM history of each parameter scope that binds one, by scope id.
     pub(super) scope_histories: std::collections::HashMap<String, String>,
+    /// The scopes that make or change bodies of which none is active.
+    pub(super) inactive_outputs: std::collections::BTreeSet<String>,
     asm_histories: Vec<AsmHistory>,
     asm_face_boundaries: Vec<AsmFaceBoundary>,
     persistent_references: Vec<PersistentReference>,
@@ -179,6 +181,7 @@ impl DesignNative {
         let Self {
             body_history_tails: _,
             scope_histories: _,
+            inactive_outputs: _,
             parameters: _,
             asm_histories,
             asm_face_boundaries,
@@ -1884,6 +1887,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         .design_record_headers
         .retain(|header| !phase_one_headers.contains(header.id.as_str()));
     design.scope_histories = scope_histories;
+    design.inactive_outputs = bound_outputs.inactive;
     Ok(DesignOutputs {
         tail_nodes: Some(tails.nodes),
         native: design,
@@ -2246,11 +2250,13 @@ fn extend_related_design_records(
         scan,
         &mut design.design_parameter_scopes,
     )?;
-    crate::design::decode::body_consumers::mark_join_consumed_bodies(
-        scan,
-        &prereqs.design_body_bindings,
-        &mut design.design_parameter_scopes,
-    )?;
+    profile_losses.extend(
+        crate::design::decode::body_consumers::mark_join_consumed_bodies(
+            scan,
+            &prereqs.design_body_bindings,
+            &mut design.design_parameter_scopes,
+        )?,
+    );
     profile_losses.extend(
         crate::design::decode::operands::sketch_profiles::bind_sketch_profiles(
             scan,
@@ -2728,7 +2734,7 @@ fn extend_related_design_records(
         )?;
         (body_recipe_res, Ok(operands), Ok(owner_sources))
     };
-    body_recipe_res?;
+    profile_losses.extend(body_recipe_res?);
     design.design_edge_operands = edge_res?;
     let mut scope_history_losses = Vec::new();
     let mut scope_histories = crate::history::scope_histories::bind_scope_histories(

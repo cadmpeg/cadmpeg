@@ -26,6 +26,7 @@ mod encode_sets;
 mod external_placement;
 mod extrude_through_all;
 mod f30_placements;
+mod face_appearances;
 mod feature_input_geometry;
 mod flange_heights;
 mod fold_line_angles;
