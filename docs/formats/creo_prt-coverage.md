@@ -161,8 +161,10 @@ that gate.
   the spline trim join is defined. Those uses require the common boundary and
   topology gates. Incomplete, duplicate, conflicting, or non-visible carriers
   remain native. Scoped non-visible topology rows join the visible graph only
-  when they close a same-face successor cycle; their curve, edge, and loop
-  identities use the `NovisGeom` namespace. A component's material body is solid
+  when they close a same-face successor cycle; a missing successor can join
+  the unique same-face row whose stored parameter endpoint continues the
+  walk. Their curve, edge, and loop identities use the `NovisGeom` namespace.
+  A component's material body is solid
   when each curve used by its admitted face loops names faces of that component
   on both native half-edge sides, including a side outside every closed loop.
   Body ownership skips active-datum and non-visible-carrier faces without a

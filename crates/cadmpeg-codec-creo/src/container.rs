@@ -3219,6 +3219,8 @@ pub(crate) fn scan_bytes<'a>(
     let scoped_nonvisible_topology_rows = topology::scoped_nonvisible_successors(
         &curve_topology_rows,
         &nonvisible_curve_topology_rows,
+        &curve_parameters,
+        &nonvisible_curve_parameters,
     );
     let joined_topology_rows: Vec<_> = curve_topology_rows
         .iter()

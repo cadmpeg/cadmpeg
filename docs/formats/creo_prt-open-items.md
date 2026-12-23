@@ -1685,15 +1685,18 @@ restore incidence with stored vertices.
 that remain absent from the typed `crv_array` graph?
 
 **Known.** `crv_array` stores face and successor references independently for
-each side. A complete same-face successor cycle establishes a loop. The
-parameter-body boundary and six-reference suffix share one framing gate.
-The complete body production selects its curve carrier. Incomplete cycles
-retain their source references.
+each side. A complete same-face successor cycle establishes a loop. A null
+successor on a non-visible row can close from the unique same-face row whose
+stored parameter endpoint matches the exit endpoint. The parameter-body
+boundary and six-reference suffix share one framing gate. The complete body
+production selects its curve carrier. Incomplete or ambiguous cycles retain
+their source references.
 
 **Need.** Establish the complete prefix, parameter-body boundary, and topology
 suffix of each missing successor target in its owning namespace. Join those
 rows by their stored identities and prove complete same-face cycles before
-admitting the face.
+admitting the face. Complete non-visible parameter endpoints can prove an open
+chain's missing link when one same-face row starts at the exit endpoint.
 
 ### TP-4065. Visibility flag for non-visible surface carriers
 
