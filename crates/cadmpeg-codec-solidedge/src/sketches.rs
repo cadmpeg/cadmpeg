@@ -443,7 +443,7 @@ fn elliptical_arc(bytes: &[u8]) -> Option<PlanarCurve> {
         center: point(bytes, elliptical_arc_2d::CENTER_X)?,
         major,
         radii,
-        range: Some(range),
+        range: Some(increasing(range)?),
     })
 }
 
