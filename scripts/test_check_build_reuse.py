@@ -82,6 +82,10 @@ class Program(unittest.TestCase):
     def test_equal_plans_pass(self) -> None:
         self.assertEqual(self.run_main(lambda crate, target: [third_party("hash", "fast")]), (0, ""))
 
+    def test_a_target_is_compared_with_its_own_workspace_plan(self) -> None:
+        self.assertEqual(
+            self.run_main(lambda crate, target: [third_party("os", *["win"] * (target == WINDOWS))]), (0, ""))
+
     def test_a_gap_on_every_target_goes_under_dependencies(self) -> None:
         status, text = self.run_main(lambda crate, target: [third_party("hash", *["fast"] * (crate != "b"))])
         self.assertEqual(status, 1)

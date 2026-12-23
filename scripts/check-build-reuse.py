@@ -9,7 +9,8 @@ every crate above it. This check compares the two compile plans for each
 workspace crate and names the missing features. It compiles nothing.
 
 Selecting more packages only adds features, so when each crate alone matches
-the workspace, every set of crates does.
+the workspace, every set of crates does. The plans are for three targets, but
+macros and build scripts are planned for the machine that runs the check.
 """
 
 from __future__ import annotations

@@ -7,10 +7,6 @@ edition = "2021"
 license = "Apache-2.0"
 publish = false
 
-[lib]
-test = false
-doctest = false
-
 # No code uses these crates. `scripts/check-build-reuse.py` names a missing
 # entry and its table. This crate has no `build.rs`: its build dependencies set
 # the features that proc macros are built with.
