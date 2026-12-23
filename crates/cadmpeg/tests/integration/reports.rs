@@ -4,29 +4,26 @@
 use cadmpeg_core::serde_erase::json;
 use std::fs;
 
-use assert_cmd::Command;
 use cadmpeg_ir::examples::unit_cube;
 use predicates::prelude::predicate;
 use tempfile::tempdir;
 
-use crate::support::fixture;
+#[cfg(feature = "step")]
+use crate::binary_support::assert_refused;
+use crate::binary_support::{cadmpeg, read_json};
 #[cfg(feature = "creo")]
 use crate::support::geometryless_creo;
 #[cfg(feature = "rhino")]
 use crate::support::minimal_rhino_archive;
+use crate::support::{cube_fixture, fixture};
 
 #[cfg(all(feature = "creo", feature = "step"))]
 #[test]
 fn artifact_reports_cover_success_with_and_without_geometry() {
     let dir = tempdir().unwrap();
-    let cube = fixture(
-        dir.path(),
-        "cube.json",
-        &unit_cube().expect("unit cube fixture is admitted"),
-    );
+    let cube = cube_fixture(dir.path(), "cube.json");
     let success_report = dir.path().join("success-report.json");
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args([
             "convert",
             cube.to_str().unwrap(),
@@ -37,7 +34,7 @@ fn artifact_reports_cover_success_with_and_without_geometry() {
         ])
         .assert()
         .success();
-    let value: serde_json::Value = json::from_slice(&fs::read(success_report).unwrap()).unwrap();
+    let value: serde_json::Value = read_json(success_report);
     assert_eq!(value["command"], "convert");
     assert_eq!(value["status"], "ok");
     assert!(value["refusal"].is_null());
@@ -57,8 +54,7 @@ fn artifact_reports_cover_success_with_and_without_geometry() {
 
     let empty = geometryless_creo(dir.path(), "empty.prt");
     let empty_report = dir.path().join("empty-report.json");
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args([
             "convert",
             empty.to_str().unwrap(),
@@ -69,7 +65,7 @@ fn artifact_reports_cover_success_with_and_without_geometry() {
         ])
         .assert()
         .success();
-    let value: serde_json::Value = json::from_slice(&fs::read(empty_report).unwrap()).unwrap();
+    let value: serde_json::Value = read_json(empty_report);
     assert_eq!(value["command"], "convert");
     assert_eq!(value["status"], "ok");
     assert!(value["refusal"].is_null());
@@ -82,16 +78,11 @@ fn artifact_reports_cover_success_with_and_without_geometry() {
 #[test]
 fn convert_refuses_one_path_for_the_cad_file_and_command_report() {
     let dir = tempdir().unwrap();
-    let cube = fixture(
-        dir.path(),
-        "cube.json",
-        &unit_cube().expect("unit cube fixture is admitted"),
-    );
+    let cube = cube_fixture(dir.path(), "cube.json");
     let output = dir.path().join("collision.step");
 
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
-        .args([
+    assert_refused(
+        &[
             "convert",
             cube.to_str().unwrap(),
             "-o",
@@ -99,12 +90,9 @@ fn convert_refuses_one_path_for_the_cad_file_and_command_report() {
             "--report",
             output.to_str().unwrap(),
             "--force",
-        ])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains(
-            "CAD output and command report resolve to the same path",
-        ));
+        ],
+        &["CAD output and command report resolve to the same path"],
+    );
 
     assert!(!output.exists());
 }
@@ -114,14 +102,9 @@ fn convert_refuses_one_path_for_the_cad_file_and_command_report() {
 fn report_write_failure_does_not_replace_a_typed_refusal() {
     use predicates::prelude::PredicateBooleanExt;
     let dir = tempdir().unwrap();
-    let cube = fixture(
-        dir.path(),
-        "cube.json",
-        &unit_cube().expect("unit cube fixture is admitted"),
-    );
+    let cube = cube_fixture(dir.path(), "cube.json");
 
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args([
             "convert",
             cube.to_str().unwrap(),
@@ -144,15 +127,10 @@ fn report_write_failure_does_not_replace_a_typed_refusal() {
 #[test]
 fn report_write_failure_does_not_reclassify_a_completed_conversion() {
     let dir = tempdir().unwrap();
-    let cube = fixture(
-        dir.path(),
-        "cube.json",
-        &unit_cube().expect("unit cube fixture is admitted"),
-    );
+    let cube = cube_fixture(dir.path(), "cube.json");
     let output = dir.path().join("cube.step");
 
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args([
             "convert",
             cube.to_str().unwrap(),
@@ -177,15 +155,10 @@ fn report_write_failure_does_not_reclassify_a_completed_conversion() {
 #[test]
 fn f3d_export_report_identifies_regenerated_output() {
     let dir = tempdir().unwrap();
-    let cube = fixture(
-        dir.path(),
-        "cube.json",
-        &unit_cube().expect("unit cube fixture is admitted"),
-    );
+    let cube = cube_fixture(dir.path(), "cube.json");
     let output = dir.path().join("cube.f3d");
     let report = dir.path().join("f3d-report.json");
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args([
             "convert",
             cube.to_str().unwrap(),
@@ -198,7 +171,7 @@ fn f3d_export_report_identifies_regenerated_output() {
         ])
         .assert()
         .success();
-    let value: serde_json::Value = json::from_slice(&fs::read(report).unwrap()).unwrap();
+    let value: serde_json::Value = read_json(report);
     assert_eq!(value["export"]["identity"]["kind"], "native");
     assert_eq!(
         value["export"]["identity"]["target"],
@@ -217,21 +190,15 @@ fn f3d_export_report_identifies_regenerated_output() {
 #[test]
 fn reporting_commands_emit_json_only_on_stdout() {
     let dir = tempdir().unwrap();
-    let input = fixture(
-        dir.path(),
-        "cube.json",
-        &unit_cube().expect("unit cube fixture is admitted"),
-    );
-    let validate = Command::cargo_bin("cadmpeg")
-        .unwrap()
+    let input = cube_fixture(dir.path(), "cube.json");
+    let validate = cadmpeg()
         .args(["check", input.to_str().unwrap(), "--json"])
         .output()
         .unwrap();
     let value: serde_json::Value = json::from_slice(&validate.stdout).unwrap();
     assert_eq!(value["command"], "check");
 
-    let diff = Command::cargo_bin("cadmpeg")
-        .unwrap()
+    let diff = cadmpeg()
         .args([
             "diff",
             input.to_str().unwrap(),
@@ -244,8 +211,7 @@ fn reporting_commands_emit_json_only_on_stdout() {
     assert_eq!(value["command"], "diff");
 
     let native = geometryless_creo(dir.path(), "ambiguous.bin");
-    let inspect = Command::cargo_bin("cadmpeg")
-        .unwrap()
+    let inspect = cadmpeg()
         .args([
             "inspect",
             native.to_str().unwrap(),
@@ -266,8 +232,7 @@ fn inspect_report_writes_summary_to_file() {
     let dir = tempdir().unwrap();
     let input = minimal_rhino_archive(dir.path(), "empty.3dm", "50");
     let report = dir.path().join("inspect-report.json");
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args([
             "inspect",
             input.to_str().unwrap(),
@@ -277,7 +242,7 @@ fn inspect_report_writes_summary_to_file() {
         .assert()
         .success()
         .stdout(predicate::str::contains("format: rhino (detected high)"));
-    let value: serde_json::Value = json::from_slice(&fs::read(report).unwrap()).unwrap();
+    let value: serde_json::Value = read_json(report);
     assert_eq!(value["command"], "inspect");
     assert_eq!(value["selection"]["kind"], "detected");
     assert_eq!(value["selection"]["confidence"], "high");
@@ -292,14 +257,9 @@ fn inspect_report_writes_summary_to_file() {
 #[test]
 fn a_report_file_holds_the_json_that_stdout_prints() {
     let dir = tempdir().unwrap();
-    let input = fixture(
-        dir.path(),
-        "cube.cadir.json",
-        &unit_cube().expect("unit cube fixture is admitted"),
-    );
+    let input = cube_fixture(dir.path(), "cube.cadir.json");
     let report = dir.path().join("diff-report.json");
-    let output = Command::cargo_bin("cadmpeg")
-        .unwrap()
+    let output = cadmpeg()
         .args([
             "diff",
             input.to_str().unwrap(),
@@ -319,14 +279,9 @@ fn a_report_file_holds_the_json_that_stdout_prints() {
 #[test]
 fn validate_report_writes_result_to_file() {
     let dir = tempdir().unwrap();
-    let input = fixture(
-        dir.path(),
-        "cube.cadir.json",
-        &cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted"),
-    );
+    let input = cube_fixture(dir.path(), "cube.cadir.json");
     let report = dir.path().join("validate-report.json");
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args([
             "check",
             input.to_str().unwrap(),
@@ -336,7 +291,7 @@ fn validate_report_writes_result_to_file() {
         .assert()
         .success()
         .stdout(predicate::str::contains("check: OK"));
-    let value: serde_json::Value = json::from_slice(&fs::read(report).unwrap()).unwrap();
+    let value: serde_json::Value = read_json(report);
     assert_eq!(value["command"], "check");
     assert!(value["decode_report"].is_null());
     assert!(value["check_report"].is_object());
@@ -350,8 +305,7 @@ fn check_classifies_and_reports_an_unsupported_dialect() {
     fs::write(&input, b"<iso_10303_28/>").unwrap();
     let report = dir.path().join("unsupported-dialect-report.json");
 
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args([
             "check",
             input.to_str().unwrap(),
@@ -366,7 +320,7 @@ fn check_classifies_and_reports_an_unsupported_dialect() {
             "unsupported step dialect step:part28-xml",
         ));
 
-    let value: serde_json::Value = json::from_slice(&fs::read(report).unwrap()).unwrap();
+    let value: serde_json::Value = read_json(report);
     assert_eq!(value["command"], "check");
     assert_eq!(value["status"], "refused");
     assert_eq!(value["refusal"]["stage"], "decode");
@@ -387,8 +341,7 @@ fn inspect_classifies_and_reports_an_unsupported_dialect() {
     fs::write(&input, b"<iso_10303_28/>").unwrap();
     let report = dir.path().join("inspect-unsupported-dialect-report.json");
 
-    let output = Command::cargo_bin("cadmpeg")
-        .unwrap()
+    let output = cadmpeg()
         .args([
             "inspect",
             input.to_str().unwrap(),
@@ -419,11 +372,7 @@ fn inspect_classifies_and_reports_an_unsupported_dialect() {
 #[test]
 fn reporting_commands_take_report_for_the_report_file_and_force_to_replace_it() {
     let dir = tempdir().unwrap();
-    let input = fixture(
-        dir.path(),
-        "cube.cadir.json",
-        &cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted"),
-    );
+    let input = cube_fixture(dir.path(), "cube.cadir.json");
     let report = dir.path().join("report.json");
 
     for command in ["check", "diff", "measure", "inspect"] {
@@ -433,8 +382,7 @@ fn reporting_commands_take_report_for_the_report_file_and_force_to_replace_it() 
         }
         let mut with_o = arguments.clone();
         with_o.extend(["-o", report.to_str().unwrap()]);
-        Command::cargo_bin("cadmpeg")
-            .unwrap()
+        cadmpeg()
             .args(&with_o)
             .assert()
             .code(2)
@@ -445,8 +393,7 @@ fn reporting_commands_take_report_for_the_report_file_and_force_to_replace_it() 
 
         fs::write(&report, b"keep").unwrap();
         arguments.extend(["--report", report.to_str().unwrap()]);
-        Command::cargo_bin("cadmpeg")
-            .unwrap()
+        cadmpeg()
             .args(&arguments)
             .assert()
             .code(2)
@@ -454,12 +401,8 @@ fn reporting_commands_take_report_for_the_report_file_and_force_to_replace_it() 
         assert_eq!(fs::read(&report).unwrap(), b"keep");
 
         arguments.push("--force");
-        Command::cargo_bin("cadmpeg")
-            .unwrap()
-            .args(&arguments)
-            .assert()
-            .success();
-        let value: serde_json::Value = json::from_slice(&fs::read(&report).unwrap()).unwrap();
+        cadmpeg().args(&arguments).assert().success();
+        let value: serde_json::Value = read_json(&report);
         assert_eq!(value["command"], command);
     }
 }
@@ -474,8 +417,7 @@ fn validate_agrees_between_its_exit_code_printed_summary_and_report() {
     let input = fixture(dir.path(), "broken.cadir.json", &ir);
     let report = dir.path().join("report.json");
 
-    let output = Command::cargo_bin("cadmpeg")
-        .unwrap()
+    let output = cadmpeg()
         .args([
             "check",
             input.to_str().unwrap(),
@@ -495,7 +437,7 @@ fn validate_agrees_between_its_exit_code_printed_summary_and_report() {
         .and_then(|(_, rest)| rest.split_once(" error(s)"))
         .map_or_else(|| panic!("{summary}"), |(count, _)| count.parse().unwrap());
 
-    let value: serde_json::Value = json::from_slice(&fs::read(&report).unwrap()).unwrap();
+    let value: serde_json::Value = read_json(&report);
     let findings = value["check_report"]["findings"].as_array().unwrap();
     let reported_errors = findings
         .iter()
@@ -512,8 +454,7 @@ fn diff_report_writes_result_to_file() {
     let a = fixture(dir.path(), "a.cadir.json", &cube);
     let b = fixture(dir.path(), "b.cadir.json", &cube);
     let report = dir.path().join("diff-report.json");
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args([
             "diff",
             a.to_str().unwrap(),
@@ -524,7 +465,7 @@ fn diff_report_writes_result_to_file() {
         .assert()
         .success()
         .stdout(predicate::str::contains("identical"));
-    let value: serde_json::Value = json::from_slice(&fs::read(report).unwrap()).unwrap();
+    let value: serde_json::Value = read_json(report);
     assert_eq!(value["command"], "diff");
     assert_eq!(value["different"], false);
     assert!(value["diff"].is_object());
@@ -534,14 +475,9 @@ fn diff_report_writes_result_to_file() {
 #[test]
 fn a_decode_sidecar_passed_as_the_model_is_named() {
     let dir = tempdir().unwrap();
-    let cube = fixture(
-        dir.path(),
-        "cube.json",
-        &unit_cube().expect("unit cube fixture is admitted"),
-    );
+    let cube = cube_fixture(dir.path(), "cube.json");
     let step = dir.path().join("cube.step");
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args([
             "convert",
             cube.to_str().unwrap(),
@@ -551,8 +487,7 @@ fn a_decode_sidecar_passed_as_the_model_is_named() {
         .assert()
         .success();
     let cadir = dir.path().join("cube.cadir.json");
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args([
             "dump",
             step.to_str().unwrap(),
@@ -572,8 +507,7 @@ fn a_decode_sidecar_passed_as_the_model_is_named() {
         vec!["dump", sidecar.to_str().unwrap()],
         vec!["diff", sidecar.to_str().unwrap(), cadir.to_str().unwrap()],
     ] {
-        Command::cargo_bin("cadmpeg")
-            .unwrap()
+        cadmpeg()
             .args(&args)
             .assert()
             .code(2)
@@ -657,11 +591,7 @@ fn every_command_that_loads_a_cadir_document_names_its_stale_sidecar() {
             1,
         ),
     ] {
-        let output = Command::cargo_bin("cadmpeg")
-            .unwrap()
-            .args(&args)
-            .output()
-            .unwrap();
+        let output = cadmpeg().args(&args).output().unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         let named = stderr.matches(warning.as_str()).count();
         if named != loads {
@@ -677,19 +607,14 @@ fn every_command_that_loads_a_cadir_document_names_its_stale_sidecar() {
 #[test]
 fn the_check_report_keeps_the_stale_sidecar_loss_in_its_stage() {
     let dir = tempdir().unwrap();
-    let cadir = fixture(
-        dir.path(),
-        "cube.cadir.json",
-        &cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted"),
-    );
+    let cadir = cube_fixture(dir.path(), "cube.cadir.json");
     fs::write(
         cadmpeg_ir::decode_sidecar_path(&cadir).unwrap(),
         "{\"edited\": true}",
     )
     .unwrap();
     let report = dir.path().join("check-report.json");
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args([
             "check",
             cadir.to_str().unwrap(),
@@ -698,7 +623,7 @@ fn the_check_report_keeps_the_stale_sidecar_loss_in_its_stage() {
         ])
         .assert()
         .success();
-    let value: serde_json::Value = json::from_slice(&fs::read(report).unwrap()).unwrap();
+    let value: serde_json::Value = read_json(report);
     let losses: Vec<cadmpeg_ir::report::loss::LossNote> =
         json::from_value(vec![value["sidecar_stale"].clone()].into()).unwrap();
     assert!(value["check_report"].get("losses").is_none());
@@ -732,11 +657,7 @@ fn cadir_read_losses_reach_command_reports() {
     fs::write(&path, input.to_string()).unwrap();
     let path = path.to_str().unwrap();
 
-    let check = Command::cargo_bin("cadmpeg")
-        .unwrap()
-        .args(["check", path, "--json"])
-        .output()
-        .unwrap();
+    let check = cadmpeg().args(["check", path, "--json"]).output().unwrap();
     assert_eq!(check.status.code(), Some(0));
     let check: serde_json::Value = json::from_slice(&check.stdout).unwrap();
     let codes = report_codes(&check["decode_report"]);
@@ -746,8 +667,7 @@ fn cadir_read_losses_reach_command_reports() {
 
     let report = dir.path().join("convert-report.json");
     let output = dir.path().join("converted.cadir.json");
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args([
             "convert",
             path,
@@ -758,13 +678,12 @@ fn cadir_read_losses_reach_command_reports() {
         ])
         .assert()
         .code(0);
-    let convert: serde_json::Value = json::from_slice(&fs::read(report).unwrap()).unwrap();
+    let convert: serde_json::Value = read_json(report);
     assert_eq!(report_codes(&convert["decode_report"]), codes);
     assert!(convert["check_report"].get("losses").is_none());
 
     let dump_report = dir.path().join("dump-report.json");
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args([
             "dump",
             path,
@@ -775,11 +694,10 @@ fn cadir_read_losses_reach_command_reports() {
         ])
         .assert()
         .code(0);
-    let dump: serde_json::Value = json::from_slice(&fs::read(dump_report).unwrap()).unwrap();
+    let dump: serde_json::Value = read_json(dump_report);
     assert_eq!(report_codes(&dump["decode_report"]), codes);
 
-    let measure = Command::cargo_bin("cadmpeg")
-        .unwrap()
+    let measure = cadmpeg()
         .args(["measure", path, "--json"])
         .output()
         .unwrap();
@@ -788,8 +706,7 @@ fn cadir_read_losses_reach_command_reports() {
     assert_eq!(report_codes(&measure["decode_report"]), codes);
 
     let clean = fixture(dir.path(), "clean.cadir.json", &unit_cube().unwrap());
-    let diff = Command::cargo_bin("cadmpeg")
-        .unwrap()
+    let diff = cadmpeg()
         .args(["diff", path, clean.to_str().unwrap(), "--json"])
         .output()
         .unwrap();
@@ -825,8 +742,7 @@ fn restored_and_stale_sidecars_keep_current_read_losses_separate() {
     let sidecar_path = cadmpeg_ir::decode_sidecar_path(&path).unwrap();
     fs::write(&sidecar_path, sidecar.to_canonical_json().unwrap()).unwrap();
     let run_check = || {
-        let output = Command::cargo_bin("cadmpeg")
-            .unwrap()
+        let output = cadmpeg()
             .args(["check", path.to_str().unwrap(), "--json"])
             .output()
             .unwrap();
@@ -842,8 +758,7 @@ fn restored_and_stale_sidecars_keep_current_read_losses_separate() {
     assert!(restored["check_report"].get("losses").is_none());
 
     let strict_report = dir.path().join("strict.json");
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args([
             "convert",
             path.to_str().unwrap(),
@@ -855,15 +770,14 @@ fn restored_and_stale_sidecars_keep_current_read_losses_separate() {
         ])
         .assert()
         .code(1);
-    let strict: serde_json::Value = json::from_slice(&fs::read(strict_report).unwrap()).unwrap();
+    let strict: serde_json::Value = read_json(strict_report);
     assert_eq!(
         report_codes(&strict["decode_report"]),
         ["read/member.ignored"]
     );
 
     let measure_report = dir.path().join("measure-report.json");
-    Command::cargo_bin("cadmpeg")
-        .unwrap()
+    cadmpeg()
         .args([
             "measure",
             path.to_str().unwrap(),
@@ -872,8 +786,7 @@ fn restored_and_stale_sidecars_keep_current_read_losses_separate() {
         ])
         .assert()
         .code(0);
-    let queried = Command::cargo_bin("cadmpeg")
-        .unwrap()
+    let queried = cadmpeg()
         .args([
             "query",
             "losses",
@@ -901,16 +814,14 @@ fn restored_and_stale_sidecars_keep_current_read_losses_separate() {
         cadmpeg_ir::source_fidelity::sidecar_stale_kind()
     );
 
-    let stale_measure = Command::cargo_bin("cadmpeg")
-        .unwrap()
+    let stale_measure = cadmpeg()
         .args(["measure", path.to_str().unwrap(), "--json"])
         .output()
         .unwrap();
     assert_eq!(stale_measure.status.code(), Some(0));
     let stale_measure: serde_json::Value = json::from_slice(&stale_measure.stdout).unwrap();
     assert!(stale_measure["sidecar_stale"].is_object());
-    let diff = Command::cargo_bin("cadmpeg")
-        .unwrap()
+    let diff = cadmpeg()
         .args([
             "diff",
             path.to_str().unwrap(),
@@ -938,8 +849,7 @@ fn a_measure_refusal_keeps_the_read_and_stale_sidecar_reports() {
         "invalid sidecar",
     )
     .unwrap();
-    let output = Command::cargo_bin("cadmpeg")
-        .unwrap()
+    let output = cadmpeg()
         .args([
             "measure",
             path.to_str().unwrap(),
@@ -978,8 +888,7 @@ fn unreadable_and_repeated_records_reach_the_dump_report() {
         let out = dir.path().join(format!("{name}-out.cadir.json"));
         let report = dir.path().join(format!("{name}-report.json"));
         fs::write(&path, value.to_string()).unwrap();
-        Command::cargo_bin("cadmpeg")
-            .unwrap()
+        cadmpeg()
             .args([
                 "dump",
                 path.to_str().unwrap(),
@@ -990,7 +899,7 @@ fn unreadable_and_repeated_records_reach_the_dump_report() {
             ])
             .assert()
             .code(0);
-        let report: serde_json::Value = json::from_slice(&fs::read(report).unwrap()).unwrap();
+        let report: serde_json::Value = read_json(report);
         assert_eq!(report_codes(&report["decode_report"]), [expected]);
     }
 }
@@ -1007,11 +916,7 @@ fn reporting_commands_write_a_failed_report_for_an_operational_error() {
             arguments.push(missing);
         }
         arguments.extend(["--json", "--report", report.to_str().unwrap()]);
-        let output = Command::cargo_bin("cadmpeg")
-            .unwrap()
-            .args(&arguments)
-            .output()
-            .unwrap();
+        let output = cadmpeg().args(&arguments).output().unwrap();
         assert_eq!(output.status.code(), Some(2), "{command}");
         let stdout: serde_json::Value = json::from_slice(&output.stdout).unwrap();
         assert_eq!(stdout["command"], command);
@@ -1023,7 +928,7 @@ fn reporting_commands_write_a_failed_report_for_an_operational_error() {
                 .is_some_and(|error| error.contains("missing.cadir.json")),
             "{command}: {stdout}"
         );
-        let written: serde_json::Value = json::from_slice(&fs::read(&report).unwrap()).unwrap();
+        let written: serde_json::Value = read_json(&report);
         assert_eq!(written, stdout, "{command}");
     }
 }
@@ -1031,13 +936,9 @@ fn reporting_commands_write_a_failed_report_for_an_operational_error() {
 #[test]
 fn check_summarizes_entity_counts_unless_verbose() {
     let dir = tempdir().unwrap();
-    let input = fixture(
-        dir.path(),
-        "cube.cadir.json",
-        &cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted"),
-    );
+    let input = cube_fixture(dir.path(), "cube.cadir.json");
     let run = |verbose: bool| {
-        let mut command = Command::cargo_bin("cadmpeg").unwrap();
+        let mut command = cadmpeg();
         command.arg("check").arg(&input);
         if verbose {
             command.arg("--verbose");

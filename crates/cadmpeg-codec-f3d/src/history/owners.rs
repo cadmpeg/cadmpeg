@@ -17,6 +17,7 @@ use cadmpeg_ir::{
 use crate::design::components::HistoryPairOwner;
 use crate::design::decode::{
     components::{decode_local_components, StreamComponents},
+    meta::registers_several_components,
     scopes::component_context,
     sketch_owners,
 };
@@ -261,6 +262,7 @@ pub(crate) fn attach(
             &native.design_types,
         )?,
         &components,
+        native,
     );
     let changed = changed_histories(
         native,
@@ -795,10 +797,12 @@ fn charge_kinds<'a>(
 /// The component that each component definition record of `owners` defines, by
 /// scope id. A naming space, and the records before it, name their component by
 /// its root entity. A record without a naming space is told apart only where the
-/// definition record of every naming space of the stream is known.
+/// definition record of every naming space of the stream is known, or where the
+/// stream has no naming space and the scope is that of a joint or a rigid group.
 fn stored_owners(
     owners: HashMap<String, Option<u32>>,
     streams: &BTreeMap<String, StreamComponents>,
+    native: &F3dNative,
 ) -> HashMap<String, StoredOwner> {
     owners
         .into_iter()
@@ -818,6 +822,15 @@ fn stored_owners(
                     } else {
                         StoredOwner::Unnamed
                     }
+                }
+                (Some(definition), None)
+                    if !native
+                        .design_component_naming_spaces
+                        .iter()
+                        .any(|space| native_stream(&space.id) == native_stream(&id))
+                        && is_joint_scope(native, &id) =>
+                {
+                    StoredOwner::Unbound(definition)
                 }
                 _ => StoredOwner::Unnamed,
             };
@@ -915,19 +928,20 @@ fn resolve(
         record_index,
         &native.design_component_naming_spaces,
     );
-    let namespace = match (sources.components.get(id), namespace) {
-        (
-            Some(StoredOwner::Component(component)),
-            Some(ComponentHistoryNamespace::Component(_)) | None,
-        ) => Some(ComponentHistoryNamespace::Component(*component)),
-        (
-            Some(StoredOwner::Unbound(record)),
-            Some(ComponentHistoryNamespace::Component(_)) | None,
-        ) => return unbound_owner(native, sources, losses, id, *record, group),
-        (
-            Some(StoredOwner::Unnamed),
-            position @ (Some(ComponentHistoryNamespace::Component(_)) | None),
-        ) => {
+    let stored = sources.components.get(id).filter(|_| {
+        namespace != Some(ComponentHistoryNamespace::Aggregate)
+            || (native_stream(id)
+                .is_some_and(|stream| registers_several_components(&native.design_types, stream))
+                && is_joint_scope(native, id))
+    });
+    let namespace = match stored {
+        Some(StoredOwner::Component(component)) => {
+            Some(ComponentHistoryNamespace::Component(*component))
+        }
+        Some(StoredOwner::Unbound(record)) => {
+            return unbound_owner(native, sources, losses, id, *record, group)
+        }
+        Some(StoredOwner::Unnamed) => {
             if let Some(component) = sole_component(
                 &native.design_component_naming_spaces,
                 &native.design_types,
@@ -940,7 +954,7 @@ fn resolve(
                 )));
                 return None;
             } else {
-                losses.push(if position.is_some() {
+                losses.push(if namespace.is_some() {
                     F3dLossCode::ScopeOwnerPositionAssumed.note(format!(
                         "Scope {id} names no owner collection of one component; its owner is assumed from the last component stored before it or from the bodies that it changes."
                     ))
@@ -949,10 +963,10 @@ fn resolve(
                         "Scope {id} names no owner collection of one component, and no component is stored before it."
                     ))
                 });
-                position
+                namespace
             }
         }
-        (_, namespace) => namespace,
+        None => namespace,
     };
     let mut candidates = BTreeSet::new();
     match namespace {

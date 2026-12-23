@@ -145,6 +145,46 @@ pub fn least_squares_step(
     Some((u, v))
 }
 
+/// Solve the normal-range 2×2 Gauss-Newton system directly in IEEE-754
+/// binary64, avoiding `ExactSignedSum` stalls when `du · r ≈ 0` at
+/// convergence. Falls back to [`least_squares_step`] for extreme scales or
+/// ill-conditioned Jacobians.
+#[inline]
+#[must_use]
+pub fn fast_gauss_newton_step(
+    du: FiniteVector3,
+    dv: FiniteVector3,
+    residual: Vector3,
+) -> Option<(FiniteReal, FiniteReal)> {
+    let (du_v, dv_v) = (du.get(), dv.get());
+    let du_s = du_v.x.abs().max(du_v.y.abs()).max(du_v.z.abs());
+    let dv_s = dv_v.x.abs().max(dv_v.y.abs()).max(dv_v.z.abs());
+    let res_s = residual.x.abs().max(residual.y.abs()).max(residual.z.abs());
+    if (1.0e-100..=1.0e100).contains(&du_s)
+        && (1.0e-100..=1.0e100).contains(&dv_s)
+        && res_s <= 1.0e100
+    {
+        if res_s == 0.0 {
+            return Some((FiniteReal::ZERO, FiniteReal::ZERO));
+        }
+        let juu = du_v.dot(du_v);
+        let juv = du_v.dot(dv_v);
+        let jvv = dv_v.dot(dv_v);
+        let j_det = juu * jvv - juv * juv;
+        if j_det > 1.0e-14 * (juu * jvv) {
+            let gu = du_v.dot(residual);
+            let gv = dv_v.dot(residual);
+            let step_u = (jvv * gu - juv * gv) / j_det;
+            let step_v = (juu * gv - juv * gu) / j_det;
+            if let (Some(step_u), Some(step_v)) = (FiniteReal::new(step_u), FiniteReal::new(step_v))
+            {
+                return Some((step_u, step_v));
+            }
+        }
+    }
+    least_squares_step(du, dv, residual)
+}
+
 #[cfg(test)]
 mod tests {
     use super::Vector3;

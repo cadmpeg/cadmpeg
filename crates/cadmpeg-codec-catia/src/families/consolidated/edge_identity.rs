@@ -2,8 +2,8 @@
 //! Serialized CGM edge and endpoint allocation identities.
 
 use super::allocation::AllocationJournal;
-use crate::wire::bytes::AllocationReferenceEncoding;
-use crate::wire::records::ConsolidatedFamily;
+use crate::wire::bytes::{AllocationReference, AllocationReferenceEncoding};
+use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord};
 
 pub(crate) fn source_tag(
     source: Option<&cadmpeg_ir::SourceObjectAssociation>,
@@ -20,20 +20,16 @@ pub(crate) fn endpoint_address(
     value: u32,
     encoding: AllocationReferenceEncoding,
 ) -> Option<u64> {
-    let base = journal.address(origin)?;
-    let address = match encoding {
-        AllocationReferenceEncoding::BackwardDistance | AllocationReferenceEncoding::WidthCoded => {
-            base.checked_sub(u64::from(value))?
-        }
-        AllocationReferenceEncoding::OwnedChild
-        | AllocationReferenceEncoding::TaggedU8
-        | AllocationReferenceEncoding::TaggedU16
-        | AllocationReferenceEncoding::TaggedU24 => {
-            base.checked_add(u64::from(value))?.checked_add(1)?
-        }
-        AllocationReferenceEncoding::Selector2 => return None,
-    };
-    let record = journal.resolve_address(origin, address)?;
+    let record = journal
+        .resolve_reference_with_tagged_child(origin, AllocationReference { value, encoding })?;
+    vertex_address(journal, record)
+}
+
+/// The absolute allocation address of a `b2 03 5d` vertex record.
+pub(crate) fn vertex_address(
+    journal: &AllocationJournal<'_>,
+    record: &ConsolidatedRecord,
+) -> Option<u64> {
     if record.family() != ConsolidatedFamily::B || record.class() != 0x5d {
         return None;
     }

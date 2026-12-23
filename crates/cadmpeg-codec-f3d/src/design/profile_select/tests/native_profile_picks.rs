@@ -19,6 +19,7 @@ use crate::records::topology::construction::{
 };
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::face::DesignFaceSourceGroup;
+use crate::test_support::stream_sketch_curve;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_ir::design::ids::SketchId;
 
@@ -89,7 +90,7 @@ impl Circles {
                     reversed: false,
                 }]);
                 let record = owner * 10 + u32::try_from(primary).unwrap();
-                let mut curve = super::curve(record, primary, secondary);
+                let mut curve = stream_sketch_curve(record, primary, secondary);
                 curve.id = format!("{STREAM}:curve-{record}");
                 curve.owner_reference = Some(owner);
                 held.curves.push(curve);

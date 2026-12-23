@@ -130,16 +130,13 @@ fn section_solver_midpoints_preserve_saved_geometry_and_coordinate_constraints()
     );
     let mut saved_line_midpoint = midpoint_definition.clone();
     saved_line_midpoint.order_table = Some(crate::feature::definitions::FeatureOrderTable {
-        declared_count: 1,
-        has_prototype: false,
-        entity_ref: None,
-        rows: vec![crate::feature::definitions::FeatureOrderRow {
+        offset: 94,
+        ..crate::test_support::order_table(vec![crate::feature::definitions::FeatureOrderRow {
             external_id: 99,
             internal_id: 20,
             bitmask: 1,
             offset: 95,
-        }],
-        offset: 94,
+        }])
     });
     saved_line_midpoint.saved_section = Some(crate::feature::definitions::FeatureSavedSection {
         entities: vec![crate::feature::definitions::FeatureSavedEntity::Line(

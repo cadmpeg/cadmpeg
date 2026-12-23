@@ -25,7 +25,7 @@ use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterVa
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, PrincipalEntity, Selection,
+    Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
@@ -36,6 +36,8 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+
+use cadmpeg_test_support::design;
 
 use super::super::item::{Decision, Item};
 use super::super::parameters::OwnedParameter;
@@ -158,25 +160,6 @@ fn profile_on(plane: Plane, corners: &[(f64, f64)], centreline: Option<f64>) -> 
     sketch
 }
 
-fn selection(target: PickTarget) -> OrderedSelection {
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(vec![Picked {
-                target,
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            }])
-            .expect("one pick"),
-        ),
-        native: None,
-    }
-}
-
 /// The `+z` axis through the origin.
 fn z_axis() -> AxisValue {
     AxisValue {
@@ -194,9 +177,9 @@ fn axis(line: &str) -> Construction<cadmpeg_ir::design::construction::kinds::Axi
                 subject: Subject::Whole,
                 relation: Relation::Coincident,
             }),
-            reference: Some(InputReference::Picks(selection(PickTarget::SketchEntity(
-                entity_id("profile", line),
-            )))),
+            reference: Some(InputReference::Picks(design::picked(
+                PickTarget::SketchEntity(entity_id("profile", line)),
+            ))),
             value: None,
             reversed: None,
         }],
@@ -219,7 +202,7 @@ fn turn(angle: f64) -> Span<Angle> {
 
 fn revolve(axis: Option<Construction<cadmpeg_ir::design::construction::kinds::Axis>>) -> Revolve {
     Revolve {
-        profile: selection(PickTarget::Sketch(super::sketch::sketch_id("profile"))),
+        profile: design::picked(PickTarget::Sketch(super::sketch::sketch_id("profile"))),
         loops: None,
         axis,
         span: Some(turn(TAU)),

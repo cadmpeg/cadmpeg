@@ -20,9 +20,11 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, PositiveLength};
 
-use super::{features_of, millimetres, option_key, positive};
+use super::millimetres;
+use super::option_key;
+use super::positive;
 use crate::extents::{double_slot, is, measure_slot, profile_of, profile_selection};
-use crate::features::{feature_id, Listed};
+use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::contour_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
@@ -73,7 +75,7 @@ pub(crate) fn project(
         .enumerate()
         .map(|(i, row)| (row.id.clone(), i))
         .collect::<std::collections::BTreeMap<_, _>>();
-    for (entry, object, end) in features_of(cluster, types, listed, FUNCTION) {
+    for (entry, _, object, end) in part_functions(cluster, types, listed, |name| name == FUNCTION) {
         let loss_start = losses.len();
         let id = feature_id(entry);
         let sketch = end

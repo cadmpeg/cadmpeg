@@ -1,26 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design::test_support::{placed_sketch, synthetic_feature_timelines};
+use crate::design::test_support::{
+    component_naming_space, placed_sketch, synthetic_feature_timelines,
+};
 use crate::records::feature::scope::DesignScopePayloadMut;
 use crate::records::feature::swept_selection::{DesignSelectedProfile, DesignSweptSelection};
 use crate::records::recipes::DesignComponentNamingSpace;
 use cadmpeg_core::serde_erase::json;
 
 mod inputs;
-
-fn space(record: u64, uuid: &str) -> DesignComponentNamingSpace {
-    DesignComponentNamingSpace {
-        id: format!("f3d:Design/BulkStream.dat:component-naming-space#{record}"),
-        byte_offset: 0,
-        component_record_index: record,
-        context_uuid: uuid.to_owned().try_into().unwrap(),
-        context_uuid_offset: 0,
-        name: None,
-        name_offset: None,
-        body_context: None,
-    }
-}
 
 fn scope(record: u32, kind: DesignFeatureKind) -> DesignParameterScope {
     let id = format!("f3d:Design/BulkStream.dat:design-parameter-scope#{record}");
@@ -51,8 +40,8 @@ impl Document {
             .collect::<Vec<_>>();
         let native = F3dNative {
             design_component_naming_spaces: vec![
-                space(10, "11111111-1111-1111-1111-111111111111"),
-                space(30, "22222222-2222-2222-2222-222222222222"),
+                component_naming_space(10, "11111111-1111-1111-1111-111111111111"),
+                component_naming_space(30, "22222222-2222-2222-2222-222222222222"),
             ],
             design_feature_timelines: synthetic_feature_timelines(&scopes),
             design_parameter_scopes: scopes,
@@ -236,7 +225,7 @@ fn a_naming_space_without_one_definition_is_reported() {
     assert_eq!(losses[0].code, F3dLossCode::ScopeOwnerUnresolved.kind());
     assert!(losses[0].message.contains("missing-definition"));
     assert!(document.feature(&owned, 20).owner.is_none());
-    let second = space(30, "33333333-3333-3333-3333-333333333333");
+    let second = component_naming_space(30, "33333333-3333-3333-3333-333333333333");
     document.definitions.push(definition(&second));
     document.native.design_component_naming_spaces.push(second);
     let (owned, losses) = document.read();
@@ -342,7 +331,10 @@ fn a_joint_of_a_component_without_a_naming_space_does_not_take_the_bound_one() {
     ] {
         let mut document = partly_bound(DesignFeatureKind::Assemble);
         if defined {
-            let mut definition = definition(&space(30, "22222222-2222-2222-2222-222222222222"));
+            let mut definition = definition(&component_naming_space(
+                30,
+                "22222222-2222-2222-2222-222222222222",
+            ));
             definition.id = record.clone();
             document.definitions.push(definition);
         }
@@ -415,7 +407,10 @@ fn a_feature_of_a_component_without_a_naming_space_does_not_take_the_bound_one()
     ] {
         let mut document = partly_bound(kind.clone());
         if defined {
-            let mut definition = definition(&space(30, "22222222-2222-2222-2222-222222222222"));
+            let mut definition = definition(&component_naming_space(
+                30,
+                "22222222-2222-2222-2222-222222222222",
+            ));
             definition.id = record.clone();
             document.definitions.push(definition);
         }
@@ -441,7 +436,11 @@ fn a_feature_of_a_component_without_a_naming_space_does_not_take_the_bound_one()
 /// follow the group.
 #[test]
 fn a_feature_of_a_component_without_a_definition_takes_the_group_of_its_outputs() {
-    let bound = definition(&space(10, "11111111-1111-1111-1111-111111111111")).id;
+    let bound = definition(&component_naming_space(
+        10,
+        "11111111-1111-1111-1111-111111111111",
+    ))
+    .id;
     let grouped = |id: String| ProductDefinitionId::mint(id).unwrap();
     let stream = grouped("f3d:Design/BulkStream.dat:product-definition#stored-frame".into());
     let component = grouped(format!("{bound}/stored-frame"));
@@ -470,7 +469,10 @@ fn a_feature_of_a_component_without_a_definition_takes_the_group_of_its_outputs(
     ] {
         let mut document = partly_bound(kind.clone());
         for id in [&bound, group] {
-            let mut definition = definition(&space(10, "11111111-1111-1111-1111-111111111111"));
+            let mut definition = definition(&component_naming_space(
+                10,
+                "11111111-1111-1111-1111-111111111111",
+            ));
             definition.id = id.clone();
             document.definitions.push(definition);
         }
@@ -494,13 +496,86 @@ fn a_feature_of_a_component_without_a_definition_takes_the_group_of_its_outputs(
     }
 }
 
+/// In a stream that binds no naming space, a joint takes the definition of the
+/// record that it names, or none, where the stream registers two components, and
+/// that of the document where it registers at most one.
+#[test]
+fn a_joint_of_a_stream_without_a_bound_naming_space_takes_the_document_of_a_sole_component() {
+    let archive = crate::ids::archive_product_definition_id();
+    let stream = "f3d:Design/BulkStream.dat";
+    let record = crate::ids::neutral_component_record_id(stream, 31);
+    let unresolved = F3dLossCode::ScopeOwnerUnresolved;
+    let unread = F3dLossCode::AssemblyJointOwnerUnread;
+    for kind in [DesignFeatureKind::Assemble, DesignFeatureKind::AsBuilt] {
+        for (registered, named, defined, owner, code) in [
+            (vec![10, 30], Some(31), true, Some(&record), None),
+            (vec![10, 30], Some(31), false, None, Some(unresolved)),
+            (vec![10, 30], None, false, None, Some(unread)),
+            (vec![10], Some(31), false, Some(&archive), None),
+            (vec![10], None, false, Some(&archive), None),
+            (Vec::new(), None, false, Some(&archive), None),
+        ] {
+            let mut document = Document::new([(20, kind.clone())]);
+            document.native.design_component_naming_spaces.clear();
+            document.native.design_types = vec![crate::test_support::origin_types::component_row(
+                "f3d:Design/MetaStream.dat",
+                registered.iter().copied(),
+            )];
+            document.definitions.truncate(usize::from(defined));
+            if let Some(definition) = document.definitions.first_mut() {
+                definition.id = record.clone();
+            }
+            let id = document.scope(20).id.clone();
+            document.components =
+                super::stored_owners([(id, named)].into(), &BTreeMap::new(), &document.native);
+            let (owned, losses) = document.read();
+            assert_eq!(owned[0].owner.as_ref(), owner, "{registered:?} {named:?}");
+            assert_eq!(
+                losses
+                    .iter()
+                    .map(|loss| loss.code.clone())
+                    .collect::<Vec<_>>(),
+                code.map(F3dLossCode::kind).into_iter().collect::<Vec<_>>(),
+                "{registered:?} {named:?}"
+            );
+        }
+    }
+}
+
+/// In a stream that binds no naming space, a feature other than a joint belongs
+/// to the document, whatever component its scope names.
+#[test]
+fn a_feature_of_a_stream_without_a_bound_naming_space_belongs_to_the_document() {
+    for named in [Some(31), None] {
+        let mut document = partly_bound(DesignFeatureKind::Extrude);
+        document.native.design_component_naming_spaces.clear();
+        let id = document.scope(20).id.clone();
+        document.components =
+            super::stored_owners([(id, named)].into(), &BTreeMap::new(), &document.native);
+        let (owned, losses) = document.read();
+        let archive = crate::ids::archive_product_definition_id();
+        assert_eq!(owned[0].owner, Some(archive), "{named:?}");
+        assert!(losses.is_empty(), "{losses:?}");
+    }
+}
+
+/// A stream whose naming spaces are bound but whose components do not read
+/// tells no definition record apart.
+#[test]
+fn a_definition_record_of_an_unread_stream_with_a_naming_space_is_not_named() {
+    let id = scope(20, DesignFeatureKind::Assemble).id;
+    let native = Document::new([(20, DesignFeatureKind::Assemble)]).native;
+    let owners = super::stored_owners([(id.clone(), Some(31))].into(), &BTreeMap::new(), &native);
+    assert_eq!(owners[&id], StoredOwner::Unnamed);
+}
+
 /// A definition record without a naming space is told apart from an owner
 /// collection that names no component, unless a naming space of the stream has no
 /// known definition record.
 #[test]
 fn a_definition_record_without_a_naming_space_is_told_apart() {
     let stream = "f3d:Design/BulkStream.dat";
-    let bound = space(10, "11111111-1111-1111-1111-111111111111");
+    let bound = component_naming_space(10, "11111111-1111-1111-1111-111111111111");
     let mut components = StreamComponents {
         root_entities: [10].into(),
         ..Default::default()
@@ -522,6 +597,7 @@ fn a_definition_record_without_a_naming_space_is_told_apart() {
         let owners = super::stored_owners(
             [(id(20), Some(11)), (id(40), Some(31)), (id(50), None)].into(),
             &BTreeMap::from([(stream.to_owned(), components.clone())]),
+            &Document::new([]).native,
         );
         assert_eq!(owners[&id(20)], StoredOwner::Component(10));
         assert_eq!(owners[&id(40)], stored);
@@ -920,10 +996,7 @@ fn tabulate(document: &mut Document, table: Vec<u32>) {
         .scope(20)
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(table);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
 }
@@ -1530,10 +1603,12 @@ fn a_changed_history_of_the_component_that_the_document_stands_for_is_its_own() 
         document.native.design_component_naming_spaces.truncate(1);
         let root = document.definitions.remove(0).id;
         document.implicit_roots.insert(root);
-        document.definitions.push(definition(&space(
-            50,
-            "33333333-3333-3333-3333-333333333333",
-        )));
+        document
+            .definitions
+            .push(definition(&component_naming_space(
+                50,
+                "33333333-3333-3333-3333-333333333333",
+            )));
         document.changed = changed(&document, &[20], &[20], &[PairOwner::Document(1000)]);
         assert_eq!(document.changed.len(), 1);
         if let Some(component) = component {

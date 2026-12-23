@@ -126,7 +126,7 @@ fn extract_streams_with_offsets_mode(
     let mut starts = starts.into_iter().peekable();
     while let Some((start, header)) = starts.next() {
         let end = starts.peek().map_or(payload.len(), |(offset, _)| *offset);
-        let payload = retained_copy(ctx, &payload[start..end], "retain direct Parasolid stream")?;
+        let payload = ctx.retained_copy(&payload[start..end], "retain direct Parasolid stream")?;
         out.push(ExtractedStream {
             offset: start,
             carrier: StreamCarrier::Direct,
@@ -219,11 +219,8 @@ fn extract_streams_with_offsets_mode(
                         Some(ExtractedStream {
                             offset: i,
                             carrier: StreamCarrier::Zlib(i..i + consumed),
-                            payload: retained_copy(
-                                ctx,
-                                view.window(),
-                                "retain Parasolid zlib candidate",
-                            )?,
+                            payload: ctx
+                                .retained_copy(view.window(), "retain Parasolid zlib candidate")?,
                             header,
                         })
                     } else {
@@ -282,16 +279,6 @@ impl Wrapped {
 
 fn stream_payload_present(streams: &[ExtractedStream], payload: &[u8]) -> bool {
     streams.iter().any(|known| known.payload == payload)
-}
-
-/// Copy stream bytes that the decoded output keeps.
-fn retained_copy(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-    operation: &'static str,
-) -> Result<Vec<u8>, CodecError> {
-    ctx.retain_bytes(cadmpeg_core::decode::u64_from_index(bytes.len()), operation)?;
-    Ok(bytes.to_vec())
 }
 
 fn has_wrapped_prefix(payload: &[u8]) -> bool {

@@ -10,6 +10,7 @@ use crate::history::tests::{feature, feature_input_lane};
 use crate::history::{enrich_design_classes, enrich_scene_classes, DesignClasses};
 use crate::records::{Feature, FeatureContent, FeatureHistory, ObjectId};
 use crate::resolved_features::hole_profile::hole_sketch_construction;
+use crate::test_support::name_record;
 use std::collections::{BTreeMap, HashMap};
 
 #[test]
@@ -631,9 +632,7 @@ fn indexed_definitions(indices: [u16; 2], cut: usize) -> [Option<String>; 2] {
             object_id: ObjectId::from_value(source),
             value: name.clone(),
         });
-        payload.extend([0x04, 0x80, 0xff, 0xfe, 0xff]);
-        payload.push(u8::try_from(name.len()).unwrap());
-        payload.extend(name.encode_utf16().flat_map(u16::to_le_bytes));
+        payload.extend(name_record(&name));
         payload.extend([0; 28]);
         payload.extend(u16::to_le_bytes(word));
         let mut record = feature(&name, Some(&source.to_string()), ordinal);

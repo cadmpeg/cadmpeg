@@ -3,6 +3,7 @@
 
 use super::component_context::{context_owner, paired_owner};
 use super::shared_frames::rigid_transform_at;
+use super::shared_frames::zeros;
 use crate::bytes::lp_utf16_bounded;
 use crate::layout::{
     copy_paste_identity_source_prefix as copy_identity_prefix, copy_paste_prefix as copy_prefix,
@@ -17,13 +18,6 @@ use crate::records::feature::occurrence_transfer::{
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_core::decode::View;
-
-fn zeros(view: &mut View<'_>, count: usize) -> Option<()> {
-    view.take(count)?
-        .iter()
-        .all(|byte| *byte == 0)
-        .then_some(())
-}
 
 fn reference(view: &mut View<'_>) -> Option<u32> {
     let (index, valid) = reference_field(view)?;

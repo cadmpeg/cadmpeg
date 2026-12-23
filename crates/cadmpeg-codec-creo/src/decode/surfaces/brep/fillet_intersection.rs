@@ -8,7 +8,7 @@ use cadmpeg_ir::geometry::{
 };
 
 use crate::curve::TwoChartPcurveSamples;
-use crate::vecmath::dot;
+use crate::vecmath::{dot, points_agree_within};
 
 const EPS_STORED_SAMPLE: f64 = 1.0e-5;
 const EPS_PARAMETER: f64 = 1.0e-10;
@@ -135,18 +135,6 @@ fn evaluate(
     };
     let point = point.get();
     Ok(Some([point.x, point.y, point.z]))
-}
-
-fn agrees_within(first: [f64; 3], second: [f64; 3], tolerance: f64) -> bool {
-    let scale = first
-        .into_iter()
-        .chain(second)
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    first
-        .into_iter()
-        .zip(second)
-        .all(|(first, second)| (first - second).abs() <= tolerance * scale)
 }
 
 struct Sample {
@@ -469,7 +457,7 @@ fn carrier_with_domain(
         let Some(analytic_point) = evaluate(ctx, residual_surface, au, av)? else {
             return Ok(None);
         };
-        if !agrees_within(nurbs_point, analytic_point, EPS_STORED_SAMPLE) {
+        if !points_agree_within(nurbs_point, analytic_point, EPS_STORED_SAMPLE) {
             return Ok(None);
         }
         samples.push(Sample {
@@ -478,14 +466,14 @@ fn carrier_with_domain(
             point: analytic_point,
         });
     }
-    let forward = agrees_within(samples[0].point, endpoints[0], EPS_STORED_SAMPLE)
-        && agrees_within(
+    let forward = points_agree_within(samples[0].point, endpoints[0], EPS_STORED_SAMPLE)
+        && points_agree_within(
             samples[samples.len() - 1].point,
             endpoints[1],
             EPS_STORED_SAMPLE,
         );
-    let reversed = agrees_within(samples[0].point, endpoints[1], EPS_STORED_SAMPLE)
-        && agrees_within(
+    let reversed = points_agree_within(samples[0].point, endpoints[1], EPS_STORED_SAMPLE)
+        && points_agree_within(
             samples[samples.len() - 1].point,
             endpoints[0],
             EPS_STORED_SAMPLE,
@@ -628,7 +616,7 @@ fn carrier_with_domain(
                 break;
             };
             let point = point.get();
-            if !agrees_within(
+            if !points_agree_within(
                 [point.x, point.y, point.z],
                 sample.point,
                 EPS_SPLINE_AGREEMENT,
@@ -672,7 +660,7 @@ fn carrier_with_domain(
                 };
                 let point = point.get();
                 let point = [point.x, point.y, point.z];
-                if !agrees_within(point, exact, EPS_SPLINE_AGREEMENT) {
+                if !points_agree_within(point, exact, EPS_SPLINE_AGREEMENT) {
                     accepted = false;
                     break;
                 }

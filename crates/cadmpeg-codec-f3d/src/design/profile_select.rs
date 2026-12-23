@@ -3847,33 +3847,11 @@ struct BodyCircleRings<'a> {
     angular_tolerance: f64,
 }
 
-/// Rings that fill a new cap from an existing body cylinder out to one new
-/// sketch circle.
-///
-/// The cap's inner edge is the body, so it is not a sketch curve. Every full
-/// sketch circle strictly outside that radius, through the new outer circle,
-/// is material. Each is emitted as its own curve ring. Nesting those circles
-/// as one loop with holes would keep only the outermost ring and leave the
-/// body short of the cap.
-fn rings_from_body_to_sketch_circle(
-    rings: BodyCircleRings<'_>,
-) -> Option<Vec<crate::design::profiles::SketchProfileRegion>> {
-    let BodyCircleRings {
-        sketch,
-        entities,
-        topology,
-        previous,
-        inserted_faces,
-        cyl_loops,
-        tolerance,
-        angular_tolerance,
-    } = rings;
-    let previous = previous?;
-    let crate::design::sketches::SketchFrame {
-        normal: sketch_normal,
-        ..
-    } = sketch.frame;
-    let normal = *sketch_normal.as_raw();
+/// The sketch profiles that are one full circle.
+fn sketch_circle_profiles<'a>(
+    sketch: &'a crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
+) -> Vec<ConcentricCircle<'a>> {
     let mut circles = Vec::new();
     for (index, profile) in sketch.profiles.iter().enumerate() {
         let [use_] = profile.as_slice() else {
@@ -3897,6 +3875,27 @@ fn rings_from_body_to_sketch_circle(
             use_,
         });
     }
+    circles
+}
+
+/// The two boundary radii and the circle profile that every inserted cap face
+/// parallel to the sketch agrees on. Each such face must have exactly one
+/// circle whose two radii `accepts`.
+fn agreed_face_radii(
+    rings: BodyCircleRings<'_>,
+    circles: &[ConcentricCircle<'_>],
+    accepts: impl Fn(&ConcentricCircle<'_>, f64, f64) -> bool,
+) -> Option<(f64, f64, u32)> {
+    let BodyCircleRings {
+        sketch,
+        topology,
+        inserted_faces,
+        cyl_loops,
+        tolerance,
+        angular_tolerance,
+        ..
+    } = rings;
+    let normal = *sketch.frame.normal.as_raw();
     let mut agreed: Option<(f64, f64, u32)> = None;
     for face in inserted_faces {
         let mut carriers = topology
@@ -3949,7 +3948,7 @@ fn rings_from_body_to_sketch_circle(
             }
             radii.sort_by(f64::total_cmp);
             let (inner, outer) = (radii[0], radii[1]);
-            if (outer - circle.radius).abs() > tolerance {
+            if !accepts(circle, inner, outer) {
                 continue;
             }
             if found.replace((inner, outer, circle.index)).is_some() {
@@ -3968,7 +3967,38 @@ fn rings_from_body_to_sketch_circle(
             agreed = Some(found);
         }
     }
-    let (inner, outer, outer_profile) = agreed?;
+    agreed
+}
+
+/// Rings that fill a new cap from an existing body cylinder out to one new
+/// sketch circle.
+///
+/// The cap's inner edge is the body, so it is not a sketch curve. Every full
+/// sketch circle strictly outside that radius, through the new outer circle,
+/// is material. Each is emitted as its own curve ring. Nesting those circles
+/// as one loop with holes would keep only the outermost ring and leave the
+/// body short of the cap.
+fn rings_from_body_to_sketch_circle(
+    rings: BodyCircleRings<'_>,
+) -> Option<Vec<crate::design::profiles::SketchProfileRegion>> {
+    let BodyCircleRings {
+        sketch,
+        entities,
+        previous,
+        tolerance,
+        angular_tolerance,
+        ..
+    } = rings;
+    let previous = previous?;
+    let crate::design::sketches::SketchFrame {
+        normal: sketch_normal,
+        ..
+    } = sketch.frame;
+    let normal = *sketch_normal.as_raw();
+    let circles = sketch_circle_profiles(sketch, entities);
+    let (inner, outer, outer_profile) = agreed_face_radii(rings, &circles, |circle, _, outer| {
+        (outer - circle.radius).abs() <= tolerance
+    })?;
     let outer_circle = circles
         .iter()
         .find(|circle| circle.index == outer_profile)?;
@@ -4011,12 +4041,10 @@ fn rings_from_sketch_circle_in_to_body(
     let BodyCircleRings {
         sketch,
         entities,
-        topology,
         previous,
-        inserted_faces,
-        cyl_loops,
         tolerance,
         angular_tolerance,
+        ..
     } = rings;
     let previous = previous?;
     let crate::design::sketches::SketchFrame {
@@ -4024,101 +4052,11 @@ fn rings_from_sketch_circle_in_to_body(
         ..
     } = sketch.frame;
     let normal = *sketch_normal.as_raw();
-    let mut circles = Vec::new();
-    for (index, profile) in sketch.profiles.iter().enumerate() {
-        let [use_] = profile.as_slice() else {
-            continue;
-        };
-        let Some(entity) = entities.iter().find(|entity| {
-            entity.sketch == sketch.id && entity.id() == &use_.entity && !entity.construction
-        }) else {
-            continue;
-        };
-        let SketchGeometry::Curve(PlanarCurve::Circle { center, radius }) = entity.geometry else {
-            continue;
-        };
-        let Ok(index) = u32::try_from(index) else {
-            continue;
-        };
-        circles.push(ConcentricCircle {
-            index,
-            center: *center,
-            radius: radius.get(),
-            use_,
-        });
-    }
-    let mut agreed: Option<(f64, f64, u32)> = None;
-    for face in inserted_faces {
-        let mut carriers = topology
-            .face_surfaces
-            .iter()
-            .filter(|binding| binding.entity == *face);
-        let carrier = carriers.next()?.carrier;
-        if carriers.next().is_some() {
-            return None;
-        }
-        let mut planes = topology
-            .surface_planes
-            .iter()
-            .filter(|plane| plane.surface == carrier);
-        let Some(plane) = planes.next() else {
-            continue;
-        };
-        if planes.next().is_some() {
-            return None;
-        }
-        let align =
-            plane.normal.x * normal.x + plane.normal.y * normal.y + plane.normal.z * normal.z;
-        if align.abs() < angular_tolerance.cos() {
-            continue;
-        }
-        let mut projected = Vec::new();
-        for point in historical_face_all_points(*face, topology) {
-            projected.push(project_to_sketch(sketch, point));
-        }
-        if projected.is_empty() {
-            return None;
-        }
-        let mut found = None;
-        for circle in circles
-            .iter()
-            .filter(|circle| cyl_loops.contains(&circle.index))
-        {
-            let mut radii = Vec::new();
-            for point in &projected {
-                let radius = (point.u - circle.center.u).hypot(point.v - circle.center.v);
-                if !radii
-                    .iter()
-                    .any(|have: &f64| (have - radius).abs() <= tolerance)
-                {
-                    radii.push(radius);
-                }
-            }
-            if radii.len() != 2 {
-                continue;
-            }
-            radii.sort_by(f64::total_cmp);
-            let (inner, outer) = (radii[0], radii[1]);
-            if (inner - circle.radius).abs() > tolerance || outer <= inner + tolerance {
-                continue;
-            }
-            if found.replace((inner, outer, circle.index)).is_some() {
-                return None;
-            }
-        }
-        let found = found?;
-        if let Some((inner, outer, profile)) = agreed {
-            if (inner - found.0).abs() > tolerance
-                || (outer - found.1).abs() > tolerance
-                || profile != found.2
-            {
-                return None;
-            }
-        } else {
-            agreed = Some(found);
-        }
-    }
-    let (inner, body, inner_profile) = agreed?;
+    let circles = sketch_circle_profiles(sketch, entities);
+    let (inner, body, inner_profile) =
+        agreed_face_radii(rings, &circles, |circle, inner, outer| {
+            (inner - circle.radius).abs() <= tolerance && outer > inner + tolerance
+        })?;
     let inner_circle = circles
         .iter()
         .find(|circle| circle.index == inner_profile)?;
@@ -5865,7 +5803,9 @@ fn resolve_profile_curve_arrangement_regions_with_unions(
                                 }
                             }
                         }
-                    } else if let Some(rings) = stored_counted_loop_rings(loops, program) {
+                    } else if let Some(rings) =
+                        stored_rings(loops, program, |use_, pieces| (use_, pieces))
+                    {
                         let empty = std::collections::HashSet::new();
                         let matched =
                             crate::design::geometry::arrangement_regions_matching_counted_rings(
@@ -6088,33 +6028,16 @@ fn stored_loop_rings(
     loops: &[crate::records::topology::entity_selection::DesignProfileCurveLoop],
     curves: &[cadmpeg_ir::design::ids::SketchEntityId],
 ) -> Option<Vec<Vec<crate::design::sketches::SketchEntityUse>>> {
-    let mut curves = curves.iter();
-    loops
-        .iter()
-        .map(|loop_| {
-            loop_
-                .entries
-                .iter()
-                .map(|entry| {
-                    let [direction @ (0 | 1), _, _] = entry.entry_fields else {
-                        return None;
-                    };
-                    Some(crate::design::sketches::SketchEntityUse {
-                        entity: curves.next()?.clone(),
-                        reversed: direction == 1,
-                    })
-                })
-                .collect()
-        })
-        .collect()
+    stored_rings(loops, curves, |use_, _| use_)
 }
 
-type CountedProfileRing = Vec<(crate::design::sketches::SketchEntityUse, [u32; 2])>;
-
-fn stored_counted_loop_rings(
+/// The rings that `loops` states over `curves`, one curve for each entry in
+/// order. `member` receives the use and the entry's piece ordinal and count.
+fn stored_rings<T>(
     loops: &[crate::records::topology::entity_selection::DesignProfileCurveLoop],
     curves: &[cadmpeg_ir::design::ids::SketchEntityId],
-) -> Option<Vec<CountedProfileRing>> {
+    member: impl Fn(crate::design::sketches::SketchEntityUse, [u32; 2]) -> T,
+) -> Option<Vec<Vec<T>>> {
     let mut curves = curves.iter();
     loops
         .iter()
@@ -6127,13 +6050,11 @@ fn stored_counted_loop_rings(
                     else {
                         return None;
                     };
-                    Some((
-                        crate::design::sketches::SketchEntityUse {
-                            entity: curves.next()?.clone(),
-                            reversed: direction == 1,
-                        },
-                        [piece_ordinal, piece_count],
-                    ))
+                    let use_ = crate::design::sketches::SketchEntityUse {
+                        entity: curves.next()?.clone(),
+                        reversed: direction == 1,
+                    };
+                    Some(member(use_, [piece_ordinal, piece_count]))
                 })
                 .collect()
         })

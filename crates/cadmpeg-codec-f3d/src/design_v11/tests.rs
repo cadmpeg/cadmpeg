@@ -330,6 +330,15 @@ fn component_document(
     (ir, ids, owners)
 }
 
+/// The id of the component of each feature of `ir`.
+fn components(ir: &cadmpeg_ir::CadIr) -> Vec<Option<&str>> {
+    ir.design
+        .features
+        .iter()
+        .map(|feature| feature.component.as_ref().map(ProductDefinitionId::as_str))
+        .collect()
+}
+
 fn file_definition(id: &str) -> ProductDefinition {
     ProductDefinition::new(
         ProductDefinitionId::mint(id).unwrap(),
@@ -494,14 +503,8 @@ fn a_feature_names_a_component_the_scope_reaches_through_an_occurrence() {
         &BTreeSet::new(),
         &mut Vec::new(),
     );
-    let components = ir
-        .design
-        .features
-        .iter()
-        .map(|feature| feature.component.as_ref().map(ProductDefinitionId::as_str))
-        .collect::<Vec<_>>();
     assert_eq!(
-        components,
+        components(&ir),
         [Some(scope.as_str()), Some(placed.as_str()), None]
     );
 }
@@ -684,13 +687,7 @@ fn a_base_feature_binding_only_bodies_of_its_owner_names_the_owner() {
         &unstated,
         &mut losses,
     );
-    let components = ir
-        .design
-        .features
-        .iter()
-        .map(|feature| feature.component.as_ref().map(ProductDefinitionId::as_str))
-        .collect::<Vec<_>>();
-    assert_eq!(components, [Some(owner), None, None, None]);
+    assert_eq!(components(&ir), [Some(owner), None, None, None]);
     let [loss] = losses.as_slice() else {
         panic!("one loss: {losses:?}")
     };
@@ -739,14 +736,8 @@ fn a_component_named_in_one_round_widens_the_span_of_the_next() {
         &BTreeSet::new(),
         &mut Vec::new(),
     );
-    let components = ir
-        .design
-        .features
-        .iter()
-        .map(|feature| feature.component.as_ref().map(ProductDefinitionId::as_str))
-        .collect::<Vec<_>>();
     assert_eq!(
-        components,
+        components(&ir),
         [
             Some(scope.as_str()),
             Some(embedded.as_str()),

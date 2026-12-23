@@ -493,14 +493,7 @@ impl<T: RewriteIdentities, const N: usize> RewriteIdentities for [T; N] {
         value: &mut serde_json::Value,
         map: &mut IdentityMap<'_>,
     ) -> Result<(), CodecError> {
-        let _depth = ctx.enter_nested("walk native identity collection")?;
-
-        if let serde_json::Value::Array(values) = value {
-            for value in values {
-                T::rewrite_native_value(ctx, value, map)?;
-            }
-        }
-        Ok(())
+        Vec::<T>::rewrite_native_value(ctx, value, map)
     }
 
     fn visit_identity_references(

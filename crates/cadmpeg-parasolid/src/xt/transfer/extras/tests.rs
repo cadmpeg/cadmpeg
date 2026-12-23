@@ -1,17 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Primary extras read from complete base-schema node sequences.
 
+use crate::test_support::transmit::transmit_prefix;
 use crate::test_support::xt_nodes::XtNodes;
 
 /// A partition stream of `nodes` under an embedded 13006 schema.
 fn partition(nodes: &XtNodes) -> Vec<u8> {
-    let description = b": TRANSMIT FILE (partition) extras";
-    let schema = b"SCH_999_999_13006";
-    let mut bytes = b"PS".to_vec();
-    bytes.extend_from_slice(&u32::try_from(description.len()).unwrap().to_be_bytes());
-    bytes.extend_from_slice(description);
-    bytes.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
-    bytes.extend_from_slice(schema);
+    let mut bytes = transmit_prefix(b": TRANSMIT FILE (partition) extras", b"SCH_999_999_13006");
     bytes.extend_from_slice(&nodes.stream_body());
     bytes
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::reference_list::push_list;
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
@@ -21,24 +22,9 @@ fn planar_type(time_low: u32) -> [u8; 16] {
 }
 
 fn references(bytes: &mut Vec<u8>, marker: u16, indices: &[u32]) {
-    push_u16(bytes, marker);
-    push_u16(bytes, 0x3000);
-    push_u32(
-        bytes,
-        u32::try_from(indices.len()).expect("synthetic count"),
-    );
-    if !indices.is_empty() {
-        if marker == 8 {
-            push_u16(bytes, 0);
-            push_u16(bytes, 0);
-        } else {
-            push_u32(bytes, 0);
-            push_u32(bytes, 0);
-        }
-        for &index in indices {
-            push_u32(bytes, 0x8000_0000 | index);
-        }
-    }
+    let metadata: &[u32] = if marker == 8 { &[0] } else { &[0, 0] };
+    let packed: Vec<_> = indices.iter().map(|&index| 0x8000_0000 | index).collect();
+    push_list(bytes, marker, metadata, &packed);
 }
 
 fn entity_prefix(ordinal: u32) -> Vec<u8> {

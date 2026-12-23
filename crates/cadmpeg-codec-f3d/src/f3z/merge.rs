@@ -22,6 +22,7 @@ use super::{F3zDecodedMember, F3zSession};
 use crate::container::ContainerScan;
 use crate::decode::joint_descent::{rebind_joint_descent, JointRebind};
 use crate::loss::F3dLossCode;
+use crate::pose_agreement::transforms_agree;
 use crate::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 use crate::records::xref::XrefReference;
 use crate::xref::{self, XrefTable};
@@ -1224,19 +1225,12 @@ fn contained_frames_agree(
     left: cadmpeg_ir::transform::Transform,
     right: cadmpeg_ir::transform::Transform,
 ) -> bool {
-    left.rows()
-        .iter()
-        .flatten()
-        .zip(right.rows().iter().flatten())
-        .enumerate()
-        .all(|(at, (a, b))| {
-            let tolerance = if at % 4 == 3 {
-                CONTAINED_POSE_TRANSLATION_MM
-            } else {
-                CONTAINED_POSE_ROTATION
-            };
-            (a - b).abs() <= tolerance
-        })
+    transforms_agree(
+        left,
+        right,
+        CONTAINED_POSE_TRANSLATION_MM,
+        CONTAINED_POSE_ROTATION,
+    )
 }
 
 #[cfg(test)]
@@ -2668,22 +2662,27 @@ fn is_attribute_target_entity_kind(kind: &str) -> bool {
     )
 }
 
-fn try_rescope_string_array(
+/// Walk the comma-separated members of the compact JSON container that `open`
+/// and `close` bound. `member` reads the one at a position and returns the
+/// offset that follows it. Returns whether the walk reached `close`, or `None`
+/// when `s` is not such a container.
+fn walk_json_members(
     s: &str,
-    typed_check: bool,
-    scope: &dyn Fn(&str) -> Option<String>,
-) -> Option<Result<Option<String>, CodecError>> {
+    open: u8,
+    close: u8,
+    mut member: impl FnMut(usize) -> Option<Result<usize, CodecError>>,
+) -> Option<Result<bool, CodecError>> {
     let bytes = s.as_bytes();
-    if bytes.first() != Some(&b'[') || bytes.last() != Some(&b']') {
+    if bytes.first() != Some(&open) || bytes.last() != Some(&close) {
         return None;
     }
     let mut pos = 1_usize;
     let mut first = true;
-    let mut out = String::new();
-    let mut copy_from = 0_usize;
+    let mut closed = false;
     while pos < bytes.len() {
-        if bytes[pos] == b']' {
+        if bytes[pos] == close {
             pos += 1;
+            closed = true;
             break;
         }
         if !first {
@@ -2693,6 +2692,63 @@ fn try_rescope_string_array(
             pos += 1;
         }
         first = false;
+        pos = match member(pos)? {
+            Ok(after_member) => after_member,
+            Err(error) => return Some(Err(error)),
+        };
+    }
+    (pos == bytes.len()).then_some(Ok(closed))
+}
+
+/// The key of the object member at `pos` and the offset of its value.
+fn scan_json_key(s: &str, pos: usize) -> Option<(std::borrow::Cow<'_, str>, usize)> {
+    let (after_key, key) = scan_json_string(s, pos)?;
+    (s.as_bytes().get(after_key) == Some(&b':')).then(|| (key, after_key + 1))
+}
+
+/// A rewrite of `source` that replaces spans in ascending order. It allocates
+/// at the first replacement.
+struct Splice<'s> {
+    source: &'s str,
+    out: String,
+    copied: usize,
+}
+
+impl<'s> Splice<'s> {
+    fn new(source: &'s str) -> Self {
+        Self {
+            source,
+            out: String::new(),
+            copied: 0,
+        }
+    }
+
+    /// Replace `start..end` with what `write` appends.
+    fn replace(&mut self, start: usize, end: usize, write: impl FnOnce(&mut String)) {
+        if self.out.is_empty() {
+            self.out.reserve(self.source.len());
+        }
+        self.out.push_str(&self.source[self.copied..start]);
+        write(&mut self.out);
+        self.copied = end;
+    }
+
+    /// The rewritten text, or `None` when no span was replaced.
+    fn finish(mut self) -> Option<String> {
+        (self.copied != 0).then(|| {
+            self.out.push_str(&self.source[self.copied..]);
+            self.out
+        })
+    }
+}
+
+fn try_rescope_string_array(
+    s: &str,
+    typed_check: bool,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Option<Result<Option<String>, CodecError>> {
+    let mut splice = Splice::new(s);
+    let walked = walk_json_members(s, b'[', b']', |pos| {
         let (val_end, val_str) = scan_json_string(s, pos)?;
         if let Some(rescoped) = scope(&val_str) {
             if typed_check {
@@ -2702,84 +2758,42 @@ fn try_rescope_string_array(
                     return Some(Err(err));
                 }
             }
-            if out.is_empty() {
-                out.reserve(s.len());
-            }
-            out.push_str(&s[copy_from..pos]);
-            push_json_string(&mut out, &rescoped);
-            copy_from = val_end;
+            splice.replace(pos, val_end, |out| push_json_string(out, &rescoped));
         }
-        pos = val_end;
-    }
-    if pos != bytes.len() {
-        return None;
-    }
-    if copy_from == 0 {
-        return Some(Ok(None));
-    }
-    out.push_str(&s[copy_from..]);
-    Some(Ok(Some(out)))
+        Some(Ok(val_end))
+    })?;
+    Some(walked.map(|_| splice.finish()))
 }
 
 fn try_rescope_record_id_object(
     s: &str,
     scope: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Result<Option<String>, CodecError>> {
-    let bytes = s.as_bytes();
-    if bytes.first() != Some(&b'{') || bytes.last() != Some(&b'}') {
-        return None;
-    }
-    let mut pos = 1_usize;
-    let mut first = true;
-    let mut out = String::new();
-    let mut copy_from = 0_usize;
-    while pos < bytes.len() {
-        if bytes[pos] == b'}' {
-            pos += 1;
-            break;
+    let mut splice = Splice::new(s);
+    let walked = walk_json_members(s, b'{', b'}', |pos| {
+        let (key, val_start) = scan_json_key(s, pos)?;
+        if key != "id" {
+            let (mut depth, mut max_depth) = (0_usize, 0_usize);
+            let val_end = skip_json_value_tracking_depth(
+                s.as_bytes(),
+                val_start,
+                &mut depth,
+                &mut max_depth,
+            )?;
+            return Some(Ok(val_end));
         }
-        if !first {
-            if bytes[pos] != b',' {
-                return None;
+        let (val_end, val_str) = scan_json_string(s, val_start)?;
+        if let Some(rescoped) = scope(&val_str) {
+            if let Err(err) =
+                cadmpeg_ir::ids::Identity::new(&rescoped).map_err(CodecError::malformed)
+            {
+                return Some(Err(err));
             }
-            pos += 1;
+            splice.replace(val_start, val_end, |out| push_json_string(out, &rescoped));
         }
-        first = false;
-        let (after_key, key) = scan_json_string(s, pos)?;
-        if bytes.get(after_key) != Some(&b':') {
-            return None;
-        }
-        let val_start = after_key + 1;
-        if key == "id" {
-            let (val_end, val_str) = scan_json_string(s, val_start)?;
-            if let Some(rescoped) = scope(&val_str) {
-                if let Err(err) =
-                    cadmpeg_ir::ids::Identity::new(&rescoped).map_err(CodecError::malformed)
-                {
-                    return Some(Err(err));
-                }
-                if out.is_empty() {
-                    out.reserve(s.len());
-                }
-                out.push_str(&s[copy_from..val_start]);
-                push_json_string(&mut out, &rescoped);
-                copy_from = val_end;
-            }
-            pos = val_end;
-        } else {
-            let mut d = 0_usize;
-            let mut md = 0_usize;
-            pos = skip_json_value_tracking_depth(bytes, val_start, &mut d, &mut md)?;
-        }
-    }
-    if pos != bytes.len() {
-        return None;
-    }
-    if copy_from == 0 {
-        return Some(Ok(None));
-    }
-    out.push_str(&s[copy_from..]);
-    Some(Ok(Some(out)))
+        Some(Ok(val_end))
+    })?;
+    Some(walked.map(|_| splice.finish()))
 }
 
 fn try_rescope_attribute_target(
@@ -2787,48 +2801,24 @@ fn try_rescope_attribute_target(
     scope: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Result<Option<String>, CodecError>> {
     let bytes = s.as_bytes();
-    if bytes.first() != Some(&b'{') || bytes.last() != Some(&b'}') {
-        return None;
-    }
-    let mut pos = 1_usize;
-    let mut first = true;
     let mut kind: Option<std::borrow::Cow<'_, str>> = None;
     let mut value_span: Option<(usize, usize)> = None;
-    while pos < bytes.len() {
-        if bytes[pos] == b'}' {
-            pos += 1;
-            break;
-        }
-        if !first {
-            if bytes[pos] != b',' {
-                return None;
-            }
-            pos += 1;
-        }
-        first = false;
-        let (after_key, key) = scan_json_string(s, pos)?;
-        if bytes.get(after_key) != Some(&b':') {
-            return None;
-        }
-        let val_start = after_key + 1;
+    let walked = walk_json_members(s, b'{', b'}', |pos| {
+        let (key, val_start) = scan_json_key(s, pos)?;
         if key == "kind" {
             let (val_end, val_str) = scan_json_string(s, val_start)?;
             kind = Some(val_str);
-            pos = val_end;
-        } else if key == "value" {
-            let mut d = 0_usize;
-            let mut md = 0_usize;
-            let val_end = skip_json_value_tracking_depth(bytes, val_start, &mut d, &mut md)?;
-            value_span = Some((val_start, val_end));
-            pos = val_end;
-        } else {
-            let mut d = 0_usize;
-            let mut md = 0_usize;
-            pos = skip_json_value_tracking_depth(bytes, val_start, &mut d, &mut md)?;
+            return Some(Ok(val_end));
         }
-    }
-    if pos != bytes.len() {
-        return None;
+        let (mut depth, mut max_depth) = (0_usize, 0_usize);
+        let val_end = skip_json_value_tracking_depth(bytes, val_start, &mut depth, &mut max_depth)?;
+        if key == "value" {
+            value_span = Some((val_start, val_end));
+        }
+        Some(Ok(val_end))
+    })?;
+    if let Err(err) = walked {
+        return Some(Err(err));
     }
     let kind = kind?;
     match kind.as_ref() {
@@ -2842,11 +2832,9 @@ fn try_rescope_attribute_target(
                 Ok(None) => return Some(Ok(None)),
                 Err(err) => return Some(Err(err)),
             };
-            let mut out = String::with_capacity(s.len());
-            out.push_str(&s[..val_start]);
-            out.push_str(&rescoped);
-            out.push_str(&s[val_end..]);
-            Some(Ok(Some(out)))
+            let mut splice = Splice::new(s);
+            splice.replace(val_start, val_end, |out| out.push_str(&rescoped));
+            Some(Ok(splice.finish()))
         }
         other if is_attribute_target_entity_kind(other) => {
             let Some((val_start, val_end)) = value_span else {
@@ -2867,11 +2855,9 @@ fn try_rescope_attribute_target(
             {
                 return Some(Err(err));
             }
-            let mut out = String::with_capacity(s.len());
-            out.push_str(&s[..val_start]);
-            push_json_string(&mut out, &rescoped);
-            out.push_str(&s[val_end..]);
-            Some(Ok(Some(out)))
+            let mut splice = Splice::new(s);
+            splice.replace(val_start, val_end, |out| push_json_string(out, &rescoped));
+            Some(Ok(splice.finish()))
         }
         _ => None,
     }
@@ -2994,9 +2980,6 @@ fn try_rescope_record_fast(
     let full = serde_json::to_string(record).ok()?;
     let s = full.as_str();
     let bytes = s.as_bytes();
-    if bytes.first() != Some(&b'{') || bytes.last() != Some(&b'}') {
-        return None;
-    }
 
     let id_str = scope(record.id()).unwrap_or_else(|| record.id().to_string());
     let new_id = match cadmpeg_ir::ids::Identity::new(id_str).map_err(CodecError::malformed) {
@@ -3006,57 +2989,21 @@ fn try_rescope_record_fast(
 
     let mut depth = 1_usize;
     let mut max_depth = 1_usize;
-    let mut pos = 1_usize;
-    let mut first = true;
-    let mut out = String::new();
-    let mut copy_from = 0_usize;
-
-    while pos < bytes.len() {
-        if bytes[pos] == b'}' {
-            pos += 1;
-            depth -= 1;
-            break;
-        }
-        if !first {
-            if bytes[pos] != b',' {
-                return None;
-            }
-            pos += 1;
-        }
-        first = false;
-        let (after_key, key) = scan_json_string(s, pos)?;
-        if bytes.get(after_key) != Some(&b':') {
-            return None;
-        }
-        let val_start = after_key + 1;
+    let mut splice = Splice::new(s);
+    let walked = walk_json_members(s, b'{', b'}', |pos| {
+        let (key, val_start) = scan_json_key(s, pos)?;
         if key == "id" {
             let (val_end, _) = scan_json_string(s, val_start)?;
             if new_id.as_str() != record.id() {
-                if out.is_empty() {
-                    out.reserve(s.len());
-                }
-                out.push_str(&s[copy_from..val_start]);
-                push_json_string(&mut out, new_id.as_str());
-                copy_from = val_end;
+                splice.replace(val_start, val_end, |out| {
+                    push_json_string(out, new_id.as_str());
+                });
             }
-            pos = val_end;
-        } else if has_attribute_target && key == "target" {
-            let val_end =
-                skip_json_value_tracking_depth(bytes, val_start, &mut depth, &mut max_depth)?;
-            match try_rescope_attribute_target(&s[val_start..val_end], scope)? {
-                Ok(Some(rescoped)) => {
-                    if out.is_empty() {
-                        out.reserve(s.len());
-                    }
-                    out.push_str(&s[copy_from..val_start]);
-                    out.push_str(&rescoped);
-                    copy_from = val_end;
-                }
-                Ok(None) => {}
-                Err(err) => return Some(Err(err)),
-            }
-            pos = val_end;
-        } else if target_fields.contains(&key.as_ref()) && bytes.get(val_start) == Some(&b'"') {
+            return Some(Ok(val_end));
+        }
+        let rescopes_attribute = has_attribute_target && key == "target";
+        let names_target = target_fields.contains(&key.as_ref());
+        if !rescopes_attribute && names_target && bytes.get(val_start) == Some(&b'"') {
             let (val_end, val_str) = scan_json_string(s, val_start)?;
             if let Some(rescoped) = scope(&val_str) {
                 if typed_check {
@@ -3066,43 +3013,35 @@ fn try_rescope_record_fast(
                         return Some(Err(err));
                     }
                 }
-                if out.is_empty() {
-                    out.reserve(s.len());
-                }
-                out.push_str(&s[copy_from..val_start]);
-                push_json_string(&mut out, &rescoped);
-                copy_from = val_end;
+                splice.replace(val_start, val_end, |out| push_json_string(out, &rescoped));
             }
-            pos = val_end;
-        } else if target_fields.contains(&key.as_ref()) && bytes.get(val_start) == Some(&b'[') {
-            let val_end =
-                skip_json_value_tracking_depth(bytes, val_start, &mut depth, &mut max_depth)?;
-            match try_rescope_string_array(&s[val_start..val_end], typed_check, scope)? {
-                Ok(Some(rescoped)) => {
-                    if out.is_empty() {
-                        out.reserve(s.len());
-                    }
-                    out.push_str(&s[copy_from..val_start]);
-                    out.push_str(&rescoped);
-                    copy_from = val_end;
-                }
-                Ok(None) => {}
-                Err(err) => return Some(Err(err)),
-            }
-            pos = val_end;
-        } else {
-            pos = skip_json_value_tracking_depth(bytes, val_start, &mut depth, &mut max_depth)?;
+            return Some(Ok(val_end));
         }
-    }
-    if pos != bytes.len() || depth != 0 {
-        return None;
+        let val_end = skip_json_value_tracking_depth(bytes, val_start, &mut depth, &mut max_depth)?;
+        let held = &s[val_start..val_end];
+        let rescoped = if rescopes_attribute {
+            try_rescope_attribute_target(held, scope)?
+        } else if names_target && bytes.get(val_start) == Some(&b'[') {
+            try_rescope_string_array(held, typed_check, scope)?
+        } else {
+            Ok(None)
+        };
+        match rescoped {
+            Ok(Some(rescoped)) => {
+                splice.replace(val_start, val_end, |out| out.push_str(&rescoped));
+            }
+            Ok(None) => {}
+            Err(err) => return Some(Err(err)),
+        }
+        Some(Ok(val_end))
+    })?;
+    match walked {
+        Ok(true) => {}
+        Ok(false) => return None,
+        Err(err) => return Some(Err(err)),
     }
 
-    if copy_from == 0 {
-        s.clone_into(&mut out);
-    } else {
-        out.push_str(&s[copy_from..]);
-    }
+    let out = splice.finish().unwrap_or_else(|| s.to_owned());
     Some(
         NativeRecord::from_canonical_identity(ctx, new_id, out, max_depth)
             .map_err(CodecError::from),
@@ -3186,35 +3125,37 @@ fn scope_typed_array_field(
     Ok(())
 }
 
-fn scope_historical_contexts(
+/// Apply `visit` to each object of an array value. Other values are left alone.
+fn for_each_object(
     value: &mut Value,
-    scope: &dyn Fn(&str) -> Option<String>,
+    mut visit: impl FnMut(&mut Map<String, Value>) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
     let Value::Array(items) = value else {
         return Ok(());
     };
     for item in items {
         if let Value::Object(fields) = item {
-            scope_typed_array_field(fields, "result_faces", scope)?;
-            scope_typed_array_field(fields, "preceding_faces", scope)?;
+            visit(fields)?;
         }
     }
     Ok(())
+}
+
+fn scope_historical_contexts(
+    value: &mut Value,
+    scope: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), CodecError> {
+    for_each_object(value, |fields| {
+        scope_typed_array_field(fields, "result_faces", scope)?;
+        scope_typed_array_field(fields, "preceding_faces", scope)
+    })
 }
 
 fn scope_boundary_use_array(
     value: &mut Value,
     scope: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(), CodecError> {
-    let Value::Array(uses) = value else {
-        return Ok(());
-    };
-    for boundary_use in uses {
-        if let Value::Object(use_fields) = boundary_use {
-            scope_typed_field(use_fields, "entity", scope)?;
-        }
-    }
-    Ok(())
+    for_each_object(value, |fields| scope_typed_field(fields, "entity", scope))
 }
 
 fn scope_selected_regions(
@@ -3222,13 +3163,10 @@ fn scope_selected_regions(
     scope: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(), CodecError> {
     scope_typed_field(region_fields, "sketch", scope)?;
-    let Some(Value::Array(regions)) = region_fields.get_mut("regions") else {
+    let Some(regions) = region_fields.get_mut("regions") else {
         return Ok(());
     };
-    for region in regions {
-        let Value::Object(fields) = region else {
-            continue;
-        };
+    for_each_object(regions, |fields| {
         if let Some(outer) = fields.get_mut("outer") {
             scope_boundary_use_array(outer, scope)?;
         }
@@ -3237,8 +3175,8 @@ fn scope_selected_regions(
                 scope_boundary_use_array(hole, scope)?;
             }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 fn scope_recipe_references(
@@ -3246,18 +3184,15 @@ fn scope_recipe_references(
     key: &str,
     scope: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(), CodecError> {
-    let Some(Value::Array(references)) = fields.get_mut(key) else {
+    let Some(references) = fields.get_mut(key) else {
         return Ok(());
     };
-    for reference in references {
-        if let Value::Object(ref_fields) = reference {
-            scope_typed_array_field(ref_fields, "candidate_faces", scope)?;
-            scope_typed_array_field(ref_fields, "candidate_edges", scope)?;
-            scope_typed_array_field(ref_fields, "alternate_selector_faces", scope)?;
-            scope_typed_array_field(ref_fields, "alternate_selector_edges", scope)?;
-        }
-    }
-    Ok(())
+    for_each_object(references, |fields| {
+        scope_typed_array_field(fields, "candidate_faces", scope)?;
+        scope_typed_array_field(fields, "candidate_edges", scope)?;
+        scope_typed_array_field(fields, "alternate_selector_faces", scope)?;
+        scope_typed_array_field(fields, "alternate_selector_edges", scope)
+    })
 }
 
 fn scope_work_point_input(

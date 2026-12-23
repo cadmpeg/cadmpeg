@@ -5,7 +5,7 @@
 
 use std::time::Instant;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::decode::DecodePolicy;
 
 use super::super::{widen_measuring, Measured};
 use crate::annotations::{AnnotationBuilder, Annotations, StreamHandle};
@@ -18,23 +18,10 @@ use crate::geometry::analytic::PlaneSurface;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::math::{Point3, Vector3};
 use crate::report::loss::LossNote;
-use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
+use crate::test_support::renamed_topology;
 use crate::topology::Coedge;
 use crate::units::FinitePoint3;
 use crate::validate::design::fixture::{document, id};
-
-/// The cube's records with `:cube:` in each identity replaced by
-/// `:cube-<copy>:`.
-fn cube_copy(cube: &Topology, copy: usize) -> Topology {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
-    let mut map =
-        IdentityMap::new(|id: &str| Ok(id.replacen(":cube:", &format!(":cube-{copy}:"), 1)));
-    let copied = cube.clone().rewrite_identities(&ctx, &mut map).unwrap();
-    map.finish().unwrap();
-    ctx.finish_session().unwrap();
-    copied
-}
 
 /// The design fixture with `bodies` cubes in its current state, and
 /// `evaluations` stored states: the last on the current state, each other on
@@ -45,7 +32,7 @@ pub(super) fn history(bodies: usize, evaluations: usize) -> CadIr {
     let mut ir = document();
     let cube = std::mem::take(&mut ir.geometry);
     for copy in 0..bodies {
-        let mut copied = cube_copy(&cube, copy);
+        let mut copied = renamed_topology(cube.clone(), ":cube:", &format!(":cube-{copy}:"));
         let geometry = &mut ir.geometry;
         geometry.bodies.append(&mut copied.bodies);
         geometry.regions.append(&mut copied.regions);

@@ -524,15 +524,10 @@ fn fixed_frame(frame: &Frame, shift: Option<f64>) -> Option<Construction<kinds::
 /// The placement, or `None` where it resolves to the identity, which a
 /// placement with no binding does not state.
 fn stated(placement: Construction<kinds::Frame>) -> Option<Construction<kinds::Frame>> {
-    let identity = placement.resolved.as_ref().is_some_and(|frame| {
-        let origin = frame.origin.get();
-        origin.x == 0.0
-            && origin.y == 0.0
-            && origin.z == 0.0
-            && frame.x_axis == UnitVector3::X_AXIS
-            && frame.y_axis == UnitVector3::Y_AXIS
-            && frame.z_axis == UnitVector3::Z_AXIS
-    });
+    let identity = placement
+        .resolved
+        .as_ref()
+        .is_some_and(FrameValue::is_identity);
     (!identity).then_some(placement)
 }
 
