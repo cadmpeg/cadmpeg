@@ -161,12 +161,7 @@ fn decode_brackets_explicit_edge_vertex_agreement_at_the_global_resolution() {
 
 #[test]
 fn decode_builds_a_vertex_only_pole_loop() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_vertex_loop_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(explicit_vertex_loop_file());
     let loop_ = result
         .ir()
         .geometry
@@ -206,12 +201,7 @@ fn decode_builds_a_vertex_only_pole_loop() {
 
 #[test]
 fn decode_preserves_a_face_with_no_explicit_outer_loop() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_vertex_loop_file_with_outer_flag(false)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(explicit_vertex_loop_file_with_outer_flag(false));
     let loop_ = result
         .ir()
         .geometry
@@ -240,9 +230,7 @@ fn decode_preserves_a_face_with_no_explicit_outer_loop() {
 #[test]
 fn decode_builds_a_solid_with_an_oriented_void_shell() {
     let (bytes, solid_sequence, outer_sequence, void_sequence) = explicit_void_solid_file();
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let body = result
         .ir()
         .geometry
@@ -288,12 +276,7 @@ fn decode_builds_a_solid_with_an_oriented_void_shell() {
 
 #[test]
 fn decode_rejects_closed_shell_with_inconsistent_radial_sense() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_tetrahedron_solid_file_with_options(false, true)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(explicit_tetrahedron_solid_file_with_options(false, true));
 
     assert!(result
         .ir()
@@ -314,12 +297,7 @@ fn decode_rejects_closed_shell_with_inconsistent_radial_sense() {
 
 #[test]
 fn decode_applies_manifold_solid_placement_at_body_scope_once() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_tetrahedron_solid_file_with_transform(true)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(explicit_tetrahedron_solid_file_with_transform(true));
 
     let body = result
         .ir()
@@ -356,12 +334,7 @@ fn decode_applies_manifold_solid_placement_at_body_scope_once() {
 
 #[test]
 fn decode_builds_a_connected_manifold_tetrahedron() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_tetrahedron_solid_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(explicit_tetrahedron_solid_file());
 
     let body = result
         .ir()
@@ -429,9 +402,7 @@ fn topology_that_needs_a_quarantined_edge_list_is_dropped_with_its_part() {
         .expect("edge-list Parameter Data");
     bytes[edge_list..edge_list + 3].copy_from_slice(b"505");
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
     assert!(result.ir().geometry.bodies.is_empty());
     let native = result.ir().native.namespace_any("iges").unwrap();
@@ -545,12 +516,7 @@ fn decode_builds_shared_explicit_open_shell_topology() {
 
 #[test]
 fn decode_preserves_a_three_use_non_manifold_radial_ring() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_non_manifold_open_shell_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(explicit_non_manifold_open_shell_file());
     let edge = result
         .ir()
         .geometry
@@ -624,12 +590,8 @@ fn shared_composite_pcurve_loop_file(uses: usize) -> Vec<u8> {
     use crate::test_support::test_curves_and_surfaces::planar_nurbs_parameters;
     use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 
-    let entity = |entity_type, form, label: &str, status, parameters: String| OwnedTestEntity {
-        entity_type,
-        form,
-        label: label.into(),
-        status,
-        parameters,
+    let entity = |entity_type, form, label: &str, status, parameters: String| {
+        OwnedTestEntity::new(entity_type, form, label, status, parameters)
     };
     let loop_uses = vec!["0,11,1,1,1,0,17"; uses].join(",");
     owned_test_file(&[
@@ -670,14 +632,7 @@ fn shared_composite_pcurve_loop_file(uses: usize) -> Vec<u8> {
 fn decode_resolves_a_pcurve_shared_by_many_edge_uses_like_a_single_reference() {
     // Raising 64 spans to degree 127 needs 2^20 blends; resolving the
     // composite per edge use would cost that once for each use.
-    let decode = |uses| {
-        IgesCodec
-            .decode(
-                &mut Cursor::new(shared_composite_pcurve_loop_file(uses)),
-                &DecodeOptions::default(),
-            )
-            .unwrap()
-    };
+    let decode = |uses| decode(shared_composite_pcurve_loop_file(uses));
     let use_pcurves = |result: &cadmpeg_ir::codec::DecodeResult| {
         let geometry = &result.ir().geometry;
         geometry
@@ -896,9 +851,7 @@ fn assert_outer_loops_counterclockwise_about_oriented_normal(ir: &CadIr) {
 #[test]
 fn decode_runs_the_loops_of_reversed_void_faces_backward() {
     let (bytes, _, _, void_sequence) = explicit_void_solid_file();
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let ir = result.ir();
     let void_faces = ir
         .geometry
@@ -915,12 +868,7 @@ fn decode_runs_the_loops_of_reversed_void_faces_backward() {
 
 #[test]
 fn decode_keeps_the_loops_of_forward_faces() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_tetrahedron_solid_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(explicit_tetrahedron_solid_file());
     assert!(result
         .ir()
         .geometry
@@ -959,12 +907,7 @@ fn pole_use_follows_the_next_edge_use_of_a_reversed_face() {
 fn reversed_face_use_lists_parameter_curves_in_traversal_order() {
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
 
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(reversed_face_use_multi_pcurve_loop_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(reversed_face_use_multi_pcurve_loop_file());
     let ir = result.ir();
     let [face] = ir.geometry.faces.as_slice() else {
         panic!("one face");
@@ -1084,13 +1027,13 @@ fn type186_parallel_bodies_match_serial_and_refuse_deterministically() {
                     label: &str,
                     status: &'static str,
                     parameters: String| {
-            entities.push(OwnedTestEntity {
+            entities.push(OwnedTestEntity::new(
                 entity_type,
                 form,
-                label: format!("{label}_{body_idx}"),
+                format!("{label}_{body_idx}"),
                 status,
                 parameters,
-            });
+            ));
         };
         push(
             &mut entities,
@@ -1338,9 +1281,7 @@ fn type186_parallel_bodies_match_serial_and_refuse_deterministically() {
     }
 
     let bytes = owned_test_file(&entities);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes.clone());
     assert_eq!(result.ir().geometry.bodies.len(), 2);
     assert!(
         result.report().losses.is_empty(),

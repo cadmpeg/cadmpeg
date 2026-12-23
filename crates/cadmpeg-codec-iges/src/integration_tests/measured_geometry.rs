@@ -72,6 +72,23 @@ fn closed_circle_edges_without_range_keep_measured_cylinder_geometry() {
     assert_close(area, 2.0 * PI * r * h + 2.0 * PI * r * r, area_error);
 }
 
+/// Asserts that `ir` has one face, which measures an area of 1 with no caveat.
+#[track_caller]
+fn assert_one_unit_area_face(ir: &CadIr) {
+    let selection = Selection {
+        all_faces: true,
+        ..Selection::default()
+    };
+    let report = measured_rows(ir, &selection);
+    let [face] = report.faces().as_slice() else {
+        panic!("one face row");
+    };
+    assert!(face.caveats().is_empty());
+    assert!(face.unavailable_codes().is_empty());
+    let area = face.measures().area().measured().expect("measured area");
+    assert_close(area.value().value.get(), 1.0, area.numeric_error().get());
+}
+
 fn decoded(bytes: Vec<u8>) -> CadIr {
     IgesCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
@@ -179,18 +196,7 @@ fn edge_direction_parameter_curve_measures_the_traversal_face() {
     assert_one_orientation_reading(&edge_direction);
     assert_one_orientation_reading(&traversal);
     assert_round_trip_keeps_measured_geometry("edge-direction parameter curve", &ir);
-    let selection = Selection {
-        all_faces: true,
-        ..Selection::default()
-    };
-    let report = measured_rows(&ir, &selection);
-    let [face] = report.faces().as_slice() else {
-        panic!("one face row");
-    };
-    assert!(face.caveats().is_empty());
-    assert!(face.unavailable_codes().is_empty());
-    let area = face.measures().area().measured().expect("measured area");
-    assert_close(area.value().value.get(), 1.0, area.numeric_error().get());
+    assert_one_unit_area_face(&ir);
 }
 
 /// The clockwise source boundary decodes reversed, with its pcurve use on the
@@ -221,18 +227,7 @@ fn topology_owned_curves_without_a_role_round_trip_as_one_solid() {
 #[test]
 fn reversed_face_use_parameter_curve_chain_measures_the_face() {
     let ir = decoded(reversed_face_use_multi_pcurve_loop_file());
-    let selection = Selection {
-        all_faces: true,
-        ..Selection::default()
-    };
     for model in [round_tripped(&ir), ir] {
-        let report = measured_rows(&model, &selection);
-        let [face] = report.faces().as_slice() else {
-            panic!("one face row");
-        };
-        assert!(face.caveats().is_empty());
-        assert!(face.unavailable_codes().is_empty());
-        let area = face.measures().area().measured().expect("measured area");
-        assert_close(area.value().value.get(), 1.0, area.numeric_error().get());
+        assert_one_unit_area_face(&model);
     }
 }

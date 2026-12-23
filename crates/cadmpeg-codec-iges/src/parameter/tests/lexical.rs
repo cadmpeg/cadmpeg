@@ -239,13 +239,9 @@ fn a_split_numeric_parameter_is_quarantined_in_the_decode() {
     let mut x = String::with_capacity(60);
     x.extend(std::iter::repeat_n('0', 59));
     x.push('1');
-    let result = decode(owned_test_file_with_raw_parameters(&[OwnedTestEntity {
-        entity_type: 116,
-        form: 0,
-        label: "SPLIT".into(),
-        status: "00010000",
-        parameters: format!("116,{x},2,3,0;"),
-    }]));
+    let result = decode(owned_test_file_with_raw_parameters(&[
+        OwnedTestEntity::new(116, 0, "SPLIT", "00010000", format!("116,{x},2,3,0;")),
+    ]));
 
     assert!(result.ir().geometry.points.is_empty());
     assert_eq!(result.report().losses.len(), 1, "{:#?}", result.report());
@@ -370,21 +366,21 @@ fn numeric_with_limits_zero_alloc_matches_legacy() {
 #[test]
 fn parallel_back_pointer_and_trailing_analysis_match_serial() {
     let mut entities = Vec::with_capacity(4300);
-    entities.push(OwnedTestEntity {
-        entity_type: 406,
-        form: 15,
-        label: "NAME".into(),
-        status: "00010000",
-        parameters: "406,1,4HTEST;".into(),
-    });
+    entities.push(OwnedTestEntity::new(
+        406,
+        15,
+        "NAME",
+        "00010000",
+        "406,1,4HTEST;",
+    ));
     for i in 1..4300 {
-        entities.push(OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: format!("P{i}"),
-            status: "00010000",
-            parameters: "116,1,2,3,0,0,1,1;".into(),
-        });
+        entities.push(OwnedTestEntity::new(
+            116,
+            0,
+            format!("P{i}"),
+            "00010000",
+            "116,1,2,3,0,0,1,1;",
+        ));
     }
     let bytes = owned_test_file(&entities);
     let scan = crate::card::scan(&bytes).unwrap();

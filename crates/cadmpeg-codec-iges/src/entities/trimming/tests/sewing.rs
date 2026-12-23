@@ -20,13 +20,7 @@ fn entity(
     status: &'static str,
     parameters: String,
 ) -> OwnedTestEntity {
-    OwnedTestEntity {
-        entity_type,
-        form,
-        label: label.into(),
-        status,
-        parameters,
-    }
+    OwnedTestEntity::new(entity_type, form, label, status, parameters)
 }
 
 fn dir_seq(index: usize) -> usize {

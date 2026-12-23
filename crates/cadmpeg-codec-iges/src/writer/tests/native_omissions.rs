@@ -16,13 +16,7 @@ fn entity(
     status: &'static str,
     parameters: &str,
 ) -> OwnedTestEntity {
-    OwnedTestEntity {
-        entity_type,
-        form: 0,
-        label: label.into(),
-        status,
-        parameters: parameters.into(),
-    }
+    OwnedTestEntity::new(entity_type, 0, label, status, parameters)
 }
 
 const WITHHELD_CURVE: &str = "whose neutral curve the semantic writer withholds";

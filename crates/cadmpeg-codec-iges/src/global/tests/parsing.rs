@@ -171,12 +171,7 @@ fn global_card_padding_does_not_remove_hollerith_payload_spaces() {
 #[test]
 fn global_numeric_fields_reject_embedded_and_trailing_blanks() {
     for value in ["3 2", "32 "] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(point_file_with_field(6, value)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(point_file_with_field(6, value));
 
         assert_eq!(result.ir().geometry.points.len(), 1, "{value:?}");
         assert_eq!(
@@ -248,9 +243,7 @@ fn a_twenty_seventh_global_field_decodes_with_the_noncanonical_framing_loss() {
     global.push(';');
     let bytes = point_file_with_global(global.as_bytes());
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes.clone());
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert_eq!(result.report().losses.len(), 1, "{:#?}", result.report());
     assert_eq!(

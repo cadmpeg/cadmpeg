@@ -5,11 +5,7 @@ use crate::test_support::{
 };
 use cadmpeg_test_support::edit;
 
-use std::io::Cursor;
-
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::Codec;
-use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::SurfaceId;
@@ -27,8 +23,6 @@ use crate::test_support::test_surface_fixtures::nurbs_surface_file;
 use crate::test_support::test_surface_fixtures::offset_cylinder_file;
 use crate::test_support::test_surface_fixtures::offset_plane_file;
 use crate::test_support::test_surface_fixtures::offset_plane_file_with_indicator;
-
-use crate::IgesCodec;
 
 use super::super::homogeneous_curve_boundary_matches;
 use super::type128_surface_with_closure;
@@ -49,12 +43,7 @@ fn decode_rejects_permuted_nurbs_surface_parameter_domains() {
 
 #[test]
 fn decode_retains_nurbs_surface_parameter_subranges() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(subrange_nurbs_surface_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(subrange_nurbs_surface_file());
 
     let procedural = result
         .ir()
@@ -102,12 +91,7 @@ fn decode_retains_nurbs_surface_parameter_subranges() {
 #[test]
 fn decode_solves_signed_analytic_offset_surfaces() {
     for (indicator_z, expected_z) in [(1.0, 2.0), (-1.0, -2.0)] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(offset_plane_file(indicator_z, 2.0)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(offset_plane_file(indicator_z, 2.0));
 
         let offset = result
             .ir()
@@ -276,17 +260,12 @@ fn decode_recovers_type128_closure_claims_in_iges_4_and_5_0() {
         b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H900101.000000,0.001,1000.0,6Hauthor,3Horg,6,0;".as_slice(),
         b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H900101.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;".as_slice(),
     ] {
-        let invalid = IgesCodec
-            .decode(
-                &mut Cursor::new(type128_surface_with_closure(
+        let invalid = decode(type128_surface_with_closure(
                     global,
                     1,
                     0,
                     "0,0,0,1,0,0,0,1,0,1,0,0",
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+                ));
         assert_eq!(invalid.ir().geometry.surfaces.len(), 1);
         assert!(invalid
             .report()
@@ -298,14 +277,9 @@ fn decode_recovers_type128_closure_claims_in_iges_4_and_5_0() {
             (1, 0, "0,0,0,0,0,0,0,1,0,0,1,0"),
             (0, 1, "0,0,0,1,0,0,0,0,0,1,0,0"),
         ] {
-            let valid = IgesCodec
-                .decode(
-                    &mut Cursor::new(type128_surface_with_closure(
+            let valid = decode(type128_surface_with_closure(
                         global, closed_u, closed_v, poles,
-                    )),
-                    &DecodeOptions::default(),
-                )
-                .unwrap();
+                    ));
             assert_eq!(valid.ir().geometry.surfaces.len(), 1);
             assert!(!valid
                 .report()
@@ -400,22 +374,11 @@ fn decode_applies_rational_surface_weight_declaration_in_iges_4_and_5_0() {
             let parameters = format!(
                 "128,1,1,1,1,0,0,0,0,0,0,0,1,1,0,0,1,1,{weights},0,0,0,1,0,0,1,0,1,1,0,1,0,1,0,1;"
             );
-            let result = IgesCodec
-                .decode(
-                    &mut Cursor::new(owned_test_file_with_global_and_line_fonts(
-                        &[OwnedTestEntity {
-                            entity_type: 128,
-                            form: 0,
-                            label: "SURFACE".into(),
-                            status: "00000000",
-                            parameters,
-                        }],
+            let result = decode(owned_test_file_with_global_and_line_fonts(
+                        &[OwnedTestEntity::new(128, 0, "SURFACE", "00000000", parameters)],
                         global,
                         &[(1, 1)],
-                    )),
-                    &DecodeOptions::default(),
-                )
-                .unwrap();
+                    ));
 
             assert_eq!(result.ir().geometry.surfaces.len(), 1);
             if projected {

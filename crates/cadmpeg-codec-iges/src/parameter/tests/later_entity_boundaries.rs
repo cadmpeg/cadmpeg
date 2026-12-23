@@ -1,3 +1,4 @@
+use super::assert_candidate_counts;
 use super::assert_no_groups;
 use super::assert_sole_groups;
 use super::boundary_case;
@@ -49,21 +50,8 @@ fn analyzed_instance(
         &records,
         crate::global::GlobalTable::V5Later,
     );
-    assert_eq!(
-        analysis.candidate_count(
-            record,
-            entity_primary_end_with_records(record, directory, &records)
-        ),
-        count,
-        "{}",
-        boundary_case(record, directory)
-    );
-    assert_eq!(
-        analysis.valid_candidate_count(),
-        count,
-        "{}",
-        boundary_case(record, directory)
-    );
+    let primary_end = entity_primary_end_with_records(record, directory, &records);
+    assert_candidate_counts(&analysis, record, directory, primary_end, count);
     analysis
 }
 

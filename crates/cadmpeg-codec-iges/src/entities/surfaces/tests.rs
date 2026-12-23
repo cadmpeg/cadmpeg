@@ -143,13 +143,9 @@ fn type128_surface_with_closure(
     let parameters =
         format!("128,1,1,1,1,{closed_u},{closed_v},1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,{poles},0,1,0,1;");
     owned_test_file_with_global_and_line_fonts(
-        &[OwnedTestEntity {
-            entity_type: 128,
-            form: 0,
-            label: "SURFACE".into(),
-            status: "00000000",
-            parameters,
-        }],
+        &[OwnedTestEntity::new(
+            128, 0, "SURFACE", "00000000", parameters,
+        )],
         global,
         &[(1, 1)],
     )
@@ -225,12 +221,7 @@ fn decode_type_140_uses_the_bounded_support_midpoint_normal() {
             "offset indicator is not the support normal at the designated parameters",
         ),
     ] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(offset_nurbs_surface_file(indicator)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(offset_nurbs_surface_file(indicator));
 
         assert!(result
             .ir()
@@ -289,27 +280,21 @@ fn project_skips_a_revolution_surface_over_its_pole_limit() {
     assert!(!super::revolution_pole_count_exceeds_limit(2, 9));
 
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "AXIS".into(),
-            status: "00010000",
-            parameters: "110,0,0,0,0,0,1;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 126,
-            form: 0,
-            label: "PROFILE".into(),
-            status: "00010000",
-            parameters: "126,1,1,1,0,1,0,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,0,1;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 120,
-            form: 0,
-            label: "REVOLVE".into(),
-            status: "00000000",
-            parameters: "120,1,3,0,6.283185307179586;".into(),
-        },
+        OwnedTestEntity::new(110, 0, "AXIS", "00010000", "110,0,0,0,0,0,1;"),
+        OwnedTestEntity::new(
+            126,
+            0,
+            "PROFILE",
+            "00010000",
+            "126,1,1,1,0,1,0,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,0,1;",
+        ),
+        OwnedTestEntity::new(
+            120,
+            0,
+            "REVOLVE",
+            "00000000",
+            "120,1,3,0,6.283185307179586;",
+        ),
     ]);
     let scan = crate::card::scan(&bytes).unwrap();
     let (global, _) = crate::test_support::parse_global(&scan).unwrap();
@@ -481,12 +466,7 @@ fn decode_solves_a_parameter_matched_ruled_surface() {
 
 #[test]
 fn decode_projects_an_interval_certified_linear_bezier_ruled_surface() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(interval_certified_linear_bezier_ruled_surface_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(interval_certified_linear_bezier_ruled_surface_file());
 
     assert_eq!(result.ir().geometry.procedural_surfaces.len(), 1);
     assert!(!result.report().losses.iter().any(|loss| {
@@ -522,12 +502,7 @@ fn decode_projects_an_interval_certified_linear_bezier_ruled_surface() {
 
 #[test]
 fn decode_reconciles_rational_ruled_rail_denominators_exactly() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(rational_ruled_surface_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(rational_ruled_surface_file());
     let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
         result.ir().geometry.surfaces[0].geometry.solved()
     else {
@@ -640,31 +615,22 @@ fn ruled_rails_over_the_blend_limit_are_skipped_with_a_loss() {
 
     // 129 + 129 - 1 aligned spans of degree 255 + 256 need 257 * 512² blends,
     // over 2^26.
-    let rail = |label: &str, degree: u32, y: f64| OwnedTestEntity {
-        entity_type: 126,
-        form: 0,
-        label: label.into(),
-        status: "00010000",
-        parameters: planar_nurbs_parameters(degree, 129, false, |index| {
-            [f64::from(index) / f64::from(degree), y]
-        }),
-    };
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&[
-                rail("RAIL1", 255, 0.0),
-                rail("RAIL2", 256, 1.0),
-                OwnedTestEntity {
-                    entity_type: 118,
-                    form: 1,
-                    label: "RULED".into(),
-                    status: "00000000",
-                    parameters: "118,1,3,0,0;".into(),
-                },
-            ])),
-            &DecodeOptions::default(),
+    let rail = |label: &str, degree: u32, y: f64| {
+        OwnedTestEntity::new(
+            126,
+            0,
+            label,
+            "00010000",
+            planar_nurbs_parameters(degree, 129, false, |index| {
+                [f64::from(index) / f64::from(degree), y]
+            }),
         )
-        .unwrap();
+    };
+    let result = decode(owned_test_file(&[
+        rail("RAIL1", 255, 0.0),
+        rail("RAIL2", 256, 1.0),
+        OwnedTestEntity::new(118, 1, "RULED", "00000000", "118,1,3,0,0;"),
+    ]));
 
     assert!(!result
         .ir()
@@ -719,12 +685,7 @@ fn homogeneous_ruled_carrier_splits_mismatched_knot_partitions() {
 
 #[test]
 fn decode_projects_rational_circular_arc_length_ruled_surface() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(circular_ruled_surface_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(circular_ruled_surface_file());
     let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
         result.ir().geometry.surfaces[0].geometry.solved()
     else {
@@ -744,12 +705,7 @@ fn decode_projects_rational_circular_arc_length_ruled_surface() {
 #[test]
 fn decode_retains_both_ruled_surface_developability_values_in_native_parameters() {
     for developable_flag in [0, 1] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(ruled_surface_file_with_developable_flag(developable_flag)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(ruled_surface_file_with_developable_flag(developable_flag));
         let entity = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
             .iter()
             .find(|entity| entity.id() == "iges:entity:directory#5")
@@ -768,12 +724,7 @@ fn decode_retains_both_ruled_surface_developability_values_in_native_parameters(
 
 #[test]
 fn decode_projects_composite_ruled_and_tabulated_carriers() {
-    let ruled = IgesCodec
-        .decode(
-            &mut Cursor::new(composite_ruled_surface_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let ruled = decode(composite_ruled_surface_file());
     assert_eq!(ruled.ir().geometry.procedural_surfaces.len(), 1);
     assert!(ruled
         .report()
@@ -784,12 +735,7 @@ fn decode_projects_composite_ruled_and_tabulated_carriers() {
         .expect("validate the neutral model")
         .is_ok());
 
-    let tabulated = IgesCodec
-        .decode(
-            &mut Cursor::new(composite_tabulated_cylinder_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let tabulated = decode(composite_tabulated_cylinder_file());
     assert_eq!(tabulated.ir().geometry.procedural_surfaces.len(), 1);
     assert!(
         tabulated.report().losses.is_empty(),
@@ -996,12 +942,7 @@ fn decode_solves_a_surface_of_revolution_from_an_exact_hyperbola_carrier() {
 
 #[test]
 fn decode_projects_a_trimmed_revolution_at_an_intermediate_native_angle() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_surface_of_revolution_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(trimmed_surface_of_revolution_file());
 
     assert!(
         result
@@ -1069,12 +1010,7 @@ fn decode_projects_a_trimmed_revolution_at_an_intermediate_native_angle() {
 
 #[test]
 fn decode_places_a_surface_of_revolution_and_its_procedural_carriers_once() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(placed_surface_of_revolution_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(placed_surface_of_revolution_file());
 
     let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
         result.ir().geometry.surfaces[0].geometry.solved()
@@ -1110,31 +1046,11 @@ mod tabulated;
 fn ruled_developability_claim_does_not_hide_readable_rails() {
     for claim in ["2", "", "3Hbad", "1E999", "bad"] {
         let bytes = owned_test_file(&[
-            OwnedTestEntity {
-                entity_type: 110,
-                form: 0,
-                label: "FIRST".into(),
-                status: "00000000",
-                parameters: "110,0,0,0,1,0,0;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 110,
-                form: 0,
-                label: "SECOND".into(),
-                status: "00000000",
-                parameters: "110,0,1,0,1,1,0;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 118,
-                form: 0,
-                label: "RULED".into(),
-                status: "00000000",
-                parameters: format!("118,1,3,0,{claim};"),
-            },
+            OwnedTestEntity::new(110, 0, "FIRST", "00000000", "110,0,0,0,1,0,0;"),
+            OwnedTestEntity::new(110, 0, "SECOND", "00000000", "110,0,1,0,1,1,0;"),
+            OwnedTestEntity::new(118, 0, "RULED", "00000000", format!("118,1,3,0,{claim};")),
         ]);
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(bytes);
         assert_eq!(result.ir().geometry.surfaces.len(), 1, "claim {claim}");
         let Some(SolvedSurfaceGeometry::Nurbs(surface)) =
             result.ir().geometry.surfaces[0].geometry.solved()
@@ -1162,20 +1078,14 @@ fn ruled_developability_claim_does_not_hide_readable_rails() {
 #[test]
 fn type122_projection_keeps_rational_directrix_weights() {
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 126,
-            form: 0,
-            label: "RATIONAL".into(),
-            status: "00000000",
-            parameters: "126,2,2,1,0,0,0,0,0,0,1,1,1,1,0.5,1,0,0,0,1,1,0,2,0,0,0,1,0,0,1;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 122,
-            form: 0,
-            label: "TABULATE".into(),
-            status: "00000000",
-            parameters: "122,1,0,0,2;".into(),
-        },
+        OwnedTestEntity::new(
+            126,
+            0,
+            "RATIONAL",
+            "00000000",
+            "126,2,2,1,0,0,0,0,0,0,1,1,1,1,0.5,1,0,0,0,1,1,0,2,0,0,0,1,0,0,1;",
+        ),
+        OwnedTestEntity::new(122, 0, "TABULATE", "00000000", "122,1,0,0,2;"),
     ]);
     let result = decode(bytes);
     assert!(result.ir().geometry.surfaces.iter().any(|surface| matches!(
@@ -1191,16 +1101,14 @@ fn type122_projection_keeps_rational_directrix_weights() {
 fn a_directrix_pointer_to_no_directory_entry_is_unreadable() {
     // The Directory section is read in full and holds no D9, so the pointer
     // breaks the format.
-    let bytes = owned_test_file(&[OwnedTestEntity {
-        entity_type: 122,
-        form: 0,
-        label: "TABULATE".into(),
-        status: "00000000",
-        parameters: "122,9,0,0,2;".into(),
-    }]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let bytes = owned_test_file(&[OwnedTestEntity::new(
+        122,
+        0,
+        "TABULATE",
+        "00000000",
+        "122,9,0,0,2;",
+    )]);
+    let result = decode(bytes);
     assert!(
         result.report().losses.iter().any(|loss| {
             loss.code == cadmpeg_ir::unknown::part::Cause::Unreadable.kind()
@@ -1213,14 +1121,9 @@ fn a_directrix_pointer_to_no_directory_entry_is_unreadable() {
 
 #[test]
 fn decode_projects_an_exact_placed_hyperbola_revolution() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(
-                crate::test_support::test_surface_fixtures::placed_hyperbola_surface_of_revolution_file(),
-            ),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(
+        crate::test_support::test_surface_fixtures::placed_hyperbola_surface_of_revolution_file(),
+    );
     assert!(!result.ir().geometry.surfaces.is_empty());
 }
 
@@ -1236,9 +1139,7 @@ fn a_nonfinite_placed_carrier_gives_up_undecoded_and_a_pinned_decode_accepts_it(
                 &crate::test_support::strict_options(),
             )
             .unwrap();
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(bytes);
         let losses = &result.report().losses;
         assert!(
             losses.iter().any(|loss| {
@@ -1260,28 +1161,15 @@ fn a_nonfinite_placed_carrier_gives_up_undecoded_and_a_pinned_decode_accepts_it(
 #[test]
 fn reversed_ruled_rail_with_nonfinite_knots_reports_a_transform_loss() {
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "RAIL1".into(),
-            status: "00010000",
-            parameters: "110,0,0,0,1,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 126,
-            form: 0,
-            label: "RAIL2".into(),
-            status: "00010000",
-            parameters:
-                "126,1,1,1,0,1,0,8D307,8D307,1D308,1D308,1,1,0,1,0,1,1,0,8D307,1D308,0,0,1;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 118,
-            form: 1,
-            label: "RULED".into(),
-            status: "00000000",
-            parameters: "118,1,3,1,1;".into(),
-        },
+        OwnedTestEntity::new(110, 0, "RAIL1", "00010000", "110,0,0,0,1,0,0;"),
+        OwnedTestEntity::new(
+            126,
+            0,
+            "RAIL2",
+            "00010000",
+            "126,1,1,1,0,1,0,8D307,8D307,1D308,1D308,1,1,0,1,0,1,1,0,8D307,1D308,0,0,1;",
+        ),
+        OwnedTestEntity::new(118, 1, "RULED", "00000000", "118,1,3,1,1;"),
     ]);
     let result = decode(bytes);
     assert!(

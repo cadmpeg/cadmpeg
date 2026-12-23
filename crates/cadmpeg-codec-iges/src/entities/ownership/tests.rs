@@ -6,13 +6,14 @@ use cadmpeg_ir::SourceGeometryRole;
 
 #[test]
 fn failed_trim_marks_its_support_before_any_neutral_owner_exists() {
-    let support = || OwnedTestEntity {
-        entity_type: 128,
-        form: 0,
-        label: "SUPPORT".into(),
-        status: "00000000",
-        parameters:
-            "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,1,0,1,1,0,0,1,0,1;".into(),
+    let support = || {
+        OwnedTestEntity::new(
+            128,
+            0,
+            "SUPPORT",
+            "00000000",
+            "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,1,0,1,1,0,0,1,0,1;",
+        )
     };
     let independent = crate::test_support::decode(owned_test_file(&[support()]));
     assert_eq!(
@@ -25,13 +26,7 @@ fn failed_trim_marks_its_support_before_any_neutral_owner_exists() {
     );
     let failed = crate::test_support::decode(owned_test_file(&[
         support(),
-        OwnedTestEntity {
-            entity_type: 144,
-            form: 0,
-            label: "TRIM".into(),
-            status: "00000000",
-            parameters: "144,1,2,0,0;".into(),
-        },
+        OwnedTestEntity::new(144, 0, "TRIM", "00000000", "144,1,2,0,0;"),
     ]));
     assert!(failed.ir().geometry.faces.is_empty());
     assert_eq!(failed.ir().geometry.surfaces.len(), 1);
@@ -49,20 +44,8 @@ fn failed_trim_marks_its_support_before_any_neutral_owner_exists() {
 #[test]
 fn logical_group_members_keep_their_independent_geometry_role() {
     let result = crate::test_support::decode(owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "LINE".into(),
-            status: "00000000",
-            parameters: "110,0,0,0,1,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 402,
-            form: 7,
-            label: "GROUP".into(),
-            status: "00000000",
-            parameters: "402,1,1;".into(),
-        },
+        OwnedTestEntity::new(110, 0, "LINE", "00000000", "110,0,0,0,1,0,0;"),
+        OwnedTestEntity::new(402, 7, "GROUP", "00000000", "402,1,1;"),
     ]));
     assert_eq!(
         result.ir().geometry.curves[0]

@@ -10,25 +10,29 @@ use super::valid_generic_starts;
 use crate::parameter::TokenValue;
 use crate::test_support::directory_target;
 
+/// Each analytic surface form as entity type, form, primary fields and the token
+/// start of its trailing pointer groups.
+const ANALYTIC_SURFACE_FORMS: [(i64, i64, &[i64], usize); 10] = [
+    (190, 0, &[190, 5, 7], 3),
+    (190, 1, &[190, 5, 7, 9], 4),
+    (192, 0, &[192, 5, 7, 2], 4),
+    (192, 1, &[192, 5, 7, 2, 9], 5),
+    (194, 0, &[194, 5, 7, 2, 30], 5),
+    (194, 1, &[194, 5, 7, 2, 30, 9], 6),
+    (196, 0, &[196, 5, 2], 3),
+    (196, 1, &[196, 5, 2, 7, 9], 5),
+    (198, 0, &[198, 5, 7, 4, 1], 5),
+    (198, 1, &[198, 5, 7, 4, 1, 9], 6),
+];
+
 #[test]
 fn analytic_surface_forms_follow_fixed_primary_boundaries() {
     let association = directory_target(1, 212);
     let property = directory_target(3, 406);
-    for (entity_type, form, primary, expected_start) in [
-        (190_i64, 0_i64, vec![190, 5, 7], 3_usize),
-        (190, 1, vec![190, 5, 7, 9], 4),
-        (192, 0, vec![192, 5, 7, 2], 4),
-        (192, 1, vec![192, 5, 7, 2, 9], 5),
-        (194, 0, vec![194, 5, 7, 2, 30], 5),
-        (194, 1, vec![194, 5, 7, 2, 30, 9], 6),
-        (196, 0, vec![196, 5, 2], 3),
-        (196, 1, vec![196, 5, 2, 7, 9], 5),
-        (198, 0, vec![198, 5, 7, 4, 1], 5),
-        (198, 1, vec![198, 5, 7, 4, 1, 9], 6),
-    ] {
+    for (entity_type, form, primary, expected_start) in ANALYTIC_SURFACE_FORMS {
         let source = directory_target_with_form(7, entity_type, form);
         let directory = by_sequence([&association, &property, &source]);
-        let mut values = primary;
+        let mut values = primary.to_vec();
         values.extend([1, 1, 1, 3]);
         assert_sole_groups(
             &integer_parameter_record(7, &values),
@@ -44,21 +48,10 @@ fn analytic_surface_forms_follow_fixed_primary_boundaries() {
 fn analytic_surface_table_boundaries_precede_valid_generic_alternatives() {
     let association_1 = directory_target(1, 212);
     let property = directory_target(3, 406);
-    for (entity_type, form, primary, expected_start) in [
-        (190_i64, 0_i64, vec![190, 5, 7], 3_usize),
-        (190, 1, vec![190, 5, 7, 9], 4),
-        (192, 0, vec![192, 5, 7, 2], 4),
-        (192, 1, vec![192, 5, 7, 2, 9], 5),
-        (194, 0, vec![194, 5, 7, 2, 30], 5),
-        (194, 1, vec![194, 5, 7, 2, 30, 9], 6),
-        (196, 0, vec![196, 5, 2], 3),
-        (196, 1, vec![196, 5, 2, 7, 9], 5),
-        (198, 0, vec![198, 5, 7, 4, 1], 5),
-        (198, 1, vec![198, 5, 7, 4, 1, 9], 6),
-    ] {
+    for (entity_type, form, primary, expected_start) in ANALYTIC_SURFACE_FORMS {
         let source = directory_target_with_form(7, entity_type, form);
         let directory = by_sequence([&association_1, &property, &source]);
-        let mut values = primary;
+        let mut values = primary.to_vec();
         values.extend([2, 1, 1, 1, 3]);
         let record = integer_parameter_record(7, &values);
         assert_eq!(
@@ -74,18 +67,7 @@ fn analytic_surface_table_boundaries_precede_valid_generic_alternatives() {
 fn analytic_surface_complete_wrong_fields_keep_boundary_and_truncated_spans_do_not_recover() {
     let association = directory_target(1, 212);
     let property = directory_target(3, 406);
-    for (entity_type, form, primary, expected_start) in [
-        (190_i64, 0_i64, vec![190, 5, 7], 3_usize),
-        (190, 1, vec![190, 5, 7, 9], 4),
-        (192, 0, vec![192, 5, 7, 2], 4),
-        (192, 1, vec![192, 5, 7, 2, 9], 5),
-        (194, 0, vec![194, 5, 7, 2, 30], 5),
-        (194, 1, vec![194, 5, 7, 2, 30, 9], 6),
-        (196, 0, vec![196, 5, 2], 3),
-        (196, 1, vec![196, 5, 2, 7, 9], 5),
-        (198, 0, vec![198, 5, 7, 4, 1], 5),
-        (198, 1, vec![198, 5, 7, 4, 1, 9], 6),
-    ] {
+    for (entity_type, form, primary, expected_start) in ANALYTIC_SURFACE_FORMS {
         let source = directory_target_with_form(7, entity_type, form);
         let directory = by_sequence([&association, &property, &source]);
 
@@ -100,7 +82,7 @@ fn analytic_surface_complete_wrong_fields_keep_boundary_and_truncated_spans_do_n
         assert_sole_boundary(&record, &directory, expected_start);
 
         for values in [primary[..primary.len() - 1].to_vec(), {
-            let mut incomplete = primary;
+            let mut incomplete = primary.to_vec();
             incomplete.extend([1, 1, 1]);
             incomplete
         }] {

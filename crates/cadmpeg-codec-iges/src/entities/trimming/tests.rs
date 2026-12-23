@@ -85,30 +85,30 @@ fn decode_skips_a_boundary_over_its_endpoint_cluster_limit() {
     let cluster_limit = 16;
     let segment_count = cluster_limit / 2 + 1;
     let mut entities = Vec::new();
-    entities.push(OwnedTestEntity {
-        entity_type: 108,
-        form: 0,
-        label: "PLANE".into(),
-        status: "00010000",
-        parameters: "108,0,0,1,0,0,0,0,0,0;".into(),
-    });
+    entities.push(OwnedTestEntity::new(
+        108,
+        0,
+        "PLANE",
+        "00010000",
+        "108,0,0,1,0,0,0,0,0,0;",
+    ));
     let last = u32::try_from(segment_count - 1).expect("segment count fits a directory pointer");
     for index in 0..last {
-        entities.push(OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "EDGE".into(),
-            status: "00010000",
-            parameters: format!("110,{index},0,0,{},0,0;", index + 1),
-        });
+        entities.push(OwnedTestEntity::new(
+            110,
+            0,
+            "EDGE",
+            "00010000",
+            format!("110,{index},0,0,{},0,0;", index + 1),
+        ));
     }
-    entities.push(OwnedTestEntity {
-        entity_type: 110,
-        form: 0,
-        label: "EDGE".into(),
-        status: "00010000",
-        parameters: format!("110,{last},0,0,0,0,0;"),
-    });
+    entities.push(OwnedTestEntity::new(
+        110,
+        0,
+        "EDGE",
+        "00010000",
+        format!("110,{last},0,0,0,0,0;"),
+    ));
     let mut boundary = format!("141,0,1,1,{segment_count}");
     for index in 0..segment_count {
         let sequence =
@@ -119,20 +119,16 @@ fn decode_skips_a_boundary_over_its_endpoint_cluster_limit() {
     }
     boundary.push(';');
     let boundary_sequence = 3 + u32::try_from(segment_count).expect("count fits") * 2;
-    entities.push(OwnedTestEntity {
-        entity_type: 141,
-        form: 0,
-        label: "BOUNDARY".into(),
-        status: "00010000",
-        parameters: boundary,
-    });
-    entities.push(OwnedTestEntity {
-        entity_type: 143,
-        form: 0,
-        label: "BOUNDED".into(),
-        status: "00000000",
-        parameters: format!("143,0,1,1,{boundary_sequence};"),
-    });
+    entities.push(OwnedTestEntity::new(
+        141, 0, "BOUNDARY", "00010000", boundary,
+    ));
+    entities.push(OwnedTestEntity::new(
+        143,
+        0,
+        "BOUNDED",
+        "00000000",
+        format!("143,0,1,1,{boundary_sequence};"),
+    ));
 
     let decoded = crate::reader::decode_with_test_limits(
         &owned_test_file(&entities),
@@ -157,34 +153,16 @@ fn decode_skips_a_boundary_over_its_endpoint_cluster_limit() {
 #[test]
 fn decode_skips_a_trimmed_face_whose_linear_boundary_exceeds_the_pair_budget() {
     let entities = [
-        OwnedTestEntity {
-            entity_type: 108,
-            form: 0,
-            label: "PLANE".into(),
-            status: "00010000",
-            parameters: "108,0,0,1,0,0,0,0,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 126,
-            form: 0,
-            label: "RING".into(),
-            status: "00010000",
-            parameters: closed_ring_linear_nurbs_parameters(9),
-        },
-        OwnedTestEntity {
-            entity_type: 142,
-            form: 0,
-            label: "ONSURF".into(),
-            status: "00010000",
-            parameters: "142,0,1,0,3,2;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 144,
-            form: 0,
-            label: "TRIMMED".into(),
-            status: "00000000",
-            parameters: "144,1,1,0,5;".into(),
-        },
+        OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
+        OwnedTestEntity::new(
+            126,
+            0,
+            "RING",
+            "00010000",
+            closed_ring_linear_nurbs_parameters(9),
+        ),
+        OwnedTestEntity::new(142, 0, "ONSURF", "00010000", "142,0,1,0,3,2;"),
+        OwnedTestEntity::new(144, 0, "TRIMMED", "00000000", "144,1,1,0,5;"),
     ];
 
     // The 9 ring points need 9² pairs, over the pass's 80.
@@ -222,14 +200,9 @@ fn decode_reports_a_pcurve_support_check_over_the_blend_limit() {
         }
     });
     for (preference, face_kept) in [(2, true), (3, false)] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(subrange_nurbs_surface_boundary_file_with_pcurve(
-                    preference, &pcurve,
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(subrange_nurbs_surface_boundary_file_with_pcurve(
+            preference, &pcurve,
+        ));
         let losses = &result.report().losses;
         assert_eq!(
             result
@@ -271,14 +244,9 @@ fn decode_checks_a_pcurve_shared_by_many_faces_like_a_single_reference() {
     });
     let decode = |faces| {
         super::SUPPORT_BOUNDS_CHECKS.with(|checks| checks.set(0));
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(subrange_nurbs_surfaces_sharing_pcurve_file(
-                    2, &pcurve, faces,
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(subrange_nurbs_surfaces_sharing_pcurve_file(
+            2, &pcurve, faces,
+        ));
         (
             result,
             super::SUPPORT_BOUNDS_CHECKS.with(std::cell::Cell::get),
@@ -823,30 +791,24 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
 fn decode_commits_a_large_batch_of_trimmed_surfaces_without_quadratic_growth() {
     let trimmed_count = 1_000;
     let mut entities = Vec::with_capacity(trimmed_count + 1);
-    entities.push(OwnedTestEntity {
-        entity_type: 128,
-        form: 0,
-        label: "SURFACE".into(),
-        status: "00010000",
-        parameters:
-            "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,1,0,1,1,0,0,1,0,1;".into(),
-    });
+    entities.push(OwnedTestEntity::new(
+        128,
+        0,
+        "SURFACE",
+        "00010000",
+        "128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,1,0,1,1,0,0,1,0,1;",
+    ));
     for index in 0..trimmed_count {
-        entities.push(OwnedTestEntity {
-            entity_type: 144,
-            form: 0,
-            label: format!("TRIM{index}"),
-            status: "00000000",
-            parameters: "144,1,0,0,0;".into(),
-        });
+        entities.push(OwnedTestEntity::new(
+            144,
+            0,
+            format!("TRIM{index}"),
+            "00000000",
+            "144,1,0,0,0;",
+        ));
     }
 
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&entities)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file(&entities));
 
     assert_eq!(result.ir().geometry.faces.len(), trimmed_count);
     assert!(
@@ -860,12 +822,7 @@ fn decode_commits_a_large_batch_of_trimmed_surfaces_without_quadratic_growth() {
 
 #[test]
 fn decode_classifies_explicit_outer_and_inner_trimmed_surface_loops() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_plane_with_inner_loop_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(trimmed_plane_with_inner_loop_file());
     let face = result
         .ir()
         .geometry
@@ -905,12 +862,7 @@ fn decode_classifies_explicit_outer_and_inner_trimmed_surface_loops() {
 #[test]
 fn decode_preserves_parameter_domain_as_implicit_outer_boundary() {
     for parameters in ["144,1,0,0,0;", "144,1,0,0,;", "144,1,0,0;"] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(parameter_domain_trimmed_surface_file(parameters)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(parameter_domain_trimmed_surface_file(parameters));
         let face = result
             .ir()
             .geometry
@@ -947,38 +899,12 @@ fn a_trimmed_cylinder_with_no_boundary_is_a_partial_face_with_no_loop() {
     // cylinder: the domain is unbounded along the axis, so the face states
     // no extent and is partial, with the loss naming it.
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "ORIGIN".into(),
-            status: "00010000",
-            parameters: "116,0,0,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 123,
-            form: 0,
-            label: "AXIS".into(),
-            status: "00010000",
-            parameters: "123,0,0,1;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 192,
-            form: 0,
-            label: "CYLINDER".into(),
-            status: "00010000",
-            parameters: "192,1,3,10;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 144,
-            form: 0,
-            label: "DOMAIN".into(),
-            status: "00000000",
-            parameters: "144,5,0,0,0;".into(),
-        },
+        OwnedTestEntity::new(116, 0, "ORIGIN", "00010000", "116,0,0,0,0;"),
+        OwnedTestEntity::new(123, 0, "AXIS", "00010000", "123,0,0,1;"),
+        OwnedTestEntity::new(192, 0, "CYLINDER", "00010000", "192,1,3,10;"),
+        OwnedTestEntity::new(144, 0, "DOMAIN", "00000000", "144,5,0,0,0;"),
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let face = result
         .ir()
         .geometry
@@ -1024,15 +950,10 @@ fn decode_rejects_a_nonzero_implicit_outer_boundary_pointer() {
 
 #[test]
 fn decode_retains_inner_boundaries_after_an_omitted_outer_pointer() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_plane_with_boundaries(
-                "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
-                "144,1,0,1,,13;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(trimmed_plane_with_boundaries(
+        "106,1,5,0,0,0,1,0,1,1,0,1,0,0;",
+        "144,1,0,1,,13;",
+    ));
     let face = result
         .ir()
         .geometry
@@ -1199,12 +1120,7 @@ fn decode_accepts_independent_boundary_entities() {
 fn decode_rejects_a_bounded_surface_pointer_to_a_non_type_141_entity() {
     let source = String::from_utf8(parametrically_bounded_plane_file()).unwrap();
     let source = source.replace("143,1,1,1,7;", "143,1,1,1,5;");
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(source.into_bytes()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(source.into_bytes());
     assert!(!result
         .ir()
         .geometry
@@ -1220,12 +1136,7 @@ fn decode_rejects_a_bounded_surface_pointer_to_a_non_type_141_entity() {
 
 #[test]
 fn decode_does_not_blame_a_boundary_for_its_owning_surface_failure() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(independent_boundary_entities_file(true)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(independent_boundary_entities_file(true));
     assert_eq!(
         result.report().losses.len(),
         1,
@@ -1284,9 +1195,7 @@ fn decode_uses_model_curve_when_type_142_prefers_it() {
         .position(|window| window == original)
         .expect("outer Type 142 record");
     bytes[start + original.len() - 2] = b'2';
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
     let face = result
         .ir()
@@ -1318,12 +1227,7 @@ fn decode_uses_model_curve_when_type_142_prefers_it() {
 
 #[test]
 fn decode_preserves_ordered_type_141_pcurve_collections() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(multi_pcurve_boundary_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(multi_pcurve_boundary_file());
     let coedge = result
         .ir()
         .geometry
@@ -1386,9 +1290,7 @@ fn decode_retains_agreeing_pcurves_when_type_141_prefers_model_curves() {
         .position(|window| window == original)
         .expect("Type 141 record");
     bytes[start + 6] = b'1';
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
     let coedge = coedge_by_id(result.ir(), "iges:model:coedge#D11:0:0");
     assert_eq!(coedge.pcurves.len(), 2);
@@ -1424,12 +1326,7 @@ fn decode_brackets_type_141_pcurve_agreement_at_the_global_resolution() {
 
 #[test]
 fn decode_preserves_two_uses_and_periodic_images_of_a_cylinder_seam() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_cylinder_seam_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(explicit_cylinder_seam_file());
     let loop_ = result
         .ir()
         .geometry
@@ -1487,12 +1384,7 @@ fn decode_preserves_two_uses_and_periodic_images_of_a_cylinder_seam() {
 
 #[test]
 fn decode_preserves_ordered_loop_pcurve_collection_and_isoparametric_flags() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(explicit_multi_pcurve_loop_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(explicit_multi_pcurve_loop_file());
     let coedge = coedge_by_id(result.ir(), "iges:model:coedge#D27:D23:0");
     assert_eq!(coedge.pcurves.len(), 2);
     assert_eq!(coedge.pcurves[0].isoparametric, Some(true));
@@ -1645,12 +1537,8 @@ fn a_trimmed_face_on_a_surface_over_the_pole_limit_is_dropped_with_the_surface()
     use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 
     let boundary = "106,1,5,0,0.2,0.2,0.2,0.8,0.8,0.8,0.8,0.2,0.2,0.2;";
-    let entity = |entity_type, form, label: &str, status, parameters: &str| OwnedTestEntity {
-        entity_type,
-        form,
-        label: label.into(),
-        status,
-        parameters: parameters.into(),
+    let entity = |entity_type, form, label: &str, status, parameters: &str| {
+        OwnedTestEntity::new(entity_type, form, label, status, parameters)
     };
     // The surface declares a 1001 by 1001 pole grid.
     let bytes = owned_test_file(&[
@@ -1667,9 +1555,7 @@ fn a_trimmed_face_on_a_surface_over_the_pole_limit_is_dropped_with_the_surface()
         entity(144, 0, "TRIMMED", "00000000", "144,1,1,0,7;"),
     ]);
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
 
     crate::test_support::assert_gives_up(result.report(), &[("entity", 1)]);
     let given_up = result

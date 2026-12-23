@@ -47,16 +47,8 @@ fn decode_general_note_defaulted_final_string_claims_no_trailing_property_group(
 
 #[test]
 fn decode_new_general_note_reads_a_final_string_present_in_part() {
-    let bytes = owned_test_file(&[OwnedTestEntity {
-        entity_type: 213,
-        form: 0,
-        label: "NOTE".into(),
-        status: "00000200",
-        parameters: "213,1,1,0,0,0,0,0,0,0,0,0,2,1,1,1,1,0,1,0,,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,1HA,1,1,1,1,0,1,0,,2;".into(),
-    }]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let bytes = owned_test_file(&[OwnedTestEntity::new(213, 0, "NOTE", "00000200", "213,1,1,0,0,0,0,0,0,0,0,0,2,1,1,1,1,0,1,0,,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,1HA,1,1,1,1,0,1,0,,2;")]);
+    let result = decode(bytes);
     let annotation = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"][0];
     let fields = annotation.fields().unwrap();
     let strings = fields["strings"].as_array().unwrap();
@@ -170,13 +162,13 @@ fn note_file(entity_type: i64, parameters: String) -> Vec<u8> {
 }
 
 fn note_file_with_form(entity_type: i64, form: i64, parameters: String) -> Vec<u8> {
-    owned_test_file(&[OwnedTestEntity {
+    owned_test_file(&[OwnedTestEntity::new(
         entity_type,
         form,
-        label: "NOTE".into(),
-        status: "00000100",
+        "NOTE",
+        "00000100",
         parameters,
-    }])
+    )])
 }
 
 #[test]
@@ -185,20 +177,18 @@ fn decode_v5_general_note_one_blank_string_as_null() {
     let global_v5 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
     let file = |global: &[u8]| {
         owned_test_file_with_global(
-            &[OwnedTestEntity {
-                entity_type: 212,
-                form: 0,
-                label: "NOTE".into(),
-                status: "00000100",
-                parameters: general_note_parameters(1, &[" "], 0),
-            }],
+            &[OwnedTestEntity::new(
+                212,
+                0,
+                "NOTE",
+                "00000100",
+                general_note_parameters(1, &[" "], 0),
+            )],
             global,
         )
     };
 
-    let v4 = IgesCodec
-        .decode(&mut Cursor::new(file(global_v4)), &DecodeOptions::default())
-        .unwrap();
+    let v4 = decode(file(global_v4));
     let v4_text = &v4.ir().native.namespace_any("iges").unwrap().arenas()["annotations"][0]
         .fields()
         .unwrap()["strings"][0]["text"];
@@ -207,9 +197,7 @@ fn decode_v5_general_note_one_blank_string_as_null() {
         u64::from(b' ')
     );
 
-    let v5 = IgesCodec
-        .decode(&mut Cursor::new(file(global_v5)), &DecodeOptions::default())
-        .unwrap();
+    let v5 = decode(file(global_v5));
     let v5_text = &v5.ir().native.namespace_any("iges").unwrap().arenas()["annotations"][0]
         .fields()
         .unwrap()["strings"][0];
@@ -262,9 +250,7 @@ fn decode_general_note_accepts_each_standard_form_at_its_minimum_count() {
     ] {
         let strings = vec!["X"; count];
         let bytes = note_file_with_form(212, form, general_note_parameters(count, &strings, 0));
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(bytes);
         let annotation =
             &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"][0];
 
@@ -448,24 +434,10 @@ fn decode_new_general_note_resolves_only_the_text_font_pointer_that_names_a_type
         ));
     }
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 310,
-            form: 0,
-            label: "FONT".into(),
-            status: "00000200",
-            parameters: "310,101,4HBASE,,10,1,65,8,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 213,
-            form: 0,
-            label: "NOTE".into(),
-            status: "00000100",
-            parameters: format!("{};", tokens.join(",")),
-        },
+        OwnedTestEntity::new(310, 0, "FONT", "00000200", "310,101,4HBASE,,10,1,65,8,0,0;"),
+        OwnedTestEntity::new(213, 0, "NOTE", "00000100", format!("{};", tokens.join(","))),
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let native = result.ir().native.namespace_any("iges").unwrap();
     let annotation = &native.arenas()["annotations"][0];
     let fields = annotation.fields().unwrap();

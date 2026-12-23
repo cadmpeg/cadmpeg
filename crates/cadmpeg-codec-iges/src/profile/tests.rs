@@ -388,13 +388,9 @@ fn implementor_defined_property_forms_are_admitted_in_each_fixed_ascii_dialect()
 
 #[test]
 fn decode_names_forms_outside_the_closed_envelope() {
-    let bytes = owned_test_file(&[OwnedTestEntity {
-        entity_type: 430,
-        form: 2,
-        label: "BADFORM".into(),
-        status: "00000000",
-        parameters: "430,0;".into(),
-    }]);
+    let bytes = owned_test_file(&[OwnedTestEntity::new(
+        430, 2, "BADFORM", "00000000", "430,0;",
+    )]);
     let result = decode(bytes);
     assert!(result.report().losses.iter().any(|loss| {
         loss.message

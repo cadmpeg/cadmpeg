@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::decode;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View, WholeInput};
@@ -254,9 +255,7 @@ fn detection_reads_the_second_card_image_from_a_fused_first_line() {
         Confidence::High
     );
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(fused), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(fused);
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert_eq!(
         result
@@ -297,9 +296,7 @@ fn readable_start_and_global_sequence_disagreements_recover_from_the_card_census
     ] {
         let mut bytes = point_file();
         bytes[offset..offset + 7].copy_from_slice(b"0000009");
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(bytes);
         assert_eq!(result.ir().geometry.points.len(), 1);
         assert!(result
             .report()

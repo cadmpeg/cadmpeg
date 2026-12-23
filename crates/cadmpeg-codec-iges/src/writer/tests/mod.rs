@@ -37,7 +37,9 @@ use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
-use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
+use cadmpeg_ir::ids::{
+    CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ShellId, SurfaceId, VertexId,
+};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
@@ -68,7 +70,7 @@ use crate::IgesVersion;
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::{Coedge, Face};
+use cadmpeg_ir::topology::{Coedge, Face, FaceLoops, LoopBoundary, LoopRing};
 
 /// `ir` written, with the losses of the write and the document that reads
 /// back with no loss.
@@ -1236,54 +1238,46 @@ fn revolution_sweep_that_overflows_between_finite_endpoints_is_refused() {
     assert!(!text.contains("not finite"));
 }
 
-#[test]
-fn face_loop_order_places_the_explicit_outer_loop_first() {
-    use cadmpeg_ir::ids::{FaceId, LoopId, ShellId, SurfaceId};
-    use cadmpeg_ir::topology::Face;
-
+/// A face that states `loops`, and a document that holds `ids` in order as
+/// one-coedge rings of that face.
+fn face_with_ring_loops(loops: FaceLoops, ids: [LoopId; 2]) -> (Face, CadIr) {
     let face_id = FaceId::mint("test:model:face#face").expect("valid identity");
-    let inner_id = LoopId::mint("test:model:loop#inner").expect("valid identity");
-    let outer_id = LoopId::mint("test:model:loop#outer").expect("valid identity");
     let face = Face {
         id: face_id.clone(),
         shell: ShellId::mint("test:model:shell#shell").expect("valid identity"),
         surface: SurfaceId::mint("test:model:surface#surface").expect("valid identity"),
         sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::classified(
-            outer_id.clone(),
-            vec![inner_id.clone()],
-        ),
+        loops,
         name: None,
         color: None,
         tolerance: None,
     };
     let mut ir = CadIr::empty();
-    ir.geometry.loops = vec![
-        Loop {
-            id: inner_id,
+    ir.geometry.loops = ids
+        .into_iter()
+        .map(|id| Loop {
+            id,
             face: face_id.clone(),
-            boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
-                cadmpeg_ir::topology::LoopRing::new(
-                    vec![cadmpeg_ir::ids::CoedgeId::mint("test:model:coedge#dummy")
-                        .expect("identity grammar")],
+            boundary: LoopBoundary::Ring(
+                LoopRing::new(
+                    vec![CoedgeId::mint("test:model:coedge#dummy").expect("identity grammar")],
                     Vec::new(),
                 )
                 .expect("valid loop ring"),
             ),
-        },
-        Loop {
-            id: outer_id.clone(),
-            face: face_id,
-            boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
-                cadmpeg_ir::topology::LoopRing::new(
-                    vec![cadmpeg_ir::ids::CoedgeId::mint("test:model:coedge#dummy")
-                        .expect("identity grammar")],
-                    Vec::new(),
-                )
-                .expect("valid loop ring"),
-            ),
-        },
-    ];
+        })
+        .collect();
+    (face, ir)
+}
+
+#[test]
+fn face_loop_order_places_the_explicit_outer_loop_first() {
+    let inner_id = LoopId::mint("test:model:loop#inner").expect("valid identity");
+    let outer_id = LoopId::mint("test:model:loop#outer").expect("valid identity");
+    let (face, ir) = face_with_ring_loops(
+        FaceLoops::classified(outer_id.clone(), vec![inner_id.clone()]),
+        [inner_id, outer_id.clone()],
+    );
 
     let ordered =
         face_loop_order(&TopologyIndex::new(&ir), &face).expect("both face loops resolve");
@@ -1292,52 +1286,12 @@ fn face_loop_order_places_the_explicit_outer_loop_first() {
 
 #[test]
 fn face_loop_order_does_not_promote_an_unclassified_loop() {
-    use cadmpeg_ir::ids::{FaceId, LoopId, ShellId, SurfaceId};
-    use cadmpeg_ir::topology::Face;
-
-    let face_id = FaceId::mint("test:model:face#face").expect("valid identity");
     let inner_id = LoopId::mint("test:model:loop#inner").expect("valid identity");
     let unclassified_id = LoopId::mint("test:model:loop#unclassified").expect("valid identity");
-    let face = Face {
-        id: face_id.clone(),
-        shell: ShellId::mint("test:model:shell#shell").expect("valid identity"),
-        surface: SurfaceId::mint("test:model:surface#surface").expect("valid identity"),
-        sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![
-            unclassified_id.clone(),
-            inner_id.clone(),
-        ]),
-        name: None,
-        color: None,
-        tolerance: None,
-    };
-    let mut ir = CadIr::empty();
-    ir.geometry.loops = vec![
-        Loop {
-            id: inner_id,
-            face: face_id.clone(),
-            boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
-                cadmpeg_ir::topology::LoopRing::new(
-                    vec![cadmpeg_ir::ids::CoedgeId::mint("test:model:coedge#dummy")
-                        .expect("identity grammar")],
-                    Vec::new(),
-                )
-                .expect("valid loop ring"),
-            ),
-        },
-        Loop {
-            id: unclassified_id.clone(),
-            face: face_id,
-            boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
-                cadmpeg_ir::topology::LoopRing::new(
-                    vec![cadmpeg_ir::ids::CoedgeId::mint("test:model:coedge#dummy")
-                        .expect("identity grammar")],
-                    Vec::new(),
-                )
-                .expect("valid loop ring"),
-            ),
-        },
-    ];
+    let (face, ir) = face_with_ring_loops(
+        FaceLoops::unspecified(vec![unclassified_id.clone(), inner_id.clone()]),
+        [inner_id, unclassified_id.clone()],
+    );
 
     let ordered =
         face_loop_order(&TopologyIndex::new(&ir), &face).expect("both face loops resolve");

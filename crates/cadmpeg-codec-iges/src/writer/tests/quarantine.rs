@@ -12,20 +12,8 @@ use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 /// A file whose second Directory Entry pair carries a non-integer Parameter Data pointer.
 fn quarantined_directory_file() -> Vec<u8> {
     let mut bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "POINT".into(),
-            status: "00000000",
-            parameters: "116,1,2,3,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "BROKEN".into(),
-            status: "00000000",
-            parameters: "116,4,5,6,0;".into(),
-        },
+        OwnedTestEntity::new(116, 0, "POINT", "00000000", "116,1,2,3,0;"),
+        OwnedTestEntity::new(116, 0, "BROKEN", "00000000", "116,4,5,6,0;"),
     ]);
     let parameter = bytes
         .chunks_exact(81)

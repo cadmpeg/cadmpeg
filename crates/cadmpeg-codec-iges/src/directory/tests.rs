@@ -97,13 +97,13 @@ fn blank_directory_status_defaults_to_zero_fields() {
 
 #[test]
 fn eight_digit_directory_status_supplies_four_two_digit_fields() {
-    let result = decode(owned_test_file(&[OwnedTestEntity {
-        entity_type: 116,
-        form: 0,
-        label: "STATUS".into(),
-        status: "01020304",
-        parameters: "116,1,2,3,0;".into(),
-    }]));
+    let result = decode(owned_test_file(&[OwnedTestEntity::new(
+        116,
+        0,
+        "STATUS",
+        "01020304",
+        "116,1,2,3,0;",
+    )]));
     let entity = &result.ir().native.namespace_any("iges").unwrap().arenas()["entities"][0];
 
     assert_eq!(entity.fields().unwrap()["blank_status"], 1);
@@ -115,18 +115,13 @@ fn eight_digit_directory_status_supplies_four_two_digit_fields() {
 #[test]
 fn a_nonblank_space_in_the_status_number_quarantines_the_record() {
     for status in ["0000 201", "0000020 "] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(owned_test_file(&[OwnedTestEntity {
-                    entity_type: 116,
-                    form: 0,
-                    label: "STATUS".into(),
-                    status,
-                    parameters: "116,1,2,3,0;".into(),
-                }])),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(owned_test_file(&[OwnedTestEntity::new(
+            116,
+            0,
+            "STATUS",
+            status,
+            "116,1,2,3,0;",
+        )]));
 
         let native = result.ir().native.namespace_any("iges").unwrap();
         let losses = &result.report().losses;
@@ -167,12 +162,7 @@ fn inspect_reports_directory_entity_and_form_census() {
 
 #[test]
 fn decode_treats_subordinate_switch_three_as_physically_dependent() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(direction_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(direction_file());
 
     assert!(!result.report().geometry_transferred());
     assert_eq!(result.report().losses.len(), 1);
@@ -366,13 +356,13 @@ fn directory_parse_parallel_and_fast_int_match_serial() {
 
     let mut entities = Vec::with_capacity(2200);
     for i in 0..2200 {
-        entities.push(OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: format!("P{i}"),
-            status: "00010000",
-            parameters: "116,1,2,3,0;".into(),
-        });
+        entities.push(OwnedTestEntity::new(
+            116,
+            0,
+            format!("P{i}"),
+            "00010000",
+            "116,1,2,3,0;",
+        ));
     }
     let bytes = owned_test_file(&entities);
     let scan = crate::card::scan(&bytes).unwrap();

@@ -260,20 +260,8 @@ fn decode_rejects_unresolved_form_one_analytic_surface_references() {
 #[test]
 fn iges_sphere_radius_remains_positive_when_the_ir_carrier_accepts_signed_radii() {
     let source = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "CENTER".into(),
-            status: "00010000",
-            parameters: "116,1,2,3,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 196,
-            form: 0,
-            label: "SPHERE".into(),
-            status: "00000000",
-            parameters: "196,1,-2;".into(),
-        },
+        OwnedTestEntity::new(116, 0, "CENTER", "00010000", "116,1,2,3,0;"),
+        OwnedTestEntity::new(196, 0, "SPHERE", "00000000", "196,1,-2;"),
     ]);
     let result = decode(source);
     assert!(result.ir().geometry.surfaces.is_empty());

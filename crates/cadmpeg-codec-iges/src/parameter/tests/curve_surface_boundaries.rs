@@ -1,5 +1,6 @@
 use super::assert_no_groups;
 use super::assert_sole_groups;
+use super::assert_unambiguous_association;
 use super::association_links;
 use super::by_sequence;
 use super::directory_target_with_form;
@@ -260,20 +261,8 @@ fn multiple_valid_trailing_pointer_group_boundaries_are_ambiguous() {
 #[test]
 fn decode_uses_type116_boundary_without_assigning_malformed_groups() {
     let result = decode(owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "BAD".into(),
-            status: "00000000",
-            parameters: "116,4,3,3,3,3,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 402,
-            form: 0,
-            label: "ASSOC".into(),
-            status: "00000000",
-            parameters: "402;".into(),
-        },
+        OwnedTestEntity::new(116, 0, "BAD", "00000000", "116,4,3,3,3,3,0;"),
+        OwnedTestEntity::new(402, 0, "ASSOC", "00000000", "402;"),
     ]));
 
     assert_eq!(result.ir().geometry.points.len(), 1);
@@ -304,26 +293,14 @@ fn decode_uses_type116_boundary_without_assigning_malformed_groups() {
 fn decode_uses_type116_entity_boundary_for_explicit_and_omitted_display_pointer() {
     for parameters in ["116,1,2,3,0,1,1,0;", "116,1,2,3,,1,1,0;"] {
         let result = decode(owned_test_file(&[
-            OwnedTestEntity {
-                entity_type: 402,
-                form: 7,
-                label: "GROUP".into(),
-                status: "00000000",
-                parameters: "402,1,3;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 116,
-                form: 0,
-                label: "POINT".into(),
-                status: "00000000",
-                parameters: parameters.into(),
-            },
+            OwnedTestEntity::new(402, 7, "GROUP", "00000000", "402,1,3;"),
+            OwnedTestEntity::new(116, 0, "POINT", "00000000", parameters),
         ]));
 
-        assert!(!reports_ambiguous_boundary(&result));
-        assert_eq!(
-            association_links(&result, "iges:entity:directory#3"),
-            cadmpeg_core::json!(["iges:entity:directory#1"])
+        assert_unambiguous_association(
+            &result,
+            "iges:entity:directory#3",
+            "iges:entity:directory#1",
         );
     }
 }
@@ -331,125 +308,59 @@ fn decode_uses_type116_entity_boundary_for_explicit_and_omitted_display_pointer(
 #[test]
 fn decode_uses_type102_entity_boundary_for_form7_association() {
     let result = decode(owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 402,
-            form: 7,
-            label: "GROUP".into(),
-            status: "00000000",
-            parameters: "402,1,7;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "LINEA".into(),
-            status: "00010000",
-            parameters: "110,0,0,0,1,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "LINEB".into(),
-            status: "00010000",
-            parameters: "110,1,0,0,2,0,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 102,
-            form: 0,
-            label: "COMPOS".into(),
-            status: "00000000",
-            parameters: "102,2,3,5,1,1,0;".into(),
-        },
+        OwnedTestEntity::new(402, 7, "GROUP", "00000000", "402,1,7;"),
+        OwnedTestEntity::new(110, 0, "LINEA", "00010000", "110,0,0,0,1,0,0;"),
+        OwnedTestEntity::new(110, 0, "LINEB", "00010000", "110,1,0,0,2,0,0;"),
+        OwnedTestEntity::new(102, 0, "COMPOS", "00000000", "102,2,3,5,1,1,0;"),
     ]));
 
-    assert!(!reports_ambiguous_boundary(&result));
-    assert_eq!(
-        association_links(&result, "iges:entity:directory#7"),
-        cadmpeg_core::json!(["iges:entity:directory#1"])
+    assert_unambiguous_association(
+        &result,
+        "iges:entity:directory#7",
+        "iges:entity:directory#1",
     );
 }
 
 #[test]
 fn decode_uses_type106_entity_boundary_for_form7_association() {
     let result = decode(owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 402,
-            form: 7,
-            label: "GROUP".into(),
-            status: "00000000",
-            parameters: "402,1,3;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 106,
-            form: 11,
-            label: "PATH".into(),
-            status: "00000000",
-            parameters: "106,1,2,0,0,0,1,0,1,1,0;".into(),
-        },
+        OwnedTestEntity::new(402, 7, "GROUP", "00000000", "402,1,3;"),
+        OwnedTestEntity::new(106, 11, "PATH", "00000000", "106,1,2,0,0,0,1,0,1,1,0;"),
     ]));
 
-    assert!(!reports_ambiguous_boundary(&result));
-    assert_eq!(
-        association_links(&result, "iges:entity:directory#3"),
-        cadmpeg_core::json!(["iges:entity:directory#1"])
+    assert_unambiguous_association(
+        &result,
+        "iges:entity:directory#3",
+        "iges:entity:directory#1",
     );
 }
 
 #[test]
 fn decode_uses_type123_entity_boundary_for_form7_association() {
     let result = decode(owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 402,
-            form: 7,
-            label: "GROUP".into(),
-            status: "00000000",
-            parameters: "402,1,3;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 123,
-            form: 0,
-            label: "DIRECT".into(),
-            status: "00010000",
-            parameters: "123,0,0,2,1,1,0;".into(),
-        },
+        OwnedTestEntity::new(402, 7, "GROUP", "00000000", "402,1,3;"),
+        OwnedTestEntity::new(123, 0, "DIRECT", "00010000", "123,0,0,2,1,1,0;"),
     ]));
 
-    assert!(!reports_ambiguous_boundary(&result));
-    assert_eq!(
-        association_links(&result, "iges:entity:directory#3"),
-        cadmpeg_core::json!(["iges:entity:directory#1"])
+    assert_unambiguous_association(
+        &result,
+        "iges:entity:directory#3",
+        "iges:entity:directory#1",
     );
 }
 
 #[test]
 fn decode_uses_type110_entity_boundary_for_form7_association() {
     let result = decode(owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 402,
-            form: 7,
-            label: "GROUPA".into(),
-            status: "00000000",
-            parameters: "402,1,5;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 402,
-            form: 7,
-            label: "GROUPB".into(),
-            status: "00000000",
-            parameters: "402,1,5;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 110,
-            form: 0,
-            label: "LINE".into(),
-            status: "00010000",
-            parameters: "110,7,3,3,1,3,3,1,3,0;".into(),
-        },
+        OwnedTestEntity::new(402, 7, "GROUPA", "00000000", "402,1,5;"),
+        OwnedTestEntity::new(402, 7, "GROUPB", "00000000", "402,1,5;"),
+        OwnedTestEntity::new(110, 0, "LINE", "00010000", "110,7,3,3,1,3,3,1,3,0;"),
     ]));
 
-    assert!(!reports_ambiguous_boundary(&result));
-    assert_eq!(
-        association_links(&result, "iges:entity:directory#5"),
-        cadmpeg_core::json!(["iges:entity:directory#3"])
+    assert_unambiguous_association(
+        &result,
+        "iges:entity:directory#5",
+        "iges:entity:directory#3",
     );
 }
 
@@ -457,34 +368,10 @@ fn decode_uses_type110_entity_boundary_for_form7_association() {
 fn decode_uses_type402_entity_boundary_for_group_forms() {
     for form in [1_i64, 7, 14, 15] {
         let result = decode(owned_test_file(&[
-            OwnedTestEntity {
-                entity_type: 402,
-                form,
-                label: "GROUP".into(),
-                status: "00000000",
-                parameters: "402,2,3,5,1,7,0;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 116,
-                form: 0,
-                label: "MEMBER1".into(),
-                status: "00000000",
-                parameters: "116,0,0,0,0,1,1,0;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 402,
-                form: 7,
-                label: "MEMBER2".into(),
-                status: "00000000",
-                parameters: "402,1,3,1,1,0;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 402,
-                form: 7,
-                label: "ASSOC".into(),
-                status: "00000000",
-                parameters: "402,1,5;".into(),
-            },
+            OwnedTestEntity::new(402, form, "GROUP", "00000000", "402,2,3,5,1,7,0;"),
+            OwnedTestEntity::new(116, 0, "MEMBER1", "00000000", "116,0,0,0,0,1,1,0;"),
+            OwnedTestEntity::new(402, 7, "MEMBER2", "00000000", "402,1,3,1,1,0;"),
+            OwnedTestEntity::new(402, 7, "ASSOC", "00000000", "402,1,5;"),
         ]));
 
         assert!(
@@ -527,20 +414,14 @@ fn decode_uses_type402_entity_boundary_for_group_forms() {
 fn decode_uses_type126_entity_boundary_for_form7_association() {
     for form in 0_i64..=5 {
         let result = decode(owned_test_file(&[
-            OwnedTestEntity {
-                entity_type: 402,
-                form: 7,
-                label: "GROUP".into(),
-                status: "00000000",
-                parameters: "402,1,3;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 126,
+            OwnedTestEntity::new(402, 7, "GROUP", "00000000", "402,1,3;"),
+            OwnedTestEntity::new(
+                126,
                 form,
-                label: "NURBS".into(),
-                status: "00010000",
-                parameters: "126,1,1,1,0,1,0,0,0,1,1,1,1,0,0,0,2,0,0,0,1,0,0,1,1,1,0;".into(),
-            },
+                "NURBS",
+                "00010000",
+                "126,1,1,1,0,1,0,0,0,1,1,1,1,0,0,0,2,0,0,0,1,0,0,1,1,1,0;",
+            ),
         ]));
 
         assert!(result.report().losses.is_empty(), "Form {form}");
@@ -556,22 +437,14 @@ fn decode_uses_type126_entity_boundary_for_form7_association() {
 #[test]
 fn decode_uses_type112_entity_boundary_for_form7_association() {
     let result = decode(owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 402,
-            form: 7,
-            label: "GROUP".into(),
-            status: "00000000",
-            parameters: "402,1,3;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 112,
-            form: 0,
-            label: "SPLINE".into(),
-            status: "00010000",
-            parameters:
-                "112,3,0,3,1,1,3,25,1,1,1,1,1,1,1,1,1,1,1,39,17,7,1,15,17,7,1,15,17,7,1,1,1,0;"
-                    .into(),
-        },
+        OwnedTestEntity::new(402, 7, "GROUP", "00000000", "402,1,3;"),
+        OwnedTestEntity::new(
+            112,
+            0,
+            "SPLINE",
+            "00010000",
+            "112,3,0,3,1,1,3,25,1,1,1,1,1,1,1,1,1,1,1,39,17,7,1,15,17,7,1,15,17,7,1,1,1,0;",
+        ),
     ]));
 
     assert!(!reports_ambiguous_boundary(&result));

@@ -2,10 +2,6 @@
 
 use crate::test_support::test_lookups::{face_by_id, first_coedge, first_loop, loop_role};
 use crate::test_support::{assert_lossless, assert_valid_model, decode};
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::Codec;
-use cadmpeg_ir::codec::DecodeOptions;
 
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
@@ -27,7 +23,6 @@ use crate::test_support::test_surface_fixtures::centimetre_bounded_plane_with_re
 use crate::test_support::test_surface_fixtures::model_curve_only_trimmed_plane_file;
 use crate::test_support::test_surface_fixtures::trimmed_circle_pcurve_file;
 use crate::test_support::test_surface_fixtures::trimmed_plane_file;
-use crate::IgesCodec;
 
 const EPS_BOUNDARY_ENDPOINT_MATCH: f64 = 1.0e-9;
 
@@ -67,12 +62,7 @@ fn decode_builds_a_parametrically_bounded_sheet() {
 
 #[test]
 fn decode_builds_an_ordered_multi_segment_bounded_sheet() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(bounded_plane_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(bounded_plane_file());
 
     let face = result
         .ir()
@@ -151,9 +141,7 @@ fn decode_rejects_a_bounded_sheet_join_just_beyond_global_resolution() {
     bytes[start..start + replacement.len()].copy_from_slice(replacement);
     bytes[start + replacement.len()..payload_end].fill(b' ');
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     assert!(result
         .ir()
         .geometry
@@ -251,12 +239,7 @@ fn decode_builds_a_trimmed_sheet_from_a_native_circle_pcurve() {
 
 #[test]
 fn decode_maps_a_line_generatrix_pcurve_to_the_neutral_distance_parameter() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_procedural_line_surface_of_revolution_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(trimmed_procedural_line_surface_of_revolution_file());
 
     let face = result
         .ir()
@@ -326,14 +309,9 @@ fn decode_maps_a_line_generatrix_pcurve_to_the_neutral_distance_parameter() {
 
 #[test]
 fn decode_unscales_procedural_pcurve_coordinates_before_neutral_mapping() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(trimmed_procedural_line_surface_of_revolution_file_with_global(
+    let result = decode(trimmed_procedural_line_surface_of_revolution_file_with_global(
                 b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,64,38,6,308,15,0H,1.0,1,4HINCH,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+            ));
 
     let face = result
         .ir()

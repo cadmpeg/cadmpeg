@@ -7,9 +7,7 @@ use cadmpeg_test_support::wire;
 
 use crate::directory::UseFlag;
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::DecodeOptions;
 
 use crate::loss::IgesLossCode;
 use crate::test_support::test_curves_and_surfaces::copious_data_file;
@@ -17,20 +15,19 @@ use crate::test_support::test_owned::{
     owned_test_file, owned_test_file_with_global, owned_test_file_with_global_and_line_fonts,
     OwnedTestEntity,
 };
-use crate::IgesCodec;
 
 use super::presentation_use_flag_valid;
 
 #[test]
 fn closed_planar_copious_curve_over_the_pair_budget_is_skipped_with_a_loss() {
-    let ring = |count| OwnedTestEntity {
-        entity_type: 106,
-        form: 63,
-        label: "RING".into(),
-        status: "00000000",
-        parameters: crate::test_support::test_curves_and_surfaces::closed_ring_copious_parameters(
-            count,
-        ),
+    let ring = |count| {
+        OwnedTestEntity::new(
+            106,
+            63,
+            "RING",
+            "00000000",
+            crate::test_support::test_curves_and_surfaces::closed_ring_copious_parameters(count),
+        )
     };
     // 9² pairs exceed the pass's 80, and the 5² of the second ring fit.
     let result = crate::reader::decode_with_test_limits(
@@ -154,22 +151,17 @@ fn decode_projects_copious_linear_paths_with_segment_parameters() {
 #[test]
 fn v4_one_tuple_linear_path_is_projected_as_its_authored_point() {
     let global_v4 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file_with_global_and_line_fonts(
-                &[OwnedTestEntity {
-                    entity_type: 106,
-                    form: 11,
-                    label: "V4PATH".into(),
-                    status: "00000000",
-                    parameters: "106,1,1,0,3,4;".into(),
-                }],
-                global_v4,
-                &[(1, 1)],
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file_with_global_and_line_fonts(
+        &[OwnedTestEntity::new(
+            106,
+            11,
+            "V4PATH",
+            "00000000",
+            "106,1,1,0,3,4;",
+        )],
+        global_v4,
+        &[(1, 1)],
+    ));
 
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert_eq!(result.ir().geometry.vertices.len(), 1);
@@ -246,12 +238,7 @@ fn decode_preserves_crossing_segments_in_a_copious_linear_path() {
 fn decode_closes_form_63_with_the_global_minimum_resolution() {
     for (gap, decoded) in [("0.000999", true), ("0.001", false), ("0.001001", false)] {
         let parameters = format!("106,1,4,0,0,0,1,0,0,1,{gap},0;");
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(copious_data_file(63, parameters.as_bytes(), "00000000")),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(copious_data_file(63, parameters.as_bytes(), "00000000"));
 
         assert_eq!(
             result.ir().geometry.curves.len(),
@@ -342,9 +329,7 @@ fn decode_rejects_form_63_self_intersections_without_duplicate_points() {
 #[test]
 fn decode_rejects_a_copious_interpretation_that_disagrees_with_its_form() {
     let bytes = copious_data_file(11, b"106,2,2,0,0,0,1,0,0;", "00000000");
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes.clone());
 
     assert!(result.ir().geometry.curves.is_empty());
     let loss = result
@@ -373,48 +358,13 @@ fn decode_rejects_a_copious_interpretation_that_disagrees_with_its_form() {
 
 #[test]
 fn semantic_copious_projection_uses_entity_boundary_before_generic_candidate() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&[
-                OwnedTestEntity {
-                    entity_type: 106,
-                    form: 11,
-                    label: "COPIOUS".into(),
-                    status: "00000000",
-                    parameters: "106,1,2,0,0,0,1,9,0;".into(),
-                },
-                OwnedTestEntity {
-                    entity_type: 116,
-                    form: 0,
-                    label: "P0".into(),
-                    status: "00000000",
-                    parameters: "116,0,0,0,0;".into(),
-                },
-                OwnedTestEntity {
-                    entity_type: 116,
-                    form: 0,
-                    label: "P1".into(),
-                    status: "00000000",
-                    parameters: "116,1,0,0,0;".into(),
-                },
-                OwnedTestEntity {
-                    entity_type: 116,
-                    form: 0,
-                    label: "P2".into(),
-                    status: "00000000",
-                    parameters: "116,0,1,0,0;".into(),
-                },
-                OwnedTestEntity {
-                    entity_type: 402,
-                    form: 1,
-                    label: "GROUP".into(),
-                    status: "00000000",
-                    parameters: "402,1,1;".into(),
-                },
-            ])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file(&[
+        OwnedTestEntity::new(106, 11, "COPIOUS", "00000000", "106,1,2,0,0,0,1,9,0;"),
+        OwnedTestEntity::new(116, 0, "P0", "00000000", "116,0,0,0,0;"),
+        OwnedTestEntity::new(116, 0, "P1", "00000000", "116,1,0,0,0;"),
+        OwnedTestEntity::new(116, 0, "P2", "00000000", "116,0,1,0,0;"),
+        OwnedTestEntity::new(402, 1, "GROUP", "00000000", "402,1,1;"),
+    ]));
 
     assert_eq!(result.ir().geometry.curves.len(), 1);
     assert!(!result
@@ -447,9 +397,7 @@ fn semantic_copious_projection_uses_entity_boundary_before_generic_candidate() {
 fn strict_decode_refuses_an_unusable_required_copious_geometry_record() {
     let bytes = copious_data_file(11, b"106,2,2,0,0,0,1,0,0;", "00000000");
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes.clone());
     assert!(result.ir().geometry.curves.is_empty());
     assert_eq!(
         crate::test_support::reported_count(result.report(), IgesLossCode::GeometryNotProjected),
@@ -465,16 +413,11 @@ fn strict_decode_refuses_an_unusable_required_copious_geometry_record() {
 
 #[test]
 fn decode_separates_copious_points_vectors_and_presentation_forms() {
-    let points = IgesCodec
-        .decode(
-            &mut Cursor::new(copious_data_file(
-                3,
-                b"106,3,2,1,2,3,0,0,1,4,5,6,1,0,0;",
-                "00000000",
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let points = decode(copious_data_file(
+        3,
+        b"106,3,2,1,2,3,0,0,1,4,5,6,1,0,0;",
+        "00000000",
+    ));
     assert_eq!(points.ir().geometry.points.len(), 2);
     assert_eq!(points.ir().geometry.vertices.len(), 2);
     let native = points.ir().native.namespace_any("iges").unwrap();
@@ -485,12 +428,7 @@ fn decode_separates_copious_points_vectors_and_presentation_forms() {
     );
     assert!(points.report().losses.is_empty());
 
-    let witness = IgesCodec
-        .decode(
-            &mut Cursor::new(copious_data_file(40, b"106,1,3,0,0,0,1,0,2,0;", "00000100")),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let witness = decode(copious_data_file(40, b"106,1,3,0,0,0,1,0,2,0;", "00000100"));
     assert!(!witness.report().geometry_transferred());
     assert!(witness.ir().geometry.curves.is_empty());
     assert!(witness

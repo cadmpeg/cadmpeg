@@ -44,33 +44,21 @@ fn overdeclared_site(
 }
 
 fn only(entity_type: i64, form: i64, label: &str, parameters: &str) -> Vec<OwnedTestEntity> {
-    vec![OwnedTestEntity {
+    vec![OwnedTestEntity::new(
         entity_type,
         form,
-        label: label.into(),
-        status: "00000200",
-        parameters: parameters.into(),
-    }]
+        label,
+        "00000200",
+        parameters,
+    )]
 }
 
 fn point(label: &str) -> OwnedTestEntity {
-    OwnedTestEntity {
-        entity_type: 116,
-        form: 0,
-        label: label.into(),
-        status: "00010100",
-        parameters: "116,1,2,3;".into(),
-    }
+    OwnedTestEntity::new(116, 0, label, "00010100", "116,1,2,3;")
 }
 
 fn entity(entity_type: i64, form: i64, label: &str, parameters: &str) -> OwnedTestEntity {
-    OwnedTestEntity {
-        entity_type,
-        form,
-        label: label.into(),
-        status: "00000200",
-        parameters: parameters.into(),
-    }
+    OwnedTestEntity::new(entity_type, form, label, "00000200", parameters)
 }
 
 #[test]
@@ -153,13 +141,7 @@ fn manifold_solid_entities(
     let void = append_tetrahedral_shell(&mut entities, "VOID", [0.5, 0.5, 0.5], 0.5);
     let solid = u32::try_from(entities.len() * 2 + 1).unwrap();
     let parameters = parameters(outer, void);
-    entities.push(OwnedTestEntity {
-        entity_type: 186,
-        form: 0,
-        label: "MSBO".into(),
-        status: "00000000",
-        parameters,
-    });
+    entities.push(OwnedTestEntity::new(186, 0, "MSBO", "00000000", parameters));
     (entities, solid, outer, void)
 }
 
@@ -227,13 +209,13 @@ fn decode_overdeclared_line_font_pattern_claims_no_length_as_its_suffix() {
 #[test]
 fn decode_overdeclared_copious_data_charges_the_loss_and_reads_no_tuple() {
     overdeclared_site(
-        &[OwnedTestEntity {
-            entity_type: 106,
-            form: 1,
-            label: "COPIOUS".into(),
-            status: "00000000",
-            parameters: "106,1,3,0.5,1,2,3;".into(),
-        }],
+        &[OwnedTestEntity::new(
+            106,
+            1,
+            "COPIOUS",
+            "00000000",
+            "106,1,3,0.5,1,2,3;",
+        )],
         1,
         "copious_data",
         "declared_tuple_count",
@@ -807,13 +789,13 @@ fn decode_leader_reads_a_final_segment_present_in_part() {
 
 #[test]
 fn decode_copious_data_reads_a_final_tuple_present_in_part() {
-    let bytes = owned_test_file(&[OwnedTestEntity {
-        entity_type: 106,
-        form: 1,
-        label: "COPIOUS".into(),
-        status: "00000000",
-        parameters: "106,1,2,0.5,1,2,3;".into(),
-    }]);
+    let bytes = owned_test_file(&[OwnedTestEntity::new(
+        106,
+        1,
+        "COPIOUS",
+        "00000000",
+        "106,1,2,0.5,1,2,3;",
+    )]);
     let result = decode(bytes);
     let fields = first_fields(&result, "copious_data");
     let tuples = fields["tuples"].as_array().unwrap();
@@ -897,20 +879,14 @@ fn decode_attribute_instance_rows_clamp_to_the_values_the_record_holds() {
         ("422,9223372036854775807,8,4HIRON;", 0),
     ] {
         let entities = [
-            OwnedTestEntity {
-                entity_type: 322,
-                form: 0,
-                label: "ATTRDEF".into(),
-                status: "00000000",
-                parameters: "322,4HMETA,1,2,10,1,1,11,3,1;".into(),
-            },
-            OwnedTestEntity {
-                entity_type: 422,
-                form: 1,
-                label: "ATTRTAB".into(),
-                status: "00000000",
-                parameters: parameters.into(),
-            },
+            OwnedTestEntity::new(
+                322,
+                0,
+                "ATTRDEF",
+                "00000000",
+                "322,4HMETA,1,2,10,1,1,11,3,1;",
+            ),
+            OwnedTestEntity::new(422, 1, "ATTRTAB", "00000000", parameters),
         ];
         let bytes = owned_test_file_with_structures(&entities, &[(3, -1)]);
         let result = decode(bytes);
@@ -942,20 +918,8 @@ fn attribute_table_refusals(bytes: &[u8]) -> Vec<String> {
 fn attribute_table(definition: &str, instance: &str) -> Vec<u8> {
     owned_test_file_with_structures(
         &[
-            OwnedTestEntity {
-                entity_type: 322,
-                form: 0,
-                label: "ATTRDEF".into(),
-                status: "00000000",
-                parameters: definition.into(),
-            },
-            OwnedTestEntity {
-                entity_type: 422,
-                form: 1,
-                label: "ATTRTAB".into(),
-                status: "00000000",
-                parameters: instance.into(),
-            },
+            OwnedTestEntity::new(322, 0, "ATTRDEF", "00000000", definition),
+            OwnedTestEntity::new(422, 1, "ATTRTAB", "00000000", instance),
         ],
         &[(3, -1)],
     )

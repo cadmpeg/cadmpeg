@@ -4,6 +4,7 @@ use crate::entities::composite::bounded_nurbs_for_curve_with_tolerance;
 use crate::entities::composite::concatenate_nurbs;
 use crate::entities::composite::elevate_nurbs_to_degree;
 use crate::entities::curve_conversion::circular_arc_nurbs;
+use crate::test_support::decode;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::Curve;
 use cadmpeg_ir::geometry::CurveGeometry;
@@ -86,14 +87,9 @@ fn composite_elevation_over_the_blend_limit_is_refused_by_name() {
 fn decode_reports_a_composite_whose_elevation_exceeds_the_blend_limit() {
     use crate::test_support::test_curves_and_surfaces::planar_nurbs_parameters;
     use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-    use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-    let child = |label: &str, parameters: String| OwnedTestEntity {
-        entity_type: 126,
-        form: 0,
-        label: label.into(),
-        status: "00010000",
-        parameters,
+    let child = |label: &str, parameters: String| {
+        OwnedTestEntity::new(126, 0, label, "00010000", parameters)
     };
     let entities = [
         child(
@@ -106,20 +102,9 @@ fn decode_reports_a_composite_whose_elevation_exceeds_the_blend_limit() {
                 [64.0 + f64::from(index) / 1024.0, 0.0]
             }),
         ),
-        OwnedTestEntity {
-            entity_type: 102,
-            form: 0,
-            label: "COMPOSIT".into(),
-            status: "00000000",
-            parameters: "102,2,1,3;".into(),
-        },
+        OwnedTestEntity::new(102, 0, "COMPOSIT", "00000000", "102,2,1,3;"),
     ];
-    let result = crate::IgesCodec
-        .decode(
-            &mut std::io::Cursor::new(owned_test_file(&entities)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file(&entities));
 
     assert!(
         result

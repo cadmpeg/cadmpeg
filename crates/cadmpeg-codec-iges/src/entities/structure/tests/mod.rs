@@ -264,9 +264,7 @@ fn decode_distinguishes_all_external_reference_forms_without_resolution() {
         .notes
         .iter()
         .any(|note| note == "external_references=5"));
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let references =
         &result.ir().native.namespace_any("iges").unwrap().arenas()["external_references"];
     assert_eq!(references.len(), 5);
@@ -335,29 +333,15 @@ fn decode_preserves_group_order_and_back_pointer_policy() {
 #[test]
 fn decode_reports_an_unresolvable_required_trailing_back_pointer() {
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 402,
-            form: 1,
-            label: "GROUP".into(),
-            status: "00000200",
-            parameters: "402,1,3;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "MEMBER".into(),
-            status: "00000000",
-            parameters: "116,0,0,0,0,1,99,0;".into(),
-        },
+        OwnedTestEntity::new(402, 1, "GROUP", "00000200", "402,1,3;"),
+        OwnedTestEntity::new(116, 0, "MEMBER", "00000000", "116,0,0,0,0,1,99,0;"),
     ]);
     let pointer_offset = bytes
         .windows(6)
         .position(|window| window == b",1,99,")
         .unwrap()
         + 3;
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let native = result.ir().native.namespace_any("iges").unwrap();
     let member = native.arenas()["entities"]
         .iter()
@@ -389,20 +373,8 @@ fn decode_reports_an_unresolvable_required_trailing_back_pointer() {
 #[test]
 fn strict_decode_refuses_an_unresolved_pointer_loss() {
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 402,
-            form: 1,
-            label: "GROUP".into(),
-            status: "00000200",
-            parameters: "402,1,3;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "MEMBER".into(),
-            status: "00000000",
-            parameters: "116,0,0,0,0,1,99,0;".into(),
-        },
+        OwnedTestEntity::new(402, 1, "GROUP", "00000200", "402,1,3;"),
+        OwnedTestEntity::new(116, 0, "MEMBER", "00000000", "116,0,0,0,0,1,99,0;"),
     ]);
     let mut options = DecodeOptions::default();
     options.strictness.pinned = true;
@@ -417,20 +389,8 @@ fn strict_decode_refuses_an_unresolved_pointer_loss() {
 #[test]
 fn decode_reports_an_ambiguous_required_trailing_back_pointer_boundary() {
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 402,
-            form: 1,
-            label: "GROUP".into(),
-            status: "00000200",
-            parameters: "402,1,3;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 999,
-            form: 0,
-            label: "MEMBER".into(),
-            status: "00000000",
-            parameters: "999,0,0,0,0,1,0,2,7,9;".into(),
-        },
+        OwnedTestEntity::new(402, 1, "GROUP", "00000200", "402,1,3;"),
+        OwnedTestEntity::new(999, 0, "MEMBER", "00000000", "999,0,0,0,0,1,0,2,7,9;"),
     ]);
     let result = decode(bytes);
 
@@ -457,12 +417,7 @@ fn decode_reports_an_ambiguous_required_trailing_back_pointer_boundary() {
 
 #[test]
 fn decode_types_all_attribute_table_definition_forms() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(attribute_definition_forms_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(attribute_definition_forms_file());
     let definitions =
         &result.ir().native.namespace_any("iges").unwrap().arenas()["attribute_table_definitions"];
     assert_eq!(definitions.len(), 3);
@@ -500,21 +455,16 @@ fn type322_attribute_list_value_follows_the_declared_dialect() {
     let global_v5 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
 
     for (global, expected_version) in [(&global_v4[..], "4.0"), (&global_v5[..], "5.0")] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(owned_test_file_with_global(
-                    &[OwnedTestEntity {
-                        entity_type: 322,
-                        form: 0,
-                        label: "ATTRDEF".into(),
-                        status: "00000000",
-                        parameters: "322,4HMETA,5,1,10,1,1;".into(),
-                    }],
-                    global,
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(owned_test_file_with_global(
+            &[OwnedTestEntity::new(
+                322,
+                0,
+                "ATTRDEF",
+                "00000000",
+                "322,4HMETA,5,1,10,1,1;",
+            )],
+            global,
+        ));
         assert_eq!(
             result.report().dialects().unwrap().primary().declared()["effective_version"],
             expected_version
@@ -545,21 +495,12 @@ fn type322_accepts_no_value_and_not_used_data_types() {
     let parameters = "322,3HROW,0,2,10,0,1,,11,5,1,,;";
 
     for global in [&global_v4[..], &global_v5[..]] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(owned_test_file_with_global(
-                    &[OwnedTestEntity {
-                        entity_type: 322,
-                        form: 1,
-                        label: "ATTRROW".into(),
-                        status: "00000200",
-                        parameters: parameters.into(),
-                    }],
-                    global,
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(owned_test_file_with_global(
+            &[OwnedTestEntity::new(
+                322, 1, "ATTRROW", "00000200", parameters,
+            )],
+            global,
+        ));
         let definition = &result.ir().native.namespace_any("iges").unwrap().arenas()
             ["attribute_table_definitions"][0];
         assert_eq!(
@@ -680,12 +621,7 @@ fn decode_ignores_nonnegative_attribute_instance_structure_values() {
 
 #[test]
 fn decode_validates_structure_targets_by_source_entity() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(structure_target_rules_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(structure_target_rules_file());
     let entities = &result.ir().native.namespace_any("iges").unwrap().arenas()["entities"];
     let reference = |sequence: u32| {
         let entity = entities
@@ -773,12 +709,7 @@ fn decode_links_product_names_and_reference_designators_to_owners() {
 
 #[test]
 fn decode_types_scalar_and_string_property_forms() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(scalar_property_forms_file()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(scalar_property_forms_file());
     let properties = &result.ir().native.namespace_any("iges").unwrap().arenas()["properties"];
     assert_eq!(properties.len(), 15);
     assert!(properties
@@ -843,21 +774,16 @@ fn decode_types_scalar_and_string_property_forms() {
 #[test]
 fn decode_admits_v4_region_fill_property() {
     const GLOBAL_V4: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file_with_global(
-                &[OwnedTestEntity {
-                    entity_type: 406,
-                    form: 4,
-                    label: "REGFILL".into(),
-                    status: "00000000",
-                    parameters: "406,2,1,0;".into(),
-                }],
-                GLOBAL_V4,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file_with_global(
+        &[OwnedTestEntity::new(
+            406,
+            4,
+            "REGFILL",
+            "00000000",
+            "406,2,1,0;",
+        )],
+        GLOBAL_V4,
+    ));
     let property = &result.ir().native.namespace_any("iges").unwrap().arenas()["properties"][0];
     assert_eq!(property.fields().unwrap()["form"], 4);
     assert_eq!(property.fields().unwrap()["property_kind"], "region_fill");
@@ -916,11 +842,7 @@ fn decode_accepts_equal_drilled_hole_layer_range() {
 
 #[test]
 fn decode_types_grid_group_and_lep_property_forms() {
-    let decode = |bytes| {
-        IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap()
-    };
+    let decode = |bytes| decode(bytes);
     let grid = decode(grid_property_file());
     let property = &grid.ir().native.namespace_any("iges").unwrap().arenas()["properties"][0];
     assert_eq!(
@@ -1014,11 +936,7 @@ fn decode_types_tabular_and_generic_data_properties() {
 
 #[test]
 fn decode_types_dimension_drawing_text_and_closure_properties() {
-    let decode = |bytes| {
-        IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap()
-    };
+    let decode = |bytes| decode(bytes);
     let dimensions = decode(dimension_property_forms_file());
     let properties = &dimensions
         .ir()
@@ -1164,45 +1082,19 @@ fn decode_types_dimension_drawing_text_and_closure_properties() {
 #[test]
 fn decode_preserves_property_defaults_without_coercing_non_boolean_flags() {
     let bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 406,
-            form: 20,
-            label: "HILITE".into(),
-            status: "00000000",
-            parameters: "406,1,2;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 406,
-            form: 21,
-            label: "PICK".into(),
-            status: "00000000",
-            parameters: "406,1,-1;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 406,
-            form: 22,
-            label: "GRID".into(),
-            status: "00000000",
-            parameters: "406,9,2,2,2,0,0,1,1,1,1;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 406,
-            form: 29,
-            label: "TOL".into(),
-            status: "00000000",
-            parameters: "406,8,0,2,2,0.1,-0.1,2,0,3;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 406,
-            form: 30,
-            label: "DISPLAY".into(),
-            status: "00000000",
-            parameters: "406,14,2,1,,3HDIA,0,,1,0,0,0,12.5,1,1,1,1;".into(),
-        },
+        OwnedTestEntity::new(406, 20, "HILITE", "00000000", "406,1,2;"),
+        OwnedTestEntity::new(406, 21, "PICK", "00000000", "406,1,-1;"),
+        OwnedTestEntity::new(406, 22, "GRID", "00000000", "406,9,2,2,2,0,0,1,1,1,1;"),
+        OwnedTestEntity::new(406, 29, "TOL", "00000000", "406,8,0,2,2,0.1,-0.1,2,0,3;"),
+        OwnedTestEntity::new(
+            406,
+            30,
+            "DISPLAY",
+            "00000000",
+            "406,14,2,1,,3HDIA,0,,1,0,0,0,12.5,1,1,1,1;",
+        ),
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let properties = &result.ir().native.namespace_any("iges").unwrap().arenas()["properties"];
     let property = |form| {
         properties
@@ -1359,14 +1251,9 @@ fn decode_preserves_external_logical_reference_index_in_v4_and_v5_profiles() {
 fn positive_plane_child_does_not_make_the_parent_partial() {
     let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
     for children in ["402,1,1,1,3;", "402,1,2,1,3,99;", "402,1,2,1,3,XX;"] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(positive_plane_single_parent_file_with_children(
-                    global, children,
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(positive_plane_single_parent_file_with_children(
+            global, children,
+        ));
         let parent = result
             .ir()
             .geometry
@@ -1389,12 +1276,7 @@ fn decode_projects_legacy_single_parent_plane_holes_in_v4_and_v5_profiles() {
     let global_v4 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
     let global_v5 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
     for (version, global) in [("4.0", &global_v4[..]), ("5.0", &global_v5[..])] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(legacy_perforated_plane_file(global)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(legacy_perforated_plane_file(global));
         assert_eq!(
             result.ir().geometry.faces.len(),
             1,
@@ -1485,9 +1367,7 @@ fn legacy_face_with_a_lost_hole(
     lost_slot: usize,
     cause: Cause,
 ) -> (Vec<LoopBoundaryRole>, String) {
-    let result = IgesCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(file);
     let stem = crate::ids::Stem::word_directory(crate::ids::Word::LegacySingleParent, 9_u32);
     let relation = crate::ids::face(&stem);
     let lost = crate::ids::r#loop(&stem.slot(lost_slot));
@@ -1619,9 +1499,7 @@ fn a_legacy_child_without_its_back_pointer_gives_up_only_its_slot() {
 fn a_legacy_hole_the_face_does_not_state_names_its_relation() {
     let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
     let file = legacy_independent_hole_single_parent_file(global);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(file);
     let notes = result
         .report()
         .losses

@@ -11,7 +11,7 @@ use crate::IgesVersion;
 use cadmpeg_core::dialect::Admission;
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::report::export::{FidelityResolution, WritePath};
 use std::fmt::Write as _;
 use std::io::Cursor;
@@ -51,9 +51,7 @@ fn compressed_sparse_directory_shares_unchanged_field_values() {
 fn compressed_optional_global_suffix_recovers_the_same_points_as_fixed_ascii() {
     let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,9999Hbad;";
     let compressed = compressed_points_file_with_global(global);
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(compressed), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode(compressed);
     assert_eq!(decoded.ir().geometry.points.len(), 2);
     assert!(decoded
         .report()
@@ -170,9 +168,7 @@ fn a_compressed_quarantine_part_lies_in_the_fixed_card_image() {
     let mut source = source;
     source[second..second + 3].copy_from_slice(b"110");
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(source);
 
     let bytes = crate::test_support::given_up_part_bytes(&result, ("parameter-data", 3));
     assert_eq!(bytes.len(), 80);
@@ -232,11 +228,7 @@ fn compressed_ascii_derives_fixed_cards_and_inherits_directory_fields() {
     assert_eq!(lines[directory_start + 4][64..72], *b"       1");
     assert_eq!(lines[directory_start + 5][64..72], *b"       3");
 
-    let result = EditableDecodeResult::from(
-        IgesCodec
-            .decode(&mut Cursor::new(source.clone()), &DecodeOptions::default())
-            .unwrap(),
-    );
+    let result = EditableDecodeResult::from(decode(source.clone()));
     assert_eq!(result.ir().geometry.points.len(), 2);
     assert_eq!(
         result.ir().source.as_ref().unwrap().attributes["representation"],
@@ -302,11 +294,7 @@ fn compressed_ascii_derives_fixed_cards_and_inherits_directory_fields() {
 #[test]
 fn compressed_ascii_replays_its_own_bytes_under_an_inherit_request() {
     let source = compressed_points_file();
-    let result = EditableDecodeResult::from(
-        IgesCodec
-            .decode(&mut Cursor::new(source.clone()), &DecodeOptions::default())
-            .unwrap(),
-    );
+    let result = EditableDecodeResult::from(decode(source.clone()));
     let plan = IgesCodec
         .plan(EncodeInput::new(
             result.ir(),
@@ -393,12 +381,7 @@ fn compressed_ascii_preserves_v4_and_v5_0_profiles() {
         ),
     ];
     for (version, global) in globals {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(compressed_points_file_with_global(global)),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(compressed_points_file_with_global(global));
         assert_eq!(result.ir().geometry.points.len(), 2, "{version}");
         assert_eq!(
             result.report().dialects().unwrap().primary().declared()["effective_version"],
@@ -426,9 +409,7 @@ fn compressed_ascii_accepts_non_default_delimiters() {
         b'|',
         b'!',
     );
-    let result = IgesCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(source);
     assert_eq!(result.ir().geometry.points.len(), 2);
     assert_eq!(
         result.ir().source.as_ref().unwrap().attributes["parameter_delimiter"],
@@ -512,9 +493,7 @@ fn compressed_reserved_fields_use_fixed_directory_right_justification() {
     .unwrap()
     .replace("@16_@17_", "@16_LEFT@17_RIGHT");
     let normalized = normalize(source.as_bytes()).unwrap();
-    let result = IgesCodec
-        .decode(&mut Cursor::new(normalized), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(normalized);
     let native = result.ir().native.namespace_any("iges").unwrap();
     assert_eq!(
         native.arenas()["entities"][0].fields().unwrap()["reserved"],
@@ -554,9 +533,7 @@ fn a_repeated_directory_sequence_keeps_its_first_record() {
             span: second_end..second_end + copy.len() - 2,
         }]
     );
-    let result = IgesCodec
-        .decode(&mut Cursor::new(repeated), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(repeated);
     assert_eq!(result.ir().geometry.points.len(), 2);
     // The copy breaks the format, so its one loss is the part's
     // `record.unreadable`, whose text names the restated sequence and span.
