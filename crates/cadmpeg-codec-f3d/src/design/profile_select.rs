@@ -635,6 +635,9 @@ fn bind_one_extrude_profile_selection_indexed(
         let mut planar_source = None;
         // Whether the stored rings contradict the regions of the transition.
         let mut transition_refused = false;
+        // Whether the profile has the regions of the transition and a loss that
+        // says so.
+        let mut transition_assumed = false;
         let edit_result = (|| -> Result<(), CodecError> {
             'feature_edit: {
                 unresolved_profile_group = scope
@@ -1318,16 +1321,17 @@ fn bind_one_extrude_profile_selection_indexed(
                             _ if use_merged => Checked::Agrees,
                             _ => Checked::Refused,
                         };
+                        let lost = absent_curves.map_or_else(String::new, |absent| {
+                            format!(
+                                " Its Sketch does not hold the stored curves {:?}.",
+                                absent.identities
+                            )
+                        });
                         let shown = match checked {
                             Checked::Agrees => Some(merged),
                             Checked::Assumed(assumed) => {
                                 *inferred = true;
-                                let lost = absent_curves.map_or_else(String::new, |absent| {
-                                    format!(
-                                        " Its Sketch does not hold the stored curves {:?}.",
-                                        absent.identities
-                                    )
-                                });
+                                transition_assumed = true;
                                 losses.push(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(format!(
                                     "Feature {feature_id} takes its profile from the regions that its stored transition shows; no stored ring contradicts them, and not every stored ring closes with its stored pieces.{lost}"
                                 )));
@@ -1335,8 +1339,9 @@ fn bind_one_extrude_profile_selection_indexed(
                             }
                             Checked::Unread => {
                                 *inferred = true;
+                                transition_assumed = true;
                                 losses.push(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(format!(
-                                    "Feature {feature_id} takes its profile from the regions that its stored transition shows; the reading of its stored rings reached a work cap, so they are not compared."
+                                    "Feature {feature_id} takes its profile from the regions that its stored transition shows; the reading of its stored rings reached a work cap, so they are not compared.{lost}"
                                 )));
                                 Some(merged)
                             }
@@ -1544,7 +1549,9 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
         let needs_cap = match (&*profile, planar_source) {
-            (ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }), Some(sketch)) => {
+            (ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }), Some(sketch))
+                if !transition_assumed =>
+            {
                 regions.iter().any(|region| match region {
                     crate::design::profiles::SketchProfileRegion::Trimmed {
                         outer_boundary,
@@ -1689,7 +1696,7 @@ fn bind_one_extrude_profile_selection_indexed(
             (transition_refused
                 && matches!(&*profile, ProfileRef::Planar(PlanarProfileRef::Native(_))))
             .then(|| {
-                "its stored rings do not close, and its stored transition shows another area"
+                "its stored rings do not close, and the regions of its stored transition contradict them or cannot be compared with them"
                     .to_owned()
             })
         }) {

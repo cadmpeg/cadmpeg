@@ -36,7 +36,8 @@ pub(super) enum Checked {
     Assumed(PlanarProfileRef),
     /// Every ring closes, and the rings state these regions.
     Stored(PlanarProfileRef),
-    /// The regions contradict the rings, and not every ring closes.
+    /// The regions contradict the rings or cannot be compared with them, and
+    /// not every ring closes.
     Refused,
     /// The reading of the rings reached a work cap.
     Unread,
@@ -552,8 +553,10 @@ fn compare(
     };
     let mut lacking = Vec::new();
     for region in &stored.closed {
-        if covers(&regions, region, sketch, resolution)? == Some(false) {
-            lacking.push(region.clone());
+        match covers(&regions, region, sketch, resolution)? {
+            Some(true) => {}
+            Some(false) => lacking.push(region.clone()),
+            None => return Ok(Checked::Refused),
         }
     }
     // A region inside a stored part that the regions lack divides that part.
@@ -855,7 +858,7 @@ fn adds_no_outline(
 
 /// Whether `regions` have a held exterior curve around them, and each one has
 /// the area on the side that its stored ring leaves out. The area is left of an
-/// exterior ring. A boundary that cannot be evaluated shows no side.
+/// exterior ring. `false` when a region with such a curve cannot be measured.
 fn lies_on_other_sides(
     regions: &[SketchProfileRegion],
     stored: &Stored,
@@ -864,14 +867,19 @@ fn lies_on_other_sides(
 ) -> Result<bool, CodecError> {
     let mut other = false;
     for region in regions {
+        let has_side = region_curves(region, sketch)
+            .is_some_and(|curves| curves.iter().any(|curve| stored.sides.contains_key(*curve)));
+        if !has_side {
+            continue;
+        }
         let Some((boundary, polygons)) =
             boundary_rings(region, sketch, resolution).zip(polygons(region, sketch, resolution)?)
         else {
-            continue;
+            return Ok(false);
         };
         for (position, (ring, polygon)) in boundary.iter().zip(&polygons).enumerate() {
             let Some(area) = polygon_area_twice(polygon) else {
-                continue;
+                return Ok(false);
             };
             let left = (area.get() > 0.0) == (position == 0);
             for use_ in ring {
