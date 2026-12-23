@@ -524,7 +524,9 @@ fn a_position_that_no_item_captures_keeps_the_current_pose_and_the_loss() {
 
     // The last entry of the placed occurrence states 4 mm.
     let pending = posed_at(evaluated(&items), Some(outer), 9.0, None);
-    pending.assert_poses(&[("a", None), ("joint", None), ("b", None), ("c", None)]);
+    pending.assert_poses(&[("a", None), ("joint", None), ("b", None)]);
+    // The item of the current state has no evaluation.
+    assert!(pending.evaluations.iter().all(|found| found.of != after("c")));
     assert_unproven(&pending.unproven, DIFFERS);
     // The occurrence inside it moves with it, or alone.
     assert_unproven(&unproven(Some(outer), 9.0, Some((inner, 5.0))), DIFFERS);
