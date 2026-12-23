@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use crate::test_support::container::{make_block, outer_header};
+use crate::metadata::tests::appended;
+use crate::test_support::container::outer_header;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 
 fn xml(records: &str) -> String {
@@ -10,27 +11,7 @@ fn xml(records: &str) -> String {
 }
 
 fn facts(members: &[(&str, &[u8])]) -> (Vec<SourceAttribute>, Annotations, Vec<LossNote>) {
-    let mut bytes = outer_header();
-    for (name, payload) in members {
-        bytes.extend(make_block(0x43, name, payload));
-    }
-    let arena = DecodeArena::new();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
-    let scan = crate::container::scan(&ctx, root).unwrap();
-    let (mut out, mut notes, mut losses) = (Vec::new(), Annotations::default(), Vec::new());
-    let mut given_up = Vec::new();
-    append(
-        &ctx,
-        &scan,
-        &mut out,
-        &mut notes,
-        &mut losses,
-        &mut given_up,
-    )
-    .unwrap();
-    losses.extend(given_up.iter().map(GivenUpPart::loss));
-    (out, notes, losses)
+    appended(members, append)
 }
 
 const RECORD: &str = r#"<property name="Designer" pid="3" IsEquation="False"><v:lpstr>Merlin</v:lpstr><FPVals><v:lpstr>unproved cached value</v:lpstr></FPVals></property><propertyNameDictionaryElement name="Designer" pid="3"/>"#;

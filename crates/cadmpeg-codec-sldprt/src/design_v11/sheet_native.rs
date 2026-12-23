@@ -148,41 +148,21 @@ fn state(operation: &mut FeatureOperation, kind: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use crate::test_support::history::bare_feature;
+    use crate::test_support::history::history;
 
     use super::{kind_of, state};
-    use crate::records::{Feature as Record, FeatureHistory};
+    use crate::records::Feature as Record;
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
 
     fn record(id: u32, kind: &str, class: Option<&str>) -> Record {
         Record {
-            id: format!("sldprt:history:feature#{id}"),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: None,
             ordinal: id,
             name: format!("Name{id}"),
             kind: kind.into(),
             input_class: class.map(str::to_owned),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }
-    }
-
-    fn history(features: Vec<Record>) -> FeatureHistory {
-        FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features,
+            ..bare_feature(&format!("sldprt:history:feature#{id}"))
         }
     }
 

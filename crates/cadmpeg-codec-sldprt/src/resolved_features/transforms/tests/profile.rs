@@ -29,6 +29,8 @@ use crate::resolved_features::relation_loci::relation_operand_marker;
 use crate::resolved_features::selections::input_owned_edge_selections;
 use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
 use crate::resolved_features::LEGACY_SKETCH_MARKER;
+use crate::test_support::datums::component_record;
+use crate::test_support::history::bare_lane;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -160,19 +162,8 @@ fn a_sketch_without_a_plane_record_after_a_plane_object_lies_on_that_plane() {
         line
     };
     let lanes = vec![FeatureInputLane {
-        id: LANE.into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
         names: vec![name(0, 0, "Plane1", 5), name(1, 300, "Sketch1", 7)],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: vec![
             lane_marker("corner-0", 0, 400, [0.010, 0.011]),
             lane_marker("corner-1", 1, 401, [0.020, 0.010]),
@@ -181,6 +172,7 @@ fn a_sketch_without_a_plane_record_after_a_plane_object_lies_on_that_plane() {
             side("side-1", 4, 404, "corner-1", "corner-2"),
             side("side-2", 5, 405, "corner-2", "corner-0"),
         ],
+        ..bare_lane(LANE)
     }];
     let mut sketches = Vec::new();
     let mut entities = Vec::new();
@@ -597,10 +589,7 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
     payload[axis + 74..axis + 76].copy_from_slice(&2u16.to_le_bytes());
     payload[axis + 84..axis + 89].copy_from_slice(LEGACY_SKETCH_MARKER);
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
         names: vec![
             FeatureInputName {
                 id: "plane-name".into(),
@@ -619,20 +608,13 @@ fn marker_backed_sketch_projects_endpoint_backed_lines_and_minor_arcs() {
                 object_id: ObjectId::from_value(7),
             },
         ],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: vec![point, curve, endpoint, arc, arc_start, arc_end, arc_center]
             .into_iter()
             .chain(triangle_points)
             .chain(triangle)
             .chain([display_handle])
             .collect(),
+        ..bare_lane("lane")
     };
     let mut sketches = Vec::new();
     let mut entities = Vec::new();
@@ -879,20 +861,9 @@ fn marker_backed_sketch_preserves_geometry_when_placement_is_unresolved() {
         repeats: None,
     }];
     let lanes = vec![FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: vec![0].into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: vec![marker("point", Some([0.001, 0.002]))],
+        ..bare_lane("lane")
     }];
     let mut sketches = Vec::new();
     let mut entities = Vec::new();
@@ -1100,20 +1071,9 @@ fn unowned_radial_records_do_not_override_complete_diameter_circles() {
     native_payload[72..80].copy_from_slice(&(-1.0f64).to_le_bytes());
     native_payload[80..84].copy_from_slice(&1u32.to_le_bytes());
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: native_payload.into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: vec![center, first, second],
+        ..bare_lane("lane")
     };
     let carrier = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#carrier").unwrap(),
@@ -1288,26 +1248,6 @@ fn front_plane_record(feature: u32) -> Vec<u8> {
     record
 }
 
-/// A component frame record whose plane has normal `-Y` through
-/// `(0, 0, -31)` mm.
-fn component_frame_record() -> Vec<u8> {
-    let mut record = vec![0; 138];
-    record[..4].copy_from_slice(&89u32.to_le_bytes());
-    record[14] = 1;
-    for (index, value) in [
-        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, -0.031, 1.0,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let offset = 15 + index * 8;
-        record[offset..offset + 8].copy_from_slice(&f64::to_le_bytes(value));
-    }
-    record[122..126].copy_from_slice(&4u32.to_le_bytes());
-    record[126..130].copy_from_slice(&[0xff; 4]);
-    record
-}
-
 /// The origin and normal of the configuration-object sketch of `Sketch1`.
 /// The main lane places the sketch on a plane with origin `(0, 31, 0)` mm
 /// and normal `+Y`. The configuration lane holds a Front plane record and,
@@ -1381,23 +1321,15 @@ fn configuration_object_sketch_frame(config_named: bool) -> (Point3, Vector3) {
         object_id: ObjectId::from_value(object),
     };
     let lane = |id: &str, payload: Vec<u8>, names, sketch_entities| FeatureInputLane {
-        id: id.into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
         names,
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities,
+        ..bare_lane(id)
     };
     let mut main_payload = vec![0; 100];
-    main_payload.extend(component_frame_record());
+    main_payload.extend(component_record([
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, -0.031,
+    ]));
     main_payload.resize(400, 0);
     let main = lane(
         MAIN,

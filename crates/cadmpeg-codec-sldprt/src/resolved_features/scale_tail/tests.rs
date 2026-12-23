@@ -192,7 +192,8 @@ fn duplicate_walked_names_drop_factors_without_tail_recovery() {
 
 #[test]
 fn scale_factors_require_one_history_feature_of_the_name() {
-    use crate::test_support::datums::{history, plane_record};
+    use crate::test_support::datums::plane_record;
+    use crate::test_support::history::history;
     for duplicate in [false, true] {
         let mut scale = plane_record("Scale1", 1, 0, None);
         scale.input_class = Some("moScale_c".into());
@@ -890,7 +891,8 @@ fn an_identity_of_all_ones_charges_a_loss() {
 
 #[test]
 fn stored_body_identities_are_written_to_the_history_feature() {
-    use crate::test_support::datums::{history, plane_record};
+    use crate::test_support::datums::plane_record;
+    use crate::test_support::history::history;
     let mut interval = laid_out();
     interval.identity_head(0x802d, 0x802b, 101);
     interval.identity_head(0x8045, 0x802b, 102);

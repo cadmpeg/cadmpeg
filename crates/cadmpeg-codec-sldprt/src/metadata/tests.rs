@@ -16,22 +16,7 @@ use crate::SldprtCodec;
 #[test]
 fn metadata_from_nameless_block_keeps_annotation_owner() {
     let payload = br"<swSolidWorks><SW_UnitsLinear>1</SW_UnitsLinear></swSolidWorks>";
-    let mut source = outer_header();
-    source.extend(make_block(0x43, "", payload));
-    let scan = crate::test_support::container::scan(&source);
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
-    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
-    let attributes = super::attributes(
-        &ctx,
-        &scan,
-        None,
-        &mut annotations,
-        &mut Vec::new(),
-        &mut Vec::new(),
-    )
-    .unwrap();
+    let (attributes, annotations, _) = parsed_attributes("", payload);
 
     assert!(attributes
         .iter()
@@ -304,23 +289,86 @@ fn decode_extracts_document_envelope() {
     );
 }
 
-/// The metadata attributes a single `SWObjects` block holding `payload` yields.
-fn scanned_metadata(payload: &[u8]) -> Vec<cadmpeg_ir::attributes::SourceAttribute> {
+/// A reader that appends one part's attributes from a container scan.
+type Append = fn(
+    &DecodeContext<'_>,
+    &crate::container::ContainerScan<'_>,
+    &mut Vec<cadmpeg_ir::attributes::SourceAttribute>,
+    &mut cadmpeg_ir::annotations::Annotations,
+    &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    &mut Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
+) -> Result<(), cadmpeg_core::CodecError>;
+
+/// The attributes, annotations and losses that `append` reads from a part
+/// whose blocks are `members`, with each given-up part as a loss.
+pub(super) fn appended(
+    members: &[(&str, &[u8])],
+    append: Append,
+) -> (
+    Vec<cadmpeg_ir::attributes::SourceAttribute>,
+    cadmpeg_ir::annotations::Annotations,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
     let mut source = outer_header();
-    source.extend(make_block(0x43, "SWObjects", payload));
+    for (name, payload) in members {
+        source.extend(make_block(0x43, name, payload));
+    }
+    let arena = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
+    let scan = crate::container::scan(&ctx, root).unwrap();
+    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
+    let (mut attributes, mut losses, mut given_up) = (Vec::new(), Vec::new(), Vec::new());
+    append(
+        &ctx,
+        &scan,
+        &mut attributes,
+        &mut annotations,
+        &mut losses,
+        &mut given_up,
+    )
+    .unwrap();
+    losses.extend(
+        given_up
+            .iter()
+            .map(cadmpeg_ir::unknown::part::GivenUpPart::loss),
+    );
+    (attributes, annotations, losses)
+}
+
+/// The attributes, annotations and losses that a decode reads from a part
+/// whose one block is the member `name` holding `payload`.
+fn parsed_attributes(
+    name: &str,
+    payload: &[u8],
+) -> (
+    Vec<cadmpeg_ir::attributes::SourceAttribute>,
+    cadmpeg_ir::annotations::Annotations,
+    Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let mut source = outer_header();
+    source.extend(make_block(0x43, name, payload));
     let scan = crate::test_support::container::scan(&source);
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
-    super::attributes(
+    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
+    let mut losses = Vec::new();
+    let attributes = super::attributes(
         &ctx,
         &scan,
         None,
-        &mut cadmpeg_ir::annotations::Annotations::default(),
-        &mut Vec::new(),
+        &mut annotations,
+        &mut losses,
         &mut Vec::new(),
     )
-    .unwrap()
+    .unwrap();
+    (attributes, annotations, losses)
+}
+
+/// The metadata attributes a single `SWObjects` block holding `payload` yields.
+fn scanned_metadata(payload: &[u8]) -> Vec<cadmpeg_ir::attributes::SourceAttribute> {
+    parsed_attributes("SWObjects", payload).0
 }
 
 #[test]
@@ -546,22 +594,7 @@ fn unsupported_part_roots_report_loss_and_embedded_tokens_do_not_create_metadata
         ),
         (b"moPart_c\0\0\0\0\0\0\0\0\0\0\0\0\0".to_vec(), false),
     ] {
-        let mut source = outer_header();
-        source.extend(make_block(0x43, "AuthoredMetadata", &payload));
-        let scan = crate::test_support::container::scan(&source);
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
-        let mut losses = Vec::new();
-        let attributes = super::attributes(
-            &ctx,
-            &scan,
-            None,
-            &mut cadmpeg_ir::annotations::Annotations::default(),
-            &mut losses,
-            &mut Vec::new(),
-        )
-        .unwrap();
+        let (attributes, _, losses) = parsed_attributes("AuthoredMetadata", &payload);
         assert!(!attributes
             .iter()
             .any(|attribute| attribute.name == "part_record"));
@@ -703,23 +736,7 @@ fn embedded_or_truncated_manager_tokens_do_not_establish_an_mfc_root() {
         b"moConfigurationMgr_c".to_vec(),
         b"\xff\xff\x01\x00\x14\x00moConfigurationMgr".to_vec(),
     ] {
-        let mut source = outer_header();
-        source.extend(make_block(0x43, "Opaque", &payload));
-        let scan = crate::test_support::container::scan(&source);
-        let arena = DecodeArena::new();
-        let (ctx, _) =
-            DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
-        let mut annotations = cadmpeg_ir::annotations::Annotations::default();
-        let mut losses = Vec::new();
-        let attributes = super::attributes(
-            &ctx,
-            &scan,
-            None,
-            &mut annotations,
-            &mut losses,
-            &mut Vec::new(),
-        )
-        .unwrap();
+        let (attributes, _, losses) = parsed_attributes("Opaque", &payload);
         assert!(!attributes.iter().any(|a| a.name == "configuration_manager"));
         assert!(losses.is_empty());
     }

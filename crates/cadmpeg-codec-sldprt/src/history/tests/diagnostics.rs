@@ -1,26 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Keywords duplicate and inferred-state diagnostics.
 
-use crate::test_support::container::{make_block, outer_header};
-
 #[test]
 fn duplicate_ids_retain_spans_in_diagnostics() {
     let payload = br#"<Keywords Name="Part"><Extrusion Name="A" Type="BossExtrude" id="7"/><Extrusion Name="B" Type="CutExtrude" id="7"/></Keywords>"#;
-    let mut source = outer_header();
-    source.extend(make_block(0x43, "swXmlContents/KeyWords", payload));
-    let scan = crate::test_support::container::scan(&source);
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &source,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
-    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
-    let mut losses = Vec::new();
-    let histories =
-        crate::history::histories(&ctx, &scan, &mut annotations, &mut losses, &mut Vec::new())
-            .unwrap();
+    let (histories, _, _) = super::parsed_histories("swXmlContents/KeyWords", payload);
     assert_eq!(histories.len(), 1);
     let properties = &histories[0].properties;
     let ids = properties
@@ -46,21 +30,7 @@ fn duplicate_ids_retain_spans_in_diagnostics() {
 #[test]
 fn unresolved_dependencies_remain_on_the_native_record() {
     let payload = br#"<Keywords Name="Part"><Extrusion Name="Boss" Type="BossExtrude" id="9" Dependencies="7,8"/></Keywords>"#;
-    let mut source = outer_header();
-    source.extend(make_block(0x43, "swXmlContents/KeyWords", payload));
-    let scan = crate::test_support::container::scan(&source);
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &source,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
-    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
-    let mut losses = Vec::new();
-    let histories =
-        crate::history::histories(&ctx, &scan, &mut annotations, &mut losses, &mut Vec::new())
-            .unwrap();
+    let (histories, _, _) = super::parsed_histories("swXmlContents/KeyWords", payload);
     assert_eq!(histories[0].features[0].properties["Dependencies"], "7,8");
     assert_eq!(
         crate::history::project::incomplete_history_reference_features(&histories).unwrap(),
@@ -70,25 +40,7 @@ fn unresolved_dependencies_remain_on_the_native_record() {
 
 /// The histories that a decode reads from `payload`.
 fn histories_of(payload: &[u8]) -> Vec<crate::records::FeatureHistory> {
-    let mut source = outer_header();
-    source.extend(make_block(0x43, "swXmlContents/KeyWords", payload));
-    let scan = crate::test_support::container::scan(&source);
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &source,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
-    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
-    crate::history::histories(
-        &ctx,
-        &scan,
-        &mut annotations,
-        &mut Vec::new(),
-        &mut Vec::new(),
-    )
-    .unwrap()
+    super::parsed_histories("swXmlContents/KeyWords", payload).0
 }
 
 #[test]

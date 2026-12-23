@@ -631,42 +631,27 @@ mod tests {
     use crate::history::project::neutral_feature_id;
     use crate::records::{Feature as Record, FeatureHistory, FeatureSource};
     use crate::resolved_features::template_dimensions::TemplateDimensions;
+    use crate::test_support::history::bare_feature;
     use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::design::feature::{
         Feature, FeatureDefinition, FeatureOperation, OperationFamily,
     };
     use cadmpeg_ir::design::ids::FeatureId;
-    use std::collections::{BTreeMap, HashMap};
+    use std::collections::HashMap;
 
     fn record(id: u32, source: u32, kind: &str, class: Option<&str>) -> Record {
         Record {
-            id: format!("sldprt:history:feature#{id}"),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
             source_id: FeatureSource::try_from(source.to_string().as_str()).ok(),
             ordinal: id,
             name: format!("Name{id}"),
             kind: kind.into(),
             input_class: class.map(str::to_owned),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
+            ..bare_feature(&format!("sldprt:history:feature#{id}"))
         }
     }
 
     fn history(features: Vec<Record>) -> [FeatureHistory; 1] {
-        [FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features,
-        }]
+        [crate::test_support::history::history(features)]
     }
 
     fn id(record: u32) -> FeatureId {

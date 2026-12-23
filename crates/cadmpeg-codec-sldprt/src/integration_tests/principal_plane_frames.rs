@@ -6,7 +6,9 @@ use crate::records::FeatureInputLane;
 use crate::resolved_features::curves::lane_sketch_plane_frames;
 use crate::resolved_features::datums::{Plane, PlaneFace, PlaneFaceIdentity};
 use crate::resolved_features::holes::coplanar_plane_frames;
-use crate::test_support::datums::{frame, history, placed, plane_record};
+use crate::test_support::datums::{frame, placed, plane_record};
+use crate::test_support::history::bare_lane;
+use crate::test_support::history::history;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 fn front_offset_pair(distance: f64) {
@@ -15,20 +17,7 @@ fn front_offset_pair(distance: f64) {
     let offset = plane_record("sldprt:history:feature#0:offset", 7, 1, Some(&d1));
     let histories = [history(vec![principal, offset])];
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     };
     for explicit_reference in [false, true] {
         let plane = Plane {
@@ -111,20 +100,7 @@ fn serialized_support_offset_preserves_model_frame_and_polarity() {
             }) if actual.get() == distance && feature == &nodes[2].id
         ));
         let lane = FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
-            native_payload: Vec::new().into(),
-            classes: Vec::new(),
-            names: Vec::new(),
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane("lane")
         };
         let frames = lane_sketch_plane_frames(&nodes, &histories, &lane);
         let result = frames

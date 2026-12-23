@@ -2,9 +2,11 @@
 //! The design configurations of a part (§5.11) and what a CADIR write of
 //! them keeps.
 
+use super::parameters::parameter_named;
 use super::*;
 use crate::design_read::parameters::ParameterValue as Stored;
 use crate::design_v11::configurations::definitions::Stated;
+use crate::test_support::history::with_history;
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
 use cadmpeg_ir::design::construction::{AxisValue, Construction};
@@ -14,7 +16,6 @@ use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, Revolve};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
-use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
@@ -225,20 +226,6 @@ fn a_dimension_another_configuration_stores_apart_is_an_override_of_it() {
 
     let read = round_trip(&ir);
     assert_eq!(read.design.configurations, ir.design.configurations);
-}
-
-fn parameter_named<'a>(ir: &'a CadIr, name: &str) -> &'a DesignParameter {
-    ir.design
-        .parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .map(cadmpeg_core::text::NonBlankString::as_str)
-                == Some(name)
-        })
-        .unwrap()
 }
 
 /// `Twin` stores the active configuration's radius, which differs from the

@@ -8,25 +8,19 @@ use cadmpeg_core::text::NonBlankString;
 
 use super::*;
 
+use crate::test_support::history::bare_feature;
+
 /// A feature of a history record: a tree node of the class
 /// `moDetailCabinet_c`, whose record lists no dimension.
 fn node(name: &str, source: &str, ordinal: u32) -> Feature {
     Feature {
-        id: format!("sldprt:history:feature#{name}"),
         parent: "sldprt:history:feature-history#1".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
         source_id: Some(crate::records::FeatureSource::try_from(source).expect("test source id")),
         ordinal,
         name: name.to_owned(),
         kind: "Annotations".into(),
         input_class: Some("moDetailCabinet_c".into()),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature(&format!("sldprt:history:feature#{name}"))
     }
 }
 

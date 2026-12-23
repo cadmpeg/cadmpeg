@@ -53,15 +53,11 @@ fn bodies_with_two_stored_resolutions_state_the_larger() {
     assert!((angular - MODELLER_ANGULAR_RADIANS).abs() <= COMPARISON_SLACK);
 }
 
-#[test]
-fn faces_without_a_body_node_state_the_modeller_default() {
-    let mut nodes = XtNodes::new();
-    nodes
-        .region(902, 900, 901, (1, 1), b'S')
-        .shell(901, 900, 902, 10);
-    triangle_face(&mut nodes, &Triangle::at(10, [0.0; 3]), 901);
-    let body = nodes.stream_body();
-    let (bodies, linear, angular) = tolerances(&body);
+/// Asserts that the one body of the part `body` states the modeller default
+/// tolerances, and that its one loss of `code` names that body.
+#[track_caller]
+fn assert_modeller_default_with_loss(body: &[u8], code: SldprtLossCode) {
+    let (bodies, linear, angular) = tolerances(body);
     assert_eq!(bodies, 1);
     assert!(
         (linear - MODELLER_DEFAULT_LINEAR_MM).abs() <= COMPARISON_SLACK,
@@ -70,12 +66,12 @@ fn faces_without_a_body_node_state_the_modeller_default() {
     assert!((angular - MODELLER_ANGULAR_RADIANS).abs() <= COMPARISON_SLACK);
     let decoded = SldprtCodec
         .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
+            &mut Cursor::new(sldprt_with_body(body)),
             &DecodeOptions::default(),
         )
         .expect("synthetic part decodes");
-    let code = SldprtLossCode::BodyResolutionUnread.kind();
-    let unread = decoded
+    let code = code.kind();
+    let messages = decoded
         .report()
         .losses
         .iter()
@@ -84,41 +80,27 @@ fn faces_without_a_body_node_state_the_modeller_default() {
         .collect::<Vec<_>>();
     let held = decoded.ir().geometry.bodies[0].id.as_str();
     assert!(
-        matches!(unread.as_slice(), [message] if message.contains(held)),
-        "{unread:?}"
+        matches!(messages.as_slice(), [message] if message.contains(held)),
+        "{messages:?}"
     );
+}
+
+#[test]
+fn faces_without_a_body_node_state_the_modeller_default() {
+    let mut nodes = XtNodes::new();
+    nodes
+        .region(902, 900, 901, (1, 1), b'S')
+        .shell(901, 900, 902, 10);
+    triangle_face(&mut nodes, &Triangle::at(10, [0.0; 3]), 901);
+    let body = nodes.stream_body();
+    assert_modeller_default_with_loss(&body, SldprtLossCode::BodyResolutionUnread);
 }
 
 #[test]
 fn a_negative_stored_resolution_is_not_a_tolerance() {
     let body =
         triangle_sheet(&[owned_triangle_with_resolution(0, 700, 0.0, -1.0e-6)]).stream_body();
-    let (bodies, linear, angular) = tolerances(&body);
-    assert_eq!(bodies, 1);
-    assert!(
-        (linear - MODELLER_DEFAULT_LINEAR_MM).abs() <= COMPARISON_SLACK,
-        "{linear}"
-    );
-    assert!((angular - MODELLER_ANGULAR_RADIANS).abs() <= COMPARISON_SLACK);
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&body)),
-            &DecodeOptions::default(),
-        )
-        .expect("synthetic part decodes");
-    let code = SldprtLossCode::BodyResolutionInvalid.kind();
-    let invalid = decoded
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == code)
-        .map(|loss| loss.message.as_str())
-        .collect::<Vec<_>>();
-    let body = decoded.ir().geometry.bodies[0].id.as_str();
-    assert!(
-        matches!(invalid.as_slice(), [message] if message.contains(body)),
-        "{invalid:?}"
-    );
+    assert_modeller_default_with_loss(&body, SldprtLossCode::BodyResolutionInvalid);
 }
 
 /// The losses of a write of `ir` without a source, and the linear tolerance

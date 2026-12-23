@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::loss::SldprtLossCode;
+use crate::test_support::history::with_history;
 
 /// The losses of a part whose configuration `Long` has no partition, with
 /// `swConfigurationNeedsUpdate` set to `needs_update`.

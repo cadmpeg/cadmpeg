@@ -41,3 +41,13 @@ mod profile_roster_92;
 mod profile_roster_96;
 mod profile_zero_tail;
 mod terminals;
+
+/// A zeroed payload of `len` bytes that opens one curve record: `marker`, the
+/// open reference words at +5 and the -1.0 real at +13.
+fn curve_record(marker: &[u8], len: usize) -> Vec<u8> {
+    let mut payload = vec![0; len];
+    payload[..marker.len()].copy_from_slice(marker);
+    payload[5..13].fill(0xff);
+    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    payload
+}

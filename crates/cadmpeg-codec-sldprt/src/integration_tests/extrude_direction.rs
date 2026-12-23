@@ -170,11 +170,7 @@ fn caps_along_the_normal_override_a_decoded_reversal() {
         let (bytes, anchor) = lane_flagged(Some(side), None);
         let decoded = decode(bytes);
         let (feature, direction, _) = extrusion_state(decoded.ir(), anchor);
-        let expected = if side > 0.0 {
-            Some(normal(false))
-        } else {
-            Some(normal(true))
-        };
+        let expected = Some(normal(side < 0.0));
         assert_eq!(direction, expected, "side={side}");
         assert_eq!(feature.name.as_deref(), Some("Extrude"));
         let losses = losses(&decoded);
@@ -701,32 +697,32 @@ fn an_inactive_configuration_reversal_follows_the_active_solid() {
     for side in [1.0, -1.0] {
         let (bytes, anchor) = lane_flagged(Some(side), Some(0));
         let decoded = decode(bytes);
-        let expected = if side > 0.0 {
-            Some(normal(false))
-        } else {
-            Some(normal(true))
-        };
+        let expected = Some(normal(side < 0.0));
         let (_, direction, _) = extrusion_state(decoded.ir(), anchor);
         assert_eq!(direction, expected, "side={side}");
         assert_eq!(alternate_direction(decoded.ir()), expected, "side={side}");
-        let decode_losses = losses(&decoded);
-        let contradicted = messages(
-            &decode_losses,
-            SldprtLossCode::FeatureExtrudeReversalContradicted,
-        );
-        assert_eq!(
-            contradicted.len(),
-            usize::from(side > 0.0),
-            "{decode_losses:?}"
-        );
-        assert!(
-            !has(
-                &decode_losses,
-                SldprtLossCode::FeatureExtrudeReversalAssumed
-            ),
-            "side={side}: {decode_losses:?}"
-        );
+        assert_only_contradiction_toward_the_normal(&decoded, side);
     }
+}
+
+/// Asserts that `decoded` charges one contradiction where the caps of `side`
+/// run along the normal, none where they do not, and no reversal assumption.
+#[track_caller]
+fn assert_only_contradiction_toward_the_normal(
+    decoded: &cadmpeg_ir::codec::DecodeResult,
+    side: f64,
+) {
+    let losses = losses(decoded);
+    let contradicted = messages(&losses, SldprtLossCode::FeatureExtrudeReversalContradicted);
+    assert_eq!(
+        contradicted.len(),
+        usize::from(side > 0.0),
+        "side={side}: {losses:?}"
+    );
+    assert!(
+        !has(&losses, SldprtLossCode::FeatureExtrudeReversalAssumed),
+        "side={side}: {losses:?}"
+    );
 }
 
 /// The direction of `Extrude` in the active configuration `Default`.
@@ -743,18 +739,11 @@ fn an_active_configuration_reversal_takes_the_active_solid_verdict() {
         let (bytes, anchor) = lane_flagged(Some(side), Some(1));
         let decoded = decode(bytes);
         let (_, direction, _) = extrusion_state(decoded.ir(), anchor);
-        let expected = if side > 0.0 {
-            Some(normal(false))
-        } else {
-            Some(normal(true))
-        };
+        let expected = Some(normal(side < 0.0));
         assert_eq!(direction, expected, "side={side}");
         assert_eq!(default_direction(decoded.ir()), expected, "side={side}");
         assert_eq!(alternate_direction(decoded.ir()), expected, "side={side}");
-        let losses = losses(&decoded);
-        let contradicted = messages(&losses, SldprtLossCode::FeatureExtrudeReversalContradicted);
-        assert_eq!(contradicted.len(), usize::from(side > 0.0), "{losses:?}");
-        assert!(!has(&losses, SldprtLossCode::FeatureExtrudeReversalAssumed));
+        assert_only_contradiction_toward_the_normal(&decoded, side);
     }
 }
 

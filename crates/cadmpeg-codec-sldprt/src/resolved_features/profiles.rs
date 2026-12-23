@@ -5230,6 +5230,8 @@ mod detached_legacy_sketch_tests {
         Feature, FeatureHistory, FeatureInputClass, FeatureInputRelationFamily,
         FeatureInputRelationInstance,
     };
+    use crate::test_support::history::bare_feature;
+    use crate::test_support::history::bare_lane;
     use cadmpeg_ir::design::ids::SketchEntityId;
     use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::math::Point2;
@@ -5243,21 +5245,12 @@ mod detached_legacy_sketch_tests {
 
     fn feature() -> Feature {
         Feature {
-            id: "feature".into(),
-            parent: "history".into(),
             xml_tag: "Sketch".into(),
-            tree_parent: None,
             source_id: FeatureSource::from_value(30),
             ordinal: 30,
             name: "profile".into(),
             kind: "ProfileFeature".into(),
-            input_class: None,
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
+            ..bare_feature("feature")
         }
     }
 
@@ -5324,10 +5317,7 @@ mod detached_legacy_sketch_tests {
             features: vec![feature()],
         };
         let lane = FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
             native_payload: vec![0; 32].into(),
-            classes: Vec::new(),
             names: vec![crate::records::FeatureInputName {
                 id: "name".into(),
                 parent: "lane".into(),
@@ -5336,15 +5326,7 @@ mod detached_legacy_sketch_tests {
                 object_id: ObjectId::from_value(30),
                 value: "profile".into(),
             }],
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane("lane")
         };
         let feature = Node {
             id: cadmpeg_ir::design::ids::FeatureId::mint("synthetic:test:id#profile-feature")
@@ -5394,10 +5376,7 @@ mod detached_legacy_sketch_tests {
             features: natives.to_vec(),
         };
         let lane = FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
             native_payload: vec![0; 32].into(),
-            classes: Vec::new(),
             names: vec![crate::records::FeatureInputName {
                 id: "name".into(),
                 parent: "lane".into(),
@@ -5406,15 +5385,7 @@ mod detached_legacy_sketch_tests {
                 object_id: ObjectId::from_value(30),
                 value: "profile".into(),
             }],
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane("lane")
         };
         let neutral = natives.each_ref().map(|native| Node {
             id: cadmpeg_ir::design::ids::FeatureId::mint(format!(
@@ -5495,10 +5466,7 @@ mod detached_legacy_sketch_tests {
         payload.extend([0xff, 0xfe, 0xff, 0, 0, 0]);
         payload.extend([0xff; 4]);
         let lane = FeatureInputLane {
-            id: "lane#1".into(),
-            configuration: None,
             native_payload: payload.into(),
-            classes: Vec::new(),
             names: vec![crate::records::FeatureInputName {
                 id: "name".into(),
                 parent: "lane#1".into(),
@@ -5507,14 +5475,6 @@ mod detached_legacy_sketch_tests {
                 object_id: ObjectId::from_value(30),
                 value: "profile".into(),
             }],
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
             sketch_entities: [[0.0, 0.0], [0.001, 0.0], [0.001, 0.001], [0.0, 0.001]]
                 .into_iter()
                 .enumerate()
@@ -5527,6 +5487,7 @@ mod detached_legacy_sketch_tests {
                     )
                 })
                 .collect(),
+            ..bare_lane("lane#1")
         };
         let feature = crate::design_read::nodes::Node {
             id: cadmpeg_ir::design::ids::FeatureId::mint("synthetic:test:id#profile-feature")
@@ -5733,8 +5694,6 @@ mod detached_legacy_sketch_tests {
         let mut carrier = marker(0, None, SketchInputKind::LineOrCircle, None);
         carrier = carrier.with_test_position(carrier.ordinal(), 0);
         let lane = FeatureInputLane {
-            id: lane_id.into(),
-            configuration: None,
             native_payload: current_terminal_relation_payload().into(),
             classes: vec![FeatureInputClass {
                 id: class_id.into(),
@@ -5743,9 +5702,6 @@ mod detached_legacy_sketch_tests {
                 offset: cadmpeg_core::decode::u64_from_index(terminal::LEN),
                 name: "sgCircleDim".into(),
             }],
-            names: Vec::new(),
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
             relation_instances: vec![FeatureInputRelationInstance {
                 id: "relation".into(),
                 parent: lane_id.into(),
@@ -5762,12 +5718,7 @@ mod detached_legacy_sketch_tests {
                 .unwrap(),
                 operands: Vec::new(),
             }],
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane(lane_id)
         };
 
         assert!(TerminalRelationCarriers::new(&lane).carries(&carrier));
@@ -5883,20 +5834,9 @@ mod detached_legacy_sketch_tests {
                 })
                 .collect::<Vec<_>>();
             let lane = FeatureInputLane {
-                id: "lane".into(),
-                configuration: None,
-                native_payload: Vec::new().into(),
-                classes: Vec::new(),
-                names: Vec::new(),
                 scalars,
-                relation_bindings: Vec::new(),
                 relation_instances,
-                body_selections: Vec::new(),
-                edge_selections: Vec::new(),
-                surface_selections: Vec::new(),
-                generated_surface_identities: Vec::new(),
-                references: Vec::new(),
-                sketch_entities: Vec::new(),
+                ..bare_lane("lane")
             };
             let indexed = compact_linear_dimensions(&lane, NATIVE_TO_IR);
             for feature_id in feature_ids {
@@ -5937,20 +5877,9 @@ mod detached_legacy_sketch_tests {
         detached.feature_ref = None;
         detached = detached.with_test_position(detached.ordinal(), 100);
         let mut lane = FeatureInputLane {
-            id: "sldprt:feature-input:config-objects#1".into(),
-            configuration: None,
             native_payload: vec![0; 512].into(),
-            classes: Vec::new(),
-            names: Vec::new(),
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
             sketch_entities: vec![detached],
+            ..bare_lane("sldprt:feature-input:config-objects#1")
         };
 
         bind_detached_legacy_sketch_objects(
@@ -5983,10 +5912,7 @@ mod detached_legacy_sketch_tests {
         };
         let lane_id = "sldprt:feature-input:resolved-features#1";
         let lane = FeatureInputLane {
-            id: lane_id.into(),
-            configuration: None,
             native_payload: vec![0; 64].into(),
-            classes: Vec::new(),
             names: vec![crate::records::FeatureInputName {
                 id: "name".into(),
                 parent: lane_id.into(),
@@ -5995,15 +5921,7 @@ mod detached_legacy_sketch_tests {
                 object_id: ObjectId::from_value(30),
                 value: "empty".into(),
             }],
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane(lane_id)
         };
         let expected_sketch = SketchId::mint("sldprt:model:sketch#markers:1:30").unwrap();
         let neutral_feature = sketch_node("synthetic:test:id#neutral", "empty", "feature");
@@ -6070,10 +5988,7 @@ mod detached_legacy_sketch_tests {
         };
         let lane_id = "sldprt:feature-input:resolved-features#1";
         let lane = FeatureInputLane {
-            id: lane_id.into(),
-            configuration: None,
             native_payload: vec![0; 64].into(),
-            classes: Vec::new(),
             names: vec![crate::records::FeatureInputName {
                 id: "name".into(),
                 parent: lane_id.into(),
@@ -6082,15 +5997,7 @@ mod detached_legacy_sketch_tests {
                 object_id: ObjectId::from_value(30),
                 value: "label".into(),
             }],
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
+            ..bare_lane(lane_id)
         };
         let walked = |at, size, on_path| WalkedText {
             at,
@@ -6199,10 +6106,7 @@ mod detached_legacy_sketch_tests {
         unbound.feature_ref = None;
         unbound = unbound.with_test_position(unbound.ordinal(), 20);
         let lane = FeatureInputLane {
-            id: lane_id.into(),
-            configuration: None,
             native_payload: vec![0; 64].into(),
-            classes: Vec::new(),
             names: vec![crate::records::FeatureInputName {
                 id: "name".into(),
                 parent: lane_id.into(),
@@ -6211,15 +6115,8 @@ mod detached_legacy_sketch_tests {
                 object_id: ObjectId::from_value(30),
                 value: "empty".into(),
             }],
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
             sketch_entities: vec![unbound],
+            ..bare_lane(lane_id)
         };
         let neutral_feature = sketch_node("synthetic:test:id#neutral", "empty", "feature");
         let mut features = vec![neutral_feature];
@@ -6277,10 +6174,7 @@ mod detached_legacy_sketch_tests {
         let point = marker(0, Some(1), SketchInputKind::Point, Some([0.0, 0.0]));
         let point = point.with_test_position(point.ordinal(), 20);
         let lane = FeatureInputLane {
-            id: lane_id.into(),
-            configuration: None,
             native_payload: vec![0; 64].into(),
-            classes: Vec::new(),
             names: vec![crate::records::FeatureInputName {
                 id: "name".into(),
                 parent: lane_id.into(),
@@ -6289,15 +6183,8 @@ mod detached_legacy_sketch_tests {
                 object_id: ObjectId::from_value(30),
                 value: "point".into(),
             }],
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
             sketch_entities: vec![point],
+            ..bare_lane(lane_id)
         };
         let neutral_feature = sketch_node("synthetic:test:id#neutral", "point", "feature");
         let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -6434,20 +6321,9 @@ mod detached_legacy_sketch_tests {
             ));
         }
         FeatureInputLane {
-            id: "sldprt:feature-input:config-objects#1".into(),
-            configuration: None,
             native_payload: payload.into(),
-            classes: Vec::new(),
-            names: Vec::new(),
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
             sketch_entities: markers,
+            ..bare_lane("sldprt:feature-input:config-objects#1")
         }
     }
 

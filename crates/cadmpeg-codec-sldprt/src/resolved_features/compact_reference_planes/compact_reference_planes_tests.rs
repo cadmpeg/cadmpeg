@@ -6,6 +6,7 @@ use super::{
 };
 use crate::classification::PrincipalPlane;
 use crate::resolved_features::curves::SketchPlaneFrame;
+use crate::test_support::datums::component_record;
 use crate::test_support::plane_records::{
     principal_record_bytes, Second, QUARTER_TURN, TOP_TURNED,
 };
@@ -235,21 +236,6 @@ fn compact_profile_uses_a_unique_lane_scoped_reference_plane() {
         ),
         Some(PlaneSource::Feature(549))
     );
-}
-
-/// A single-frame component record: matrix-present byte `1`, the row-major
-/// matrix and translation `fields`, and the trailer kind `4` and sentinel.
-fn component_record(fields: [f64; 12]) -> Vec<u8> {
-    let mut payload = vec![0; 138];
-    payload[..4].copy_from_slice(&89u32.to_le_bytes());
-    payload[14] = 1;
-    for (index, value) in fields.into_iter().chain([1.0]).enumerate() {
-        let offset = 15 + index * 8;
-        payload[offset..offset + 8].copy_from_slice(&f64::to_le_bytes(value));
-    }
-    payload[122..126].copy_from_slice(&4u32.to_le_bytes());
-    payload[126..130].copy_from_slice(&[0xff; 4]);
-    payload
 }
 
 /// The columns of the component matrix are the sketch's u-axis, v-axis and

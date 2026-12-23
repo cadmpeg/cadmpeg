@@ -154,12 +154,7 @@ fn seen(case: &Case<'_>) -> Seen {
             });
         }
     }
-    let mut native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let mut native = crate::test_support::native::sldprt_native(&ir);
     let records = native.feature_histories[0].features.clone();
     let record = |name: &str| records.iter().find(|record| record.name == name).unwrap();
     if case.selected.is_some() {
@@ -281,16 +276,27 @@ fn whole_sketch(positions: &HolePositions) -> bool {
 // The convex cylinder through sketch (0, 0) is a boss, no bore.
 const TWO_OF_THREE: &[[f64; 2]] = &[[0.0, 10.0], [-20.0, 0.0]];
 
+/// Asserts that the hole of `case` keeps its whole sketch as positions, and
+/// whether it is noted for points with no face and whether it is unsure.
+#[track_caller]
+fn assert_whole_sketch(case: &Case<'_>, witnessed: bool, unsure: bool) {
+    let seen = seen(case);
+    assert!(whole_sketch(&seen.hole.positions));
+    assert_eq!(seen.witnessed, witnessed);
+    assert_eq!(seen.unread.contains(UNSURE), unsure);
+}
+
 #[test]
 fn points_with_no_face_of_the_last_hole_stay_positions_and_are_noted() {
-    let seen = seen(&Case {
-        drilled: TWO_OF_THREE,
-        own: true,
-        ..Case::default()
-    });
-    assert!(whole_sketch(&seen.hole.positions));
-    assert!(seen.witnessed);
-    assert!(!seen.unread.contains(UNSURE));
+    assert_whole_sketch(
+        &Case {
+            drilled: TWO_OF_THREE,
+            own: true,
+            ..Case::default()
+        },
+        true,
+        false,
+    );
 }
 
 /// A helper point record and a point record of type 8 are no positions of
@@ -320,15 +326,16 @@ fn a_helper_point_with_no_face_of_the_hole_is_no_position() {
 
 #[test]
 fn a_later_body_feature_leaves_a_partly_drilled_sketch_unsure() {
-    let seen = seen(&Case {
-        drilled: TWO_OF_THREE,
-        own: true,
-        later: Some("moICE_c"),
-        ..Case::default()
-    });
-    assert!(whole_sketch(&seen.hole.positions));
-    assert!(!seen.witnessed);
-    assert!(seen.unread.contains(UNSURE));
+    assert_whole_sketch(
+        &Case {
+            drilled: TWO_OF_THREE,
+            own: true,
+            later: Some("moICE_c"),
+            ..Case::default()
+        },
+        false,
+        true,
+    );
 }
 
 #[test]
@@ -348,26 +355,28 @@ fn a_later_feature_that_changes_no_body_or_is_rolled_back_keeps_the_hole_last() 
 
 #[test]
 fn concave_cylinders_without_the_identity_of_the_hole_leave_it_unsure() {
-    let seen = seen(&Case {
-        drilled: TWO_OF_THREE,
-        ..Case::default()
-    });
-    assert!(whole_sketch(&seen.hole.positions));
-    assert!(!seen.witnessed);
-    assert!(seen.unread.contains(UNSURE));
+    assert_whole_sketch(
+        &Case {
+            drilled: TWO_OF_THREE,
+            ..Case::default()
+        },
+        false,
+        true,
+    );
 }
 
 #[test]
 fn a_sketch_of_another_configuration_is_not_tested_against_the_solid() {
-    let seen = seen(&Case {
-        drilled: TWO_OF_THREE,
-        own: true,
-        configuration: Some("1"),
-        ..Case::default()
-    });
-    assert!(whole_sketch(&seen.hole.positions));
-    assert!(!seen.witnessed);
-    assert!(!seen.unread.contains(UNSURE));
+    assert_whole_sketch(
+        &Case {
+            drilled: TWO_OF_THREE,
+            own: true,
+            configuration: Some("1"),
+            ..Case::default()
+        },
+        false,
+        false,
+    );
 }
 
 #[test]

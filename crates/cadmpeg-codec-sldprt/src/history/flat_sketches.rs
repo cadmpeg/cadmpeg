@@ -92,37 +92,18 @@ pub(crate) fn sketch_ids(histories: &[FeatureHistory]) -> HashSet<&str> {
 #[cfg(test)]
 mod tests {
     use super::{pairs, sketch_ids};
-    use crate::records::{Feature, FeatureHistory, FeatureSource};
-    use std::collections::BTreeMap;
+    use crate::records::{Feature, FeatureSource};
+    use crate::test_support::history::bare_feature;
+    use crate::test_support::history::history;
 
     fn record(id: u32, source: u32, kind: &str, class: Option<&str>) -> Feature {
         Feature {
-            id: format!("feature#{id}"),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
             source_id: FeatureSource::try_from(source.to_string().as_str()).ok(),
             ordinal: id,
             name: format!("Name{id}"),
             kind: kind.into(),
             input_class: class.map(str::to_owned),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }
-    }
-
-    fn history(features: Vec<Feature>) -> FeatureHistory {
-        FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features,
+            ..bare_feature(&format!("feature#{id}"))
         }
     }
 

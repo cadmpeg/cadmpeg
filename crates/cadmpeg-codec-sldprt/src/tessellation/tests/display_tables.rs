@@ -4,7 +4,6 @@
 
 use super::framed_surface_reference;
 use super::persistent_identity;
-use super::table;
 use crate::container::{Block, BlockName, PayloadFamily, Section};
 use crate::tessellation::admit_reused_face_tag;
 use crate::tessellation::class_intervals;
@@ -23,6 +22,7 @@ use crate::test_support::container::sldprt_with_body;
 use crate::test_support::parasolid::triangle_body;
 use crate::test_support::tessellation::class_with_sources;
 use crate::test_support::tessellation::descriptor;
+use crate::test_support::tessellation::{face_table, UNIT_TRIANGLE};
 use crate::SldprtCodec;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_ir::codec::DecodeOptions;
@@ -75,7 +75,7 @@ fn compact_face_tessellation_header_places_table_at_plus_8() {
     let mut payload = Vec::new();
     payload.extend(1_u32.to_le_bytes());
     payload.extend(1_u32.to_le_bytes());
-    payload.extend(table());
+    payload.extend(face_table(UNIT_TRIANGLE));
     assert_eq!(descriptor_table_offset(&payload, 0), 8);
     let arena = DecodeArena::new();
     let (ctx, _) =
@@ -91,7 +91,7 @@ fn extended_face_tessellation_header_places_table_at_plus_40() {
     for word in [1_u32, 1, 1, 0, 0, 0x0020_1296, 0, 0, 0, 0] {
         payload.extend(word.to_le_bytes());
     }
-    payload.extend(table());
+    payload.extend(face_table(UNIT_TRIANGLE));
     assert_eq!(descriptor_table_offset(&payload, 0), 40);
     let arena = DecodeArena::new();
     let (ctx, _) =
@@ -107,13 +107,13 @@ fn body_property_class_does_not_end_face_table_sequence() {
     class_with_sources(&mut payload, "uoTempFaceTessData_c", &[]);
     payload.extend(1_u32.to_le_bytes());
     payload.extend(1_u32.to_le_bytes());
-    payload.extend(table());
+    payload.extend(face_table(UNIT_TRIANGLE));
 
     class_with_sources(&mut payload, "uoBodyPropInfo_c", &[]);
     payload.extend([0x37, 0x80]);
     payload.extend(1_u32.to_le_bytes());
     payload.extend(1_u32.to_le_bytes());
-    payload.extend(table());
+    payload.extend(face_table(UNIT_TRIANGLE));
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(0x41, "Contents/DisplayLists", &payload));
@@ -131,7 +131,7 @@ fn next_face_class_ends_face_table_sequence() {
         class_with_sources(&mut payload, "uoTempFaceTessData_c", &[]);
         payload.extend(1_u32.to_le_bytes());
         payload.extend(1_u32.to_le_bytes());
-        payload.extend(table());
+        payload.extend(face_table(UNIT_TRIANGLE));
     }
 
     let mut source = sldprt_with_body(&triangle_body());
@@ -149,13 +149,13 @@ fn incomplete_extended_header_does_not_shift_the_table() {
     for word in [1_u32, 1, 1, 0, 0, 0, 0, 0, 0, 0] {
         payload.extend(word.to_le_bytes());
     }
-    payload.extend(table());
+    payload.extend(face_table(UNIT_TRIANGLE));
     assert_eq!(descriptor_table_offset(&payload, 0), 8);
 }
 
 #[test]
 fn inconsistent_auxiliary_count_invalidates_the_table() {
-    let mut payload = table();
+    let mut payload = face_table(UNIT_TRIANGLE);
     let list_b_count = 20 + 52 + 52 + 12;
     payload[list_b_count..list_b_count + 4].copy_from_slice(&3_u32.to_le_bytes());
     let arena = DecodeArena::new();
@@ -196,7 +196,7 @@ fn a_strip_span_past_the_vertex_lane_refuses_the_recognised_table() {
 
 #[test]
 fn display_table_reads_as_a_mesh() {
-    let payload = table();
+    let payload = face_table(UNIT_TRIANGLE);
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&payload, &arena, &DecodePolicy::service()).expect("root");
@@ -207,7 +207,7 @@ fn display_table_reads_as_a_mesh() {
 
 #[test]
 fn display_table_channel_bytes_refuse_retained_limit_before_copy() {
-    let payload = table();
+    let payload = face_table(UNIT_TRIANGLE);
     let arena = DecodeArena::new();
     let error = cadmpeg_test_support::refusal::resource_limit_at(
         cadmpeg_core::decode::ResourceDimension::RetainedBytes,
@@ -231,7 +231,7 @@ fn rejected_candidate_tables_charge_no_channel_bytes() {
     // shared descriptor of another kind, so the candidates overlap.
     const CANDIDATES: usize = 64;
     const SPAN: usize = 64 * 1024;
-    let mut payload = table();
+    let mut payload = face_table(UNIT_TRIANGLE);
     let candidates_at = payload.len();
     let terminator_at = candidates_at + CANDIDATES * 16 + SPAN;
     for index in 0..CANDIDATES {
@@ -241,7 +241,7 @@ fn rejected_candidate_tables_charge_no_channel_bytes() {
     }
     payload.resize(terminator_at, 0);
     payload.extend(descriptor(4, 9, 0, &[]));
-    payload.extend(table());
+    payload.extend(face_table(UNIT_TRIANGLE));
     let arena = DecodeArena::new();
     let mut policy = DecodePolicy::service();
     policy.limits.max_retained_bytes = 1024 * 1024;
@@ -255,10 +255,10 @@ fn rejected_candidate_tables_charge_no_channel_bytes() {
 #[test]
 fn an_inconsistent_auxiliary_lane_rejects_the_table_before_its_charge() {
     // At the smallest retained budget that admits the root, any charge fails.
-    let consistent = table();
+    let consistent = face_table(UNIT_TRIANGLE);
     // The stored list-c value disagrees with the strip; every descriptor
     // still matches.
-    let mut inconsistent = table();
+    let mut inconsistent = face_table(UNIT_TRIANGLE);
     let list_c_value = 20 + 52 + 52 + 32 + 16;
     inconsistent[list_c_value..list_c_value + 4].copy_from_slice(&5_u32.to_le_bytes());
     let arena = DecodeArena::new();
@@ -287,8 +287,8 @@ fn an_inconsistent_auxiliary_lane_rejects_the_table_before_its_charge() {
 
 #[test]
 fn display_table_sequence_collects_consecutive_tables() {
-    let mut payload = table();
-    payload.extend(table());
+    let mut payload = face_table(UNIT_TRIANGLE);
+    payload.extend(face_table(UNIT_TRIANGLE));
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(&payload, &arena, &DecodePolicy::service()).expect("root");
@@ -307,7 +307,7 @@ fn one_face_header_over_one_table_yields_one_display_face() {
     class_with_sources(&mut payload, "uoTempFaceTessData_c", &[]);
     payload.extend(1_u32.to_le_bytes());
     payload.extend(1_u32.to_le_bytes());
-    payload.extend(table());
+    payload.extend(face_table(UNIT_TRIANGLE));
     let block = Block {
         offset: 0,
         type_id: 0x41,
@@ -339,7 +339,7 @@ fn a_zero_face_header_states_no_display_face_and_refuses_nothing() {
     class_with_sources(&mut payload, "uoTempFaceTessData_c", &[]);
     payload.extend(0_u32.to_le_bytes());
     payload.extend(0_u32.to_le_bytes());
-    payload.extend(table());
+    payload.extend(face_table(UNIT_TRIANGLE));
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(0x41, "Contents/DisplayLists", &payload));
@@ -358,7 +358,7 @@ fn a_declared_face_count_disagreement_refuses_the_display_face() {
     class_with_sources(&mut payload, "uoTempFaceTessData_c", &[]);
     payload.extend(2_u32.to_le_bytes());
     payload.extend(1_u32.to_le_bytes());
-    payload.extend(table());
+    payload.extend(face_table(UNIT_TRIANGLE));
 
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(0x41, "Contents/DisplayLists", &payload));
@@ -419,12 +419,12 @@ fn two_face_payload(gap: &[u8], second_metadata: &[u8]) -> Vec<u8> {
     class_with_sources(&mut payload, "uoTempFaceTessData_c", &[]);
     payload.extend(1_u32.to_le_bytes());
     payload.extend(1_u32.to_le_bytes());
-    payload.extend(table());
+    payload.extend(face_table(UNIT_TRIANGLE));
     payload.extend_from_slice(gap);
     class_with_sources(&mut payload, "uoTempFaceTessData_c", &[]);
     payload.extend(1_u32.to_le_bytes());
     payload.extend(1_u32.to_le_bytes());
-    payload.extend(table());
+    payload.extend(face_table(UNIT_TRIANGLE));
     payload.extend_from_slice(second_metadata);
     payload
 }

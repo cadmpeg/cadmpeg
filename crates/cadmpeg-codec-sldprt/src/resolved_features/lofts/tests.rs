@@ -4,7 +4,10 @@ use super::{operands, LoftOperands};
 use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
 };
+use crate::test_support::history::bare_feature;
 use std::collections::BTreeMap;
+
+use crate::test_support::history::bare_lane;
 
 const GENERAL_CURVE_REF: u16 = 0x809c;
 const COMPONENT_PROFILE: u16 = 0x809e;
@@ -276,40 +279,19 @@ fn lane_of(
             .map(|(id, source, offset)| name(id, *source, offset + pad)),
     );
     FeatureInputLane {
-        id: id.into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
         names,
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane(id)
     }
 }
 
 fn native(id: &str, parent: &str, source: u32, class: &str) -> Feature {
     Feature {
-        id: id.into(),
         parent: parent.into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
         source_id: FeatureSource::from_value(source),
         ordinal: source,
-        name: id.into(),
-        kind: "Feature".into(),
         input_class: Some(class.into()),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature(id)
     }
 }
 

@@ -2,6 +2,7 @@
 //! Native thin revolve parameter bindings.
 
 use super::*;
+use crate::test_support::history::with_history;
 
 fn native_thin_revolve_parameters(kind: &str, class: &str) {
     use cadmpeg_ir::design::options::NativeOption;
