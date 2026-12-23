@@ -1782,6 +1782,16 @@ pub(crate) fn emit_topology(
         face_surfaces_by_xmt.insert(node.xmt(), surface_ref);
         faces.insert(node.xmt(), id);
     }
+    if faces.is_empty() {
+        let stated = graph.stated_face_count();
+        if stated > 0 {
+            projection_issues.push(XtProjectIssue::FacesNotEmitted {
+                stream: stream_index,
+                faces: stated,
+                refusal: graph.shell_refusal(),
+            });
+        }
+    }
     leave_out_unresolved_boundaries(
         &mut left_out,
         (graph, &left_out_id),

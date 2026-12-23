@@ -205,6 +205,8 @@ cadmpeg_ir::loss_codes! {
     /// A BODY that a SHELL names, that has no emitted SHELL, and that the
     /// stream graph does not hold as a node is withheld.
     TopologyShellWithheld => ("topology.shell-withheld", Warning, TopologyNotTransferred),
+    /// A Parasolid stream holds FACE records, and no face of it is emitted.
+    TopologyFacesNotEmitted => ("topology.faces-not-emitted", Error, TopologyNotTransferred),
     /// An emitted BODY holds a non-null `lattice`, `mesh`, `polyline`,
     /// `boundary_lattice`, `boundary_mesh`, `boundary_polyline`,
     /// `mesh_offset_data`, or a `child` whose list the decoder does not read
@@ -356,6 +358,9 @@ pub(crate) fn project_issue_loss(
             .note(format!(
                 "parasolid#{stream} BODY {body_xmt} is withheld: no SHELL of the body is emitted"
             )),
+        XtProjectIssue::FacesNotEmitted { stream, .. } => {
+            NxLossCode::TopologyFacesNotEmitted.note(format!("parasolid#{stream} {issue}"))
+        }
         XtProjectIssue::BodyFieldsUnprojected {
             stream,
             body_xmt,
@@ -745,6 +750,7 @@ mod tests {
                 "topology.face-boundary-unstated",
                 "topology.face-sense-invalid",
                 "topology.shell-withheld",
+                "topology.faces-not-emitted",
                 "topology.body-fields-unprojected",
                 "topology.body-child-parts-assumed",
                 "topology.record-unresolved",

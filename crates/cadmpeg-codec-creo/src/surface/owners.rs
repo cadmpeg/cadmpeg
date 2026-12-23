@@ -3,6 +3,8 @@
 
 use crate::psb::token;
 
+use super::SurfaceRow;
+
 /// `list_type` of a row owned by a body.
 const LIST_TYPE_BODY: u8 = 0x62;
 /// `list_type` of a row owned by a quilt.
@@ -106,6 +108,100 @@ fn positional_owner(payload: &[u8], start: usize, boundary: usize) -> Option<Sur
     owner(list_id, *payload.get(kind_at)?)
 }
 
+/// The `first_geom_ptr` roots of the `qlt_array` records in a geometry
+/// payload.
+///
+/// A record states `quilt_id`, `data_type`, `first_geom_ptr`, and
+/// `next_quilt_ptr` by name. Only records whose `data_type` is the quilt type
+/// contribute a root.
+pub(crate) fn quilt_geometry_roots(payload: &[u8]) -> Vec<u32> {
+    const LABEL: &[u8] = b"qlt_array\0";
+    const NEXT_LABELS: [&[u8]; 4] = [LABEL, b"srf_array\0", b"crv_array\0", b"lo_array\0"];
+    let mut roots = Vec::new();
+    let mut search = 0;
+    while let Some(label) = cadmpeg_core::bytes::find_from(payload, LABEL, search) {
+        let region_start = label + LABEL.len();
+        search = region_start;
+        let mut region_end = payload.len();
+        for next in NEXT_LABELS {
+            if let Some(at) = cadmpeg_core::bytes::find_from(payload, next, region_start) {
+                region_end = region_end.min(at);
+            }
+        }
+        let region = &payload[region_start..region_end];
+        let mut cursor = 0;
+        while let Some(start) = cadmpeg_core::bytes::find_from(region, b"quilt_id\0", cursor) {
+            let next =
+                cadmpeg_core::bytes::find_from(region, b"quilt_id\0", start + b"quilt_id\0".len())
+                    .unwrap_or(region.len());
+            let record = &region[start..next];
+            let data_type = named_compact_value(record, b"data_type\0");
+            let root = named_identifier_value(record, b"first_geom_ptr\0");
+            if data_type == Some(u32::from(LIST_TYPE_QUILT)) {
+                if let Some(root) = root.filter(|root| *root != 0) {
+                    roots.push(root);
+                }
+            }
+            cursor = next;
+        }
+    }
+    roots.sort_unstable();
+    roots.dedup();
+    roots
+}
+
+fn named_compact_value(record: &[u8], label: &[u8]) -> Option<u32> {
+    let at = cadmpeg_core::bytes::find(record, label)? + label.len();
+    let (value, after) = crate::psb::compact_int(record, at);
+    (after > at).then_some(value)
+}
+
+fn named_identifier_value(record: &[u8], label: &[u8]) -> Option<u32> {
+    let at = cadmpeg_core::bytes::find(record, label)? + label.len();
+    list_id_value(record, at)?.0
+}
+
+/// The surface-row identifiers in the complete `next_geom_ptr` chain of each
+/// quilt root.
+pub(crate) fn quilt_geometry_ids(
+    roots: &[u32],
+    rows: &[SurfaceRow],
+) -> std::collections::BTreeSet<u32> {
+    let mut counts = std::collections::BTreeMap::<u32, usize>::new();
+    for row in rows {
+        *counts.entry(row.id).or_default() += 1;
+    }
+    let unique: std::collections::BTreeMap<u32, &SurfaceRow> = rows
+        .iter()
+        .filter(|row| counts.get(&row.id) == Some(&1))
+        .map(|row| (row.id, row))
+        .collect();
+    let mut ids = std::collections::BTreeSet::new();
+    for root in roots {
+        let mut chain = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut next = *root;
+        let mut complete = false;
+        while next != 0 {
+            if !seen.insert(next) {
+                break;
+            }
+            let Some(row) = unique.get(&next) else {
+                break;
+            };
+            chain.push(next);
+            next = row.next_surface;
+            if next == 0 {
+                complete = true;
+            }
+        }
+        if complete {
+            ids.extend(chain);
+        }
+    }
+    ids
+}
+
 /// `list_id`: a compact integer, a three-byte `f5 <XX> <YY>` identifier, or
 /// null.
 fn list_id_value(payload: &[u8], at: usize) -> Option<(Option<u32>, usize)> {
@@ -148,7 +244,47 @@ fn exactly_one_match(region: &[u8], needle: &[u8]) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{positional_owner, row_owners, SurfaceOwner};
+    use super::{
+        positional_owner, quilt_geometry_ids, quilt_geometry_roots, row_owners, SurfaceOwner,
+    };
+    use crate::surface::{BoundaryType, SurfaceKind, SurfaceRow};
+
+    fn shell_row(id: u32, next_surface: u32) -> SurfaceRow {
+        SurfaceRow {
+            id,
+            kind: SurfaceKind::Plane,
+            feature_id: 1,
+            reversed: false,
+            boundary_type: BoundaryType::Code00,
+            next_surface,
+            offset: 0,
+        }
+    }
+
+    #[test]
+    fn quilt_array_roots_follow_the_surface_row_chain() {
+        let payload = b"\xe0\x00qlt_array\0\xf3\xf8\x01\xe3\
+\xe0\x01quilt_id\0\x80\x83\xe0\x01data_type\0\x39\xe0\x01first_geom_ptr\0\x7b\
+\xe0\x01next_quilt_ptr\0\x00\xe0\x00topol_ref_data\0\xe1";
+        assert_eq!(quilt_geometry_roots(payload), vec![123]);
+        let rows = [
+            shell_row(109, 0),
+            shell_row(111, 109),
+            shell_row(123, 111),
+            shell_row(200, 201),
+        ];
+        assert_eq!(
+            quilt_geometry_ids(&[123, 200], &rows),
+            std::collections::BTreeSet::from([109, 111, 123])
+        );
+    }
+
+    #[test]
+    fn quilt_geometry_chain_requires_a_complete_root() {
+        let rows = [shell_row(109, 0), shell_row(123, 111)];
+        assert!(quilt_geometry_ids(&[123], &rows).is_empty());
+        assert!(quilt_geometry_ids(&[124], &rows).is_empty());
+    }
 
     #[test]
     fn positional_tail_names_a_body_quilt_or_no_owner() {

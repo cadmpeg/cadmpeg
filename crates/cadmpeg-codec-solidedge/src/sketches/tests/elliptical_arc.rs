@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Elliptical arc members (`docs/formats/solidedge.md` §5.2).
 
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -55,7 +55,7 @@ fn assert_near(actual: [f64; 2], expected: [f64; 2]) {
 fn an_elliptical_arc_runs_from_its_stored_axis() {
     for (direction, range, directions) in [
         (1, [0.0, FRAC_PI_2], 0),
-        (0, [FRAC_PI_2, 0.0], 0),
+        (0, [FRAC_PI_2 - TAU, 0.0], 0),
         (2, [0.0, FRAC_PI_2], 1),
     ] {
         let result = with_arc([0.01, 0.02, 0.0, 0.004, 0.5, 0.0, FRAC_PI_2], direction);
@@ -79,6 +79,17 @@ fn a_longer_second_radius_becomes_the_major_radius() {
     assert_near(major, [0.0, 1.0]);
     assert_near(radii, [8.0, 4.0]);
     assert_near(ends, [-FRAC_PI_2, 0.0]);
+}
+
+#[test]
+fn an_elliptical_arc_through_angle_zero_starts_below_its_end() {
+    // Both members run the short way between the angles 6 and 0.25 radians.
+    for (stored, direction) in [([6.0, 0.25], 1), ([0.25, 6.0], 0)] {
+        let [first, last] = stored;
+        let result = with_arc([0.01, 0.02, 0.0, 0.004, 0.5, first, last], direction);
+        let (_, _, ends) = ellipse(&result);
+        assert_near(ends, [6.0 - TAU, 0.25]);
+    }
 }
 
 #[test]

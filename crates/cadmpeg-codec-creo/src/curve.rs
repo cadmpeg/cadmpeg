@@ -7029,11 +7029,13 @@ fn known_curve_face_ids(
 }
 
 fn row_terminator(payload: &[u8], start: usize, end: usize) -> Option<(usize, usize)> {
-    const TERMINATORS: [(&[u8], usize); 4] = [
+    const TERMINATORS: [(&[u8], usize); 5] = [
         (b"\xe1\xe3", 2),
         (b"\xe1\xf2\xe3", 3),
         (b"\xe1\xf5\x05\xf6\xe3", 5),
         (b"\xe1\xf5\x05\xf6\xf2\xe3", 6),
+        // The final row before a named field closes without its final `e3`.
+        (b"\xe1\xf5\x05\xf6\xe0\x00", 4),
     ];
     TERMINATORS
         .into_iter()

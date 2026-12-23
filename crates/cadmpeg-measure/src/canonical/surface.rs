@@ -148,6 +148,9 @@ pub(crate) struct TorusChart {
     pub(crate) minor: f64,
     pub(crate) sheet: Option<bool>,
     pub(crate) reversed: bool,
+    /// Whether the tube touches the axis at one point, the center: the radii
+    /// agree within the tolerance of the model.
+    pub(crate) horn: bool,
 }
 
 impl TorusChart {
@@ -1546,9 +1549,16 @@ impl Chart<'_> {
     }
 
     /// The chart with a NURBS `v` side collapsed where its poles coincide
-    /// within `tolerance`.
+    /// within `tolerance`, and with a torus whose tube reaches the axis
+    /// within `tolerance` taken as a horn torus unless a sheet of a spindle
+    /// torus is selected.
     pub(crate) fn collapsing_within(self, tolerance: f64) -> Self {
         match self {
+            Self::Torus(torus) => Self::Torus(TorusChart {
+                horn: torus.sheet_domain().is_none()
+                    && (torus.major - torus.minor.abs()).abs() <= tolerance,
+                ..torus
+            }),
             Self::Nurbs(nurbs) => Self::Nurbs(NurbsChart {
                 collapsed_v: collapsed_v_sides(nurbs.surface, nurbs.placement, tolerance),
                 ..nurbs
@@ -1557,9 +1567,18 @@ impl Chart<'_> {
         }
     }
 
+    /// The center of a horn torus, where its tube touches the axis.
+    fn horn_center(&self) -> Option<Point3> {
+        match self {
+            Self::Torus(torus) if torus.horn => Some(torus.center),
+            _ => None,
+        }
+    }
+
     /// The points where `u` is not defined: a cone apex, the poles of a
-    /// closed chart, and the points to which a whole `v` side of a NURBS
-    /// pole grid collapses within the chart's collapse tolerance.
+    /// closed chart, the center of a horn torus, and the points to which a
+    /// whole `v` side of a NURBS pole grid collapses within the chart's
+    /// collapse tolerance.
     pub(crate) fn singular_points(&self) -> impl Iterator<Item = Point3> {
         let collapsed = match self {
             Self::Nurbs(nurbs) => nurbs.collapsed_v,
@@ -1569,12 +1588,24 @@ impl Chart<'_> {
             .map(|(_, apex)| apex)
             .into_iter()
             .chain(self.poles().into_iter().flatten().map(|(_, pole)| pole))
+            .chain(self.horn_center())
             .chain(collapsed.into_iter().flatten())
     }
 
     /// Whether `point` lies within `tolerance` of one of the
-    /// [`singular_points`](Self::singular_points).
+    /// [`singular_points`](Self::singular_points). The tube of a horn torus is
+    /// tangent to the axis at the center, so there the distance from the axis
+    /// decides: a point of the tube at that distance lies within
+    /// `2·√(|r|·tolerance)` of the center along the axis.
     pub(crate) fn singular_at(&self, point: Point3, tolerance: f64) -> bool {
+        if let Self::Torus(torus) = self {
+            if torus.horn {
+                let offset = point.vector_from(torus.center);
+                let ring = offset.dot(torus.e1).hypot(offset.dot(torus.e2));
+                let reach = 2.0 * (torus.minor.abs() * tolerance).sqrt() + tolerance;
+                return ring <= tolerance && offset.dot(torus.axis).abs() <= reach;
+            }
+        }
         self.singular_points()
             .any(|singular| singular.distance(point) <= tolerance)
     }
@@ -1685,7 +1716,7 @@ impl Chart<'_> {
 
     /// Whether a torus chart needs a manifold sheet selection.
     pub(crate) fn self_intersecting(&self) -> bool {
-        matches!(self, Self::Torus(torus) if torus.minor.abs() >= torus.major && torus.sheet_domain().is_none())
+        matches!(self, Self::Torus(torus) if !torus.horn && torus.minor.abs() >= torus.major && torus.sheet_domain().is_none())
     }
 
     /// The axis of a cylinder or cone.
@@ -1787,6 +1818,7 @@ mod tests {
                 minor: -2.0,
                 sheet: None,
                 reversed: false,
+                horn: false,
             }),
             Chart::Torus(TorusChart {
                 center: origin,
@@ -1797,6 +1829,7 @@ mod tests {
                 minor: -2.0,
                 sheet: None,
                 reversed: true,
+                horn: false,
             }),
         ]
     }
@@ -1816,6 +1849,7 @@ mod tests {
                 minor: 5.0,
                 sheet: Some(outer),
                 reversed: false,
+                horn: false,
             });
             let v = if outer { 0.4 } else { PI + 0.4 };
             let point = chart.closed_partials(0.7, v).unwrap().point;
@@ -1856,6 +1890,7 @@ mod tests {
                     minor: 5.0,
                     sheet: Some(outer),
                     reversed,
+                    horn: false,
                 })
             };
             let (standard, reversed) = (chart(false), chart(true));
@@ -1909,6 +1944,7 @@ mod tests {
             minor: 5.0,
             sheet: Some(false),
             reversed: false,
+            horn: false,
         });
         let elliptic = Chart::Cone(ConeChart {
             origin: Point3::new(0.0, 0.0, 0.0),
