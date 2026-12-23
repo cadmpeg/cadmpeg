@@ -2,9 +2,10 @@
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::ops::sheet_metal::{SheetMetal, SheetMetalKind};
+use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::sheet_metal::restate_native;
 use crate::loss::SldprtLossCode;
 use crate::records::{self, FeatureHistory};
 
@@ -126,24 +127,13 @@ pub(super) fn project(
 }
 
 fn state(operation: &mut FeatureOperation, kind: &str) -> bool {
-    let FeatureOperation::Native {
-        native_options,
-        source_settings,
-        marker: None,
-        ..
-    } = operation
-    else {
+    if !matches!(operation, FeatureOperation::Native { marker: None, .. }) {
         return false;
-    };
+    }
     let Some(kind) = NonBlankString::new(format!("sldprt:{kind}")) else {
         return false;
     };
-    *operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind: SheetMetalKind::Native(kind),
-        native_options: std::mem::take(native_options),
-        source_settings: std::mem::take(source_settings),
-    }));
-    true
+    restate_native(operation, SheetMetalKind::Native(kind))
 }
 
 #[cfg(test)]
