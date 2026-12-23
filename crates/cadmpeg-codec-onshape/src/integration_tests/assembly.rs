@@ -417,16 +417,26 @@ fn a_given_up_instance_names_only_the_joints_its_mates_map_to() {
     definition["rootAssembly"]["features"] = json!([
         mate("planar", "PLANAR"),
         frameless,
-        mate("fastened", "FASTENED")
+        mate("fastened", "FASTENED"),
+        mate("slot", "PIN_SLOT")
     ]);
     let (_, report) = read(definition);
     let charges = charges(&report, &format!("{DEFINITION}#/rootAssembly/instances/1"));
     let [charge] = charges.as_slice() else {
         panic!("one charge: {:?}", report.losses());
     };
-    let joint = crate::reader::id("joint", "[]:fastened");
-    assert!(
-        charge.ends_with(&format!("; dropped=[{joint}]")),
+    let dropped = charge.rsplit_once("; dropped=[").unwrap().1;
+    let mut joints = dropped
+        .trim_end_matches(']')
+        .split(", ")
+        .collect::<Vec<_>>();
+    joints.sort_unstable();
+    assert_eq!(
+        joints,
+        [
+            crate::reader::id("joint", "[]:fastened"),
+            crate::reader::id("joint", "[]:slot")
+        ],
         "{charge}"
     );
 }

@@ -956,6 +956,7 @@ settings, so the solved connector frames carry those settings.
 | `SLIDER` | Slider |
 | `CYLINDRICAL` | Cylindrical |
 | `PLANAR` | Plane coincidence |
+| `PIN_SLOT` | Pin-slot |
 | `BALL` | Ball |
 
 The solved connector world frame is the occurrence transform multiplied by
@@ -1059,7 +1060,9 @@ record with the same reference. External reference entries supply an omitted
 element identify one microversion.
 
 A part that binds no final body charges `assembly.reference-unresolved`, and
-its definition leaves its members unstated. An instance whose product
+its definition leaves its members unstated. For a part of the bundle's own
+document, the loss states whether a final body carries the name of the part
+record, and which condition of the binding failed. An instance whose product
 reference does not resolve, or a `Part` instance whose part record the decoder
 cannot read, charges `assembly.reference-unresolved`; the instance keeps the
 reference.

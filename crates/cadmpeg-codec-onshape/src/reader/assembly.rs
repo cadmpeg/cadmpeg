@@ -1525,6 +1525,28 @@ impl Structure<'_, '_> {
                     })
                     .unwrap_or(eid)
             };
+            // A local final body is keyed by the name of its part record, a fetched one by part id.
+            let bound = if local_document {
+                name.and_then(|name| self.bodies.get(&(eid.to_owned(), name.to_owned())))
+            } else {
+                self.bodies
+                    .get(&(diagnostic_key.to_owned(), part_id.to_owned()))
+            };
+            let local_reason = if !pinned {
+                "the local reference names another microversion of the document"
+            } else if !default_configuration {
+                "the local reference names a configuration whose final bodies the bundle does not hold"
+            } else if part.is_none() {
+                "the local reference has no part record"
+            } else if name.is_none() {
+                "the part record of the local reference states no name"
+            } else if !unique_name {
+                "several part records of the Part Studio share the name of the local reference"
+            } else if bound.is_some() {
+                "several final bodies share the name of the local reference"
+            } else {
+                "no final body carries the name of the local reference"
+            };
             self.report.push_coded(
                 &native,
                 OnshapeLossCode::AssemblyReferenceUnresolved,
@@ -1535,16 +1557,15 @@ impl Structure<'_, '_> {
                     } else {
                         "was not captured"
                     },
-                    if self
-                        .bodies
-                        .contains_key(&(diagnostic_key.to_owned(), part_id.to_owned()))
-                    {
+                    if bound.is_some() {
                         "is among its final bodies"
+                    } else if local_document && name.is_none() {
+                        "has no named part record"
                     } else {
                         "is not among its final bodies"
                     },
                     if local_document {
-                        "the local reference cannot bind a unique final body".to_owned()
+                        local_reason.to_owned()
                     } else {
                         super::external::unresolved(self.index.manifest, instance)
                     }

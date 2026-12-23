@@ -155,12 +155,13 @@ pub(super) fn project(
 }
 
 /// The mate types that map to a paired joint.
-const PAIRED_MATE_TYPES: [&str; 6] = [
+const PAIRED_MATE_TYPES: [&str; 7] = [
     "FASTENED",
     "REVOLUTE",
     "SLIDER",
     "CYLINDRICAL",
     "PLANAR",
+    "PIN_SLOT",
     "BALL",
 ];
 
