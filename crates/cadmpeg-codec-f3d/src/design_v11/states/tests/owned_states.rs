@@ -5,11 +5,10 @@ use std::collections::HashMap;
 
 use super::super::owned::{Items, Owned};
 use super::super::{
-    contradicted_owned, history_links, keeps, open_after, plan_histories, unread_owned, with_owned,
-    Attempt, Part, PreparedScope, PreparedScopeProjection, OWNED_STATES_RESERVE,
+    contradicted_owned, ended_unheld, evaluation_id, keeps, open_after, plan_histories,
+    unread_owned, with_owned, Attempt, Part, PreparedScope, PreparedScopeProjection,
+    OWNED_STATES_RESERVE,
 };
-use super::hidden_bodies::{consumed_pair, PAIR_STREAM};
-use super::independent_stops::binding;
 use super::*;
 use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
 use crate::records::feature::component_item::DesignComponentItem;
@@ -838,59 +837,70 @@ fn a_pcb_item_owns_the_last_state_of_each_component_it_creates() {
     assert_eq!(items.get(STREAM, 50).unwrap()[0].tail.history, None);
 }
 
-/// The item 11 creates the component of the join 40, which consumes a body.
 #[test]
-fn a_body_that_a_scope_of_a_created_component_consumes_ends_at_the_item() {
-    let mut design = design(&["a", "pcb", "c"], "c", vec![body("1", None)]);
-    for (stream, _) in design.scope.items.values_mut() {
-        PAIR_STREAM.clone_into(stream);
-    }
-    let bindings = HashMap::new();
-    let consumed = |item: u32, listed: &[u64]| {
-        let records = document(vec![component(40, (2, 3), item, 60)], listed);
-        let items = Items::new(&records, &bindings);
-        let consumed = consumed_pair(&design, &[40], true, &items);
-        (
-            consumed.placed.get(&7).copied().flatten(),
-            consumed.unlisted_scope,
+fn a_body_that_the_item_of_its_component_ends_and_no_state_holds_charges_a_loss() {
+    let design = design(&["a", "pcb", "c"], "c", Vec::new());
+    let consumed = Consumed {
+        placed: BTreeMap::from([(7, Some(1)), (8, Some(2)), (9, None)]),
+        ..Consumed::default()
+    };
+    let mut head = read(3, Topology::default(), Vec::new());
+    head.read.head_consumed = BTreeMap::from([
+        (7, body("inside", None).id),
+        (8, body("listed", None).id),
+        (9, body("hidden", None).id),
+    ]);
+    let evaluation = |bodies: Vec<Body>| Evaluation {
+        id: evaluation_id(STREAM, 10).expect("an evaluation id"),
+        scope: design.scope.definition.clone(),
+        configuration: None,
+        of: after("a"),
+        status: EvaluationStatus::Current,
+        content: Some(cadmpeg_ir::design::evaluation::StateContent {
+            base: StateBase::Current(design.scope.at.clone()),
+            delta: StateDelta {
+                records: Topology {
+                    bodies,
+                    ..Topology::default()
+                },
+                ..StateDelta::default()
+            },
+        }),
+        native_ref: None,
+    };
+    let charged = |creating: &[usize], bodies: Vec<Body>| {
+        ended_unheld(
+            &design.scope.definition,
+            "BREP.x",
+            &consumed,
+            &creating.iter().copied().collect(),
+            &head.read,
+            &[evaluation(bodies)],
         )
     };
-    assert_eq!(consumed(11, &[10, 11, 12]), (Some(1), false));
-    assert_eq!(consumed(13, &[10, 11, 12]), (None, true), "no item 13");
-    assert_eq!(
-        consumed(11, &[10, 11, 12, 40]),
-        (None, true),
-        "the join is a timeline item of its own"
+    let loss = charged(&[1], Vec::new()).expect("a loss");
+    assert_eq!(loss.code, F3dLossCode::HistoryStateBodyOmitted.kind());
+    assert!(
+        loss.message.contains("f3d:brep:entity#inside")
+            && !loss.message.contains("f3d:brep:entity#listed")
+            && !loss.message.contains("f3d:brep:entity#hidden"),
+        "{}",
+        loss.message
     );
+    assert!(charged(&[1], vec![body("inside", None)]).is_none());
+    assert!(charged(&[], Vec::new()).is_none());
 }
 
 #[test]
-fn an_item_links_its_histories_to_a_body_that_a_scope_of_its_components_consumes() {
-    let design = design(&["a", "pcb", "c"], "c", Vec::new());
-    let (mut entries, _) = walk(
-        &design,
-        vec![bound(0, 3, Some(2)), owned(&[part(1, 3, 2)]), Kind::NoState],
-        &STORED,
-    );
-    for entry in &mut entries {
-        entry.stream = STREAM;
-    }
-    let links = |items: &Items<'_>| {
-        history_links(
-            &[binding(100, "BREP.x", 1, &[40])],
-            "",
-            &["BREP.x", "BREP.y", "BREP.z"],
-            &entries,
-            items,
-        )
-    };
-    let records = document(vec![component(40, (2, 3), 11, 60)], &[10, 11, 12]);
+fn an_item_creates_components_whether_or_not_it_takes_their_states() {
+    let records = document(vec![component(80, (2, 2), 50, 40)], &[50]);
     let bindings = HashMap::new();
-    assert_eq!(
-        links(&Items::new(&records, &bindings)),
-        [BTreeSet::from([1]), BTreeSet::from([0]), BTreeSet::new()]
-    );
-    assert_eq!(links(&Items::default()), vec![BTreeSet::new(); 3]);
+    for items in [Items::stateless(&records), Items::new(&records, &bindings)] {
+        assert!(items.is_empty());
+        assert!(items.creates(STREAM, 50));
+        assert!(!items.creates(STREAM, 80));
+        assert!(!items.creates("f3d:other", 50));
+    }
 }
 
 #[test]

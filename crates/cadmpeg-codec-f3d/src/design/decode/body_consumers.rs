@@ -9,6 +9,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::body_reference_tails::{for_each_selection, is_selection_type};
+use super::component_items::CreatingItems;
 use crate::bytes::{take_reference, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::FEATURE_TIMELINE_TYPE_GUID;
@@ -44,14 +45,14 @@ const TYPED_TABLE_ZERO_RUN: usize = 1;
 
 /// The Design entity suffix of each body whose hidden browser node a
 /// consuming scope selects, with the entity ids of the scopes that select it
-/// and of the timeline items that own these scopes.
+/// and of the timeline items that own these scopes or create their components.
 pub(super) fn consumed_body_entities(
     root: View<'_>,
     meta: &MetaStream,
     listed: impl Fn(u64) -> bool,
 ) -> Result<HashMap<u64, BTreeSet<u64>>, CodecError> {
     let mut consumed = HashMap::<u64, BTreeSet<u64>>::new();
-    for node in consumed_nodes(root, meta, listed, &HashMap::new())? {
+    for node in consumed_nodes(root, meta, listed)? {
         consumed.entry(node.entity).or_default().insert(node.scope);
     }
     Ok(consumed)
@@ -91,16 +92,8 @@ pub(crate) fn mark_join_consumed_bodies(
                     && (binding.component_owner.is_some() || binding.component_owner_unresolved)
             })
         };
-        let mut assumed = BTreeMap::<u64, BTreeSet<u64>>::new();
-        let owners = scopes
-            .iter()
-            .filter(|scope| crate::ids::native_stream(&scope.id) == Some(stream.as_str()))
-            .filter_map(|scope| {
-                let created = scope.component_item?;
-                Some((u64::from(scope.record_index), u64::from(created.item.value)))
-            })
-            .collect();
-        for consumed in consumed_nodes(root, &meta, listed, &owners)? {
+        let mut assumed = BTreeMap::<u64, BTreeMap<u64, Option<u64>>>::new();
+        for consumed in consumed_nodes(root, &meta, listed)? {
             if !consumers
                 .get(&consumed.entity)
                 .is_some_and(|scopes| scopes.contains(&consumed.scope))
@@ -111,7 +104,7 @@ pub(crate) fn mark_join_consumed_bodies(
                 assumed
                     .entry(consumed.entity)
                     .or_default()
-                    .insert(consumed.scope);
+                    .insert(consumed.scope, consumed.item);
             }
             let (true, Some(node)) = (consumed.extrude, consumed.node) else {
                 continue;
@@ -121,17 +114,11 @@ pub(crate) fn mark_join_consumed_bodies(
                 nodes.push(node);
             }
         }
-        losses.extend(assumed.iter().map(|(entity, scopes)| {
-            let scopes = scopes
+        losses.extend(
+            assumed
                 .iter()
-                .map(u64::to_string)
-                .collect::<Vec<_>>()
-                .join(", ");
-            F3dLossCode::ConsumedBodyEndAssumed.note(format!(
-                "Design body {entity} in {}: the consumed-body run of scope(s) {scopes} omits the body, and no other timeline item is known to consume it. The body is assumed to end at the first of these scopes in timeline order (DR-4445A).",
-                entry.name
-            ))
-        }));
+                .map(|(entity, scopes)| assumed_end(&entry.name, *entity, scopes)),
+        );
         if by_scope.is_empty() {
             continue;
         }
@@ -153,6 +140,22 @@ pub(crate) fn mark_join_consumed_bodies(
     Ok(losses)
 }
 
+/// The loss of the body `entity` that is assumed to end at the first of
+/// `scopes`, each with the item that creates its component.
+fn assumed_end(stream: &str, entity: u64, scopes: &BTreeMap<u64, Option<u64>>) -> LossNote {
+    let scopes = scopes
+        .iter()
+        .map(|(scope, item)| match item {
+            Some(item) => format!("{scope} (at timeline item {item})"),
+            None => scope.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    F3dLossCode::ConsumedBodyEndAssumed.note(format!(
+        "Design body {entity} in {stream}: the consumed-body run of scope(s) {scopes} omits the body, and no other timeline item is known to consume it. The body is assumed to end at the first of these scopes in timeline order (DR-4445A)."
+    ))
+}
+
 /// One hidden browser node that a consuming scope selects.
 #[derive(Clone, Copy)]
 struct ConsumedNode {
@@ -165,9 +168,12 @@ struct ConsumedNode {
     /// Design entity suffix of the body.
     entity: u64,
     node: Option<DesignCombineBodyNode>,
-    /// Whether a timeline lists the scope or the item that creates its
-    /// component, its consumed-node run omits the node, and it consumes the
-    /// body because no other timeline item is known to.
+    /// The timeline item that creates the component of a scope that no
+    /// timeline lists.
+    item: Option<u64>,
+    /// Whether the scope stands at a timeline item, its consumed-node run
+    /// omits the node, and it consumes the body because no other timeline item
+    /// is known to.
     assumed: bool,
 }
 
@@ -176,14 +182,14 @@ struct ConsumedNode {
 /// its hidden participants too when another participant that it names stores
 /// hidden flag `0` or is `listed` in a Body container. A `Combine` or a join
 /// whose runs read ends a named body that its consumed-node run omits only
-/// where no other scope that is a timeline item ends the body. Each
-/// `RemoveBody` scope consumes for the item that owns it too. `owners` gives
-/// the item that creates the component of a scope.
+/// where no other scope that stands at a timeline item ends the body: a
+/// timeline lists the scope, or the item that creates its component. Each
+/// `RemoveBody` scope consumes for the item that owns it too, and each scope
+/// for the item that creates its component.
 fn consumed_nodes(
     root: View<'_>,
     meta: &MetaStream,
     listed: impl Fn(u64) -> bool,
-    owners: &HashMap<u64, u64>,
 ) -> Result<Vec<ConsumedNode>, CodecError> {
     let mut consumers = entities_of(meta, |guid| {
         [COMBINE_TYPE_GUID, REMOVE_BODY_TYPE_GUID]
@@ -214,6 +220,19 @@ fn consumed_nodes(
     let groups = entities_of(meta, |guid| {
         OPERAND_GROUP_TYPE_GUID.eq_ignore_ascii_case(guid)
     });
+    let timeline: HashSet<u64> = entities_of(meta, |guid| {
+        FEATURE_TIMELINE_TYPE_GUID.eq_ignore_ascii_case(guid)
+    })
+    .into_iter()
+    .flat_map(|record| named_records(bytes, &frames, record))
+    .collect();
+    let creating = CreatingItems::read(bytes, meta, &frames);
+    let item_of = |scope: u64| {
+        let frame = frames.get(&scope).filter(|_| !timeline.contains(&scope))?;
+        creating
+            .of_scope(bytes, *frame)
+            .filter(|item| timeline.contains(item))
+    };
     let mut consumed = Vec::new();
     let mut joins = HashSet::new();
     let mut runs = HashMap::<u64, Vec<u64>>::new();
@@ -245,6 +264,7 @@ fn consumed_nodes(
                 record: node,
                 entity: references.entity,
                 node: browser_node(node, references.entity, references.creating_scope),
+                item: item_of(scope),
                 assumed: false,
             });
         }
@@ -252,7 +272,7 @@ fn consumed_nodes(
     }
     consumers.extend(joins.iter().copied());
     if consumers.is_empty() {
-        return Ok(consumed);
+        return Ok(with_creating_items(consumed));
     }
     let mut named = Vec::new();
     for_each_selection(root, meta, &frames, is_selection_type, |frame, _, names| {
@@ -275,6 +295,7 @@ fn consumed_nodes(
                         record: *node,
                         entity: references.entity,
                         node: browser_node(*node, references.entity, references.creating_scope),
+                        item: item_of(scope),
                         assumed: false,
                     },
                 ));
@@ -310,12 +331,6 @@ fn consumed_nodes(
                 .is_some_and(|run| !run.contains(&named.record))
         });
     consumed.extend(ended);
-    let timeline: HashSet<u64> = entities_of(meta, |guid| {
-        FEATURE_TIMELINE_TYPE_GUID.eq_ignore_ascii_case(guid)
-    })
-    .into_iter()
-    .flat_map(|record| named_records(bytes, &frames, record))
-    .collect();
     let items = removal_items(bytes, meta, &frames, &timeline);
     let owned = consumed
         .iter()
@@ -327,6 +342,7 @@ fn consumed_nodes(
                 .map(move |item| ConsumedNode {
                     scope: *item,
                     extrude: false,
+                    item: item_of(*item),
                     ..*named
                 })
         })
@@ -341,14 +357,11 @@ fn consumed_nodes(
             !consumed.iter().chain(combines).any(|other| {
                 other.entity == omitted.entity
                     && other.scope != omitted.scope
-                    && timeline.contains(&other.scope)
+                    && (timeline.contains(&other.scope) || other.item.is_some())
             })
         })
         .map(|omitted| ConsumedNode {
-            assumed: (timeline.contains(&omitted.scope)
-                || owners
-                    .get(&omitted.scope)
-                    .is_some_and(|item| timeline.contains(item)))
+            assumed: (timeline.contains(&omitted.scope) || omitted.item.is_some())
                 && !consumed
                     .iter()
                     .any(|other| other.entity == omitted.entity && other.scope == omitted.scope),
@@ -356,7 +369,26 @@ fn consumed_nodes(
         })
         .collect();
     consumed.extend(unclaimed);
-    Ok(consumed)
+    Ok(with_creating_items(consumed))
+}
+
+/// `consumed`, and each node again for the item that creates the component of
+/// its scope.
+fn with_creating_items(mut consumed: Vec<ConsumedNode>) -> Vec<ConsumedNode> {
+    let created = consumed
+        .iter()
+        .filter_map(|named| {
+            Some(ConsumedNode {
+                scope: named.item?,
+                extrude: false,
+                item: None,
+                assumed: false,
+                ..*named
+            })
+        })
+        .collect::<Vec<_>>();
+    consumed.extend(created);
+    consumed
 }
 
 /// The records that `record` names by a same-segment reference.

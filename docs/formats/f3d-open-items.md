@@ -457,13 +457,13 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 **Question.** Which timeline item consumes a body when each consuming scope that selects the body is no timeline item and no one known timeline item owns it?
 
-**Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" defines the consuming scopes. It gives an unlisted `RemoveBody` scope to the one item whose primary record names the scope by a same-segment reference. The rule selects no item where no such record, or more than one, names the scope. A PCB item consumes the bodies that the scopes it owns name (§3.1 "**States of a document.**"). A body that a timeline item also consumes leaves the states at that item.
+**Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" defines the consuming scopes. It gives an unlisted `RemoveBody` scope to the one item whose primary record names the scope by a same-segment reference. The rule selects no item where no such record, or more than one, names the scope. A PCB item owns the consuming scopes of the components it creates. A body that a timeline item also consumes leaves the states at that item.
 
 **Need.** A save with an unlisted consuming scope that no item or several items name, with the bodies that Fusion lists after each timeline item.
 
 **Conflict.** None.
 
-**Note.** The decoder keeps the bodies whose owner is known in each state of their history that stores their records, and reports `history.state-body-consumer-unresolved` with the bodies and the scopes. Where no evaluated state holds a body, or the owner of the body is not known, the decoder reports `history.state-body-omitted`. For a body that a timeline item also consumes, the decoder reports no loss for the scope without an owner. Where the decoder gives the PCB items of a document no states of their components (DR-1071), it treats the scopes of these components as scopes without an owner.
+**Note.** The decoder keeps the bodies whose owner is known in each state of their history that stores their records, and reports `history.state-body-consumer-unresolved` with the bodies and the scopes. Where no evaluated state holds a body, or the owner of the body is not known, the decoder reports `history.state-body-omitted`. For a body that a timeline item also consumes, the decoder reports no loss for the scope without an owner. A PCB item ends the bodies that the scopes it owns consume also where the decoder takes no state of their component (DR-1071).
 
 ### DR-260. Placement of a pasted copy
 
@@ -3031,7 +3031,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Conflict.** The hidden flag and the Body containers put the body outside the current model, and the consumed run of the scope that selects it omits the body.
 
-**Note.** The decoder ends the body at the first scope in timeline order that selects it and whose run omits it, and reports `design.consumed-body-end-assumed`. A scope of a component that a PCB item creates stands at that item.
+**Note.** The decoder ends the body at the first scope in timeline order that selects it and whose run omits it, and reports `design.consumed-body-end-assumed`. A scope that a PCB item owns stands at that item.
 
 ### DR-242. Thread face continuation through later topology rewrites
 

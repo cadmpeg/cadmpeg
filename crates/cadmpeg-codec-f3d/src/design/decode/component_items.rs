@@ -11,6 +11,7 @@ use super::meta::{metadata_for_bulk_stream, scan_design_primary_frames};
 use crate::bytes::take_reference;
 use crate::container::ContainerScan;
 use crate::layout::component_record_with_item as layout;
+use crate::metastream::{MetaStream, PrimaryRecordFrame};
 use crate::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 use crate::records::feature::component_item::{
     can_change_bodies, DesignComponentItem, COLLECTION_REFERENCE,
@@ -18,8 +19,8 @@ use crate::records::feature::component_item::{
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::identity::Located;
 
-const PCB: &str = "B0EEF272-DF39-419E-905C-38FDB5032817";
-const COMPONENT_RECORD: &str = "5D15E992-1E93-4D79-A553-10D2624148AE";
+pub(super) const PCB: &str = "B0EEF272-DF39-419E-905C-38FDB5032817";
+pub(super) const COMPONENT_RECORD: &str = "5D15E992-1E93-4D79-A553-10D2624148AE";
 
 pub(super) fn registered(row: &SegmentTypeData, guid: &str, versions: &[u32]) -> bool {
     row.type_guid.as_str().eq_ignore_ascii_case(guid)
@@ -129,6 +130,67 @@ fn component_record(record: &[u8], paired: usize) -> Option<(Located<u32>, u32)>
         },
         collection,
     ))
+}
+
+/// The PCB items that create components of one Design stream.
+#[derive(Default)]
+pub(super) struct CreatingItems {
+    /// The item, by the owner collection of its component.
+    items: HashMap<u32, u32>,
+}
+
+impl CreatingItems {
+    /// The items that the component records of the stream `bytes` name.
+    pub(super) fn read(
+        bytes: &[u8],
+        meta: &MetaStream,
+        frames: &HashMap<u64, PrimaryRecordFrame>,
+    ) -> Self {
+        let pcb = meta
+            .types
+            .iter()
+            .filter(|row| registered(row, PCB, &[1, 2]))
+            .flat_map(|row| row.entities.values().copied())
+            .collect::<HashSet<_>>();
+        if pcb.is_empty() {
+            return Self::default();
+        }
+        let records = meta
+            .types
+            .iter()
+            .filter(|row| {
+                row.type_guid
+                    .as_str()
+                    .eq_ignore_ascii_case(COMPONENT_RECORD)
+            })
+            .flat_map(|row| row.entities.values().map(move |entity| (row, entity)))
+            .filter_map(|(row, entity)| {
+                let frame = frames.get(entity)?;
+                Some(Record {
+                    known: registered(row, COMPONENT_RECORD, &[1]),
+                    bytes: bytes.get(frame.start..frame.end)?,
+                    start: frame.start,
+                    paired: frame.member_end.checked_sub(frame.start)?,
+                })
+            });
+        let items = created(records, &pcb)
+            .items
+            .into_iter()
+            .filter_map(|(collection, item)| Some((collection, item?.value)))
+            .filter(|(_, item)| pcb.contains(&u64::from(*item)))
+            .collect();
+        Self { items }
+    }
+
+    /// The item that creates the component of the scope at `frame`.
+    pub(super) fn of_scope(&self, bytes: &[u8], frame: PrimaryRecordFrame) -> Option<u64> {
+        if self.items.is_empty() {
+            return None;
+        }
+        let paired = bytes.get(frame.member_end..frame.end)?;
+        let (collection, _) = local(paired, COLLECTION_REFERENCE)?;
+        self.items.get(&collection).copied().map(u64::from)
+    }
 }
 
 /// Marks each scope whose owner collection belongs to a component that a PCB

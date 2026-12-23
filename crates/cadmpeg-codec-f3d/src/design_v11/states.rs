@@ -365,7 +365,7 @@ pub(crate) fn prepare_projection_with_workers_and_ids(
     tails: &Tails<'_>,
     run: (usize, &SharedDocumentIds),
 ) -> Result<PreparedScope, CodecError> {
-    let owned = owned::Items::default();
+    let owned = owned::Items::stateless(records);
     let (_, read) = attempt(ctx, ir, records, walk, scope, (tails, &owned), run)?;
     Ok(match accept(ctx, &read.outcome) {
         Ok(()) => PreparedScope::Projected(read.projection),
@@ -1560,9 +1560,8 @@ struct Consumed {
 /// For each of the histories whose blobs have the basenames `names`, by
 /// index, the histories that share a body with it: an item of `entries` whose
 /// state lies in one consumes a body of the other, or one entity suffix
-/// occurs in the body maps of both. An item consumes the bodies that the
-/// scopes of the components it creates in `owned` select. `prefix` is that of
-/// the document of the scope.
+/// occurs in the body maps of both. `prefix` is that of the document of the
+/// scope.
 ///
 /// The cluster peers of a body-map pair give its body an owner from the
 /// current state and join no states, so they link no histories.
@@ -1571,7 +1570,6 @@ fn history_links(
     prefix: &str,
     names: &[&str],
     entries: &[Entry<'_>],
-    owned: &owned::Items<'_>,
 ) -> Vec<BTreeSet<usize>> {
     let mut items = HashMap::<_, BTreeSet<usize>>::new();
     for entry in entries {
@@ -1605,7 +1603,6 @@ fn history_links(
             .or_insert(history);
         link(first, history);
         for &consumer in &binding.consumers {
-            let consumer = owned.consumer(stream, consumer);
             for &found in items.get(&(stream, consumer)).into_iter().flatten() {
                 link(found, history);
             }
@@ -2165,6 +2162,33 @@ fn unheld(
     })
 }
 
+/// The loss of the bodies of the head of the history `stream` that an item at
+/// one of `creating` consumes and that no state of `evaluations` holds, if
+/// any: the item can make such a body too, and then no item stands between.
+fn ended_unheld(
+    definition: &ProductDefinitionId,
+    stream: &str,
+    consumed: &Consumed,
+    creating: &BTreeSet<usize>,
+    read: &Read,
+    evaluations: &[Evaluation],
+) -> Option<LossNote> {
+    let held = stated_bodies(evaluations);
+    let bodies = consumed
+        .placed
+        .iter()
+        .filter(|(_, consumer)| consumer.is_some_and(|consumer| creating.contains(&consumer)))
+        .filter_map(|(key, _)| read.head_consumed.get(key))
+        .filter(|body| !held.contains(body))
+        .collect::<BTreeSet<_>>();
+    (!bodies.is_empty()).then(|| {
+        F3dLossCode::HistoryStateBodyOmitted.note(format!(
+            "scope {definition}: the states after its timeline items omit the bodies {} of the head of {stream}: a component that a timeline item creates consumes them at that item, and no stated state holds them.",
+            join(bodies.into_iter().map(BodyId::as_str))
+        ))
+    })
+}
+
 /// The losses of the bodies of the head of the history `stream` that the
 /// states of `evaluations` hold although consuming scopes select them, one
 /// for each set of scopes: no timeline item is known to own these scopes.
@@ -2566,7 +2590,7 @@ impl<'r> Reader<'r, '_> {
             .iter()
             .map(|history| history.name)
             .collect::<Vec<_>>();
-        let links = history_links(self.bindings, &prefix, &blobs, &entries, self.owned);
+        let links = history_links(self.bindings, &prefix, &blobs, &entries);
         let (
             Plan {
                 planned,
@@ -2654,6 +2678,11 @@ impl<'r> Reader<'r, '_> {
             consumed: &consumed,
             current: &current,
         };
+        let creating = entries
+            .iter()
+            .filter(|entry| self.owned.creates(entry.stream, entry.record))
+            .map(|entry| entry.position)
+            .collect::<BTreeSet<_>>();
         let mut marks = Marks::new();
         let stop = self.emit(&chain, &mut reads, configuration, &mut marks, out, carried)?;
         if let Some(stop) = stop {
@@ -2669,6 +2698,14 @@ impl<'r> Reader<'r, '_> {
                     consumed,
                     &walk.read,
                     owner.as_ref(),
+                    out,
+                ));
+                self.losses.extend(ended_unheld(
+                    &scope.definition,
+                    history.blob.stream,
+                    consumed,
+                    &creating,
+                    &walk.read,
                     out,
                 ));
                 self.losses.extend(unresolved_consumers(
@@ -2850,15 +2887,15 @@ impl<'r> Reader<'r, '_> {
                     .or_default()
                     .extend(scopes.map(|scope| (stream.to_owned(), *scope)));
             }
-            let position = |consumer: &u64| {
-                let item = self.owned.consumer(stream, *consumer);
-                positions.get(&(stream, item)).copied()
-            };
-            let consumer = binding.consumers.iter().filter_map(position).min();
+            let consumer = binding
+                .consumers
+                .iter()
+                .filter_map(|consumer| positions.get(&(stream, *consumer)).copied())
+                .min();
             out[at].unlisted_scope |= binding
                 .consumers
                 .iter()
-                .any(|consumer| position(consumer).is_none());
+                .any(|consumer| !positions.contains_key(&(stream, *consumer)));
             let first = out[at].placed.entry(key).or_insert(consumer);
             *first = match (*first, consumer) {
                 (Some(first), Some(consumer)) => Some(first.min(consumer)),

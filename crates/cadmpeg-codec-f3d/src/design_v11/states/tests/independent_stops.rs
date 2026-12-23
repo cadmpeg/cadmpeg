@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::super::owned::Items;
 use super::*;
 use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
 
@@ -7,7 +6,7 @@ const BULK: &str = "f3d:Design/BulkStream.dat";
 
 /// A body-map pair of the blob `blob` with the entity suffix `suffix`, whose
 /// history-only body the scopes `consumers` consume.
-pub(super) fn binding(at: u64, blob: &str, suffix: u64, consumers: &[u64]) -> DesignBodyBinding {
+fn binding(at: u64, blob: &str, suffix: u64, consumers: &[u64]) -> DesignBodyBinding {
     DesignBodyBinding::try_from(DesignBodyBindingWire {
         component_owner: None,
         component_owner_unresolved: false,
@@ -379,13 +378,8 @@ fn a_history_that_shares_a_consumed_body_stops_with_the_contradicted_one() {
     let names = ["BREP.x", "BREP.y"];
     // The item of record 11, whose state lies in the second history,
     // consumes a body of the first.
-    let links = super::super::history_links(
-        &[binding(100, "BREP.x", 1, &[11])],
-        "",
-        &names,
-        &entries,
-        &Items::default(),
-    );
+    let links =
+        super::super::history_links(&[binding(100, "BREP.x", 1, &[11])], "", &names, &entries);
     assert_eq!(links, [BTreeSet::from([1]), BTreeSet::from([0])]);
     let (plan, stopped) =
         super::super::plan_histories(&entries, &[Some(4), Some(4)], &names, &links);
@@ -436,7 +430,6 @@ fn an_item_with_several_states_links_each_history_to_a_body_that_it_consumes() {
         "",
         &["BREP.x", "BREP.y", "BREP.z", "BREP.w"],
         &entries,
-        &Items::default(),
     );
     assert_eq!(
         links,
@@ -463,7 +456,6 @@ fn an_entity_suffix_links_the_histories_whose_body_maps_hold_it() {
         "",
         &names,
         &[],
-        &Items::default(),
     );
     assert_eq!(
         links,

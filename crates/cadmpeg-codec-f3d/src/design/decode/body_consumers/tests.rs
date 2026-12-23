@@ -87,13 +87,7 @@ fn visible_nodes_and_other_scope_types_supply_no_consumption() {
 #[test]
 fn a_consumed_node_names_its_body_and_creating_scope() {
     let (bytes, meta) = source(COMBINE_TYPE_GUID, true, true, false);
-    let consumed = consumed_nodes(
-        View::over_retained(&bytes),
-        &meta,
-        |_| false,
-        &HashMap::new(),
-    )
-    .unwrap();
+    let consumed = consumed_nodes(View::over_retained(&bytes), &meta, |_| false).unwrap();
     let [consumed] = &consumed[..] else {
         panic!("one consumed node");
     };
@@ -279,14 +273,8 @@ const LISTS_40: Item = (FEATURE_TIMELINE_TYPE_GUID, 69, 40);
 type Consumption = (HashMap<u64, BTreeSet<u64>>, BTreeSet<(u64, u64)>);
 
 fn consumption(bytes: &[u8], meta: &MetaStream) -> Consumption {
-    consumption_of(bytes, meta, &HashMap::new())
-}
-
-/// The consumption where `owners` gives the item that creates the component
-/// of a scope.
-fn consumption_of(bytes: &[u8], meta: &MetaStream, owners: &HashMap<u64, u64>) -> Consumption {
     let root = View::over_retained(bytes);
-    let assumed = consumed_nodes(root, meta, |_| false, owners)
+    let assumed = consumed_nodes(root, meta, |_| false)
         .unwrap()
         .into_iter()
         .filter(|node| node.assumed)
@@ -573,25 +561,176 @@ fn a_join_consumes_a_participant_that_its_run_omits_where_no_other_scope_does() 
     assert_eq!(consumption(&bytes, &meta), by(&[41], &[41]));
 }
 
-#[test]
-fn a_join_of_a_component_that_a_listed_item_creates_ends_an_omitted_body_by_assumption() {
-    let runs = Runs {
-        prologue: JOIN_PROLOGUE,
+/// A scope of a component: its record, type, consumed run, and the item that
+/// creates the component.
+type ComponentScope = (u32, &'static str, &'static [u64], u32);
+
+/// A name, the scopes, the records that a timeline lists, the consumers of the
+/// body, and the scopes that consume it by assumption.
+type Case = (
+    &'static str,
+    Vec<ComponentScope>,
+    &'static [u64],
+    &'static [u64],
+    &'static [u64],
+);
+
+/// The bytes and types of `scopes`, whose components the PCB items 11 and 12
+/// create, with the browser nodes of [`extrude_source`] and one whole-body
+/// selection of node 30 for each `Combine`.
+fn component_source(scopes: &[ComponentScope], listed: &[u64]) -> (Vec<u8>, MetaStream) {
+    use crate::design::decode::component_items::{COMPONENT_RECORD, PCB};
+    let runs = |consumed| Runs {
+        prologue: &[],
         created: &[],
-        consumed: &[],
+        consumed,
         typed: false,
     };
-    let (mut bytes, mut meta) = extrude_source(8, &runs, false);
-    select(&mut bytes, &mut meta, &[(17, 30, 40), (16, 31, 40)]);
-    append_items(&mut bytes, &mut meta, &[TIMELINE]);
-    let assumed = |owners: &[(u64, u64)]| {
-        let (consumed, assumed) = consumption_of(&bytes, &meta, &owners.iter().copied().collect());
-        assert_eq!(consumed, HashMap::from([(50, BTreeSet::from([40]))]));
-        assumed
+    let (mut bytes, mut meta) = extrude_source(7, &runs(&[]), false);
+    let mut paired = |bytes: &mut Vec<u8>, record: u32, item: u32| {
+        meta.secondary_records
+            .push(primary_record(u64::from(record), bytes.len()));
+        indexed_header(bytes, *b"258", record);
+        bytes.extend_from_slice(&[0; 8]);
+        local(bytes, u64::from(item) + 900);
     };
-    assert_eq!(assumed(&[(40, 41)]), BTreeSet::from([(40, 50)]));
-    assert_eq!(assumed(&[(40, 42)]), BTreeSet::new());
-    assert_eq!(assumed(&[]), BTreeSet::new());
+    for (record, kind, consumed, item) in scopes {
+        meta.records
+            .push(primary_record(u64::from(*record), bytes.len()));
+        append_scope(&mut bytes, *record, &runs(consumed));
+        paired(&mut bytes, *record, *item);
+        meta.types.push(design_type(
+            kind,
+            None,
+            1,
+            "Fusion",
+            vec![u64::from(*record)],
+        ));
+    }
+    for item in [11, 12] {
+        let record = item + 800;
+        meta.records
+            .push(primary_record(u64::from(record), bytes.len()));
+        indexed_header(&mut bytes, *b"262", record);
+        bytes.extend_from_slice(&[0; 10]);
+        bytes.push(1);
+        local(&mut bytes, 700);
+        bytes.extend_from_slice(&[0; 2]);
+        local(&mut bytes, 701);
+        local(&mut bytes, u64::from(item));
+        bytes.push(0);
+        paired(&mut bytes, record, item);
+    }
+    meta.types.extend([
+        design_type(PCB, None, 1, "Fusion", vec![11, 12]),
+        design_type(COMPONENT_RECORD, None, 1, "Fusion", vec![811, 812]),
+    ]);
+    let selections = (1..18)
+        .rev()
+        .zip(scopes.iter().filter(|scope| scope.1 == COMBINE_TYPE_GUID))
+        .map(|(record, scope)| (record, 30, u64::from(scope.0)))
+        .collect::<Vec<_>>();
+    if !selections.is_empty() {
+        select(&mut bytes, &mut meta, &selections);
+    }
+    let timelines = (70..)
+        .zip(listed)
+        .map(|(record, item)| (FEATURE_TIMELINE_TYPE_GUID, record, *item))
+        .collect::<Vec<_>>();
+    append_items(&mut bytes, &mut meta, &timelines);
+    (bytes, meta)
+}
+
+#[test]
+fn a_scope_of_a_component_consumes_at_the_item_that_creates_the_component() {
+    const OMITS: &[u64] = &[];
+    const NAMES: &[u64] = &[30];
+    let combine = |record, run, item| (record, COMBINE_TYPE_GUID, run, item);
+    let cases: [Case; 8] = [
+        (
+            "one component keeps and consumes the body",
+            vec![combine(41, OMITS, 11), combine(42, NAMES, 11)],
+            &[11, 12],
+            &[11, 42],
+            &[],
+        ),
+        (
+            "a later item consumes the body",
+            vec![combine(41, OMITS, 11), combine(42, NAMES, 12)],
+            &[11, 12],
+            &[12, 42],
+            &[],
+        ),
+        (
+            "an earlier item consumes the body",
+            vec![combine(41, OMITS, 12), combine(42, NAMES, 11)],
+            &[11, 12],
+            &[11, 42],
+            &[],
+        ),
+        (
+            "a listed scope keeps the body",
+            vec![combine(41, OMITS, 13), combine(42, NAMES, 11)],
+            &[41, 11],
+            &[11, 42],
+            &[],
+        ),
+        (
+            "a listed scope of the component has a position of its own",
+            vec![combine(41, NAMES, 11)],
+            &[41, 11],
+            &[41],
+            &[],
+        ),
+        (
+            "each scope omits the body",
+            vec![combine(41, OMITS, 11), combine(42, OMITS, 12)],
+            &[11, 12],
+            &[11, 12, 41, 42],
+            &[41, 42],
+        ),
+        (
+            "no timeline lists the item",
+            vec![combine(41, OMITS, 11), combine(42, NAMES, 11)],
+            &[],
+            &[41, 42],
+            &[],
+        ),
+        (
+            "an Extrude names the body in a design without a Combine",
+            vec![(41, EXTRUDE_TYPE_GUID, NAMES, 11)],
+            &[11],
+            &[11, 41],
+            &[],
+        ),
+    ];
+    for (case, scopes, listed, consumers, assumed) in cases {
+        let (bytes, meta) = component_source(&scopes, listed);
+        assert_eq!(
+            consumption(&bytes, &meta),
+            (
+                HashMap::from([(50, consumers.iter().copied().collect())]),
+                assumed.iter().map(|scope| (*scope, 50)).collect()
+            ),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn an_assumed_end_names_the_item_of_each_scope() {
+    let loss = assumed_end(
+        "BulkStream.dat",
+        50,
+        &BTreeMap::from([(40, None), (41, Some(11))]),
+    );
+    assert_eq!(loss.code, F3dLossCode::ConsumedBodyEndAssumed.kind());
+    assert!(
+        loss.message
+            .contains("scope(s) 40, 41 (at timeline item 11) omits the body"),
+        "{}",
+        loss.message
+    );
 }
 
 /// A `RemoveBody` scope belongs to the `Combine`, Boundary Fill, paste, or
