@@ -85,9 +85,9 @@ fn a_work_plane_that_no_plane_entity_references_is_charged() {
         start: DesignExtrudeStart::FromFace,
         ..to(DesignExtrudeExtent::OneSidedToFace)
     };
-    let stated = |entity: Option<u32>| {
+    let stated = |plane_entity: Option<u32>| {
         let mut plane = work_plane(40);
-        plane.work_plane_frame_mut().unwrap().work_plane_entity = entity;
+        plane.work_plane_frame_mut().unwrap().work_plane_entity = plane_entity;
         Document::new([extrusion(stored(form())), plane])
             .groups([
                 group(0, 100, &[101], DesignOperandRole::PROFILE),
