@@ -73,7 +73,7 @@ pub(crate) const KIND_THROUGH_ALL: f64 = 16.0;
 /// The side values (§6.2).
 pub(crate) const SIDE_AGAINST: f64 = 1.0;
 pub(crate) const SIDE_ALONG: f64 = 2.0;
-const SIDE_BOTH: f64 = 3.0;
+pub(crate) const SIDE_BOTH: f64 = 3.0;
 /// Both sides of an extent that ends at faces or runs through all material.
 const SIDE_BOTH_THROUGH: f64 = 6.0;
 
@@ -107,7 +107,7 @@ enum Shape {
 fn shape(function: &str) -> Option<Shape> {
     Some(match function {
         "JMProtrusionFunction" => Shape::Extrude { cut: false },
-        "JMCutoutFunction" => Shape::Extrude { cut: true },
+        "JMCutoutFunction" | crate::features::SHEET_CUTOUT_FUNCTION => Shape::Extrude { cut: true },
         "JMRevolvedProtrusionFunction" => Shape::Revolve { cut: false },
         "JMRevolvedCutoutFunction" => Shape::Revolve { cut: true },
         _ => return None,

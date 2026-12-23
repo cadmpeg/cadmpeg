@@ -132,11 +132,11 @@ of that slot requires an independent check before the decoder can read it.
 
 ### DR-1281. Side value 6
 
-**Question.** How does the side value `6` differ from the side value `3`?
+**Question.** How does the side value `6` differ from the side value `3`? How does the finite depth of a hole with side `3` divide between the two sides?
 
-**Known.** Both values extend a feature to both sides of the profile plane (§6.2). Cutouts of kind `14` and `16` store value `6`.
+**Known.** Both values extend a feature to both sides of the profile plane (§6.2). Cutouts of kind `14` and `16` store value `6`. Holes can store value `3`, which the decoder reads as both sides with `feature.hole-side-assumed` (§7.2). A hole of finite depth with side `3` keeps its stored depth on the side against the profile normal.
 
-**Need.** One cutout through all material to both sides, saved with each of the side options that the Solid Edge user interface gives.
+**Need.** One cutout through all material to both sides, saved with each of the side options that the Solid Edge user interface gives. One hole of finite depth to both sides, with its profile plane inside the material, and a copy with only the depth changed.
 
 ### DR-1027. Tapped hole with counterbore
 
@@ -419,15 +419,15 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Need.** Save a part with a blend that overlaps a prior fillet on two planar/cylindrical faces, then a copy with a variable-radius blend and a copy with `blend_type` `'E'`. Compare the `BLEND_SURF` `blend_type`, `range`, `thumb_weight`, `surface`, and `spine` fields and the referencing `BLEND_BOUND` nodes.
 
-### DR-4065A. Unsupported feature navigator entry form
+### DR-4065A. Synchronous navigator section and further entry forms
 
-**Question.** Which navigator entry layout fails the fixed `features.rs` parser and drops the entire feature order?
+**Question.** Does a body entry count of `0` in the owner of the synchronous section prove that the section has no body? Which navigator entry layouts are not one of the forms of §4.1?
 
-**Known.** `solidedge.md` §4.1 states the navigator entry-pair layout and the optional 0-, 4-, or 32-byte tail. Saved parts carry a navigator object whose entry region fails `entries()` at the counted entry boundary, leaving the entire feature timeline undecoded with `feature.storage-unread` ("unsupported entry form").
+**Known.** `solidedge.md` §4.1 states the solver record, the counted sections and their kinds, the link word, and the optional 0-, 4-, or 32-byte tail. The decoder reads a synchronous section whose owner has the body entry count `0` as empty and charges `feature.synchronous-empty-assumed`. Another entry form leaves the feature timeline undecoded with `feature.storage-unread` ("unsupported entry form"). The operands of `SEDirectEditFeatureAssocFunc` and the content of the flat-pattern section are unread.
 
 **Note.** Section 4.2 defines a predecessor chain for documents without a readable navigator. The decoder rejects branches, cycles, missing targets and multiple roots. Older operand classes use the corresponding layouts under `feature.legacy-operands-assumed`. The same code covers the suppressed-state bit of older objects.
 
-**Need.** Save a part with a minimal feature tree, then add one feature of each non-basic kind (folder, assembly copy, sheet-metal rule, or body-level command) per copy. Compare the bytes at the navigator entry boundary to locate the alternate entry record size or tag.
+**Need.** Save an empty synchronous part. Save a copy with one synchronous protrusion, and a copy with one ordered protrusion after it. Compare the owner entry count, the section entries and the link words. Then save a part with one feature of each non-basic kind (folder, assembly copy, sheet-metal rule, or body-level command) per copy, and compare the bytes at the navigator entry boundary.
 
 ### DR-4065B. Intersection-curve chart reduction and tolerant-edge carrier widening
 

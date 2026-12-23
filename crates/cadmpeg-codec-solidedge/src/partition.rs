@@ -96,6 +96,12 @@ pub(crate) fn is_primary(path: &str) -> bool {
             })
 }
 
+/// Whether `path` names a partition stream that is not a primary partition.
+pub(crate) fn is_other(path: &str) -> bool {
+    let path = path.to_ascii_uppercase();
+    path.starts_with("PARASOLID/") && path.ends_with(".P_B") && !is_primary(&path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,6 +143,25 @@ mod tests {
                 .value(),
             "SCH_999_13006"
         );
+    }
+
+    #[test]
+    fn other_partitions_are_kernel_partitions_without_a_stream_index() {
+        for path in [
+            "PARASOLID/SKETCH.P_B",
+            "parasolid/stream0flat1.p_b",
+            "PARASOLID/sub/STREAM0.P_B",
+        ] {
+            assert!(is_other(path), "{path}");
+        }
+        for path in [
+            "PARASOLID/STREAM0.P_B",
+            "PARASOLID/STREAM0.D_B",
+            "PARASOLID/SKETCH.D_B",
+            "other/SKETCH.P_B",
+        ] {
+            assert!(!is_other(path), "{path}");
+        }
     }
 
     #[test]

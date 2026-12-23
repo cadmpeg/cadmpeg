@@ -217,6 +217,8 @@ pub(crate) struct StoredBodies {
     /// The document stores one body, in one region, and it is not a
     /// construction body.
     pub(crate) sole: bool,
+    /// The number of stored bodies without the construction role.
+    pub(crate) design: usize,
 }
 
 /// The role number of a body, and whether the kind of its older
@@ -236,18 +238,22 @@ fn stated_role(
     Some((number, true))
 }
 
-/// Whether a body of the partition has the construction role.
-pub(crate) fn has_construction_body(
+/// The numbers of bodies of the partition without and with the construction role.
+pub(crate) fn body_roles(
     records: &PrimaryRecords<'_>,
     displays: &BTreeMap<u32, crate::parts_lite::Entry>,
-) -> bool {
+) -> (usize, usize) {
     let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
     let roles = role_values(&nodes);
-    nodes.values().any(|node| {
-        node.kind() == kind::BODY
-            && stated_role(&roles, node.index(), displays)
+    let (construction, design): (Vec<u32>, Vec<u32>) = nodes
+        .values()
+        .filter(|node| node.kind() == kind::BODY)
+        .map(Node::index)
+        .partition(|&body| {
+            stated_role(&roles, body, displays)
                 .is_some_and(|(number, _)| number == ROLE_CONSTRUCTION)
-    })
+        });
+    (design.len(), construction.len())
 }
 
 /// Body role identifiers mapped to their partition-scoped IR identities.
