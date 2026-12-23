@@ -668,7 +668,7 @@ mod tests {
         assert!(lineage.losses.borrow().is_empty());
         lineage.write_partial_sets = true;
         // The set is then read as its one seed, and the loss says so.
-        let _ = edges(&ir, &lineage, "Fillet", &selection);
+        drop(edges(&ir, &lineage, "Fillet", &selection));
         assert_eq!(lineage.losses.borrow().len(), 1);
     }
 
