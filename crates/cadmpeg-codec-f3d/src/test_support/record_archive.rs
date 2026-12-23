@@ -22,6 +22,8 @@ pub(crate) struct RecordArchive {
     secondary: Vec<(u64, u64)>,
     common_types: usize,
     types: Vec<(&'static str, u32, Vec<u64>)>,
+    /// The base types that a test states for a type.
+    bases: Vec<(&'static str, &'static str)>,
 }
 
 impl RecordArchive {
@@ -33,7 +35,13 @@ impl RecordArchive {
             secondary: Vec::new(),
             common_types: generated_design_types(GeneratedDesignMetastreamVariant::Base).len(),
             types: Vec::new(),
+            bases: Vec::new(),
         }
+    }
+
+    /// Give the type `guid` the base type `base`.
+    pub(crate) fn derive(&mut self, guid: &'static str, base: &'static str) {
+        self.bases.push((guid, base));
     }
 
     /// Register `records` under a type and return its class tag.
@@ -125,7 +133,9 @@ impl RecordArchive {
         types.push(TIMELINE_TYPE);
         let mut rows: Vec<(&str, &str, u32, &str, &[u64])> = types;
         for (guid, version, records) in &self.types {
-            rows.push((guid, BASE_GUID, *version, "Fusion", records));
+            let base = self.bases.iter().find(|(derived, _)| derived == guid);
+            let base = base.map_or(BASE_GUID, |(_, base)| *base);
+            rows.push((guid, base, *version, "Fusion", records));
         }
         let mut metastream = design_metastream_with_records(&rows, &self.primary);
         // The segment ends with the count of its secondary index and 16 bytes.

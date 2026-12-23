@@ -8953,6 +8953,38 @@ Spec §3.1 · layout: byte offsets · size: 25 B
 | 11 | 10 | `zero_prefix` | `bytes[10]` | little | spec | A class-365 whole-body member starts after its indexed header with ten zero bytes |
 | 21 | 4 | `reference_count` | `u32` | little | spec | A class-365 whole-body member starts after its indexed header with ten zero bytes |
 
+## `recipe_selection_v2_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 33 B
+
+The typed form of the reference is 51 bytes.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/body_reference_tails.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is `u32 class_tag_length` |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | ten bytes in type version `2` and 11 bytes in type version `3` |
+| 21 | 1 | `flag_byte` | `u8` | little | spec | A flag byte `0` or `1` follows the run |
+| 22 | 11 | `nested_reference` | `bytes[11]` | little | spec | A reference to record `N+3` begins at offset 22 in version `2` and at offset 23 in version `3` |
+
+## `recipe_selection_v3_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 34 B
+
+The typed form of the reference is 51 bytes.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/body_reference_tails.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | An indexed Design record header is `u32 class_tag_length` |
+| 11 | 11 | `zero_run` | `bytes[11]` | little | spec | ten bytes in type version `2` and 11 bytes in type version `3` |
+| 22 | 1 | `flag_byte` | `u8` | little | spec | A flag byte `0` or `1` follows the run |
+| 23 | 11 | `nested_reference` | `bytes[11]` | little | spec | A reference to record `N+3` begins at offset 22 in version `2` and at offset 23 in version `3` |
+
 ## `body_consumer_browser_node_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 25 B
