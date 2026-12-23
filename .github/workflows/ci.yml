@@ -286,6 +286,10 @@ jobs:
           fi
           [ "$lint" = 0 ] && [ "$format" = 0 ]
 
+      - name: Compare per-crate and workspace compile plans
+        if: ${{ !cancelled() }}
+        run: python3 scripts/check-build-reuse.py
+
   # A change to one codec runs two shards on separate runners: the codec's unit
   # tests, and everything else. Any wider change runs one `workspace` shard.
   test-shards:

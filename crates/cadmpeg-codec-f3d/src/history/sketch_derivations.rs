@@ -2,13 +2,17 @@
 //! Decode sketch derivation source selection groups and resolve their recipe
 //! members against the sketch's entering ASM history state.
 
-use std::collections::{HashMap, HashSet};
+mod projection;
+
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{BudgetExhausted, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::math::Point3;
 
+use self::projection::{results_are_projection, ResultGeometry, SketchAxes};
 use super::body_closures::stable_ref;
 use super::cache::SnapshotCache;
 use super::face_operand_history::{
@@ -45,6 +49,7 @@ use crate::records::dimensions::{reference_lanes, DesignRecipeReference};
 use crate::records::entity_header::DesignFeatureTimeline;
 use crate::records::feature::combine::DesignCombineBodyNode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::feature::scope_layout::sole;
 use crate::records::feature::work_geometry::{DesignVertexRecipe, DesignVertexRecipeDraft};
 use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
 use crate::records::sketch_geometry::{
@@ -52,6 +57,7 @@ use crate::records::sketch_geometry::{
     SketchDerivationResolvedSource, SketchDerivationSketchEntityKind, SketchDerivationSketchSource,
     SketchPoint,
 };
+use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use crate::records::topology::face::DesignFaceOperand;
 
@@ -101,6 +107,9 @@ pub(crate) struct SourceResolutionInputs<'a> {
     pub(crate) scope_histories: &'a HashMap<String, String>,
     pub(crate) sketch_points: &'a [SketchPoint],
     pub(crate) sketch_curves: &'a [SketchCurveIdentity],
+    pub(crate) sketch_placements: &'a [DesignSketchPlacement],
+    /// The set of `work_planes::foot_origin_placements`.
+    pub(crate) foot_origins: &'a BTreeSet<String>,
 }
 
 /// Resolve every sketch derivation whose source selection group is a complete
@@ -108,7 +117,8 @@ pub(crate) struct SourceResolutionInputs<'a> {
 /// - a `5662F619` recipe member that uniquely names a live face, edge, or
 ///   vertex in the sketch's entering ASM history state, first in the history of
 ///   the body whose browser node the member names. A match elsewhere is stored
-///   as assumed;
+///   as assumed, and so is a match of a member with the flag byte whose
+///   projection is not exactly the stored results;
 /// - a `9716F783` whole-body selection member whose single browser node names
 ///   a strictly preceding feature that inserted one live body in the sketch's
 ///   entering ASM history state;
@@ -152,6 +162,9 @@ pub(crate) fn resolve_sketch_derivation_sources(
         body_state: Option<(usize, usize)>,
         /// The flag byte of a recipe selection.
         flag: bool,
+        /// The sketch and the stored results of a derivation with the flag
+        /// byte, where the records store all of them.
+        stored: Option<(SketchAxes, Vec<ResultGeometry<'r>>)>,
         siblings: Vec<(usize, usize)>,
         compact_occurrence_records: Option<Vec<u32>>,
         kind: JobKind<'r>,
@@ -277,17 +290,19 @@ pub(crate) fn resolve_sketch_derivation_sources(
                 .any(|state| state.state_id == state_id)
     };
     // Whether the source of a recipe is a match outside the state of the body
-    // that its selection names, or the selection sets its flag byte. A single
-    // history leaves no choice.
-    let history_assumed = |job: &PreparedJob<'_>, history_index: usize, state_id: i64| -> bool {
-        let named = job.body_state.is_some_and(|(body_history, body_state)| {
-            body_history == history_index
-                && inputs.histories[body_history].states()[body_state].state_id == state_id
-        });
-        matches!(job.kind, JobKind::Recipe { .. })
-            && inputs.histories.len() > 1
-            && (job.flag || !named)
-    };
+    // that its selection names, or the selection sets its flag byte and the
+    // stored results are not the projection of the match. A single history
+    // leaves no choice.
+    let history_assumed =
+        |job: &PreparedJob<'_>, history_index: usize, state_id: i64, projected: bool| -> bool {
+            let named = job.body_state.is_some_and(|(body_history, body_state)| {
+                body_history == history_index
+                    && inputs.histories[body_history].states()[body_state].state_id == state_id
+            });
+            matches!(job.kind, JobKind::Recipe { .. })
+                && inputs.histories.len() > 1
+                && (!named || (job.flag && !projected))
+        };
 
     let mut recipes_by_stream: HashMap<&str, Vec<&ConstructionRecipe>> = HashMap::new();
     for recipe in inputs.recipes {
@@ -298,6 +313,39 @@ pub(crate) fn resolve_sketch_derivation_sources(
     for list in recipes_by_stream.values_mut() {
         list.sort_by_key(|recipe| recipe.byte_offset);
     }
+
+    let mut results_by_record: HashMap<(&str, u32), Option<ResultGeometry<'_>>> = HashMap::new();
+    let mut store_result = |id, record, geometry| {
+        if let Some(stream) = native_stream(id) {
+            results_by_record
+                .entry((stream, record))
+                .and_modify(|slot| *slot = None)
+                .or_insert(geometry);
+        }
+    };
+    for point in inputs.sketch_points {
+        let at = point.coordinates();
+        let at = ResultGeometry::Point(Point3::new(at.u, at.v, 0.0));
+        store_result(&point.id, point.record_index, Some(at));
+    }
+    for curve in inputs.sketch_curves {
+        let geometry = curve.geometry.as_ref().map(ResultGeometry::Curve);
+        store_result(&curve.id, curve.record_index, geometry);
+    }
+    let stored_projection = |stream: &str, derivation: &SketchDerivation| {
+        let placement = sole(inputs.sketch_placements.iter().filter(|placement| {
+            native_stream(&placement.id) == Some(stream)
+                && placement.scope_record_index == Some(derivation.sketch_reference)
+        }))?;
+        let results = derivation
+            .results
+            .iter()
+            .flatten()
+            .map(|record| *results_by_record.get(&(stream, *record))?)
+            .collect::<Option<Vec<_>>>()?;
+        let foot_origin = inputs.foot_origins.contains(&placement.id);
+        Some((SketchAxes::of(placement, foot_origin), results))
+    };
 
     let mut points_by_owner_pid: HashMap<(&str, u32, u64), Option<&SketchPoint>> = HashMap::new();
     for point in inputs.sketch_points {
@@ -555,6 +603,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
                 entering: entering.map(|(history_index, _)| history_index),
                 body_state,
                 flag,
+                stored: None,
                 siblings,
                 compact_occurrence_records,
                 kind: JobKind::Body {
@@ -612,6 +661,9 @@ pub(crate) fn resolve_sketch_derivation_sources(
             entering: entering.map(|(history_index, _)| history_index),
             body_state,
             flag,
+            stored: flag
+                .then(|| stored_projection(stream, derivation))
+                .flatten(),
             siblings,
             compact_occurrence_records,
             kind: JobKind::Recipe {
@@ -650,7 +702,7 @@ pub(crate) fn resolve_sketch_derivation_sources(
          state_index,
          topology,
          group,
-         out: &mut Vec<(usize, EvalOutcome)>| {
+         out: &mut Vec<(usize, EvalOutcome, bool)>| {
             let history = &all[history_index];
             let state_id = history.states()[state_index].state_id;
             let mut caches = SketchDerivationCaches::default();
@@ -669,13 +721,22 @@ pub(crate) fn resolve_sketch_derivation_sources(
                         (history_index, kind, resolved_state, slot)
                     })
                 });
-                out.push((job_idx, outcome));
+                let projected = match (&outcome, &jobs[job_idx].stored) {
+                    (
+                        Ok(Some((_, SketchDerivationEntityKind::Edge, _, edge))),
+                        Some((axes, results)),
+                    ) => results_are_projection(topology, *edge, axes, results),
+                    _ => false,
+                };
+                out.push((job_idx, outcome, projected));
             }
         },
     );
     let mut primary_outcomes: Vec<Option<EvalOutcome>> = (0..jobs.len()).map(|_| None).collect();
-    for (job_idx, outcome) in primary_batches.into_iter().flatten() {
+    let mut projected_jobs = vec![false; jobs.len()];
+    for (job_idx, outcome, projected) in primary_batches.into_iter().flatten() {
         primary_outcomes[job_idx] = Some(outcome);
+        projected_jobs[job_idx] = projected;
     }
     let first_primary_error = primary_outcomes
         .iter()
@@ -773,7 +834,12 @@ pub(crate) fn resolve_sketch_derivation_sources(
                         .map(str::to_owned),
                     entity_kind,
                     slot,
-                    history_assumed: history_assumed(job, history_index, resolved_state_id),
+                    history_assumed: history_assumed(
+                        job,
+                        history_index,
+                        resolved_state_id,
+                        projected_jobs[job_idx],
+                    ),
                 });
         } else if !many.is_empty() {
             if let Some(occurrence_records) = job.compact_occurrence_records.clone() {
@@ -789,7 +855,12 @@ pub(crate) fn resolve_sketch_derivation_sources(
                             .map(str::to_owned),
                             entity_kind,
                             slot,
-                            history_assumed: history_assumed(job, history_index, resolved_state_id),
+                            history_assumed: history_assumed(
+                                job,
+                                history_index,
+                                resolved_state_id,
+                                false,
+                            ),
                         }
                     })
                     .collect();
@@ -1950,9 +2021,10 @@ mod tests {
     };
     use crate::records::dimensions::DesignRecipeReference;
     use crate::records::feature::work_geometry::DesignVertexRecipeDraft;
+    use crate::records::sketch_geometry::SketchCurveGeometry;
     use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
     use crate::test_support::lp_utf16;
-    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::math::Vector3;
 
     fn tag(
         entity_kind: AsmHistoricalEntityKind,
@@ -2495,6 +2567,17 @@ mod tests {
         scopes: &[u32],
         histories: &[AsmHistory],
     ) -> Option<(String, i64, bool)> {
+        projected_edge_source_with(flag, scopes, histories, None)
+    }
+
+    /// [`projected_edge_source`] of a sketch in the plane z = 0 that stores
+    /// `geometry` as the result of the projection.
+    fn projected_edge_source_with(
+        flag: u8,
+        scopes: &[u32],
+        histories: &[AsmHistory],
+        geometry: Option<&SketchCurveGeometry>,
+    ) -> Option<(String, i64, bool)> {
         let scan_source = |scan: &ContainerScan<'_>| {
             let entry = scan
                 .entries
@@ -2572,6 +2655,25 @@ mod tests {
                 sibling_candidates: Vec::new(),
                 sibling_occurrence_records: Vec::new(),
             }];
+            let curve = SketchCurveIdentity {
+                id: format!("{stream}:curve#1"),
+                record_index: 1,
+                owner_reference: Some(SKETCH),
+                geometry_group: None,
+                class_tag: "375".to_owned().try_into().unwrap(),
+                byte_offset: 0,
+                geometry_offset: 0,
+                entity_genesis: None,
+                primary_id: std::num::NonZeroU64::new(1).unwrap(),
+                secondary_id: 0,
+                geometry: geometry.cloned(),
+                planar_z_noise: None,
+                tail_marker: Some(0),
+                construction: Some(false),
+                fixed: Some(false),
+            };
+            let (mut placement, _) = crate::design::test_support::placed_sketch(2, SKETCH, 9);
+            placement.id = format!("{stream}:placement#2");
             let ctx = cadmpeg_core::decode::test_support::service_decode_context();
             resolve_sketch_derivation_sources(
                 &ctx,
@@ -2585,7 +2687,9 @@ mod tests {
                     histories,
                     scope_histories: &scope_histories,
                     sketch_points: &[],
-                    sketch_curves: &[],
+                    sketch_curves: &[curve],
+                    sketch_placements: &[placement],
+                    foot_origins: &BTreeSet::new(),
                 },
             )
             .unwrap();
@@ -2646,6 +2750,81 @@ mod tests {
         assert_eq!(
             projected_edge_source(0, &without_creator, &[copy]),
             on_copy(false)
+        );
+    }
+
+    #[test]
+    fn a_flagged_edge_is_the_source_when_the_result_is_its_projection() {
+        use crate::history_records::{
+            AsmHistoricalCurveAxis, AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding,
+        };
+        // The edge 100 runs from (1, 0, 5) to (4, 0, 5) + `shift`.
+        let with_edge = |mut history: AsmHistory, shift: f64| {
+            crate::test_support::history::edit(&mut history, 0, |topology, _| {
+                topology.points = vec![50, 51];
+                topology.curves = vec![60];
+                topology.vertex_points = [(1000, 50), (1001, 51)]
+                    .map(|(entity, carrier)| AsmHistoricalCarrierBinding { entity, carrier })
+                    .to_vec()
+                    .into();
+                topology.point_positions = [(50, 1.0), (51, 4.0)]
+                    .map(|(point, x)| AsmHistoricalPoint {
+                        point,
+                        position: Point3::new(x, shift, 5.0),
+                    })
+                    .to_vec()
+                    .into();
+                topology.edge_samples = vec![AsmHistoricalEdgeSample {
+                    edge: 100,
+                    interior: Point3::new(2.5, shift, 5.0),
+                    tangent: None,
+                    bounds: None,
+                    carrier: None,
+                }]
+                .into();
+                topology.edge_curves = vec![AsmHistoricalOptionalCarrierBinding {
+                    entity: 100,
+                    carrier: Some(60),
+                }]
+                .into();
+                topology.curve_axes = vec![AsmHistoricalCurveAxis {
+                    curve: 60,
+                    origin: Point3::new(0.0, shift, 5.0),
+                    direction: Vector3::new(1.0, 0.0, 0.0),
+                }]
+                .into();
+            });
+            history
+        };
+        let body = body_state_with_inserted("f3d:Breps/BREP.body.smbh:asm-history#0", 5, vec![1]);
+        let copy = body_state_with_inserted("f3d:Breps/BREP.copy.smbh:asm-history#0", 9, vec![1]);
+        let line = |end: f64| {
+            SketchCurveGeometry::line(
+                Point3::new(end, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Vector3::new(-1.0, 0.0, 0.0).unit().unwrap(),
+                Vector3::new(0.0, 0.0, 1.0),
+            )
+            .ok()
+        };
+        let all = [BODY_SCOPE, COPY_SCOPE, SKETCH];
+        let on_body = |assumed| Some(("body.smbh".to_owned(), 5, assumed));
+
+        let histories = [with_edge(body.clone(), 0.0), with_edge(copy.clone(), 2.0)];
+        assert_eq!(
+            projected_edge_source_with(1, &all, &histories, line(4.0).as_ref()),
+            on_body(false)
+        );
+        // The line starts at an end of the edge and ends elsewhere.
+        assert_eq!(
+            projected_edge_source_with(1, &all, &histories, line(6.0).as_ref()),
+            on_body(true)
+        );
+        // The line is the projection of the edge of the copy.
+        let histories = [with_edge(body, 2.0), with_edge(copy, 0.0)];
+        assert_eq!(
+            projected_edge_source_with(1, &all, &histories, line(4.0).as_ref()),
+            on_body(true)
         );
     }
 

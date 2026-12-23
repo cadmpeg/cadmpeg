@@ -23,6 +23,9 @@ use crate::history_records::states::StateLookup;
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+
 pub(crate) fn bind_edge_operand_history_candidates(
     operands: &mut [crate::records::topology::edge_identity::DesignEdgeOperand],
     scopes: &[crate::records::feature::scope::DesignParameterScope],
@@ -458,7 +461,7 @@ pub(super) fn terminal_topologies(
 /// The one state of `history` that no bound transition names as its
 /// predecessor.
 pub(super) fn terminal_state(history: &AsmHistory) -> Option<&AsmDeltaState> {
-    let preceding: HashSet<i64> = history
+    let preceding: FastSet<i64> = history
         .states()
         .iter()
         .filter_map(|state| {
@@ -493,7 +496,7 @@ struct TransitionEdgeSets {
     deleted_edges: Vec<i64>,
     transition_deleted: Vec<i64>,
     updated_edges: Vec<i64>,
-    changed_edges: HashSet<i64>,
+    changed_edges: FastSet<i64>,
 }
 
 /// Indexes over the topologies of one previous state and its results.
@@ -502,7 +505,7 @@ pub(super) struct EdgeOperandCaches<'a> {
     pub(super) treatment: TreatmentCache<'a>,
     pub(super) topology_queries: TopologyQueryCache<'a>,
     pub(super) recipe_topologies: RecipeTopologyCache<'a>,
-    transition_edge_sets: HashMap<*const AsmDeltaState, Option<TransitionEdgeSets>>,
+    transition_edge_sets: FastMap<*const AsmDeltaState, Option<TransitionEdgeSets>>,
 }
 
 pub(super) fn bind_historical_edge_operand<'a>(
@@ -568,8 +571,10 @@ pub(super) fn bind_historical_edge_operand<'a>(
                 .collect::<Vec<_>>();
             let mut transition_deleted = deleted_edges.clone();
             transition_deleted.sort_unstable();
-            let mut changed_edges =
-                HashSet::with_capacity(deleted_edges.len() + updated_edges.len());
+            let mut changed_edges = FastSet::with_capacity_and_hasher(
+                deleted_edges.len() + updated_edges.len(),
+                cadmpeg_ir::index::FastBuildHasher::default(),
+            );
             for edge in deleted_edges.iter().chain(&updated_edges) {
                 changed_edges.insert(*edge);
             }

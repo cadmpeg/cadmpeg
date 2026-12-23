@@ -5,6 +5,9 @@ use crate::history_records::AsmHistoricalTopology;
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use std::collections::{HashMap, HashSet};
 
+type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+
 pub(super) struct ReferenceLaneFaces {
     pub(super) faces: Vec<cadmpeg_ir::ids::FaceId>,
     pub(super) disjoint_names: bool,
@@ -89,19 +92,19 @@ fn name_faces(
 
 /// The token integer of a persistent name and its discriminator.
 type NameWords = (u32, u32);
-type TokenReferences<'a> = HashMap<&'a str, HashMap<NameWords, HashMap<i64, Vec<usize>>>>;
+type TokenReferences<'a> = FastMap<&'a str, FastMap<NameWords, FastMap<i64, Vec<usize>>>>;
 
 pub(super) struct RecipeTopologyIndex<'a> {
     pub(super) topology: &'a AsmHistoricalTopology,
     tokens: TokenReferences<'a>,
-    faces: Option<HashMap<i64, Vec<usize>>>,
+    faces: Option<FastMap<i64, Vec<usize>>>,
 }
 
 impl<'a> RecipeTopologyIndex<'a> {
     fn new(topology: &'a AsmHistoricalTopology) -> Self {
-        let live_faces = topology.faces.iter().copied().collect::<HashSet<_>>();
-        let live_edges = topology.edges.iter().copied().collect::<HashSet<_>>();
-        let mut tokens = TokenReferences::new();
+        let live_faces = topology.faces.iter().copied().collect::<FastSet<_>>();
+        let live_edges = topology.edges.iter().copied().collect::<FastSet<_>>();
+        let mut tokens = TokenReferences::default();
         for (index, tag) in topology.persistent_subentity_tags.iter().enumerate() {
             let live = match tag.entity_kind {
                 AsmHistoricalEntityKind::Face => live_faces.contains(&tag.entity_ref),
@@ -186,7 +189,7 @@ impl<'a> RecipeTopologyIndex<'a> {
         let (topology, tokens) = (self.topology, &self.tokens);
         self.faces
             .get_or_insert_with(|| {
-                let mut faces: HashMap<_, Vec<_>> = HashMap::new();
+                let mut faces: FastMap<_, Vec<_>> = FastMap::default();
                 for references in tokens.values().flat_map(|names| names.values()) {
                     for (reference, tags) in references {
                         for tag_index in tags {
@@ -210,7 +213,7 @@ impl<'a> RecipeTopologyIndex<'a> {
 
 #[derive(Default)]
 pub(super) struct RecipeTopologyCache<'a> {
-    entries: HashMap<*const AsmHistoricalTopology, RecipeTopologyIndex<'a>>,
+    entries: FastMap<*const AsmHistoricalTopology, RecipeTopologyIndex<'a>>,
 }
 
 impl<'a> RecipeTopologyCache<'a> {
