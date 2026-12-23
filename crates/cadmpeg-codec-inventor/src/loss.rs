@@ -262,6 +262,8 @@ pub(crate) enum InventorLossCode {
     FeatureCornerSeamGapMeasureAssumed,
     /// A corner with several attachment edges reads as unchanged because no generated name has its source.
     FeatureCornerUnchangedEdgesAssumed,
+    /// A corner reads as unchanged from a control, relief, and secondary form whose effect is not proven.
+    FeatureCornerTreatmentAssumed,
     FeatureSheetMetalCornerEffectNative,
     /// Sheet-metal corner rounds retain unresolved fillet operands.
     FeatureSheetMetalCornerRoundOperandsNative,
@@ -814,6 +816,7 @@ impl InventorLossCode {
             Self::FeatureCornerSeamNative => "feature.corner-seam-native",
             Self::FeatureCornerSeamGapMeasureAssumed => "feature.corner-seam-gap-measure-assumed",
             Self::FeatureCornerUnchangedEdgesAssumed => "feature.corner-unchanged-edges-assumed",
+            Self::FeatureCornerTreatmentAssumed => "feature.corner-treatment-assumed",
             Self::FeatureCornerSeamControlsAssumed => "feature.corner-seam-controls-assumed",
             Self::FeatureSheetMetalCornerEffectNative => "feature.sheet-metal-corner-effect-native",
             Self::FeatureSheetMetalCornerRoundOperandsNative => {
@@ -1127,6 +1130,7 @@ impl InventorLossCode {
             | Self::FeatureCornerSeamNative
             | Self::FeatureCornerSeamGapMeasureAssumed
             | Self::FeatureCornerUnchangedEdgesAssumed
+            | Self::FeatureCornerTreatmentAssumed
             | Self::FeatureCornerSeamControlsAssumed
             | Self::FeatureSheetMetalCornerEffectNative
             | Self::FeatureSheetMetalCornerRoundOperandsNative
@@ -1441,6 +1445,7 @@ mod tests {
                 "feature.corner-seam-controls-assumed",
                 "feature.corner-seam-gap-measure-assumed",
                 "feature.corner-unchanged-edges-assumed",
+                "feature.corner-treatment-assumed",
                 "feature.sheet-metal-corner-effect-native",
                 "feature.sheet-metal-corner-round-operands-native",
                 "feature.sheet-metal-corner-controls-retained",
