@@ -106,7 +106,9 @@ impl<'a> Records<'a> {
         let at = index_from_u64(tail)?;
         let mut tail = View::over_retained(self.bytes);
         tail.seek(at)?;
+        // The family ordinal, a zero word and the custom label.
         tail.skip(4)?;
+        (tail.u32_le()? == 0).then_some(())?;
         let label = tail.u32_le()?;
         tail.skip(usize::try_from(label).ok()?.checked_mul(2)?)?;
         // A zero word and three state bytes precede the reference.

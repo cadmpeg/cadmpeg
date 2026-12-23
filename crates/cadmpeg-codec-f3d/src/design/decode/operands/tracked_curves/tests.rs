@@ -82,7 +82,7 @@ fn stream(form: Form, curves: &[Curve<'_>]) -> Stream {
             secondary_records: Vec::new(),
         },
     };
-    for word in [1, form.label] {
+    for word in [1, 0, form.label] {
         stream.bytes.extend_from_slice(&word.to_le_bytes());
     }
     for _ in 0..form.label {
@@ -177,6 +177,22 @@ fn the_table_of_an_item_tail_names_its_curves_in_every_form() {
                 );
             }
         }
+    }
+}
+
+/// The reference to the table is at tail offset 19, and moves by two bytes per
+/// code unit of the custom label.
+#[test]
+fn the_table_reference_follows_the_state_bytes_of_the_item_tail() {
+    for (label, at) in [(0, 19), (3, 25)] {
+        let stream = two_curves(Form {
+            label,
+            ..Form::default()
+        });
+        let mut reference = vec![1];
+        reference.extend_from_slice(&u64::from(TABLE_RECORD).to_le_bytes());
+        assert_eq!(stream.bytes[at..at + reference.len()], reference);
+        assert_eq!(stream.tracked(), Some(expected()));
     }
 }
 
