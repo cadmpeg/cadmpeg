@@ -19268,7 +19268,7 @@ name = "body_node_count"
 offset = 166
 type = "u32"
 source = "spec"
-anchor = "When `n` is `0`"
+anchor = "When `n` and `m` are `0`"
 value = 0
 
 [[record.field]]
@@ -19276,7 +19276,7 @@ name = "zero_word_170"
 offset = 170
 type = "u32"
 source = "spec"
-anchor = "a zero u32, the body-operand group count `1`"
+anchor = "the consumed-node count `m` and `m` browser-node members, the body-operand group count `1`"
 value = 0
 
 [[record.field]]
@@ -26882,10 +26882,12 @@ type = "bytes[72]"
 source = "spec"
 anchor = "payload at offset 178"
 
-[[record.gap]]
+[[record.field]]
+name = "zero_after_null_guid"
 offset = 250
-size = 3
-note = "Three zero bytes occupy offsets 250 through 252."
+type = "bytes[3]"
+source = "spec"
+anchor = "three zero bytes at offsets 250 through 252"
 
 [[record.field]]
 name = "reference_count"
@@ -28274,7 +28276,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The common sheet-metal settings carrier"
 size = 14
-note = "Offsets are relative to the end of the variable-length primary indexed header. Versioned optional references follow this prefix."
+note = "Offsets are relative to the end of the variable-length primary indexed header. In versions 1 and 2 the optional references follow this prefix. Version 3 stores its optional references between the zero bytes and the mask."
 
 [[record.gap]]
 offset = 0
@@ -28286,34 +28288,7 @@ name = "override_mask"
 offset = 10
 type = "u32"
 source = "spec"
-anchor = "ten zero bytes and a u32 override mask"
-
-[[record]]
-name = "sheet_metal_settings_leading_prefix"
-kind = "byte"
-section = "3.1"
-anchor = "stores the leading-reference form"
-size = 33
-note = "Offsets are relative to the end of the variable-length primary indexed header. The rule reference follows this prefix."
-
-[[record.gap]]
-offset = 0
-size = 10
-note = "Ten zero bytes precede the leading reference."
-
-[[record.field]]
-name = "leading_reference"
-offset = 10
-type = "bytes[11]"
-source = "spec"
-anchor = "a present local reference where the mask-and-slots form stores its mask"
-
-[[record.field]]
-name = "zero_run_12"
-offset = 21
-type = "bytes[12]"
-source = "spec"
-anchor = "twelve zero bytes. The rule reference follows"
+anchor = "Version 2 then stores the u32 override mask"
 
 [[record]]
 name = "sheet_metal_bend_radius_override_prefix"
@@ -29910,6 +29885,80 @@ offset = 21
 type = "u32"
 source = "spec"
 anchor = "A class-365 whole-body member starts after its indexed header with ten zero bytes"
+
+[[record]]
+name = "recipe_selection_v2_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/body_reference_tails.rs"
+kind = "byte"
+section = "3.1"
+anchor = "A reference to record `N+3` begins at offset 22 in version `2` and at offset 23 in version `3`"
+size = 33
+note = "The typed form of the reference is 51 bytes."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "An indexed Design record header is `u32 class_tag_length`"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[10]"
+source = "spec"
+anchor = "ten bytes in type version `2` and 11 bytes in type version `3`"
+
+[[record.field]]
+name = "flag_byte"
+offset = 21
+type = "u8"
+source = "spec"
+anchor = "A flag byte `0` or `1` follows the run"
+
+[[record.field]]
+name = "nested_reference"
+offset = 22
+type = "bytes[11]"
+source = "spec"
+anchor = "A reference to record `N+3` begins at offset 22 in version `2` and at offset 23 in version `3`"
+
+[[record]]
+name = "recipe_selection_v3_prefix"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/body_reference_tails.rs"
+kind = "byte"
+section = "3.1"
+anchor = "A reference to record `N+3` begins at offset 22 in version `2` and at offset 23 in version `3`"
+size = 34
+note = "The typed form of the reference is 51 bytes."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "An indexed Design record header is `u32 class_tag_length`"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[11]"
+source = "spec"
+anchor = "ten bytes in type version `2` and 11 bytes in type version `3`"
+
+[[record.field]]
+name = "flag_byte"
+offset = 22
+type = "u8"
+source = "spec"
+anchor = "A flag byte `0` or `1` follows the run"
+
+[[record.field]]
+name = "nested_reference"
+offset = 23
+type = "bytes[11]"
+source = "spec"
+anchor = "A reference to record `N+3` begins at offset 22 in version `2` and at offset 23 in version `3`"
 
 [[record]]
 name = "body_consumer_browser_node_prefix"
@@ -38653,6 +38702,178 @@ endianness = "little"
 section = "3.1"
 anchor = "A single untyped membership can store one zero u32"
 note = "A u32 body count, a zero u32 after the body list, and an eleven-byte untyped owner reference enclose the body list."
+
+[[record]]
+name = "body_container_owner"
+kind = "byte"
+section = "3.1"
+anchor = "A paired or single untyped membership can name a Body-container owner record"
+size = 126
+note = "A Body-container owner record that a Body container names."
+parsed_by = "crates/cadmpeg-codec-f3d/src/records/body_ownership/roster.rs"
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "the indexed header"
+
+[[record.field]]
+name = "zero_a"
+offset = 11
+type = "bytes[8]"
+value = [0, 0, 0, 0, 0, 0, 0, 0]
+source = "spec"
+anchor = "eight zero bytes"
+
+[[record.field]]
+name = "control"
+offset = 19
+type = "bytes[5]"
+source = "spec"
+anchor = "five control bytes"
+
+[[record.field]]
+name = "tracking"
+offset = 24
+type = "bytes[11]"
+source = "spec"
+anchor = "a tracking reference"
+
+[[record.field]]
+name = "zero_b"
+offset = 35
+type = "bytes[8]"
+value = [0, 0, 0, 0, 0, 0, 0, 0]
+source = "spec"
+anchor = "eight zero bytes"
+
+[[record.field]]
+name = "ordinal"
+offset = 43
+type = "u32"
+source = "spec"
+anchor = "the u32 owner ordinal"
+
+[[record.field]]
+name = "body_container"
+offset = 47
+type = "bytes[11]"
+source = "spec"
+anchor = "the reference to the Body container"
+
+[[record.field]]
+name = "second_tracking"
+offset = 58
+type = "bytes[11]"
+source = "spec"
+anchor = "a second tracking reference"
+
+[[record.field]]
+name = "sketch_collection"
+offset = 69
+type = "bytes[11]"
+source = "spec"
+anchor = "the reference to the sketch collection"
+
+[[record.field]]
+name = "construction_collection"
+offset = 80
+type = "bytes[11]"
+source = "spec"
+anchor = "the reference to the construction collection"
+
+[[record.field]]
+name = "zero_c"
+offset = 91
+type = "u32"
+value = 0
+source = "spec"
+anchor = "u32 `0`"
+
+[[record.field]]
+name = "paired_header"
+offset = 95
+type = "bytes[11]"
+source = "spec"
+anchor = "a paired header"
+
+[[record.field]]
+name = "zero_d"
+offset = 106
+type = "bytes[9]"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+source = "spec"
+anchor = "nine zero bytes"
+
+[[record.field]]
+name = "roster"
+offset = 115
+type = "bytes[11]"
+source = "spec"
+anchor = "the reference to the owner roster"
+
+[[record]]
+name = "body_container_owner_roster_head"
+kind = "byte"
+section = "3.1"
+anchor = "A paired or single untyped membership can name a Body-container owner record"
+size = 50
+note = "The owner references and the component-definition reference follow."
+parsed_by = "crates/cadmpeg-codec-f3d/src/records/body_ownership/roster.rs"
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "the indexed header"
+
+[[record.field]]
+name = "zero_a"
+offset = 11
+type = "bytes[10]"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+source = "spec"
+anchor = "ten zero bytes"
+
+[[record.field]]
+name = "flag"
+offset = 21
+type = "u8"
+value = 1
+source = "spec"
+anchor = "a flag byte `1`"
+
+[[record.field]]
+name = "last_ordinal"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "the u32 highest owner ordinal"
+
+[[record.field]]
+name = "paired_header"
+offset = 26
+type = "bytes[11]"
+source = "spec"
+anchor = "a paired header"
+
+[[record.field]]
+name = "zero_c"
+offset = 37
+type = "bytes[9]"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+source = "spec"
+anchor = "nine zero bytes"
+
+[[record.field]]
+name = "owner_count"
+offset = 46
+type = "u32"
+source = "spec"
+anchor = "the u32 owner count"
 
 [[record]]
 name = "operation_table_header"
@@ -62740,6 +62961,88 @@ type = "bytes[11]"
 source = "derived"
 anchor = "the scope backlink is at the carrier length minus 11"
 note = "The one-input carrier length 377 + 11 minus 11."
+
+[[record]]
+name = "joint_origin_identity_carrier_v16"
+kind = "byte"
+section = "3.1"
+anchor = "A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix"
+size = 260
+note = "The one-input form. Each further input reference adds 11 bytes after the first one, and the scope backlink is the final 11 bytes."
+
+[[record.gap]]
+offset = 0
+size = 48
+note = "Carrier fields outside the solved-frame prefix, the input run and the backlink."
+
+[[record.field]]
+name = "prefix_marker"
+offset = 48
+type = "u8"
+source = "spec"
+anchor = "A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix"
+
+[[record.field]]
+name = "construction_reference"
+offset = 49
+type = "bytes[11]"
+source = "spec"
+anchor = "A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix"
+
+[[record.field]]
+name = "reference_suffix"
+offset = 60
+type = "bytes[7]"
+source = "spec"
+anchor = "A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix"
+value = [0, 0, 0, 0, 0, 0, 0]
+
+[[record.field]]
+name = "z_flip"
+offset = 67
+type = "u8"
+source = "spec"
+anchor = "A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix"
+
+[[record.field]]
+name = "identity_marker"
+offset = 68
+type = "u8"
+source = "spec"
+anchor = "A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix"
+value = 1
+
+[[record.gap]]
+offset = 69
+size = 88
+note = "Carrier fields outside the solved-frame prefix, the input run and the backlink."
+
+[[record.field]]
+name = "input_count"
+offset = 157
+type = "u32"
+source = "spec"
+anchor = "A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix"
+
+[[record.field]]
+name = "first_input_reference"
+offset = 161
+type = "bytes[11]"
+source = "spec"
+anchor = "A version-16 `JointOrigin` carrier with the identity marker `1` stores no matrix"
+
+[[record.gap]]
+offset = 172
+size = 77
+note = "Carrier fields outside the solved-frame prefix, the input run and the backlink."
+
+[[record.field]]
+name = "scope_backlink"
+offset = 249
+type = "bytes[11]"
+source = "derived"
+anchor = "the scope backlink is at the carrier length minus 11"
+note = "The one-input carrier length 249 + 11 minus 11."
 
 [[record]]
 name = "coordinate_system_direct_carrier_v16"
