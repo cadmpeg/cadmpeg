@@ -12,6 +12,7 @@ use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 mod mixed_nodes;
+mod own_name;
 
 // resource-cap: MAX_FACE_RECIPE_MATCH_WORK = 4
 pub(super) const MAX_FACE_RECIPE_MATCH_WORK: usize = 1 << 22;

@@ -75,6 +75,9 @@ enum RecipeReading {
     /// feature their first Design reference names, and its nodes bind one
     /// complete face boundary one to one.
     FeatureSide,
+    /// Its nodes bind no complete face boundary, and its first prefix operand
+    /// names one face.
+    OwnName,
 }
 
 fn select_recipe_face(
@@ -99,6 +102,10 @@ fn select_recipe_face(
         )),
         RecipeReading::FeatureSide => crate::loss::F3dLossCode::FeatureFaceRecipeFeatureSideAssumed.note(format!(
             "Face operand {} selects preceding face {face} by a complete counted boundary whose untagged prefix operands bind the faces of the feature they name.",
+            operand.id
+        )),
+        RecipeReading::OwnName => crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
+            "Face operand {} binds no complete counted boundary and selects preceding face {face}, the one that the first prefix operand of its recipe names.",
             operand.id
         )),
     };
@@ -237,6 +244,29 @@ fn stale_reference_face(
         }
     }
     Ok(index.resolve(&candidate))
+}
+
+/// The face that the first prefix operand of `operand` names in `topology`.
+fn own_name_face(
+    operand: &crate::records::topology::face::DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+    index: &super::face_recipe::FaceRecipeIndex,
+    withdrawals: &mut super::fallback_face::Withdrawals,
+) -> Option<i64> {
+    let work =
+        cadmpeg_core::decode::WorkBudget::new(super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK);
+    match index.resolve_own_name(operand, topology, &work) {
+        Ok(face) => face,
+        Err(cadmpeg_core::decode::BudgetExhausted) => {
+            withdrawals.losses.push(
+                crate::loss::F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
+                    "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while comparing the faces that its first prefix operand names; its source recipe is retained.",
+                    operand.id
+                )),
+            );
+            None
+        }
+    }
 }
 
 /// Retain the complete face boundaries that the counted recipe of `operand`
@@ -854,6 +884,16 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
             }
         }
     }
+    let own_face = if reads_index && recipe_face.is_none() && has_extrude_face_group {
+        let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+        if recipe_index.resolve_loop(operand).is_some() {
+            None
+        } else {
+            own_name_face(operand, topology, recipe_index, withdrawals)
+        }
+    } else {
+        None
+    };
     if scope.kind() == crate::records::feature::scope::DesignFeatureKind::DeleteFace {
         if let Some(face) = recipe_face {
             let deleted = face_deletions_across_state_chain(history, state, previous_state_id);
@@ -886,6 +926,8 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     else {
         if let Some(face) = recipe_face {
             select_recipe_face(operand, face, reading, withdrawals);
+        } else if let Some(face) = own_face {
+            select_recipe_face(operand, face, RecipeReading::OwnName, withdrawals);
         }
         if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace {
             select_removed_face(operand, None, withdrawals);
@@ -1245,6 +1287,9 @@ let mut groups=matching_groups();
     }
     if let Some(face) = recipe_face {
         select_recipe_face(operand, face, reading, withdrawals);
+    } else if let Some(face) = own_face.filter(|face| operand.resolved_face_slots != [*face]) {
+        select_recipe_face(operand, face, RecipeReading::OwnName, withdrawals);
+        operand.resolved_active_face = None;
     }
     if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfaceDeleteFace {
         let deleted = face_deletions_across_state_chain(history, state, previous_state_id);
@@ -1253,6 +1298,18 @@ let mut groups=matching_groups();
     if scope.kind() == crate::records::feature::scope::DesignFeatureKind::DeleteFace {
         let deleted = face_deletions_across_state_chain(history, state, previous_state_id);
         keep_deleted_face(operand, deleted.as_ref(), withdrawals);
+        if operand.resolved_face_slots.is_empty() && reads_index {
+            let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+            let named =
+                own_name_face(operand, topology, recipe_index, withdrawals).filter(|face| {
+                    deleted
+                        .as_ref()
+                        .is_some_and(|deleted| deleted.contains(face))
+                });
+            if let Some(face) = named {
+                select_recipe_face(operand, face, RecipeReading::OwnName, withdrawals);
+            }
+        }
     }
     if feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
         && operand.resolved_face_slots.is_empty()
