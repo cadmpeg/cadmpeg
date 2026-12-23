@@ -150,11 +150,11 @@ of that slot requires an independent check before the decoder can read it.
 
 ### DR-1028. Lofted feature operands
 
-**Question.** Where does a lofted feature store its centreline and its ruled option?
+**Question.** Where does a lofted feature store its centreline and its ruled option, and which operand list of the older form (§5.3) holds the guide curves?
 
-**Known.** A lofted feature stores its sections, guide curves and closed option at the §5.3 positions. The slot 112 + 20·`n` bytes after the end of the function name names a `Double Value Object` of value `1`, and the slots 168 + 20·`n` and 196 + 20·`n` name no object, in an open loft, a closed loft and a guided loft.
+**Known.** A lofted feature stores its sections, guide curves and closed option at the §5.3 positions. The slot 112 + 20·`n` bytes after the end of the function name names a `Double Value Object` of value `1`, and the slots 168 + 20·`n` and 196 + 20·`n` name no object, in an open loft, a closed loft and a guided loft. In the older form without a guide list, the operands hold two empty lists. The decoder reads each operand list whose entries are all profiles as guide curves with `feature.loft-guides-assumed`.
 
-**Need.** A loft with a centreline, and a ruled loft, each with a copy that changes the option.
+**Need.** An older loft without a guide curve and a copy with one guide curve. A loft with a centreline, and a ruled loft, each with a copy that changes the option.
 
 **Note.** The Solid Edge automation interface has no argument or member for a ruled loft or a centreline, so a copy cannot be saved from it.
 
@@ -441,9 +441,9 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which field in `PartsLiteData` separates a body's internal name from its display name, how is a construction body distinguished in neutral output, and where are body colours stored?
 
-**Known.** `parts_lite.rs` reads body names from `PartsLiteData` entries (`body.name-assumed`), classifies kind-2 entries as construction bodies (`body.construction`), and leaves body colours undecoded (`attributes.decode-pending`). `solidedge.md` §12.2 documents the entry flags `0x0800` (displayed) and `0x00100000` (full entry).
+**Known.** `parts_lite.rs` reads body names from `PartsLiteData` entries (`body.name-assumed`), classifies kind-2 entries as construction bodies (`body.construction`), and leaves body colours undecoded (`attributes.decode-pending`). `solidedge.md` §12.2 documents the entry flags `0x0800` (displayed) and `0x00100000` (full entry). The older body entry states its kind and body identifier. Its display bit is read by analogy (`body.display-assumed`), and its body name and its other flag bits are not read.
 
-**Need.** Save a part with one design body and one construction body, then save copies changing only the body's display name and only its assigned colour (with unchanged face colours). Compare `PartsLiteData` and attribute streams to isolate the display-name field and colour encoding.
+**Need.** Save a part with one design body and one construction body, then save copies changing only the body's display name and only its assigned colour (with unchanged face colours). Compare `PartsLiteData` and attribute streams to isolate the display-name field and colour encoding. In a document that writes the older body entry, save one copy with a design body hidden and one copy with a body renamed.
 
 ### DR-4065D. Unread sheet-metal rule, bend, flange, hem, contour-flange, and corner fields
 

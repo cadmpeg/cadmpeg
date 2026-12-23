@@ -605,6 +605,28 @@ with no guide curve stores `0`. A guide
 profile lies on its own frame (§5.1), and its curves are in that frame
 (§5.2).
 
+A loft of an older document can end its operands before the guide count. The
+`u32` 436 + 20·`n` bytes after the end of the function name is then not
+`0x80000010`, and the `u32` at the guide-count position is not a count. In
+this form, operand slots and operand lists follow the section list without a
+gap, from 72 + 20·`n` bytes after the end of the function name.
+
+An operand slot has 28 bytes. Its first `u32` is `0x00000010`, and the `u32`
+identifier of its object is 8 bytes after its start. The 16-byte class
+identifier of the object follows. An empty slot has the same size.
+
+An operand list starts with the `u32` `0x80000010` and the `u32` entry count.
+An empty list ends there and has 8 bytes. A list with entries continues with
+the `u32` `0x80000000` and entries of 20 bytes in the form of the sections.
+
+The operands end at the first word that starts neither a slot nor a list. The
+`u32` 4 bytes after the start of that word is `1`. A loft without a profile in
+an operand list has no guide curve. When all entries of an operand list name
+profiles, the decoder reads them as guide curves and charges
+`feature.loft-guides-assumed`. A list that names a profile and an object of
+another class, or operands without the end marker, leave the loft unresolved
+with `feature.extent-unread`.
+
 Two `Double Value Object` identifiers are 140 + 20·`n` and 224 + 20·`n` bytes
 after the end of the function name. Both store `44` for an open loft and both
 store `47` for a closed loft. A closed loft has one periodic face through the
@@ -718,6 +740,8 @@ an end reference plane, which can be tilted to the profile plane. Otherwise,
 +296 is zero and +240 names an end-face `CLSID_JMTopologyProxy`. Slot +128 holds
 side `1` or `2`. All these
 offsets count from the function-name end, before the multiple-profile shift.
+
+Extent kind `17` is a full turn of a revolved feature (§6.4).
 
 A missing slot, a zero start reference, a reference outside the cluster, or
 a limiting plane or end face of another class leaves the feature unresolved
@@ -836,6 +860,11 @@ The axis of a revolved feature is a `CLSID_JMRefAxis` object. Its byte at
 object offset 12 is `3`. The three `f64` at offset 13 are a point on the
 axis in model space, and the three `f64` at offset 37 are the unit axis
 direction. The sweep angle is a `Double Value Object` or a `CLSID_JDim`.
+
+A revolved feature of extent kind `13` turns by the stored angle, which can be
+a full turn. A feature of extent kind `17` stores the same side, axis and angle
+slots, and its angle is `2π`. If the angle of kind `17` is smaller, the decoder
+keeps the stored angle and charges `feature.revolve-angle-assumed`.
 
 ### 6.5 Helical protrusion
 
@@ -965,7 +994,7 @@ Let `p` be the offset after the counted function name, including its zero byte (
 | 264 | `ReferencePlaneObject` | Plane |
 | 516 | `CLSID_JMPartReference` | Second source reference |
 
-A `CLSID_JMPartReference` names a `CLSID_JSite` with the `u32` at object offset 28. The site's `JSite<N>/\x01Ole` stream uses the document-link reader of §9.3. A readable document path states an external product definition, and `Link.document` names that definition. Do not print this path in diagnostics.
+A `CLSID_JMPartReference` names a `CLSID_JSite` with the `u32` at object offset 28. An older document declares these classes as `JMPartReference Object` (§4.2) and `JSite` (§9.2), with the same layout. The site's `JSite<N>/\x01Ole` stream uses the document-link reader of §9.3. A readable document path states an external product definition, and `Link.document` names that definition. Do not print this path in diagnostics.
 
 Read the double objects as in §6.1. Read the first three as x, y and z scale factors under `feature.part-copy-assumed`. Keep each readable factor as a native option. Equal positive factors also state `Link.scale`; unequal factors have no uniform scale. Keep the fourth double as `copy_double_4`, with no semantic assumption.
 
@@ -2093,8 +2122,8 @@ and output closure remain unresolved.
 ### 12.2 Body entries of PartsLiteData
 
 The root stream `PartsLiteData` holds entries. An entry starts with the ASCII
-bytes `QQQQ` and the `u32` value 8. A body entry has this layout. All integers
-are little-endian.
+bytes `QQQQ` and a `u32` value. All integers are little-endian. A body entry
+with the value 8 has this layout.
 
 | Offset | Field |
 | ---: | --- |
@@ -2131,6 +2160,30 @@ while it is hidden. Bit `0x00100000` is clear in the entry of a body whose
 features are all suppressed; that entry has no ordinal field, its name count
 is at offset 24, and it is not read as a body entry. No other bit of the flag word changes with the display
 state. The state is the same for a construction body and for a design body.
+
+A body entry with the value 4 is an older body entry:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | ASCII `QQQQ`, older entry |
+| 4 | `u32` `4` |
+| 8 | `u32` flag word of the older entry |
+| 12 | `u32` older entry kind: `1` design body, `2` construction body |
+| 16 | `u32` body identifier of the older entry |
+| 20 | `u32` older feature name count `n` |
+| 24 | feature name: `n` UTF-16LE code units, ending with one NUL code unit |
+
+The body identifier equals the first value of the REAL_VALUES node of the
+body's role attribute. A role string without the `Type` suffix states no role
+number (§12.1). The role of such a body is the kind of its older entry; this
+reading charges `body.role-assumed`, and a construction body also charges
+`body.construction`. The decoder reads bit `0x0800` of the older flag word as
+the display state, by analogy with the current entry, and charges
+`body.display-assumed`. Bit `0x00100000` is not a condition for an older
+entry. No body name is read from an older entry. An older entry whose kind is
+neither `1` nor `2`, or whose feature name does not fit in the stream or does
+not end with NUL, is not a body entry. The target rules below apply to older
+entries in the same way as to current entries.
 
 A Boolean feature and a hole store no target body that the decoder reads. The
 target is all bodies in the input state when that state has one design body.
