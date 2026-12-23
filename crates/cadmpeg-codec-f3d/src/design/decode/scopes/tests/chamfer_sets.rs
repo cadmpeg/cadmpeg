@@ -834,7 +834,7 @@ impl Stored {
         losses
             .into_iter()
             .map(|loss| {
-                assert_eq!(loss.code.to_string(), "feature.chamfer-set-layout-assumed");
+                assert_eq!(loss.code.local_code(), "feature.chamfer-set-layout-assumed");
                 loss.message
             })
             .collect()
