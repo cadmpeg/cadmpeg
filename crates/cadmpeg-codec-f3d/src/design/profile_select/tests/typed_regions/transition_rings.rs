@@ -79,6 +79,16 @@ enum Form {
     Group,
 }
 
+/// What the state after the Extrude holds.
+#[derive(Clone, Copy, PartialEq)]
+enum After {
+    Nothing,
+    /// The cap of [`CAPPED_PART`]. The state before the Extrude is absent.
+    Cap,
+    /// The same cap, which the transition from an empty state inserts.
+    InsertedCap,
+}
+
 /// The stored loops of a selection, each with its region and whether it is a
 /// hole. Every loop of the Sketch is counterclockwise, so a hole traverses its
 /// curves against their direction.
@@ -127,19 +137,25 @@ fn bind_form(
     picks: &[u64],
 ) -> Bound {
     let work = ProfileGeometryWork::new();
-    bind_with_work(&work, form, segments, loops, stored, (Some(picks), false))
+    bind_with_work(
+        &work,
+        form,
+        segments,
+        loops,
+        stored,
+        (Some(picks), After::Nothing),
+    )
 }
 
 /// [`bind_form`] with the work budget that the profiles of the design share.
-/// Without `picks` the scope has no selection group. When `capped`, the state
-/// after the Extrude has the cap of [`CAPPED_PART`].
+/// Without `picks` the scope has no selection group.
 fn bind_with_work(
     work: &ProfileGeometryWork,
     form: Form,
     segments: &[Segment],
     loops: &[&[Segment]],
     stored: Stored<'_>,
-    (picks, capped): (Option<&[u64]>, bool),
+    (picks, after): (Option<&[u64]>, After),
 ) -> Bound {
     let placements = [placement()];
     let sketch_id = neutral_sketch_id(&placements[0]);
@@ -227,7 +243,7 @@ fn bind_with_work(
     } else {
         (Vec::new(), Vec::new())
     };
-    let histories = if capped {
+    let histories = if after != After::Nothing {
         scope
             .try_edit(|draft| {
                 draft.frame_length = 124;
@@ -239,14 +255,19 @@ fn bind_with_work(
             .unwrap();
         let mut topology = AsmHistoricalTopology::default();
         rectangle_cap(&mut topology, 100, 0.0, 2.0);
-        let mut state = crate::test_support::history::linked_state(2, None);
+        let inserted = after == After::InsertedCap;
+        let mut state = crate::test_support::history::linked_state(2, inserted.then_some(1));
         state.1 = Some(topology);
+        let mut states = vec![state];
+        if inserted {
+            states.push(crate::test_support::history::linked_state(1, None));
+        }
         vec![crate::test_support::history::history(
             "stream:history".into(),
             0,
             None,
             false,
-            vec![state],
+            states,
         )]
     } else {
         Vec::new()
@@ -455,7 +476,7 @@ fn a_closed_ring_replaces_the_whole_loop_without_shared_work() {
         &segments,
         &[&RECTANGLE],
         &[(0, false, &LEFT_PART)],
-        (Some(&[]), false),
+        (Some(&[]), After::Nothing),
     );
     assert!(matches!(
         bound.regions(),
@@ -478,7 +499,7 @@ fn a_ring_that_reaches_its_own_cap_keeps_the_regions_of_the_transition() {
         &segments,
         &[&RECTANGLE],
         PART_TWICE,
-        (Some(&[]), false),
+        (Some(&[]), After::Nothing),
     );
     let ProfileRef::Planar(PlanarProfileRef::SketchProfiles { profiles, .. }) = &bound.profile
     else {
@@ -519,7 +540,7 @@ fn a_ring_that_contradicts_the_transition_takes_no_cap() {
             &CAPPED_PART,
             &[&CAPPED_PART[..4]],
             &[(0, false, &members)],
-            (picks, true),
+            (picks, After::Cap),
         );
         assert_eq!(
             bound.holds(F3dLossCode::FeatureProfileAfterStateCapAssumed),
@@ -534,6 +555,57 @@ fn a_ring_that_contradicts_the_transition_takes_no_cap() {
             bound.losses
         );
     }
+}
+
+/// The transition shows the picked part, and one of its lines is too short for
+/// a neutral region. The cap states the same part, so its two losses name the
+/// source of the profile.
+#[test]
+fn a_cap_in_place_of_transition_regions_replaces_their_loss() {
+    const SHORT: u64 = 124;
+    let bend = (0.0, 5.0e-6);
+    let segments = [
+        CAPPED_PART[0],
+        CAPPED_PART[1],
+        CAPPED_PART[2],
+        (LEFT, (0.0, 3.0), bend),
+        (SHORT, bend, (0.0, 0.0)),
+        CAPPED_PART[4],
+    ];
+    let mut members = LEFT_PART.to_vec();
+    members.push((301, [1, 1]));
+    let bound = bind_with_work(
+        &ProfileGeometryWork::new(),
+        Form::Counted,
+        &segments,
+        &[&segments[..5]],
+        &[(0, false, &members)],
+        (Some(&[]), After::InsertedCap),
+    );
+    assert!(matches!(
+        bound.regions(),
+        [SketchProfileRegion::Trimmed { .. }]
+    ));
+    assert!(bound.inferred);
+    for (code, held) in [
+        (F3dLossCode::FeatureProfileArrangementRegionAssumed, true),
+        (F3dLossCode::FeatureProfileAfterStateCapAssumed, true),
+        (F3dLossCode::FeatureProfileTransitionRegionAssumed, false),
+    ] {
+        assert_eq!(bound.holds(code), held, "{:?}", bound.losses);
+    }
+
+    // The part has a neutral region without the short line.
+    let bound = bind_with_work(
+        &ProfileGeometryWork::new(),
+        Form::Counted,
+        &CAPPED_PART,
+        &[&CAPPED_PART[..4]],
+        &[(0, false, &members)],
+        (Some(&[]), After::InsertedCap),
+    );
+    assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+    assert!(!bound.holds(F3dLossCode::FeatureProfileAfterStateCapAssumed));
 }
 
 /// The Sketch lost the divider, and the loop holds every other stored curve.
