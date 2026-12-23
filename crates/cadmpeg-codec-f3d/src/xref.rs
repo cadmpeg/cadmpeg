@@ -1511,7 +1511,11 @@ fn occurrence_placements_with_failures(
         if placement.is_none() || unposed {
             let link_names = occurrence_path(body)
                 .map(|(names, _)| names)
-                .or_else(|| legacy_occurrence_role(body).map(|role| vec![role.to_string()]))
+                .or_else(|| {
+                    legacy_occurrence_role(body)
+                        .or_else(|| legacy_closing_role(body))
+                        .map(|role| vec![role.to_string()])
+                })
                 .unwrap_or_default();
             failures.push(OccurrencePlacementFailure {
                 carrier_record_index: View::u64_le_at(body, 7),
@@ -3962,6 +3966,32 @@ fn legacy_occurrence_role(body: &[u8]) -> Option<Utf16View<'_>> {
     at += 4;
     let (link_name, _) = lp_utf16_bounded_view(body, at, 36..=36)?;
     link_name.is_guid_relaxed().then_some(link_name)
+}
+
+/// Return the role that ends a legacy external placement, before its zero byte
+/// and its owner reference.
+///
+/// The members before the role can be of a form that the decoder does not
+/// read. The pairs of code units of a role lie above the length bound, so the
+/// first length that fits is the stored one.
+fn legacy_closing_role(body: &[u8]) -> Option<Utf16View<'_>> {
+    const ROLE_UNITS_MAX: usize = 256;
+    /// The zero byte and the untyped local owner reference.
+    const CLOSING_LEN: usize = 12;
+
+    legacy_external_placement_prefix(body)?;
+    let role_end = body.len().checked_sub(CLOSING_LEN)?;
+    let mut at = role_end + 1;
+    let (owner, None) = take_reference(body, &mut at)?.local()? else {
+        return None;
+    };
+    if body.get(role_end) != Some(&0) || owner == 0 || at != body.len() {
+        return None;
+    }
+    (1..=ROLE_UNITS_MAX).find_map(|units| {
+        let start = role_end.checked_sub(4 + 2 * units)?;
+        Some(lp_utf16_bounded_view(body, start, units..=units)?.0)
+    })
 }
 
 /// Parse the shared prefix of the legacy identity and matrix forms. The

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compact legacy placements with a one-byte ordinal prefix.
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 
 use super::compact_generation::carrier;
 use crate::layout::legacy_attributed_external_placement_prefix as prefix;
 use crate::loss::F3dLossCode;
+use crate::test_support::component_design::{nested_local_component_design_with, ExtraRecord};
+use crate::test_support::component_insert_fixture::unbound_matrix_insert;
 use crate::test_support::{local_reference, lp_ascii, lp_utf16};
 
 const ROLE: &str = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
@@ -208,5 +210,253 @@ fn an_operation_table_states_the_pose_of_a_prefixed_legacy_placement() {
         .unwrap();
         assert_eq!(placements.len(), 1);
         assert_eq!(failures.len(), unstated);
+    }
+}
+
+/// The frame of record 11 with an ordinal prefix that has no reading.
+fn unread_prefix() -> Vec<u8> {
+    let (mut frame, prefix_at) = prefixed(false, None, 0, None);
+    frame[prefix_at] = 2;
+    frame[7..15].copy_from_slice(&11_u64.to_le_bytes());
+    frame
+}
+
+/// The frame of record 11 whose ordinal prefix follows a block with one
+/// property.
+fn unread_property_block() -> Vec<u8> {
+    let (mut frame, prefix_at) = prefixed(true, None, 0, None);
+    frame[7..15].copy_from_slice(&11_u64.to_le_bytes());
+    frame[prefix::LEN + 1..prefix::LEN + 5].copy_from_slice(&1_u32.to_le_bytes());
+    let mut property = Vec::new();
+    lp_ascii(&mut property, "SelfGated");
+    lp_ascii(&mut property, "IntrinsicMetaTypebool");
+    property.push(0);
+    frame.splice(prefix_at..prefix_at, property);
+    frame
+}
+
+#[test]
+fn an_unread_placement_beside_a_read_one_names_their_reference() {
+    for unread in [unread_prefix(), unread_property_block()] {
+        let (mut frames, _) = prefixed(false, None, 0, Some(MATRIX));
+        frames.extend(unread);
+        let decoded = crate::F3dCodec
+            .decode(
+                &mut std::io::Cursor::new(super::document_with_placement(ROLE, frames)),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        assert_eq!(occurrences_by_reference(&decoded), ["part.f3d: 1"]);
+        let messages = |code: F3dLossCode| {
+            let losses = decoded.report().losses.iter();
+            losses
+                .filter(|loss| loss.code == code.kind())
+                .map(|loss| loss.message.clone())
+                .collect::<Vec<_>>()
+        };
+        assert!(messages(F3dLossCode::XrefPlacementIdentityAssumed).is_empty());
+        for (code, record) in [
+            (F3dLossCode::XrefPlacementUndecoded, "Some(11)"),
+            (F3dLossCode::XrefPlacementPoseUnstated, "Some(10)"),
+        ] {
+            let messages = messages(code);
+            assert_eq!(messages.len(), 1, "{messages:?}");
+            for part in ["part.f3d", ROLE, record] {
+                assert!(messages[0].contains(part), "{messages:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_closing_role_of_an_unread_placement_needs_its_target_and_its_closing_bytes() {
+    let qualified = format!("{ROLE}_urn:adsk.wipprod:fs.file:vf.example?version=1");
+    for role in [ROLE, qualified.as_str()] {
+        let frame = carrier(role, true, Some(MATRIX));
+        let read = |frame: &[u8]| Some(super::super::legacy_closing_role(frame)?.to_string());
+        assert_eq!(read(&frame).as_deref(), Some(role));
+        let end = frame.len();
+        assert_eq!(read(&frame[..end - 1]), None);
+        // The zero byte, the presence and the target of the owner reference,
+        // and the entity of the first target.
+        for (at, value) in [
+            (end - 12, 1),
+            (end - 11, 0),
+            (end - 10, 0),
+            (prefix::TARGET_REFERENCE + 1, 0),
+        ] {
+            let mut changed = frame.clone();
+            changed[at] = value;
+            assert_eq!(read(&changed), None, "byte {at}");
+        }
+    }
+}
+
+/// The number of occurrences of each external reference, after the target of
+/// the reference. An occurrence names the id of the native record of its
+/// reference.
+fn occurrences_by_reference(decoded: &DecodeResult) -> Vec<String> {
+    let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
+    let external = decoded
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .filter_map(|occurrence| occurrence.native_ref.as_ref())
+        .map(cadmpeg_ir::ids::Identity::as_str)
+        .filter(|id| id.contains("xref:reference#"))
+        .collect::<Vec<_>>();
+    let mut named = 0;
+    let mut counts = Vec::new();
+    for reference in &native.xref_references {
+        let count = external.iter().filter(|id| **id == reference.id).count();
+        named += count;
+        counts.push(format!("{}: {count}", reference.relative_path.as_str()));
+    }
+    assert_eq!(named, external.len());
+    counts.sort();
+    counts
+}
+
+/// A document whose component `200`, with the owner record 201, has two
+/// instances and holds a prefixed placement of `part.f3d`.
+fn placement_below_a_repeated_component() -> Vec<u8> {
+    let (mut frame, _) = prefixed(false, None, 0, Some(MATRIX));
+    let owner = frame.len() - 10;
+    frame[owner..owner + 8].copy_from_slice(&201_u64.to_le_bytes());
+    let (bulk, meta) = nested_local_component_design_with(
+        &[],
+        &[],
+        &[ExtraRecord {
+            type_guid: super::super::OCCURRENCE_PLACEMENT_TYPE_GUID,
+            version: 2,
+            entity: u32::try_from(RECORD).unwrap(),
+            // The payload follows the class tag and the low half of the
+            // record index.
+            payload: frame[11..].to_vec(),
+        }],
+    );
+    super::document_with_streams(ROLE, &meta, &bulk)
+}
+
+#[test]
+fn each_instance_of_the_owner_holds_the_prefixed_placement_and_names_its_record() {
+    let decoded = crate::F3dCodec
+        .decode(
+            &mut std::io::Cursor::new(placement_below_a_repeated_component()),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(occurrences_by_reference(&decoded), ["part.f3d: 2"]);
+    let reference =
+        &crate::test_support::native_fixture::f3d_native(decoded.ir()).xref_references[0];
+    let model = &decoded.ir().model;
+    let parents = crate::tree::parent_ids(&model.product_definitions, &model.occurrences);
+    let mut owners = std::collections::BTreeSet::new();
+    for occurrence in model.occurrences.iter().filter(|occurrence| {
+        occurrence.native_ref == cadmpeg_ir::native::native_record_id(&reference.id)
+    }) {
+        assert_eq!(
+            occurrence.transform.unwrap().affine_rows(),
+            [
+                [0.0, -1.0, 0.0, 20.0],
+                [1.0, 0.0, 0.0, 30.0],
+                [0.0, 0.0, 1.0, 40.0],
+            ]
+        );
+        owners.insert(parents[&occurrence.id].clone());
+    }
+    assert_eq!(owners.len(), 2);
+    assert!(!charged(&decoded, F3dLossCode::XrefOwnerUnresolved));
+}
+
+#[test]
+fn a_merged_member_keeps_the_record_of_its_prefixed_placement() {
+    use crate::test_support::assembly_fixture::{f3d_with_xref_placements, f3z_archive};
+
+    let top = f3d_with_xref_placements(
+        "assembly-design",
+        "top.f3d",
+        &[("root.f3d", ROLE, MATRIX)],
+        None,
+    );
+    let part = crate::test_support::zip_fixture::f3d_with_smbh(
+        &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
+    );
+    let archive = f3z_archive(
+        "top.f3d",
+        &[
+            ("top.f3d", &top),
+            ("root.f3d", &placement_below_a_repeated_component()),
+            ("part.f3d", &part),
+        ],
+    );
+    let decoded = crate::F3dCodec
+        .decode(
+            &mut std::io::Cursor::new(archive),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        occurrences_by_reference(&decoded),
+        ["part.f3d: 2", "root.f3d: 1"]
+    );
+    assert!(!charged(&decoded, F3dLossCode::XrefMemberMissing));
+    assert!(!charged(&decoded, F3dLossCode::XrefPlacementUndecoded));
+}
+
+fn charged(decoded: &DecodeResult, code: F3dLossCode) -> bool {
+    let losses = &decoded.report().losses;
+    losses.iter().any(|loss| loss.code == code.kind())
+}
+
+/// A `Component Insert` scope adds an occurrence of its own only while the
+/// carrier of its relation does not read.
+#[test]
+fn an_insert_whose_relation_names_a_prefixed_placement_joins_its_occurrence() {
+    for (ordinal_prefix, joined) in [(0, true), (1, true), (2, false)] {
+        let (mut bulk, _) = prefixed(false, None, ordinal_prefix, Some(MATRIX));
+        bulk[4..7].copy_from_slice(b"256");
+        let base = u64::try_from(bulk.len()).unwrap();
+        let record = u32::try_from(RECORD).unwrap();
+        let (insert, [relation, scope]) =
+            unbound_matrix_insert(record, record + 1, [4.0, 5.0, 6.0]);
+        bulk.extend(insert);
+        let meta = super::design_metastream_with_records(
+            &[
+                (
+                    super::super::OCCURRENCE_PLACEMENT_TYPE_GUID,
+                    "",
+                    2,
+                    "Component",
+                    &[RECORD],
+                ),
+                (relation.0, "", 1, "Fusion", &[relation.1]),
+                (scope.0, "", 1, "Fusion", &[scope.1]),
+            ],
+            &[
+                (RECORD, 0),
+                (relation.1, base + relation.2),
+                (scope.1, base + scope.2),
+            ],
+        );
+        let decoded = crate::F3dCodec
+            .decode(
+                &mut std::io::Cursor::new(super::document_with_streams(ROLE, &meta, &bulk)),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        let occurrences = &decoded.ir().model.occurrences;
+        assert_eq!(occurrences.len(), if joined { 1 } else { 2 });
+        assert_eq!(occurrences_by_reference(&decoded), ["part.f3d: 1"]);
+        for code in [
+            F3dLossCode::ComponentInsertContainerAssumed,
+            F3dLossCode::ComponentInsertLegacyFrameAssumed,
+            F3dLossCode::FeatureComponentInsertMembershipAssumed,
+            F3dLossCode::XrefPlacementUndecoded,
+            F3dLossCode::XrefPlacementIdentityAssumed,
+        ] {
+            assert_eq!(charged(&decoded, code), !joined, "{code:?}");
+        }
     }
 }
