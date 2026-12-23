@@ -467,6 +467,12 @@ pub(crate) enum F3dLossCode {
     BodyDisplayAssumed,
     /// A body-override appearance replaced a different appearance that the body's material assignment names; the override is assumed to take precedence.
     BodyOverridePrecedenceAssumed,
+    /// Appearances set on components or occurrences without a neutral binding.
+    OccurrenceAppearanceNative,
+    /// Occurrence appearances reach body instances under an assumed reading.
+    OccurrenceAppearanceAssumed,
+    /// A visual token or preset that several decoded appearances have selects one of them by its letter case, or because all of them show the same.
+    VisualTokenAssumed,
     /// A later body-override appearance naming a different appearance than the body's first override is not bound; the first override is assumed to bind.
     BodyOverrideSuperseded,
     /// Source parametric edge references marked lost have no independent proof.
@@ -603,6 +609,10 @@ pub(crate) enum F3dLossCode {
     SheetMetalSettingsSlotRoleAssumed,
     /// The scalar of a flange or hem scope differs from the thickness of its sheet-metal rule.
     SheetMetalScopeScalarNotThickness,
+    /// The operation frame of a Hem that is no version-7 record, or that does not close in the grammar of its version, is read in the layout of an `EdgeFlange`.
+    HemEarlierFrameAssumed,
+    /// The form word of a Hem is 0, or names no form of its parameters in an assumed frame, and the form is taken from its parameters and bends.
+    HemFormAssumed,
     /// Base flanges with a read operation frame and no admitted side bytes project the Forward material side.
     BaseFlangeSideAssumed,
     /// Decoded feature scopes have no neutral construction-history feature.
@@ -706,9 +716,9 @@ pub(crate) enum F3dLossCode {
     MaterialDistanceUnitUntyped,
     /// A face material GUID names distinct visual tokens without a selection rule.
     FaceAppearanceAmbiguous,
-    /// Face assignments name visual tokens that no decoded appearance has.
+    /// Face assignments name visual tokens that no decoded appearance has, or that several have that differ.
     FaceAppearanceUnresolved,
-    /// Bodies whose records store a visual token state no appearance.
+    /// Bodies do not state an appearance whose visual token their records store.
     BodyAppearanceUnread,
     /// Body-presentation records of a type version without a settled meaning are read as the others.
     BodyPresentationVersionAssumed,
@@ -1869,6 +1879,9 @@ impl F3dLossCode {
             Self::BodyOpacityNative => "appearance.body-opacity-native",
             Self::BodyDisplayAssumed => "appearance.body-display-assumed",
             Self::BodyOverridePrecedenceAssumed => "appearance.body-override-precedence-assumed",
+            Self::OccurrenceAppearanceNative => "appearance.occurrence-appearance-native",
+            Self::OccurrenceAppearanceAssumed => "appearance.occurrence-appearance-assumed",
+            Self::VisualTokenAssumed => "appearance.visual-token-assumed",
             Self::BodyOverrideSuperseded => "appearance.body-override-superseded",
             Self::EdgeReferenceLostUnrepaired => "feature.edge-reference-lost",
             Self::FeatureEdgeGroupMembersLost => "feature.edge-group-members-lost",
@@ -1989,6 +2002,8 @@ impl F3dLossCode {
             Self::SheetMetalScopeScalarNotThickness => {
                 "feature.sheet-metal-scope-scalar-not-thickness"
             }
+            Self::HemEarlierFrameAssumed => "feature.hem-earlier-frame-assumed",
+            Self::HemFormAssumed => "feature.hem-form-assumed",
             Self::BaseFlangeSideAssumed => "feature.base-flange-side-assumed",
             Self::EmbossControlsNative => "feature.emboss-controls-native",
             Self::FeatureShellAuxiliaryReferencesNative => {
@@ -2698,6 +2713,8 @@ impl F3dLossCode {
             | Self::SheetMetalSettingsMaskOrderAssumed
             | Self::SheetMetalSettingsSlotRoleAssumed
             | Self::SheetMetalScopeScalarNotThickness
+            | Self::HemEarlierFrameAssumed
+            | Self::HemFormAssumed
             | Self::FeatureExtrudeTerminationChangedSupportAssumed
             | Self::FeatureExtrudeFaceRecipeEveryNameAssumed
             | Self::FeatureExtrudeLimitFaceUnresolved
@@ -3034,6 +3051,9 @@ impl F3dLossCode {
             | Self::BodyPresentationVersionAssumed
             | Self::BodyAppearanceOwnerAssumed
             | Self::BodyOverridePrecedenceAssumed
+            | Self::OccurrenceAppearanceNative
+            | Self::OccurrenceAppearanceAssumed
+            | Self::VisualTokenAssumed
             | Self::BodyOverrideSuperseded
             | Self::ParameterExpressionUnbound
             | Self::ParameterReferencedDesignUnscoped
@@ -3451,6 +3471,8 @@ impl F3dLossCode {
             | Self::SheetMetalSettingsMaskOrderAssumed
             | Self::SheetMetalSettingsSlotRoleAssumed
             | Self::SheetMetalScopeScalarNotThickness
+            | Self::HemEarlierFrameAssumed
+            | Self::HemFormAssumed
             | Self::UnfoldSettingsRuleReferenceAssumed => LossTaxonomy::FeatureHistoryRetained,
             Self::SettingsLengthUnitCustomAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::SettingsLengthUnitRecordZeroAssumed => LossTaxonomy::DecodeDiagnostic,
@@ -4033,6 +4055,9 @@ impl F3dLossCode {
             | Self::BodyPresentationVersionAssumed
             | Self::BodyAppearanceOwnerAssumed
             | Self::BodyOverridePrecedenceAssumed
+            | Self::OccurrenceAppearanceNative
+            | Self::OccurrenceAppearanceAssumed
+            | Self::VisualTokenAssumed
             | Self::BodyOverrideSuperseded => LossTaxonomy::AppearanceReduced,
             Self::XrefOwnerUnresolved
             | Self::ComponentBodyOwnerUnresolved
@@ -4453,6 +4478,9 @@ mod tests {
                 "appearance.body-opacity-native",
                 "appearance.body-display-assumed",
                 "appearance.body-override-precedence-assumed",
+                "appearance.occurrence-appearance-native",
+                "appearance.occurrence-appearance-assumed",
+                "appearance.visual-token-assumed",
                 "appearance.body-override-superseded",
                 "feature.edge-reference-lost",
                 "feature.edge-group-members-lost",
@@ -4520,6 +4548,8 @@ mod tests {
                 "feature.sheet-metal-settings-mask-order-assumed",
                 "feature.sheet-metal-settings-slot-role-assumed",
                 "feature.sheet-metal-scope-scalar-not-thickness",
+                "feature.hem-earlier-frame-assumed",
+                "feature.hem-form-assumed",
                 "feature.base-flange-side-assumed",
                 "feature.scope-unprojected",
                 "feature.point-direction-inputs-unrepresented",

@@ -231,6 +231,17 @@ impl Read<'_> {
         exact.thread(&lane.id, &record.name)
     }
 
+    /// The `FACE_ID_2001` list of the one face of this part that the object
+    /// of the reference plane `record` refers to.
+    pub(in crate::design_v11) fn plane_reference_face(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<u32>> {
+        let (lane, start, end) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.sole_face(&lane.id, &(start..end))
+    }
+
     fn hops(&self, vector: &str) -> &[Vec<u32>] {
         self.hops.by_vector.get(vector).map_or(&[], Vec::as_slice)
     }
@@ -420,7 +431,7 @@ impl Read<'_> {
         &self,
         position: &records::Feature,
     ) -> Option<HoleStartCandidate> {
-        let (lane, start, end) = self.placement_sketch_span(position)?;
+        let (lane, start, end) = self.object_span(position)?;
         let exact = self.objects.witnessed.exact_profiles;
         // A stop inside this object has not finished its face references.
         // The walked face below still supplies the start when its hop list
@@ -492,11 +503,11 @@ impl Read<'_> {
         &self,
         position: &records::Feature,
     ) -> Option<HoleStartCandidate> {
-        let (lane, start, end) = self.placement_sketch_span(position)?;
+        let (lane, start, end) = self.object_span(position)?;
         self.plane_face_marker_start(position, lane, start, end)
     }
 
-    fn placement_sketch_span(
+    fn object_span(
         &self,
         position: &records::Feature,
     ) -> Option<(&FeatureInputLane, usize, usize)> {
