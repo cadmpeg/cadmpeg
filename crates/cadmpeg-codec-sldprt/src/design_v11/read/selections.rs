@@ -583,9 +583,10 @@ fn unique_walked_face_candidate(
 ) -> Option<HoleStartCandidate> {
     let mut unique: Option<Vec<u32>> = None;
     for fr in refs {
-        let first = fr.hops.first().and_then(|hop| {
-            crate::resolved_features::hops::face_id_list(&hop.class, hop.fid, hop.ts, &hop.own)
-        })?;
+        let first = fr
+            .hops
+            .first()
+            .and_then(crate::carchive::reader::WalkedFaceHop::list)?;
         match &unique {
             Some(prev) if prev != &first => return None,
             Some(_) => {}
