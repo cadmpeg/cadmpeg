@@ -77,6 +77,7 @@ mod reference_rows;
 mod saved_cadir;
 mod scan;
 mod scene;
+mod sheet_rule_values;
 mod sidecarless_routes;
 mod sketch_regions;
 mod split_face_secondary_proof;

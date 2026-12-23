@@ -6247,7 +6247,7 @@ pub(crate) mod thread_compact_legacy_construction_tail {
 /// Spec §3.1. Record length 79 B.
 ///
 /// ```text
-/// Offsets are relative to the section base `85 + S`, where `S` is the header shift. The section runs from the bend-position discriminator through the inside bend radius; the result-record run and the two closing group references follow it at variable offsets.
+/// Offsets are relative to the section base `85 + S`, where `S` is the header shift. The section runs from the bend-position discriminator through the sheet-thickness copy; the result-record run and the two closing group references follow it at variable offsets.
 /// ```
 pub(crate) mod edge_flange_fixed_operation_section {
     /// Offset of `edge_count` (`u32`, little-endian). Spec §3.1.
@@ -6262,8 +6262,8 @@ pub(crate) mod edge_flange_fixed_operation_section {
     pub(crate) const ANGLE_OWNER_REFERENCE: usize = 34;
     /// Offset of `height_owner_reference` (`bytes[11]`). Spec §3.1.
     pub(crate) const HEIGHT_OWNER_REFERENCE: usize = 45;
-    /// Offset of `inside_bend_radius` (`f64`, little-endian). Spec §3.1.
-    pub(crate) const INSIDE_BEND_RADIUS: usize = 71;
+    /// Offset of `thickness_copy` (`f64`, little-endian). Spec §3.1.
+    pub(crate) const THICKNESS_COPY: usize = 71;
 }
 
 /// Byte offsets for the `edge_flange_legacy_single_edge_fixed_operation` record.
@@ -6288,8 +6288,8 @@ pub(crate) mod edge_flange_legacy_single_edge_fixed_operation {
     pub(crate) const ANGLE_OWNER_REFERENCE: usize = 110;
     /// Offset of `height_owner_reference` (`bytes[11]`). Spec §3.1.
     pub(crate) const HEIGHT_OWNER_REFERENCE: usize = 121;
-    /// Offset of `inside_bend_radius` (`f64`, little-endian). Spec §3.1.
-    pub(crate) const INSIDE_BEND_RADIUS: usize = 138;
+    /// Offset of `thickness_copy` (`f64`, little-endian). Spec §3.1.
+    pub(crate) const THICKNESS_COPY: usize = 138;
     /// Offset of `result_count` (`u32`, little-endian). Spec §3.1.
     pub(crate) const RESULT_COUNT: usize = 146;
     /// Offset of `result_one_reference` (`bytes[11]`). Spec §3.1.
@@ -6331,8 +6331,8 @@ pub(crate) mod edge_flange_multi_edge_fixed_operation {
     /// Offset of `reference_side` (`u32`, little-endian). Spec §3.1.
     #[cfg(test)]
     pub(crate) const REFERENCE_SIDE: usize = 159;
-    /// Offset of `inside_bend_radius` (`f64`, little-endian). Spec §3.1.
-    pub(crate) const INSIDE_BEND_RADIUS: usize = 165;
+    /// Offset of `thickness_copy` (`f64`, little-endian). Spec §3.1.
+    pub(crate) const THICKNESS_COPY: usize = 165;
     /// Offset of `result_count` (`u32`, little-endian). Spec §3.1.
     pub(crate) const RESULT_COUNT: usize = 173;
     /// Offset of `result_one_reference` (`bytes[11]`). Spec §3.1.
@@ -6388,8 +6388,8 @@ pub(crate) mod edge_flange_class325_334_two_sided_per_edge_fixed_operation {
     /// Offset of `reference_side` (`u32`, little-endian). Spec §3.1.
     #[cfg(test)]
     pub(crate) const REFERENCE_SIDE: usize = 163;
-    /// Offset of `inside_bend_radius` (`f64`, little-endian). Spec §3.1.
-    pub(crate) const INSIDE_BEND_RADIUS: usize = 169;
+    /// Offset of `thickness_copy` (`f64`, little-endian). Spec §3.1.
+    pub(crate) const THICKNESS_COPY: usize = 169;
     /// Offset of `result_count` (`u32`, little-endian). Spec §3.1.
     pub(crate) const RESULT_COUNT: usize = 177;
     /// Offset of `result_one_reference` (`bytes[11]`). Spec §3.1.
@@ -6433,8 +6433,8 @@ pub(crate) mod edge_flange_class286_two_sided_per_edge_fixed_operation {
     /// Offset of `reference_side` (`u32`, little-endian). Spec §3.1.
     #[cfg(test)]
     pub(crate) const REFERENCE_SIDE: usize = 163;
-    /// Offset of `inside_bend_radius` (`f64`, little-endian). Spec §3.1.
-    pub(crate) const INSIDE_BEND_RADIUS: usize = 169;
+    /// Offset of `thickness_copy` (`f64`, little-endian). Spec §3.1.
+    pub(crate) const THICKNESS_COPY: usize = 169;
     /// Offset of `result_count` (`u32`, little-endian). Spec §3.1.
     pub(crate) const RESULT_COUNT: usize = 177;
     /// Offset of `result_one_reference` (`bytes[11]`). Spec §3.1.
@@ -6478,8 +6478,8 @@ pub(crate) mod edge_flange_class364_per_edge_width_fixed_operation {
     /// Offset of `reference_side` (`u32`, little-endian). Spec §3.1.
     #[cfg(test)]
     pub(crate) const REFERENCE_SIDE: usize = 159;
-    /// Offset of `inside_bend_radius` (`f64`, little-endian). Spec §3.1.
-    pub(crate) const INSIDE_BEND_RADIUS: usize = 165;
+    /// Offset of `thickness_copy` (`f64`, little-endian). Spec §3.1.
+    pub(crate) const THICKNESS_COPY: usize = 165;
     /// Offset of `result_count` (`u32`, little-endian). Spec §3.1.
     pub(crate) const RESULT_COUNT: usize = 173;
     /// Offset of `result_one_reference` (`bytes[11]`). Spec §3.1.
@@ -6528,9 +6528,9 @@ pub(crate) mod edge_flange_class286_single_edge_fixed_operation {
     /// Offset of `reference_side` (`u32`, little-endian). Spec §3.1.
     #[cfg(test)]
     pub(crate) const REFERENCE_SIDE: usize = 136;
-    /// Offset of `inside_bend_radius` (`f64`, little-endian). Spec §3.1.
+    /// Offset of `thickness_copy` (`f64`, little-endian). Spec §3.1.
     #[cfg(test)]
-    pub(crate) const INSIDE_BEND_RADIUS: usize = 142;
+    pub(crate) const THICKNESS_COPY: usize = 142;
     /// Offset of `result_count` (`u32`, little-endian). Spec §3.1.
     #[cfg(test)]
     pub(crate) const RESULT_COUNT: usize = 150;
@@ -6595,8 +6595,8 @@ pub(crate) mod hem_gap_length_fixed_operation_section {
     pub(crate) const GAP_OWNER_REFERENCE: usize = 42;
     /// Offset of `length_owner_reference` (`bytes[11]`). Spec §3.1.
     pub(crate) const LENGTH_OWNER_REFERENCE: usize = 53;
-    /// Offset of `inside_bend_radius` (`f64`, little-endian). Spec §3.1.
-    pub(crate) const INSIDE_BEND_RADIUS: usize = 71;
+    /// Offset of `thickness_copy` (`f64`, little-endian). Spec §3.1.
+    pub(crate) const THICKNESS_COPY: usize = 71;
 }
 
 /// Byte offsets for the `hem_rolled_fixed_operation_section` record.
@@ -6611,8 +6611,8 @@ pub(crate) mod hem_rolled_fixed_operation_section {
     pub(crate) const ANGLE_OWNER_REFERENCE: usize = 41;
     /// Offset of `radius_owner_reference` (`bytes[11]`). Spec §3.1.
     pub(crate) const RADIUS_OWNER_REFERENCE: usize = 54;
-    /// Offset of `inside_bend_radius` (`f64`, little-endian). Spec §3.1.
-    pub(crate) const INSIDE_BEND_RADIUS: usize = 71;
+    /// Offset of `thickness_copy` (`f64`, little-endian). Spec §3.1.
+    pub(crate) const THICKNESS_COPY: usize = 71;
 }
 
 /// Byte offsets for the `hem_teardrop_fixed_operation_section` record.
@@ -6629,8 +6629,8 @@ pub(crate) mod hem_teardrop_fixed_operation_section {
     pub(crate) const LENGTH_OWNER_REFERENCE: usize = 53;
     /// Offset of `radius_owner_reference` (`bytes[11]`). Spec §3.1.
     pub(crate) const RADIUS_OWNER_REFERENCE: usize = 64;
-    /// Offset of `inside_bend_radius` (`f64`, little-endian). Spec §3.1.
-    pub(crate) const INSIDE_BEND_RADIUS: usize = 81;
+    /// Offset of `thickness_copy` (`f64`, little-endian). Spec §3.1.
+    pub(crate) const THICKNESS_COPY: usize = 81;
 }
 
 /// Byte offsets for the `move_face_marker_zero_prologue` record.
@@ -8600,6 +8600,20 @@ pub(crate) mod sheet_metal_rule_prefix {
     pub(crate) const THICKNESS: usize = 47;
 }
 
+/// Byte offsets for the `sheet_metal_bend_allowance` record.
+///
+/// Spec §3.1.
+///
+/// ```text
+/// This size-less byte record describes the head of the bend-allowance record of a version-1 sheet-metal rule. Offsets are relative to the primary indexed header.
+/// ```
+pub(crate) mod sheet_metal_bend_allowance {
+    /// Offset of `zero_run` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `k_factor` (`f64`, little-endian). Spec §3.1.
+    pub(crate) const K_FACTOR: usize = 21;
+}
+
 /// Byte offsets for the `assembly_compact_wide_limit_owner_run` record.
 ///
 /// Spec §Assembly operands.
@@ -10024,8 +10038,8 @@ pub(crate) mod edge_flange_corner_operation {
     pub(crate) const SIDE_PADDING_VALUE: [u8; 11] = [
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     ];
-    /// Offset of `inside_bend_radius` (`f64`, little-endian). Spec §3.1.
-    pub(crate) const INSIDE_BEND_RADIUS: usize = 183;
+    /// Offset of `thickness_copy` (`f64`, little-endian). Spec §3.1.
+    pub(crate) const THICKNESS_COPY: usize = 183;
     /// Offset of `radius_padding` (`bytes[6]`). Spec §3.1.
     pub(crate) const RADIUS_PADDING: usize = 191;
     /// Stated value of `radius_padding` (`bytes[6]`). Spec §3.1.
