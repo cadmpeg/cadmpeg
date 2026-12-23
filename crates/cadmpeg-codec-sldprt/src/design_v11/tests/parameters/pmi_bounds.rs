@@ -42,12 +42,7 @@ pub(super) fn parameters_with_records(
     use crate::design_read::parameters::{Pmi, PmiDimensionSubtype};
 
     let ir = part_with_history(keywords, &[]);
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let mut read = parameter_readings(&native);
     let positions = read
         .iter()
@@ -126,16 +121,7 @@ pub(super) fn kind_and_number(
     parameters: &[cadmpeg_ir::design::parameter::DesignParameter],
     name: &str,
 ) -> (Option<cadmpeg_ir::design::units::ValueKind>, Option<f64>) {
-    let parameter = parameters
-        .iter()
-        .find(|parameter| {
-            parameter
-                .name
-                .as_ref()
-                .map(cadmpeg_core::text::NonBlankString::as_str)
-                == Some(name)
-        })
-        .unwrap_or_else(|| panic!("{name}: {parameters:#?}"));
+    let parameter = super::listed(parameters, name);
     let number = match &parameter.value {
         Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) => Some(value.get()),
         _ => None,

@@ -5,27 +5,10 @@ use super::{closed_square_inventory, hinted_relation, test_entity, test_line};
 use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::Located;
 use crate::sketch::project;
-use crate::sketch::{
-    PmDcSketchConstraint, PmDcSketchEntityKind, PmDcSketchEntityPayload, AXIS_LINE_FLAG,
-    SKETCH_TYPE,
-};
+use crate::sketch::{PmDcSketchEntityKind, PmDcSketchEntityPayload, AXIS_LINE_FLAG, SKETCH_TYPE};
+use crate::test_support::sketch_relations::as_distance;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
-
-/// The same record read as a distance dimension driven by parameter
-/// reference 5.
-fn as_distance(relation: &PmDcSketchConstraint) -> PmDcSketchConstraint {
-    let mut wire = json::to_value(relation).expect("relation wire");
-    wire["kind"] = cadmpeg_core::json!({
-        "form": "distance",
-        "first": wire["kind"]["first"].clone(),
-        "second": wire["kind"]["second"].clone(),
-        "value": 0,
-        "values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    });
-    wire["header"]["parameter"] = cadmpeg_core::json!({"index": 5, "qualified": true});
-    json::from_value(wire).expect("distance wire")
-}
 
 /// Project a distance dimension between entities at ordinals 7 and 3,
 /// where the lines named in `axis` carry the axis-line flag.

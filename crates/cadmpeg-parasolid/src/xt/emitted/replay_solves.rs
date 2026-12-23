@@ -184,9 +184,11 @@ impl Default for SharedSolves {
     }
 }
 
+/// The cache of one blend surface and what it states about each face on the
+/// surface, by the position of the face among them.
 type FaceFit = (
     Option<BlendCache>,
-    Option<super::project::site::BlendCacheIssue>,
+    Vec<(usize, super::project::site::BlendCacheIssue)>,
 );
 
 /// The changes along one main line and the solves scoped to its XMT namespace.
@@ -302,14 +304,20 @@ impl StateVersion {
             key,
             || run().map(Arc::new),
             |fit| {
-                let (fit, issue) = fit.as_ref();
-                let extra = match issue {
-                    Some(BlendCacheIssue::Unsolved {
-                        why: BlendUnsolved::RollingFit { rolling, .. },
-                        ..
-                    }) => rolling.len() + std::mem::size_of::<BlendUnsolved>(),
-                    _ => 0,
-                };
+                let (fit, issues) = fit.as_ref();
+                let extra: usize = issues
+                    .iter()
+                    .map(|(_, issue)| {
+                        std::mem::size_of_val(issue)
+                            + match issue {
+                                BlendCacheIssue::Unsolved {
+                                    why: BlendUnsolved::RollingFit { rolling, .. },
+                                    ..
+                                } => rolling.len() + std::mem::size_of::<BlendUnsolved>(),
+                                _ => 0,
+                            }
+                    })
+                    .sum();
                 surface_bytes(fit.as_ref().map(|fit| &fit.surface))?
                     .checked_add(u64_from_index(extra + std::mem::size_of::<FaceFit>()))
             },
@@ -928,20 +936,7 @@ impl ReplaySolves {
             return run();
         };
         let key = SupportDevKey { curve, surface };
-        let state = self.shared.compact_state.load(Ordering::Relaxed);
-        let hit = read_lock(&self.shared.support_deviations).get(&key, state);
-        if let Some((bits, complete)) = hit {
-            return Ok((f64::from_bits(bits), complete));
-        }
-        let (maximum, complete) = run()?;
-        let min_active = self.shared.compact_min_active.load(Ordering::Relaxed);
-        write_lock(&self.shared.support_deviations).insert(
-            key,
-            (maximum.to_bits(), complete),
-            state,
-            min_active,
-        );
-        Ok((maximum, complete))
+        self.compact_measurement(&self.shared.support_deviations, key, run)
     }
 
     /// Stamp a support pcurve over the construction interval `solved` and the
@@ -991,19 +986,25 @@ impl ReplaySolves {
             surface,
             pcurve,
         };
+        self.compact_measurement(&self.shared.side_departures, key, run)
+    }
+
+    /// The measurement that `memo` holds for `key`; else what `run` states,
+    /// kept for later states.
+    fn compact_measurement<K: Eq + std::hash::Hash>(
+        &self,
+        memo: &RwLock<CompactMemo<K, (u64, bool)>>,
+        key: K,
+        run: impl FnOnce() -> Result<(f64, bool), ResourceLimit>,
+    ) -> Result<(f64, bool), ResourceLimit> {
         let state = self.shared.compact_state.load(Ordering::Relaxed);
-        let hit = read_lock(&self.shared.side_departures).get(&key, state);
+        let hit = read_lock(memo).get(&key, state);
         if let Some((bits, complete)) = hit {
             return Ok((f64::from_bits(bits), complete));
         }
         let (maximum, complete) = run()?;
         let min_active = self.shared.compact_min_active.load(Ordering::Relaxed);
-        write_lock(&self.shared.side_departures).insert(
-            key,
-            (maximum.to_bits(), complete),
-            state,
-            min_active,
-        );
+        write_lock(memo).insert(key, (maximum.to_bits(), complete), state, min_active);
         Ok((maximum, complete))
     }
 
@@ -1250,43 +1251,27 @@ impl ReplaySolves {
         self.shared
             .compact_min_active
             .store(min_active, Ordering::Relaxed);
-        if let Some(version) = self.version() {
-            for budget in [&version.baseline.rail_budget, &version.baseline.budget] {
-                budget.state.fetch_max(ordinal, Ordering::Relaxed);
-                budget.min_active.store(min_active, Ordering::Relaxed);
-            }
-        }
-        for budget in [
-            &self.shared.fits,
-            &self.shared.stretch_fits,
-            &self.shared.face_budget,
-            &self.shared.edges,
-            &self.shared.fin_budget,
-            &self.shared.restate_budget,
-            &self.shared.compact_edges,
-            &self.shared.parsed_nurbs_budget,
-            &self.shared.intersection_support_uv_budget,
-        ] {
+        self.for_each_state_budget(|budget| {
             budget.state.fetch_max(ordinal, Ordering::Relaxed);
             budget.min_active.store(min_active, Ordering::Relaxed);
-        }
+        });
     }
 
     fn set_min_active(&self, min_active: u64) {
         self.shared
             .compact_min_active
             .store(min_active, Ordering::Relaxed);
+        self.for_each_state_budget(|budget| {
+            budget.min_active.store(min_active, Ordering::Relaxed);
+        });
+    }
+
+    /// Each budget that follows the replay states: those of the version
+    /// baseline, then the shared ones.
+    fn for_each_state_budget(&self, visit: impl Fn(&Budget)) {
         if let Some(version) = self.version() {
-            version
-                .baseline
-                .rail_budget
-                .min_active
-                .store(min_active, Ordering::Relaxed);
-            version
-                .baseline
-                .budget
-                .min_active
-                .store(min_active, Ordering::Relaxed);
+            visit(&version.baseline.rail_budget);
+            visit(&version.baseline.budget);
         }
         for budget in [
             &self.shared.fits,
@@ -1299,7 +1284,7 @@ impl ReplaySolves {
             &self.shared.parsed_nurbs_budget,
             &self.shared.intersection_support_uv_budget,
         ] {
-            budget.min_active.store(min_active, Ordering::Relaxed);
+            visit(budget);
         }
     }
 
@@ -1524,14 +1509,20 @@ impl ReplaySolves {
             key,
             || run().map(Arc::new),
             |fit| {
-                let (fit, issue) = fit.as_ref();
-                let extra = match issue {
-                    Some(BlendCacheIssue::Unsolved {
-                        why: BlendUnsolved::RollingFit { rolling, .. },
-                        ..
-                    }) => rolling.len() + std::mem::size_of::<BlendUnsolved>(),
-                    _ => 0,
-                };
+                let (fit, issues) = fit.as_ref();
+                let extra: usize = issues
+                    .iter()
+                    .map(|(_, issue)| {
+                        std::mem::size_of_val(issue)
+                            + match issue {
+                                BlendCacheIssue::Unsolved {
+                                    why: BlendUnsolved::RollingFit { rolling, .. },
+                                    ..
+                                } => rolling.len() + std::mem::size_of::<BlendUnsolved>(),
+                                _ => 0,
+                            }
+                    })
+                    .sum();
                 surface_bytes(fit.as_ref().map(|fit| &fit.surface))?
                     .checked_add(u64_from_index(extra + std::mem::size_of::<FaceFit>()))
             },

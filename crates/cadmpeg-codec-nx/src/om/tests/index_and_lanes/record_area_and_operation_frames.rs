@@ -6,6 +6,7 @@ use super::{
     operation_records_with_labels_and_ordinals, sections, size_framed_om_section,
     OperationPayloadTextFrame, OperationTextMarker,
 };
+use crate::test_support::test_bytes::with_byte;
 
 fn legacy_feature_om_section_with_record_area() -> Vec<u8> {
     let mut bytes = vec![0xff; 16];
@@ -119,9 +120,7 @@ fn om_operation_labels_require_the_complete_frame() {
     );
 
     assert!(operation_labels(b"\xff\xff\x03\x07UNITE\0", 0).is_empty());
-    let mut invalid = bytes.to_vec();
-    invalid[15] = 0x91;
-    assert_eq!(operation_labels(&invalid, 0).len(), 1);
+    assert_eq!(operation_labels(&with_byte(bytes, 15, 0x91), 0).len(), 1);
 }
 
 #[test]

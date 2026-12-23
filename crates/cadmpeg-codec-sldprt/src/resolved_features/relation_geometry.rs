@@ -24,7 +24,7 @@ use super::relation_records::{
 use super::sketch_lists::record_markers;
 use super::transforms::{
     marker_entities, sketch_entity_locus_points, sketch_frame_marker_transform, MarkerEntityFilter,
-    ProfileAxis, SketchLocusRole,
+    SketchLocusRole,
 };
 use super::typed_relations::{
     current_undetailed_bounded_curve_is_line, marker_curve_endpoint_markers,
@@ -1897,10 +1897,9 @@ pub(crate) fn project_relation_solved_point_geometry(
                         PointPointDistanceFamily::Direct => {
                             (point.u - known_point.u).hypot(point.v - known_point.v)
                         }
-                        PointPointDistanceFamily::AxisAligned => match profile_axis? {
-                            ProfileAxis::U => (point.u - known_point.u).abs(),
-                            ProfileAxis::V => (point.v - known_point.v).abs(),
-                        },
+                        PointPointDistanceFamily::AxisAligned => {
+                            profile_axis?.separation(known_point, point)
+                        }
                     };
                     same_dimension_length(measured, distance.get())
                         .then_some(quantize(point, QUANTUM))
@@ -1944,7 +1943,7 @@ pub(crate) fn project_relation_solved_point_geometry(
     Ok(())
 }
 
-fn collect_handle_markers<'a>(
+pub(super) fn collect_handle_markers<'a>(
     markers: impl Iterator<Item = &'a SketchInputEntity>,
     feature: &str,
     keep: impl Fn(&SketchInputEntity) -> bool,
@@ -2602,28 +2601,17 @@ fn declared_entity_handle_indexed_point_pairs<'a>(
     lane: &'a FeatureInputLane,
     feature: &str,
 ) -> Vec<[&'a SketchInputEntity; 2]> {
-    let mut markers = collect_handle_markers(lane.sketch_entities.iter(), feature, |marker| {
-        marker.coordinates_m.is_some()
-            && matches!(
-                marker.kind(),
+    declared_entity_handle_adjacent_pairs(
+        lane,
+        feature,
+        |kind| {
+            matches!(
+                kind,
                 SketchInputKind::Point | SketchInputKind::ConstrainedPoint
             )
-    });
-    sort_handle_markers(&mut markers);
-    let mut pairs = Vec::new();
-    for (center, radial) in markers.iter().zip(markers.iter().skip(1)) {
-        let Some(center_local_id) = center.local_id() else {
-            continue;
-        };
-        if center_local_id == 0
-            || radial.object_index() != Some(center_local_id)
-            || radial.local_id().is_none_or(|local_id| local_id == 0)
-        {
-            continue;
-        }
-        pairs.push([*center, *radial]);
-    }
-    pairs
+        },
+        |radial| radial.local_id().is_some_and(|local_id| local_id != 0),
+    )
 }
 
 /// Resolve the wide child form where a curve marker is followed by its radial
@@ -2682,33 +2670,50 @@ fn declared_entity_handle_linked_pairs<'a>(
     lane: &'a FeatureInputLane,
     feature: &str,
 ) -> Vec<[&'a SketchInputEntity; 2]> {
-    let mut markers = collect_handle_markers(lane.sketch_entities.iter(), feature, |marker| {
-        marker.coordinates_m.is_some()
-            && matches!(
-                marker.kind(),
+    declared_entity_handle_adjacent_pairs(
+        lane,
+        feature,
+        |kind| {
+            matches!(
+                kind,
                 SketchInputKind::Point
                     | SketchInputKind::ConstrainedPoint
                     | SketchInputKind::LineOrCircle
                     | SketchInputKind::Arc
             )
+        },
+        |radial| {
+            matches!(
+                radial.kind(),
+                SketchInputKind::Point
+                    | SketchInputKind::ConstrainedPoint
+                    | SketchInputKind::LineOrCircle
+            ) && matches!(radial.local_id(), None | Some(0))
+        },
+    )
+}
+
+/// The neighbours, in handle order, among the markers of `feature` with
+/// coordinates and an admitted kind, where `radial` allows the second and it
+/// names the first by its nonzero local identifier.
+fn declared_entity_handle_adjacent_pairs<'a>(
+    lane: &'a FeatureInputLane,
+    feature: &str,
+    admits_kind: impl Fn(SketchInputKind) -> bool,
+    admits_radial: impl Fn(&SketchInputEntity) -> bool,
+) -> Vec<[&'a SketchInputEntity; 2]> {
+    let mut markers = collect_handle_markers(lane.sketch_entities.iter(), feature, |marker| {
+        marker.coordinates_m.is_some() && admits_kind(marker.kind())
     });
     sort_handle_markers(&mut markers);
     let mut pairs = Vec::new();
     for (center, radial) in markers.iter().zip(markers.iter().skip(1)) {
-        if !matches!(
-            radial.kind(),
-            SketchInputKind::Point
-                | SketchInputKind::ConstrainedPoint
-                | SketchInputKind::LineOrCircle
-        ) {
-            continue;
-        }
         let Some(center_local_id) = center.local_id() else {
             continue;
         };
         if center_local_id == 0
             || radial.object_index() != Some(center_local_id)
-            || !matches!(radial.local_id(), None | Some(0))
+            || !admits_radial(radial)
         {
             continue;
         }

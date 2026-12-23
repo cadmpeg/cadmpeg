@@ -6,12 +6,13 @@
 //! depth). Triangles wind counter-clockwise seen from outside the material, so
 //! an outer component has a positive signed volume and a void a negative one.
 
-use super::geom::{cross, dot, sub, Slot, NONE, V3};
+use super::geom::{dot, sub, Slot, NONE, V3};
 use super::mesh::Mesh;
 use super::{
     MeshBrepError, MAX_NESTING_RAY_TESTS, MIN_REVERSAL_VOLUME_MM3, MIN_SHEET_AREA_MM2,
     NESTING_BBOX_SLACK_MM, PLANE_DISTANCE_TOLERANCE_MM, THIN_COMPONENT_FACTOR,
 };
+use cadmpeg_ir::math::array::cross;
 
 /// Ray directions of the parity test; a majority of the hits decides.
 const RAY_DIRECTIONS: [V3; 3] = [

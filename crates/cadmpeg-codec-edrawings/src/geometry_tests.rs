@@ -83,21 +83,7 @@ fn near(a: f64, b: f64) -> bool {
 }
 
 fn model_of(items: Vec<Item>, matrix: Option<[f32; 12]>) -> ModelSpec {
-    ModelSpec {
-        document: "d".into(),
-        bodies: vec![BodySpec {
-            colour: None,
-            subs: vec![items],
-        }],
-        tree: vec![NodeSpec::Part {
-            segment: "instance0".into(),
-            name: "p".into(),
-            body: 0,
-            matrix,
-            user_name: false,
-        }],
-        state: None,
-    }
+    ModelSpec::one_part("d", "instance0", "p", items, matrix)
 }
 
 #[test]
@@ -461,13 +447,13 @@ fn a_pinned_decode_refuses_a_shell_that_does_not_decode() {
 
 /// The messages of the `record.unreadable` charges of `result`.
 fn charges(result: &DecodeResult) -> Vec<String> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
-        .map(|loss| loss.message.clone())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(
+        &result.report().losses,
+        &cadmpeg_ir::unknown::part::record_unreadable_kind(),
+    )
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
 }
 
 #[test]

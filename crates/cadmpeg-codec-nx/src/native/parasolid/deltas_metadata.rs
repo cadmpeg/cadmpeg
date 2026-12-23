@@ -273,6 +273,7 @@ pub(in crate::native) fn admit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::test_wire::with_member;
     use crate::test_support::with_decode_context;
     use cadmpeg_core::json;
     use cadmpeg_core::serde_erase::json;
@@ -305,10 +306,9 @@ mod tests {
             ("terminal_bytes", json!([0, 0, 0, 256])),
             ("extra", json!(0)),
         ] {
-            let mut bad = original.clone();
-            bad[key] = value;
             assert!(
-                json::from_value::<ParasolidDeltasMetadata>(bad).is_err(),
+                json::from_value::<ParasolidDeltasMetadata>(with_member(&original, key, value))
+                    .is_err(),
                 "{key}"
             );
         }

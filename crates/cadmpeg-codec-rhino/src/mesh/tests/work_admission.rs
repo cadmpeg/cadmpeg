@@ -1,34 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{chunk, compressed_mesh, with_expand};
+use super::{chunk, compressed_mesh, decode_record};
 use crate::chunks::{ArchiveVersion, BoundedReader};
 use crate::loss::Diagnostics;
-use crate::mesh::{decode, read_ngons, MeshBudget, MeshDecodeOptions, MeshId};
-use crate::settings::MillimeterScale;
+use crate::mesh::read_ngons;
 
 #[test]
 fn ordinary_mesh_has_no_proxy_fingerprint() {
     let bytes = compressed_mesh();
-    let mesh = with_expand(&bytes, |expand| {
-        decode(
-            expand,
-            &bytes,
-            0..bytes.len(),
-            ArchiveVersion::V5,
-            MeshDecodeOptions {
-                writer_version: None,
-                association: None,
-                id: MeshId::Ready(
-                    cadmpeg_ir::tessellation::TessellationId::mint(
-                        "synthetic:test:tessellation#ordinary",
-                    )
-                    .unwrap(),
-                ),
-                scale: MillimeterScale::IDENTITY,
-                userdata: &[],
-            },
-            &mut MeshBudget::new(),
-        )
-    })
+    let mesh = decode_record(
+        &bytes,
+        bytes.len(),
+        ArchiveVersion::V5,
+        "synthetic:test:tessellation#ordinary",
+        &[],
+    )
     .unwrap();
     assert!(mesh.proxy_fingerprint.is_none());
 }

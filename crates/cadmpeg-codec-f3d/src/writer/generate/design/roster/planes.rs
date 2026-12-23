@@ -13,9 +13,9 @@ use super::super::types;
 use super::super::{Culprit, RecordFailure};
 use super::owned::{self, Owned};
 use super::sketches::{
-    genesis, item_companion, item_tail, placement_base, placement_path, placement_transform,
+    genesis, item_companion, item_tail, placement_path, placement_tail, placement_transform,
     tracked_results, transform, Classes, ItemTail, PathRecords, PlacementBase, COMPONENT,
-    NULL_GUID, ORIGIN_PLANES, TRACKING_FLAGS,
+    NULL_GUID, ORIGIN_PLANES,
 };
 use super::{count, Context, AGGREGATE};
 use crate::writer::generate::presentation::TypeRow;
@@ -407,7 +407,7 @@ impl Item<'_> {
             .byte(0)
             .u32(1)
             .reference(records.along[1]);
-        placement_base(
+        placement_tail(
             out,
             classes,
             &PlacementBase {
@@ -418,23 +418,13 @@ impl Item<'_> {
                 stamps: records.placement_stamps,
                 scope: records.scope,
             },
-        );
-        timestamp_table(
-            out,
-            &classes.stamps,
-            records.placement_stamps,
-            true,
             &[
                 (records.along[1], stamp),
                 (records.path, stamp),
                 (records.extra[1], stamp),
             ],
-            (records.placement, stamp),
+            stamp,
         )?;
-        item_companion(out, &classes.item_companion, records.placement_companion);
-        out.record(&classes.tracking_flag, records.tracking_flag)
-            .zeros(10)
-            .raw(&TRACKING_FLAGS);
         Ok(())
     }
 }

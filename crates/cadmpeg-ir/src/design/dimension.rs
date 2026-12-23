@@ -35,6 +35,16 @@ pub enum Dimension<T, P = ParameterId> {
     Negated(P),
 }
 
+impl<T: Copy, P> Dimension<T, P> {
+    /// The value, where the dimension states one.
+    pub(crate) fn literal(&self) -> Option<T> {
+        match self {
+            Self::Literal(value) => Some(*value),
+            Self::Parameter(_) | Self::Negated(_) => None,
+        }
+    }
+}
+
 /// A value that a parameter can drive: a literal, or a binding to a
 /// parameter. A bound dimension stores no value.
 #[cfg(feature = "schema")]

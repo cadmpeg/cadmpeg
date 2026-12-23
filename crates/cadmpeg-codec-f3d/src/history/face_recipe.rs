@@ -2,6 +2,7 @@
 //! Bind bounded-face nodes to complete historical face boundaries.
 
 use super::cache::SnapshotCache;
+use crate::history_records::sole_relation_members;
 use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::face::{
@@ -123,7 +124,7 @@ fn members_by_owner<'a>(
     let ordered = relations.is_sorted_by(|a, b| a.owner_ref < b.owner_ref);
     move |owner| {
         if !ordered {
-            return super::face_resolution::relation_members(relations, owner);
+            return sole_relation_members(relations, owner);
         }
         let index = relations
             .binary_search_by_key(&owner, |row| row.owner_ref)

@@ -4,11 +4,13 @@
 mod general_tolerance;
 mod pmi;
 
+use crate::test_support::positional_cylinder_frame;
+use crate::test_support::visible_surface;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::test_support::build_prt;
+use crate::test_support::closed_plane_visibgeom;
 use crate::test_support::jpeg_payload;
-use crate::test_support::push_generated_plane_row;
 use crate::test_support::push_generated_topology_row;
 use crate::test_support::push_named_analytic_prototype;
 use crate::test_support::test_design as design;
@@ -24,11 +26,37 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::SketchRelation;
 use cadmpeg_ir::design::options::{Boolean, BooleanOp};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::geometry::pcurve::Pcurve;
+use cadmpeg_ir::geometry::{Curve, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
 use crate::CreoCodec;
+
+/// The transferred curve with source identity `curve_id`.
+#[track_caller]
+fn visibgeom_curve(geometry: &Topology, curve_id: u32) -> &Curve {
+    let id = format!("creo:visibgeom:curve#{curve_id}");
+    let curve = geometry.curves.iter().find(|curve| curve.id.as_str() == id);
+    curve.unwrap_or_else(|| panic!("no curve {id}"))
+}
+
+/// The pcurve of `curve_id` on face `face_id`, after the face itself transfers.
+#[track_caller]
+fn visibgeom_face_pcurve(geometry: &Topology, curve_id: u32, face_id: u32) -> &Pcurve {
+    let face = format!("creo:visibgeom:face#{face_id}");
+    assert!(
+        geometry.faces.iter().any(|item| item.id.as_str() == face),
+        "no face {face}"
+    );
+    let id = format!("creo:visibgeom:pcurve#{curve_id}:{face_id}");
+    let pcurve = geometry
+        .pcurves
+        .iter()
+        .find(|pcurve| pcurve.id.as_str() == id);
+    pcurve.unwrap_or_else(|| panic!("no pcurve {id}"))
+}
 
 fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
     EditableDecodeResult::from(
@@ -104,33 +132,7 @@ fn nist_ctc_01_definition_states_its_general_tolerance(ir: &cadmpeg_ir::CadIr) {
 }
 
 fn closed_plane_brep() -> Vec<u8> {
-    let mut payload = b"srf_array\0\xf8\x04".to_vec();
-    for (surface, reversed, u, v, origin) in [
-        (1, true, [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 0.0]),
-        (2, false, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
-        (3, false, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0]),
-        (
-            4,
-            false,
-            [-2.0, -1.0, 2.0],
-            [2.0, -2.0, 1.0],
-            [1.0, 0.0, 0.0],
-        ),
-    ] {
-        push_generated_plane_row(&mut payload, surface, reversed, u, v, origin);
-    }
-    payload.extend_from_slice(b"crv_array\0\xf3\xf8\x06topol_ref_data\0");
-    for (curve, faces, next) in [
-        (10, [1, 2], [12, 13]),
-        (11, [1, 3], [10, 15]),
-        (12, [1, 4], [11, 14]),
-        (13, [2, 3], [14, 11]),
-        (14, [2, 4], [10, 15]),
-        (15, [3, 4], [13, 12]),
-    ] {
-        push_generated_topology_row(&mut payload, curve, faces, next);
-    }
-    build_prt("integration", &[("VisibGeom", payload)])
+    build_prt("integration", &[("VisibGeom", closed_plane_visibgeom())])
 }
 
 #[test]
@@ -258,13 +260,7 @@ fn nist_ctc_01_surface_frames_and_boundary_vertex_match_source(result: &Editable
         assert!((actual - expected).abs() < 1.0e-9);
     }
     assert!((cylinder.radius().get() - 17.5).abs() < 1.0e-9);
-    let surface = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#1043")
-        .expect("native cylinder 1043");
+    let surface = visible_surface(&result.ir().geometry.surfaces, 1043);
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) = &surface.geometry
     else {
         panic!("surface 1043 must be a cylinder");
@@ -282,13 +278,7 @@ fn nist_ctc_01_surface_frames_and_boundary_vertex_match_source(result: &Editable
             assert!((actual - expected[coordinate]).abs() < 1.0e-9);
         }
     }
-    let surface = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#2283")
-        .expect("native tilted cylinder 2283");
+    let surface = visible_surface(&result.ir().geometry.surfaces, 2283);
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) = &surface.geometry
     else {
         panic!("surface 2283 must be a cylinder");
@@ -300,13 +290,7 @@ fn nist_ctc_01_surface_frames_and_boundary_vertex_match_source(result: &Editable
     assert!((y - (-31.754_291_724_387_9)).abs() < 1.0e-4);
     assert!((origin[2] - 5.0).abs() < 1.0e-9);
     assert!((cylinder.radius().get() - 5.0).abs() < 1.0e-9);
-    let surface = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#2169")
-        .expect("native cone 2169");
+    let surface = visible_surface(&result.ir().geometry.surfaces, 2169);
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) = &surface.geometry else {
         panic!("surface 2169 must be a cone");
     };
@@ -323,13 +307,7 @@ fn nist_ctc_01_surface_frames_and_boundary_vertex_match_source(result: &Editable
     {
         assert!((actual - expected).abs() < 1.0e-12);
     }
-    let surface = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#2256")
-        .expect("native plane 2256");
+    let surface = visible_surface(&result.ir().geometry.surfaces, 2256);
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry else {
         panic!("surface 2256 must be a plane");
     };
@@ -360,13 +338,7 @@ fn nist_ctc_01_surface_frames_and_boundary_vertex_match_source(result: &Editable
     {
         assert!((actual - expected).abs() < 1.0e-9);
     }
-    let surface = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#238")
-        .expect("native plane 238");
+    let surface = visible_surface(&result.ir().geometry.surfaces, 238);
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry else {
         panic!("surface 238 must be a plane");
     };
@@ -1445,14 +1417,13 @@ fn positive_lower_bend_pipeline_reconciles_named_and_inline_carriers() {
                         *cylinder.frame().reference().as_raw(),
                         [1.0, 0.0, 0.0].into()
                     );
-                    let frame = crate::surface::PositionalCylinderFrame::new(
+                    let frame = positional_cylinder_frame(
                         [7.0, 11.0, 13.0],
                         [0.0, 0.0, 1.0],
                         [1.0, 0.0, 0.0],
                         radius,
                         None,
-                    )
-                    .expect("signed cylinder");
+                    );
                     assert_eq!(
                         crate::surface::cylinder_frame_readers::rotation_cylinder_parameter_bounds(
                             &envelope, frame,
@@ -1482,11 +1453,7 @@ fn nist_ctc_01_rounded_hexagon_has_oblique_cylinder_intersection(result: &Editab
         (2449, [2288, 2283]),
         (2450, [2293, 2288]),
     ] {
-        let curve = geometry
-            .curves
-            .iter()
-            .find(|curve| curve.id.as_str() == format!("creo:visibgeom:curve#{curve_id}"))
-            .expect("rounded-hexagon edge");
+        let curve = visibgeom_curve(geometry, curve_id);
         assert!(matches!(
             curve.geometry,
             cadmpeg_ir::geometry::CurveGeometry::Solved(
@@ -1494,15 +1461,7 @@ fn nist_ctc_01_rounded_hexagon_has_oblique_cylinder_intersection(result: &Editab
             )
         ));
         for face in faces {
-            assert!(geometry
-                .faces
-                .iter()
-                .any(|item| item.id.as_str() == format!("creo:visibgeom:face#{face}")));
-            assert!(geometry
-                .pcurves
-                .iter()
-                .any(|pcurve| pcurve.id.as_str()
-                    == format!("creo:visibgeom:pcurve#{curve_id}:{face}")));
+            visibgeom_face_pcurve(geometry, curve_id, face);
         }
     }
 }
@@ -1523,28 +1482,14 @@ fn nist_ctc_01_cylinder_intersections_have_surface_curves(result: &EditableDecod
         (1805, 1272),
         (1805, 1292),
     ] {
-        let curve = geometry
-            .curves
-            .iter()
-            .find(|curve| curve.id.as_str() == format!("creo:visibgeom:curve#{curve_id}"))
-            .expect("intersection curve");
+        let curve = visibgeom_curve(geometry, curve_id);
         assert!(matches!(
             curve.geometry,
             cadmpeg_ir::geometry::CurveGeometry::Solved(
                 cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(_)
             )
         ));
-        assert!(geometry
-            .faces
-            .iter()
-            .any(|face| { face.id.as_str() == format!("creo:visibgeom:face#{face_id}") }));
-        let pcurve = geometry
-            .pcurves
-            .iter()
-            .find(|pcurve| {
-                pcurve.id.as_str() == format!("creo:visibgeom:pcurve#{curve_id}:{face_id}")
-            })
-            .expect("intersection surface curve");
+        let pcurve = visibgeom_face_pcurve(geometry, curve_id, face_id);
         assert!(matches!(
             pcurve.geometry,
             cadmpeg_ir::geometry::pcurve::PcurveGeometry::PolarNurbs { .. }
@@ -1555,11 +1500,7 @@ fn nist_ctc_01_cylinder_intersections_have_surface_curves(result: &EditableDecod
 fn nist_ctc_01_cone_seams_follow_the_stored_generators(result: &EditableDecodeResult) {
     let geometry = &result.ir().geometry;
     for (curve_id, faces) in [(2146, [2151, 2169]), (2187, [2192, 2210])] {
-        let curve = geometry
-            .curves
-            .iter()
-            .find(|curve| curve.id.as_str() == format!("creo:visibgeom:curve#{curve_id}"))
-            .expect("cone generator");
+        let curve = visibgeom_curve(geometry, curve_id);
         assert!(matches!(
             curve.geometry,
             cadmpeg_ir::geometry::CurveGeometry::Solved(
@@ -1567,23 +1508,14 @@ fn nist_ctc_01_cone_seams_follow_the_stored_generators(result: &EditableDecodeRe
             )
         ));
         for face_id in faces {
-            assert!(geometry
-                .faces
-                .iter()
-                .any(|face| face.id.as_str() == format!("creo:visibgeom:face#{face_id}")));
-            assert!(geometry.pcurves.iter().any(|pcurve| pcurve.id.as_str()
-                == format!("creo:visibgeom:pcurve#{curve_id}:{face_id}")));
+            visibgeom_face_pcurve(geometry, curve_id, face_id);
         }
     }
 }
 
 fn nist_ctc_01_top_plane_keeps_its_boundary_and_holes(result: &EditableDecodeResult) {
     let geometry = &result.ir().geometry;
-    let surface = geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#2298")
-        .expect("rounded hexagon carrier");
+    let surface = visible_surface(&geometry.surfaces, 2298);
     assert!(matches!(
         surface.geometry,
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_))
@@ -1662,11 +1594,7 @@ fn nist_ctc_01_planar_face_keeps_both_bores(result: &EditableDecodeResult) {
             .any(|id| id.as_str() == format!("creo:visibgeom:edge#{edge}")));
     }
     for (curve_id, x) in [(2177, -30.0), (2218, 30.0)] {
-        let curve = geometry
-            .curves
-            .iter()
-            .find(|curve| curve.id.as_str() == format!("creo:visibgeom:curve#{curve_id}"))
-            .expect("bore boundary curve");
+        let curve = visibgeom_curve(geometry, curve_id);
         let cadmpeg_ir::geometry::CurveGeometry::Solved(
             cadmpeg_ir::geometry::SolvedCurveGeometry::Circle(circle),
         ) = &curve.geometry

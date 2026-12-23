@@ -5,6 +5,8 @@
 //! are a 20 x 30 x 10 box (x -10..10, y -15..15, z 0..10) and a cylinder of
 //! radius 10 and height 15 (z 0..15), each at the origin of its own file.
 
+use cadmpeg_test_support::decode::with_companions;
+use cadmpeg_test_support::losses::loss_kinds;
 use std::cell::Cell;
 use std::io::Cursor;
 
@@ -164,20 +166,7 @@ impl Companions for Endless {
 
 /// Decodes `bytes` with the companion files `files`.
 pub(crate) fn decode_with(bytes: &[u8], files: &dyn Companions) -> DecodeResult {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
-    let ctx = ctx.with_companions(files);
-    let result = AlibreCodec
-        .decode_with_context(
-            &ctx,
-            root,
-            &cadmpeg_ir::report::strictness::Strictness::default(),
-            cadmpeg_ir::codec::ContentDigest::Record,
-        )
-        .unwrap();
-    ctx.finish_session().unwrap();
-    result
+    with_companions(&AlibreCodec, bytes, files).unwrap()
 }
 
 fn decode_assembly(bytes: &[u8]) -> DecodeResult {
@@ -355,17 +344,8 @@ pub(super) fn twin_extent(bytes: &[u8], keep: impl Fn(&Occurrence) -> bool) -> E
     assembled_extent(result.ir(), keep)
 }
 
-pub(super) fn loss_codes(result: &DecodeResult) -> Vec<cadmpeg_ir::report::loss::LossKind> {
-    result
-        .report()
-        .losses
-        .iter()
-        .map(|loss| loss.code.clone())
-        .collect()
-}
-
 pub(super) fn count_loss(result: &DecodeResult, code: AlibreLossCode) -> usize {
-    loss_codes(result)
+    loss_kinds(result)
         .iter()
         .filter(|kind| **kind == code.kind())
         .count()
@@ -703,7 +683,7 @@ fn the_decode_is_deterministic_and_keeps_its_streams_in_the_loss_report() {
     let first = decode_assembly(ASM_TWO);
     let second = decode_assembly(ASM_TWO);
     assert_eq!(first.ir(), second.ir());
-    assert!(loss_codes(&first).contains(&AlibreLossCode::SourceStreamsUndecoded.kind()));
+    assert!(loss_kinds(&first).contains(&AlibreLossCode::SourceStreamsUndecoded.kind()));
     // The reader maps everything the specimens state: one configuration of
     // the default name leaves nothing to report.
     for code in [

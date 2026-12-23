@@ -3,18 +3,16 @@
 //! item names and read back: the NIST MBE PMI STEP specimens in
 //! `corpus/nist-pmi/step`, and a synthetic geometric set.
 
-use std::io::Cursor;
-
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::AttributeId;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::export::write_step;
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::decode_inline;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::test_support::exchange::decode_source;
+use crate::test_support::exchange::written_with_losses;
+use crate::StepSchema;
 
 const SPECIMENS: [&str; 8] = [
     "nist_ctc_01_asme1_ap242-e1.stp",
@@ -27,24 +25,8 @@ const SPECIMENS: [&str; 8] = [
     "nist_ftc_10_asme1_ap242-e2.stp",
 ];
 
-fn read(bytes: Vec<u8>) -> CadIr {
-    StepCodec::default()
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode")
-        .ir()
-        .clone()
-}
-
-fn write(ir: &CadIr) -> (Vec<u8>, Vec<LossNote>) {
-    let mut output = Vec::new();
-    let report = write_step(
-        ir,
-        &mut output,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .expect("write");
-    (output, report.losses)
+fn read(bytes: impl AsRef<[u8]>) -> CadIr {
+    decode_source(bytes).ir().clone()
 }
 
 /// The kind and value of each `name` attribute of a curve, surface or
@@ -111,7 +93,7 @@ fn the_item_names_of_each_specimen_read_back() {
     let mut written = 0;
     for name in SPECIMENS {
         let source = super::nist_pmi_conformance::decode_specimen(name).ir();
-        let (bytes, losses) = write(source);
+        let (bytes, losses) = written_with_losses(source, StepSchema::Ap242Edition3);
         let reread = read(bytes);
         let stated = names(source);
         let read_back = names(&reread);
@@ -180,9 +162,9 @@ fn the_names_of_a_geometric_set_read_back() {
             ("surface", "reference plane"),
         ]
     );
-    let (bytes, losses) = write(&source);
+    let (bytes, losses) = written_with_losses(&source, StepSchema::Ap242Edition3);
     assert_eq!(unwritten(&losses), 0, "{losses:?}");
-    let text = String::from_utf8(bytes.clone()).expect("UTF-8");
+    let text = bytes.clone();
     assert_eq!(text.matches("(1.,2.,3.)").count(), 1, "{text}");
     assert_eq!(names(&read(bytes)), stated);
 }
@@ -202,7 +184,7 @@ fn two_names_of_one_carrier_are_not_written() {
     second.id = AttributeId::mint("synthetic:test:attribute#second").expect("identity");
     second.values = vec![Some(AttributeValue::String("other".to_owned()))];
     source.model.attributes.push(second);
-    let (bytes, losses) = write(&source);
+    let (bytes, losses) = written_with_losses(&source, StepSchema::Ap242Edition3);
     assert_eq!(unwritten(&losses), 2, "{losses:?}");
     let reread = read(bytes);
     let stated = names(&source);

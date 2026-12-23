@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scene objects of the `Shape Contents` stream (`ironcad.md` §6).
 
+use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::View;
 
 use crate::layout::{shape_object_header as header, shape_object_item as item};
-use crate::placement::{find, name_at, NAME_MARKER};
+use crate::placement::{name_at, NAME_MARKER};
 
 /// Item kind that a scene object with a body holds.
 pub(crate) const BODY_ITEM: u16 = 20;
@@ -38,7 +39,7 @@ pub(crate) enum ObjectKind {
 pub(crate) fn objects(payload: &[u8]) -> Vec<SceneObject> {
     let mut out = Vec::new();
     let mut at = 0;
-    while let Some(found) = find(payload, &NAME_MARKER, at) {
+    while let Some(found) = find_from(payload, &NAME_MARKER, at) {
         at = found + NAME_MARKER.len();
         if let Some(object) = object_at(payload, found) {
             out.push(object);

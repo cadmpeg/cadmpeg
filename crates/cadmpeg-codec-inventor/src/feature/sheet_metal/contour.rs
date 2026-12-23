@@ -16,6 +16,7 @@ use super::projection::{self, Members};
 use super::refusal::{require, PlateRefusal, Refuse};
 use super::style::Style;
 use super::SheetMetalProperty;
+use crate::feature::operation::operands::PlateSide;
 use crate::feature::result::FeatureResult;
 use crate::feature::{
     length_reference, resolve_property, FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily,
@@ -84,7 +85,7 @@ pub(crate) enum ContourRefusal {
     /// The first attachment direction is not slot 1, or the second is not a
     /// stored direction.
     AttachmentDirection,
-    /// Slot 2 is not the plate-side enumeration `(2, 0)`.
+    /// Slot 2 is not the plate-side enumeration `(2, 0)` or `(2, 1)`.
     Side,
     /// Slot 1 is not a stored direction.
     Direction,
@@ -308,6 +309,8 @@ pub(crate) struct ContourOperands {
     pub(crate) thickness: PositiveLength,
     /// Inside bend radius, the attachment radius.
     pub(crate) inside_radius: NonNegativeLength,
+    /// Wall side, plate slot 2: forward is `(2, 0)`.
+    pub(crate) side: PlateSide,
 }
 
 /// The travel length that a plate slot-3 parameter value states: a length,
@@ -495,9 +498,7 @@ pub(crate) fn operands<'a>(
         same(directions[0], slots[1]) && stored(directions[1]),
         ContourRefusal::AttachmentDirection,
     )?;
-    if !is_right_side(property(slots[2])) {
-        return Err(ContourRefusal::Side);
-    }
+    let side = plate_side(property(slots[2])).refuse(ContourRefusal::Side)?;
     let travel = direction(slots[1]).refuse(ContourRefusal::Direction)?;
     require(
         travel.as_raw().dot(*normal.as_raw()).abs() >= 1.0 - EPS_TRAVEL_NORMAL,
@@ -535,18 +536,24 @@ pub(crate) fn operands<'a>(
         distance,
         thickness: sheet_thickness,
         inside_radius,
+        side,
     })
 }
 
-fn is_right_side(property: Option<&PmDcFeatureProperty>) -> bool {
-    matches!(
-        property.map(|p| &p.kind),
-        Some(PmDcFeaturePropertyKind::Enumeration {
+fn plate_side(property: Option<&PmDcFeatureProperty>) -> Option<PlateSide> {
+    match property?.kind {
+        PmDcFeaturePropertyKind::Enumeration {
             family: PmDcFeatureEnumFamily::PlateSide,
             type_value: 2,
             value: 0,
-        })
-    )
+        } => Some(PlateSide::Forward),
+        PmDcFeaturePropertyKind::Enumeration {
+            family: PmDcFeatureEnumFamily::PlateSide,
+            type_value: 2,
+            value: 1,
+        } => Some(PlateSide::Reverse),
+        _ => None,
+    }
 }
 
 fn feature_dimensions(property: Option<&PmDcFeatureProperty>) -> bool {
@@ -776,13 +783,7 @@ fn project<'a>(
         |reference| resolve_property(token, reference.index(), index),
         plate_lengths(
             children.plate,
-            |reference| {
-                let parameter = index
-                    .parameters
-                    .get(&(token, reference.record_ordinal()?))?
-                    .as_ref()?;
-                index.parameter_values.get(parameter.id().as_str())
-            },
+            |reference| index.parameter_value(token, reference.record_ordinal()?),
             |reference| length_reference(token, reference.index(), index),
         ),
         |reference| {
@@ -827,6 +828,7 @@ fn project<'a>(
         thickness: values.thickness,
         inside_radius: values.inside_radius,
         neutral: None,
+        side: values.side,
         attachment: match children
             .attachment_edges
             .filter(|_| children.plate.properties.references()[12].index() != 0)

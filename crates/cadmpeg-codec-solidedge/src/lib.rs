@@ -15,7 +15,6 @@ mod body_records;
 mod body_targets;
 mod brep;
 mod chart;
-mod construction;
 mod construction_features;
 mod container;
 mod decode;

@@ -1,4 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::compact_identity;
+use crate::design::test_support::selection_envelope_head;
+use crate::records::topology::construction::{
+    DesignConstructionOperandGroupFrameDraft, DesignConstructionOperandRole,
+};
+use crate::test_support::operand_group_frame;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 
@@ -397,27 +403,18 @@ fn extrude_operand_identity_walks_shared_wrapper_grammar_to_a_fixed_leaf() {
             }],
             lost_edge_references: Vec::new(),
             frame: DesignConstructionOperandGroupFrame::try_from(
-                crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                    member_count_offset: 1021,
-                    auxiliary_records: Vec::new(),
-                    auxiliary_paths: Vec::new(),
+                DesignConstructionOperandGroupFrameDraft {
                     trailing_records: vec![crate::records::identity::Located {
                         value: 300,
                         offset: 1043,
                     }],
-                    trailing_transforms: Vec::new(),
-                    trailing_dual_transforms: Vec::new(),
-                    trailing_flags: Vec::new(),
                     opaque_index: 180,
-                    opaque_index_offset: 1071,
                     opaque_scalar: 0.125,
-                    opaque_scalar_offset: 1075,
-                    variant: false,
-                    closing_flag: false,
+                    ..operand_group_frame(1021, 1071)
                 },
             )
             .unwrap(),
-            operand_role: crate::records::topology::construction::DesignConstructionOperandRole::ExtrudeBodiesB,
+            operand_role: DesignConstructionOperandRole::ExtrudeBodiesB,
             role_offset: 1053,
 
             paired_class_tag: crate::records::references::DesignClassTag::try_from(
@@ -659,30 +656,16 @@ fn nested_entity_selection_member_retains_compact_and_expanded_identities() {
             }],
             lost_edge_references: Vec::new(),
             frame: DesignConstructionOperandGroupFrame::try_from(
-                crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                    member_count_offset: 921,
-                    auxiliary_records: Vec::new(),
-                    auxiliary_paths: Vec::new(),
+                DesignConstructionOperandGroupFrameDraft {
                     trailing_records: vec![crate::records::identity::Located {
                         value: 200,
                         offset: 943,
                     }],
-                    trailing_transforms: Vec::new(),
-                    trailing_dual_transforms: Vec::new(),
-                    trailing_flags: Vec::new(),
-                    opaque_index: 1,
-                    opaque_index_offset: 971,
-                    opaque_scalar: 0.0,
-                    opaque_scalar_offset: 975,
-                    variant: false,
-                    closing_flag: false,
+                    ..operand_group_frame(921, 971)
                 },
             )
             .unwrap(),
-            operand_role:
-                crate::records::topology::construction::DesignConstructionOperandRole::Other(
-                    DesignOperandRole::ROLE_0X5,
-                ),
+            operand_role: DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5),
             role_offset: 953,
 
             paired_class_tag: crate::records::references::DesignClassTag::try_from(
@@ -1172,19 +1155,10 @@ fn nested_selection_with_identity(identity: &[u8]) -> Vec<u8> {
 
 /// `nested_selection_with_identity` with the LP-UTF16 context text `context`.
 fn nested_selection_with_context(identity: &[u8], context: &str) -> Vec<u8> {
-    use crate::test_support::{indexed_header, lp_utf16};
+    use crate::test_support::indexed_header;
     let record_index = 100;
-    let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"369", record_index);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.push(1);
-    bytes.extend_from_slice(&(record_index + 3).to_le_bytes());
-    bytes.extend_from_slice(&[0; 6]);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    lp_utf16(&mut bytes, "7b3dec6f-f69c-4bfa-a537-9274f341c66e");
-    lp_utf16(&mut bytes, context);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 4]);
+    let mut bytes =
+        selection_envelope_head(*b"369", record_index, record_index + 3, None, 1, context);
     indexed_header(&mut bytes, *b"257", record_index);
     indexed_header(&mut bytes, *b"306", record_index + 1);
     indexed_header(&mut bytes, *b"359", record_index + 2);
@@ -1192,13 +1166,6 @@ fn nested_selection_with_context(identity: &[u8], context: &str) -> Vec<u8> {
     bytes.extend_from_slice(identity);
     indexed_header(&mut bytes, *b"400", record_index + 4);
     bytes
-}
-
-fn compact_sketch_point_identity(sketch: u64, point: u64) -> Vec<u8> {
-    let mut identity = vec![0; 10];
-    identity.extend_from_slice(&sketch.to_le_bytes());
-    identity.extend_from_slice(&point.to_le_bytes());
-    identity
 }
 
 #[test]
@@ -1244,7 +1211,7 @@ fn a_braced_context_uuid_reads_as_its_unbraced_uuid() {
 #[test]
 fn a_nested_selection_reads_the_compact_sketch_point_identity() {
     let frame = super::super::entity_selections::parse_entity_selection_frame_with(
-        &nested_selection_with_identity(&compact_sketch_point_identity(265, 110)),
+        &nested_selection_with_identity(&compact_identity(265, 110)),
         100,
         0,
         "369",
@@ -1261,9 +1228,9 @@ fn a_nested_selection_reads_the_compact_sketch_point_identity() {
     assert_eq!(frame.next_record_index, 104);
     assert_eq!(frame.next_byte_offset, 266);
 
-    let mut nonzero_prefix = compact_sketch_point_identity(265, 110);
+    let mut nonzero_prefix = compact_identity(265, 110);
     nonzero_prefix[9] = 1;
-    let mut short = compact_sketch_point_identity(265, 110);
+    let mut short = compact_identity(265, 110);
     short.truncate(22);
     for identity in [nonzero_prefix, short] {
         assert!(
@@ -1282,20 +1249,16 @@ fn a_nested_selection_reads_the_compact_sketch_point_identity() {
 /// A nested entity-selection member 100 whose reference to its `N+3` record is
 /// the typed reference of the inline-typed generation.
 fn typed_nested_selection(identity: &[u8]) -> Vec<u8> {
-    use crate::test_support::{indexed_header, lp_ascii, lp_utf16};
+    use crate::test_support::indexed_header;
     let record_index = 100;
-    let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"369", record_index);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.push(1);
-    bytes.extend_from_slice(&u64::from(record_index + 3).to_le_bytes());
-    lp_ascii(&mut bytes, "90055C05-546C-4EE7-B3C9-3DD922AD0C9C");
-    bytes.extend_from_slice(&[0; 2]);
-    bytes.extend_from_slice(&1u32.to_le_bytes());
-    lp_utf16(&mut bytes, "7b3dec6f-f69c-4bfa-a537-9274f341c66e");
-    lp_utf16(&mut bytes, "2b40eee7-408c-429b-9216-8b6f7e9a62c9");
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 4]);
+    let mut bytes = selection_envelope_head(
+        *b"369",
+        record_index,
+        record_index + 3,
+        Some("90055C05-546C-4EE7-B3C9-3DD922AD0C9C"),
+        1,
+        "2b40eee7-408c-429b-9216-8b6f7e9a62c9",
+    );
     indexed_header(&mut bytes, *b"257", record_index);
     indexed_header(&mut bytes, *b"306", record_index + 1);
     indexed_header(&mut bytes, *b"359", record_index + 2);
@@ -1352,7 +1315,7 @@ fn a_compact_sketch_point_identity_round_trips_through_the_operand_record() {
         DesignEntitySelectionOperand, DesignEntitySelectionOperandDraft,
     };
     let frame = super::super::entity_selections::parse_entity_selection_frame_with(
-        &nested_selection_with_identity(&compact_sketch_point_identity(265, 110)),
+        &nested_selection_with_identity(&compact_identity(265, 110)),
         100,
         0,
         "369",
@@ -1397,7 +1360,7 @@ fn a_compact_sketch_point_identity_round_trips_through_the_operand_record() {
 fn only_a_loft_point_member_admits_the_compact_sketch_point_identity() {
     assert!(
         super::super::entity_selections::parse_entity_selection_frame(
-            &nested_selection_with_identity(&compact_sketch_point_identity(265, 110)),
+            &nested_selection_with_identity(&compact_identity(265, 110)),
             100,
             0,
             "369",
@@ -1545,21 +1508,16 @@ fn sketch_region_companion_closes_before_a_later_face_recipe() {
 /// A typed-reference nested selection 100: its `N+3` reference is the 51-byte
 /// typed spelling and `N+3` holds the 45-byte curve identity.
 fn typed_reference_selection(presence: u32) -> Vec<u8> {
-    use crate::test_support::{indexed_header, lp_utf16};
+    use crate::test_support::indexed_header;
     let record_index: u32 = 100;
-    let mut bytes = Vec::new();
-    indexed_header(&mut bytes, *b"396", record_index);
-    bytes.extend_from_slice(&[0; 10]);
-    bytes.push(1);
-    bytes.extend_from_slice(&u64::from(record_index + 3).to_le_bytes());
-    bytes.extend_from_slice(&36u32.to_le_bytes());
-    bytes.extend_from_slice(b"E2CEFD18-D755-4E09-8E7F-953A2F6D43F8");
-    bytes.extend_from_slice(&[0; 2]);
-    bytes.extend_from_slice(&presence.to_le_bytes());
-    lp_utf16(&mut bytes, "7b3dec6f-f69c-4bfa-a537-9274f341c66e");
-    lp_utf16(&mut bytes, "2b40eee7-408c-429b-9216-8b6f7e9a62c9");
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&[0; 4]);
+    let mut bytes = selection_envelope_head(
+        *b"396",
+        record_index,
+        record_index + 3,
+        Some("E2CEFD18-D755-4E09-8E7F-953A2F6D43F8"),
+        presence,
+        "2b40eee7-408c-429b-9216-8b6f7e9a62c9",
+    );
     indexed_header(&mut bytes, *b"258", record_index);
     indexed_header(&mut bytes, *b"267", record_index + 1);
     indexed_header(&mut bytes, *b"266", record_index + 2);

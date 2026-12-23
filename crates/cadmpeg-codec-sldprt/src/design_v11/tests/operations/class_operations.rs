@@ -72,12 +72,7 @@ fn loft_after(class: &str) -> Option<cadmpeg_ir::design::options::Boolean> {
         br#"<Keywords Name="Part"><Feature Name="Before" id="9"/><Feature Name="Loft" id="10"/></Keywords>"#,
         &[(class, "Before", 9), ("moBlend_c", "Loft", 10)],
     );
-    let native = crate::test_support::native::load_under(
-        ir.native.namespace_any("sldprt").unwrap(),
-        cadmpeg_core::decode::ResourceLimits::default(),
-        ir.tolerances.linear,
-    )
-    .unwrap();
+    let native = crate::test_support::native::sldprt_native(&ir);
     let (timeline, _, _) = super::super::typed_timeline(&ir, &native);
     let Operation::Loft(loft) = &super::super::timeline_feature(&timeline, "Loft")
         .definition

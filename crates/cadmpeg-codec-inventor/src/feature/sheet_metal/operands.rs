@@ -6,7 +6,7 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::refusal::{require, PlateRefusal, Refuse};
 use super::{style::Style, SheetMetalProperty};
-use crate::feature::operation::operands::{BendRelief, PlateSide};
+use crate::feature::operation::operands::{BendControls, BendRelief, PlateSide};
 use crate::feature::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcFeatureReferenceFamily,
@@ -446,6 +446,81 @@ pub(crate) fn corner<'a>(
         && [*gap, *size, *jacobi_radius]
             .iter()
             .all(|reference| length(*reference).is_some_and(|value| value.get() >= 0.0))
+}
+
+/// The attachment control that `plate` and `bend` share, where the plate
+/// stores no attachment selection and the bend joins its wall to the sheet:
+/// plate slots 5 and 9 to 14, and slot 6 of the 17-property form, are null, and
+/// the bend repeats the edge collection, thickness, attachment control, and
+/// result of the plate and the radius of that control.
+pub(crate) fn unattached_bend<'a>(
+    plate: &PmDcFeature,
+    bend: &PmDcFeature,
+    property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
+) -> Option<&'a PmDcFeatureProperty> {
+    let form = PlateForm::of(plate)?;
+    let p = plate.properties.references();
+    let b = bend.properties.references();
+    let shared = [
+        (7, 0),
+        (3, 2),
+        (4, 3),
+        (form.result_slot(), form.bend_result_slot()),
+    ];
+    if b.len() != form.bend_count()
+        || plate.identity.segment_token != bend.identity.segment_token
+        || p[JOINED_EDGE_SLOT].index() != 0
+        || (form == PlateForm::Collection && p[6].index() != 0)
+        || p[9..=14].iter().any(|slot| slot.index() != 0)
+        || !shared
+            .iter()
+            .all(|&(left, right)| p[left].index() != 0 && same(p[left], b[right]))
+        || !matches!(
+            &property(b[0])?.kind,
+            PmDcFeaturePropertyKind::References {
+                family: PmDcFeatureReferenceFamily::EdgeCollection,
+                items,
+            } if items.references().is_empty()
+        )
+    {
+        return None;
+    }
+    let attachment = property(b[3])?;
+    match sheet(attachment)? {
+        SheetMetalProperty::Attachment { radius, .. } if same(*radius, b[1]) => Some(attachment),
+        _ => None,
+    }
+}
+
+/// The relief and transition records of a bend whose plate has none. Their
+/// width and minimum remnant repeat the attachment control of the bend.
+pub(crate) fn bend_controls<'a>(
+    bend: &PmDcFeature,
+    style: Option<&Style>,
+    property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
+    length: impl Fn(PmDcReference) -> Option<Length>,
+) -> Option<BendControls> {
+    let slots = bend.properties.references();
+    let style = style.filter(|style| style.save_version_major == bend.save_version_major())?;
+    let SheetMetalProperty::Attachment {
+        relief_width,
+        minimum_remnant,
+        ..
+    } = sheet(property(*slots.get(3)?)?)?
+    else {
+        return None;
+    };
+    Some(BendControls {
+        relief: relief(
+            property(*slots.get(4)?),
+            style,
+            [*relief_width, *minimum_remnant],
+            &property,
+            &length,
+        )
+        .ok()?,
+        transition: transition(property(*slots.get(7)?), style, &property, &length).ok()?,
+    })
 }
 
 /// The save-version major whose 11-property bend stores scalar 0 without a

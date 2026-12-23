@@ -1332,6 +1332,29 @@ fn b2_sphere_parser_rejects_invalid_scaled_frames_and_bounds() {
 }
 
 #[test]
+fn b2_sphere_parser_accepts_radius_scaled_chart_origin_roundoff() {
+    let radius = 30.0_f64;
+    let az = [std::f64::consts::PI - 0.1, std::f64::consts::PI + 0.1];
+    let expected = radius * ((az[0] + az[1]) * 0.5 - std::f64::consts::PI);
+    let mut stream = b2_sphere_stream();
+    for (index, value) in [radius, 0.0, 0.0, 0.0, radius, 0.0, 0.0, 0.0, radius]
+        .into_iter()
+        .enumerate()
+    {
+        stream[5 + (3 + index) * 8..5 + (4 + index) * 8].copy_from_slice(&value.to_le_bytes());
+    }
+    stream[5 + 12 * 8..5 + 13 * 8].copy_from_slice(&radius.to_le_bytes());
+    stream[5 + 13 * 8..5 + 14 * 8].copy_from_slice(&az[0].to_le_bytes());
+    stream[5 + 14 * 8..5 + 15 * 8].copy_from_slice(&az[1].to_le_bytes());
+    stream[5 + 17 * 8..5 + 18 * 8].copy_from_slice(&radius.to_le_bytes());
+    stream[5 + 18 * 8..5 + 19 * 8].copy_from_slice(&(expected + 1.0e-14).to_le_bytes());
+    assert_eq!(crate::families::b2::records::b2_spheres(&stream).len(), 1);
+
+    stream[5 + 18 * 8..5 + 19 * 8].copy_from_slice(&(expected + 1.0e-12).to_le_bytes());
+    assert!(crate::families::b2::records::b2_spheres(&stream).is_empty());
+}
+
+#[test]
 fn b2_offset_support_parser_reads_carrier_distance_and_domain() {
     let offsets = crate::families::b2::records::b2_offset_supports(&b2_offset_support_stream());
     assert_eq!(offsets.len(), 1);

@@ -1,6 +1,5 @@
 //! Cosmetic-thread selection and child-reference tests.
 
-use super::super::super::CLASS_MARKER;
 use super::super::selection_vector_tail;
 use crate::records::{
     Feature, FeatureInputClass, FeatureInputLane, FeatureInputName, FeatureInputScalar,
@@ -11,17 +10,16 @@ use crate::resolved_features::selections::{
     cosmetic_thread_cylinder_reference_at, cosmetic_thread_cylinder_references,
     cosmetic_thread_diameter_child_tail, COMPACT_EDGE_VECTOR_MARKER,
 };
+use crate::test_support::carchive::declare_at;
+use crate::test_support::history::bare_feature;
+use crate::test_support::records::feature_lane;
+use crate::test_support::records::input_class;
+use crate::test_support::records::input_name;
 use std::collections::{BTreeMap, HashSet};
 
 #[test]
 fn cosmetic_thread_cylinder_reference_uses_the_typed_child_layout() {
-    let reference_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (reference_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &reference_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
+    let reference_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let body_offset = 30;
     let marker = body_offset + 94;
     let mut payload = vec![0; marker - 12];
@@ -208,38 +206,11 @@ fn cosmetic_thread_retains_unique_cylinder_marker_without_component_path() {
     assert_eq!(selection_vector_tail(&mut payload, &[3]), marker);
     payload.truncate(marker + 18);
     let feature = Feature {
-        id: "thread".into(),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
         source_id: FeatureSource::from_value(20),
-        ordinal: 0,
-        name: "thread".into(),
-        kind: "Feature".into(),
         input_class: Some("moCosmeticThread_c".into()),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature("thread")
     };
-    let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
-    };
+    let lane = feature_lane("lane", payload);
 
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
@@ -264,13 +235,7 @@ fn cosmetic_thread_retains_unique_cylinder_marker_without_component_path() {
 
 #[test]
 fn cosmetic_thread_cylinder_reference_follows_its_owned_diameter_child() {
-    let references_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (references_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &references_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
+    let references_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let body_offset = 220;
     let marker = body_offset + 94;
     let mut payload = vec![0; marker - 12];
@@ -281,21 +246,11 @@ fn cosmetic_thread_cylinder_reference_follows_its_owned_diameter_child() {
     payload.resize(500, 0);
 
     let feature = Feature {
-        id: "thread".into(),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
-        source_id: FeatureSource::from_value(53),
-        ordinal: 0,
         name: "Thread".into(),
-        kind: "Feature".into(),
+        source_id: FeatureSource::from_value(53),
         input_class: Some("moCosmeticThread_c".into()),
-        suppressed: false,
         parameters: BTreeMap::from([(cadmpeg_core::nonblank_literal!("D2"), "<MOD-DIAM>8".into())]),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature("thread")
     };
     let diameter = FeatureInputScalar {
         id: "diameter".into(),
@@ -312,37 +267,19 @@ fn cosmetic_thread_cylinder_reference_follows_its_owned_diameter_child() {
         archive_object_id: None,
     };
     let mut lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: Vec::new(),
         names: vec![
             FeatureInputName {
-                id: "diameter-name".into(),
-                parent: "lane".into(),
-                ordinal: 0,
-                offset: 120,
                 object_id: Some(ObjectId::Absent),
-                value: "D2".into(),
+                ..input_name("diameter-name", "lane", 120, "D2")
             },
             FeatureInputName {
-                id: "next-feature".into(),
-                parent: "lane".into(),
                 ordinal: 1,
-                offset: 400,
                 object_id: ObjectId::from_value(54),
-                value: "Next".into(),
+                ..input_name("next-feature", "lane", 400, "Next")
             },
         ],
         scalars: vec![diameter],
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..feature_lane("lane", payload)
     };
     assert_eq!(
         cosmetic_thread_diameter_child_tail(&feature, &lane),
@@ -408,25 +345,13 @@ fn cosmetic_thread_cylinder_reference_follows_its_owned_diameter_child() {
 
 #[test]
 fn cosmetic_thread_reads_a_direct_component_edge_reference() {
-    let references_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (references_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &references_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
+    let references_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let class_name = "moCompEdge_c";
     let class_offset = 40;
     let body_offset = class_offset + 6 + class_name.len();
     let marker = body_offset + 36;
     let mut payload = vec![0; marker + 18];
-    payload[class_offset..class_offset + 4].copy_from_slice(CLASS_MARKER);
-    payload[class_offset + 4..class_offset + 6].copy_from_slice(
-        &u16::try_from(class_name.len())
-            .expect("length fits u16")
-            .to_le_bytes(),
-    );
-    payload[class_offset + 6..body_offset].copy_from_slice(class_name.as_bytes());
+    declare_at(&mut payload, class_offset, class_name);
     payload[marker - 12..marker - 8].copy_from_slice(&2u32.to_le_bytes());
     payload[marker - 8..marker - 4].copy_from_slice(&[0, 2, 0, 0]);
     payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
@@ -443,26 +368,13 @@ fn cosmetic_thread_reads_a_direct_component_edge_reference() {
     payload[second + 16..second + 20].copy_from_slice(&3u32.to_le_bytes());
 
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: vec![FeatureInputClass {
-            id: "component-edge".into(),
-            parent: "lane".into(),
-            ordinal: 0,
-            offset: cadmpeg_core::decode::u64_from_index(class_offset),
-            name: class_name.into(),
-        }],
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        classes: vec![input_class(
+            "component-edge",
+            "lane",
+            cadmpeg_core::decode::u64_from_index(class_offset),
+            class_name,
+        )],
+        ..feature_lane("lane", payload)
     };
 
     let references =
@@ -482,13 +394,7 @@ fn cosmetic_thread_reads_a_direct_component_edge_reference() {
 
 #[test]
 fn cosmetic_thread_reads_component_edge_reference_through_edge_ref_child() {
-    let references_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (references_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &references_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
+    let references_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let component_edge_name = "moCompEdge_c";
     let edge_ref_name = "moEdgeRef_c";
     let component_edge_offset = 40;
@@ -496,27 +402,14 @@ fn cosmetic_thread_reads_component_edge_reference_through_edge_ref_child() {
     let edge_ref_offset = component_edge_body + 64;
     let edge_ref_body = edge_ref_offset + 6 + edge_ref_name.len();
     let mut payload = vec![0; edge_ref_body];
-    payload[component_edge_offset..component_edge_offset + 4].copy_from_slice(CLASS_MARKER);
-    payload[component_edge_offset + 4..component_edge_offset + 6].copy_from_slice(
-        &u16::try_from(component_edge_name.len())
-            .expect("length fits u16")
-            .to_le_bytes(),
-    );
-    payload[component_edge_offset + 6..component_edge_body]
-        .copy_from_slice(component_edge_name.as_bytes());
+    declare_at(&mut payload, component_edge_offset, component_edge_name);
     payload[component_edge_body..component_edge_body + 9]
         .copy_from_slice(&[0x2b, 0x80, 0x02, 0, 0, 0, 0, 0, 0]);
     payload[component_edge_body + 9..component_edge_body + 13]
         .copy_from_slice(&102u32.to_le_bytes());
     payload[component_edge_body + 13..component_edge_body + 17]
         .copy_from_slice(&102u32.to_le_bytes());
-    payload[edge_ref_offset..edge_ref_offset + 4].copy_from_slice(CLASS_MARKER);
-    payload[edge_ref_offset + 4..edge_ref_offset + 6].copy_from_slice(
-        &u16::try_from(edge_ref_name.len())
-            .expect("length fits u16")
-            .to_le_bytes(),
-    );
-    payload[edge_ref_offset + 6..edge_ref_body].copy_from_slice(edge_ref_name.as_bytes());
+    declare_at(&mut payload, edge_ref_offset, edge_ref_name);
     payload.extend(4u32.to_le_bytes());
     payload.extend([0, 2, 0, 0]);
     payload.extend([0; 4]);
@@ -532,35 +425,24 @@ fn cosmetic_thread_reads_component_edge_reference_through_edge_ref_child() {
     }
 
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: payload.into(),
         classes: vec![
+            input_class(
+                "component-edge",
+                "lane",
+                cadmpeg_core::decode::u64_from_index(component_edge_offset),
+                component_edge_name,
+            ),
             FeatureInputClass {
-                id: "component-edge".into(),
-                parent: "lane".into(),
-                ordinal: 0,
-                offset: cadmpeg_core::decode::u64_from_index(component_edge_offset),
-                name: component_edge_name.into(),
-            },
-            FeatureInputClass {
-                id: "edge-ref".into(),
-                parent: "lane".into(),
                 ordinal: 1,
-                offset: cadmpeg_core::decode::u64_from_index(edge_ref_offset),
-                name: edge_ref_name.into(),
+                ..input_class(
+                    "edge-ref",
+                    "lane",
+                    cadmpeg_core::decode::u64_from_index(edge_ref_offset),
+                    edge_ref_name,
+                )
             },
         ],
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..feature_lane("lane", payload)
     };
 
     let references =
@@ -580,13 +462,7 @@ fn cosmetic_thread_reads_component_edge_reference_through_edge_ref_child() {
 
 #[test]
 fn cosmetic_thread_reads_repeated_component_edge_reference_through_edge_ref_child() {
-    let references_arena = cadmpeg_core::decode::DecodeArena::new();
-    let (references_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &references_arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
+    let references_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let component_token_offset = 40;
     let component_body = component_token_offset + 2;
     let edge_ref_token_offset = component_body + 70;
@@ -616,22 +492,7 @@ fn cosmetic_thread_reads_repeated_component_edge_reference_through_edge_ref_chil
         payload.extend(local_id.to_le_bytes());
     }
 
-    let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
-    };
+    let lane = feature_lane("lane", payload);
 
     let references =
         cosmetic_thread_component_references(&references_ctx, &lane, 0, lane.native_payload.len())
@@ -650,13 +511,7 @@ fn cosmetic_thread_reads_repeated_component_edge_reference_through_edge_ref_chil
 
 #[test]
 fn a_cylinder_reference_in_the_thread_object_precedes_its_diameter_child_tail() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let write_reference = |payload: &mut Vec<u8>, body_offset: usize, local_id: u32| {
         payload.resize(body_offset + 94 - 12, 0);
         payload[body_offset..body_offset + 2].copy_from_slice(&0x802f_u16.to_le_bytes());
@@ -670,43 +525,21 @@ fn a_cylinder_reference_in_the_thread_object_precedes_its_diameter_child_tail() 
     payload.resize(700, 0);
 
     let feature = Feature {
-        id: "thread".into(),
-        parent: "history".into(),
-        xml_tag: "Feature".into(),
-        tree_parent: None,
-        source_id: FeatureSource::from_value(53),
-        ordinal: 0,
         name: "Thread".into(),
-        kind: "Feature".into(),
+        source_id: FeatureSource::from_value(53),
         input_class: Some("moCosmeticThread_c".into()),
-        suppressed: false,
-        parameters: BTreeMap::new(),
-        dimension_properties: BTreeMap::new(),
-        properties: BTreeMap::new(),
-        text: None,
-        content: Vec::new(),
+        ..bare_feature("thread")
     };
     let lane = FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: Vec::new(),
         names: vec![
             FeatureInputName {
-                id: "diameter-name".into(),
-                parent: "lane".into(),
-                ordinal: 0,
-                offset: 120,
                 object_id: Some(ObjectId::Absent),
-                value: "D2".into(),
+                ..input_name("diameter-name", "lane", 120, "D2")
             },
             FeatureInputName {
-                id: "thread-name".into(),
-                parent: "lane".into(),
                 ordinal: 1,
-                offset: 400,
                 object_id: ObjectId::from_value(53),
-                value: "Thread".into(),
+                ..input_name("thread-name", "lane", 400, "Thread")
             },
         ],
         scalars: vec![FeatureInputScalar {
@@ -723,14 +556,7 @@ fn a_cylinder_reference_in_the_thread_object_precedes_its_diameter_child_tail() 
             archive_class: None,
             archive_object_id: None,
         }],
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..feature_lane("lane", payload)
     };
     assert_eq!(
         cosmetic_thread_diameter_child_tail(&feature, &lane),

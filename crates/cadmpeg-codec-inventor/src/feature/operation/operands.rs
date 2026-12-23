@@ -3,6 +3,7 @@
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, CornerSeamForm};
 use cadmpeg_ir::ids::{HistoricalEdgeId, HistoricalFaceId};
 use cadmpeg_ir::scalar::{InteriorAngle, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::FinitePoint3;
@@ -22,6 +23,13 @@ pub(crate) struct GeneratedEdge {
 pub(crate) struct ContourAttachment {
     pub(crate) native: String,
     pub(crate) selectors: Vec<u32>,
+}
+
+/// The seam form and relief that a separate Corner Seam states.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SeamRead {
+    pub(crate) form: CornerSeamForm,
+    pub(crate) relief: Option<CornerRelief>,
 }
 
 /// An edge of the body state that the feature takes in.
@@ -161,6 +169,22 @@ pub(crate) struct BendRelief {
     pub(crate) depth: PositiveLength,
     pub(crate) minimum_remnant: NonNegativeLength,
     pub(crate) seam_gap: NonNegativeLength,
+}
+
+/// The relief of a bend, and the radius of its transition.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BendControls {
+    pub(crate) relief: BendRelief,
+    pub(crate) transition: NonNegativeLength,
+}
+
+/// A plate that stores no attachment selection, named by the bend that joins
+/// it to the sheet.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct UnattachedPlate {
+    pub(crate) plate: FeatureId,
+    /// The attachment control that the plate and the bend share.
+    pub(crate) attachment: String,
 }
 
 /// The bend between an attached plate and the sheet it attaches to.
