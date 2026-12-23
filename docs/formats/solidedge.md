@@ -508,9 +508,9 @@ A protrusion or cutout stores a run of profile identifiers. The first is
 72 bytes after the end of its function name; each later identifier is 20
 bytes after the preceding identifier. The run ends at the first entry that
 does not name a `CLSID_JProfile` object or a pattern profile with inline
-members (§5.4). Each profile has its own frame and member list (§5.1). A repeated profile identifier is invalid. The decoder
-leaves out a profile that does not read and keeps the others with the extent
-offsets of the full run (§6). It marks the feature members unstated and charges
+members (§5.4). Each profile has its own frame and member list (§5.1). A
+repeated profile identifier is invalid. The decoder leaves out a profile that
+does not read and keeps the others with the extent offsets of the full run (§6). It marks the feature members unstated and charges
 `feature.extent-unread`. A run without a profile that reads leaves the feature
 unresolved.
 
@@ -519,8 +519,9 @@ of its section profiles in loft order. The first is the `u32` 72 bytes after
 the end of its function name. Each later one is 20 bytes after the one
 before it, and each entry is a `u32` identifier followed by 16 bytes. The
 list ends at the first entry whose identifier does not name a
-`CLSID_JProfile` object or a pattern profile with inline members (§5.4). Each section lies on the frame of its profile
-(§5.1), and its curves are in that frame (§5.2).
+`CLSID_JProfile` object or a pattern profile with inline members (§5.4). Each
+section lies on the frame of its profile (§5.1), and its curves are in that
+frame (§5.2).
 
 The section count `n` is the `u32` 64 bytes after the end of the function
 name. The `u32` `0x80000010` is 60 bytes after that end, and the `u32`
@@ -533,7 +534,8 @@ function name. The `u32` `0x80000010` is 4 bytes before it and the `u32`
 `0x80000000` is 4 bytes after it. The identifiers of the guide curves follow
 in the same entry form as the sections: the first is 8 bytes after the count,
 and each later one is 20 bytes after the one before it. Each names a
-`CLSID_JProfile` object. A loft with no guide curve stores `0`. A guide
+`CLSID_JProfile` object or a pattern profile with inline members (§5.4). A loft
+with no guide curve stores `0`. A guide
 profile lies on its own frame (§5.1), and its curves are in that frame
 (§5.2).
 
@@ -549,7 +551,8 @@ section profiles. A list starts with a 12-byte header: the `u32` `0x80000010`,
 the `u32` entry count `n`, and the `u32` `0x80000000`. The header of the
 first list starts 60 bytes after the end of the function name. `n` entries
 follow the header. An entry has 20 bytes: the `u32` identifier of a
-`CLSID_JProfile` object and the 16-byte class identifier of that object. The
+`CLSID_JProfile` object or of a pattern profile with inline members (§5.4), and
+the 16-byte class identifier of that object. The
 header of the second list follows the last entry of the first list.
 
 The first trace curve is the sweep path. Each further trace curve is a guide
