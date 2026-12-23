@@ -1,7 +1,9 @@
 //! The end specification blocks: an extrusion end up to a body (its handle block) and up to a
 //! face (its face reference block).
 
-use super::super::reader::{bad, ForeignEntity, Reader, Res, WalkedEndSpec, WalkedEndTarget, V};
+use super::super::reader::{
+    bad, ForeignEntity, Reader, Res, WalkedEndSpec, WalkedEndTarget, WalkedStart, V,
+};
 use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
     f64s, flag_run_end, is76, isblob, isclass, isver, list, objat, two_handle_at, ver_or, FFFEFF,
@@ -11,6 +13,7 @@ use super::refs::refblock;
 use super::sketch;
 use crate::layout::from_end_spec_stamped_start as from_end;
 use crate::layout::up_to_surface_short_tail as surface_tail_short;
+use crate::resolved_features::extrusion_start::START_SURFACE;
 
 /// An up-to-body end's handle block after its body selector: eight zero
 /// bytes, an identifier, u32 `0`, i32 `-1`, u32 `0`, three i32 `-12345`, u32
@@ -338,7 +341,7 @@ fn end_target(
         return None;
     };
     let class = match fields.first()? {
-        V::Str(form) if form == "up-to-surface" => "moSingleFaceRef_w",
+        V::Str(form) if form == "up-to-surface" => FACE_REFERENCE,
         V::Str(form) if form == "up-to-vertex" => {
             let V::Str(class) = fields.get(1)? else {
                 return None;
@@ -347,6 +350,20 @@ fn end_target(
         }
         _ => return None,
     };
+    target_of(r, [objects, faces, contexts], class)
+}
+
+/// The class of a reference to one face.
+const FACE_REFERENCE: &str = "moSingleFaceRef_w";
+
+/// The target that the last object of the class `class` refers to, among the objects read from
+/// `objects` on, with the face references from `faces` and the context components from `contexts`
+/// on.
+fn target_of(
+    r: &Reader<'_>,
+    [objects, faces, contexts]: [usize; 3],
+    class: &str,
+) -> Option<WalkedEndTarget> {
     let objects = r.trace.get(objects..)?;
     let first = objects.iter().rposition(|object| &*object.class == class)?;
     let at = objects[first].at;
@@ -365,7 +382,7 @@ fn end_target(
                 own: place(true),
             }
         });
-    if class != "moSingleFaceRef_w" {
+    if class != FACE_REFERENCE {
         return Some(WalkedEndTarget::Vertex { at });
     }
     let mut faces = r
@@ -377,9 +394,10 @@ fn end_target(
     if faces.next().is_some() {
         return None;
     }
-    let list = face.hops.first().and_then(|hop| {
-        crate::resolved_features::hops::face_id_list(&hop.class, hop.fid, hop.ts, &hop.own)
-    });
+    let list = face
+        .hops
+        .first()
+        .and_then(crate::carchive::reader::WalkedFaceHop::list);
     Some(WalkedEndTarget::Face {
         marker: face.marker,
         list,
@@ -608,6 +626,25 @@ const FROMEND_OFFSET_SHORT: usize = 24;
 
 /// `moFromEndSpec_c`.
 pub(crate) fn fromendspec(r: &mut Reader<'_>) -> Res<V> {
+    let kind_at = r.p;
+    let marks = [r.trace.len(), r.face_refs.len(), r.contexts.len()];
+    let value = fromendspec_body(r)?;
+    keep_start(r, kind_at, marks)?;
+    Ok(value)
+}
+
+/// Keeps the start whose type word stands at `kind_at` where it starts at one face; `marks` are
+/// those of [`target_of`].
+fn keep_start(r: &mut Reader<'_>, kind_at: usize, marks: [usize; 3]) -> Res<()> {
+    if r.pu32(kind_at)? == START_SURFACE {
+        if let Some(target) = target_of(r, marks, FACE_REFERENCE) {
+            r.starts.push(WalkedStart { kind_at, target });
+        }
+    }
+    Ok(())
+}
+
+fn fromendspec_body(r: &mut Reader<'_>) -> Res<V> {
     if !r.zeros(r.p, 4) && objat(r, r.p + 4) {
         let t = r.u32()?;
         let outer = r.st.end_target;

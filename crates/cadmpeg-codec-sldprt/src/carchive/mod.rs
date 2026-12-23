@@ -74,8 +74,12 @@ pub(crate) struct Walk {
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
     /// Every `moEndSpec_c` object read, in stream order.
     pub(crate) end_specs: Vec<reader::WalkedEndSpec>,
+    /// Where each component in an assembly context stands.
+    pub(crate) contexts: Vec<usize>,
     /// The modeled threads read.
     pub(crate) threads: Vec<reader::WalkedThread>,
+    /// Every `moFromEndSpec_c` object read that starts at a face, in stream order.
+    pub(crate) starts: Vec<reader::WalkedStart>,
     /// Indices into `face_refs` by enclosing `moCompRefPlane_c` tag position.
     pub(crate) plane_face_refs: std::collections::HashMap<usize, Vec<usize>>,
     /// Class names known from `Config-N` and walked declarations, by u16 map tag.
@@ -434,7 +438,9 @@ fn read<'b>(
         sweeps: r.sweeps,
         face_refs: r.face_refs,
         end_specs: r.end_specs,
+        contexts: r.contexts.iter().map(|context| context.at).collect(),
         threads: r.threads,
+        starts: r.starts,
         plane_face_refs: r.plane_face_refs.into_map(),
         known_tags,
         long_tags,

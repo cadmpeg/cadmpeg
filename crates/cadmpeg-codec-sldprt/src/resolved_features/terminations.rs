@@ -250,6 +250,7 @@ struct EndSpecs {
     travels: HashMap<String, Vec<Option<[f64; 3]>>>,
     start_conditions: HashMap<String, Vec<super::extrusion_start::StartCondition>>,
     start_offsets: HashMap<String, Vec<StartOffset>>,
+    start_faces: HashMap<String, Vec<Option<WalkedFace>>>,
 }
 
 /// The dimension of a start offset from the profile plane: its name, and the
@@ -302,6 +303,9 @@ pub(crate) struct EndSpec {
     /// names the same dimension; its span where every lane that writes one
     /// puts it on the same side.
     pub(crate) start_offset: Option<StartOffset>,
+    /// The face that the extrusion starts at, where every start object of the
+    /// record names it.
+    pub(crate) start_face: Option<WalkedFace>,
 }
 
 impl EndSpec {
@@ -312,6 +316,9 @@ impl EndSpec {
         self.start = self.start.or(base.start);
         if self.start_offset.is_none() {
             self.start_offset.clone_from(&base.start_offset);
+        }
+        if self.start_face.is_none() {
+            self.start_face.clone_from(&base.start_face);
         }
         let unread = self.termination.is_none() && base.termination.is_some();
         if unread {
@@ -338,6 +345,7 @@ pub(crate) fn extrusion_end_specs(
         travels,
         start_conditions,
         mut start_offsets,
+        mut start_faces,
     } = end_specs(ctx, histories, lanes, walked)?;
     Ok(terminations
         .into_iter()
@@ -376,6 +384,13 @@ pub(crate) fn extrusion_end_specs(
                 .remove(&record)
                 .filter(|_| start == Some(super::extrusion_start::StartCondition::Offset))
                 .and_then(|offsets| common_start_offset(&offsets));
+            let start_face = start_faces.remove(&record).and_then(|faces| {
+                let mut faces = faces.into_iter();
+                let first = faces.next()??;
+                faces
+                    .all(|face| face.as_ref() == Some(&first))
+                    .then_some(first)
+            });
             let spec = EndSpec {
                 start,
                 termination,
@@ -383,6 +398,7 @@ pub(crate) fn extrusion_end_specs(
                 outside,
                 travel,
                 start_offset,
+                start_face,
             };
             (record, spec)
         })
@@ -406,6 +422,7 @@ fn end_specs(
     let mut start_conditions =
         HashMap::<String, Vec<super::extrusion_start::StartCondition>>::new();
     let mut start_offsets = HashMap::<String, Vec<StartOffset>>::new();
+    let mut start_faces = HashMap::<String, Vec<Option<WalkedFace>>>::new();
     for (lane_index, lane) in lanes.iter().enumerate() {
         let padded = super::scalars::padded_header(&lane.native_payload, &lane.names);
         let mut names_by_id = HashMap::new();
@@ -551,6 +568,10 @@ fn end_specs(
                 start..end,
                 &start_tokens,
             ) {
+                start_faces
+                    .entry(feature_id.clone())
+                    .or_default()
+                    .push(start_face(walked, &lane.id, body));
                 if super::extrusion_start::condition(kind)
                     != super::extrusion_start::StartCondition::Offset
                 {
@@ -801,6 +822,18 @@ fn end_specs(
         travels,
         start_conditions,
         start_offsets,
+        start_faces,
+    })
+}
+
+/// The face that the start object of the lane `lane` whose type word stands at `kind_at` names.
+fn start_face(walked: &WalkedStartTags, lane: &str, kind_at: usize) -> Option<WalkedFace> {
+    let WalkedEndTarget::Face { list, foreign, .. } = &walked.start(lane, kind_at)?.target else {
+        return None;
+    };
+    Some(WalkedFace {
+        list: list.clone()?,
+        foreign: foreign.clone(),
     })
 }
 
