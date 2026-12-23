@@ -705,13 +705,15 @@ fn a_history_that_the_tail_selects_charges_its_assumption_beside_the_standard_ru
     let mut program = TWO_FACE_PROGRAM.to_vec();
     program[28] = 3;
     program.splice(23..24, [1, 0, 4, 2, 1, 2, 3, 2, 3]);
-    program[0] = 3;
     let names = ["8", "6", "-3", "3", "4", "5"].map(|name| (name, &[DESIGN_REFERENCE][..]));
     let first = topology([21, 28, 23, 24]);
     let second = two_face_topology();
     for (tail_edge, expected) in [(TARGET, Some(TARGET)), (25, None)] {
         let bind = |states: &[(i64, &AsmHistoricalTopology)]| {
             let mut records = decoded_with(DesignFeatureKind::SurfaceExtend, &names, &program);
+            assert!(records.operand.recipe_structure.is_some());
+            // The prologue names the shared edge reference of the clauses.
+            records.operand.recipe_program[0] = 3;
             let face = |slot: i64| FaceId::mint(format!("f3d:brep:entity#{slot}")).unwrap();
             records.operand.candidate_faces = vec![face(FACE)];
             let references = &mut records.operand.recipe_references;
