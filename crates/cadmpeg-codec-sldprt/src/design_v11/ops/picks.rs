@@ -7,21 +7,26 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, ConstructionKind, InputReference, InputRole, Relation, Subject,
 };
-use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue, TopoName};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::refs::ConfigurationRef;
 use cadmpeg_ir::design::selection::{
     Anchor, DefinitionRef, MemberOrder, Members, NativeOwner, OccurrencePath, OrderedSelection,
     PathStep, PickContext, PickTarget, Picked, Picks, Selection, StepRef,
 };
 
+use cadmpeg_ir::math::Point3;
+
 use super::super::names::native;
 use super::super::read::selections::Stored;
 use super::super::sketch::pick;
 use super::Reader;
-use crate::carchive::reader::{ComponentPath, ForeignEntity};
+use crate::carchive::reader::{ComponentPath, ForeignEntity, ForeignVertex, WalkedEntity};
+use crate::classification::{classify, FeatureClass};
+use crate::records;
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
     /// The picks of `edges`: each by the names of the two faces beside it and
     /// the two at its ends, else by its path in the result that holds it.
     /// `text` is the record's own text of them.
@@ -53,6 +58,97 @@ impl Reader<'_> {
         let mut picked = pick(PickTarget::Entity(self.name(list)?));
         picked.native = Some(native(list));
         Some(picked)
+    }
+
+    /// The one record of the feature with the number `source`, and that feature,
+    /// where it precedes this one.
+    fn preceding(&self, source: u32) -> Option<(&'a records::Feature, &'a FeatureId)> {
+        let context = self.context;
+        let records = context.read.histories.iter();
+        let mut matching = records
+            .flat_map(|history| &history.features)
+            .filter(|record| record.source_value() == Some(source));
+        let record = matching.next().filter(|_| matching.next().is_none())?;
+        let feature = context.features.get(&record.id)?;
+        context
+            .precedes(feature, &self.feature.id)
+            .then_some((record, feature))
+    }
+
+    /// The pick of `entity`, a datum that precedes the feature or an entity
+    /// whose faces have names.
+    pub(super) fn entity(&self, entity: &WalkedEntity) -> Option<Picked> {
+        let (name, native_lists) = match entity {
+            WalkedEntity::Datum(source) => {
+                let (record, feature) = self.preceding(*source)?;
+                return matches!(
+                    classify(record),
+                    Some(FeatureClass::ReferencePlane | FeatureClass::ReferenceAxis)
+                )
+                .then(|| {
+                    pick(PickTarget::Datum {
+                        feature: feature.clone(),
+                        part: None,
+                    })
+                });
+            }
+            WalkedEntity::Face(list) => return self.named_face(list),
+            // The slot of the point is not joined; `sketch_point` finds it by its position.
+            WalkedEntity::SketchPoint { .. } => return None,
+            WalkedEntity::Edge(lists) => (bounded_edge(lists, |list| self.name(list))?, lists),
+            WalkedEntity::Vertex(lists) => {
+                let names = lists.iter().map(|list| self.name(list));
+                let faces = names.collect::<Option<BTreeSet<_>>>()?;
+                if faces.len() < VERTEX_FACES {
+                    return None;
+                }
+                (TopoName::Meeting { faces, index: None }, lists)
+            }
+        };
+        let mut picked = pick(PickTarget::Entity(name));
+        picked.native = Some(native(&native_lists.concat()));
+        Some(picked)
+    }
+
+    /// The pick of the vertex that `entity` names at `point_m`, in metres.
+    pub(super) fn vertex_entity(
+        &self,
+        entity: &WalkedEntity,
+        point_m: Option<[f64; 3]>,
+    ) -> Option<Picked> {
+        match entity {
+            WalkedEntity::SketchPoint { sketch, held } => {
+                self.sketch_point(*sketch, point_m.or(*held)?)
+            }
+            _ => self.entity(entity),
+        }
+    }
+
+    /// The pick of the one point of the sketch whose feature has the number
+    /// `source` that lies at `point_m` in the model, in metres.
+    fn sketch_point(&self, source: u32, point_m: [f64; 3]) -> Option<Picked> {
+        let context = self.context;
+        let (_, feature) = self.preceding(source)?;
+        let owner = context.sketch_aliases.get(feature).unwrap_or(feature);
+        let sketch = context.sketch_of.get(owner)?;
+        let (origin, normal, x_axis) = context.stored.get(sketch)?.frame?;
+        let (normal, x_axis) = (normal.get(), x_axis.get());
+        let [x, y, z] = point_m.map(|value| value * NATIVE_TO_IR);
+        let from = Point3::new(x, y, z).vector_from(origin.get());
+        if from.dot(normal).abs() > EPS_SKETCH_POINT {
+            return None;
+        }
+        let at = [from.dot(x_axis), from.dot(normal.cross(x_axis))];
+        let mut points = context.entities.iter().filter(|entity| {
+            &entity.sketch == sketch
+                && matches!(
+                    &entity.definition,
+                    EntityDefinition::Free(PlanarCurve::Point(point))
+                        if (point.get().u - at[0]).hypot(point.get().v - at[1]) <= EPS_SKETCH_POINT
+                )
+        });
+        let point = points.next().filter(|_| points.next().is_none())?;
+        Some(pick(PickTarget::SketchEntity(point.id.clone())))
     }
 
     /// The picks of `faces`: each by its name, else by its path in the result
@@ -99,6 +195,26 @@ impl Reader<'_> {
     /// The pick of the face of `list` in another document of the assembly that the part is edited
     /// in. The document is not read, so the pick keeps the stored identity of the face there.
     pub(super) fn foreign(&mut self, list: &[u32], foreign: &ForeignEntity) -> Option<Picked> {
+        self.in_context(native(list), foreign)
+    }
+
+    /// The pick of the vertex `vertex` in another document, by the class of the reference and the
+    /// lists of the entity that it names.
+    pub(super) fn foreign_vertex(&mut self, vertex: &ForeignVertex) -> Option<Picked> {
+        let lists = vertex.lists.iter().map(|list| {
+            let words = list.iter().map(u32::to_string);
+            words.collect::<Vec<_>>().join(",")
+        });
+        let lists = lists.collect::<Vec<_>>().join(";");
+        let name = NativeName {
+            codec: cadmpeg_ir::codec_id!("sldprt"),
+            value: NativeNameValue::Text(NonBlankString::new(format!("{}:{lists}", vertex.class))?),
+        };
+        self.in_context(name, &vertex.place)
+    }
+
+    /// The pick of `name` in the document at `foreign`.
+    fn in_context(&mut self, name: NativeName, foreign: &ForeignEntity) -> Option<Picked> {
         let target = foreign.target.as_deref()?;
         let assembly = crate::assembly::native::external_definition(&target.assembly, None);
         let path = |place: &ComponentPath| {
@@ -124,7 +240,7 @@ impl Reader<'_> {
             .filter(|own| own.assembly == target.assembly)
             .and_then(path);
         let mut picked = pick(PickTarget::Native { within: None });
-        picked.native = Some(native(list));
+        picked.native = Some(name);
         picked.context = Some(PickContext::InContext {
             assembly: DefinitionRef {
                 definition: assembly.id.clone(),
@@ -303,6 +419,32 @@ fn through<K: ConstructionKind>(
         resolved: None,
         resolved_in: BTreeMap::new(),
     }
+}
+
+/// Metres to the millimetres of the model.
+const NATIVE_TO_IR: f64 = 1000.0;
+/// How far a sketch point can lie from the stored position of a reference to
+/// it, in millimetres.
+const EPS_SKETCH_POINT: f64 = 1.0e-5;
+
+/// The fewest faces that fix a vertex.
+const VERTEX_FACES: usize = 3;
+
+/// The construction of an axis through `reference`: the axis of a surface of
+/// revolution where it is a face, else its line.
+pub(super) fn axis_through(
+    reference: OrderedSelection,
+    face: bool,
+) -> Construction<cadmpeg_ir::design::construction::kinds::Axis> {
+    let role = InputRole {
+        subject: Subject::Whole,
+        relation: if face {
+            Relation::AxisOf
+        } else {
+            Relation::Coincident
+        },
+    };
+    through(Some(role), reference)
 }
 
 /// The construction that coincides with `reference`.

@@ -111,9 +111,9 @@ pub(crate) struct Sources<'a> {
     /// The stored records of the document.
     pub(crate) records: &'a mut Records,
     /// The sketches of the document.
-    pub(crate) sketches: &'a crate::design::sketches::Sketches,
+    pub(crate) sketches: &'a mut crate::design::sketches::Sketches,
     /// Parameters already read while decoding this document.
-    pub(crate) parameters: &'a [crate::design::parameters::Parameter],
+    pub(crate) parameters: &'a mut Vec<crate::design::parameters::Parameter>,
     pub(crate) body_tails:
         Result<Vec<crate::design::decode::body_reference_tails::TailBodyNodes>, CodecError>,
 }
@@ -152,9 +152,14 @@ pub(crate) struct Reads<'a> {
     /// placed member for the caller to walk.
     pub(crate) retain_member_scopes: bool,
     /// Optional hook to compact unlinked source-backed native arenas before
-    /// state projection runs, returning dropped record IDs so provenance
-    /// entries can be removed once `walk` releases its borrow.
-    pub(crate) pre_compact: Option<fn(NativeToken, &mut CadIr) -> Vec<String>>,
+    /// state projection runs, pruning dropped record IDs directly from
+    /// [`Reads::pre_compact_annotations`] when provided.
+    pub(crate) pre_compact:
+        Option<fn(NativeToken, &mut CadIr, Option<&mut cadmpeg_ir::annotations::Annotations>)>,
+    /// Annotations detached from `SourceFidelity` during projection so
+    /// [`Reads::pre_compact`] can prune dropped provenance entries before state
+    /// projection runs.
+    pub(crate) pre_compact_annotations: Option<&'a mut cadmpeg_ir::annotations::Annotations>,
 }
 
 /// What the projection states beside the design.
@@ -177,8 +182,6 @@ pub(crate) struct Projected {
     /// The features whose operation states operand fields in native terms
     /// alone and that no pick resolution has cleared yet.
     pub(crate) native_incomplete: BTreeSet<FeatureId>,
-    /// Record IDs dropped by [`Reads::pre_compact`].
-    pub(crate) pre_compact_dropped: Vec<String>,
 }
 
 /// Restate `feature.definition-incomplete` in `losses` once pick resolution
@@ -235,6 +238,7 @@ pub(crate) fn project_with_states(
         root_body_slots,
         root_body_tails,
         pre_compact,
+        pre_compact_annotations,
     } = reads;
     let (src_records, src_sketches, src_parameters, src_body_tails) = match document {
         Some(sources) => (
@@ -277,7 +281,7 @@ pub(crate) fn project_with_states(
     );
     joint::motion_suppression(&mut stored, &records.design_joint_motions, losses);
     let merged;
-    let sketches = match src_sketches {
+    let sketches = match src_sketches.as_deref() {
         Some(sketches) => sketches,
         // The decode of each document raises the losses of this read.
         None if !history => {
@@ -318,7 +322,7 @@ pub(crate) fn project_with_states(
     // Archive composition has qualified the native identities and reads its
     // merged records. A single document reuses its earlier parameter read.
     let merged_parameters;
-    let stated = match src_parameters {
+    let stated = match src_parameters.as_deref() {
         Some(parameters) => parameters,
         None => {
             merged_parameters = crate::design::parameters::read(
@@ -891,7 +895,6 @@ pub(crate) fn project_with_states(
     let mut carried = Vec::new();
     let mut projected_ends = 0;
     let mut states_omitted = false;
-    let mut pre_compact_dropped = Vec::new();
     match (root, walk) {
         (Some(_), _) if !ctx.wants(Product::StoredStates) => {
             states_omitted = records.stored_histories;
@@ -899,8 +902,15 @@ pub(crate) fn project_with_states(
         (Some(root), Some(walk)) => {
             drop(tails);
             drop_pre_state_records(records);
+            if let Some(sketches) = src_sketches {
+                *sketches = crate::design::sketches::Sketches::default();
+            }
+            if let Some(parameters) = src_parameters {
+                parameters.clear();
+                parameters.shrink_to_fit();
+            }
             if let Some(compact) = pre_compact {
-                pre_compact_dropped = compact(token, ir);
+                compact(token, ir, pre_compact_annotations);
             }
             let mut tails = state_tails(records, Some(walk.scope_histories));
             if let Some(histories) = member_scope_histories {
@@ -974,7 +984,6 @@ pub(crate) fn project_with_states(
         modeling_history_omitted,
         incomplete,
         native_incomplete,
-        pre_compact_dropped,
     })
 }
 

@@ -3238,6 +3238,14 @@ when their surface owners are not admitted. A materialized identifier that
 matches only a reference's low byte does not change that boundary. Multiple
 complete counted-body suffix readings leave the boundary unresolved.
 
+A compact reference of two bytes can also give a second suffix start at its low
+byte. When the materialized face identifiers do not select one start, a row of
+raw type `00`, `01`, `06`, or `08` takes the one competing start whose preceding
+body is one complete eight-slot endpoint scalar frame. Its nonzero faces exist,
+and each other start is at the low byte of its two-byte first reference.
+Otherwise, and when no start or more than one start has such a body, the
+boundary is unresolved.
+
 For raw curve type `08`, a complete named `crv_pnt_arr f9 <rows> 04`
 matrix or a complete `fc <rows>` matrix declares a four-column extent.
 Its replay scope consists of the physical `crv_array`, nonzero `feat_id`,
@@ -5130,6 +5138,12 @@ When both identifiers materialize as plane surfaces owned by the feature,
 complete, distinct, parallel equations make the class-204 plane the
 section-plane equation; the class-203 plane is the opposite sweep cap.
 
+A blind extent read from this cap pair is measured from the section plane when
+the section normal and the travel follow one model axis, the class-204 cap's
+stored envelope is constant along that axis, and its station equals the station
+of the `gsec3d` section origin. Otherwise the pair states direction and extent
+and leaves the start unstated.
+
 A material creation recipe and its stored feature class must agree: `prot`
 requires class 917, and `cut` requires class 916. A present current modeling
 row must agree with that material class. An incompatible creation recipe does
@@ -6143,6 +6157,15 @@ unresolved identifiers retain the native selection. A missing, repeated,
 non-positive, or unread wall dimension leaves thickness unread.
 
 A shell class-210 result surface can link directly to its preceding surface.
+A related-form class-214 entry of the shell's table with a non-surface entity
+can name a surface that no class-210 entry links. For a feature that stores no
+affected-geometry array, that surface is read as the removed face; this reading
+is an assumption (DE-45). The entry selects the face when the table
+holds one such entry and at least one class-210 link, every link resolves to a
+preceding surface, and the named surface is the only result surface without a
+link among the producers of the named and the linked surfaces. Otherwise the selection is unread (DE-45). The `geoms_affected` identifiers take
+precedence.
+
 When every such link joins unique planar surfaces with opposite face senses,
 the carrier frame and stored face sense define each preceding outward
 normal. The signed separation along these outward normals gives the wall

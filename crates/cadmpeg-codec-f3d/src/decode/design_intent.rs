@@ -1188,6 +1188,9 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         scan,
         prereqs.design_sheet_metal_settings_given_up.iter().cloned(),
     )?);
+    losses.extend(crate::design::decode::sheet_metal_settings::assumptions(
+        &design.design_sheet_metal_settings,
+    ));
     losses.extend(
         crate::design::decode::operands::extrude_extent::report_missing_terminations(
             &design.design_parameter_scopes,

@@ -21,6 +21,7 @@ use crate::resolved_features::projections::{
 };
 use crate::resolved_features::side_generators::LaneTagClasses;
 use crate::resolved_features::terminations::compact_surface_selection_value;
+use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::super::names::Persistent;
@@ -92,12 +93,24 @@ impl Hops {
                 )));
             }
             for vector in &lane.edge_selections {
-                if let Some(hops) = hops.remove(&vector.offset) {
+                let hops = hops
+                    .remove(&vector.offset)
+                    .or_else(|| exact_profiles.edge_ref(&lane.id, vector.offset).cloned());
+                if let Some(hops) = hops {
                     by_vector.insert(vector.id.clone(), hops);
                 }
             }
+            let faces = exact_profiles
+                .face_refs(&lane.id)
+                .iter()
+                .map(|face| (u64_from_index(face.marker), face))
+                .collect::<HashMap<_, _>>();
             for vector in &lane.surface_selections {
-                if let Some(hops) = hops.remove(&vector.offset) {
+                let hops = hops.remove(&vector.offset).or_else(|| {
+                    let face = faces.get(&vector.offset)?;
+                    Some(vec![face.hops.first()?.list()?])
+                });
+                if let Some(hops) = hops {
                     by_vector.insert(vector.id.clone(), hops);
                 }
             }
@@ -229,6 +242,17 @@ impl Read<'_> {
         let exact = self.objects.witnessed.exact_profiles;
         let lane = self.lane(|lane| exact.thread(&lane.id, &record.name).is_some())?;
         exact.thread(&lane.id, &record.name)
+    }
+
+    /// The `FACE_ID_2001` list of the one face of this part that the object
+    /// of the reference plane `record` refers to.
+    pub(in crate::design_v11) fn plane_reference_face(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<u32>> {
+        let (lane, start, end) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.sole_face(&lane.id, &(start..end))
     }
 
     fn hops(&self, vector: &str) -> &[Vec<u32>] {
@@ -420,7 +444,7 @@ impl Read<'_> {
         &self,
         position: &records::Feature,
     ) -> Option<HoleStartCandidate> {
-        let (lane, start, end) = self.placement_sketch_span(position)?;
+        let (lane, start, end) = self.object_span(position)?;
         let exact = self.objects.witnessed.exact_profiles;
         // A stop inside this object has not finished its face references.
         // The walked face below still supplies the start when its hop list
@@ -492,11 +516,11 @@ impl Read<'_> {
         &self,
         position: &records::Feature,
     ) -> Option<HoleStartCandidate> {
-        let (lane, start, end) = self.placement_sketch_span(position)?;
+        let (lane, start, end) = self.object_span(position)?;
         self.plane_face_marker_start(position, lane, start, end)
     }
 
-    fn placement_sketch_span(
+    fn object_span(
         &self,
         position: &records::Feature,
     ) -> Option<(&FeatureInputLane, usize, usize)> {
