@@ -8,7 +8,8 @@ fn reverse_normal_body_pick(
     entering_slot: Option<i64>,
     existing: Option<BodyId>,
 ) -> (cadmpeg_ir::design::selection::Picked, Vec<Mark>) {
-    let (pick, marks, losses) = reverse_normal_body_case(entering_slot, existing, None, None, false);
+    let (pick, marks, losses) =
+        reverse_normal_body_case(entering_slot, existing, None, None, false);
     assert!(losses.is_empty(), "{losses:?}");
     (pick, marks)
 }
