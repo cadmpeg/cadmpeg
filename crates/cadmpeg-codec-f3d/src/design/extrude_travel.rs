@@ -107,11 +107,47 @@ impl TravelSides {
 pub(crate) struct LimitGroups<'a> {
     pub(crate) start: Vec<&'a DesignConstructionOperandGroup>,
     pub(crate) ends: Vec<&'a DesignConstructionOperandGroup>,
+    /// Whether the start group is one that does not close.
+    pub(crate) start_unclosed: bool,
+}
+
+/// Whether `groups`, the groups of an extrusion or a sweep, hold its one
+/// profile and the bodies that its operation needs.
+pub(crate) fn profile_and_bodies_read<'a>(
+    operation: DesignExtrudeOperation,
+    groups: impl Iterator<Item = &'a DesignConstructionOperandGroup>,
+) -> bool {
+    let (mut profiles, mut bodies) = (0_usize, 0_usize);
+    for group in groups {
+        match group.role() {
+            DesignOperandRole::PROFILE => profiles += 1,
+            DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B => bodies += 1,
+            _ => {}
+        }
+    }
+    profiles == 1 && (operation == DesignExtrudeOperation::NewBody || bodies != 0)
+}
+
+/// Whether the start group of `scope`, an extrusion from a face, does not
+/// close, where `face` is the first of its `groups` that ends the extent. A
+/// group that does not close before `face` can also be the profile or the body
+/// group, unless these are read.
+pub(crate) fn start_group_unclosed<'a>(
+    scope: &DesignParameterScope,
+    face: &DesignConstructionOperandGroup,
+    groups: impl Iterator<Item = &'a DesignConstructionOperandGroup>,
+) -> bool {
+    scope.extrude_prologue().is_some_and(|prologue| {
+        prologue.start() == DesignExtrudeStart::FromFace
+            && scope.unclosed_group_precedes(face.scope_reference_ordinal)
+            && profile_and_bodies_read(prologue.operation(), groups)
+    })
 }
 
 impl<'a> LimitGroups<'a> {
-    /// The limits among `groups`, the groups of one scope.
+    /// The limits among `groups`, the groups of `scope`.
     pub(crate) fn read(
+        scope: &DesignParameterScope,
         prologue: DesignExtrudePrologue,
         groups: impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone,
     ) -> Self {
@@ -153,14 +189,21 @@ impl<'a> LimitGroups<'a> {
                     | DesignExtrudeExtent::OneSidedThroughAll
             )
         );
-        Self {
-            start: groups
+        let start = groups
+            .clone()
+            .filter(role(DesignExtrudeFaceRole::Start))
+            .collect::<Vec<_>>();
+        let start_unclosed = start.is_empty()
+            && groups
                 .clone()
-                .filter(role(DesignExtrudeFaceRole::Start))
-                .collect(),
+                .find(end)
+                .is_some_and(|face| start_group_unclosed(scope, face, groups.clone()));
+        Self {
+            start,
             ends: groups
                 .filter(|group| targeted && (end(group) || shape(group)))
                 .collect(),
+            start_unclosed,
         }
     }
 
@@ -279,7 +322,7 @@ pub(crate) fn read<'a>(
 ) -> Option<ExtrudeTravel> {
     use DesignExtrudeExtent as Form;
     let prologue = scope.extrude_prologue()?;
-    let limits = LimitGroups::read(prologue, groups);
+    let limits = LimitGroups::read(scope, prologue, groups);
     let measures = Measures {
         parameters,
         lanes: scope.fixed_extrude_parameters(),
@@ -412,7 +455,8 @@ fn start(
         (DesignExtrudeStart::ProfilePlane, [], None) => TravelStart::ProfilePlane,
         (DesignExtrudeStart::OffsetProfilePlane, [], Some(offset)) => TravelStart::Offset(offset),
         (DesignExtrudeStart::FromFace, [], Some(offset))
-            if prologue.extent() == Some(DesignExtrudeExtent::OneSidedToFace)
+            if !limits.start_unclosed
+                && prologue.extent() == Some(DesignExtrudeExtent::OneSidedToFace)
                 && limits
                     .end()
                     .is_some_and(|group| group.extrude_face_role().is_some()) =>

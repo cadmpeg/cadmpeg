@@ -15,6 +15,7 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, PositiveLength};
 
 use super::body::{output, Source, MM_PER_CM};
+use crate::design::extrude_travel::profile_and_bodies_read;
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::{
@@ -52,24 +53,16 @@ fn paths(source: &mut Source<'_>) -> [Option<OrderedSelection>; 2] {
 /// not close comes before it, and the profile and the target bodies are read.
 fn rail_alone(operation: DesignExtrudeOperation, source: &Source<'_>) -> bool {
     let groups = source.read.groups(source.scope);
-    let count = |roles: &[DesignOperandRole]| {
-        groups
-            .iter()
-            .filter(|group| roles.contains(&group.role()))
-            .count()
-    };
     let mut paths = groups
         .iter()
         .filter(|group| group.role() == DesignOperandRole::ROLE_0X5);
     let (Some(path), None) = (paths.next(), paths.next()) else {
         return false;
     };
-    let bodies = count(&[DesignOperandRole::BODIES_A, DesignOperandRole::BODIES_B]);
     source
         .scope
         .unclosed_group_precedes(path.scope_reference_ordinal)
-        && count(&[DesignOperandRole::PROFILE]) == 1
-        && (operation == DesignExtrudeOperation::NewBody || bodies != 0)
+        && profile_and_bodies_read(operation, groups.iter().copied())
 }
 
 /// The pair of fractions that the lanes `along` and `against` hold.

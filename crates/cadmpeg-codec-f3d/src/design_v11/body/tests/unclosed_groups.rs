@@ -128,6 +128,7 @@ fn a_target_group_does_not_take_the_place_of_an_unclosed_split_tool_group() {
             matches!(stated.operation, FeatureOperation::Split(_)),
             split
         );
-        assert!(!stated.complete());
+        assert!(stated.lost("does not close, at the records"));
+        assert_eq!(stated.noted(F3dLossCode::FeatureNativeValueOmitted), !split);
     }
 }

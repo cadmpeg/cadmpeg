@@ -237,7 +237,7 @@ pub(super) fn extrude(
     let prologue = stored.extrude_prologue?;
     let measures = Measures::read(stored, source);
     let groups = source.read.groups(source.scope).iter().copied();
-    let faces = LimitGroups::read(prologue, groups);
+    let faces = LimitGroups::read(source.scope, prologue, groups);
     let mut native_options = NativeOptions::new();
     if crate::design::decode::scopes::extrude::assumes_tapered_through_all(prologue) {
         native_options.insert(
@@ -1066,8 +1066,8 @@ fn origin(
         DesignExtrudeStart::OffsetProfilePlane => true,
         DesignExtrudeStart::FromFace => {
             faces.start.is_empty()
-                && matches!(faces.ends[..], [end] if end.extrude_face_role().is_some()
-                    && !source.scope.unclosed_group_precedes(end.scope_reference_ordinal))
+                && !faces.start_unclosed
+                && matches!(faces.ends[..], [end] if end.extrude_face_role().is_some())
                 && prologue.extent() == Some(DesignExtrudeExtent::OneSidedToFace)
         }
     };

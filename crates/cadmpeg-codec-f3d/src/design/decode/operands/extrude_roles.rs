@@ -2,6 +2,7 @@
 //! Extrude face roles and body target groups.
 
 use super::construction_groups::{extrude_operand_role, PendingExtrudeRole};
+use crate::design::extrude_travel::start_group_unclosed;
 use crate::ids::native_stream;
 use crate::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudePrologue, DesignExtrudeStart,
@@ -62,9 +63,7 @@ pub(in crate::design) fn assign_extrude_face_roles(
                 Some(PendingExtrudeRole::Faces(_))
             ) && Some(group.record_index) == seventh_slot_record_index
         });
-    // A start group that does not close comes before the groups that end the
-    // extent.
-    let start_group_unclosed = groups
+    let start_unclosed = groups
         .iter()
         .find(|group| {
             matches!(
@@ -72,7 +71,7 @@ pub(in crate::design) fn assign_extrude_face_roles(
                 Some(PendingExtrudeRole::Faces(_))
             )
         })
-        .is_some_and(|group| scope.unclosed_group_precedes(group.scope_reference_ordinal))
+        .is_some_and(|group| start_group_unclosed(scope, group, groups.iter()))
         && scope
             .extrude_prologue()
             .and_then(DesignExtrudePrologue::extent)
@@ -85,7 +84,7 @@ pub(in crate::design) fn assign_extrude_face_roles(
                 _ => None,
             });
     if !start_group_absent
-        && !start_group_unclosed
+        && !start_unclosed
         && scope.extrude_prologue().map(DesignExtrudePrologue::start)
             == Some(DesignExtrudeStart::FromFace)
     {
