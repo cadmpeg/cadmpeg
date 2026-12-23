@@ -215,7 +215,7 @@ where
                         &mut topology_queries,
                     ) {
                         Ok(reading) => {
-                            readings.extend(noted_active_reading(*position, &**guard, reading));
+                            readings.extend(noted_active_reading(*position, &guard, reading));
                         }
                         Err(error) => keep_first_error(&mut local_first, *position, error),
                     }
