@@ -42,11 +42,16 @@ pub(crate) fn extent_document(
     )
 }
 
-pub(crate) fn loft_document(sections: &[(ProfileFrame, Vec<Member2d>)]) -> Vec<u8> {
+pub(crate) fn loft_document(
+    sections: &[(ProfileFrame, Vec<Member2d>)],
+    guides: &[(ProfileFrame, Vec<Member2d>)],
+    form: super::loft::GuideForm,
+) -> Vec<u8> {
     super::loft::loft_document_with_classes(
         sections,
-        &[],
+        guides,
         Some(44.0),
+        form,
         &classes(&super::loft::LOFT_CLASSES),
     )
 }

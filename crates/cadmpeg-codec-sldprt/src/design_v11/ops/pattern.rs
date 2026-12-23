@@ -27,7 +27,7 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use super::super::sketch::pick;
 use super::sizes::{ANGLE, LENGTH};
 use super::{datum, picks, Reader};
-use crate::carchive::reader::PatternBodyCarrier;
+use crate::carchive::reader::{PatternBodyCarrier, WalkedEntity};
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::records;
@@ -435,8 +435,14 @@ impl Reader<'_> {
             .and_then(|(lane, list)| {
                 let at = list.axis_reference?;
                 list.axis?;
-                let picked = picks::text(&format!("{}@pattern-axis:{at}", lane.id), None)?;
-                picks::named(std::iter::once(Some(picked)))
+                let entity = list.axis_entity.as_ref();
+                let named = entity.and_then(|entity| self.entity(entity));
+                let face = named.is_some() && matches!(entity, Some(WalkedEntity::Face(_)));
+                let picked = match named {
+                    Some(picked) => picked,
+                    None => picks::text(&format!("{}@pattern-axis:{at}", lane.id), None)?,
+                };
+                Some((picks::named(std::iter::once(Some(picked)))?, face))
             });
         let axis = match axis {
             None if unstated && reference.is_none() => {
@@ -448,9 +454,9 @@ impl Reader<'_> {
             }
             axis => axis,
         };
-        let axis = if let Some(reference) = reference {
+        let axis = if let Some((reference, face)) = reference {
             let reference = self.selection(reference);
-            let mut construction = picks::coincident(reference);
+            let mut construction = picks::axis_through(reference, face);
             construction.resolved = axis;
             construction
         } else {

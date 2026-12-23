@@ -22,20 +22,26 @@ pub(super) fn validate_edge_identity_operands<'a>(
     let records_by_index = &ctx.records_by_index;
     let scopes_by_index = &ctx.scopes_by_index;
     let operand_groups_by_index = &ctx.operand_groups_by_index;
-    let mut expected_edge_identity_operands = reload_native_arena(
-        ctx.decode,
-        ctx.token,
-        ctx.ir,
-        "design_edge_identity_operands",
+    let mut expected_edge_identity_operands = ctx.documents.bind(
+        reload_native_arena::<records::topology::edge_identity::DesignEdgeIdentityOperand>(
+            ctx.decode,
+            ctx.token,
+            ctx.ir,
+            "design_edge_identity_operands",
+        )?,
+        |operand| &operand.id,
+        |operands, histories| {
+            history::selection::bind_edge_identity_history(
+                operands,
+                &native.design_construction_operand_identities,
+                &native.design_parameter_scopes,
+                history::binding_histories::BindingHistories::Shared(histories),
+                scope_histories,
+                &HashSet::new(),
+            );
+            Ok::<_, CodecError>(())
+        },
     )?;
-    history::selection::bind_edge_identity_history(
-        &mut expected_edge_identity_operands,
-        &native.design_construction_operand_identities,
-        &native.design_parameter_scopes,
-        history::binding_histories::BindingHistories::Shared(&native.asm_histories),
-        scope_histories,
-        &HashSet::new(),
-    );
     history::selection::bind_edge_identity_bounded_face_rules(
         &mut expected_edge_identity_operands,
         expected_face_operands,

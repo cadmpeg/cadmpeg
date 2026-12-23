@@ -137,6 +137,14 @@ pub enum XtLoss {
         /// Byte offset of the type-38 record in the inflated stream.
         offset: usize,
     },
+    /// The stored FIN and curve senses run an edge through the seam of its
+    /// closed intersection chart; the chart starts at another of its points.
+    IntersectionSeamArcAssumed {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// Byte offset of the type-38 record in the inflated stream.
+        offset: usize,
+    },
     /// An intersection chart Hvec array holds rows after its `chart_count`
     /// rows; the chart reads the first `chart_count` rows.
     IntersectionChartCountAssumed {
@@ -1016,6 +1024,12 @@ impl std::fmt::Display for XtLoss {
                 "intersection at stream byte {offset} names a LIMIT record that the stream \
                  does not hold; the chart endpoint, which lies on both supports, stands for \
                  the exact curve end within the chart's chordal_error"
+            ),
+            Self::IntersectionSeamArcAssumed { offset, .. } => write!(
+                f,
+                "intersection at stream byte {offset} is a closed chart whose edge runs through \
+                 its seam in the direction the stored senses give; the edge takes that arc and \
+                 not the other arc between its vertices"
             ),
             Self::IntersectionTerminatorChordAssumed { offset, .. } => write!(
                 f,

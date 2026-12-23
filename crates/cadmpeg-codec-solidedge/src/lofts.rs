@@ -21,9 +21,8 @@ use crate::features::{feature_id, function_span, Kind, Listed};
 use crate::layout::loft_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::sketches::{
-    loft_guide_words, loft_section_words, stated_sketch, LOFT_FUNCTION, LOFT_SECTION_STRIDE,
-};
+use crate::sketches::loft_guides::loft_guides;
+use crate::sketches::{loft_section_words, stated_sketch, LOFT_FUNCTION, LOFT_SECTION_STRIDE};
 
 /// The fewest sections a loft has.
 const MIN_SECTIONS: usize = 2;
@@ -85,6 +84,7 @@ fn loft(
     owner: &FeatureId,
     object: &Object<'_>,
     end: usize,
+    losses: &mut Vec<LossNote>,
 ) -> Result<FeatureOperation, String> {
     let mut sections = Vec::new();
     for word in loft_section_words(cluster, types, object, end) {
@@ -106,14 +106,21 @@ fn loft(
         ));
     }
     let mut guides = Vec::new();
-    for word in loft_guide_words(cluster, types, object, end, sections.len()) {
-        let profile = word.map_err(|()| "a guide slot names no profile".to_owned())?;
+    let stored = loft_guides(cluster, types, object, end, sections.len());
+    for word in stored.words {
+        let profile = word.map_err(|()| "the guide list does not read".to_owned())?;
         let sketch = stated_sketch(ir, owner, profile, "guide")?;
         guides.push(Guide {
             path: profile_selection(&sketch)?,
             tangency: None,
             influence: None,
         });
+    }
+    if stored.assumed {
+        losses.push(SolidEdgeLossCode::FeatureLoftGuidesAssumed.note(format!(
+            "loft feature object {:#x}: the profiles that an operand list after the sections names are assumed to be guide curves",
+            object.id
+        )));
     }
     let closed = closed(cluster, types, object, end, sections.len()).map(Dimension::Literal);
     Ok(FeatureOperation::Loft(Box::new(Loft {
@@ -168,7 +175,7 @@ pub(crate) fn project(
             continue;
         };
         let id = feature_id(entry.object);
-        match loft(cluster, types, ir, &id, &object, end) {
+        match loft(cluster, types, ir, &id, &object, end, losses) {
             Ok(operation) => {
                 let extent_unread = matches!(&operation, FeatureOperation::Loft(loft)
                     if loft.shape.closed.is_none()

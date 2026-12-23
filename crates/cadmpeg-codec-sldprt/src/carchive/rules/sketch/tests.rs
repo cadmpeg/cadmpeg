@@ -763,6 +763,29 @@ fn a_line_with_a_short_zero_run_before_its_endpoint_indices_stops() {
     assert!(matches!(read_line(&bytes, 11000), Err(Stop::Bad(_))));
 }
 
+#[test]
+fn an_open_selector_line_preserves_endpoint_cells_without_resolving_them() {
+    for (zeros, version) in [(0, 10000), (8, 11000)] {
+        for indices in [[0_u16, 1], [3, 4], [u16::MAX, 2]] {
+            let mut bytes = line_bytes(zeros, indices);
+            let end = bytes.len();
+            let selector = crate::layout::sketch_record_head::SELECTOR;
+            bytes[selector..selector + 2].copy_from_slice(&5_u16.to_le_bytes());
+            bytes.extend_from_slice(&[0; 64]);
+            let arena = DecodeArena::new();
+            let (ctx, _root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+                    .expect("context");
+            let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(version));
+            let value = line(&mut reader).expect("line record");
+            assert_eq!(reader.p, end);
+            assert_eq!(value.get("sel"), &V::from(5_u16));
+            assert_eq!(value.get("i0"), &V::from(indices[0]));
+            assert_eq!(value.get("i1"), &V::from(indices[1]));
+        }
+    }
+}
+
 /// A record head up to the f64 `1` at +48 whose object pointer is an `sgExtEnt_c` holding a
 /// null pointer.
 fn projected_head() -> Vec<u8> {
