@@ -10961,11 +10961,18 @@ source = "spec"
 anchor = "has ten zero bytes after its indexed header"
 
 [[record.field]]
-name = "one_run_4"
+name = "flags"
 offset = 21
-type = "bytes[4]"
+type = "bytes[3]"
 source = "spec"
 anchor = "four flag bytes of value `0` or `1`"
+
+[[record.field]]
+name = "merge_tangent_edges"
+offset = 24
+type = "u8"
+source = "spec"
+anchor = "The flag byte immediately before the result operation is the tangent-edge merge flag"
 
 [[record.field]]
 name = "operation"
@@ -11072,9 +11079,16 @@ anchor = "four zero bytes at offsets 21 through 24"
 [[record.field]]
 name = "flags"
 offset = 25
-type = "bytes[4]"
+type = "bytes[3]"
 source = "spec"
 anchor = "four flag bytes at offsets 25 through 28"
+
+[[record.field]]
+name = "merge_tangent_edges"
+offset = 28
+type = "u8"
+source = "spec"
+anchor = "The flag byte immediately before the result operation is the tangent-edge merge flag"
 
 [[record.field]]
 name = "operation"
@@ -11123,28 +11137,28 @@ kind = "byte"
 section = "3.1"
 anchor = "The `Loft` scope body starts after the result-operation u32"
 size = 12
-note = "Offsets are relative to the first byte of the Loft scope body. A reference follows the head at offset 12."
+note = "Offsets are relative to the first byte of an end condition of the Loft scope body. A reference follows the head at offset 12."
 
 [[record.field]]
 name = "first_word"
 offset = 0
 type = "i32"
 source = "spec"
-anchor = "an i32 at body offset 0"
+anchor = "an i32 at head offset 0"
 
 [[record.field]]
 name = "second_word"
 offset = 4
 type = "u32"
 source = "spec"
-anchor = "u32 values at body offsets 4 and 8"
+anchor = "u32 values at head offsets 4 and 8"
 
 [[record.field]]
 name = "third_word"
 offset = 8
 type = "u32"
 source = "spec"
-anchor = "u32 values at body offsets 4 and 8"
+anchor = "u32 values at head offsets 4 and 8"
 
 [[record]]
 name = "three_flag_standard_loft_operation_prefix"

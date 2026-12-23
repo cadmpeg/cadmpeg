@@ -3168,8 +3168,10 @@ pub(crate) mod typed_reference_box_primitive_1295_frame {
 pub(crate) mod compact_loft_operation_prefix {
     /// Offset of `zero_run_10` (`bytes[10]`). Spec §3.1.
     pub(crate) const ZERO_RUN_10: usize = 11;
-    /// Offset of `one_run_4` (`bytes[4]`). Spec §3.1.
-    pub(crate) const ONE_RUN_4: usize = 21;
+    /// Offset of `flags` (`bytes[3]`). Spec §3.1.
+    pub(crate) const FLAGS: usize = 21;
+    /// Offset of `merge_tangent_edges` (`u8`). Spec §3.1.
+    pub(crate) const MERGE_TANGENT_EDGES: usize = 24;
     /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
     pub(crate) const OPERATION: usize = 25;
     /// Offset of `zero_flag` (`u8`). Spec §3.1.
@@ -3208,8 +3210,10 @@ pub(crate) mod standard_loft_operation_prefix {
     pub(crate) const PRESENCE: usize = 20;
     /// Offset of `zero_run_4` (`bytes[4]`). Spec §3.1.
     pub(crate) const ZERO_RUN_4: usize = 21;
-    /// Offset of `flags` (`bytes[4]`). Spec §3.1.
+    /// Offset of `flags` (`bytes[3]`). Spec §3.1.
     pub(crate) const FLAGS: usize = 25;
+    /// Offset of `merge_tangent_edges` (`u8`). Spec §3.1.
+    pub(crate) const MERGE_TANGENT_EDGES: usize = 28;
     /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
     pub(crate) const OPERATION: usize = 29;
     /// Offset of `marked_reference` (`u8`). Spec §3.1.
@@ -3237,11 +3241,13 @@ pub(crate) mod loft_rail_list_trailer {
 /// Spec §3.1. Record length 12 B.
 ///
 /// ```text
-/// Offsets are relative to the first byte of the Loft scope body. A reference follows the head at offset 12.
+/// Offsets are relative to the first byte of an end condition of the Loft scope body. A reference follows the head at offset 12.
 /// ```
 pub(crate) mod loft_scope_body_head {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 12;
+    /// Offset of `third_word` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const THIRD_WORD: usize = 8;
 }
 
 /// Byte offsets for the `three_flag_standard_loft_operation_prefix` record.
