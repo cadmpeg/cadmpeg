@@ -1280,40 +1280,54 @@ pub(crate) fn multi_profile_document_of(
     [profile_side, depth]: [Slot; 2],
     member: fn(f64) -> Member2d,
 ) -> Vec<u8> {
-    let frame = ProfileFrame {
-        origin: [0.0, 0.0, 0.0],
-        normal: [0.0, 0.0, 1.0],
-        x_axis: [1.0, 0.0, 0.0],
-    };
-    let mut body = part_body_with_profile(function, 72, 101);
+    let profiles = (0..count)
+        .map(|index| {
+            let frame = ProfileFrame {
+                origin: [0.0, 0.0, 0.0],
+                normal: if broken == Some(index) {
+                    [0.0; 3]
+                } else {
+                    [0.0, 0.0, 1.0]
+                },
+                x_axis: [1.0, 0.0, 0.0],
+            };
+            let at = f64::from(u32::try_from(index).unwrap()) * 0.01;
+            (frame, vec![member(at)])
+        })
+        .collect::<Vec<_>>();
+    profile_run_document(function, &profiles, duplicate, profile_side, depth)
+}
+
+/// The profile object of the profile at `index` of [`profile_run_document`].
+pub(crate) fn run_profile(index: usize) -> u32 {
+    101 + u32::try_from(index).unwrap() * 1000
+}
+
+/// A finite feature with the given profiles, each a frame and its members.
+/// With `duplicate`, the last entry names the first profile again.
+pub(crate) fn profile_run_document(
+    function: &str,
+    profiles: &[(ProfileFrame, Vec<Member2d>)],
+    duplicate: bool,
+    profile_side: Slot,
+    depth: Slot,
+) -> Vec<u8> {
+    let count = profiles.len();
+    let mut body = part_body_with_profile(function, 72, run_profile(0));
     let end = body.len() - 72 - 4;
     let shift = 20 * (count - 1);
     body.resize(end + shift + 216 + 4, 0);
     let mut extra = Vec::new();
-    for index in 0..count {
-        let set = 100 + u32::try_from(index).unwrap() * 1000;
+    for (index, (frame, members)) in profiles.iter().enumerate() {
+        let set = run_profile(index) - 1;
         let profile = if duplicate && index == count - 1 {
-            101
+            run_profile(0)
         } else {
             set + 1
         };
         let at = end + 72 + 20 * index;
         body[at..at + 4].copy_from_slice(&profile.to_le_bytes());
-        let frame = ProfileFrame {
-            normal: if broken == Some(index) {
-                [0.0; 3]
-            } else {
-                frame.normal
-            },
-            ..frame
-        };
-        extra.extend(profile_group(
-            set,
-            &frame,
-            1,
-            set + 100,
-            &[member(f64::from(u32::try_from(index).unwrap()) * 0.01)],
-        ));
+        extra.extend(profile_group(set, frame, 1, set + 100, members));
     }
     for (index, (after, slot)) in [
         (100, Slot::Double(13.0)),
@@ -1608,14 +1622,14 @@ pub(crate) use patterns::{
 mod assembly;
 pub(crate) use assembly::{
     assembly_document, assembly_document_unprefixed, assembly_document_with_list,
-    assembly_document_with_relation_classes, assembly_document_with_relations,
-    assembly_document_with_structure, assembly_document_with_table,
-    assembly_document_with_visibility, assembly_pattern_document, assembly_pattern_document_named,
-    family_document, family_document_with_streams, family_info, link_stream, member_table,
-    member_table_of, member_table_with_replacements, plane_pick_bytes, relation_list_body,
-    structure_entry, structure_items, structure_node, structure_stream, visibility_stream,
-    AssemblyPatternSpec, MemberSpec, OccurrenceSpec, RecordSpec, RelationSpec, SiteSpec,
-    PATTERN_OBJECT, PATTERN_SITE,
+    assembly_document_with_names, assembly_document_with_relation_classes,
+    assembly_document_with_relations, assembly_document_with_structure,
+    assembly_document_with_table, assembly_document_with_visibility, assembly_pattern_document,
+    assembly_pattern_document_named, family_document, family_document_with_streams, family_info,
+    link_stream, member_table, member_table_of, member_table_with_replacements, plane_pick_bytes,
+    relation_list_body, structure_entry, structure_items, structure_node, structure_stream,
+    visibility_stream, words_bytes, AssemblyPatternSpec, MemberSpec, OccurrenceSpec, RecordSpec,
+    RelationSpec, SiteSpec, PATTERN_OBJECT, PATTERN_SITE,
 };
 
 mod flange;
