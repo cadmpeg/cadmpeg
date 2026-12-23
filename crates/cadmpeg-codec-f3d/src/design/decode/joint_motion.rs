@@ -11,7 +11,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::bytes::{typed_local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
 use crate::container::ContainerScan;
 use crate::design::assembly::{
-    compact_placement_as_built_scope, rigid_as_built_scope, scope_joint_motions,
+    compact_placement_as_built_scope, rigid_as_built_scope, scope_joint_motions, separate_joint,
 };
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::layout::assembly_freedom_entry as entry;
@@ -147,6 +147,9 @@ struct AsBuiltJoints<'a> {
     joints: HashSet<u32>,
     /// The record indices of the stream's `AsBuilt` scopes.
     scopes: HashSet<u32>,
+    /// The scope of each joint record that an `Assemble` scope states at
+    /// another index than the one before it.
+    separate: HashMap<u32, u32>,
 }
 
 /// Decode the motion of every joint whose motion record carries freedom
@@ -195,6 +198,13 @@ pub(crate) fn decode_joint_motions(
                         && scope.kind() == DesignFeatureKind::AsBuilt
                 })
                 .map(|scope| scope.record_index)
+                .collect(),
+            separate: scopes
+                .iter()
+                .filter(|scope| crate::ids::native_stream(&scope.id) == Some(stream.as_str()))
+                .filter_map(|scope| {
+                    Some((separate_joint::reference(scope)?.value, scope.record_index))
+                })
                 .collect(),
         };
         let records = scan.design_record_offsets(&entry.name)?;
@@ -436,7 +446,10 @@ fn decode_stream(
         }
         .filter(|_| {
             joint
-                .and_then(|joint| joint.checked_add(1))
+                .and_then(|joint| {
+                    let separate = as_built.separate.get(&joint).copied();
+                    separate.or_else(|| joint.checked_add(1))
+                })
                 .is_some_and(|scope| {
                     assemble_scopes.get(&scope) == Some(&true) && !as_built.scopes.contains(&scope)
                 })
@@ -507,12 +520,14 @@ fn decode_stream(
         })
         .map(|(_, _, index)| index)
         .collect();
-    // A joint record with no motion record states its freedoms in lanes.
+    // A joint record with no motion record states its freedoms in lanes. A
+    // scope whose stated joint record is withheld takes the record before it.
     let covered: HashSet<u32> = out.iter().map(|motion| motion.joint_record_index).collect();
     let mut joints: Vec<u32> = assemble_scopes
         .iter()
         .filter(|&(_, &assemble)| assemble)
         .filter_map(|(&scope, _)| scope.checked_sub(1))
+        .chain(as_built.separate.keys().copied())
         .filter(|joint| !covered.contains(joint) && !as_built.joints.contains(joint))
         .collect();
     joints.sort_unstable();
