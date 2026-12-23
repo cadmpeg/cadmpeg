@@ -64,6 +64,7 @@ mod fusion_patterns;
 mod fusion_profile_regions;
 mod fusion_reverse_normal;
 mod fusion_rigid_as_built;
+mod fusion_section_edges;
 mod fusion_shell_removed_faces;
 mod fusion_sketch_origins;
 mod fusion_surface_loft;
