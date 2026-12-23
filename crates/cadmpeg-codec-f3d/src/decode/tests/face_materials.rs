@@ -339,6 +339,60 @@ fn an_own_entry_without_a_colour_and_an_asset_yields_to_another_entry() {
     );
 }
 
+/// The entries of two bodies name two appearances by tokens that differ in
+/// letter case alone. The face takes the one of its own body, and no colour of
+/// the other entry.
+#[test]
+fn an_own_entry_holds_over_one_whose_token_differs_in_letter_case() {
+    let lower = "abcdef01-2222-3333-4444-555555555555";
+    let upper = "ABCDEF01-2222-3333-4444-555555555555";
+    let blue = Color::new(0.0, 0.0, 1.0, 1.0);
+    // The other entry can store a colour that an own asset without one would
+    // take from an entry with its token.
+    for (asset_color, other_color) in [(blue, None), (blue, red()), (None, red())] {
+        for common_form in [true, false] {
+            let mut entries = [
+                FaceAppearanceAssignment {
+                    owner: own_body(),
+                    color: None,
+                    common_form,
+                    ..assignment(FACE_GUID, upper)
+                },
+                FaceAppearanceAssignment {
+                    owner: other_body("other"),
+                    color: other_color,
+                    ..assignment(FACE_GUID, lower)
+                },
+            ];
+            for _ in 0..2 {
+                let mut ir = model();
+                ir.geometry.faces[0].color = None;
+                for (appearance, token) in ir.model.appearances.iter_mut().zip([lower, upper]) {
+                    appearance.visual_guid = Some(token.into());
+                }
+                ir.model.appearances[0].base_color = Color::new(0.5, 0.5, 0.5, 1.0);
+                ir.model.appearances[1].base_color = asset_color;
+                let losses = super::super::resolve_face_appearance_bindings(&mut ir, &entries)
+                    .expect("the entries are admitted");
+                let [binding] = ir.model.appearance_bindings.as_slice() else {
+                    panic!("one binding")
+                };
+                assert_eq!(binding.appearance, ir.model.appearances[1].id);
+                assert_eq!(ir.geometry.faces[0].color, None);
+                let codes = losses.iter().map(|loss| loss.code.local_code());
+                assert_eq!(
+                    codes.collect::<Vec<_>>(),
+                    [
+                        "material.face-appearance-ambiguous",
+                        "appearance.visual-token-assumed"
+                    ]
+                );
+                entries.reverse();
+            }
+        }
+    }
+}
+
 /// An attribute without one face GUID selects no appearance.
 #[test]
 fn a_malformed_face_material_attribute_charges_a_loss() {

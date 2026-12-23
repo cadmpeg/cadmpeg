@@ -33,16 +33,34 @@ pub(crate) struct FaceChoice<'a> {
     pub(crate) origin: ChoiceOrigin,
 }
 
+/// Whether two visual tokens are equal without regard to letter case and
+/// `shown` gives one asset for both.
+fn agree<'a>(
+    left: &DesignVisualToken,
+    right: &DesignVisualToken,
+    shown: &impl Fn(&DesignVisualToken) -> Option<&'a Appearance>,
+) -> bool {
+    let asset = |token| shown(token).map(|appearance| &appearance.id);
+    left.matches(right) && asset(left) == asset(right)
+}
+
 impl<'a> FaceChoice<'a> {
     /// What all of `entries` state together.
-    fn of(entries: &[&'a FaceAppearanceAssignment], origin: ChoiceOrigin) -> Self {
+    fn of(
+        entries: &[&'a FaceAppearanceAssignment],
+        origin: ChoiceOrigin,
+        shown: &impl Fn(&DesignVisualToken) -> Option<&'a Appearance>,
+    ) -> Self {
         let first = entries.first().map(|entry| &entry.visual_guid);
         let mut colors = entries.iter().filter_map(|entry| entry.color);
         let color = colors.next();
         let colors_differ = colors.any(|other| Some(other) != color);
         Self {
-            visual_guid: first
-                .filter(|first| entries.iter().all(|entry| entry.visual_guid.matches(first))),
+            visual_guid: first.filter(|first| {
+                entries
+                    .iter()
+                    .all(|entry| agree(&entry.visual_guid, first, shown))
+            }),
             color: color.filter(|_| !colors_differ),
             colors_differ,
             origin,
@@ -68,7 +86,7 @@ impl<'a> FaceChoice<'a> {
                 matches!((&entry.owner, body), (EntryOwner::Body(owner), Some(body)) if owner == body)
             })
             .collect::<Vec<_>>();
-        let all = Self::of(entries, ChoiceOrigin::Stated);
+        let all = Self::of(entries, ChoiceOrigin::Stated, &shown);
         let one_color = entries
             .windows(2)
             .all(|pair| pair[0].color == pair[1].color);
@@ -93,13 +111,14 @@ impl<'a> FaceChoice<'a> {
         let rest = Self::of(
             if common.is_empty() { entries } else { &common },
             ChoiceOrigin::Assumed,
+            &shown,
         );
         let origin = if own.len() == entries.len() {
             ChoiceOrigin::Stated
         } else {
             ChoiceOrigin::OwnBody
         };
-        let own = Self::of(&own, origin);
+        let own = Self::of(&own, origin, &shown);
         let Some(token) = own.visual_guid else {
             return rest;
         };
@@ -114,9 +133,12 @@ impl<'a> FaceChoice<'a> {
         // The appearance can have no colour that the entry defers to.
         let needs_color =
             own.colors_differ || asset.is_none_or(|appearance| appearance.base_color.is_none());
-        let color = rest
-            .color
-            .filter(|_| needs_color && rest.visual_guid.is_some_and(|other| other.matches(token)));
+        let color = rest.color.filter(|_| {
+            needs_color
+                && rest
+                    .visual_guid
+                    .is_some_and(|other| agree(other, token, &shown))
+        });
         let origin = if own.colors_differ && color.is_some() {
             ChoiceOrigin::Assumed
         } else {
