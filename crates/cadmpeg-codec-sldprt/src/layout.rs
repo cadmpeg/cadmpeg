@@ -1629,6 +1629,26 @@ pub(crate) mod reference_point_short_solved_cache {
     pub(crate) const ZERO_TRAILER: usize = 269;
 }
 
+/// Byte offsets for the `reference_point_middle_solved_cache` record.
+///
+/// Spec §2. Record length 281 B.
+///
+/// ```text
+/// Offsets begin at the byte after the UTF-16LE feature name. Unlisted bytes belong to the native construction state.
+/// ```
+pub(crate) mod reference_point_middle_solved_cache {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 281;
+    /// Offset of `zero_before_position` (`bytes[16]`). Spec §2.
+    pub(crate) const ZERO_BEFORE_POSITION: usize = 231;
+    /// Offset of `position` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const POSITION: usize = 247;
+    /// Offset of `construction_form` (`u16`, little-endian). Spec §2.
+    pub(crate) const CONSTRUCTION_FORM: usize = 271;
+    /// Offset of `zero_trailer` (`bytes[8]`). Spec §2.
+    pub(crate) const ZERO_TRAILER: usize = 273;
+}
+
 /// Byte offsets for the `reference_point_long_solved_cache` record.
 ///
 /// Spec §2. Record length 293 B.

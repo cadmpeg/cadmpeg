@@ -27,10 +27,10 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeLength, PositiveLength};
 
 use crate::extents::{
-    double_slot, is, profile_of, profile_selection, MM_PER_M, PART_CLASS, SIDE_AFTER_NAME,
-    SIDE_AGAINST, SIDE_ALONG,
+    double_slot, is, profile_of, profile_selection, MM_PER_M, SIDE_AFTER_NAME, SIDE_AGAINST,
+    SIDE_ALONG,
 };
-use crate::features::{feature_id, function_span, Kind, Listed};
+use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::{base_tab_slots, variable_record as record, variable_table_header as header};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
@@ -414,23 +414,10 @@ pub(crate) fn project_base_tabs(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    for entry in listed {
-        let Kind::Function(Some(function)) = &entry.kind else {
-            continue;
-        };
-        if function != BASE_TAB_FUNCTION {
-            continue;
-        }
-        let Some(object) = cluster.object(entry.object) else {
-            continue;
-        };
-        if types.class_name(object.form, object.flags) != Some(PART_CLASS) {
-            continue;
-        }
-        let Some((_, end)) = function_span(&object) else {
-            continue;
-        };
-        let id = feature_id(entry.object);
+    for (object_id, _, object, end) in part_functions(cluster, types, listed, |function| {
+        function == BASE_TAB_FUNCTION
+    }) {
+        let id = feature_id(object_id);
         match wall(cluster, types, &object, end, ir, &id) {
             Ok(operation) => {
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
@@ -438,43 +425,11 @@ pub(crate) fn project_base_tabs(
                 }
             }
             Err(reason) => losses.push(SolidEdgeLossCode::SheetMetalBaseTabUnread.note(format!(
-                "the base tab of feature object {:#x} does not read: {reason}; the feature stays \
-                 unresolved",
-                entry.object
+                "the base tab of feature object {object_id:#x} does not read: {reason}; the feature stays \
+                 unresolved"
             ))),
         }
     }
-}
-
-/// The `CLSID_JMPart` features of `listed` with function `function`: each
-/// feature's object identifier, its object and the offset after its function
-/// name.
-fn features_of<'a>(
-    cluster: &Cluster<'a>,
-    types: &TypeTable,
-    listed: &[Listed],
-    function: &str,
-) -> Vec<(u32, crate::psm::Object<'a>, usize)> {
-    let mut found = Vec::new();
-    for entry in listed {
-        let Kind::Function(Some(name)) = &entry.kind else {
-            continue;
-        };
-        if name != function {
-            continue;
-        }
-        let Some(object) = cluster.object(entry.object) else {
-            continue;
-        };
-        if types.class_name(object.form, object.flags) != Some(PART_CLASS) {
-            continue;
-        }
-        let Some((_, end)) = function_span(&object) else {
-            continue;
-        };
-        found.push((entry.object, object, end));
-    }
-    found
 }
 
 /// A whole-number code stored as an `f64`.

@@ -2,14 +2,11 @@
 
 use super::*;
 
-/// The selection of counted `rings`, each member with its direction and
-/// `[k, n]` piece words.
-fn counted_selection(
-    sketch: &Sketch,
-    entities: &[SketchEntity],
+/// Each member of `rings` as a use of its entity with its `[k, n]` piece words.
+fn counted_ring_uses(
     rings: &[Vec<(&SketchEntity, bool, [u32; 2])>],
-) -> Option<super::super::super::MemberRingRegions> {
-    let rings = rings
+) -> Vec<Vec<(SketchEntityUse, [u32; 2])>> {
+    rings
         .iter()
         .map(|ring| {
             ring.iter()
@@ -22,24 +19,19 @@ fn counted_selection(
                         *incidence,
                     )
                 })
-                .collect::<Vec<_>>()
+                .collect()
         })
-        .collect::<Vec<_>>();
-    crate::test_support::with_decode_context(|ctx| {
-        super::super::super::arrangement_regions_matching_counted_rings(
-            sketch,
-            entities,
-            &rings,
-            (
-                &std::collections::HashSet::new(),
-                &std::collections::HashSet::new(),
-            ),
-            PROFILE_PROGRAM_TOLERANCE,
-            &ProfileGeometryWork::new(),
-            ctx,
-        )
-    })
-    .unwrap()
+        .collect()
+}
+
+/// The selection of counted `rings`, each member with its direction and
+/// `[k, n]` piece words.
+fn counted_selection(
+    sketch: &Sketch,
+    entities: &[SketchEntity],
+    rings: &[Vec<(&SketchEntity, bool, [u32; 2])>],
+) -> Option<super::super::super::MemberRingRegions> {
+    counted_selection_after(sketch, entities, rings, &std::collections::HashSet::new())
 }
 
 /// A 6 by 2 strip split by a divider at `x = 2`, with a leg below the strip
@@ -196,22 +188,7 @@ fn counted_named_selection(
     entities: &[SketchEntity],
     rings: &[Vec<(&SketchEntity, bool, [u32; 2])>],
 ) -> Option<super::super::super::MemberRingRegions> {
-    let rings = rings
-        .iter()
-        .map(|ring| {
-            ring.iter()
-                .map(|(entity, reversed, incidence)| {
-                    (
-                        SketchEntityUse {
-                            entity: entity.id().clone(),
-                            reversed: *reversed,
-                        },
-                        *incidence,
-                    )
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
+    let rings = counted_ring_uses(rings);
     crate::test_support::with_decode_context(|ctx| {
         super::super::super::arrangement_regions_matching_counted_named_rings(
             sketch,
@@ -385,22 +362,7 @@ fn counted_selection_after(
     rings: &[Vec<(&SketchEntity, bool, [u32; 2])>],
     later: &std::collections::HashSet<SketchEntityId>,
 ) -> Option<super::super::super::MemberRingRegions> {
-    let rings = rings
-        .iter()
-        .map(|ring| {
-            ring.iter()
-                .map(|(entity, reversed, incidence)| {
-                    (
-                        SketchEntityUse {
-                            entity: entity.id().clone(),
-                            reversed: *reversed,
-                        },
-                        *incidence,
-                    )
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
+    let rings = counted_ring_uses(rings);
     crate::test_support::with_decode_context(|ctx| {
         super::super::super::arrangement_regions_matching_counted_rings(
             sketch,

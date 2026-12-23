@@ -5,7 +5,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
-use crate::test_support::design_facts::{operation, rows, wire};
+use crate::test_support::design_facts::{operation, pick_records, rows, scalar, wire};
 use crate::F3dCodec;
 
 /// The stored role and the expression of each parameter of the one
@@ -267,16 +267,25 @@ fn conversion_controls_omitted_from_design_and_native_are_reported() {
     }
 }
 
+/// The save reduces the mesh to half its faces.
 #[test]
-fn reduction_selectors_are_reported_when_only_the_sources_are_retained() {
+fn a_reduce_states_its_target_and_the_body_that_the_tessellate_makes() {
     let bytes = &include_bytes!("../../../../corpus/f3d/tessellate_reduce.f3d")[..];
-    let result = super::corpus_decode(bytes);
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind()
-            && loss
-                .message
-                .contains("reduction distribution and target selectors")
-    }));
+    let ir = wire(super::corpus_decode(bytes).ir());
+    let mut reduces = rows(&ir["design"]["features"])
+        .iter()
+        .filter(|feature| feature["definition"]["operation"]["kind"] == "mesh");
+    let mesh = operation(reduces.next().expect("one mesh operation"), "mesh");
+    assert!(reduces.next().is_none());
+    assert_eq!(mesh["kind"]["kind"], "reduce");
+    let target = &mesh["kind"]["value"]["target"];
+    assert_eq!(target["kind"], "proportion");
+    assert!((scalar(&ir, &target["value"]) - 0.5).abs() < 1e-12);
+    let produced = tessellation(bytes).operands[0]
+        .as_ref()
+        .and_then(|operand| operand.body)
+        .expect("produced mesh body");
+    assert_eq!(pick_records(&mesh["source"]), [[u64::from(produced)]]);
 }
 
 /// The native operation states the refinement selector, the operand count and

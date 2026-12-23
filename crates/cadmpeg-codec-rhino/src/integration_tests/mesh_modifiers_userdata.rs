@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Mesh-modifier XML userdata admission and retention contracts.
 
-use cadmpeg_test_support::EditableDecodeResult;
-
-use super::{assert_valid, decode};
-use crate::chunks::{ArchiveVersion, TCODE_CRC};
+use super::{assert_point_and_retention, assert_valid, decode_object};
+use crate::chunks::ArchiveVersion;
 use crate::mesh_modifiers;
 use crate::test_support::test_archive as support;
 use crate::wire::Uuid;
@@ -53,47 +51,13 @@ fn warning_label(label: &str) -> &str {
 }
 
 fn object_record(archive: ArchiveVersion, userdata: &[u8]) -> Vec<u8> {
-    let object_type = crate::test_support::test_dump::short_chunk(archive, 0x8200_0071, 1);
-    let mut uuid_body = crate::test_support::test_dump::POINT_CLASS.to_vec();
-    uuid_body.extend(crc32fast::hash(&crate::test_support::test_dump::POINT_CLASS).to_le_bytes());
-    let class_uuid = crate::test_support::test_dump::long_chunk(archive, 0x0002_fffb, &uuid_body);
-    let class_data = crate::test_support::test_dump::crc_chunk(
+    crate::test_support::test_dump::object_record_with_attribute_userdata(
         archive,
-        0x0002_fffc,
+        1,
+        crate::test_support::test_dump::POINT_CLASS,
         &support::point_payload([1.25, -2.5, 3.75]),
-    );
-    let class_end = crate::test_support::test_dump::short_chunk(archive, 0x8002_7fff, 0);
-    let class = crate::test_support::test_dump::long_chunk(
-        archive,
-        0x0002_7ffa,
-        &[class_uuid, class_data, class_end].concat(),
-    );
-    let attributes = crate::test_support::test_dump::crc_chunk(
-        archive,
-        0x0200_8072,
         &crate::test_support::test_dump::tagged_attributes(&[], 0),
-    );
-    let attribute_userdata = crate::test_support::test_dump::long_chunk(
-        archive,
-        0x0200_0073,
-        &[
-            userdata,
-            &crate::test_support::test_dump::short_chunk(archive, 0x8002_7fff, 0),
-        ]
-        .concat(),
-    );
-    let object_end = crate::test_support::test_dump::short_chunk(archive, 0x8200_007f, 0);
-    crate::test_support::test_dump::nested_crc_chunk(
-        archive,
-        0x2000_8070 | TCODE_CRC,
-        &[
-            object_type,
-            class,
-            attributes,
-            attribute_userdata,
-            object_end,
-        ]
-        .concat(),
+        userdata,
     )
 }
 
@@ -120,34 +84,13 @@ fn modifier_userdata(archive: ArchiveVersion, label: &str, version: i32, xml: &s
     )
 }
 
-fn assert_point_and_retention(result: &EditableDecodeResult, record: &[u8]) {
-    assert_eq!(result.ir().geometry.points.len(), 1);
-    assert_eq!(
-        result.ir().geometry.points[0].position().get(),
-        cadmpeg_ir::math::Point3::new(1.25, -2.5, 3.75)
-    );
-    let presentation =
-        &result.ir().native.namespace_any("rhino").unwrap().arenas()["object_presentation"];
-    assert_eq!(presentation.len(), 1);
-    assert!(presentation[0].field("layer_index").is_some());
-    let retained = result
-        .source_fidelity()
-        .retained_record("rhino:object:record#000000")
-        .expect("object record is retained");
-    assert_eq!(retained.data(), Some(record));
-}
-
 #[test]
 fn current_mesh_modifier_xml_reaches_each_native_field() {
     let archive = ArchiveVersion::V5;
     for (label, xml) in MODIFIER_XML {
         let userdata = modifier_userdata(archive, label, 2, xml);
         let record = object_record(archive, &userdata);
-        let result = decode(support::archive_writer(
-            "50",
-            202_608_010,
-            std::slice::from_ref(&record),
-        ));
+        let result = decode_object(202_608_010, &record);
 
         assert_point_and_retention(&result, &record);
         let modifiers = result.ir().native.namespace_any("rhino").unwrap().arenas()
@@ -165,11 +108,7 @@ fn future_mesh_modifier_xml_keeps_object_and_drops_only_modifier() {
     for (label, xml) in MODIFIER_XML {
         let userdata = modifier_userdata(archive, label, 3, xml);
         let record = object_record(archive, &userdata);
-        let result = decode(support::archive_writer(
-            "50",
-            202_608_010,
-            std::slice::from_ref(&record),
-        ));
+        let result = decode_object(202_608_010, &record);
 
         assert_point_and_retention(&result, &record);
         assert!(
@@ -192,11 +131,7 @@ fn malformed_mesh_modifier_xml_keeps_object_and_drops_only_modifier() {
     for (label, _) in MODIFIER_XML {
         let userdata = modifier_userdata(archive, label, 2, "<xml><broken>");
         let record = object_record(archive, &userdata);
-        let result = decode(support::archive_writer(
-            "50",
-            202_608_010,
-            std::slice::from_ref(&record),
-        ));
+        let result = decode_object(202_608_010, &record);
 
         assert_point_and_retention(&result, &record);
         assert!(

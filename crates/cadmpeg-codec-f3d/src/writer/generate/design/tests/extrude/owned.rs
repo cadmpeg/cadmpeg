@@ -11,7 +11,7 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::design::refs::{Member, Position};
+use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::export::ExportReport;
@@ -19,12 +19,10 @@ use cadmpeg_ir::report::export::ExportReport;
 use crate::loss::F3dLossCode;
 
 use super::super::configurations::configuration;
-use super::super::sketch::{
-    feature, feature_id, frame, picked, point2, principal, sketch_id, Source,
-};
+use super::super::sketch::{feature_id, frame, picked, point2, principal, sketch_id, Source};
 use super::super::{fail_records, write, write_bytes_as};
-use super::history::decoded_rollback;
-use super::{blind, extrude, kinds, loss, sketch_and_extrude, EVALUATION_MISSING, EXTRUDE};
+use super::history::{decoded_rollback, roll_back_before_a_second_extrude};
+use super::{blind, kinds, loss, sketch_and_extrude, EVALUATION_MISSING, EXTRUDE};
 
 fn extrude_id() -> FeatureId {
     FeatureId::mint(EXTRUDE).expect("identity grammar")
@@ -75,30 +73,6 @@ fn line(name: &'static str) -> Source {
         &[],
     );
     source
-}
-
-/// Add a second extrude of the profile after the cube's, with the timeline
-/// rolled back before it.
-fn roll_back_before_a_second_extrude(ir: &mut CadIr) {
-    let second = feature(
-        "second",
-        FeatureOperation::Extrude(Box::new(extrude(blind()))),
-    );
-    let id = second.id.clone();
-    ir.design.features.push(second);
-    let Some(Container::Ordered {
-        members, rollback, ..
-    }) = ir.design.containers.first_mut()
-    else {
-        panic!("the cube's timeline");
-    };
-    let at = members
-        .iter()
-        .position(|member| *member == Member::Feature(extrude_id()))
-        .expect("the extrude");
-    members.insert(at + 1, Member::Feature(id.clone()));
-    *rollback = Some(Rollback::Before(Member::Feature(id)));
-    ir.design.scopes[0].current[0].at = Position::After(Member::Feature(extrude_id()));
 }
 
 /// Move the feature `name` from the timeline to a root group beside it.

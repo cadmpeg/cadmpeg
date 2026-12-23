@@ -139,22 +139,42 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
         } else {
             "the source and the frame of the derived bodies"
         });
+    if source.read.partly_captured(source.scope) {
+        source.unread.push("the bodies of the other components");
+    }
     Some(operation)
 }
 
-/// A mesh import contributes a mesh for each of its bodies.
+/// A mesh import contributes a mesh for each of its bodies. The mesh of a body
+/// that a later operation changed is that operation's. The import keeps the
+/// mesh of a body whose state a scope without a settled effect names.
 pub(super) fn meshes(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let meshes = source.read.meshes(source.scope);
     let tessellations = meshes
         .iter()
+        .filter(|body| body.geometry_scope_record_index.is_none())
         .filter_map(|body| body.tessellation_id.as_deref())
         .filter_map(|id| cadmpeg_ir::tessellation::TessellationId::mint(id).ok())
         .collect::<Vec<_>>();
     if tessellations.is_empty() {
         return None;
     }
-    if tessellations.len() != meshes.len() {
+    if tessellations.len() != meshes.len() || source.read.lists_absent_mesh(source.scope) {
         source.unstated("a mesh");
+    }
+    for body in meshes
+        .iter()
+        .filter(|body| body.geometry_scope_record_index.is_none() && body.tessellation_id.is_some())
+    {
+        if let Some(scope) = body.unsettled_scope_record_index {
+            source.assume(
+                F3dLossCode::FeatureMeshImportStateAssumed,
+                format_args!(
+                    "the import states the current mesh of mesh body {}, although scope {scope} names its geometry state and the effect of that scope is not settled",
+                    body.placement.record().record_index()
+                ),
+            );
+        }
     }
     Some(FeatureOperation::Stored {
         bodies: Some(Vec::new()),

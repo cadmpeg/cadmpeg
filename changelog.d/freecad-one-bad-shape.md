@@ -1,0 +1,1 @@
+A FreeCAD document with a shape that cannot be read or transferred, such as a malformed B-rep record or an unsupported curve or surface, keeps its other shapes and no longer fails to decode. Each such shape is one `record.unreadable` or `record.undecoded` loss that names its property.

@@ -5,10 +5,7 @@ use std::collections::HashSet;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
-use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-use cadmpeg_ir::geometry::nurbs::{
-    NurbsCurve, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
-};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles,
 };
@@ -34,6 +31,7 @@ use cadmpeg_ir::CadIr;
 use super::{write_step_outcome_with_workers, write_step_outcome_with_workers_and_pole_budget};
 use crate::loss::StepLossCode;
 use crate::options::{StepSchema, StepWriteOptions};
+use crate::test_support::cylinder_on_spline::attach_cylinder_on_spline_edge;
 use crate::test_support::write_context;
 
 fn write_with_workers(
@@ -92,6 +90,168 @@ fn assert_serial_parallel_identical(ir: &CadIr, schema: StepSchema) {
     assert_eq!(par_outcome.notes, serial_outcome.notes);
 }
 
+/// Append a copy of the cube `template` whose topology ids end in `tag`. Its
+/// edges, surfaces and curves end in `carrier_tag`, and so do its first vertex
+/// and point, or all of them under `share_full_carriers`. A `carrier_tag` other
+/// than `tag` names the carriers of an earlier cube, which are shared.
+fn append_cube(
+    ir: &mut CadIr,
+    template: &cadmpeg_ir::document::Topology,
+    name: String,
+    tag: &str,
+    carrier_tag: &str,
+    share_full_carriers: bool,
+) {
+    let shared = carrier_tag != tag;
+    let body_id = BodyId::mint(format!("test:model:body#{tag}")).unwrap();
+    let region_id = RegionId::mint(format!("test:model:region#{tag}")).unwrap();
+    let shell_id = ShellId::mint(format!("test:model:shell#{tag}")).unwrap();
+
+    let face_map = |id: &FaceId| FaceId::mint(format!("{}_{tag}", id.as_str())).unwrap();
+    let loop_map = |id: &LoopId| LoopId::mint(format!("{}_{tag}", id.as_str())).unwrap();
+    let coedge_map = |id: &CoedgeId| CoedgeId::mint(format!("{}_{tag}", id.as_str())).unwrap();
+    let edge_map = |id: &EdgeId| EdgeId::mint(format!("{}_{carrier_tag}", id.as_str())).unwrap();
+    let vertex_map = |id: &VertexId| {
+        let suffix = if share_full_carriers || id == &template.vertices[0].id {
+            carrier_tag
+        } else {
+            tag
+        };
+        VertexId::mint(format!("{}_{suffix}", id.as_str())).unwrap()
+    };
+    let point_map = |id: &PointId| {
+        let suffix = if share_full_carriers || id == &template.points[0].id {
+            carrier_tag
+        } else {
+            tag
+        };
+        PointId::mint(format!("{}_{suffix}", id.as_str())).unwrap()
+    };
+    let surface_map =
+        |id: &SurfaceId| SurfaceId::mint(format!("{}_{carrier_tag}", id.as_str())).unwrap();
+    let curve_map = |id: &CurveId| CurveId::mint(format!("{}_{carrier_tag}", id.as_str())).unwrap();
+    let pcurve_map = |id: &PcurveId| PcurveId::mint(format!("{}_{tag}", id.as_str())).unwrap();
+
+    ir.geometry.bodies.push(Body {
+        id: body_id.clone(),
+        kind: BodyKind::Solid,
+        name: Some(name),
+        ..template.bodies[0].clone()
+    });
+    ir.geometry.regions.push(Region::new(
+        region_id.clone(),
+        body_id,
+        vec![shell_id.clone()],
+    ));
+    let mut sh = template.shells[0].clone();
+    sh.id = shell_id.clone();
+    sh.region = region_id;
+    ir.geometry.shells.push(sh);
+
+    for f in &template.faces {
+        let mut f = f.clone();
+        f.id = face_map(&f.id);
+        f.shell = shell_id.clone();
+        f.surface = surface_map(&f.surface);
+        f.loops = FaceLoops::Unspecified {
+            loops: f.loops.stated().map(loop_map).collect(),
+        };
+        ir.geometry.faces.push(f);
+    }
+    for l in &template.loops {
+        let mut l = l.clone();
+        l.id = loop_map(&l.id);
+        l.face = face_map(&l.face);
+        l.boundary = match &l.boundary {
+            LoopBoundary::Ring(ring) => LoopBoundary::Ring(
+                LoopRing::new(ring.coedges().iter().map(coedge_map).collect(), Vec::new()).unwrap(),
+            ),
+            LoopBoundary::Vertex { vertex, pcurves } => LoopBoundary::Vertex {
+                vertex: vertex_map(vertex),
+                pcurves: pcurves
+                    .iter()
+                    .map(|p| PcurveUse {
+                        pcurve: pcurve_map(&p.pcurve),
+                        ..p.clone()
+                    })
+                    .collect(),
+            },
+        };
+        ir.geometry.loops.push(l);
+    }
+    for c in &template.coedges {
+        let mut c = c.clone();
+        c.id = coedge_map(&c.id);
+        c.edge = edge_map(&c.edge);
+        c.radial_next = coedge_map(&c.radial_next);
+        c.pcurves = c
+            .pcurves
+            .iter()
+            .map(|p| PcurveUse {
+                pcurve: pcurve_map(&p.pcurve),
+                ..p.clone()
+            })
+            .collect();
+        ir.geometry.coedges.push(c);
+    }
+    for e in &template.edges {
+        let eid = edge_map(&e.id);
+        if shared && ir.geometry.edges.iter().any(|existing| existing.id == eid) {
+            continue;
+        }
+        let mut e = e.clone();
+        e.id = eid;
+        e.ends = e.ends.as_ref().map(|ends| EdgeEnds {
+            start: vertex_map(&ends.start),
+            end: vertex_map(&ends.end),
+        });
+        e.set_curve(e.curve().map(curve_map)).unwrap();
+        ir.geometry.edges.push(e);
+    }
+    for v in &template.vertices {
+        let vid = vertex_map(&v.id);
+        if shared
+            && ir
+                .geometry
+                .vertices
+                .iter()
+                .any(|existing| existing.id == vid)
+        {
+            continue;
+        }
+        let mut v = v.clone();
+        v.id = vid;
+        v.point = point_map(&v.point);
+        ir.geometry.vertices.push(v);
+    }
+    for p in &template.points {
+        let pid = point_map(&p.id);
+        if shared && ir.geometry.points.iter().any(|existing| existing.id == pid) {
+            continue;
+        }
+        let mut p = p.clone();
+        p.id = pid;
+        ir.geometry.points.push(p);
+    }
+    if !shared {
+        for s in &template.surfaces {
+            let mut s = s.clone();
+            s.id = surface_map(&s.id);
+            ir.geometry.surfaces.push(s);
+        }
+        for c in &template.curves {
+            let mut c = c.clone();
+            c.id = curve_map(&c.id);
+            ir.geometry.curves.push(c);
+        }
+    }
+    for pc in &template.pcurves {
+        let mut pc = pc.clone();
+        pc.id = pcurve_map(&pc.id);
+        ir.geometry.pcurves.push(pc);
+    }
+}
+
 /// Tiles `count` bodies/regions while sharing edge, vertex, point, curve, and
 /// surface carriers between pairs of regions so cross-chunk external references
 /// are exercised across all carrier kinds.
@@ -113,178 +273,19 @@ fn multi_region_shared_carriers_ir(count: usize, share_full_carriers: bool) -> C
 
     for i in 0..count {
         let tag = format!("k{i}");
-        let share_prev = i > 0 && i % 2 == 1;
-        let prev_tag = if i > 0 {
+        let carrier_tag = if i % 2 == 1 {
             format!("k{}", i - 1)
         } else {
-            String::new()
+            tag.clone()
         };
-
-        let body_id = BodyId::mint(format!("test:model:body#{tag}")).unwrap();
-        let region_id = RegionId::mint(format!("test:model:region#{tag}")).unwrap();
-        let shell_id = ShellId::mint(format!("test:model:shell#{tag}")).unwrap();
-
-        let face_map = |id: &FaceId| FaceId::mint(format!("{}_{tag}", id.as_str())).unwrap();
-        let loop_map = |id: &LoopId| LoopId::mint(format!("{}_{tag}", id.as_str())).unwrap();
-        let coedge_map = |id: &CoedgeId| CoedgeId::mint(format!("{}_{tag}", id.as_str())).unwrap();
-        let edge_map = |id: &EdgeId| {
-            let suffix = if share_prev { &prev_tag } else { &tag };
-            EdgeId::mint(format!("{}_{suffix}", id.as_str())).unwrap()
-        };
-        let vertex_map = |id: &VertexId| {
-            let suffix = if share_prev && (share_full_carriers || id == &template.vertices[0].id) {
-                &prev_tag
-            } else {
-                &tag
-            };
-            VertexId::mint(format!("{}_{suffix}", id.as_str())).unwrap()
-        };
-        let point_map = |id: &PointId| {
-            let suffix = if share_prev && (share_full_carriers || id == &template.points[0].id) {
-                &prev_tag
-            } else {
-                &tag
-            };
-            PointId::mint(format!("{}_{suffix}", id.as_str())).unwrap()
-        };
-        let surface_map = |id: &SurfaceId| {
-            let suffix = if share_prev { &prev_tag } else { &tag };
-            SurfaceId::mint(format!("{}_{suffix}", id.as_str())).unwrap()
-        };
-        let curve_map = |id: &CurveId| {
-            let suffix = if share_prev { &prev_tag } else { &tag };
-            CurveId::mint(format!("{}_{suffix}", id.as_str())).unwrap()
-        };
-        let pcurve_map = |id: &PcurveId| PcurveId::mint(format!("{}_{tag}", id.as_str())).unwrap();
-
-        base.geometry.bodies.push(Body {
-            id: body_id.clone(),
-            kind: BodyKind::Solid,
-            name: Some(format!("Block_{i}")),
-            ..template.bodies[0].clone()
-        });
-        base.geometry.regions.push(Region::new(
-            region_id.clone(),
-            body_id,
-            vec![shell_id.clone()],
-        ));
-        let mut sh = template.shells[0].clone();
-        sh.id = shell_id.clone();
-        sh.region = region_id;
-        base.geometry.shells.push(sh);
-
-        for f in &template.faces {
-            let mut f = f.clone();
-            f.id = face_map(&f.id);
-            f.shell = shell_id.clone();
-            f.surface = surface_map(&f.surface);
-            f.loops = FaceLoops::Unspecified {
-                loops: f.loops.stated().map(loop_map).collect(),
-            };
-            base.geometry.faces.push(f);
-        }
-        for l in &template.loops {
-            let mut l = l.clone();
-            l.id = loop_map(&l.id);
-            l.face = face_map(&l.face);
-            l.boundary = match &l.boundary {
-                LoopBoundary::Ring(ring) => LoopBoundary::Ring(
-                    LoopRing::new(ring.coedges().iter().map(coedge_map).collect(), Vec::new())
-                        .unwrap(),
-                ),
-                LoopBoundary::Vertex { vertex, pcurves } => LoopBoundary::Vertex {
-                    vertex: vertex_map(vertex),
-                    pcurves: pcurves
-                        .iter()
-                        .map(|p| PcurveUse {
-                            pcurve: pcurve_map(&p.pcurve),
-                            ..p.clone()
-                        })
-                        .collect(),
-                },
-            };
-            base.geometry.loops.push(l);
-        }
-        for c in &template.coedges {
-            let mut c = c.clone();
-            c.id = coedge_map(&c.id);
-            c.edge = edge_map(&c.edge);
-            c.radial_next = coedge_map(&c.radial_next);
-            c.pcurves = c
-                .pcurves
-                .iter()
-                .map(|p| PcurveUse {
-                    pcurve: pcurve_map(&p.pcurve),
-                    ..p.clone()
-                })
-                .collect();
-            base.geometry.coedges.push(c);
-        }
-        for e in &template.edges {
-            let eid = edge_map(&e.id);
-            if base
-                .geometry
-                .edges
-                .iter()
-                .any(|existing| existing.id == eid)
-            {
-                continue;
-            }
-            let mut e = e.clone();
-            e.id = eid;
-            e.ends = e.ends.as_ref().map(|ends| EdgeEnds {
-                start: vertex_map(&ends.start),
-                end: vertex_map(&ends.end),
-            });
-            e.set_curve(e.curve().map(curve_map)).unwrap();
-            base.geometry.edges.push(e);
-        }
-        for v in &template.vertices {
-            let vid = vertex_map(&v.id);
-            if base
-                .geometry
-                .vertices
-                .iter()
-                .any(|existing| existing.id == vid)
-            {
-                continue;
-            }
-            let mut v = v.clone();
-            v.id = vid;
-            v.point = point_map(&v.point);
-            base.geometry.vertices.push(v);
-        }
-        for p in &template.points {
-            let pid = point_map(&p.id);
-            if base
-                .geometry
-                .points
-                .iter()
-                .any(|existing| existing.id == pid)
-            {
-                continue;
-            }
-            let mut p = p.clone();
-            p.id = pid;
-            base.geometry.points.push(p);
-        }
-        if !share_prev {
-            for s in &template.surfaces {
-                let mut s = s.clone();
-                s.id = surface_map(&s.id);
-                base.geometry.surfaces.push(s);
-            }
-            for c in &template.curves {
-                let mut c = c.clone();
-                c.id = curve_map(&c.id);
-                base.geometry.curves.push(c);
-            }
-        }
-        for pc in &template.pcurves {
-            let mut pc = pc.clone();
-            pc.id = pcurve_map(&pc.id);
-            base.geometry.pcurves.push(pc);
-        }
+        append_cube(
+            &mut base,
+            &template,
+            format!("Block_{i}"),
+            &tag,
+            &carrier_tag,
+            share_full_carriers,
+        );
     }
     base
 }
@@ -496,120 +497,13 @@ fn linear_nurbs_curve(axis: Vector3, span_count: usize) -> NurbsCurve {
     NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false).unwrap()
 }
 
-fn attach_early_intersection_edge(ir: &mut CadIr) {
-    ir.tolerances.linear = cadmpeg_ir::scalar::PositiveLength::new(1.0e-5).unwrap();
-    let grid = [-2.0, -2.0 / 3.0, 2.0 / 3.0, 2.0];
-    let spline = NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
-        NurbsSurfaceAxis::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false),
-        NurbsSurfaceLanes::new(
-            grid.iter()
-                .map(|&x| {
-                    grid.iter()
-                        .map(|&y| Point3::new(x, y, 0.3 * x * y))
-                        .collect()
-                })
-                .collect(),
-            None,
-        ),
-        false,
-    )
-    .unwrap();
-    let cylinder = CylinderSurface::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        1.0,
-    )
-    .unwrap();
-    let mut add_surface = |name: &str, geometry: SolvedSurfaceGeometry| {
-        let id = SurfaceId::mint(name).unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: id.clone(),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
-        id
-    };
-    let cyl_id = add_surface(
-        "test:model:surface#approx-cylinder",
-        SolvedSurfaceGeometry::Cylinder(cylinder),
-    );
-    let spline_id = add_surface(
-        "test:model:surface#approx-spline",
-        SolvedSurfaceGeometry::Nurbs(spline),
-    );
-    let segments = 8_u32;
-    let on_both = |i: u32| {
-        let t = 0.3 + 1.6 * f64::from(i) / f64::from(segments);
-        Point3::new(t.cos(), t.sin(), 0.15 * (2.0 * t).sin())
-    };
-    let mut knots = vec![0.0];
-    knots.extend((0..=segments).map(f64::from));
-    knots.push(f64::from(segments));
-    let chart =
-        NurbsCurve::from_lanes(1, knots, (0..=segments).map(on_both).collect(), None, false)
-            .unwrap();
-    let curve_id = CurveId::mint("test:model:curve#approx-intersection").unwrap();
-    let proc_id = ProceduralCurveId::mint("test:model:procedural-curve#approx").unwrap();
-    let side = |surface| IntcurveSupportSide {
-        surface: Some(surface),
-        pcurve: None,
-    };
-    let context = IntcurveSupportContext::try_new(
-        [side(cyl_id), side(spline_id)],
-        [0.0, f64::from(segments)],
-        [Vec::new(), Vec::new(), Vec::new()],
-    )
-    .unwrap();
-    ir.geometry.procedural_curves.push(ProceduralCurve::new(
-        proc_id.clone(),
-        ProceduralCurveDefinition::Intersection {
-            context,
-            asm: None,
-            cache: None,
-        },
-    ));
-    ir.geometry.curves.push(Curve {
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Procedural {
-            construction: proc_id,
-            cache: Some(SolvedCurveGeometry::Nurbs(chart)),
-        },
-        parameter_range: None,
-        source_object: None,
-    });
-    let edge = &mut ir.geometry.edges[0];
-    edge.set_curve(Some(curve_id)).unwrap();
-    edge.set_param_range(Some(
-        ParameterInterval::new([0.0, f64::from(segments)]).unwrap(),
-    ));
-    let ends: Vec<_> = edge.vertices().cloned().collect();
-    for (vertex_id, point) in ends.iter().zip([on_both(0), on_both(segments)]) {
-        let point_id = ir
-            .geometry
-            .vertices
-            .iter()
-            .find(|v| v.id == *vertex_id)
-            .unwrap()
-            .point
-            .clone();
-        ir.geometry
-            .points
-            .iter_mut()
-            .find(|p| p.id == point_id)
-            .unwrap()
-            .set_position(FinitePoint3::new(point).unwrap());
-    }
-}
-
 /// Ensures multi-worker STEP export preserves the exact serial interleaving of
 /// `Approximator` surface and curve sampling when the shared pole budget is
 /// exhausted across a model with >= 64 faces.
 #[test]
 fn approximator_budget_order_matches_serial_with_multiple_workers() {
     let mut ir = multi_region_shared_carriers_ir(17, false);
-    attach_early_intersection_edge(&mut ir);
+    attach_cylinder_on_spline_edge(&mut ir, "approx");
 
     let mut add_line_curve = |tag: &str, axis: Vector3, spans: usize| {
         let cid = CurveId::mint(format!("test:model:curve#sum_{tag}")).unwrap();
@@ -693,119 +587,14 @@ fn append_self_contained_cubes(ir: &mut CadIr, start_idx: usize, count: usize) {
         .geometry;
     for i in start_idx..start_idx + count {
         let tag = format!("sc{i}");
-        let body_id = BodyId::mint(format!("test:model:body#{tag}")).unwrap();
-        let region_id = RegionId::mint(format!("test:model:region#{tag}")).unwrap();
-        let shell_id = ShellId::mint(format!("test:model:shell#{tag}")).unwrap();
-        let face_map = |id: &FaceId| FaceId::mint(format!("{}_{tag}", id.as_str())).unwrap();
-        let loop_map = |id: &LoopId| LoopId::mint(format!("{}_{tag}", id.as_str())).unwrap();
-        let coedge_map = |id: &CoedgeId| CoedgeId::mint(format!("{}_{tag}", id.as_str())).unwrap();
-        let edge_map = |id: &EdgeId| EdgeId::mint(format!("{}_{tag}", id.as_str())).unwrap();
-        let vertex_map = |id: &VertexId| VertexId::mint(format!("{}_{tag}", id.as_str())).unwrap();
-        let point_map = |id: &PointId| PointId::mint(format!("{}_{tag}", id.as_str())).unwrap();
-        let surface_map =
-            |id: &SurfaceId| SurfaceId::mint(format!("{}_{tag}", id.as_str())).unwrap();
-        let curve_map = |id: &CurveId| CurveId::mint(format!("{}_{tag}", id.as_str())).unwrap();
-        let pcurve_map = |id: &PcurveId| PcurveId::mint(format!("{}_{tag}", id.as_str())).unwrap();
-
-        ir.geometry.bodies.push(Body {
-            id: body_id.clone(),
-            kind: BodyKind::Solid,
-            name: Some(format!("SelfContained_{i}")),
-            ..template.bodies[0].clone()
-        });
-        ir.geometry.regions.push(Region::new(
-            region_id.clone(),
-            body_id,
-            vec![shell_id.clone()],
-        ));
-        let mut sh = template.shells[0].clone();
-        sh.id = shell_id.clone();
-        sh.region = region_id;
-        ir.geometry.shells.push(sh);
-
-        for f in &template.faces {
-            let mut f = f.clone();
-            f.id = face_map(&f.id);
-            f.shell = shell_id.clone();
-            f.surface = surface_map(&f.surface);
-            f.loops = FaceLoops::Unspecified {
-                loops: f.loops.stated().map(loop_map).collect(),
-            };
-            ir.geometry.faces.push(f);
-        }
-        for l in &template.loops {
-            let mut l = l.clone();
-            l.id = loop_map(&l.id);
-            l.face = face_map(&l.face);
-            l.boundary = match &l.boundary {
-                LoopBoundary::Ring(ring) => LoopBoundary::Ring(
-                    LoopRing::new(ring.coedges().iter().map(coedge_map).collect(), Vec::new())
-                        .unwrap(),
-                ),
-                LoopBoundary::Vertex { vertex, pcurves } => LoopBoundary::Vertex {
-                    vertex: vertex_map(vertex),
-                    pcurves: pcurves
-                        .iter()
-                        .map(|p| PcurveUse {
-                            pcurve: pcurve_map(&p.pcurve),
-                            ..p.clone()
-                        })
-                        .collect(),
-                },
-            };
-            ir.geometry.loops.push(l);
-        }
-        for c in &template.coedges {
-            let mut c = c.clone();
-            c.id = coedge_map(&c.id);
-            c.edge = edge_map(&c.edge);
-            c.radial_next = coedge_map(&c.radial_next);
-            c.pcurves = c
-                .pcurves
-                .iter()
-                .map(|p| PcurveUse {
-                    pcurve: pcurve_map(&p.pcurve),
-                    ..p.clone()
-                })
-                .collect();
-            ir.geometry.coedges.push(c);
-        }
-        for e in &template.edges {
-            let mut e = e.clone();
-            e.id = edge_map(&e.id);
-            e.ends = e.ends.as_ref().map(|ends| EdgeEnds {
-                start: vertex_map(&ends.start),
-                end: vertex_map(&ends.end),
-            });
-            e.set_curve(e.curve().map(curve_map)).unwrap();
-            ir.geometry.edges.push(e);
-        }
-        for v in &template.vertices {
-            let mut v = v.clone();
-            v.id = vertex_map(&v.id);
-            v.point = point_map(&v.point);
-            ir.geometry.vertices.push(v);
-        }
-        for p in &template.points {
-            let mut p = p.clone();
-            p.id = point_map(&p.id);
-            ir.geometry.points.push(p);
-        }
-        for s in &template.surfaces {
-            let mut s = s.clone();
-            s.id = surface_map(&s.id);
-            ir.geometry.surfaces.push(s);
-        }
-        for c in &template.curves {
-            let mut c = c.clone();
-            c.id = curve_map(&c.id);
-            ir.geometry.curves.push(c);
-        }
-        for pc in &template.pcurves {
-            let mut pc = pc.clone();
-            pc.id = pcurve_map(&pc.id);
-            ir.geometry.pcurves.push(pc);
-        }
+        append_cube(
+            ir,
+            &template,
+            format!("SelfContained_{i}"),
+            &tag,
+            &tag,
+            false,
+        );
     }
 }
 
@@ -1392,7 +1181,7 @@ fn self_contained_regions_with_intersections_surfaces_and_helices_match_1t_and_1
     let mut ir = cadmpeg_ir::CadIr::empty();
     append_self_contained_cubes(&mut ir, 0, 20);
     // Attach an exact intersection edge on cube 0 (self-contained!).
-    attach_early_intersection_edge(&mut ir);
+    attach_cylinder_on_spline_edge(&mut ir, "approx");
 
     // Attach an unsolved helix curve on cube 1 (self-contained!).
     let helix_cid = CurveId::mint("test:model:curve#self_contained_helix").unwrap();

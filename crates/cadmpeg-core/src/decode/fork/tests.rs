@@ -689,53 +689,44 @@ fn weighted_fan_outs_match_the_items_run_in_order() {
     }
 }
 
-#[test]
-fn heavy_items_leave_workers_for_nested_forks() {
+/// Forks three zero-weight items on `pool` from `ctx`, calls `visit` on
+/// each, and commits every one.
+fn fork_three_nested(
+    ctx: &DecodeContext<'_>,
+    pool: &WorkerPool,
+    visit: impl Fn(&DecodeContext<'_>) -> Option<()> + Sync,
+) {
+    let inner = fan_out(
+        ctx,
+        pool,
+        options(3, None),
+        &[0, 1, 2],
+        |_| 0,
+        |ctx, _| visit(ctx),
+    );
+    assert_eq!(inner.len(), 3);
+    assert!(inner.iter().all(|fork| ctx.commit_fork(fork)));
+}
+
+/// Forks two normal and two heavy items on three workers under `schedule`
+/// and calls `visit` on each. Every fork commits in order, and the only
+/// charges are the three that the nested forks make.
+fn assert_heavy_and_nested_items_commit(
+    schedule: super::ForkSchedule,
+    visit: impl Fn(&DecodeContext<'_>, &WorkerPool, u64) + Sync,
+) {
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let pool = worker_pool(3);
-    let arrived = Mutex::new(0);
-    let ready = std::sync::Condvar::new();
-    let rendezvous = || {
-        let mut count = arrived.lock().unwrap();
-        *count += 1;
-        ready.notify_all();
-        let (count, _) = ready
-            .wait_timeout_while(count, Duration::from_secs(5), |count| *count < 4)
-            .unwrap();
-        assert_eq!(*count, 4);
-    };
-    let done = AtomicUsize::new(0);
     let weights = [10, 1, 11, 2];
     let forks = fan_out(
         &ctx,
         &pool,
-        options(4, Some(2)).with_heavy_weight(10),
+        schedule,
         &weights,
         |&weight| weight,
         |ctx, &weight| {
-            if weight < 10 {
-                done.fetch_add(1, Ordering::SeqCst);
-            } else {
-                assert_eq!(done.load(Ordering::SeqCst), 2);
-                if weight == 10 {
-                    rendezvous();
-                    return Some(weight);
-                }
-                let inner = fan_out(
-                    ctx,
-                    &pool,
-                    options(3, None),
-                    &[0, 1, 2],
-                    |_| 0,
-                    |ctx, _| {
-                        rendezvous();
-                        ctx.charge_entities(1, "nested entity").ok()
-                    },
-                );
-                assert_eq!(inner.len(), 3);
-                assert!(inner.iter().all(|fork| ctx.commit_fork(fork)));
-            }
+            visit(ctx, &pool, weight);
             Some(weight)
         },
     );
@@ -744,15 +735,14 @@ fn heavy_items_leave_workers_for_nested_forks() {
     assert_eq!(entities(&ctx), 3);
 }
 
-#[test]
-fn both_tiers_stop_at_the_earliest_uncommitted_item() {
+/// Under `schedule`, a fork that fails at any one item stops there, and a
+/// serial commit completes the items from it on.
+fn assert_stops_at_the_earliest_uncommitted_item(schedule: super::ForkSchedule) {
     let weights = [10, 1, 11, 2, 10];
     for stop in 0..=weights.len() {
         let arena = DecodeArena::new();
         let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
         let items: Vec<_> = weights.iter().enumerate().collect();
-        let mut schedule = options(4, Some(2)).with_heavy_weight(10);
-        schedule.max_heavy_concurrent = 0;
         let forks = fan_out(
             &ctx,
             &worker_pool(2),
@@ -775,10 +765,48 @@ fn both_tiers_stop_at_the_earliest_uncommitted_item() {
 }
 
 #[test]
+fn heavy_items_leave_workers_for_nested_forks() {
+    let arrived = Mutex::new(0);
+    let ready = std::sync::Condvar::new();
+    let rendezvous = || {
+        let mut count = arrived.lock().unwrap();
+        *count += 1;
+        ready.notify_all();
+        let (count, _) = ready
+            .wait_timeout_while(count, Duration::from_secs(5), |count| *count < 4)
+            .unwrap();
+        assert_eq!(*count, 4);
+    };
+    let done = AtomicUsize::new(0);
+    assert_heavy_and_nested_items_commit(
+        options(4, Some(2)).with_heavy_weight(10),
+        |ctx, pool, weight| {
+            if weight < 10 {
+                done.fetch_add(1, Ordering::SeqCst);
+                return;
+            }
+            assert_eq!(done.load(Ordering::SeqCst), 2);
+            if weight == 10 {
+                rendezvous();
+                return;
+            }
+            fork_three_nested(ctx, pool, |ctx| {
+                rendezvous();
+                ctx.charge_entities(1, "nested entity").ok()
+            });
+        },
+    );
+}
+
+#[test]
+fn both_tiers_stop_at_the_earliest_uncommitted_item() {
+    let mut schedule = options(4, Some(2)).with_heavy_weight(10);
+    schedule.max_heavy_concurrent = 0;
+    assert_stops_at_the_earliest_uncommitted_item(schedule);
+}
+
+#[test]
 fn concurrent_heavy_items_run_beside_normal_items_and_nested_forks() {
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let pool = worker_pool(3);
     // Each heavy item waits for a normal item to start, and each normal
     // item for a heavy item: neither tier can wait for the other to end.
     let started = Mutex::new((0, 0));
@@ -802,68 +830,29 @@ fn concurrent_heavy_items_run_beside_normal_items_and_nested_forks() {
             .unwrap();
         assert!(count.0 > 0 && count.1 > 0);
     };
-    let weights = [10, 1, 11, 2];
-    let forks = fan_out(
-        &ctx,
-        &pool,
+    assert_heavy_and_nested_items_commit(
         options(4, Some(2))
             .with_heavy_weight(10)
             .with_concurrent_heavy(),
-        &weights,
-        |&weight| weight,
-        |ctx, &weight| {
+        |ctx, pool, weight| {
             meet(weight >= 10);
             if weight == 11 {
-                let inner = fan_out(
-                    ctx,
-                    &pool,
-                    options(3, None),
-                    &[0, 1, 2],
-                    |_| 0,
-                    |ctx, _| ctx.charge_entities(1, "nested entity").ok(),
-                );
-                assert_eq!(inner.len(), 3);
-                assert!(inner.iter().all(|fork| ctx.commit_fork(fork)));
+                fork_three_nested(ctx, pool, |ctx| {
+                    ctx.charge_entities(1, "nested entity").ok()
+                });
             }
-            Some(weight)
         },
     );
-    assert_eq!(forks.iter().map(|f| f.value).collect::<Vec<_>>(), weights);
-    assert!(forks.iter().all(|fork| ctx.commit_fork(fork)));
-    assert_eq!(entities(&ctx), 3);
 }
 
 #[test]
 fn concurrent_heavy_tiers_stop_at_the_earliest_uncommitted_item() {
-    let weights = [10, 1, 11, 2, 10];
     for heavy_concurrent in 0..3 {
-        for stop in 0..=weights.len() {
-            let arena = DecodeArena::new();
-            let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-            let items: Vec<_> = weights.iter().enumerate().collect();
-            let mut schedule = options(4, Some(2))
-                .with_heavy_weight(10)
-                .with_concurrent_heavy();
-            schedule.max_heavy_concurrent = heavy_concurrent;
-            let forks = fan_out(
-                &ctx,
-                &worker_pool(2),
-                schedule,
-                &items,
-                |&(_, &w)| w,
-                |ctx, &(at, &w)| {
-                    ctx.charge_entities(w, "item").ok()?;
-                    (at != stop).then_some(w)
-                },
-            );
-            assert_eq!(forks.len(), stop);
-            let values = commit_in_order(&ctx, forks, &items, |ctx, &(_, &w)| {
-                ctx.charge_entities(w, "item").unwrap();
-                w
-            });
-            assert_eq!(values, weights);
-            assert_eq!(entities(&ctx), weights.iter().sum::<u64>());
-        }
+        let mut schedule = options(4, Some(2))
+            .with_heavy_weight(10)
+            .with_concurrent_heavy();
+        schedule.max_heavy_concurrent = heavy_concurrent;
+        assert_stops_at_the_earliest_uncommitted_item(schedule);
     }
 }
 
@@ -885,4 +874,104 @@ fn fork_each_with_beside_commits_like_the_serial_order() {
     assert_eq!(forks.iter().map(|f| f.value).collect::<Vec<_>>(), weights);
     assert!(forks.iter().all(|fork| ctx.commit_fork(fork)));
     assert_eq!(entities(&ctx), 5 + weights.iter().sum::<u64>());
+}
+
+/// Threads of the test pool hold here in their idle cleanup, so that they are
+/// busy without holding a helper permit.
+mod parked {
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Condvar, Mutex, PoisonError};
+
+    thread_local! {
+        pub(super) static OWN: Cell<bool> = const { Cell::new(false) };
+    }
+    pub(super) static ARRIVED: AtomicUsize = AtomicUsize::new(0);
+    static TICKETS: Mutex<usize> = Mutex::new(0);
+    static RELEASED: Condvar = Condvar::new();
+
+    /// Parks the first three threads of the test pool that become idle.
+    pub(super) fn hook() {
+        if !OWN.get() || ARRIVED.fetch_add(1, Ordering::SeqCst) >= 3 {
+            return;
+        }
+        let mut tickets = TICKETS.lock().unwrap_or_else(PoisonError::into_inner);
+        while *tickets == 0 {
+            tickets = RELEASED
+                .wait(tickets)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        *tickets -= 1;
+    }
+
+    pub(super) fn release(count: usize) {
+        *TICKETS.lock().unwrap_or_else(PoisonError::into_inner) += count;
+        RELEASED.notify_all();
+    }
+}
+
+/// A worker that waits in a nested call takes a queued copy of its own
+/// fan-out. That copy must not wait for the admission window the worker's
+/// frame holds.
+#[test]
+fn a_nested_wait_does_not_block_on_its_own_admission_window() {
+    let pool: &'static WorkerPool =
+        Box::leak(Box::new(WorkerPool::new(4, Duration::from_millis(10))));
+    crate::parallelism::register_worker_idle_cleanup(parked::hook);
+    let started = Barrier::new(5);
+    let mark = || {
+        parked::OWN.set(true);
+        started.wait();
+    };
+    pool.join(4, &mark, || {
+        started.wait();
+    });
+    // One worker passes the hook and three stay in it.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while parked::ARRIVED.load(Ordering::SeqCst) < 4 {
+        assert!(std::time::Instant::now() < deadline, "workers never idled");
+        std::thread::yield_now();
+    }
+
+    let (finished, outcome) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let arena = DecodeArena::new();
+        let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        let (entered, inside) = std::sync::mpsc::channel();
+        let entered = Mutex::new(entered);
+        let items = [0_usize, 1, 2];
+        let (forks, _) = ctx.fan_out(
+            pool,
+            options(3, Some(10)),
+            &items,
+            |_| 10,
+            &|_, &item| {
+                if item == 0 {
+                    entered.lock().unwrap().send(()).unwrap();
+                    let (running, nested) = std::sync::mpsc::channel();
+                    let running = Mutex::new(running);
+                    let task = || {
+                        running.lock().unwrap().send(()).unwrap();
+                        std::thread::sleep(Duration::from_millis(500));
+                    };
+                    pool.join(1, &task, || {
+                        // The released worker steals the nested copy, so this
+                        // worker waits and takes a queued item copy.
+                        parked::release(1);
+                        nested.recv().unwrap();
+                    });
+                }
+                Some(item)
+            },
+            // The calling thread takes no item before the only free worker.
+            Some(|_: &DecodeContext<'_>| {
+                inside.recv().unwrap();
+                Some(())
+            }),
+        );
+        finished.send(forks.len()).unwrap();
+    });
+    let committed = outcome.recv_timeout(Duration::from_secs(30));
+    parked::release(2);
+    assert_eq!(committed, Ok(3), "the fan-out hung");
 }

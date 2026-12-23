@@ -8,16 +8,20 @@ use crate::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded, ta
 use crate::container::ContainerScan;
 use crate::layout::body_reference_persistent_pair as persistent_pair;
 use crate::layout::body_reference_tail_prefix as fixed_prefix;
+use crate::layout::recipe_selection_v2_prefix as recipe_v2;
+use crate::layout::recipe_selection_v3_prefix as recipe_v3;
 use crate::metastream::{primary_record_frames, PrimaryRecordFrame};
 use crate::records::body_reference_tail::{
     BodyTailReference, DesignBodyReferenceTail, DesignBodyReferenceTailWire,
 };
+use crate::records::entity_header::SegmentTypeData;
 use crate::records::feature::combine::DesignCombineBodyNode;
 use crate::records::references::DesignClassTag;
 
 mod tail;
 
 const TYPE_GUID: &str = "9716F783-676D-42E0-93F9-EBF273E7C035";
+const RECIPE_SELECTION_GUID: &str = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
 const BASE_GUID: &str = "6144EA59-3ACA-4172-9F14-A6531E94D69B";
 
 pub(crate) struct DecodedTails {
@@ -64,37 +68,81 @@ fn uuid(view: &mut View<'_>, braced: bool) -> Option<()> {
     view.skip(end)
 }
 
-fn prefix(mut view: View<'_>, frame: PrimaryRecordFrame, type_ordinal: usize) -> Option<View<'_>> {
+/// Skip the indexed header of `frame`, a record of the type at `type_ordinal`.
+fn indexed_header(
+    view: &mut View<'_>,
+    frame: PrimaryRecordFrame,
+    type_ordinal: usize,
+) -> Option<()> {
     let (class, end) = lp_ascii_filtered_view(view.unread(), 0, 3..=3, u8::is_ascii_digit)?;
     let class = DesignClassTag::try_from(class.to_owned()).ok()?;
     if class.dynamic_ordinal() != Some(type_ordinal) {
         return None;
     }
     view.skip(end)?;
-    if u64::from(view.u32_le()?) != frame.entity_id
-        || view.take(fixed_prefix::REFERENCE_COUNT - fixed_prefix::ZERO_PREFIX)?
-            != [0; fixed_prefix::REFERENCE_COUNT - fixed_prefix::ZERO_PREFIX]
-    {
-        return None;
-    }
-    let count = view.u32_le()?;
-    let count = view.counted(u64::from(count), persistent_pair::LEN)?.get();
-    view.skip(count.checked_mul(persistent_pair::LEN)?)?;
+    (u64::from(view.u32_le()?) == frame.entity_id).then_some(())
+}
+
+/// Skip the nested record reference, the asset and context UUIDs, and the
+/// words around them. The reference names a record that stands one of
+/// `distances` after the record of `frame`.
+fn context(
+    view: &mut View<'_>,
+    frame: PrimaryRecordFrame,
+    distances: std::ops::RangeInclusive<u64>,
+) -> Option<()> {
     let mut cursor = view.position().checked_sub(view.start())?;
     let nested = take_reference(view.window(), &mut cursor)?.into_local()?.0;
-    if !matches!(nested.checked_sub(frame.entity_id), Some(2 | 3)) {
+    if !distances.contains(&nested.checked_sub(frame.entity_id)?) {
         return None;
     }
     view.seek(view.start().checked_add(cursor)?)?;
     if view.u32_le()? != 1 {
         return None;
     }
-    uuid(&mut view, false)?;
-    uuid(&mut view, true)?;
-    if view.u32_le()? != 2 {
+    uuid(view, false)?;
+    uuid(view, true)?;
+    (view.u32_le()? == 2).then_some(())
+}
+
+fn prefix(mut view: View<'_>, frame: PrimaryRecordFrame, type_ordinal: usize) -> Option<View<'_>> {
+    indexed_header(&mut view, frame, type_ordinal)?;
+    if view.take(fixed_prefix::REFERENCE_COUNT - fixed_prefix::ZERO_PREFIX)?
+        != [0; fixed_prefix::REFERENCE_COUNT - fixed_prefix::ZERO_PREFIX]
+    {
         return None;
     }
+    let count = view.u32_le()?;
+    let count = view.counted(u64::from(count), persistent_pair::LEN)?.get();
+    view.skip(count.checked_mul(persistent_pair::LEN)?)?;
+    context(&mut view, frame, 2..=3)?;
     Some(view)
+}
+
+/// The flag byte and the second reference run of a recipe selection of type
+/// version `version`.
+fn recipe_selection_nodes(
+    mut view: View<'_>,
+    frame: PrimaryRecordFrame,
+    type_ordinal: usize,
+    version: u32,
+) -> Option<(bool, tail::ReferenceRunSpan)> {
+    indexed_header(&mut view, frame, type_ordinal)?;
+    let zeros = match version {
+        2 => recipe_v2::FLAG_BYTE - recipe_v2::ZERO_RUN,
+        3 => recipe_v3::FLAG_BYTE - recipe_v3::ZERO_RUN,
+        _ => return None,
+    };
+    if view.take(zeros)?.iter().any(|byte| *byte != 0) {
+        return None;
+    }
+    let flag = match view.u8()? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    context(&mut view, frame, 3..=3)?;
+    tail::runs(&mut view).map(|(_, _, second)| (flag, second))
 }
 
 fn references(
@@ -130,26 +178,39 @@ fn references(
     Ok(values)
 }
 
-fn is_selection_type(kind: &crate::records::entity_header::SegmentTypeData) -> bool {
-    kind.type_guid.as_str().eq_ignore_ascii_case(TYPE_GUID)
+/// Whether `kind` is the type `guid` of the selection family.
+fn is_selection(kind: &SegmentTypeData, guid: &str) -> bool {
+    kind.type_guid.as_str().eq_ignore_ascii_case(guid)
         && kind
             .base_type_guid
             .value()
             .is_some_and(|guid| guid.as_str().eq_ignore_ascii_case(BASE_GUID))
-        && kind.version == 1
         && kind.module == "Fusion"
 }
 
-/// Visit each framed selection record with the local targets of its second
-/// reference run. A record outside this frame form is skipped.
+/// Whether `kind` is the whole-body selection.
+pub(super) fn is_selection_type(kind: &SegmentTypeData) -> bool {
+    is_selection(kind, TYPE_GUID) && kind.version == 1
+}
+
+/// Whether `kind` is a recipe selection of a version whose layout is known.
+fn is_recipe_selection_type(kind: &SegmentTypeData) -> bool {
+    is_selection(kind, RECIPE_SELECTION_GUID) && matches!(kind.version, 2 | 3)
+}
+
+/// Visit each framed selection record of a type that `selects` admits with the
+/// flag byte of a recipe selection, which is false for a whole-body selection,
+/// and the local targets of its second reference run. A record outside this
+/// frame form is skipped.
 pub(super) fn for_each_selection(
     root: View<'_>,
     meta: &crate::metastream::MetaStream,
     frames: &std::collections::HashMap<u64, PrimaryRecordFrame>,
-    mut visit: impl FnMut(PrimaryRecordFrame, &[u64]),
+    selects: impl Fn(&SegmentTypeData) -> bool,
+    mut visit: impl FnMut(PrimaryRecordFrame, bool, &[u64]),
 ) {
     for (ordinal, kind) in meta.types.iter().enumerate() {
-        if !is_selection_type(kind) {
+        if !selects(kind) {
             continue;
         }
         for entity in kind.entities.values() {
@@ -158,11 +219,17 @@ pub(super) fn for_each_selection(
             };
             let targets = root
                 .child(frame.start, frame.member_end)
-                .and_then(|view| prefix(view, frame, ordinal))
-                .and_then(|view| tail::parse(view, false))
-                .and_then(|fields| local_targets(root, fields.second));
-            if let Some(targets) = targets {
-                visit(frame, &targets);
+                .and_then(|view| {
+                    if is_recipe_selection_type(kind) {
+                        recipe_selection_nodes(view, frame, ordinal, kind.version)
+                    } else {
+                        let fields = tail::parse(prefix(view, frame, ordinal)?, false)?;
+                        Some((false, fields.second))
+                    }
+                })
+                .and_then(|(flag, second)| Some((flag, local_targets(root, second)?)));
+            if let Some((flag, targets)) = targets {
+                visit(frame, flag, &targets);
             }
         }
     }
@@ -181,12 +248,19 @@ fn local_targets(root: View<'_>, span: tail::ReferenceRunSpan) -> Option<Vec<u64
     Some(targets)
 }
 
-/// Map each `9716F783` whole-body selection record in `meta`/`bulk` whose
-/// second reference run consists solely of body browser nodes to those nodes.
+/// The body browser nodes that a selection record names.
+pub(crate) struct SelectionNodes {
+    pub(crate) nodes: Vec<DesignCombineBodyNode>,
+    /// The flag byte of a recipe selection.
+    pub(crate) flag: bool,
+}
+
+/// Map each `9716F783` whole-body selection record and each `5662F619` recipe
+/// selection record in `meta`/`bulk` whose second reference run consists solely of body browser nodes to those nodes.
 pub(crate) fn decode_stream_selection_nodes(
     meta: &crate::metastream::MetaStream,
     bulk: &[u8],
-) -> Result<std::collections::HashMap<u64, Vec<DesignCombineBodyNode>>, CodecError> {
+) -> Result<std::collections::HashMap<u64, SelectionNodes>, CodecError> {
     let frames = primary_record_frames(meta, bulk.len())?;
     let nodes = super::body_consumers::entities_of(meta, |guid| {
         crate::records::presentation::BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
@@ -197,7 +271,9 @@ pub(crate) fn decode_stream_selection_nodes(
         .collect();
     let root = View::over_retained(bulk);
     let mut out = std::collections::HashMap::new();
-    for_each_selection(root, meta, &by_entity, |frame, targets| {
+    let selects =
+        |kind: &SegmentTypeData| is_selection_type(kind) || is_recipe_selection_type(kind);
+    for_each_selection(root, meta, &by_entity, selects, |frame, flag, targets| {
         let resolved = targets
             .iter()
             .map(|target| {
@@ -214,9 +290,9 @@ pub(crate) fn decode_stream_selection_nodes(
                 })
             })
             .collect::<Option<Vec<_>>>();
-        if let Some(resolved) = resolved {
-            if !resolved.is_empty() {
-                out.insert(frame.entity_id, resolved);
+        if let Some(nodes) = resolved {
+            if !nodes.is_empty() {
+                out.insert(frame.entity_id, SelectionNodes { nodes, flag });
             }
         }
     });

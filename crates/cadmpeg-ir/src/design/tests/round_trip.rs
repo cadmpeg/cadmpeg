@@ -5,13 +5,10 @@
 use std::num::NonZeroI8;
 
 use cadmpeg_core::text::NonBlankString;
-use serde::de::DeserializeOwned;
-use serde::Serialize;
 
 use super::fixtures::{
     self, angle, container, feature, id, length, positive_length, real, selections, text,
 };
-use super::round_trip;
 use crate::design::construction::{kinds, FrameAxis, InputRole, Relation, Subject};
 use crate::design::dimension::{Dimension, ParamRef, ParameterRef, RefTarget};
 use crate::design::expr::{
@@ -29,22 +26,7 @@ use crate::design::selection::{
 };
 use crate::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, UnitSystem, ValueKind};
 use crate::scalar::{Angle, FiniteReal, Length};
-
-#[derive(Default)]
-struct Report {
-    failures: Vec<String>,
-}
-
-impl Report {
-    fn check<T: Serialize + DeserializeOwned>(&mut self, name: &str, samples: Vec<T>) {
-        assert!(!samples.is_empty(), "{name} has no sample");
-        for sample in samples {
-            if let Err(error) = round_trip(&sample) {
-                self.failures.push(format!("{name}: {error}"));
-            }
-        }
-    }
-}
+use crate::test_support::round_trip::Report;
 
 fn native_options() -> Vec<NativeOption> {
     vec![
@@ -187,110 +169,110 @@ fn process_nodes() -> Vec<Node<ParamRef>> {
 #[test]
 fn every_design_type_round_trips() {
     let mut report = Report::default();
-    report.check("ConfigurationRef", fixtures::configuration_refs());
-    report.check("Member", fixtures::members());
-    report.check("Position", fixtures::positions());
-    report.check("Evaluated", fixtures::evaluated());
-    report.check("EntityRef", fixtures::entity_refs());
-    report.check("RecordRef", fixtures::record_refs());
-    report.check("NameTable", fixtures::name_tables());
-    report.check("NameEntry", fixtures::name_entries());
-    report.check("NativeName", vec![fixtures::native_name()]);
-    report.check("NativeNameValue", fixtures::native_name_values());
-    report.check("TopoName", fixtures::topo_names());
-    report.check("NameKind", fixtures::name_kinds());
-    report.check("Generator", fixtures::generators());
-    report.check("GenerationRole", fixtures::generation_roles());
-    report.check("HoleFaceRole", fixtures::hole_face_roles());
-    report.check("SplitSide", fixtures::split_sides());
-    report.check("Selection<Ordered>", fixtures::selections::<Ordered>());
-    report.check("Selection<Unordered>", fixtures::selections::<Unordered>());
-    report.check("Anchor", fixtures::anchors());
-    report.check("Picks<Ordered>", fixtures::picks::<Ordered>());
-    report.check("Picks<Unordered>", fixtures::picks::<Unordered>());
-    report.check("Picked", fixtures::picks_full());
-    report.check("PickTarget", fixtures::pick_targets());
-    report.check("NativeOwner", fixtures::native_owners());
-    report.check("PickContext", fixtures::pick_contexts());
-    report.check("DefinitionRef", vec![fixtures::definition_ref()]);
-    report.check("OccurrencePath", vec![fixtures::occurrence_path()]);
-    report.check(
+    report.check_bytes("ConfigurationRef", fixtures::configuration_refs());
+    report.check_bytes("Member", fixtures::members());
+    report.check_bytes("Position", fixtures::positions());
+    report.check_bytes("Evaluated", fixtures::evaluated());
+    report.check_bytes("EntityRef", fixtures::entity_refs());
+    report.check_bytes("RecordRef", fixtures::record_refs());
+    report.check_bytes("NameTable", fixtures::name_tables());
+    report.check_bytes("NameEntry", fixtures::name_entries());
+    report.check_bytes("NativeName", vec![fixtures::native_name()]);
+    report.check_bytes("NativeNameValue", fixtures::native_name_values());
+    report.check_bytes("TopoName", fixtures::topo_names());
+    report.check_bytes("NameKind", fixtures::name_kinds());
+    report.check_bytes("Generator", fixtures::generators());
+    report.check_bytes("GenerationRole", fixtures::generation_roles());
+    report.check_bytes("HoleFaceRole", fixtures::hole_face_roles());
+    report.check_bytes("SplitSide", fixtures::split_sides());
+    report.check_bytes("Selection<Ordered>", fixtures::selections::<Ordered>());
+    report.check_bytes("Selection<Unordered>", fixtures::selections::<Unordered>());
+    report.check_bytes("Anchor", fixtures::anchors());
+    report.check_bytes("Picks<Ordered>", fixtures::picks::<Ordered>());
+    report.check_bytes("Picks<Unordered>", fixtures::picks::<Unordered>());
+    report.check_bytes("Picked", fixtures::picks_full());
+    report.check_bytes("PickTarget", fixtures::pick_targets());
+    report.check_bytes("NativeOwner", fixtures::native_owners());
+    report.check_bytes("PickContext", fixtures::pick_contexts());
+    report.check_bytes("DefinitionRef", vec![fixtures::definition_ref()]);
+    report.check_bytes("OccurrencePath", vec![fixtures::occurrence_path()]);
+    report.check_bytes(
         "PathStep",
         vec![PathStep {
             occurrence: StepRef::Occurrence(id("occurrence", 2)),
             configuration: None,
         }],
     );
-    report.check(
+    report.check_bytes(
         "StepRef",
         vec![
             StepRef::Occurrence(id("occurrence", 1)),
             StepRef::Native(fixtures::native_name()),
         ],
     );
-    report.check("PrincipalEntity", fixtures::principal_entities());
-    report.check(
+    report.check_bytes("PrincipalEntity", fixtures::principal_entities());
+    report.check_bytes(
         "DatumPart",
         vec![
             DatumPart::Principal(fixtures::principal_entities()[0]),
             DatumPart::Point(2),
         ],
     );
-    report.check("Witness", fixtures::witnesses());
-    report.check("PickDomain", fixtures::pick_domains());
-    report.check("RuleTerm<Ordered>", fixtures::rule_terms::<Ordered>());
-    report.check("RuleTerm<Unordered>", fixtures::rule_terms::<Unordered>());
-    report.check("SelectionRule", fixtures::selection_rules());
-    report.check("Propagation", fixtures::propagations());
-    report.check("Continuity", fixtures::continuities());
-    report.check(
+    report.check_bytes("Witness", fixtures::witnesses());
+    report.check_bytes("PickDomain", fixtures::pick_domains());
+    report.check_bytes("RuleTerm<Ordered>", fixtures::rule_terms::<Ordered>());
+    report.check_bytes("RuleTerm<Unordered>", fixtures::rule_terms::<Unordered>());
+    report.check_bytes("SelectionRule", fixtures::selection_rules());
+    report.check_bytes("Propagation", fixtures::propagations());
+    report.check_bytes("Continuity", fixtures::continuities());
+    report.check_bytes(
         "Construction<kinds::Point>",
         fixtures::point_constructions(),
     );
-    report.check(
+    report.check_bytes(
         "Construction<kinds::Direction>",
         fixtures::direction_constructions(),
     );
-    report.check(
+    report.check_bytes(
         "Construction<kinds::Axis>",
         fixtures::constructions::<kinds::Axis>(fixtures::axis_value(), fixtures::axis_value()),
     );
-    report.check(
+    report.check_bytes(
         "Construction<kinds::Plane>",
         fixtures::plane_constructions(),
     );
-    report.check(
+    report.check_bytes(
         "Construction<kinds::Frame>",
         fixtures::constructions::<kinds::Frame>(fixtures::frame_value(), fixtures::frame_value()),
     );
     let mut curves = fixtures::curve_values();
     let circle = curves.remove(2);
     let segment = curves.remove(0);
-    report.check(
+    report.check_bytes(
         "Construction<kinds::Curve>",
         fixtures::constructions::<kinds::Curve>(segment, circle),
     );
-    report.check("ConstructionInput", fixtures::construction_inputs());
-    report.check("InputReference", fixtures::input_references());
-    report.check("AnyConstruction", fixtures::any_constructions());
-    report.check(
+    report.check_bytes("ConstructionInput", fixtures::construction_inputs());
+    report.check_bytes("InputReference", fixtures::input_references());
+    report.check_bytes("AnyConstruction", fixtures::any_constructions());
+    report.check_bytes(
         "InputRole",
         vec![InputRole {
             subject: Subject::ZAxis,
             relation: Relation::Parallel,
         }],
     );
-    report.check("Subject", fixtures::subjects());
-    report.check("Relation", fixtures::relations());
-    report.check("ScalarDimension", fixtures::scalar_dimensions());
-    report.check("PostStep", fixtures::post_steps());
-    report.check("FrameAxis", vec![FrameAxis::X, FrameAxis::Y, FrameAxis::Z]);
-    report.check("SourceMode", vec![fixtures::source_mode()]);
-    report.check("AxisValue", vec![fixtures::axis_value()]);
-    report.check("PlaneValue", vec![fixtures::plane_value()]);
-    report.check("FrameValue", vec![fixtures::frame_value()]);
-    report.check("CurveValue", fixtures::curve_values());
-    report.check(
+    report.check_bytes("Subject", fixtures::subjects());
+    report.check_bytes("Relation", fixtures::relations());
+    report.check_bytes("ScalarDimension", fixtures::scalar_dimensions());
+    report.check_bytes("PostStep", fixtures::post_steps());
+    report.check_bytes("FrameAxis", vec![FrameAxis::X, FrameAxis::Y, FrameAxis::Z]);
+    report.check_bytes("SourceMode", vec![fixtures::source_mode()]);
+    report.check_bytes("AxisValue", vec![fixtures::axis_value()]);
+    report.check_bytes("PlaneValue", vec![fixtures::plane_value()]);
+    report.check_bytes("FrameValue", vec![fixtures::frame_value()]);
+    report.check_bytes("CurveValue", fixtures::curve_values());
+    report.check_bytes(
         "ValueKind",
         vec![
             ValueKind::Quantity(Quantity::LENGTH),
@@ -300,34 +282,34 @@ fn every_design_type_round_trips() {
             ValueKind::Native(text("creo:yes_no")),
         ],
     );
-    report.check("Quantity", vec![Quantity::AREA, Quantity::ANGLE]);
-    report.check("Expression<ParameterRef>", fixtures::expressions());
-    report.check("Expression<ParamRef>", fixtures::process_expressions());
-    report.check(
+    report.check_bytes("Quantity", vec![Quantity::AREA, Quantity::ANGLE]);
+    report.check_bytes("Expression<ParameterRef>", fixtures::expressions());
+    report.check_bytes("Expression<ParamRef>", fixtures::process_expressions());
+    report.check_bytes(
         "Neutral<ParameterRef>",
         fixtures::nodes().into_iter().map(Neutral).collect(),
     );
-    report.check(
+    report.check_bytes(
         "Neutral<ParamRef>",
         process_nodes().into_iter().map(Neutral).collect(),
     );
-    report.check(
+    report.check_bytes(
         "ExpressionToken<ParameterRef>",
         vec![
             ExpressionToken::Text("+ 1".to_owned()),
             ExpressionToken::Reference(fixtures::parameter_ref(1)),
         ],
     );
-    report.check(
+    report.check_bytes(
         "ExpressionToken<ParamRef>",
         vec![ExpressionToken::Reference(ParamRef::Process(id(
             "process-parameter",
             1,
         )))],
     );
-    report.check("ExpressionDialect", fixtures::dialects());
-    report.check("ParameterRef", fixtures::parameter_refs());
-    report.check(
+    report.check_bytes("ExpressionDialect", fixtures::dialects());
+    report.check_bytes("ParameterRef", fixtures::parameter_refs());
+    report.check_bytes(
         "RefTarget",
         vec![
             RefTarget::Parameter(id("parameter", 1)),
@@ -337,17 +319,17 @@ fn every_design_type_round_trips() {
             },
         ],
     );
-    report.check(
+    report.check_bytes(
         "ParamRef",
         vec![
             ParamRef::Process(id("process-parameter", 1)),
             ParamRef::Design(fixtures::parameter_ref(2)),
         ],
     );
-    report.check("Node<ParameterRef>", fixtures::nodes());
-    report.check("Node<ParamRef>", process_nodes());
-    report.check("Constant", vec![Constant::Pi, Constant::E]);
-    report.check(
+    report.check_bytes("Node<ParameterRef>", fixtures::nodes());
+    report.check_bytes("Node<ParamRef>", process_nodes());
+    report.check_bytes("Constant", vec![Constant::Pi, Constant::E]);
+    report.check_bytes(
         "BendVariable",
         vec![
             BendVariable::Angle,
@@ -355,8 +337,8 @@ fn every_design_type_round_trips() {
             BendVariable::Thickness,
         ],
     );
-    report.check("UnaryOp", vec![UnaryOp::Negate, UnaryOp::Not]);
-    report.check(
+    report.check_bytes("UnaryOp", vec![UnaryOp::Negate, UnaryOp::Not]);
+    report.check_bytes(
         "BinaryOp",
         vec![
             BinaryOp::Power,
@@ -368,22 +350,22 @@ fn every_design_type_round_trips() {
             BinaryOp::GreaterEqual,
         ],
     );
-    report.check("AddOp", vec![AddOp::Add, AddOp::Subtract]);
-    report.check("MulOp", vec![MulOp::Multiply, MulOp::Divide]);
-    report.check("Function", Function::ALL.to_vec());
-    report.check("Unit", units());
-    report.check("UnitFactor", units().remove(2).0);
-    report.check("UnitSymbol", UnitSymbol::ALL.to_vec());
-    report.check("Measure", measures());
-    report.check(
+    report.check_bytes("AddOp", vec![AddOp::Add, AddOp::Subtract]);
+    report.check_bytes("MulOp", vec![MulOp::Multiply, MulOp::Divide]);
+    report.check_bytes("Function", Function::ALL.to_vec());
+    report.check_bytes("Unit", units());
+    report.check_bytes("UnitFactor", units().remove(2).0);
+    report.check_bytes("UnitSymbol", UnitSymbol::ALL.to_vec());
+    report.check_bytes("Measure", measures());
+    report.check_bytes(
         "MeasureKind",
         measures().into_iter().map(|measure| measure.kind).collect(),
     );
-    report.check(
+    report.check_bytes(
         "MeasureTarget",
         vec![MeasureTarget::Model, fixtures::measure().of],
     );
-    report.check(
+    report.check_bytes(
         "Dimension<Length>",
         vec![
             Dimension::<Length>::Literal(length(2.5)),
@@ -391,28 +373,28 @@ fn every_design_type_round_trips() {
             Dimension::Negated(id("parameter", 1)),
         ],
     );
-    report.check("Dimension<bool>", vec![Dimension::<bool>::Literal(false)]);
-    report.check(
+    report.check_bytes("Dimension<bool>", vec![Dimension::<bool>::Literal(false)]);
+    report.check_bytes(
         "Dimension<Angle, ParamRef>",
         vec![
             Dimension::<Angle, ParamRef>::Literal(angle(0.5)),
             Dimension::Parameter(ParamRef::Process(id("process-parameter", 1))),
         ],
     );
-    report.check(
+    report.check_bytes(
         "Dimension<Hand>",
         vec![Dimension::<Hand>::Literal(Hand::Left)],
     );
-    report.check(
+    report.check_bytes(
         "Dimension<NonBlankString>",
         vec![Dimension::<NonBlankString>::Literal(text("M6"))],
     );
-    report.check("Dimension<u32>", vec![Dimension::<u32>::Literal(4)]);
-    report.check(
+    report.check_bytes("Dimension<u32>", vec![Dimension::<u32>::Literal(4)]);
+    report.check_bytes(
         "Dimension<FiniteReal>",
         vec![Dimension::<FiniteReal>::Literal(real(-0.5))],
     );
-    report.check(
+    report.check_bytes(
         "UnitSystem",
         vec![
             UnitSystem {
@@ -429,9 +411,9 @@ fn every_design_type_round_trips() {
             },
         ],
     );
-    report.check("NativeOption", native_options());
-    report.check("Hand", vec![Hand::Right, Hand::Left]);
-    report.check(
+    report.check_bytes("NativeOption", native_options());
+    report.check_bytes("Hand", vec![Hand::Right, Hand::Left]);
+    report.check_bytes(
         "LoopNesting",
         vec![
             LoopNesting::Alternate,
@@ -440,7 +422,7 @@ fn every_design_type_round_trips() {
             LoopNesting::EveryLevel,
         ],
     );
-    report.check(
+    report.check_bytes(
         "SolidOutput",
         vec![
             SolidOutput {
@@ -455,16 +437,16 @@ fn every_design_type_round_trips() {
     );
     let mut forms = vec![BodyForm::Solid, BodyForm::Sheet];
     forms.extend(thin_walls().into_iter().map(BodyForm::Thin));
-    report.check("BodyForm", forms);
-    report.check("ThinWall", thin_walls());
-    report.check(
+    report.check_bytes("BodyForm", forms);
+    report.check_bytes("ThinWall", thin_walls());
+    report.check_bytes(
         "CornerRound",
         vec![
             CornerRound::Sharp,
             CornerRound::Round(Dimension::Literal(positive_length(0.1))),
         ],
     );
-    report.check(
+    report.check_bytes(
         "Thickness",
         vec![
             Thickness::OneSide {
@@ -479,7 +461,7 @@ fn every_design_type_round_trips() {
             Thickness::Native(text("creo:both")),
         ],
     );
-    report.check(
+    report.check_bytes(
         "WallSide",
         vec![
             WallSide::Inside,
@@ -489,15 +471,15 @@ fn every_design_type_round_trips() {
             WallSide::Native(text("nx:centered")),
         ],
     );
-    report.check(
+    report.check_bytes(
         "ThinEnds",
         vec![
             ThinEnds::Capped(Dimension::Literal(positive_length(1.0))),
             ThinEnds::Merged,
         ],
     );
-    report.check("Boolean", booleans());
-    report.check(
+    report.check_bytes("Boolean", booleans());
+    report.check_bytes(
         "BooleanOp",
         vec![
             BooleanOp::Join,
@@ -509,11 +491,11 @@ fn every_design_type_round_trips() {
             BooleanOp::Native(text("catia:remove_lump")),
         ],
     );
-    report.check(
+    report.check_bytes(
         "Targets",
         vec![Targets::All, Targets::Selected(selections().remove(0))],
     );
-    report.check(
+    report.check_bytes(
         "SheetOutput",
         vec![
             SheetOutput {
@@ -526,7 +508,7 @@ fn every_design_type_round_trips() {
             },
         ],
     );
-    report.check(
+    report.check_bytes(
         "Solidify",
         vec![
             Solidify::Sheet,
@@ -534,11 +516,11 @@ fn every_design_type_round_trips() {
             Solidify::CapPlanarOpenings,
         ],
     );
-    report.check(
+    report.check_bytes(
         "SymmetricMeasure",
         vec![SymmetricMeasure::PerSide, SymmetricMeasure::Total],
     );
-    report.check(
+    report.check_bytes(
         "LimitOffset",
         vec![
             LimitOffset::Distance(Dimension::Literal(length(1.0))),
@@ -546,12 +528,12 @@ fn every_design_type_round_trips() {
             LimitOffset::Angle(Dimension::Literal(angle(0.2))),
         ],
     );
-    report.check("SectionCondition", section_conditions());
-    report.check(
+    report.check_bytes("SectionCondition", section_conditions());
+    report.check_bytes(
         "Support",
         vec![Support::Faces(selections().remove(0)), Support::Computed],
     );
-    report.check(
+    report.check_bytes(
         "ProjectionDirection",
         vec![
             ProjectionDirection::SurfaceNormal,
@@ -560,26 +542,26 @@ fn every_design_type_round_trips() {
             ProjectionDirection::Native(text("nx:vector")),
         ],
     );
-    report.check("SketchRegion", vec![fixtures::sketch_region()]);
-    report.check("BoundaryUse", fixtures::sketch_region().outer);
-    report.check("Fragment", vec![Fragment::of(2, 5)]);
-    report.check("InstanceIndex", vec![InstanceIndex(vec![0, 3, -1])]);
-    report.check("StateRef", fixtures::state_refs());
-    report.check(
+    report.check_bytes("SketchRegion", vec![fixtures::sketch_region()]);
+    report.check_bytes("BoundaryUse", fixtures::sketch_region().outer);
+    report.check_bytes("Fragment", vec![Fragment::of(2, 5)]);
+    report.check_bytes("InstanceIndex", vec![InstanceIndex(vec![0, 3, -1])]);
+    report.check_bytes("StateRef", fixtures::state_refs());
+    report.check_bytes(
         "OccurrencePath through",
         vec![ParameterRef {
             target: RefTarget::Parameter(id("parameter", 1)),
             through: Some(OccurrencePath(Vec::new())),
         }],
     );
-    report.check(
+    report.check_bytes(
         "NativeName integers",
         vec![NativeName {
             codec: crate::codec_id!("creo"),
             value: NativeNameValue::Integers(Vec::new()),
         }],
     );
-    report.check("ContainerId", vec![container(1)]);
-    report.check("FeatureId", vec![feature(1)]);
-    assert!(report.failures.is_empty(), "{:#?}", report.failures);
+    report.check_bytes("ContainerId", vec![container(1)]);
+    report.check_bytes("FeatureId", vec![feature(1)]);
+    report.finish();
 }

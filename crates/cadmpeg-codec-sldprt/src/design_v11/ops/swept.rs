@@ -7,16 +7,17 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::swept::{
     Guide, Loft, LoftShape, Rib, Section, SectionForm, SectionShape, SpineLimits, Sweep,
-    SweepControls, SweepSection,
+    SweepControls, SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOptions, ProfileRef, SolidOutput, Targets, Thickness,
+    ThinWall, WallSide,
 };
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Picks, Selection,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
 
 use super::super::profile_check::{Difference, Unchecked};
 use super::super::swept::profile;
@@ -67,11 +68,49 @@ impl Reader<'_> {
         class.contains("Thin_c") || matches_alnum_ascii(&self.record.kind, b"cutextrudethin")
     }
 
+    /// The wall of a thin feature, by the wall type of its object and its
+    /// thickness dimension. A wall on one side lies outside a closed profile
+    /// (type `0`) or inside it (type `1`); the side of an open profile is that
+    /// of the source.
+    fn wall(&mut self) -> Option<ThinWall> {
+        let kind = self.context.read.thin_wall(self.record)?;
+        let class = self.record.input_class.as_deref().unwrap_or_default();
+        let number = if class.contains("Rev") { "D3" } else { "D5" };
+        let name = ["Thickness", number]
+            .into_iter()
+            .find(|name| self.record.parameters.contains_key(*name))?;
+        let sketch = self.profile_sketch();
+        let closed = sketch
+            .and_then(|sketch| self.context.stored.get(&sketch))
+            .is_some_and(|stored| !stored.loops.is_empty());
+        let side = match (kind, closed) {
+            (0, true) => WallSide::Outside,
+            (1, true) => WallSide::Inside,
+            (0, false) => WallSide::Native(cadmpeg_core::nonblank_literal!("sldprt:one_direction")),
+            (1, false) => WallSide::Native(cadmpeg_core::nonblank_literal!(
+                "sldprt:one_direction_reverse"
+            )),
+            (2, _) => {
+                let value = self.named_size(name, &LENGTH, PositiveLength::new)?;
+                return Some(ThinWall::new(Thickness::Symmetric(value)));
+            }
+            _ => return None,
+        };
+        let value = self.named_size(name, &LENGTH, PositiveLength::new)?;
+        Some(ThinWall::new(Thickness::OneSide {
+            value: Some(value),
+            side: Some(side),
+        }))
+    }
+
     /// The form of a result that is a `sheet` or a solid.
     pub(super) fn form(&mut self, sheet: bool) -> Option<BodyForm> {
         if self.thin() {
-            self.unread("the wall of a thin feature");
-            return None;
+            let wall = self.wall();
+            if wall.is_none() {
+                self.unread("the wall of a thin feature");
+            }
+            return wall.map(BodyForm::Thin);
         }
         Some(if sheet {
             BodyForm::Sheet
@@ -241,6 +280,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
             )
         }
     };
+    let path_record = path;
     let path = path.and_then(|path| {
         use crate::design_read::SweepPath;
         match context.sweep_paths.get(&reader.record.id) {
@@ -324,7 +364,18 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
             }),
     }
     .unwrap_or_else(|| reader.unread_picks("the path of a sweep"));
-    reader.unread("the orientation and the twist of a sweep");
+    let helix = walked_path
+        .or_else(|| context.read.record_of_id(path_record?))
+        .filter(|record| classify(record) == Some(FeatureClass::Helix));
+    let orientation = helix
+        .filter(|record| super::sweep_witness::follows_helix(&reader, record))
+        .map(|_| SweepOrientation::FollowPath);
+    if orientation.is_some() {
+        reader.inferred("definition.operation.value.controls.orientation");
+        reader.inferred("definition.operation.value.controls.twist");
+    } else {
+        reader.unread("the orientation and the twist of a sweep");
+    }
     if reader.record.input_class.is_some() {
         reader.out.sweep_options.push(reader.feature.id.clone());
     }
@@ -341,12 +392,17 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         reader.out.sweep_merges.push(feature);
         reader.inferred(BOOLEAN_FIELD);
     }
+    // A section whose lines keep together about the axis has no twist.
+    let twist = orientation
+        .as_ref()
+        .and_then(|_| Angle::new(0.0))
+        .map(|angle| Twist::Angle(Dimension::Literal(angle)));
     FeatureOperation::Sweep(Box::new(Sweep {
         section,
         path,
         controls: SweepControls {
-            orientation: None,
-            twist: None,
+            orientation,
+            twist,
             scaling: None,
         },
         guides: Vec::new(),

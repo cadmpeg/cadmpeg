@@ -56,7 +56,6 @@ mod tests;
 
 pub use symmetric::SymmetricStartPolicy;
 
-use crate::design::container::Container;
 use crate::design::dimension::ParameterRef;
 use crate::design::expr::Node;
 use crate::design::feature::FeatureDefinition;
@@ -78,6 +77,7 @@ pub(crate) use eval::{check_types, kind_type, unit_factor, ExpressionSite, Type}
 pub use history::query::{DependencyEdge, DependencyImpact, DesignDependencies, HistoryEntry};
 pub(crate) use history::ContainerOrder;
 pub use history::{DependencyEdgeKind, DependencyNode};
+pub use states::ExtentIndex;
 
 /// Whether a decoded parameter expression type-checks against its declared
 /// kind (§5.13). Each reference must have a known neutral kind. No cache is
@@ -531,15 +531,6 @@ impl Editor<'_> {
         configuration: &ConfigurationId,
     ) -> Result<(), EditError> {
         self.apply(|document| document.set_active_configuration(scope, configuration))
-    }
-}
-
-fn container_members(container: &Container) -> Vec<&Member> {
-    match container {
-        Container::Ordered { members, .. } => members.iter().collect(),
-        Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
-            members.iter().collect()
-        }
     }
 }
 

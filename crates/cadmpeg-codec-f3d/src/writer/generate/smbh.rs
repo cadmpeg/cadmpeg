@@ -2242,12 +2242,9 @@ mod tests {
         use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
         use cadmpeg_ir::topology::Sense;
 
-        let decoded = crate::F3dCodec
-            .decode(
-                &mut Cursor::new(f3d_with_smbh(&synthetic_geometry_smbh())),
-                &DecodeOptions::default(),
-            )
-            .expect("source geometry is admitted");
+        let decoded = crate::test_support::native_fixture::decode_full(&f3d_with_smbh(
+            &synthetic_geometry_smbh(),
+        ));
         let (mut target, _, _) = decoded.into_parts();
         target.source = None;
         let face = target.geometry.faces[0].id.clone();

@@ -1,7 +1,7 @@
 use super::feature_bytes;
-use crate::carchive::reader::{Ptr, Reader, Res, Stop, V};
+use crate::carchive::reader::{Ptr, Res, Stop, V};
 use crate::test_support::carchive::AFTER_NAMED_OBJECT;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::{read_with, read_with_classes};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -29,12 +29,10 @@ fn read_object(bytes: &[u8], version: u32, class: &str) -> (Res<Ptr>, usize) {
         (3, Arc::<str>::from("moUiBend_c")),
         (4, Arc::<str>::from("moThing")),
     ]);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 10, Some(version));
-    let result = reader.ptr(Some(&[class]));
-    (result, reader.p)
+    read_with_classes(bytes, known, 10, Some(version), |reader| {
+        let result = reader.ptr(Some(&[class]));
+        (result, reader.p)
+    })
 }
 
 /// A bend's trailer with `word` at +64 and `reference` at +122.
@@ -259,13 +257,11 @@ fn trailer_after_zeros(zeros: usize) -> Vec<u8> {
 
 /// The end that a bend under `parent` takes at the start of `bytes`.
 fn conversion_end(bytes: &[u8], parent: &str) -> Option<usize> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(18000));
-    reader.open.push((parent.into(), 0));
-    reader.open.push(("moOneBend_c".into(), 0));
-    super::super::conversion_bend_end(&reader)
+    read_with(bytes, Some(18000), |reader| {
+        reader.open.push((parent.into(), 0));
+        reader.open.push(("moOneBend_c".into(), 0));
+        super::super::conversion_bend_end(reader)
+    })
 }
 
 #[test]

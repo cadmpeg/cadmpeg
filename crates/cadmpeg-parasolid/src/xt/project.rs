@@ -1782,6 +1782,16 @@ pub(crate) fn emit_topology(
         face_surfaces_by_xmt.insert(node.xmt(), surface_ref);
         faces.insert(node.xmt(), id);
     }
+    if faces.is_empty() {
+        let stated = graph.stated_face_count();
+        if stated > 0 {
+            projection_issues.push(XtProjectIssue::FacesNotEmitted {
+                stream: stream_index,
+                faces: stated,
+                refusal: graph.shell_refusal(),
+            });
+        }
+    }
     leave_out_unresolved_boundaries(
         &mut left_out,
         (graph, &left_out_id),
@@ -3599,7 +3609,7 @@ impl CurvePointCache {
 /// A `TRIMMED_CURVE` applies its sense after that of its basis curve, so each
 /// `-` in the chain of basis curves reverses the direction once
 /// (`parasolid.md` §6.4).
-fn curve_sense(
+pub(crate) fn curve_sense(
     graph: &Graph,
     reversed_curves: &BTreeSet<u32>,
     mut xmt: u32,

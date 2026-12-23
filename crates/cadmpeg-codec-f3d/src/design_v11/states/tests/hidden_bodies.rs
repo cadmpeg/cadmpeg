@@ -4,38 +4,34 @@
 
 use cadmpeg_ir::design::evaluation::StateContent;
 
-use super::super::{evaluation_id, unheld};
+use super::super::{evaluation_id, omitted, unheld, unresolved_consumers};
 use super::*;
 
-#[test]
-fn a_body_of_the_head_that_no_body_map_pair_names_is_in_each_state_that_holds_it() {
-    let design = design(&["a", "b", "c", "d"], "d", vec![body("1", None)]);
-    let in_y = |at| points(vec![point("y", at)]);
-    let with = |bodies: &[&str]| Topology {
-        bodies: bodies.iter().map(|name| body(name, None)).collect(),
+fn with_bodies(names: &[&str]) -> Topology {
+    Topology {
+        bodies: names.iter().map(|name| body(name, None)).collect(),
         ..Topology::default()
-    };
-    let mut x = read(
-        2,
-        with(&["1"]),
-        vec![
-            (want(2, &[]), Ok(records(with(&["1", "hidden"])))),
-            (want(1, &[]), Ok(records(with(&["1"])))),
-        ],
-    );
-    x.read.head_unnamed = BTreeSet::from([body("hidden", None).id]);
-    let outcome = run(
-        &design,
-        vec![
-            bound(0, 1, None),
-            bound(0, 2, Some(1)),
-            bound(1, 1, None),
-            bound(1, 2, Some(1)),
-        ],
+    }
+}
+
+/// [`run`] of the history `BREP.x`, which stores `x_states` and reads `x`,
+/// beside the history `BREP.y`, whose states 1 and 2 hold the point `y` at the
+/// place of their state id. The items consume `x_consumed` of `BREP.x`.
+fn run_beside_y(
+    design: &Design,
+    kinds: Vec<Kind>,
+    x_states: &'static [i64],
+    x: Result<HistoryRead, String>,
+    x_consumed: Consumed,
+) -> Outcome {
+    let in_y = |at| points(vec![point("y", at)]);
+    run(
+        design,
+        kinds,
         &[
             Stored {
                 name: "BREP.x",
-                states: &[1, 2],
+                states: x_states,
             },
             Stored {
                 name: "BREP.y",
@@ -43,23 +39,43 @@ fn a_body_of_the_head_that_no_body_map_pair_names_is_in_each_state_that_holds_it
             },
         ],
         &[
-            Ok(x),
+            x,
             Ok(read(
                 2,
                 in_y(2.0),
                 vec![(want(1, &[]), Ok(records(in_y(1.0))))],
             )),
         ],
-        &[Consumed::default(), Consumed::default()],
+        &[x_consumed, Consumed::default()],
         &no_fidelity(),
+    )
+}
+
+#[test]
+fn a_body_of_the_head_that_no_body_map_pair_names_is_in_each_state_that_holds_it() {
+    let design = design(&["a", "b", "c", "d"], "d", vec![body("1", None)]);
+    let mut x = read(
+        2,
+        with_bodies(&["1"]),
+        vec![
+            (want(2, &[]), Ok(records(with_bodies(&["1", "hidden"])))),
+            (want(1, &[]), Ok(records(with_bodies(&["1"])))),
+        ],
     );
-    let [c, b, a] = outcome.evaluations.as_slice() else {
-        panic!("three evaluations: {:#?}", outcome.evaluations);
-    };
-    assert_eq!(
-        [&c.of, &b.of, &a.of],
-        [&after("c"), &after("b"), &after("a")]
+    x.read.head_unnamed = BTreeSet::from([body("hidden", None).id]);
+    let outcome = run_beside_y(
+        &design,
+        vec![
+            bound(0, 1, None),
+            bound(0, 2, Some(1)),
+            bound(1, 1, None),
+            bound(1, 2, Some(1)),
+        ],
+        &[1, 2],
+        Ok(x),
+        Consumed::default(),
     );
+    let [c, b, a] = evaluations_after(&outcome, ["c", "b", "a"]);
     assert_eq!(content(c).1.records.bodies, [body("hidden", None)]);
     assert!(content(b).1.records.bodies.is_empty());
     assert!(!content(b)
@@ -240,10 +256,193 @@ fn a_hidden_body_that_no_stated_state_holds_charges_a_loss() {
     );
 }
 
+/// The Design stream of the body map of [`consumed_pair`].
+const PAIR_STREAM: &str = "f3d:Design/BulkStream.dat";
+
+/// The scope records `consumers` select the body of a history-only pair, and
+/// the timeline holds the records 10 and 11. A body without a known owner is
+/// in no state.
+#[test]
+fn a_consumed_body_whose_scopes_no_item_owns_stays_in_the_states_and_charges_a_loss() {
+    const REMOVAL: u64 = 40;
+    let mut design = design(&["a", "b"], "b", vec![body("1", None)]);
+    for (stream, _) in design.scope.items.values_mut() {
+        PAIR_STREAM.clone_into(stream);
+    }
+    let evaluation = |bodies: Vec<Body>| Evaluation {
+        id: evaluation_id(STREAM, 10).expect("an evaluation id"),
+        scope: design.scope.definition.clone(),
+        configuration: None,
+        of: after("a"),
+        status: EvaluationStatus::Current,
+        content: Some(StateContent {
+            base: StateBase::Current(design.scope.at.clone()),
+            delta: StateDelta {
+                records: Topology {
+                    bodies,
+                    ..Topology::default()
+                },
+                ..StateDelta::default()
+            },
+        }),
+        native_ref: None,
+    };
+    let stating = [evaluation(vec![body("hidden", None)])];
+    let silent = [evaluation(Vec::new())];
+    for (consumers, owned, evaluations, placed, unlisted_scope, charged) in [
+        (&[REMOVAL][..], true, &stating, Some(None), true, true),
+        (&[REMOVAL][..], true, &silent, Some(None), true, false),
+        (&[REMOVAL][..], false, &silent, None, true, false),
+        (
+            &[11, REMOVAL][..],
+            true,
+            &stating,
+            Some(Some(1)),
+            true,
+            false,
+        ),
+        (&[11][..], true, &stating, Some(Some(1)), false, false),
+        (&[][..], true, &stating, Some(None), false, false),
+    ] {
+        let consumed = consumed_pair(&design, consumers, owned);
+        assert_eq!(consumed.placed.get(&7).copied(), placed, "{consumers:?}");
+        assert_eq!(consumed.unlisted_scope, unlisted_scope, "{consumers:?}");
+        let mut head = read(2, Topology::default(), Vec::new());
+        head.read.head_consumed = BTreeMap::from([(7, body("hidden", None).id)]);
+        let owner = owned.then_some(&design.scope.definition);
+        let omissions = omitted(
+            &design.scope.definition,
+            "BREP.x",
+            &consumed,
+            &head.read,
+            owner,
+        );
+        assert_eq!(omissions.is_empty(), owned, "{omissions:#?}");
+        let losses = unresolved_consumers(
+            &design.scope.definition,
+            "BREP.x",
+            &consumed,
+            &head.read,
+            evaluations,
+        );
+        assert_eq!(losses.len(), usize::from(charged), "{consumers:?}");
+        for loss in losses {
+            assert_eq!(
+                loss.code,
+                F3dLossCode::HistoryStateBodyConsumerUnresolved.kind()
+            );
+            assert_eq!(
+                loss.message,
+                format!(
+                    "scope {}: the states after its timeline items keep the bodies f3d:brep:entity#hidden whose removal has no one known timeline item: the head of BREP.x holds them, and the consuming scopes record 40 of f3d:Design/BulkStream.dat select them.",
+                    design.scope.definition
+                )
+            );
+        }
+    }
+    let scopes = BTreeSet::from([
+        (PAIR_STREAM.to_owned(), REMOVAL),
+        (PAIR_STREAM.to_owned(), 41),
+    ]);
+    let consumed = Consumed {
+        placed: BTreeMap::from([(7, None), (8, None)]),
+        scopes: BTreeMap::from([(7, scopes.clone()), (8, scopes)]),
+        ..Consumed::default()
+    };
+    let mut head = read(2, Topology::default(), Vec::new());
+    head.read.head_consumed =
+        BTreeMap::from([(7, body("hidden", None).id), (8, body("other", None).id)]);
+    let losses = unresolved_consumers(
+        &design.scope.definition,
+        "BREP.x",
+        &consumed,
+        &head.read,
+        &[evaluation(vec![body("hidden", None), body("other", None)])],
+    );
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}");
+    };
+    assert_eq!(
+        loss.message,
+        format!(
+            "scope {}: the states after its timeline items keep the bodies f3d:brep:entity#hidden, f3d:brep:entity#other whose removal has no one known timeline item: the head of BREP.x holds them, and the consuming scopes record 40 of f3d:Design/BulkStream.dat, record 41 of f3d:Design/BulkStream.dat select them.",
+            design.scope.definition
+        )
+    );
+}
+
+/// The consumed bodies of the one history of `design`, whose body map has one
+/// history-only pair of key 7 that `consumers` select. The current bodies of
+/// the history have one owner where `owned`.
+fn consumed_pair(design: &Design, consumers: &[u64], owned: bool) -> Consumed {
+    let mut wire = cadmpeg_core::json!({
+        "id": format!("{PAIR_STREAM}:design-body-binding#100"),
+        "stream": PAIR_STREAM.strip_prefix("f3d:").expect("an F3D stream"),
+        "pair_count": 1,
+        "pair_ordinal": 0,
+        "asm_body_key": 7,
+        "asm_body_key_offset": 100,
+        "entity_suffix": 50,
+        "entity_suffix_offset": 108,
+        "blob_name": "BREP.x",
+        "blob_name_offset": 132,
+        "history_only": true,
+    });
+    if !consumers.is_empty() {
+        wire["consumers"] = cadmpeg_core::json!(consumers);
+    }
+    let bindings = [cadmpeg_core::serde_erase::json::from_value::<
+        crate::records::bodies::DesignBodyBinding,
+    >(wire)
+    .expect("a wire-valid history-only pair")];
+    let current = design
+        .ir
+        .resolved_current_state(&design.scope.definition, &design.scope.at)
+        .expect("the current state");
+    let histories = histories(&[Stored {
+        name: "BREP.x",
+        states: &[1, 2],
+    }]);
+    let fidelity = no_fidelity();
+    let tails = Tails::new();
+    let pairs = std::collections::HashMap::new();
+    let shared_ids = crate::design_v11::states::SharedDocumentIds::new(
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+    );
+    let mut losses = Vec::new();
+    let mut head_consumed = BTreeMap::new();
+    crate::test_support::with_decode_context(|ctx| {
+        let reader = Reader {
+            workers: 1,
+            projected_ends: 0,
+            ctx,
+            ir: &design.ir,
+            fidelity: &fidelity,
+            scope: &design.scope,
+            tails: &tails,
+            pairs: &pairs,
+            bindings: &bindings,
+            body_states: &BTreeSet::new(),
+            shared_ids: &shared_ids,
+            digests: crate::design_v11::states::DigestCache::default(),
+            losses: &mut losses,
+            head_consumed: &mut head_consumed,
+        };
+        reader
+            .consumed(
+                &histories,
+                &[owned.then(|| design.scope.definition.clone())],
+                &current,
+            )
+            .into_iter()
+            .next()
+            .expect("one history")
+    })
+}
+
 #[test]
 fn an_unread_plain_head_state_leaves_an_earlier_state_and_charges_a_loss_for_its_unnamed_bodies() {
     let design = design(&["a", "b", "c", "d"], "d", vec![body("1", None)]);
-    let in_y = |at| points(vec![point("y", at)]);
     let x = || {
         let mut x = read(
             2,
@@ -262,7 +461,7 @@ fn an_unread_plain_head_state_leaves_an_earlier_state_and_charges_a_loss_for_its
         x.read.head_unnamed = BTreeSet::from([body("hidden", None).id]);
         x
     };
-    let outcome = run(
+    let outcome = run_beside_y(
         &design,
         vec![
             bound(0, 1, None),
@@ -270,34 +469,11 @@ fn an_unread_plain_head_state_leaves_an_earlier_state_and_charges_a_loss_for_its
             bound(1, 1, None),
             bound(1, 2, Some(1)),
         ],
-        &[
-            Stored {
-                name: "BREP.x",
-                states: &[1, 2],
-            },
-            Stored {
-                name: "BREP.y",
-                states: &[1, 2],
-            },
-        ],
-        &[
-            Ok(x()),
-            Ok(read(
-                2,
-                in_y(2.0),
-                vec![(want(1, &[]), Ok(records(in_y(1.0))))],
-            )),
-        ],
-        &[Consumed::default(), Consumed::default()],
-        &no_fidelity(),
+        &[1, 2],
+        Ok(x()),
+        Consumed::default(),
     );
-    let [c, b, a] = outcome.evaluations.as_slice() else {
-        panic!("three evaluations: {:#?}", outcome.evaluations);
-    };
-    assert_eq!(
-        [&c.of, &b.of, &a.of],
-        [&after("c"), &after("b"), &after("a")]
-    );
+    let [c, _, a] = evaluations_after(&outcome, ["c", "b", "a"]);
     assert!(content(c).1.records.bodies.is_empty());
     assert!(content(a)
         .1
@@ -321,12 +497,43 @@ fn an_unread_plain_head_state_leaves_an_earlier_state_and_charges_a_loss_for_its
     );
 }
 
+/// The result of `read` on a reader of `design` with `workers` workers, which
+/// has no tail, pair, binding or body state and adds its losses to `losses`.
+fn with_reader<T>(
+    ctx: &DecodeContext<'_>,
+    design: &Design,
+    workers: usize,
+    losses: &mut Vec<LossNote>,
+    read: impl FnOnce(&Reader<'_, '_>) -> T,
+) -> T {
+    let shared_ids = crate::design_v11::states::SharedDocumentIds::new(
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+    );
+    read(&Reader {
+        workers,
+        projected_ends: 0,
+        ctx,
+        ir: &design.ir,
+        fidelity: &no_fidelity(),
+        scope: &design.scope,
+        tails: &Tails::new(),
+        pairs: &std::collections::HashMap::new(),
+        bindings: &[],
+        body_states: &BTreeSet::new(),
+        shared_ids: &shared_ids,
+        digests: crate::design_v11::states::DigestCache::default(),
+        losses,
+        head_consumed: &mut BTreeMap::new(),
+    })
+}
+
 /// The reads of the history `stored`, whose current bodies are `held`,
 /// where each of two items wants its head state.
 fn head_reads(
     design: &Design,
     stored: &Stored,
     held: BTreeSet<BodyId>,
+    consumed: Consumed,
 ) -> Vec<Result<Walk, String>> {
     let arena = DecodeArena::new();
     let (ctx, _) =
@@ -337,40 +544,19 @@ fn head_reads(
         .ir
         .resolved_current_state(&design.scope.definition, &design.scope.at)
         .expect("the current state");
-    let tails = Tails::new();
-    let pairs = std::collections::HashMap::new();
-    let mut losses = Vec::new();
-    let mut head_consumed = BTreeMap::new();
-    let shared_ids = crate::design_v11::states::SharedDocumentIds::new(
-        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-    );
-    let reader = Reader {
-        workers: 4,
-        projected_ends: 0,
-        ctx: &ctx,
-        ir: &design.ir,
-        fidelity: &no_fidelity(),
-        scope: &design.scope,
-        tails: &tails,
-        pairs: &pairs,
-        bindings: &[],
-        body_states: &BTreeSet::new(),
-        shared_ids: &shared_ids,
-        digests: crate::design_v11::states::DigestCache::default(),
-        losses: &mut losses,
-        head_consumed: &mut head_consumed,
-    };
     let head = heads[0].map(|state| want(state, &[]));
-    reader
-        .reads(
-            &histories,
-            &[held],
-            &heads,
-            &[Consumed::default()],
-            &[vec![head.clone()], vec![head]],
-            &current,
-        )
-        .expect("no ceiling")
+    with_reader(&ctx, design, 4, &mut Vec::new(), |reader| {
+        reader
+            .reads(
+                &histories,
+                &[held],
+                &heads,
+                &[consumed],
+                &[vec![head.clone()], vec![head]],
+                &current,
+            )
+            .expect("no ceiling")
+    })
 }
 
 #[test]
@@ -380,7 +566,12 @@ fn a_history_whose_items_all_want_its_head_is_read_where_its_current_bodies_have
         name: "BREP.x",
         states: &[1],
     };
-    let reads = head_reads(&design, &stored, design.scope.bodies.clone());
+    let reads = head_reads(
+        &design,
+        &stored,
+        design.scope.bodies.clone(),
+        Consumed::default(),
+    );
     let [owned] = reads.as_slice() else {
         panic!("one read");
     };
@@ -388,7 +579,7 @@ fn a_history_whose_items_all_want_its_head_is_read_where_its_current_bodies_have
         owned.as_ref().err().map(String::as_str),
         Some("the blob has no ASM header")
     );
-    let reads = head_reads(&design, &stored, BTreeSet::new());
+    let reads = head_reads(&design, &stored, BTreeSet::new(), Consumed::default());
     let [unowned] = reads.as_slice() else {
         panic!("one read");
     };
@@ -398,48 +589,49 @@ fn a_history_whose_items_all_want_its_head_is_read_where_its_current_bodies_have
     );
 }
 
+/// The head is read for the hidden bodies that no body-map pair names, also
+/// where a timeline item owns the scope that selects the consumed body.
+#[test]
+fn a_history_with_a_body_that_an_unlisted_scope_selects_is_read() {
+    let design = design(&["a", "b", "c"], "c", vec![body("1", None)]);
+    let stored = Stored {
+        name: "BREP.x",
+        states: &[1],
+    };
+    for (unlisted_scope, reason) in [
+        (false, "its states are not read"),
+        (true, "the blob has no ASM header"),
+    ] {
+        let consumed = Consumed {
+            placed: BTreeMap::from([(7, Some(0))]),
+            unlisted_scope,
+            ..Consumed::default()
+        };
+        let reads = head_reads(&design, &stored, BTreeSet::new(), consumed);
+        let [read] = reads.as_slice() else {
+            panic!("one read");
+        };
+        assert_eq!(read.as_ref().err().map(String::as_str), Some(reason));
+    }
+}
+
 #[test]
 fn a_hidden_body_of_a_history_whose_items_all_want_its_head_is_in_each_state() {
     let design = design(&["a", "b", "c"], "c", vec![body("1", None)]);
-    let in_y = |at| points(vec![point("y", at)]);
-    let with = |bodies: &[&str]| Topology {
-        bodies: bodies.iter().map(|name| body(name, None)).collect(),
-        ..Topology::default()
-    };
     let mut x = read(
         1,
-        with(&["1"]),
-        vec![(want(1, &[]), Ok(records(with(&["1", "hidden"]))))],
+        with_bodies(&["1"]),
+        vec![(want(1, &[]), Ok(records(with_bodies(&["1", "hidden"]))))],
     );
     x.read.head_unnamed = BTreeSet::from([body("hidden", None).id]);
-    let outcome = run(
+    let outcome = run_beside_y(
         &design,
         vec![bound(0, 1, None), bound(1, 1, None), bound(1, 2, Some(1))],
-        &[
-            Stored {
-                name: "BREP.x",
-                states: &[1],
-            },
-            Stored {
-                name: "BREP.y",
-                states: &[1, 2],
-            },
-        ],
-        &[
-            Ok(x),
-            Ok(read(
-                2,
-                in_y(2.0),
-                vec![(want(1, &[]), Ok(records(in_y(1.0))))],
-            )),
-        ],
-        &[Consumed::default(), Consumed::default()],
-        &no_fidelity(),
+        &[1],
+        Ok(x),
+        Consumed::default(),
     );
-    let [b, a] = outcome.evaluations.as_slice() else {
-        panic!("two evaluations: {:#?}", outcome.evaluations);
-    };
-    assert_eq!([&b.of, &a.of], [&after("b"), &after("a")]);
+    let [b, a] = evaluations_after(&outcome, ["b", "a"]);
     assert_eq!(content(b).1.records.bodies, [body("hidden", None)]);
     assert!(!content(a)
         .1
@@ -460,40 +652,19 @@ fn a_hidden_body_of_a_history_whose_items_all_want_its_head_is_in_each_state() {
 #[test]
 fn a_history_with_an_unconsumed_body_whose_read_fails_leaves_the_other_states() {
     let design = design(&["a", "b", "c"], "c", vec![body("1", None)]);
-    let in_y = |at| points(vec![point("y", at)]);
     let consumed = Consumed {
         placed: BTreeMap::from([(7, None)]),
         owners: BTreeMap::from([(7, (design.scope.definition.clone(), Rule::Assumed))]),
         ..Consumed::default()
     };
-    let outcome = run(
+    let outcome = run_beside_y(
         &design,
         vec![bound(0, 1, None), bound(1, 1, None), bound(1, 2, Some(1))],
-        &[
-            Stored {
-                name: "BREP.x",
-                states: &[1],
-            },
-            Stored {
-                name: "BREP.y",
-                states: &[1, 2],
-            },
-        ],
-        &[
-            Err("its head is not read (a test)".to_owned()),
-            Ok(read(
-                2,
-                in_y(2.0),
-                vec![(want(1, &[]), Ok(records(in_y(1.0))))],
-            )),
-        ],
-        &[consumed, Consumed::default()],
-        &no_fidelity(),
+        &[1],
+        Err("its head is not read (a test)".to_owned()),
+        consumed,
     );
-    let [b, a] = outcome.evaluations.as_slice() else {
-        panic!("two evaluations: {:#?}", outcome.evaluations);
-    };
-    assert_eq!([&b.of, &a.of], [&after("b"), &after("a")]);
+    let [b, _] = evaluations_after(&outcome, ["b", "a"]);
     assert_eq!(content(b).1.records.points, [point("y", 1.0)]);
 }
 
@@ -535,31 +706,16 @@ fn parallel_walks_retry_the_same_history_at_the_retained_limit() {
         policy.limits.max_retained_bytes = limit;
         crate::test_support::with_decode_policy(&policy, |ctx| {
             let before = ctx.retained_allowance();
-            let shared_ids = crate::design_v11::states::SharedDocumentIds::new(
-                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            );
-            let reader = Reader {
-                workers,
-                projected_ends: 0,
-                ctx,
-                ir: &design.ir,
-                fidelity: &no_fidelity(),
-                scope: &design.scope,
-                tails: &Tails::new(),
-                pairs: &std::collections::HashMap::new(),
-                bindings: &[],
-                body_states: &BTreeSet::new(),
-                shared_ids: &shared_ids,
-                digests: crate::design_v11::states::DigestCache::default(),
-                losses: &mut Vec::new(),
-                head_consumed: &mut BTreeMap::new(),
-            };
-            let outcomes = reader
-                .reads(&histories, &held, &heads, &consumed, &wants, &current)
-                .unwrap()
-                .into_iter()
-                .map(|walk| walk.map(|w| (w.read.head, w.steps.changes.len(), w.steps.stops_at)))
-                .collect::<Vec<_>>();
+            let outcomes = with_reader(ctx, &design, workers, &mut Vec::new(), |reader| {
+                reader
+                    .reads(&histories, &held, &heads, &consumed, &wants, &current)
+                    .unwrap()
+                    .into_iter()
+                    .map(|walk| {
+                        walk.map(|w| (w.read.head, w.steps.changes.len(), w.steps.stops_at))
+                    })
+                    .collect::<Vec<_>>()
+            });
             assert_eq!(ctx.resource_refusal(), None);
             (outcomes, before - ctx.retained_allowance())
         })
@@ -614,31 +770,16 @@ fn parallel_walks_match_serial_when_reach_shrinks_mid_wave() {
     let run = |workers| {
         let policy = DecodePolicy::desktop();
         crate::test_support::with_decode_policy(&policy, |ctx| {
-            let shared_ids = crate::design_v11::states::SharedDocumentIds::new(
-                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            );
-            let reader = Reader {
-                workers,
-                projected_ends: 0,
-                ctx,
-                ir: &design.ir,
-                fidelity: &no_fidelity(),
-                scope: &design.scope,
-                tails: &Tails::new(),
-                pairs: &std::collections::HashMap::new(),
-                bindings: &[],
-                body_states: &BTreeSet::new(),
-                shared_ids: &shared_ids,
-                digests: crate::design_v11::states::DigestCache::default(),
-                losses: &mut Vec::new(),
-                head_consumed: &mut BTreeMap::new(),
-            };
-            reader
-                .reads(&histories, &held, &heads, &consumed, &wants, &current)
-                .unwrap()
-                .into_iter()
-                .map(|walk| walk.map(|w| (w.read.head, w.steps.changes.len(), w.steps.stops_at)))
-                .collect::<Vec<_>>()
+            with_reader(ctx, &design, workers, &mut Vec::new(), |reader| {
+                reader
+                    .reads(&histories, &held, &heads, &consumed, &wants, &current)
+                    .unwrap()
+                    .into_iter()
+                    .map(|walk| {
+                        walk.map(|w| (w.read.head, w.steps.changes.len(), w.steps.stops_at))
+                    })
+                    .collect::<Vec<_>>()
+            })
         })
     };
     let serial = run(1);
@@ -714,29 +855,11 @@ fn nested_worker_pool_decodes_light_histories_with_many_states_matching_serial()
         let policy = DecodePolicy::desktop();
         crate::test_support::with_decode_policy(&policy, |ctx| {
             let mut losses = Vec::new();
-            let mut head_consumed = BTreeMap::new();
-            let shared_ids = crate::design_v11::states::SharedDocumentIds::new(
-                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            );
-            let reader = Reader {
-                workers,
-                projected_ends: 0,
-                ctx,
-                ir: &design.ir,
-                fidelity: &no_fidelity(),
-                scope: &design.scope,
-                tails: &Tails::new(),
-                pairs: &std::collections::HashMap::new(),
-                bindings: &[],
-                body_states: &BTreeSet::new(),
-                shared_ids: &shared_ids,
-                digests: crate::design_v11::states::DigestCache::default(),
-                losses: &mut losses,
-                head_consumed: &mut head_consumed,
-            };
-            let walks = reader
-                .reads(&histories, &held, &heads, &consumed, &wants, &current)
-                .unwrap();
+            let walks = with_reader(ctx, &design, workers, &mut losses, |reader| {
+                reader
+                    .reads(&histories, &held, &heads, &consumed, &wants, &current)
+                    .unwrap()
+            });
             let summary: Vec<_> = walks
                 .into_iter()
                 .map(|w| w.map(|w| (w.read.head, w.steps.changes.len(), w.steps.stops_at)))

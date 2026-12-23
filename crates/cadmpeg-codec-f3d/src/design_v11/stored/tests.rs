@@ -222,6 +222,105 @@ fn a_mesh_import_contributes_the_mesh_of_each_of_its_bodies() {
 }
 
 #[test]
+fn a_mesh_import_leaves_the_mesh_of_a_later_operation_to_that_operation() {
+    let import = |changed: &[usize]| {
+        let mut document = Document::new([scope(DesignFeatureKind::BaseMeshFeature)]);
+        let mut feature = mesh_feature_fixture(
+            &format!("{STREAM}:design-mesh-feature#{SCOPE}"),
+            SCOPE,
+            &[
+                Some("f3d:model:tessellation#1"),
+                Some("f3d:model:tessellation#2"),
+            ],
+        );
+        for ordinal in changed {
+            let body = feature.body_at_mut(*ordinal).expect("mesh body");
+            body.geometry_scope_record_index = Some(SCOPE + 1);
+        }
+        document.records.design_mesh_features.push(feature);
+        document.stated()
+    };
+    let stated = import(&[1]);
+    assert!(stated.marked && stated.lost("a mesh"));
+    let FeatureOperation::Stored { tessellations, .. } = &stated.operation else {
+        panic!("expected stored geometry")
+    };
+    assert_eq!(tessellations.len(), 1);
+    assert_eq!(tessellations[0].as_str(), "f3d:model:tessellation#1");
+    assert!(unresolved(&import(&[0, 1])));
+}
+
+/// A listed body that joins no mesh leaves the import partial.
+#[test]
+fn a_mesh_import_that_lists_an_absent_body_is_partial() {
+    let import = |absent: &[u32]| {
+        let mut document = Document::new([scope(DesignFeatureKind::BaseMeshFeature)]);
+        let feature = mesh_feature_fixture(
+            &format!("{STREAM}:design-mesh-feature#{SCOPE}"),
+            SCOPE,
+            &[Some("f3d:model:tessellation#1")],
+        );
+        let mut wire = json::to_value(&feature).unwrap();
+        if !absent.is_empty() {
+            wire["scopes"][0]["scope_absent_body_records"] = cadmpeg_core::json!(absent);
+        }
+        let feature: crate::records::mesh::DesignMeshFeature =
+            json::from_value(wire.clone()).unwrap();
+        assert_eq!(json::to_value(&feature).unwrap(), wire);
+        document.records.design_mesh_features.push(feature);
+        document.stated()
+    };
+    let partial = import(&[105]);
+    assert!(partial.marked && partial.lost("a mesh"));
+    let FeatureOperation::Stored { tessellations, .. } = &partial.operation else {
+        panic!("expected stored geometry")
+    };
+    assert_eq!(tessellations.len(), 1);
+    assert!(import(&[]).complete());
+}
+
+/// The import charges an assumption for the mesh that it states, and none for
+/// the mesh that it leaves to a later operation.
+#[test]
+fn a_mesh_import_assumes_the_state_that_an_unsettled_scope_names() {
+    let import = |changed: Option<usize>, unsettled: &[usize]| {
+        let mut document = Document::new([scope(DesignFeatureKind::BaseMeshFeature)]);
+        let mut feature = mesh_feature_fixture(
+            &format!("{STREAM}:design-mesh-feature#{SCOPE}"),
+            SCOPE,
+            &[
+                Some("f3d:model:tessellation#1"),
+                Some("f3d:model:tessellation#2"),
+            ],
+        );
+        if let Some(ordinal) = changed {
+            let body = feature.body_at_mut(ordinal).expect("mesh body");
+            body.geometry_scope_record_index = Some(SCOPE + 1);
+        }
+        for ordinal in unsettled {
+            let body = feature.body_at_mut(*ordinal).expect("mesh body");
+            body.unsettled_scope_record_index = Some(SCOPE + 2);
+        }
+        document.records.design_mesh_features.push(feature);
+        let stated = document.stated();
+        let FeatureOperation::Stored { tessellations, .. } = &stated.operation else {
+            panic!("expected stored geometry")
+        };
+        let charged = stated
+            .losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::FeatureMeshImportStateAssumed.kind())
+            .count();
+        (tessellations.len(), charged)
+    };
+    assert_eq!(import(None, &[]), (2, 0));
+    assert_eq!(import(None, &[1]), (2, 1));
+    assert_eq!(import(None, &[0, 1]), (2, 2));
+    assert_eq!(import(Some(0), &[0]), (1, 0));
+    assert_eq!(import(Some(0), &[1]), (1, 1));
+}
+
+#[test]
 fn a_form_states_its_cages_where_every_one_is_read() {
     let cage = |key: u32| SubdSurface {
         id: SubdId::mint(format!("f3d:form:subd#{key}")).unwrap(),
@@ -301,4 +400,39 @@ fn a_derived_base_snapshot_still_reports_the_omitted_source() {
     assert_eq!(contributed(&stated), Some(&[body("a")][..]));
     assert!(stated.lost("the source of the derived bodies"));
     assert!(!stated.lost("the frame"));
+}
+
+#[test]
+fn a_captured_source_pair_beside_a_current_one_reports_the_other_components() {
+    use crate::records::feature::derived_base::{
+        DesignDerivedBaseSnapshot, DesignDerivedBaseSource,
+    };
+    let located = |value| Located { value, offset: 0 };
+    let pair = |record, body, captured: bool| {
+        let mut scope = scope_at(DesignFeatureKind::native("Derived Base Feature"), record);
+        scope.derived_base_source = Some(DesignDerivedBaseSource {
+            parameter_body: located(1),
+            result_body: located(body),
+            owner_record: located(u64::from(OWNER)),
+            source_body: located(2),
+            result_repeat_offset: 0,
+            snapshot: captured.then_some(DesignDerivedBaseSnapshot { body_slot: 1 }),
+        });
+        scope
+    };
+    let stated = |scopes: &[(u32, u64, bool)]| {
+        let mut scopes = scopes
+            .iter()
+            .map(|&(record, body, captured)| pair(record, body, captured))
+            .collect::<Vec<_>>();
+        scopes[0].output_bodies = vec![body("a")];
+        bound(Document::new(scopes), &["a"], &[(7, "a")]).stated()
+    };
+    let alone = stated(&[(SCOPE, 7, true)]);
+    assert_eq!(contributed(&alone), Some(&[body("a")][..]));
+    assert!(!alone.lost("the bodies of the other components"));
+    let beside = stated(&[(SCOPE, 7, true), (SCOPE + 1, 8, false)]);
+    assert_eq!(contributed(&beside), Some(&[body("a")][..]));
+    assert!(beside.lost("the source of the derived bodies"));
+    assert!(beside.lost("the bodies of the other components"));
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ENLARGE native fields without inferred authored construction roles.
 
-use super::{format_feature_history_id, visit_feature_history_operation_records};
+use super::{format_feature_history_id, try_visit_feature_history_operation_records};
 use crate::container::Container;
 use crate::om::enlarge::{EnlargeEnvelope, PARAMETER_CLASS};
 use crate::om::reference_index::{FeatureReferenceToken, PayloadIndexToken};
@@ -103,68 +103,55 @@ pub(in crate::native) fn feature_enlarge_construction_envelopes(
     container: &Container,
 ) -> Result<Vec<FeatureEnlargeConstructionEnvelope>, CodecError> {
     let mut envelopes = Vec::new();
-    let mut failure = None;
-    visit_feature_history_operation_records(
+    try_visit_feature_history_operation_records(
         container,
         |section, section_key, entry_offset, operation_ordinal, record| {
-            if failure.is_some() {
-                return;
-            }
             let Some(field) = EnlargeEnvelope::read(record.payload_view()) else {
-                return;
+                return Ok(());
             };
-            let projected = (|| -> Result<Option<_>, CodecError> {
-                if section
-                    .types
-                    .get(usize::from(field.parameter_class_index.get()) - 1)
-                    .is_none_or(|class| class.name != PARAMETER_CLASS)
-                {
-                    return Ok(None);
-                }
-                let Some(source_offset) = entry_offset
-                    .checked_add(u64_from_index(record.payload_offset()))
-                    .filter(|offset| {
-                        offset
-                            .checked_add(u64_from_index(field.byte_len()))
-                            .is_some()
-                    })
-                else {
-                    return Ok(None);
-                };
-                let envelope = FeatureEnlargeConstructionEnvelope {
-                    id: format_feature_history_id(
-                        "enlarge-construction-envelope",
-                        section_key,
-                        operation_ordinal,
-                        None,
-                    ),
-                    operation_label: format_feature_history_id(
-                        "operation-label",
-                        section_key,
-                        operation_ordinal,
-                        None,
-                    ),
-                    field,
-                    source_offset,
-                };
-                Ok(Some(envelope))
-            })();
-            match projected {
-                Ok(Some(envelope)) => envelopes.push(envelope),
-                Ok(None) => {}
-                Err(error) => failure = Some(error),
+            if section
+                .types
+                .get(usize::from(field.parameter_class_index.get()) - 1)
+                .is_none_or(|class| class.name != PARAMETER_CLASS)
+            {
+                return Ok(());
             }
+            let Some(source_offset) = entry_offset
+                .checked_add(u64_from_index(record.payload_offset()))
+                .filter(|offset| {
+                    offset
+                        .checked_add(u64_from_index(field.byte_len()))
+                        .is_some()
+                })
+            else {
+                return Ok(());
+            };
+            envelopes.push(FeatureEnlargeConstructionEnvelope {
+                id: format_feature_history_id(
+                    "enlarge-construction-envelope",
+                    section_key,
+                    operation_ordinal,
+                    None,
+                ),
+                operation_label: format_feature_history_id(
+                    "operation-label",
+                    section_key,
+                    operation_ordinal,
+                    None,
+                ),
+                field,
+                source_offset,
+            });
+            Ok(())
         },
     )?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
     Ok(envelopes)
 }
 
 #[cfg(test)]
 mod tests {
     use super::FeatureEnlargeConstructionEnvelope;
+    use crate::test_support::test_wire::with_member;
     use cadmpeg_core::serde_erase::json;
 
     fn wire() -> serde_json::Value {
@@ -193,9 +180,12 @@ mod tests {
             ("byte_len", cadmpeg_core::json!(62)),
             ("source_offset", cadmpeg_core::json!(u64::MAX)),
         ] {
-            let mut invalid = wire.clone();
-            invalid[field] = value;
-            assert!(json::from_value::<FeatureEnlargeConstructionEnvelope>(invalid).is_err());
+            assert!(
+                json::from_value::<FeatureEnlargeConstructionEnvelope>(with_member(
+                    &wire, field, value
+                ))
+                .is_err()
+            );
         }
         let mut invalid = wire.clone();
         invalid["scalars"][0] = cadmpeg_core::json!(2.0);

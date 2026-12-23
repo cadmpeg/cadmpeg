@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{group, names, Document};
-use crate::design::decode::scopes::parameter_scope::parse_parameter_scope;
-use crate::design::test_support::indexed_record_offsets_for_test;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -32,18 +30,7 @@ fn named_delete_scope(kind: &str, label: &str) -> Vec<u8> {
     bytes.extend_from_slice(&[0; 4]);
     lp_utf16(&mut bytes, label);
     bytes.extend_from_slice(&[0; 7]);
-    bytes.extend_from_slice(&[1, 90]);
-    bytes.extend_from_slice(&1u64.to_le_bytes());
-    bytes.extend_from_slice(&[0; 2]);
-    bytes.extend_from_slice(&9u32.to_le_bytes());
-    bytes.extend_from_slice(&257u32.to_le_bytes());
-    bytes.extend_from_slice(&0.25f64.to_le_bytes());
-    bytes.extend_from_slice(&257u32.to_le_bytes());
-    bytes.extend_from_slice(&[1, 89]);
-    bytes.extend_from_slice(&1u64.to_le_bytes());
-    bytes.extend_from_slice(&[0, 1, 0, 0, 1, 88]);
-    bytes.extend_from_slice(&1u64.to_le_bytes());
-    bytes.extend_from_slice(&[0; 3]);
+    crate::design::test_support::push_named_tail_lanes(&mut bytes, [90, 89, 88], 1, 9, 257);
     bytes.extend_from_slice(&3u32.to_le_bytes());
     bytes.extend_from_slice(b"258");
     bytes.extend_from_slice(&77u32.to_le_bytes());
@@ -51,15 +38,7 @@ fn named_delete_scope(kind: &str, label: &str) -> Vec<u8> {
 }
 
 fn parsed(bytes: &[u8]) -> DesignParameterScope {
-    let mut scope = parse_parameter_scope(
-        bytes,
-        &indexed_record_offsets_for_test(bytes),
-        77,
-        &"361".to_owned().try_into().unwrap(),
-        0,
-    )
-    .unwrap()
-    .unwrap();
+    let mut scope = crate::design::test_support::parse_scope_record(bytes, 77, "361", 0).unwrap();
     scope.id = format!("{}:design-parameter-scope#77", super::STREAM);
     scope
 }

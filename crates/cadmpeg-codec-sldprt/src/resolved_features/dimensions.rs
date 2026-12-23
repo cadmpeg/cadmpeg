@@ -1,6 +1,7 @@
 //! Dimensioned sketch geometry and radial circle records.
 
 use super::grid::GridCoordinate;
+use cadmpeg_core::collections::unique_values;
 
 use super::endpoints::{
     compact_indexed_curve_record_end, marker_profile_curve_role, minor_arc_angles,
@@ -8,7 +9,7 @@ use super::endpoints::{
 use super::grid::quantize;
 use super::markers::{
     current_geometry_locus_arc_handle_point, inline_arc_coordinates, marker_native_code,
-    sketch_marker_prefix_at,
+    sketch_marker_follows, sketch_marker_prefix_at,
 };
 use super::relation_geometry::{
     declared_entity_handle_circular_marker, declared_entity_handle_has_resolved_pair,
@@ -23,7 +24,9 @@ use super::transforms::{
     marker_transforms_with_frame_fallback,
 };
 use super::typed_relations::marker_curve_endpoint_markers;
-use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_ANGLE_TOLERANCE};
+use super::{
+    LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, MINUS_TWO_QUAD, SKETCH_ANGLE_TOLERANCE,
+};
 use crate::design_read::nodes::Node;
 use crate::design_read::sketches::{
     Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
@@ -807,9 +810,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
             let Some(parameter) = relation_parameter(relation) else {
                 continue;
             };
-            let Some(crate::design_read::parameters::ParameterValue::Length(value)) =
-                parameter.value.as_ref()
-            else {
+            let Some(value) = parameter.length() else {
                 continue;
             };
             let radius = match parameter.display {
@@ -1221,15 +1222,9 @@ fn compact_radial_circle_index(payload: &[u8], offset: usize) -> Option<usize> {
         && payload.get(offset + 60..offset + 64) == Some(&0u32.to_le_bytes())
         && payload.get(offset + 72..offset + 76) == Some(&1i32.to_le_bytes())
         && payload.get(offset + 76..offset + 78) == Some(&8u16.to_le_bytes())
-        && payload.get(offset + 78..offset + 94)
-            == Some(&[
-                0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-                0xff, 0xff,
-            ])
+        && payload.get(offset + 78..offset + 94) == Some(&MINUS_TWO_QUAD)
         && payload.get(offset + 94..offset + 96) == Some(&[0; 2])
-        && offset
-            .checked_add(104)
-            .is_some_and(|at| sketch_marker_prefix_at(payload, at));
+        && sketch_marker_follows(payload, offset, 104);
     if !(ordinary || construction)
         || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
         || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
@@ -1287,11 +1282,7 @@ fn extended_terminal_repeated_radial_circle_index(payload: &[u8], offset: usize)
         || payload.get(offset + 60..offset + 64) != Some(&1u32.to_le_bytes())
         || payload.get(offset + 64..offset + 72) != Some(&(-1.0f64).to_le_bytes())
         || payload.get(offset + 72..offset + 76) != Some(&(-1i32).to_le_bytes())
-        || payload.get(offset + 78..offset + 94)
-            != Some(&[
-                0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff,
-                0xff, 0xff,
-            ])
+        || payload.get(offset + 78..offset + 94) != Some(&MINUS_TWO_QUAD)
         || payload.get(offset + 94..offset + 104) != Some(&[0; 10])
         || sketch_marker_prefix_at(payload, offset.checked_add(104)?)
     {
@@ -1395,7 +1386,7 @@ fn reconcile_direct_circle_dimension_carriers(
             continue;
         };
         let markers_by_id = markers_by_id.get_or_insert_with(|| {
-            unique_by_key(
+            unique_values(
                 inputs
                     .markers(feature)
                     .iter()
@@ -1410,7 +1401,7 @@ fn reconcile_direct_circle_dimension_carriers(
             continue;
         }
         let typed_circles = typed_circles.get_or_insert_with(|| {
-            unique_by_key(entities.iter().filter_map(|entity| {
+            unique_values(entities.iter().filter_map(|entity| {
                 let carrier = (
                     entity.native_ref.as_deref()?,
                     entity.geometry_ref.as_deref()?,
@@ -1495,20 +1486,6 @@ fn reconcile_direct_circle_dimension_carriers(
         sketch.profiles = profiles;
     }
     entities.retain(|entity| !removed.contains_key(entity.id()));
-}
-
-/// Map each key to its only item, or to `None` when the key repeats.
-fn unique_by_key<K: Eq + std::hash::Hash, T>(
-    items: impl Iterator<Item = (K, T)>,
-) -> HashMap<K, Option<T>> {
-    let mut unique = HashMap::new();
-    for (key, item) in items {
-        unique
-            .entry(key)
-            .and_modify(|only| *only = None)
-            .or_insert(Some(item));
-    }
-    unique
 }
 
 fn marker_circle_carrier_reference(lane_key: &str, offset: usize) -> String {

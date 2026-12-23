@@ -32,6 +32,8 @@ use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 
+pub(crate) mod copies;
+
 /// Elements one restored link array may contain. A larger count is malformed.
 // resource-cap: MAX_LINK_ARRAY_ELEMENTS = 2
 const MAX_LINK_ARRAY_ELEMENTS: usize = 1_000_000;
@@ -58,6 +60,8 @@ pub(crate) struct ProductNodes {
     /// The give-ups of placement values, charged by [`transfer_neutral`]
     /// once it knows the occurrences each leaves with no transform.
     pub(crate) deferred: Vec<Deferred>,
+    /// The mirrors [`copies::transfer`] states as reflected products.
+    pub(crate) mirrors: Vec<copies::ComponentMirror>,
 }
 
 /// A link with no product record, and the placement it stores.
@@ -478,6 +482,7 @@ pub(crate) fn transfer(
         unknown_prototypes,
         dropped_elements,
         deferred,
+        mirrors: Vec::new(),
     })
 }
 
@@ -1171,10 +1176,10 @@ fn project(
     // The container object of each occurrence, parallel to `occurrences`.
     let mut containers: Vec<Option<&str>> = Vec::new();
     let mut externals = BTreeMap::<String, ProductDefinition>::new();
-    for record in records.iter().filter(|record| {
-        matches!(record.node, ProductNode::Occurrence(_))
-            && !element_objects.contains(record.object.as_str())
-    }) {
+    for record in records
+        .iter()
+        .filter(|record| places_occurrences(record, &element_objects))
+    {
         let owned = properties_by_owner
             .get(record.object.as_str())
             .map_or(&[][..], Vec::as_slice);
@@ -1182,11 +1187,19 @@ fn project(
         let count = occurrence_count(record, cardinality)?.get();
         let is_array = matches!(cardinality, LinkArrayCardinality::Elements(_));
         let expanded = show_element(record, owned);
-        let listing = parent_map.containers(record.object.as_str());
+        let listing = listing(record, &parent_map);
         if listing.is_empty() {
             continue;
         }
-        let record_unplaced = unplaced.contains(record.object.as_str());
+        // The definition of an array places its copies, and the occurrence of
+        // that definition carries the placement of the array.
+        let is_product = matches!(record.node, ProductNode::Array(_));
+        let own_placement = record
+            .local_transform()
+            .filter(|_| !is_product)
+            .map(FiniteFrame::transform)
+            .unwrap_or_default();
+        let record_unplaced = !is_product && unplaced.contains(record.object.as_str());
         let prototype_transform = linked_prototype_transform(
             ctx,
             record,
@@ -1293,10 +1306,7 @@ fn project(
                     let element_scale = link_scale_transform(element_scale)?;
                     // A link that follows its object's placement is placed at
                     // its own placement composed after the object's.
-                    let composed = record
-                        .local_transform()
-                        .map(FiniteFrame::transform)
-                        .unwrap_or_default()
+                    let composed = own_placement
                         .compose(scale)
                         .and_then(|transform| transform.compose(element_transform))
                         .and_then(|transform| transform.compose(element_scale))
@@ -1386,7 +1396,9 @@ fn project(
         let kind = match record.map(|record| &record.node) {
             Some(ProductNode::Part(_)) => ProductDefinitionKind::Part,
             Some(ProductNode::Group(_)) => ProductDefinitionKind::Group,
-            Some(ProductNode::LinkGroup { .. }) => ProductDefinitionKind::LinkGroup,
+            Some(ProductNode::LinkGroup { .. } | ProductNode::Array(_)) => {
+                ProductDefinitionKind::LinkGroup
+            }
             _ => ProductDefinitionKind::Object,
         };
         let source_object = object_by_id.get(object).copied();
@@ -1732,8 +1744,10 @@ fn compose_prototype(
     }
 
     let target_record = records.get(prototype).copied();
-    let nested: Result<Prototype, CodecError> =
-        target_record.map_or(Ok(Prototype::At(Transform::identity())), |target| {
+    // The copies of an array hold what it follows.
+    let nested: Result<Prototype, CodecError> = target_record
+        .filter(|target| !matches!(target.node, ProductNode::Array(_)))
+        .map_or(Ok(Prototype::At(Transform::identity())), |target| {
             let result = linked_prototype_transform(ctx, target, records, placements, links)?;
             links.depth += 1;
             Ok(result)
@@ -1796,6 +1810,41 @@ fn listed_occurrence_id(
 pub(crate) fn is_listing_copy(id: &str) -> bool {
     id.rsplit_once(':')
         .is_some_and(|(_, child)| child.contains('/'))
+}
+
+/// Whether `occurrence` is a copy that the definition of an array places, and
+/// not the array.
+pub(crate) fn is_array_copy(
+    occurrence: &Occurrence,
+    parents: &HashMap<OccurrenceId, OccurrenceId>,
+) -> bool {
+    occurrence
+        .native_ref
+        .as_ref()
+        .zip(parents.get(&occurrence.id))
+        .is_some_and(|(object, parent)| {
+            parent.as_str() == crate::native::model_id("occurrence", object.as_str(), "container")
+        })
+}
+
+/// Whether the decoder builds the occurrences of `record`: those of a link
+/// that is no element of another, and the copies of an array.
+fn places_occurrences(record: &ProductNodeRecord, element_objects: &HashSet<&str>) -> bool {
+    match record.node {
+        ProductNode::Occurrence(_) => !element_objects.contains(record.object.as_str()),
+        ProductNode::Array(_) => true,
+        ProductNode::Group(_) | ProductNode::Part(_) | ProductNode::LinkGroup { .. } => false,
+    }
+}
+
+/// The containers that place the occurrences of `record`: those that list a
+/// link, and the array itself for the copies of a placed array.
+fn listing<'a>(record: &'a ProductNodeRecord, parents: &ParentMap<'a>) -> Vec<Option<&'a str>> {
+    let containers = parents.containers(&record.object);
+    if matches!(record.node, ProductNode::Array(_)) && !containers.is_empty() {
+        return vec![Some(record.object.as_str())];
+    }
+    containers
 }
 
 /// The coordinate-system group of each object, and the link groups that
@@ -1989,8 +2038,12 @@ fn listed_link_element_objects<'a>(
 /// Whether link `record` shows its array elements as objects: its stored
 /// `ShowElement`, `FreeCAD`'s default of true where it stores none, and,
 /// where it stores one the decoder cannot read, whether it lists element
-/// objects, which `FreeCAD` keeps only while it shows them.
+/// objects, which `FreeCAD` keeps only while it shows them. An array has no
+/// element objects.
 fn show_element(record: &ProductNodeRecord, properties: &[&PropertyRecord]) -> bool {
+    if matches!(record.node, ProductNode::Array(_)) {
+        return false;
+    }
     match stored(properties, "ShowElement", |property| {
         bool_value(property, "ShowElement")
     }) {
@@ -2057,10 +2110,10 @@ pub(crate) fn link_occurrence_count(
     let element_objects = listed_link_element_objects(records, objects);
     let parent_map = ParentMap::new(records, objects, &properties_by_owner);
     let mut total = 0_u64;
-    for record in records.iter().filter(|record| {
-        matches!(record.node, ProductNode::Occurrence(_))
-            && !element_objects.contains(record.object.as_str())
-    }) {
+    for record in records
+        .iter()
+        .filter(|record| places_occurrences(record, &element_objects))
+    {
         let owned = properties_by_owner
             .get(record.object.as_str())
             .map_or(&[][..], Vec::as_slice);
@@ -2068,7 +2121,7 @@ pub(crate) fn link_occurrence_count(
         let count =
             cadmpeg_core::decode::u64_from_index(occurrence_count(record, cardinality)?.get())
                 .checked_mul(cadmpeg_core::decode::u64_from_index(
-                    parent_map.containers(record.object.as_str()).len(),
+                    listing(record, &parent_map).len(),
                 ))
                 .ok_or_else(|| {
                     CodecError::malformed("FCStd link occurrence count overflows u64")

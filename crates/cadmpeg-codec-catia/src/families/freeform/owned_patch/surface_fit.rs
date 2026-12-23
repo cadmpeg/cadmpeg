@@ -8,6 +8,8 @@ use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis}
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::UnitVector3;
 
+use super::interval_parameter;
+
 const DEGREE: usize = 3;
 pub(in crate::families::freeform) const FIT_ERROR_MM: f64 = 0.0002;
 // resource-cap: MAX_CELLS = 4
@@ -27,16 +29,6 @@ pub(super) fn offset_point(
     let normal =
         UnitVector3::normalized_by_largest_component(partials.du.get().cross(partials.dv.get()))?;
     Some(partials.point.get().translated(*normal.as_raw(), distance))
-}
-
-fn parameter([a, b]: [f64; 2], fraction: f64) -> f64 {
-    if fraction == 0.0 {
-        a
-    } else if fraction == 1.0 {
-        b
-    } else {
-        (b - a).mul_add(fraction, a)
-    }
 }
 
 fn control_row([a, b, c, d]: [Point3; 4]) -> [Point3; 4] {
@@ -61,7 +53,7 @@ fn cell(evaluate: &impl Fn(f64, f64) -> Option<Point3>, u: [f64; 2], v: [f64; 2]
     let mut rows = [[Point3::new(0.0, 0.0, 0.0); DEGREE + 1]; DEGREE + 1];
     for (row, f) in rows.iter_mut().zip(sites) {
         for (sample, g) in row.iter_mut().zip(sites) {
-            *sample = evaluate(parameter(u, f), parameter(v, g))?;
+            *sample = evaluate(interval_parameter(u, f), interval_parameter(v, g))?;
         }
         *row = control_row(*row);
     }
@@ -183,7 +175,7 @@ fn fit(
                 let poles = cell(&evaluate, u, v)?;
                 let holds = |s, t| {
                     Some(
-                        evaluate(parameter(u, s), parameter(v, t))?
+                        evaluate(interval_parameter(u, s), interval_parameter(v, t))?
                             .distance(evaluate_cell(&poles, s, t))
                             <= FIT_ERROR_MM,
                     )

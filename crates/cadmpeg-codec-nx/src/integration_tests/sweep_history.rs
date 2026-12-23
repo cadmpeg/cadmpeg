@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::decode_prt;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::feature::FeatureOperation;
-use std::io::Cursor;
 
 #[test]
 fn sweep_history_keeps_branches_and_body_links_without_inventing_policies() {
     let file = crate::test_support::sweep_history::prt();
-    let decoded = crate::NxCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .expect("two body-writing sweep branches");
+    let decoded = decode_prt(file);
     let ir = decoded.ir();
     assert_eq!(ir.geometry.bodies.len(), 1);
     let sweeps = ir

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native attachment failure keeps decoded geometry and no attachment record.
 
+use crate::test_support::listed_ids;
+use cadmpeg_core::bytes::find;
 use std::io::Cursor;
 
 use cadmpeg_core::decode::{ResourceDimension, ResourceLimit};
@@ -17,8 +19,8 @@ use crate::test_support::test_bytes::zlib_compress;
 use crate::test_support::test_prt::{
     composed_feature_history_prt, prt_with_arrangements, prt_with_named_payloads,
 };
-use crate::test_support::test_streams::topology_partition_stream;
 use crate::NxCodec;
+use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 
 const INJECTED_MESSAGE: &str = "injected attachment failure";
 
@@ -139,15 +141,6 @@ fn attachment_failure_keeps_geometry_and_gives_up_the_attachment() {
     assert_valid(&contained);
 }
 
-/// The ids that the charge on the container names as dropped with it.
-fn dropped_with_the_container(loss: &LossNote) -> Vec<&str> {
-    loss.message
-        .split_once("dropped=[")
-        .and_then(|(_, rest)| rest.split_once(']'))
-        .map(|(ids, _)| ids.split(", ").filter(|id| !id.is_empty()).collect())
-        .unwrap_or_default()
-}
-
 /// A failure after every write keeps the document of a failure before any
 /// write. The charge on the container names each record the attachment wrote
 /// before it failed, and only those.
@@ -173,8 +166,8 @@ fn attachment_failure_after_every_write_equals_failure_before_any_write() {
             take_charge(&mut before_report),
         );
         assert_eq!(after_report, before_report);
-        assert!(dropped_with_the_container(&before_charge).is_empty());
-        let dropped = dropped_with_the_container(&after_charge);
+        assert!(listed_ids(&before_charge, "dropped=[").is_empty());
+        let dropped = listed_ids(&after_charge, "dropped=[");
         assert!(!dropped.is_empty(), "{after_charge:#?}");
         let unknowns = after.ir().native_unknowns("nx").expect("unknowns read");
         for id in dropped {
@@ -226,10 +219,7 @@ fn attachment_failure_without_geometry_keeps_the_container_decode() {
 /// unverified kernel dialect refuses it under strict mode.
 fn schemaless_topology_prt() -> Vec<u8> {
     let mut stream = topology_partition_stream();
-    let schema = stream
-        .windows(4)
-        .position(|window| window == b"SCH_")
-        .expect("fixture prologue states a schema token");
+    let schema = find(&stream, b"SCH_").expect("fixture prologue states a schema token");
     stream[schema] = b'X';
     prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", zlib_compress(&stream))])
 }

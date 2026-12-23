@@ -213,6 +213,36 @@ pub(crate) fn record_contained(
     }
 }
 
+/// The stream and the record index of each occurrence carrier, by native
+/// identity: a local occurrence, or the placement of an external reference.
+pub(crate) fn carrier_records<'a>(
+    carriers: &'a [DesignComponentOccurrence],
+    references: &'a [XrefReference],
+) -> HashMap<&'a str, (&'a str, u32)> {
+    carriers
+        .iter()
+        .filter_map(|carrier| {
+            Some((
+                carrier.id.as_str(),
+                (
+                    crate::ids::native_stream(&carrier.id)?,
+                    carrier.record_index,
+                ),
+            ))
+        })
+        .chain(references.iter().filter_map(|reference| {
+            let source = reference.placement_source.as_ref()?;
+            Some((
+                reference.id.as_str(),
+                (
+                    source.stream.as_str(),
+                    u32::try_from(source.carrier_record_index).ok()?,
+                ),
+            ))
+        }))
+        .collect()
+}
+
 /// Mark each occurrence that a hidden-occurrence record names. An occurrence
 /// is hidden when it instantiates the record's target carrier, a local
 /// occurrence carrier or the placement carrier of an external reference, and,
@@ -235,28 +265,7 @@ pub(crate) fn apply_hidden_occurrences(
     if hidden.is_empty() {
         return 0;
     }
-    let by_id: HashMap<&str, (&str, u32)> = carriers
-        .iter()
-        .filter_map(|carrier| {
-            Some((
-                carrier.id.as_str(),
-                (
-                    crate::ids::native_stream(&carrier.id)?,
-                    carrier.record_index,
-                ),
-            ))
-        })
-        .chain(references.iter().filter_map(|reference| {
-            let source = reference.placement_source.as_ref()?;
-            Some((
-                reference.id.as_str(),
-                (
-                    source.stream.as_str(),
-                    u32::try_from(source.carrier_record_index).ok()?,
-                ),
-            ))
-        }))
-        .collect();
+    let by_id = carrier_records(carriers, references);
     let present: BTreeSet<_> = occurrences
         .iter()
         .map(|occurrence| &occurrence.id)

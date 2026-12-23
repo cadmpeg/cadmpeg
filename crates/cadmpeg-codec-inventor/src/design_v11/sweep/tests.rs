@@ -1,45 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design_v11::tests::section_features::{
+    enumeration, family_node, list, lookup, names_sketch_entities, project_one_feature, prop_mut,
+    property_at, reference, set_enum,
+};
 use crate::feature::tests::{test_feature, test_property};
 use crate::feature::{PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
-use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList};
-
-fn reference(ordinal: u32) -> PmDcReference {
-    PmDcReference::from_packed(0x8000_0000 | (ordinal + 1))
-}
-
-fn list(ordinals: &[u32]) -> PmDcReferenceList {
-    if ordinals.is_empty() {
-        return PmDcReferenceList::new(2, None, Vec::new()).expect("empty list");
-    }
-    PmDcReferenceList::new(
-        2,
-        Some(PmDcListMetadata::U32([
-            u32::try_from(ordinals.len()).expect("small list"),
-            0,
-        ])),
-        ordinals.iter().map(|ordinal| reference(*ordinal)).collect(),
-    )
-    .expect("list")
-}
+use cadmpeg_ir::design::selection::Picks;
 
 fn selection_kind(entity: u32) -> PmDcFeaturePropertyKind {
     PmDcFeaturePropertyKind::ProfileSelection {
         entity_link: reference(entity),
         value: 0,
-    }
-}
-
-fn enumeration(
-    family: crate::feature::PmDcFeatureEnumFamily,
-    type_value: i16,
-    value: u16,
-) -> PmDcFeaturePropertyKind {
-    PmDcFeaturePropertyKind::Enumeration {
-        family,
-        type_value,
-        value,
     }
 }
 
@@ -71,36 +44,6 @@ fn sweep_fixture() -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
         test_feature(20, 16, &[(0, 0), (1, 2), (2, 1), (15, 4)]),
         properties,
     )
-}
-
-fn property_at(properties: &[PmDcFeatureProperty], ordinal: u32) -> Option<&PmDcFeatureProperty> {
-    properties
-        .iter()
-        .find(|record| record.identity.record_ordinal == ordinal)
-}
-
-fn prop_mut(properties: &mut [PmDcFeatureProperty], ordinal: u32) -> &mut PmDcFeatureProperty {
-    properties
-        .iter_mut()
-        .find(|record| record.identity.record_ordinal == ordinal)
-        .expect("property ordinal")
-}
-
-fn set_enum(
-    properties: &mut [PmDcFeatureProperty],
-    ordinal: u32,
-    family: crate::feature::PmDcFeatureEnumFamily,
-    type_value: i16,
-    value: u16,
-) {
-    prop_mut(properties, ordinal)
-        .edit(|record| record.kind = enumeration(family, type_value, value));
-}
-
-fn lookup<'a>(
-    properties: &'a [PmDcFeatureProperty],
-) -> impl Fn(u32) -> Option<&'a PmDcFeatureProperty> {
-    move |ordinal| property_at(properties, ordinal)
 }
 
 #[test]
@@ -228,24 +171,11 @@ fn sweep_refuses_changed_slots_and_selections() {
 
 #[test]
 fn partial_projection_emits_unread_selections_and_losses() {
-    use crate::feature::node::{Node, NodeKind, Nodes};
+    use crate::feature::node::{NodeKind, Nodes};
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
     let (_, properties) = sweep_fixture();
     let source = test_feature(20, 16, &[(0, 0), (1, 2), (2, 1), (11, 5), (15, 4)]);
-    let node = Node {
-        id: crate::feature::history_feature_id(&source.identity).expect("feature id"),
-        record: source.id(),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        placed: true,
-        below_end: false,
-        flat_pattern: false,
-        holder: crate::feature::history::WorkGeometryHolder::User,
-        inputs: Vec::new(),
-        shown: None,
-        kind: NodeKind::Feature("Sweep".to_owned()),
-    };
+    let node = family_node(&source, "Sweep");
     let mut other = node.clone();
     other.id = cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#other")
         .expect("feature id");
@@ -321,104 +251,52 @@ fn partial_projection_emits_unread_selections_and_losses() {
 #[test]
 fn resolved_selections_emit_sketch_picks_and_the_open_rail_effect() {
     use crate::feature::maps::ProfileRead;
-    use crate::feature::node::{Node, NodeKind, Nodes};
     use crate::feature::operation::PathRead;
-    use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-    use cadmpeg_ir::design::selection::PickTarget;
 
     let (_, mut properties) = sweep_fixture();
     properties.push(test_property(6, selection_kind(53)));
     let source = test_feature(20, 16, &[(0, 0), (1, 2), (2, 1), (11, 6), (15, 4)]);
-    let node = Node {
-        id: crate::feature::history_feature_id(&source.identity).expect("feature id"),
-        record: source.id(),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        placed: true,
-        below_end: false,
-        flat_pattern: false,
-        holder: crate::feature::history::WorkGeometryHolder::User,
-        inputs: Vec::new(),
-        shown: None,
-        kind: NodeKind::Feature("Sweep".to_owned()),
-    };
-    let nodes = [node.clone()];
-    let reads = crate::design_v11::Reads {
-        nodes: Nodes {
-            nodes: &nodes,
-            operations: &crate::feature::operation::NO_OPERATIONS,
-        },
-        ..crate::design_v11::Reads::EMPTY
-    };
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-    let mut ir = crate::test_support::root_part_ir();
-    let mut losses = Vec::new();
-    crate::design_v11::project_history(&ctx, &mut ir, reads, false, &mut losses).expect("history");
-    let mut inventory = FeatureInventory::default();
-    inventory.features.push(source);
-    inventory.properties.extend(properties);
-    let sketch = SketchId::mint("inventor:design:sketch#synthetic").expect("sketch");
-    let curve = SketchEntityId::mint("inventor:design:sketch-entity#synthetic").expect("curve");
-    let profile_record = property_at(&inventory.properties, 3).expect("profile record");
-    let path_record = property_at(&inventory.properties, 2).expect("path record");
-    let rail_record = property_at(&inventory.properties, 6).expect("rail record");
-    let mut resolved = std::collections::BTreeMap::new();
-    resolved.insert(
-        profile_record.id(),
-        ResolvedSelection::Profile(ProfileRead::Entities {
-            sketch: sketch.clone(),
-            entities: vec![curve.clone()],
-        }),
-    );
-    resolved.insert(
-        path_record.id(),
-        ResolvedSelection::Path(PathRead::Curves {
-            curves: vec![curve.clone()],
-        }),
-    );
-    resolved.insert(
-        rail_record.id(),
-        ResolvedSelection::Path(PathRead::Curves {
-            curves: vec![curve.clone()],
-        }),
-    );
-    project(
-        &ctx,
-        &mut ir,
-        &inventory,
-        &[],
-        reads,
-        &resolved,
-        &mut losses,
-    )
-    .expect("partial projection");
-    let feature = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.id == node.id)
-        .expect("part feature");
+    let (feature, losses) =
+        project_one_feature(project, "Sweep", source, properties, |inventory| {
+            let sketch = SketchId::mint("inventor:design:sketch#synthetic").expect("sketch");
+            let curve =
+                SketchEntityId::mint("inventor:design:sketch-entity#synthetic").expect("curve");
+            let profile_record = property_at(&inventory.properties, 3).expect("profile record");
+            let path_record = property_at(&inventory.properties, 2).expect("path record");
+            let rail_record = property_at(&inventory.properties, 6).expect("rail record");
+            let mut resolved = std::collections::BTreeMap::new();
+            resolved.insert(
+                profile_record.id(),
+                ResolvedSelection::Profile(ProfileRead::Entities {
+                    sketch: sketch.clone(),
+                    entities: vec![curve.clone()],
+                }),
+            );
+            resolved.insert(
+                path_record.id(),
+                ResolvedSelection::Path(PathRead::Curves {
+                    curves: vec![curve.clone()],
+                }),
+            );
+            resolved.insert(
+                rail_record.id(),
+                ResolvedSelection::Path(PathRead::Curves {
+                    curves: vec![curve.clone()],
+                }),
+            );
+            resolved
+        });
     let FeatureOperation::Sweep(sweep) = &feature.definition.operation else {
         panic!("typed partial feature")
-    };
-    let named_curve = |selection: &OrderedSelection| match &selection.picks {
-        Picks::Named(members) => members
-            .as_slice()
-            .iter()
-            .all(|pick| matches!(&pick.target, PickTarget::SketchEntity(_))),
-        _ => false,
     };
     let SweepSection::Profile(profile) = &sweep.section else {
         panic!("profile section")
     };
-    assert!(named_curve(profile));
-    assert!(named_curve(&sweep.path));
+    assert!(names_sketch_entities(profile));
+    assert!(names_sketch_entities(&sweep.path));
     assert_eq!(sweep.guides.len(), 1);
-    assert!(named_curve(&sweep.guides[0].path));
+    assert!(names_sketch_entities(&sweep.guides[0].path));
     let codes = losses
         .iter()
         .map(|note| note.code.local_code())

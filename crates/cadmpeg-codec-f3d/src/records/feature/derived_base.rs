@@ -55,16 +55,54 @@ impl DesignDerivedBaseSource {
 rewrite_native_record!(DesignDerivedBaseSource, []; {parameter_body, result_body, owner_record, source_body, result_repeat_offset, snapshot});
 rewrite_native_record!(DesignDerivedBaseSnapshot, []; {body_slot});
 
-/// The record of the timeline object that owns the derived base `scope`.
+/// The record of the timeline object that owns the derived base `scope`. A
+/// source-pair scope names it where a history captures its result body, or
+/// where the scope stores the states after and before it.
 pub(crate) fn derived_base_owner(scope: &super::scope::DesignParameterScope) -> Option<u32> {
     scope
         .derived_base_owner
         .map(|owner| owner.record_index.value)
         .or_else(|| {
             let source = scope.derived_base_source.as_ref()?;
-            source.snapshot.as_ref()?;
-            u32::try_from(source.owner_record.value).ok()
+            let stated =
+                scope.history_state_id().is_some() && scope.previous_history_state_id().is_some();
+            (source.snapshot.is_some() || stated)
+                .then(|| u32::try_from(source.owner_record.value).ok())
+                .flatten()
         })
+}
+
+/// Whether `scope` names its owner only in its source pair, and no history
+/// captures its result body.
+fn current_source_pair(scope: &super::scope::DesignParameterScope) -> bool {
+    scope.derived_base_owner.is_none()
+        && scope
+            .derived_base_source
+            .as_ref()
+            .is_some_and(|source| source.snapshot.is_none())
+}
+
+/// The owners, by stream and record index, of a source-pair scope that has a
+/// captured result body and of another source-pair scope that has none.
+pub(crate) fn partly_captured_owners<'a>(
+    scopes: impl IntoIterator<Item = &'a super::scope::DesignParameterScope>,
+) -> std::collections::HashSet<(&'a str, u32)> {
+    let mut found = std::collections::HashMap::<_, [bool; 2]>::new();
+    for scope in scopes.into_iter().filter(|scope| is_derived_base(scope)) {
+        let Some(source) = scope.derived_base_source.as_ref() else {
+            continue;
+        };
+        let Ok(owner) = u32::try_from(source.owner_record.value) else {
+            continue;
+        };
+        let stream = crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM);
+        found.entry((stream, owner)).or_default()[usize::from(source.snapshot.is_some())] = true;
+    }
+    found
+        .into_iter()
+        .filter(|(_, forms)| *forms == [true; 2])
+        .map(|(owner, _)| owner)
+        .collect()
 }
 
 /// A timeline owner confirmed by the repeated owner reference.
@@ -138,7 +176,8 @@ rewrite_native_record!(DesignDerivedBaseOwner, []; {record_index, repeat_offset,
 /// stream and owner record index, in record-index order. A group holds only
 /// when each scope after the first takes the history state of the scope
 /// before it as its previous history state, and no derived base scope that
-/// names no owner continues the group or precedes it.
+/// names no owner continues the group or precedes it. Of an owner of several
+/// scopes, a source-pair scope with no captured result body is in no group.
 pub(crate) fn derived_base_groups<'a>(
     scopes: impl IntoIterator<Item = &'a super::scope::DesignParameterScope>,
 ) -> std::collections::HashMap<(&'a str, u32), Vec<&'a super::scope::DesignParameterScope>> {
@@ -151,6 +190,9 @@ pub(crate) fn derived_base_groups<'a>(
             continue;
         };
         groups.entry((stream, owner)).or_default().push(scope);
+    }
+    for group in groups.values_mut().filter(|group| group.len() > 1) {
+        group.retain(|scope| !current_source_pair(scope));
     }
     groups.retain(|&(stream, _), group| {
         group.sort_by_key(|scope| scope.record_index);

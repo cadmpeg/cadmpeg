@@ -1440,32 +1440,33 @@ fn native_bridge_token(
     Ok(())
 }
 
-fn native_g2_side(
+/// The support surface, side curve and first support pcurve of a blend side. The
+/// first NURBS pcurve of `pcurves` gives the curve its knot domain.
+fn native_blend_side_carriers(
     bytes: &mut Vec<u8>,
     target: &CadIr,
-    side: &cadmpeg_ir::geometry::blends::G2BlendSide,
+    (surface_id, curve_id): (&SurfaceId, &CurveId),
+    pcurves: &[Option<&PcurveGeometry>],
+    [support_name, curve_name]: [&str; 2],
 ) -> Result<(), CodecError> {
-    native_string(bytes, &side.label)?;
     let surface = target
         .geometry
         .surfaces
         .iter()
-        .find(|surface| surface.id == side.surface)
+        .find(|surface| surface.id == *surface_id)
         .ok_or_else(|| {
-            CodecError::malformed(format_args!("G2 support {} is missing", side.surface))
+            CodecError::malformed(format_args!("{support_name} {surface_id} is missing"))
         })?;
     native_embedded_surface(bytes, &surface.geometry)?;
     let curve = target
         .geometry
         .curves
         .iter()
-        .find(|curve| curve.id == side.curve)
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!("G2 side curve {} is missing", side.curve))
-        })?;
-    let pcurve = side
-        .pcurves
+        .find(|curve| curve.id == *curve_id)
+        .ok_or_else(|| CodecError::malformed(format_args!("{curve_name} {curve_id} is missing")))?;
+    let pcurve = pcurves
         .iter()
+        .copied()
         .flatten()
         .find(|pcurve| matches!(pcurve, PcurveGeometry::Nurbs { .. }));
     let curve = native_spline_field_curve(
@@ -1475,7 +1476,22 @@ fn native_g2_side(
         native_pcurve_knot_domain(pcurve)?,
     )?;
     native_nurbs_curve(bytes, &curve)?;
-    native_optional_support_pcurve(bytes, &surface.geometry, side.pcurves[0].as_ref())?;
+    native_optional_support_pcurve(bytes, &surface.geometry, pcurves[0])
+}
+
+fn native_g2_side(
+    bytes: &mut Vec<u8>,
+    target: &CadIr,
+    side: &cadmpeg_ir::geometry::blends::G2BlendSide,
+) -> Result<(), CodecError> {
+    native_string(bytes, &side.label)?;
+    native_blend_side_carriers(
+        bytes,
+        target,
+        (&side.surface, &side.curve),
+        &side.pcurves.each_ref().map(Option::as_ref),
+        ["G2 support", "G2 side curve"],
+    )?;
     native_vector(
         bytes,
         [side.direction.x, side.direction.y, side.direction.z],
@@ -1643,6 +1659,92 @@ fn native_loft_member_tail(
     }
 }
 
+/// The form payload and tail of one loft member. `loft` names the record in the
+/// refusal for a missing surface.
+fn native_loft_member_form(
+    bytes: &mut Vec<u8>,
+    target: &CadIr,
+    member: &cadmpeg_ir::geometry::lofts::LoftProfileMember,
+    loft: &str,
+) -> Result<(), CodecError> {
+    match &member.form {
+        cadmpeg_ir::geometry::lofts::LoftMemberForm::Support {
+            surface,
+            support_bounds,
+            pcurve,
+            first_flag,
+            ..
+        } => {
+            if let Some(surface_id) = surface {
+                let surface = target
+                    .geometry
+                    .surfaces
+                    .iter()
+                    .find(|surface| surface.id == *surface_id)
+                    .ok_or_else(|| {
+                        CodecError::malformed(format_args!(
+                            "{loft} references missing surface {surface_id}"
+                        ))
+                    })?;
+                if member.profile.endpoints.is_some() {
+                    native_embedded_surface_with_bounds(bytes, &surface.geometry, support_bounds)?;
+                } else {
+                    native_embedded_surface(bytes, &surface.geometry)?;
+                }
+                native_optional_support_pcurve(bytes, &surface.geometry, pcurve.as_ref())?;
+            } else {
+                native_ident(bytes, "null_surface")?;
+                native_optional_pcurve(bytes, pcurve.as_ref())?;
+            }
+            bytes.push(native_bool(*first_flag));
+        }
+        cadmpeg_ir::geometry::lofts::LoftMemberForm::PcurvePair {
+            pcurve,
+            secondary_pcurve,
+            ..
+        } => {
+            native_optional_pcurve(bytes, pcurve.as_ref())?;
+            native_optional_pcurve(bytes, secondary_pcurve.as_ref())?;
+        }
+    }
+    native_loft_member_tail(bytes, &member.form);
+    Ok(())
+}
+
+/// A loft path curve, its auxiliary curves and its flag. `loft` names the record
+/// in the refusal for an oversized auxiliary count.
+fn native_loft_path(
+    bytes: &mut Vec<u8>,
+    target: &CadIr,
+    path: &cadmpeg_ir::geometry::lofts::LoftPath,
+    parameter_range: Option<[f64; 2]>,
+    loft: &str,
+) -> Result<(), CodecError> {
+    if let Some(path_curve) = &path.path {
+        let curve = native_loft_curve(target, &path_curve.id, parameter_range)?;
+        native_nurbs_curve(bytes, &curve)?;
+        if let Some(endpoints) = path_curve.endpoints {
+            for value in endpoints {
+                native_optional_f64(bytes, value);
+            }
+        }
+    } else {
+        native_ident(bytes, "null_curve")?;
+    }
+    native_i64(
+        bytes,
+        i64::try_from(path.auxiliaries.len()).map_err(|_| {
+            CodecError::NotImplemented(format!("{loft} auxiliary count exceeds i64"))
+        })?,
+    );
+    for auxiliary in &path.auxiliaries {
+        let auxiliary = native_loft_curve(target, auxiliary, parameter_range)?;
+        native_nurbs_curve(bytes, &auxiliary)?;
+    }
+    native_i64(bytes, path.flag);
+    Ok(())
+}
+
 fn native_loft_section(
     bytes: &mut Vec<u8>,
     target: &CadIr,
@@ -1670,74 +1772,9 @@ fn native_loft_section(
                     native_optional_f64(bytes, value);
                 }
             }
-            match &member.form {
-                cadmpeg_ir::geometry::lofts::LoftMemberForm::Support {
-                    surface,
-                    support_bounds,
-                    pcurve,
-                    first_flag,
-                    ..
-                } => {
-                    if let Some(surface_id) = surface {
-                        let surface = target
-                            .geometry
-                            .surfaces
-                            .iter()
-                            .find(|surface| surface.id == *surface_id)
-                            .ok_or_else(|| {
-                                CodecError::malformed(format_args!(
-                                    "loft references missing surface {surface_id}"
-                                ))
-                            })?;
-                        if member.profile.endpoints.is_some() {
-                            native_embedded_surface_with_bounds(
-                                bytes,
-                                &surface.geometry,
-                                support_bounds,
-                            )?;
-                        } else {
-                            native_embedded_surface(bytes, &surface.geometry)?;
-                        }
-                        native_optional_support_pcurve(bytes, &surface.geometry, pcurve.as_ref())?;
-                    } else {
-                        native_ident(bytes, "null_surface")?;
-                        native_optional_pcurve(bytes, pcurve.as_ref())?;
-                    }
-                    bytes.push(native_bool(*first_flag));
-                }
-                cadmpeg_ir::geometry::lofts::LoftMemberForm::PcurvePair {
-                    pcurve,
-                    secondary_pcurve,
-                    ..
-                } => {
-                    native_optional_pcurve(bytes, pcurve.as_ref())?;
-                    native_optional_pcurve(bytes, secondary_pcurve.as_ref())?;
-                }
-            }
-            native_loft_member_tail(bytes, &member.form);
+            native_loft_member_form(bytes, target, member, "loft")?;
         }
-        if let Some(path_curve) = &entry.path.path {
-            let path = native_loft_curve(target, &path_curve.id, parameter_range)?;
-            native_nurbs_curve(bytes, &path)?;
-            if let Some(endpoints) = path_curve.endpoints {
-                for value in endpoints {
-                    native_optional_f64(bytes, value);
-                }
-            }
-        } else {
-            native_ident(bytes, "null_curve")?;
-        }
-        native_i64(
-            bytes,
-            i64::try_from(entry.path.auxiliaries.len()).map_err(|_| {
-                CodecError::NotImplemented("loft auxiliary count exceeds i64".into())
-            })?,
-        );
-        for auxiliary in &entry.path.auxiliaries {
-            let auxiliary = native_loft_curve(target, auxiliary, parameter_range)?;
-            native_nurbs_curve(bytes, &auxiliary)?;
-        }
-        native_i64(bytes, entry.path.flag);
+        native_loft_path(bytes, target, &entry.path, parameter_range, "loft")?;
     }
     Ok(())
 }
@@ -1920,14 +1957,31 @@ fn encode_native_compound_loft(
 }
 
 fn native_compound_loft_float_array(bytes: &mut Vec<u8>, values: &[f64]) -> Result<(), CodecError> {
+    native_counted_f64s(
+        bytes,
+        values.iter().copied(),
+        "compound-loft float-array count exceeds i64",
+    )
+}
+
+/// A count field. `overflow` refuses a count that the field cannot hold.
+fn native_count(bytes: &mut Vec<u8>, count: usize, overflow: &str) -> Result<(), CodecError> {
     native_i64(
         bytes,
-        i64::try_from(values.len()).map_err(|_| {
-            CodecError::NotImplemented("compound-loft float-array count exceeds i64".into())
-        })?,
+        i64::try_from(count).map_err(|_| CodecError::NotImplemented(overflow.into()))?,
     );
+    Ok(())
+}
+
+/// A count followed by that many doubles.
+fn native_counted_f64s(
+    bytes: &mut Vec<u8>,
+    values: impl ExactSizeIterator<Item = f64>,
+    overflow: &str,
+) -> Result<(), CodecError> {
+    native_count(bytes, values.len(), overflow)?;
     for value in values {
-        native_f64(bytes, *value);
+        native_f64(bytes, value);
     }
     Ok(())
 }
@@ -3871,66 +3925,9 @@ fn native_revision_cl_scale(
         for value in endpoints {
             native_optional_f64(bytes, value);
         }
-        match &member.form {
-            cadmpeg_ir::geometry::lofts::LoftMemberForm::Support {
-                surface,
-                support_bounds,
-                pcurve,
-                first_flag,
-                ..
-            } => {
-                if let Some(surface_id) = surface {
-                    let surface = target
-                        .geometry
-                        .surfaces
-                        .iter()
-                        .find(|surface| surface.id == *surface_id)
-                        .ok_or_else(|| {
-                            CodecError::malformed(format_args!(
-                                "compound loft references missing surface {surface_id}"
-                            ))
-                        })?;
-                    native_embedded_surface_with_bounds(bytes, &surface.geometry, support_bounds)?;
-                    native_optional_support_pcurve(bytes, &surface.geometry, pcurve.as_ref())?;
-                } else {
-                    native_ident(bytes, "null_surface")?;
-                    native_optional_pcurve(bytes, pcurve.as_ref())?;
-                }
-                bytes.push(native_bool(*first_flag));
-            }
-            cadmpeg_ir::geometry::lofts::LoftMemberForm::PcurvePair {
-                pcurve,
-                secondary_pcurve,
-                ..
-            } => {
-                native_optional_pcurve(bytes, pcurve.as_ref())?;
-                native_optional_pcurve(bytes, secondary_pcurve.as_ref())?;
-            }
-        }
-        native_loft_member_tail(bytes, &member.form);
+        native_loft_member_form(bytes, target, member, "compound loft")?;
     }
-    if let Some(path_curve) = &path.path {
-        let curve = native_loft_curve(target, &path_curve.id, None)?;
-        native_nurbs_curve(bytes, &curve)?;
-        if let Some(endpoints) = path_curve.endpoints {
-            for value in endpoints {
-                native_optional_f64(bytes, value);
-            }
-        }
-    } else {
-        native_ident(bytes, "null_curve")?;
-    }
-    native_i64(
-        bytes,
-        i64::try_from(path.auxiliaries.len()).map_err(|_| {
-            CodecError::NotImplemented("compound-loft auxiliary count exceeds i64".into())
-        })?,
-    );
-    for auxiliary in &path.auxiliaries {
-        let auxiliary = native_loft_curve(target, auxiliary, None)?;
-        native_nurbs_curve(bytes, &auxiliary)?;
-    }
-    native_i64(bytes, path.flag);
+    native_loft_path(bytes, target, path, None, "compound-loft")?;
     Ok(())
 }
 
@@ -4317,45 +4314,20 @@ fn native_rolling_ball_third_side(
     side: &cadmpeg_ir::geometry::blends::RollingBallThirdSide,
 ) -> Result<(), CodecError> {
     native_string(bytes, &side.label)?;
-    let surface = target
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id == side.surface)
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "rolling-ball third support {} is missing",
-                side.surface
-            ))
-        })?;
-    native_embedded_surface(bytes, &surface.geometry)?;
-    let curve = target
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id == side.curve)
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "rolling-ball third-side curve {} is missing",
-                side.curve
-            ))
-        })?;
-    let pcurve = [
-        side.pcurve.as_ref(),
-        side.secondary_pcurve.as_ref(),
-        side.tertiary_pcurve.as_ref(),
-    ]
-    .into_iter()
-    .flatten()
-    .find(|pcurve| matches!(pcurve, PcurveGeometry::Nurbs { .. }));
-    let curve = native_spline_field_curve(
-        curve.geometry.solved().ok_or_else(|| {
-            cadmpeg_core::CodecError::NotImplemented("carrier has no solved geometry".into())
-        })?,
-        native_pcurve_knot_domain(pcurve)?,
+    native_blend_side_carriers(
+        bytes,
+        target,
+        (&side.surface, &side.curve),
+        &[
+            side.pcurve.as_ref(),
+            side.secondary_pcurve.as_ref(),
+            side.tertiary_pcurve.as_ref(),
+        ],
+        [
+            "rolling-ball third support",
+            "rolling-ball third-side curve",
+        ],
     )?;
-    native_nurbs_curve(bytes, &curve)?;
-    native_optional_support_pcurve(bytes, &surface.geometry, side.pcurve.as_ref())?;
     native_vector(
         bytes,
         [side.direction.x, side.direction.y, side.direction.z],
@@ -4540,27 +4512,33 @@ fn encode_native_rolling_ball(
     Ok(())
 }
 
+/// The kind, degree, periodicity and knots that open a spline curve payload.
+fn native_spline_header(
+    bytes: &mut Vec<u8>,
+    rational: bool,
+    (degree, periodic): (u32, bool),
+    knots: &[f64],
+    knot_overflow: &str,
+) -> Result<(), CodecError> {
+    native_ident(bytes, if rational { "nurbs" } else { "nubs" })?;
+    native_i64(bytes, i64::from(degree));
+    native_enum(bytes, if periodic { 2 } else { 0 });
+    native_count(bytes, unique_knot_count(knots), knot_overflow)?;
+    native_nurbs_knots(bytes, knots)
+}
+
 pub(super) fn native_nurbs_curve(
     bytes: &mut Vec<u8>,
     curve: &NurbsCurve,
 ) -> Result<(), CodecError> {
     let poles = curve.pole_rows();
-    native_ident(
+    native_spline_header(
         bytes,
-        if matches!(poles, NurbsPoles3::Rational { .. }) {
-            "nurbs"
-        } else {
-            "nubs"
-        },
+        matches!(poles, NurbsPoles3::Rational { .. }),
+        (curve.degree(), curve.periodic()),
+        curve.knots(),
+        "F3D unique-knot count exceeds i64",
     )?;
-    native_i64(bytes, i64::from(curve.degree()));
-    native_enum(bytes, if curve.periodic() { 2 } else { 0 });
-    native_i64(
-        bytes,
-        i64::try_from(unique_knot_count(curve.knots()))
-            .map_err(|_| CodecError::NotImplemented("F3D unique-knot count exceeds i64".into()))?,
-    );
-    native_nurbs_knots(bytes, curve.knots())?;
     match poles {
         NurbsPoles3::Polynomial { points } => {
             for point in points {
@@ -6594,12 +6572,12 @@ fn refuse_support_pcurve_intervals(
     Ok(())
 }
 
-fn native_intcurve_support_context(
+/// The two support surfaces of an intcurve context, `null_surface` for none.
+fn native_intcurve_supports(
     bytes: &mut Vec<u8>,
     target: &CadIr,
     context: &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext,
 ) -> Result<(), CodecError> {
-    refuse_support_pcurve_intervals(context)?;
     for side in context.sides() {
         if let Some(surface_id) = &side.surface {
             let surface = target
@@ -6617,6 +6595,17 @@ fn native_intcurve_support_context(
             native_ident(bytes, "null_surface")?;
         }
     }
+    Ok(())
+}
+
+/// The two nullable support pcurves of an intcurve context. `record` names the
+/// record in the refusal for a missing support.
+fn native_intcurve_pcurves(
+    bytes: &mut Vec<u8>,
+    target: &CadIr,
+    context: &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext,
+    record: &str,
+) -> Result<(), CodecError> {
     for side in context.sides() {
         if let Some(pcurve) = &side.pcurve {
             let native = if let Some(surface_id) = &side.surface {
@@ -6627,7 +6616,7 @@ fn native_intcurve_support_context(
                     .find(|surface| surface.id == *surface_id)
                     .ok_or_else(|| {
                         CodecError::malformed(format_args!(
-                            "intcurve references missing support {surface_id}"
+                            "{record} references missing support {surface_id}"
                         ))
                     })?;
                 Cow::Owned(native_support_pcurve(&surface.geometry, &pcurve.geometry)?)
@@ -6639,6 +6628,17 @@ fn native_intcurve_support_context(
             native_ident(bytes, "nullbs")?;
         }
     }
+    Ok(())
+}
+
+fn native_intcurve_support_context(
+    bytes: &mut Vec<u8>,
+    target: &CadIr,
+    context: &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext,
+) -> Result<(), CodecError> {
+    refuse_support_pcurve_intervals(context)?;
+    native_intcurve_supports(bytes, target, context)?;
+    native_intcurve_pcurves(bytes, target, context, "intcurve")?;
     for value in context.parameter_range().endpoints() {
         native_f64(bytes, value);
     }
@@ -6656,45 +6656,8 @@ fn native_law_version_context(
     parameter_range: [Option<cadmpeg_ir::scalar::FiniteReal>; 2],
 ) -> Result<(), CodecError> {
     refuse_support_pcurve_intervals(context)?;
-    for side in context.sides() {
-        if let Some(surface_id) = &side.surface {
-            let surface = target
-                .geometry
-                .surfaces
-                .iter()
-                .find(|surface| surface.id == *surface_id)
-                .ok_or_else(|| {
-                    CodecError::malformed(format_args!(
-                        "intcurve references missing support {surface_id}"
-                    ))
-                })?;
-            native_embedded_surface(bytes, &surface.geometry)?;
-        } else {
-            native_ident(bytes, "null_surface")?;
-        }
-    }
-    for side in context.sides() {
-        if let Some(pcurve) = &side.pcurve {
-            let native = if let Some(surface_id) = &side.surface {
-                let surface = target
-                    .geometry
-                    .surfaces
-                    .iter()
-                    .find(|surface| surface.id == *surface_id)
-                    .ok_or_else(|| {
-                        CodecError::malformed(format_args!(
-                            "law intcurve references missing support {surface_id}"
-                        ))
-                    })?;
-                Cow::Owned(native_support_pcurve(&surface.geometry, &pcurve.geometry)?)
-            } else {
-                native_pcurve_geometry(&pcurve.geometry, [0.0, 1.0])?
-            };
-            native_nurbs_pcurve_payload(bytes, &native)?;
-        } else {
-            native_ident(bytes, "nullbs")?;
-        }
-    }
+    native_intcurve_supports(bytes, target, context)?;
+    native_intcurve_pcurves(bytes, target, context, "law intcurve")?;
     for bound in parameter_range {
         native_optional_f64(bytes, bound.map(cadmpeg_ir::scalar::FiniteReal::get));
     }
@@ -6710,15 +6673,11 @@ fn write_intcurve_discontinuities(
 ) -> Result<(), CodecError> {
     let empty = [Vec::new(), Vec::new(), Vec::new()];
     for discontinuities in lanes.unwrap_or(&empty) {
-        native_i64(
+        native_counted_f64s(
             bytes,
-            i64::try_from(discontinuities.len()).map_err(|_| {
-                CodecError::NotImplemented("discontinuity count exceeds i64".into())
-            })?,
-        );
-        for value in discontinuities {
-            native_f64(bytes, value.get());
-        }
+            discontinuities.iter().map(|value| value.get()),
+            "discontinuity count exceeds i64",
+        )?;
     }
     Ok(())
 }
@@ -6914,6 +6873,47 @@ fn native_solved_cache_fit_tolerance(
     Ok(())
 }
 
+/// Form `0` of a surface cache: the solved cache and its fit tolerance.
+fn native_surface_solved_cache(
+    bytes: &mut Vec<u8>,
+    carrier: &str,
+    solved_cache: Option<&cadmpeg_ir::geometry::nurbs::NurbsSurface>,
+    fit_tolerance: f64,
+) -> Result<(), CodecError> {
+    native_enum(bytes, 0);
+    let solved_cache = solved_cache.ok_or_else(|| {
+        CodecError::malformed(format_args!(
+            "{carrier} tail form `0` requires a solved cache"
+        ))
+    })?;
+    native_nurbs_surface(bytes, solved_cache)?;
+    native_f64(bytes, fit_tolerance / LEN_TO_MM);
+    Ok(())
+}
+
+/// Form `2` of a surface cache: the parameterization stored in place of it.
+fn native_surface_parameterization(
+    bytes: &mut Vec<u8>,
+    parameterization: &cadmpeg_ir::geometry::revision_forms::RevisionSurfaceParameterization,
+) {
+    native_enum(bytes, 2);
+    for bound in parameterization
+        .u_interval
+        .iter()
+        .chain(&parameterization.v_interval)
+    {
+        native_optional_f64(bytes, *bound);
+    }
+    for value in [
+        parameterization.u_closure,
+        parameterization.v_closure,
+        parameterization.u_singularity,
+        parameterization.v_singularity,
+    ] {
+        native_enum(bytes, value);
+    }
+}
+
 /// Emit the form-selecting head of the shared revision-gated surface tail: the
 /// enum and the payload it selects. Form `0` writes the solved cache and its
 /// fit tolerance; form `2` writes the U parameter interval and the V parameter
@@ -6928,34 +6928,12 @@ fn native_revision_tail_head(
 ) -> Result<(), CodecError> {
     match cache {
         cadmpeg_ir::geometry::revision_forms::RevisionCacheForm::SolvedCache { fit_tolerance } => {
-            native_enum(bytes, 0);
-            let solved_cache = solved_cache.ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "{carrier} tail form `0` requires a solved cache"
-                ))
-            })?;
-            native_nurbs_surface(bytes, solved_cache)?;
-            native_f64(bytes, fit_tolerance.get() / LEN_TO_MM);
+            native_surface_solved_cache(bytes, carrier, solved_cache, fit_tolerance.get())?;
         }
         cadmpeg_ir::geometry::revision_forms::RevisionCacheForm::Parameterization(
             parameterization,
         ) => {
-            native_enum(bytes, 2);
-            for bound in parameterization
-                .u_interval
-                .iter()
-                .chain(&parameterization.v_interval)
-            {
-                native_optional_f64(bytes, *bound);
-            }
-            for value in [
-                parameterization.u_closure,
-                parameterization.v_closure,
-                parameterization.u_singularity,
-                parameterization.v_singularity,
-            ] {
-                native_enum(bytes, value);
-            }
+            native_surface_parameterization(bytes, parameterization);
         }
     }
     Ok(())
@@ -6970,12 +6948,12 @@ fn native_variable_blend_revision_tail_head(
         cadmpeg_ir::geometry::revision_forms::VariableBlendCache::Current {
             fit_tolerance, ..
         } => {
-            native_enum(bytes, 0);
-            let solved_cache = solved_cache.ok_or_else(|| {
-                CodecError::Malformed("variable blend tail form `0` requires a solved cache".into())
-            })?;
-            native_nurbs_surface(bytes, solved_cache)?;
-            native_f64(bytes, fit_tolerance.get() / LEN_TO_MM);
+            native_surface_solved_cache(
+                bytes,
+                "variable blend",
+                solved_cache,
+                fit_tolerance.get(),
+            )?;
         }
         cadmpeg_ir::geometry::revision_forms::VariableBlendCache::Stale {} => {
             return Err(CodecError::Malformed(
@@ -6986,22 +6964,7 @@ fn native_variable_blend_revision_tail_head(
             parameterization,
             ..
         } => {
-            native_enum(bytes, 2);
-            for bound in parameterization
-                .u_interval
-                .iter()
-                .chain(&parameterization.v_interval)
-            {
-                native_optional_f64(bytes, *bound);
-            }
-            for value in [
-                parameterization.u_closure,
-                parameterization.v_closure,
-                parameterization.u_singularity,
-                parameterization.v_singularity,
-            ] {
-                native_enum(bytes, value);
-            }
+            native_surface_parameterization(bytes, parameterization);
         }
     }
     Ok(())
@@ -7014,15 +6977,11 @@ fn native_revision_tail_discontinuities(
     discontinuities: &[Vec<f64>; 6],
 ) -> Result<(), CodecError> {
     for values in discontinuities {
-        native_i64(
+        native_counted_f64s(
             bytes,
-            i64::try_from(values.len()).map_err(|_| {
-                CodecError::NotImplemented("discontinuity count exceeds i64".into())
-            })?,
-        );
-        for value in values {
-            native_f64(bytes, *value);
-        }
+            values.iter().copied(),
+            "discontinuity count exceeds i64",
+        )?;
     }
     Ok(())
 }
@@ -7104,28 +7063,7 @@ fn native_cache_first_curve_context(
             }
         }
     }
-    for side in context.sides() {
-        if let Some(pcurve) = &side.pcurve {
-            let native = if let Some(surface_id) = &side.surface {
-                let surface = target
-                    .geometry
-                    .surfaces
-                    .iter()
-                    .find(|surface| surface.id == *surface_id)
-                    .ok_or_else(|| {
-                        CodecError::malformed(format_args!(
-                            "cache-first intcurve references missing support {surface_id}"
-                        ))
-                    })?;
-                Cow::Owned(native_support_pcurve(&surface.geometry, &pcurve.geometry)?)
-            } else {
-                native_pcurve_geometry(&pcurve.geometry, [0.0, 1.0])?
-            };
-            native_nurbs_pcurve_payload(bytes, &native)?;
-        } else {
-            native_ident(bytes, "nullbs")?;
-        }
-    }
+    native_intcurve_pcurves(bytes, target, context, "cache-first intcurve")?;
     for value in form.solved_range {
         native_optional_f64(bytes, value);
     }
@@ -7328,22 +7266,13 @@ fn native_nurbs_pcurve_block(
 
 fn native_nurbs_pcurve_payload(bytes: &mut Vec<u8>, nurbs: &PcurveNurbs) -> Result<(), CodecError> {
     let poles = nurbs.pole_rows();
-    native_ident(
+    native_spline_header(
         bytes,
-        match poles {
-            PcurveNurbsPoles::Polynomial { .. } => "nubs",
-            PcurveNurbsPoles::Rational { .. } => "nurbs",
-        },
+        matches!(poles, PcurveNurbsPoles::Rational { .. }),
+        (nurbs.degree(), nurbs.periodic()),
+        nurbs.knots(),
+        "F3D pcurve unique-knot count exceeds i64",
     )?;
-    native_i64(bytes, i64::from(nurbs.degree()));
-    native_enum(bytes, if nurbs.periodic() { 2 } else { 0 });
-    native_i64(
-        bytes,
-        i64::try_from(unique_knot_count(nurbs.knots())).map_err(|_| {
-            CodecError::NotImplemented("F3D pcurve unique-knot count exceeds i64".into())
-        })?,
-    );
-    native_nurbs_knots(bytes, nurbs.knots())?;
     match poles {
         PcurveNurbsPoles::Polynomial { points } => {
             for point in points {
@@ -7364,12 +7293,11 @@ fn native_nurbs_pcurve_payload(bytes: &mut Vec<u8>, nurbs: &PcurveNurbs) -> Resu
 
 fn native_nurbs_knot_counts(bytes: &mut Vec<u8>, knots: [&[f64]; 2]) -> Result<(), CodecError> {
     for knots in knots {
-        native_i64(
+        native_count(
             bytes,
-            i64::try_from(unique_knot_count(knots)).map_err(|_| {
-                CodecError::NotImplemented("F3D unique-knot count exceeds i64".into())
-            })?,
-        );
+            unique_knot_count(knots),
+            "F3D unique-knot count exceeds i64",
+        )?;
     }
     Ok(())
 }

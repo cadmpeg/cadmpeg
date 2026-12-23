@@ -2,16 +2,13 @@
 //! The semantic writer lists every native record it leaves out by id (§3.4,
 //! Rule W3).
 
+use crate::test_support::plan_at;
 use std::collections::BTreeSet;
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::write::target::TargetRequest;
-use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::CadIr;
 
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-use crate::{IgesCodec, IgesVersion};
+use crate::IgesVersion;
 
 fn entity(
     entity_type: i64,
@@ -19,35 +16,19 @@ fn entity(
     status: &'static str,
     parameters: &str,
 ) -> OwnedTestEntity {
-    OwnedTestEntity {
-        entity_type,
-        form: 0,
-        label: label.into(),
-        status,
-        parameters: parameters.into(),
-    }
+    OwnedTestEntity::new(entity_type, 0, label, status, parameters)
 }
 
 const WITHHELD_CURVE: &str = "whose neutral curve the semantic writer withholds";
 const WITHHELD_POINT: &str = "whose neutral point the semantic writer withholds";
 
 fn decode(file: &[u8]) -> CadIr {
-    IgesCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
-        .unwrap()
-        .ir()
-        .clone()
+    crate::test_support::decode(file.to_vec()).ir().clone()
 }
 
 /// The code and message of each loss of a semantic write of `file`.
 fn losses(file: &[u8]) -> Vec<(String, String)> {
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(&decode(file), None).with_target(TargetRequest::Explicit(
-                IgesVersion::V5_3.descriptor().id.as_str(),
-            )),
-        )
-        .unwrap();
+    let plan = plan_at(IgesVersion::V5_3, &decode(file), None).unwrap();
     plan.report()
         .losses
         .iter()
@@ -214,40 +195,35 @@ fn a_transformation_no_written_record_uses_is_listed_in_both_native_views() {
     );
 }
 
-/// A physically dependent curve that no written record owns is withheld.
-#[test]
-fn a_withheld_support_curve_is_listed_by_id() {
+/// Asserts that a write lists the sole physically dependent entity of the file
+/// as withheld for `reason`.
+#[track_caller]
+fn assert_support_withheld(entity_type: i64, parameters: &str, reason: &str) {
     let messages = omitted(&owned_test_file(&[entity(
-        110,
+        entity_type,
         "SUPPORT",
         "00010000",
-        "110,0,0,0,1,0,0;",
+        parameters,
     )]));
     assert_eq!(
         of_arena(&messages, "entities"),
         [format!(
             "the IGES write omits 1 native record(s) of `iges` arena `entities` \
-             {WITHHELD_CURVE}: iges:entity:directory#1"
+             {reason}: iges:entity:directory#1"
         )]
     );
+}
+
+/// A physically dependent curve that no written record owns is withheld.
+#[test]
+fn a_withheld_support_curve_is_listed_by_id() {
+    assert_support_withheld(110, "110,0,0,0,1,0,0;", WITHHELD_CURVE);
 }
 
 /// A physically dependent Type 116 that no record names is withheld.
 #[test]
 fn a_withheld_support_point_is_listed_by_id() {
-    let messages = omitted(&owned_test_file(&[entity(
-        116,
-        "SUPPORT",
-        "00010000",
-        "116,1,2,3,0;",
-    )]));
-    assert_eq!(
-        of_arena(&messages, "entities"),
-        [format!(
-            "the IGES write omits 1 native record(s) of `iges` arena `entities` \
-             {WITHHELD_POINT}: iges:entity:directory#1"
-        )]
-    );
+    assert_support_withheld(116, "116,1,2,3,0;", WITHHELD_POINT);
 }
 
 /// A physically dependent Type 116 that only a dropped record names is

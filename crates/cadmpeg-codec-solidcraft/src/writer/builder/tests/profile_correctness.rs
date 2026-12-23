@@ -5,6 +5,7 @@
 //! binary is present, and fails when `SOLIDCRAFT_CLI` names a missing file.
 
 use super::*;
+use crate::test_support::with_expr;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DefiningRole, DistanceAxis, EntityRole, Operand,
@@ -13,6 +14,8 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::LoopNesting;
 use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_test_support::design::push_defining_point;
+use cadmpeg_test_support::solidcraft::feature;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
 /// Cubic millimetres. A live solid agrees with its section formula within this.
@@ -53,15 +56,6 @@ fn written(ir: &CadIr) -> Value {
     output
 }
 
-fn feature<'a>(document: &'a Value, name: &str) -> &'a Value {
-    document["features"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["name"] == name)
-        .unwrap()
-}
-
 fn constraint<'a>(document: &'a Value, sketch: &str, kind: &str) -> &'a Value {
     feature(document, sketch)["sketch"]["constraints"]
         .as_array()
@@ -69,18 +63,6 @@ fn constraint<'a>(document: &'a Value, sketch: &str, kind: &str) -> &'a Value {
         .iter()
         .find(|item| item["type"] == kind)
         .unwrap()
-}
-
-fn with_expr(document: &Value, name: &str, expr: &str) -> Value {
-    let mut document = document.clone();
-    let parameter = document["params"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|parameter| parameter["name"] == name)
-        .unwrap();
-    parameter["expr"] = json!(expr);
-    document
 }
 
 fn expect_solved(name: &str, document: &Value) {
@@ -96,21 +78,6 @@ fn expect_volume(name: &str, document: &Value, expected: f64) {
 
 fn entity(key: &str) -> Operand<cadmpeg_ir::design::ops::sketch::Planar> {
     Operand::Entity(design::entity_id(key))
-}
-
-fn corner(ir: &mut CadIr, sketch: &str, key: &str, at: [f64; 2], roles: &[(&str, DefiningRole)]) {
-    let mut point = design::entity(
-        &design::sketch_id(sketch),
-        key,
-        PlanarCurve::Point(design::point(at[0], at[1])),
-    );
-    for (curve, role) in roles {
-        point.roles.push(EntityRole {
-            of: design::entity_id(curve),
-            role: role.clone(),
-        });
-    }
-    ir.design.sketch_entities.push(point);
 }
 
 fn coincident_origin(ir: &mut CadIr, sketch: &str, point: &str) {
@@ -652,7 +619,7 @@ fn framed_rectangle(width: f64, height: f64) -> CadIr {
         design::frame(UnitVector3::Z_AXIS),
         design::polygon(&[[0.0, 0.0], [width, 0.0], [width, height], [0.0, height]]),
     );
-    corner(
+    push_defining_point(
         &mut ir,
         "Sketch",
         "origin",
@@ -662,7 +629,7 @@ fn framed_rectangle(width: f64, height: f64) -> CadIr {
             ("Sketch-3", DefiningRole::End),
         ],
     );
-    corner(
+    push_defining_point(
         &mut ir,
         "Sketch",
         "far",
@@ -672,7 +639,7 @@ fn framed_rectangle(width: f64, height: f64) -> CadIr {
             ("Sketch-1", DefiningRole::Start),
         ],
     );
-    corner(
+    push_defining_point(
         &mut ir,
         "Sketch",
         "high",
@@ -822,7 +789,7 @@ fn circle_rectangle(radius: f64, left: f64, right: f64, height: f64) -> CadIr {
             value: mm(radius),
         },
     );
-    corner(
+    push_defining_point(
         &mut ir,
         "Sketch",
         "left",
@@ -832,7 +799,7 @@ fn circle_rectangle(radius: f64, left: f64, right: f64, height: f64) -> CadIr {
             ("Sketch-4", DefiningRole::End),
         ],
     );
-    corner(
+    push_defining_point(
         &mut ir,
         "Sketch",
         "right",
@@ -842,7 +809,7 @@ fn circle_rectangle(radius: f64, left: f64, right: f64, height: f64) -> CadIr {
             ("Sketch-2", DefiningRole::Start),
         ],
     );
-    corner(
+    push_defining_point(
         &mut ir,
         "Sketch",
         "high",
@@ -1008,7 +975,7 @@ fn diagonal(relation: SketchRelation<cadmpeg_ir::design::ops::sketch::Planar>) -
             design::line([2.0, 0.0], [0.0, 0.0]),
         ],
     );
-    corner(
+    push_defining_point(
         &mut ir,
         "Sketch",
         "origin",
@@ -1018,7 +985,7 @@ fn diagonal(relation: SketchRelation<cadmpeg_ir::design::ops::sketch::Planar>) -
             ("Sketch-2", DefiningRole::End),
         ],
     );
-    corner(
+    push_defining_point(
         &mut ir,
         "Sketch",
         "top",
@@ -1028,7 +995,7 @@ fn diagonal(relation: SketchRelation<cadmpeg_ir::design::ops::sketch::Planar>) -
             ("Sketch-1", DefiningRole::Start),
         ],
     );
-    corner(
+    push_defining_point(
         &mut ir,
         "Sketch",
         "right",
@@ -1154,14 +1121,14 @@ fn a_tangent_contact_is_lowered_onto_both_curves() {
             design::line([0.0, 0.0], [-6.0, 0.0]),
         ],
     );
-    corner(
+    push_defining_point(
         &mut ir,
         "Sketch",
         "arc-end",
         [0.0, 0.0],
         &[("Sketch-0", DefiningRole::Start)],
     );
-    corner(
+    push_defining_point(
         &mut ir,
         "Sketch",
         "line-end",

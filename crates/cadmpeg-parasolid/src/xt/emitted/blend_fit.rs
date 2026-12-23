@@ -820,6 +820,16 @@ const TRACK_DIFFERENCE_STEP: f64 = 1.0e-7;
 /// Newton steps allowed when a point is inverted onto a track or the spine.
 // resource-cap: MAX_NEAREST_STEPS = 4
 const MAX_NEAREST_STEPS: usize = 16;
+/// Secant steps allowed after [`MAX_NEAREST_STEPS`] steps that left no
+/// parameter within the accuracy of the curve.
+// resource-cap: MAX_NEAREST_SECANT_STEPS = 4
+const MAX_NEAREST_SECANT_STEPS: usize = 16;
+/// Largest share of a stored spine segment that the piece closing an exact
+/// spine at the end of its chart spans.
+const CLOSING_SHARE: f64 = 1.0 / 16.0;
+/// Halvings of a stored spine segment to the first center tried for the piece
+/// that opens an exact spine at the start of its chart.
+const OPENING_HALVINGS: i32 = 10;
 /// Model-space length of a final Newton step at which an inversion has
 /// converged.
 const NEAREST_STEP_TOLERANCE_MM: f64 = 1.0e-10;
@@ -1198,7 +1208,8 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
 
     /// The parameter where `curve` is nearest `point`, by Newton steps on
     /// `t·(p − c)` with a secant once the sign changes or the steps converge
-    /// linearly, inside the stored spine's domain.
+    /// linearly, inside the stored spine's domain. Steps that run out before
+    /// a parameter within the curve's accuracy go on as secant steps.
     fn nearest_on(
         &self,
         point: Point3,
@@ -1225,7 +1236,11 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         let step = TRACK_DIFFERENCE_STEP;
         let mut rounded = None;
         let mut within_curve: Option<(f64, (f64, Point3, cadmpeg_ir::math::Vector3))> = None;
-        for _ in 0..max_steps {
+        for step_index in 0..max_steps + MAX_NEAREST_SECANT_STEPS {
+            let secant_only = step_index >= max_steps;
+            if step_index == max_steps && (rounded.is_some() || within_curve.is_some()) {
+                break;
+            }
             let at = curve(s)?;
             let (ahead, behind) = ((s + step).min(upper), (s - step).max(lower));
             let (after, before) = (curve(ahead)?, curve(behind)?);
@@ -1281,9 +1296,12 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 // A residual that shrank without halving shows the steps
                 // converging linearly, as near a centre of curvature, where
                 // the secant through the last two parameters converges faster.
+                // Steps that halve the residual each time also converge
+                // linearly, and have run out here.
                 Some((last_s, last_projected))
-                    if projected.abs() > 0.5 * last_projected.abs()
-                        && projected.abs() < last_projected.abs() =>
+                    if secant_only
+                        || (projected.abs() > 0.5 * last_projected.abs()
+                            && projected.abs() < last_projected.abs()) =>
                 {
                     let secant = projected * (s - last_s) / (last_projected - projected);
                     if secant.is_finite() {
@@ -2110,6 +2128,42 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
             };
             Some((s, center, [arriving, leaving]))
         };
+        // Where the supports touch at an end of the chart, the contacts of the
+        // last sections close to one point. Within the rounding of the supports
+        // the solved centers there leave the locus sideways, away from the
+        // stored end. One piece from a center further inside then reaches the
+        // end, when the ball along it touches both supports.
+        let closing = |end: SpineNode, inner: SpineNode| -> Option<SpineNode> {
+            let span = end.0 - inner.0;
+            let chord = end.1.vector_from(inner.1);
+            let from = inner.2[usize::from(span > 0.0)];
+            let derivative = cadmpeg_ir::math::Vector3::new(
+                2.0 * chord.x / span - from.x,
+                2.0 * chord.y / span - from.y,
+                2.0 * chord.z / span - from.z,
+            );
+            let closed = (end.0, end.1, [derivative; 2]);
+            let piece = if span > 0.0 {
+                [inner, closed]
+            } else {
+                [closed, inner]
+            };
+            for fraction in CHECK_FRACTIONS {
+                let center = hermite_spine_point(&piece, inner.0 + fraction * span)?;
+                for (member, hoisted) in members.into_iter().zip(hoisted_refs) {
+                    let (foot, _) = match (hoisted, member) {
+                        (Some(hoisted), Side::Surface(surface)) => hoisted.foot(surface, center),
+                        _ => self.side_normal(member, center),
+                    }?;
+                    let miss = (foot.distance(center) - self.radius).abs();
+                    let touches = miss <= CONTACT_RADIUS_RELATIVE * self.radius;
+                    if !touches {
+                        return None;
+                    }
+                }
+            }
+            Some(closed)
+        };
         let mut runs = Vec::new();
         let mut run: Vec<SpineNode> = Vec::new();
         for knot in knots {
@@ -2120,11 +2174,50 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 run.clear();
                 continue;
             };
-            if run.is_empty()
-                || self
+            let start = run.last().copied();
+            let extended = start.is_some_and(|start| {
+                if self
                     .extend_spine(&mut run, end, members, hoisted_refs, &node)
-                    .is_none()
-            {
+                    .is_some()
+                {
+                    return true;
+                }
+                let segment = end.0 - start.0;
+                let reach = segment * CLOSING_SHARE;
+                if end.0 >= upper {
+                    let closed = run
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .take_while(|(_, inner)| end.0 - inner.0 <= reach)
+                        .find_map(|(index, inner)| Some((index, closing(end, *inner)?)));
+                    if let Some((index, closed)) = closed {
+                        run.truncate(index + 1);
+                        run.push(closed);
+                        return true;
+                    }
+                }
+                if start.0 <= lower {
+                    let mut span = segment * 0.5_f64.powi(OPENING_HALVINGS);
+                    while span <= reach {
+                        if let Some(inner) = node(start.0 + span) {
+                            if let Some(closed) = closing(start, inner) {
+                                let mut opened = vec![closed, inner];
+                                if self
+                                    .extend_spine(&mut opened, end, members, hoisted_refs, &node)
+                                    .is_some()
+                                {
+                                    run = opened;
+                                    return true;
+                                }
+                            }
+                        }
+                        span *= 2.0;
+                    }
+                }
+                false
+            });
+            if !extended {
                 if run.len() > 1 {
                     runs.push(std::mem::take(&mut run));
                 }
@@ -2552,6 +2645,24 @@ mod tests {
         ))
     }
 
+    /// The plane z = 0.
+    fn floor_plane() -> SurfaceGeometry {
+        plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+    }
+
+    /// The plane x = 0.
+    fn wall_plane() -> SurfaceGeometry {
+        plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        )
+    }
+
     /// The spine parameter nearest (2, 0, 0) from a seed just below the end of
     /// a square path whose last pole is `last`.
     fn parameter_past_the_seam(last: Point3) -> f64 {
@@ -2590,11 +2701,7 @@ mod tests {
 
     #[test]
     fn nearest_on_a_translated_circle_allows_difference_rounding() {
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
+        let floor = floor_plane();
         let spine = polyline(
             &[0.0, 2.0],
             &[Point3::new(70.0, 50.0, 0.0), Point3::new(30.0, 70.0, 0.0)],
@@ -2631,11 +2738,7 @@ mod tests {
         // The curve steps along itself by less than the cached spine's
         // departure at the nearest parameter, so no parameter reaches the
         // convergence tolerance.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
+        let floor = floor_plane();
         let spine = line(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
@@ -2689,11 +2792,7 @@ mod tests {
         // x = 1, z = 1. The pair's other member, the wall x = 1.05, passes
         // through the ball: a ball solved against both members would touch
         // each at the radius, so only the stored spine tells them apart.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
+        let floor = floor_plane();
         let wall = plane(
             Point3::new(1.05, 0.0, 0.0),
             Vector3::new(-1.0, 0.0, 0.0),
@@ -2728,11 +2827,7 @@ mod tests {
             )
             .unwrap(),
         ));
-        let wall = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        );
+        let wall = wall_plane();
         let spine = line(Point3::new(1.0, 0.0, 1.0), Vector3::new(0.0, 1.0, 0.0));
         let vertices = [
             Point3::new(1.0, 0.0, 0.0),
@@ -2821,11 +2916,7 @@ mod tests {
             )
             .unwrap(),
         ));
-        let wall = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        );
+        let wall = wall_plane();
         let spine = line(Point3::new(1.0, 0.0, 1.0), Vector3::new(0.0, 1.0, 0.0));
         let vertices = [
             Point3::new(1.0, 0.0, 0.0),
@@ -2876,16 +2967,8 @@ mod tests {
         // A unit ball between the floor z = 0 and the wall x = 0 has its
         // center on x = 1, z = 1. Neither the spine's direction nor the
         // order of the supports changes the blend's normal.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
-        let wall = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        );
+        let floor = floor_plane();
+        let wall = wall_plane();
         let vertices = [
             Point3::new(1.0, 0.0, 0.0),
             Point3::new(0.0, 0.0, 1.0),
@@ -2937,16 +3020,8 @@ mod tests {
         // ball above the floor and over the material touches the floor, one
         // beside the wall touches the wall, and one beyond both touches the
         // edge.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
-        let wall = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        );
+        let floor = floor_plane();
+        let wall = wall_plane();
         let spine = line(Point3::new(1.0, 0.0, 1.0), Vector3::new(0.0, 1.0, 0.0));
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
@@ -3031,11 +3106,7 @@ mod tests {
         // everywhere: a unit ball on both has its center on z = 1, where the
         // stored spine puts it along the floor. Two parallel planes apart
         // hold no ball of the radius.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
+        let floor = floor_plane();
         let under = plane(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, -1.0),
@@ -3085,16 +3156,8 @@ mod tests {
         // A unit ball between the floor z = 0 and the wall x = 0 rolls along
         // y from 0 to 2. The pipe point nearest a point past y = 2 lies on
         // the end section's sphere.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
-        let wall = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        );
+        let floor = floor_plane();
+        let wall = wall_plane();
         let spine = polyline(
             &[0.0, 2.0],
             &[Point3::new(1.0, 0.0, 1.0), Point3::new(1.0, 2.0, 1.0)],
@@ -3131,16 +3194,8 @@ mod tests {
         // 0.0015, and its surface a twentieth more on each side. At spine
         // parameter t the rail v = 0 is the contact (1, y, 0) on the floor
         // and the rail v = 1 the contact (0, y, 1) on the wall.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
-        let wall = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        );
+        let floor = floor_plane();
+        let wall = wall_plane();
         let spine = polyline(
             &[0.0, 0.002],
             &[Point3::new(1.0, -1.0, 1.0), Point3::new(1.0, 3.0, 1.0)],
@@ -3198,16 +3253,8 @@ mod tests {
         // after it, so the sections are linear in the parameter on each side
         // of the knot and a cubic piece through either side is exact. With a
         // node at the knot the fit keeps its seed spans: two on each side.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
-        let wall = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        );
+        let floor = floor_plane();
+        let wall = wall_plane();
         let spine = polyline(
             &[0.0, 0.001, 0.003],
             &[
@@ -3248,16 +3295,8 @@ mod tests {
         // from y = 0 to 2, the stored spine runs at x = 0.3, z = 0.95, outside
         // both. Its chart runs on 60 mm beyond the face to x = -1.15, behind
         // the wall, farther from it than anywhere over the face.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
-        let wall = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        );
+        let floor = floor_plane();
+        let wall = wall_plane();
         let spine = polyline(
             &[0.0, 0.06, 0.063],
             &[
@@ -3283,11 +3322,7 @@ mod tests {
         // radius 6 at z = 1. From a point 5 inside that circle, which curves
         // toward the point, the pipe's nearest point lies at radius 5 on the
         // point's own bearing.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
+        let floor = floor_plane();
         let wall = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
@@ -3340,11 +3375,7 @@ mod tests {
         // A unit ball rolls on the floor around the cylinder of radius 5; a
         // ball of radius 0.5 rolls on the floor around that ball's pipe, so
         // its center runs at radius 6 + √2 at z = 0.5.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
+        let floor = floor_plane();
         let wall = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
@@ -3442,16 +3473,8 @@ mod tests {
         // centers on x = 1, z = 1. The chart runs along that line at speed
         // 1 up to its knot at 1 and at speed 2 beyond it, so the centers
         // turn in speed there.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
-        let wall = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        );
+        let floor = floor_plane();
+        let wall = wall_plane();
         let spine = polyline(
             &[0.0, 1.0, 2.0],
             &[
@@ -3486,11 +3509,7 @@ mod tests {
     #[test]
     fn a_ball_between_parallel_supports_names_the_centre_it_cannot_solve() {
         // A unit ball rolling along y cannot touch both z = 0 and z = 5.
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
+        let floor = floor_plane();
         let ceiling = plane(
             Point3::new(0.0, 0.0, 5.0),
             Vector3::new(0.0, 0.0, -1.0),
@@ -3523,11 +3542,7 @@ mod tests {
     /// `x = 0`: its centres lie on the line `x = z = 2`, which the stored
     /// spine charts 0.01 above.
     fn corner_feet(point: Point3, side: Option<usize>) -> (Point3, Vector3) {
-        let floor = plane(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        );
+        let floor = floor_plane();
         let wall = plane(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(1.0, 0.0, 0.0),
@@ -3574,5 +3589,309 @@ mod tests {
             "{contact:?}"
         );
         assert!((tangent.y - 1.0).abs() <= EPS_ORTHO, "{tangent:?}");
+    }
+
+    #[test]
+    fn nearest_on_a_curve_converges_where_each_step_halves_the_residual() {
+        // Inside a circle of radius 20, at 11 from its center, each step
+        // leaves 9/20 of the residual: less than half, so the steps take no
+        // secant, and sixteen of them stop above the accuracy of the curve.
+        let floor = plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        );
+        let spine = polyline(
+            &[0.0, 2.0],
+            &[Point3::new(70.0, 50.0, 0.0), Point3::new(30.0, 70.0, 0.0)],
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        let geometry = super::BlendGeometry::with_sides(
+            &ctx,
+            &spine,
+            [vec![Side::Surface(&floor)], vec![Side::Surface(&floor)]],
+            1.0,
+            &solved_spines,
+        );
+        let circle = |s: f64| {
+            Some(Point3::new(
+                50.0 + 20.0 * s.cos(),
+                50.0 + 20.0 * s.sin(),
+                0.0,
+            ))
+        };
+        let angle = 0.8_f64;
+        let inside = Point3::new(50.0 + 11.0 * angle.cos(), 50.0 + 11.0 * angle.sin(), 0.0);
+        let (s, foot, _) = geometry
+            .nearest_on_from(0.4, super::MAX_NEAREST_STEPS, inside, circle)
+            .unwrap();
+        assert!((s - angle).abs() < EPS_PARAMETER_E6, "{s}");
+        assert!(foot.distance(circle(angle).unwrap()) <= super::SPINE_CACHE_TOLERANCE_MM);
+
+        // Near the circle the steps reach the accuracy of the curve before they
+        // run out, and no secant step follows. Each step evaluates the curve
+        // at its parameter and on both sides of it.
+        let near = Point3::new(50.0 + 19.0 * angle.cos(), 50.0 + 19.0 * angle.sin(), 0.0);
+        let evaluations = std::cell::Cell::new(0);
+        let counted = |s: f64| {
+            evaluations.set(evaluations.get() + 1);
+            circle(s)
+        };
+        let (s, _, _) = geometry
+            .nearest_on_from(0.79, super::MAX_NEAREST_STEPS, near, counted)
+            .unwrap();
+        assert!((s - angle).abs() < EPS_PARAMETER_E6, "{s}");
+        assert!(evaluations.get() <= 3 * super::MAX_NEAREST_STEPS);
+    }
+
+    #[test]
+    fn a_ball_rolls_inside_the_bend_of_another_blend() {
+        // A unit ball rolls on the floor around the cylinder of radius 5, its
+        // center at radius 6. A ball of radius 2.2 between the floor and that
+        // ball's pipe has its center at radius 6 - 2·√2.2, about half way to
+        // the axis, where each step of a foot on the pipe about halves the
+        // residual. The pipe's stored chart has three points.
+        let floor = plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        );
+        let wall = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+            )
+            .unwrap(),
+        ));
+        let arc = |radius: f64, height: f64, pieces: u32| {
+            let (parameters, points): (Vec<f64>, Vec<Point3>) = (0..=pieces)
+                .map(|index| {
+                    let angle = std::f64::consts::FRAC_PI_2 * f64::from(index) / f64::from(pieces);
+                    (
+                        angle * 1.0e-3,
+                        Point3::new(radius * angle.cos(), radius * angle.sin(), height),
+                    )
+                })
+                .unzip();
+            polyline(&parameters, &points)
+        };
+        let ball = 2.2_f64;
+        let ring = 6.0 - 2.0 * ball.sqrt();
+        let (inner_spine, outer_spine) = (arc(6.0, 1.0, 2), arc(ring, ball, 3));
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        let inner = Rc::new(
+            super::BlendGeometry::new(
+                &ctx,
+                &inner_spine,
+                [vec![Side::Surface(&floor)], vec![Side::Surface(&wall)]],
+                1.0,
+                &solved_spines,
+            )
+            .unwrap(),
+        );
+        // The two balls touch on the line of their centers.
+        let share = ball / (1.0 + ball);
+        let pipe_radius = ring + (6.0 - ring) * share;
+        let pipe_height = ball + (1.0 - ball) * share;
+        let vertices = [
+            Point3::new(ring, 0.0, 0.0),
+            Point3::new(pipe_radius, 0.0, pipe_height),
+            Point3::new(0.0, ring, 0.0),
+            Point3::new(0.0, pipe_radius, pipe_height),
+        ];
+        let fitted = super::fit(
+            &ctx,
+            &outer_spine,
+            [Side::Surface(&floor), Side::Blend(inner)],
+            ball,
+            &vertices,
+            &solved_spines,
+        )
+        .unwrap()
+        .unwrap();
+        let surface = SolvedSurfaceGeometry::Nurbs(fitted.surface);
+        for station in 0..=12 {
+            let u = std::f64::consts::FRAC_PI_2 * 1.0e-3 * f64::from(station) / 12.0;
+            for (v, radius, height) in [(0.0, ring, 0.0), (1.0, pipe_radius, pipe_height)] {
+                let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, u, v)
+                    .unwrap()
+                    .into_raw()
+                    .point;
+                let miss = (point.x.hypot(point.y) - radius).hypot(point.z - height);
+                assert!(miss <= 2.0 * fitted.fit_tolerance, "{u} {v} {point:?}");
+            }
+        }
+    }
+
+    /// A ball of radius 0.5 between a torus of radii 5 and 1 about z and the
+    /// plane `x = 4 + gap`, which touches the torus at (4, 0, 0) when `gap`
+    /// is zero. The centers run to (3.5, 0, 0), where both contacts are that
+    /// point. The chart runs toward the tip, or from it when `from_tip`.
+    fn fit_to_a_tip(gap: f64, from_tip: bool) -> Result<super::BlendFit, super::FitFailure> {
+        let wall = plane(
+            Point3::new(4.0 + gap, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+        );
+        let torus = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+            cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+                1.0,
+            )
+            .unwrap(),
+        ));
+        // Centers 1.5 from the ring of radius 5, in the plane x = 3.5.
+        let center = |y: f64| {
+            let across = 3.5_f64.hypot(y) - 5.0;
+            Point3::new(3.5, y, (2.25 - across * across).max(0.0).sqrt())
+        };
+        let mut points = [1.0, 0.6, 0.25, 0.0].map(center);
+        if from_tip {
+            points.reverse();
+        }
+        let mut parameters = vec![0.0];
+        for pair in points.windows(2) {
+            parameters.push(parameters[parameters.len() - 1] + 1.0e-3 * pair[0].distance(pair[1]));
+        }
+        let spine = polyline(&parameters, &points);
+        let wide = center(1.0);
+        let ring = Point3::new(
+            5.0 * 3.5 / 3.5_f64.hypot(1.0),
+            5.0 / 3.5_f64.hypot(1.0),
+            0.0,
+        );
+        let on_torus = Point3::new(
+            wide.x + (ring.x - wide.x) / 3.0,
+            wide.y + (ring.y - wide.y) / 3.0,
+            wide.z + (ring.z - wide.z) / 3.0,
+        );
+        let vertices = [
+            Point3::new(4.0, wide.y, wide.z),
+            on_torus,
+            Point3::new(4.0, 0.0, 0.0),
+        ];
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let solved_spines = super::SolvedSpines::default();
+        super::fit(
+            &ctx,
+            &spine,
+            [Side::Surface(&wall), Side::Surface(&torus)],
+            0.5,
+            &vertices,
+            &solved_spines,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_blend_runs_to_the_tip_where_its_supports_touch() {
+        // A gap of 3e-8 is within the distance at which two offsets coincide,
+        // but it turns the solved centers sideways before the tip.
+        for gap in [0.0, 3.0e-8, -3.0e-8] {
+            for from_tip in [false, true] {
+                let fitted = fit_to_a_tip(gap, from_tip)
+                    .unwrap_or_else(|failure| panic!("{gap} {from_tip}: {failure}"));
+                let u = fitted.surface.u_knots().as_slice();
+                let tip = if from_tip { u[0] } else { u[u.len() - 1] };
+                let surface = SolvedSurfaceGeometry::Nurbs(fitted.surface.clone());
+                let arena = DecodeArena::new();
+                let policy = DecodePolicy::service();
+                let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+                for v in [0.0, 0.5, 1.0] {
+                    let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, tip, v)
+                        .unwrap()
+                        .into_raw()
+                        .point;
+                    assert!(
+                        point.distance(Point3::new(4.0, 0.0, 0.0)) <= super::BLEND_FIT_TOLERANCE_MM,
+                        "{gap} {from_tip} {point:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_blend_stays_refused_where_no_ball_reaches_the_tip() {
+        // 0.01 apart, the supports hold no ball of the radius at the tip.
+        for gap in [0.01, -0.01] {
+            for from_tip in [false, true] {
+                assert!(fit_to_a_tip(gap, from_tip).is_err(), "{gap} {from_tip}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_spine_chart_longer_than_the_face_leaves_the_fit_on_the_face() {
+        use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+
+        // The floor z = 0 ends at y = 0 and y = 2, where the face ends too.
+        // The chart runs on beyond the floor at one end, or at both.
+        let floor = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+            NurbsSurface::from_lanes(
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 2.0, 2.0], false),
+                NurbsSurfaceLanes::new(
+                    vec![
+                        vec![Point3::new(-4.0, 0.0, 0.0), Point3::new(-4.0, 2.0, 0.0)],
+                        vec![Point3::new(4.0, 0.0, 0.0), Point3::new(4.0, 2.0, 0.0)],
+                    ],
+                    None,
+                ),
+                false,
+            )
+            .unwrap(),
+        ));
+        let wall = plane(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        );
+        let vertices = [
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(0.0, 0.0, 1.0),
+            Point3::new(1.0, 2.0, 0.0),
+            Point3::new(0.0, 2.0, 1.0),
+        ];
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        for [from, to] in [[0.0, 5.0], [-3.0, 2.0], [-3.0, 5.0]] {
+            let spine = polyline(
+                &[from * 1.0e-3, 1.0e-3, to * 1.0e-3],
+                &[
+                    Point3::new(1.0, from, 1.0),
+                    Point3::new(1.0, 1.0, 1.0),
+                    Point3::new(1.0, to, 1.0),
+                ],
+            );
+            let solved_spines = super::SolvedSpines::default();
+            let fitted = super::fit(
+                &ctx,
+                &spine,
+                [Side::Surface(&floor), Side::Surface(&wall)],
+                1.0,
+                &vertices,
+                &solved_spines,
+            )
+            .unwrap()
+            .unwrap_or_else(|failure| panic!("{from} {to}: {failure}"));
+            let u = fitted.surface.u_knots().as_slice();
+            assert!(u[0].abs() < EPS_PARAMETER_E9, "{u:?}");
+            assert!((u[u.len() - 1] - 0.002).abs() < EPS_PARAMETER_E9, "{u:?}");
+        }
     }
 }

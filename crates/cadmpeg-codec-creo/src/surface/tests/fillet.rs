@@ -2,6 +2,7 @@
 
 use super::parameter_records;
 use crate::surface::{SurfaceBodyBoundary, SurfaceKind};
+use crate::test_support::visible_surface;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::eval::decode::nurbs_surface_point;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -156,13 +157,7 @@ fn positional_fillet_row_decodes_and_evaluates_two_mm_round_along_ten_mm_edge() 
         0
     );
 
-    let surface = decoded
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
-        .expect("transferred positional fillet surface");
+    let surface = visible_surface(&decoded.ir().geometry.surfaces, 7);
     let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = surface.geometry.solved() else {
         panic!("expected NURBS surface for positional fillet row");
     };
@@ -197,6 +192,66 @@ fn positional_fillet_row_decodes_and_evaluates_two_mm_round_along_ten_mm_edge() 
                 .expect("end seam")
                 .get();
             assert!((end.y - 2.0).abs() < 1.0e-12 && (end.z - 0.0).abs() < 1.0e-12);
+        }
+        Ok(())
+    });
+}
+
+#[test]
+fn positional_fillet_chart_uses_normalized_longitudinal_parameters_and_angle_tracks_u() {
+    let params = [0.0, 5.0, 10.0];
+    let ctr_points = [[0.0, 2.0, 2.0], [50.0, 2.0, 2.0], [100.0, 2.0, 2.0]];
+    let pnt_points = [[0.0, 0.0, 2.0], [50.0, 0.0, 2.0], [100.0, 0.0, 2.0]];
+    let tan_points = [[1.0, 0.0, 0.0]; 3];
+    let envelope = [0.0, 0.0, FRAC_PI_2, 1.0, 0.0, 0.0, 0.0, 10.0, 2.0, 2.0];
+    let row = build_synthetic_positional_fillet_row(
+        &envelope,
+        None,
+        &pnt_points,
+        &ctr_points,
+        &tan_points,
+        &params,
+    );
+    let records = parameter_records(&row);
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].kind(), SurfaceKind::Fillet);
+    let carrier = records[0]
+        .positional_fillet_carrier()
+        .expect("decoded positional fillet carrier");
+    assert_eq!(carrier.params, params);
+    assert_eq!(carrier.par_v, [0.0, 10.0]);
+
+    let mut visibgeom = crate::test_support::visibgeom_payload(1, 0);
+    visibgeom.extend_from_slice(&row);
+    let bytes = crate::test_support::build_prt("normalized_fillet", &[("VisibGeom", visibgeom)]);
+    let decoded = crate::CreoCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode positional fillet part");
+    let surface = decoded
+        .ir()
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
+        .expect("transferred positional fillet surface");
+    let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = surface.geometry.solved() else {
+        panic!("expected NURBS surface for positional fillet row");
+    };
+    assert_eq!(nurbs.v_knots().as_slice()[0], 0.0);
+    assert_eq!(*nurbs.v_knots().as_slice().last().unwrap(), 1.0);
+    super::with_decode_ctx(&[], |ctx| {
+        for v in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let point = nurbs_surface_point(ctx, nurbs, FRAC_PI_2 * 0.37, v)
+                .expect("valid point")
+                .get();
+            let expected_x = 100.0 * v;
+            assert!(
+                (point.x - expected_x).abs() < 1.0e-9,
+                "v={v} point={point:?} expected_x={expected_x}"
+            );
+            let radial = [0.0, point.y - 2.0, point.z - 2.0];
+            let angle = (-radial[2]).atan2(-radial[1]);
+            assert!((angle - FRAC_PI_2 * 0.37).abs() < 1.0e-4);
         }
         Ok(())
     });
@@ -294,13 +349,7 @@ fn positional_fillet_handles_envelope_backref_compact_scalars_and_inherited_coun
             &DecodeOptions::default(),
         )
         .expect("decode two positional fillet rows");
-    let second_ir = decoded
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#8")
-        .expect("second fillet surface");
+    let second_ir = visible_surface(&decoded.ir().geometry.surfaces, 8);
     let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = second_ir.geometry.solved() else {
         panic!("expected NURBS surface for second fillet");
     };
@@ -421,13 +470,7 @@ fn positional_fillet_rejects_malformed_and_truncated_rows_cleanly() {
             ),
             0
         );
-        let retained = decoded
-            .ir()
-            .geometry
-            .surfaces
-            .iter()
-            .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
-            .expect("retained unknown carrier");
+        let retained = visible_surface(&decoded.ir().geometry.surfaces, 7);
         assert!(matches!(
             retained.geometry.solved(),
             Some(SolvedSurfaceGeometry::Unknown { .. })
@@ -548,4 +591,67 @@ fn named_fillet_prototype_transfers_and_seeds_following_positional_row_count() {
         ),
         2
     );
+}
+
+#[test]
+fn positional_fillet_keeps_the_native_sweep_angle_through_a_long_arc() {
+    use std::f64::consts::PI;
+
+    let params = [0.0, 0.5, 1.0];
+    let ctr_points = [[0.0, 2.0, 2.0], [5.0, 2.0, 2.0], [10.0, 2.0, 2.0]];
+    let pnt_points = [[0.0, 0.0, 2.0], [5.0, 0.0, 2.0], [10.0, 0.0, 2.0]];
+    let tan_points = [[1.0, 0.0, 0.0]; 3];
+    let envelope = [0.0, 0.0, PI, 1.0, 0.0, 0.0, 0.0, 10.0, 2.0, 2.0];
+    let row = build_synthetic_positional_fillet_row(
+        &envelope,
+        None,
+        &pnt_points,
+        &ctr_points,
+        &tan_points,
+        &params,
+    );
+    let mut visibgeom = crate::test_support::visibgeom_payload(1, 0);
+    visibgeom.extend_from_slice(&row);
+    let bytes = crate::test_support::build_prt("long_fillet", &[("VisibGeom", visibgeom)]);
+    let decoded = crate::CreoCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode long-sweep positional fillet");
+    let surface = decoded
+        .ir()
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
+        .expect("transferred long fillet surface");
+    let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = surface.geometry.solved() else {
+        panic!("expected NURBS surface for long fillet");
+    };
+    super::with_decode_ctx(&[], |ctx| {
+        for &v in &[0.0, 0.5, 1.0] {
+            let center_x = 10.0 * v;
+            for &u in &[0.0, 0.01, 0.37, PI * 0.25, FRAC_PI_2, 1.234, PI - 0.01, PI] {
+                let point = nurbs_surface_point(ctx, nurbs, u, v)
+                    .expect("valid long fillet evaluation")
+                    .get();
+                let expected_y = 2.0 - 2.0 * u.cos();
+                let expected_z = 2.0 - 2.0 * u.sin();
+                assert!(
+                    (point.x - center_x).abs() < 1.0e-8,
+                    "u={u}, v={v}: x={} expected={center_x}",
+                    point.x
+                );
+                assert!(
+                    (point.y - expected_y).abs() < 1.0e-8,
+                    "u={u}, v={v}: y={} expected={expected_y}",
+                    point.y
+                );
+                assert!(
+                    (point.z - expected_z).abs() < 1.0e-8,
+                    "u={u}, v={v}: z={} expected={expected_z}",
+                    point.z
+                );
+            }
+        }
+        Ok(())
+    });
 }

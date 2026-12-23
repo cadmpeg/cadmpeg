@@ -26,6 +26,21 @@ pub(super) fn item_values(record: &RawRecord) -> Option<&[Value]> {
     })
 }
 
+/// The one item of representation `representation` and its record: every
+/// member of its item set references that record.
+pub(super) fn single_item(exchange: &Exchange, representation: u64) -> Option<(u64, &RawRecord)> {
+    let record = exchange.records().get(representation)?;
+    let values = item_values(record)?;
+    let items = values
+        .iter()
+        .map(ValueExt::reference)
+        .collect::<Option<BTreeSet<_>>>()?;
+    let [item] = items.into_iter().collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    Some((item, exchange.records().get(item)?))
+}
+
 pub(super) fn is_representation_name(name: &str) -> bool {
     name == "REPRESENTATION"
         || name.ends_with("_REPRESENTATION")

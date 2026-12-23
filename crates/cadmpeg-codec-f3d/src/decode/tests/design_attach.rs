@@ -7,25 +7,13 @@ use cadmpeg_core::serde_erase::json as json_wire;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::CadIr;
 
+use crate::design::test_support::component_naming_space;
 use crate::loss::F3dLossCode;
 use crate::records::configuration::{
     DesignConfiguration, DesignConfigurationActiveRow, DesignConfigurationKind,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::recipes::DesignComponentNamingSpace;
 use crate::test_support::configuration_table::{bool_cell, object_target, table_document};
-
-fn space(record: u64, uuid: &str) -> DesignComponentNamingSpace {
-    DesignComponentNamingSpace {
-        id: format!("f3d:Design/BulkStream.dat:component-naming-space#{record}"),
-        byte_offset: 0,
-        component_record_index: record,
-        context_uuid: uuid.to_owned().try_into().unwrap(),
-        context_uuid_offset: 0,
-        name: None,
-        name_offset: None,
-    }
-}
 
 /// Components named at records 10 and 30 hold Extrude scope 40, which
 /// stores history state 8 after state 7 and no suppression: feature
@@ -72,8 +60,8 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
     scope.output_bodies = vec![BodyId::mint("test:model:body#unowned").unwrap()];
     let mut native = crate::native::F3dNative {
         design_component_naming_spaces: vec![
-            space(10, "11111111-1111-1111-1111-111111111111"),
-            space(30, "22222222-2222-2222-2222-222222222222"),
+            component_naming_space(10, "11111111-1111-1111-1111-111111111111"),
+            component_naming_space(30, "22222222-2222-2222-2222-222222222222"),
         ],
         design_feature_timelines: crate::design::test_support::synthetic_feature_timelines(
             std::slice::from_ref(&scope),
@@ -104,8 +92,13 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
                 ctx,
                 scan,
                 &mut native,
-                &crate::design::sketches::Sketches::default(),
-                &[],
+                &crate::history::owners::AttachInputs {
+                    sketches: &crate::design::sketches::Sketches::default(),
+                    parameters: &[],
+                    scope_histories: &std::collections::HashMap::new(),
+                    inactive_outputs: &std::collections::BTreeSet::new(),
+                    history_owners: &std::collections::HashMap::new(),
+                },
                 &mut ir,
                 &mut losses,
             )

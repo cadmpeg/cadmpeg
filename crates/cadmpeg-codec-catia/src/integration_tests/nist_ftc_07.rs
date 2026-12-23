@@ -6,12 +6,14 @@ use std::io::Cursor;
 use std::path::Path;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_test_support::EditableDecodeResult;
 
+use crate::loss::CatiaLossCode;
 use crate::CatiaCodec;
 
 /// One decode of the solid serves every check of its geometry and PMI.
@@ -32,6 +34,19 @@ fn nist_ftc_07_agrees_with_its_ap242_model() {
     nist_ftc_07_plane_semicircle_follows_the_edge_interval(&decoded);
     nist_ftc_07_solid_measures_the_step_validation_properties(&decoded);
     nist_ftc_07_transfers_the_semantic_step_geometric_tolerances(&decoded);
+    nist_ftc_07_states_no_extrude_profile(&decoded);
+}
+
+/// The part stores no `Profile` record, so no feature takes a sketch.
+fn nist_ftc_07_states_no_extrude_profile(decoded: &EditableDecodeResult) {
+    assert!(!decoded
+        .ir()
+        .design
+        .features
+        .iter()
+        .any(|feature| matches!(feature.definition.operation, FeatureOperation::Extrude(_))));
+    let code = CatiaLossCode::DesignProfileContoursAssumed.note("").code;
+    assert!(!decoded.report().losses.iter().any(|loss| loss.code == code));
 }
 
 fn nist_ftc_07_transfers_every_solid_face_carrier(decoded: &EditableDecodeResult) {

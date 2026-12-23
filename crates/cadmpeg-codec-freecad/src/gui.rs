@@ -498,7 +498,21 @@ fn transfer_schema_one(
                 || values.contains_key("PointColor")
                 || lists[..3].iter().any(|name| values.contains_key(name))
             {
-                let counts = unbound_topology(ctx, sources, shape, indexed)?;
+                let counts = match unbound_topology(ctx, sources, shape, indexed) {
+                    Ok(counts) => counts,
+                    Err(error) if crate::brep::pipeline::costs_one_shape(&error) => {
+                        let record = crate::native::native_child_id(
+                            "shape-payload",
+                            &shape.id,
+                            "appearance",
+                        );
+                        losses.push(crate::brep::pipeline::shape_given_up(
+                            record, shape, &error,
+                        )?);
+                        HashMap::new()
+                    }
+                    Err(error) => return Err(error),
+                };
                 lookups.unbound.insert(object_id, counts);
             }
         }
@@ -536,9 +550,7 @@ fn transfer_schema_one(
             .filter(|(property, _)| *property == "Shape")
             .map(|(_, payload)| *payload)
             .collect::<Vec<_>>();
-        let body_ids = lookups
-            .topology
-            .bodies_under(ir, shape_payloads.iter().copied());
+        let body_ids = bodies_under(&lookups.topology.bodies, ir, shape_payloads.iter().copied());
         for body_id in &body_ids {
             push_body_update(
                 &mut plan,
@@ -1391,17 +1403,9 @@ fn validate_gui_string_list(
     root: roxmltree::Node<'_, '_>,
     property_name: &str,
 ) -> Result<(), CodecError> {
-    let count = gui_list_count(root, property_name, "StringList")?;
-    if root.children().filter(roxmltree::Node::is_element).count() != count
-        || root
-            .children()
-            .filter(roxmltree::Node::is_element)
-            .any(|value| !value.has_tag_name("String") || value.attribute("value").is_none())
-    {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} StringList count or value is invalid"
-        )));
-    }
+    validate_gui_records(root, property_name, "StringList", "value", |value| {
+        !value.has_tag_name("String") || value.attribute("value").is_none()
+    })?;
     if root
         .children()
         .filter(roxmltree::Node::is_element)
@@ -1422,17 +1426,9 @@ fn validate_gui_integer_list(
     } else {
         "IntegerList"
     };
-    let count = gui_list_count(root, property_name, tag)?;
-    if root.children().filter(roxmltree::Node::is_element).count() != count
-        || root
-            .children()
-            .filter(roxmltree::Node::is_element)
-            .any(|value| !value.has_tag_name("I"))
-    {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} {tag} count or value is invalid"
-        )));
-    }
+    validate_gui_records(root, property_name, tag, "value", |value| {
+        !value.has_tag_name("I")
+    })?;
     if root
         .children()
         .filter(roxmltree::Node::is_element)
@@ -1466,17 +1462,9 @@ fn validate_gui_integer_list(
 }
 
 fn validate_gui_map(root: roxmltree::Node<'_, '_>, property_name: &str) -> Result<(), CodecError> {
-    let count = gui_list_count(root, property_name, "Map")?;
-    if root.children().filter(roxmltree::Node::is_element).count() != count
-        || root
-            .children()
-            .filter(roxmltree::Node::is_element)
-            .any(|value| !value.has_tag_name("Item"))
-    {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} Map count or item tag is invalid"
-        )));
-    }
+    validate_gui_records(root, property_name, "Map", "item tag", |value| {
+        !value.has_tag_name("Item")
+    })?;
     if root
         .children()
         .filter(roxmltree::Node::is_element)
@@ -1504,6 +1492,61 @@ fn validate_gui_map(root: roxmltree::Node<'_, '_>, property_name: &str) -> Resul
         previous_key = Some(key);
     }
     Ok(())
+}
+
+/// Refuses a list whose `count` does not match its records, or that holds a
+/// record `invalid` rejects.
+fn validate_gui_records(
+    root: roxmltree::Node<'_, '_>,
+    property_name: &str,
+    tag: &str,
+    noun: &str,
+    invalid: impl Fn(roxmltree::Node<'_, '_>) -> bool,
+) -> Result<(), CodecError> {
+    let count = gui_list_count(root, property_name, tag)?;
+    if root.children().filter(roxmltree::Node::is_element).count() != count
+        || root
+            .children()
+            .filter(roxmltree::Node::is_element)
+            .any(invalid)
+    {
+        return Err(CodecError::malformed(format_args!(
+            "GUI property {property_name} {tag} count or {noun} is invalid"
+        )));
+    }
+    Ok(())
+}
+
+/// The one value element of `property`, which `tag` names in the refusal.
+fn sole_gui_value<'a, 'input>(
+    property: roxmltree::Node<'a, 'input>,
+    property_name: &str,
+    tag: &str,
+) -> Result<roxmltree::Node<'a, 'input>, CodecError> {
+    let mut roots = property.children().filter(roxmltree::Node::is_element);
+    roots
+        .next()
+        .filter(|_| roots.next().is_none())
+        .ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "GUI property {property_name} requires one {tag} value"
+            ))
+        })
+}
+
+/// The one value element of `property`, required to be a `tag` list.
+fn sole_gui_list<'a, 'input>(
+    property: roxmltree::Node<'a, 'input>,
+    property_name: &str,
+    tag: &str,
+) -> Result<roxmltree::Node<'a, 'input>, CodecError> {
+    let root = sole_gui_value(property, property_name, tag)?;
+    if !root.has_tag_name(tag) {
+        return Err(CodecError::malformed(format_args!(
+            "GUI property {property_name} requires a leading {tag} value"
+        )));
+    }
+    Ok(root)
 }
 
 fn gui_list_count(
@@ -1570,29 +1613,40 @@ fn gui_constraint_error(property_name: &str, detail: &str, attribute: &str) -> C
     ))
 }
 
+/// Refuses a `record` value whose `attribute` is not a finite scalar.
+fn require_finite_attribute(
+    node: roxmltree::Node<'_, '_>,
+    property_name: &str,
+    record: &str,
+    attribute: &str,
+) -> Result<(), CodecError> {
+    let value = node
+        .attribute(attribute)
+        .ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "GUI property {property_name} {record} has no {attribute}"
+            ))
+        })?
+        .parse::<f64>()
+        .map_err(|_| {
+            CodecError::malformed(format_args!(
+                "GUI property {property_name} {record} has an invalid {attribute}"
+            ))
+        })?;
+    if !value.is_finite() {
+        return Err(CodecError::malformed(format_args!(
+            "GUI property {property_name} {record} has a non-finite {attribute}"
+        )));
+    }
+    Ok(())
+}
+
 fn validate_gui_placement(
     root: roxmltree::Node<'_, '_>,
     property_name: &str,
 ) -> Result<(), CodecError> {
     for attribute in ["Px", "Py", "Pz"] {
-        let value = root
-            .attribute(attribute)
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "GUI property {property_name} placement has no {attribute}"
-                ))
-            })?
-            .parse::<f64>()
-            .map_err(|_| {
-                CodecError::malformed(format_args!(
-                    "GUI property {property_name} placement has an invalid {attribute}"
-                ))
-            })?;
-        if !value.is_finite() {
-            return Err(CodecError::malformed(format_args!(
-                "GUI property {property_name} placement has a non-finite {attribute}"
-            )));
-        }
+        require_finite_attribute(root, property_name, "placement", attribute)?;
     }
     let axis_attributes = ["A", "Ox", "Oy", "Oz"];
     let quaternion_attributes = ["Q0", "Q1", "Q2", "Q3"];
@@ -1603,24 +1657,7 @@ fn validate_gui_placement(
         &quaternion_attributes[..]
     };
     for &attribute in orientation {
-        let value = root
-            .attribute(attribute)
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "GUI property {property_name} placement has no {attribute}"
-                ))
-            })?
-            .parse::<f64>()
-            .map_err(|_| {
-                CodecError::malformed(format_args!(
-                    "GUI property {property_name} placement has an invalid {attribute}"
-                ))
-            })?;
-        if !value.is_finite() {
-            return Err(CodecError::malformed(format_args!(
-                "GUI property {property_name} placement has a non-finite {attribute}"
-            )));
-        }
+        require_finite_attribute(root, property_name, "placement", attribute)?;
     }
     Ok(())
 }
@@ -1864,31 +1901,7 @@ fn is_visual_layer_list(property_name: &str, type_name: &str) -> bool {
 }
 
 fn is_gui_link_type(type_name: &str) -> bool {
-    matches!(
-        type_name,
-        "App::PropertyLink"
-            | "App::PropertyLinkChild"
-            | "App::PropertyLinkGlobal"
-            | "App::PropertyLinkHidden"
-            | "App::PropertyLinkSub"
-            | "App::PropertyLinkSubChild"
-            | "App::PropertyLinkSubGlobal"
-            | "App::PropertyLinkSubHidden"
-            | "App::PropertyLinkList"
-            | "App::PropertyLinkListChild"
-            | "App::PropertyLinkListGlobal"
-            | "App::PropertyLinkListHidden"
-            | "App::PropertyLinkSubList"
-            | "App::PropertyLinkSubListChild"
-            | "App::PropertyLinkSubListGlobal"
-            | "App::PropertyLinkSubListHidden"
-            | "App::PropertyXLink"
-            | "App::PropertyXLinkSub"
-            | "App::PropertyXLinkSubHidden"
-            | "App::PropertyXLinkSubList"
-            | "App::PropertyXLinkList"
-            | "App::PropertyPlacementLink"
-    )
+    crate::design::is_link_property_type(type_name) || type_name == "App::PropertyPlacementLink"
 }
 
 fn is_gui_custom_type(type_name: &str) -> bool {
@@ -2875,24 +2888,7 @@ fn validate_visual_layer_list(
                     "GUI property {property_name} VisualLayer has an invalid linePattern"
                 ))
             })?;
-        let line_width = layer
-            .attribute("lineWidth")
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "GUI property {property_name} VisualLayer has no lineWidth"
-                ))
-            })?
-            .parse::<f64>()
-            .map_err(|_| {
-                CodecError::malformed(format_args!(
-                    "GUI property {property_name} VisualLayer has an invalid lineWidth"
-                ))
-            })?;
-        if !line_width.is_finite() {
-            return Err(CodecError::malformed(format_args!(
-                "GUI property {property_name} VisualLayer has a non-finite lineWidth"
-            )));
-        }
+        require_finite_attribute(layer, property_name, "VisualLayer", "lineWidth")?;
     }
     Ok(())
 }
@@ -2922,24 +2918,7 @@ fn validate_gui_material(
             })?;
     }
     for attribute in ["shininess", "transparency"] {
-        let scalar = value
-            .attribute(attribute)
-            .ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "GUI property {property_name} material has no {attribute}"
-                ))
-            })?
-            .parse::<f64>()
-            .map_err(|_| {
-                CodecError::malformed(format_args!(
-                    "GUI property {property_name} material has an invalid {attribute}"
-                ))
-            })?;
-        if !scalar.is_finite() {
-            return Err(CodecError::malformed(format_args!(
-                "GUI property {property_name} material has a non-finite {attribute}"
-            )));
-        }
+        require_finite_attribute(value, property_name, "material", attribute)?;
     }
     Ok(())
 }
@@ -2948,17 +2927,7 @@ fn validate_gui_expression_engine(
     property: roxmltree::Node<'_, '_>,
     property_name: &str,
 ) -> Result<(), CodecError> {
-    let mut roots = property.children().filter(roxmltree::Node::is_element);
-    let Some(root) = roots.next().filter(|_| roots.next().is_none()) else {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} requires one ExpressionEngine value"
-        )));
-    };
-    if !root.has_tag_name("ExpressionEngine") {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} requires a leading ExpressionEngine value"
-        )));
-    }
+    let root = sole_gui_list(property, property_name, "ExpressionEngine")?;
     let count = gui_list_count(root, property_name, "ExpressionEngine")?;
     if root
         .children()
@@ -2984,12 +2953,7 @@ fn validate_gui_material_reference(
     property: roxmltree::Node<'_, '_>,
     property_name: &str,
 ) -> Result<(), CodecError> {
-    let mut roots = property.children().filter(roxmltree::Node::is_element);
-    let Some(root) = roots.next().filter(|_| roots.next().is_none()) else {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} requires one PropertyMaterial value"
-        )));
-    };
+    let root = sole_gui_value(property, property_name, "PropertyMaterial")?;
     if !root.has_tag_name("PropertyMaterial") || root.attribute("uuid").is_none() {
         return Err(CodecError::malformed(format_args!(
             "GUI property {property_name} material reference is invalid"
@@ -3018,41 +2982,21 @@ fn validate_gui_geometry_list(
     property: roxmltree::Node<'_, '_>,
     property_name: &str,
 ) -> Result<(), CodecError> {
-    let mut roots = property.children().filter(roxmltree::Node::is_element);
-    let Some(root) = roots.next().filter(|_| roots.next().is_none()) else {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} requires one GeometryList value"
-        )));
-    };
-    if !root.has_tag_name("GeometryList") {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} requires a leading GeometryList value"
-        )));
-    }
-    let count = gui_list_count(root, property_name, "GeometryList")?;
-    if root.children().filter(roxmltree::Node::is_element).count() != count
-        || root
-            .children()
-            .filter(roxmltree::Node::is_element)
-            .any(|geometry| !geometry.has_tag_name("Geometry"))
-    {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} GeometryList count or record tag is invalid"
-        )));
-    }
-    Ok(())
+    let root = sole_gui_list(property, property_name, "GeometryList")?;
+    validate_gui_records(
+        root,
+        property_name,
+        "GeometryList",
+        "record tag",
+        |geometry| !geometry.has_tag_name("Geometry"),
+    )
 }
 
 fn validate_gui_filletedges(
     property: roxmltree::Node<'_, '_>,
     property_name: &str,
 ) -> Result<(), CodecError> {
-    let mut roots = property.children().filter(roxmltree::Node::is_element);
-    let Some(root) = roots.next().filter(|_| roots.next().is_none()) else {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} requires one FilletEdges value"
-        )));
-    };
+    let root = sole_gui_value(property, property_name, "FilletEdges")?;
     if !root.has_tag_name("FilletEdges") || root.attribute("file").is_none() {
         return Err(CodecError::malformed(format_args!(
             "GUI property {property_name} FilletEdges value is invalid"
@@ -3065,63 +3009,27 @@ fn validate_gui_shape_list(
     property: roxmltree::Node<'_, '_>,
     property_name: &str,
 ) -> Result<(), CodecError> {
-    let mut roots = property.children().filter(roxmltree::Node::is_element);
-    let Some(root) = roots.next().filter(|_| roots.next().is_none()) else {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} requires one ShapeList value"
-        )));
-    };
-    if !root.has_tag_name("ShapeList") {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} requires a leading ShapeList value"
-        )));
-    }
-    let count = gui_list_count(root, property_name, "ShapeList")?;
-    if root.children().filter(roxmltree::Node::is_element).count() != count
-        || root
-            .children()
-            .filter(roxmltree::Node::is_element)
-            .any(|shape| {
-                !shape.has_tag_name("TopoShape")
-                    || (shape.attribute("file").is_none()
-                        && shape.attribute("binary").is_none()
-                        && shape.attribute("brep").is_none())
-            })
-    {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} ShapeList count or record is invalid"
-        )));
-    }
-    Ok(())
+    let root = sole_gui_list(property, property_name, "ShapeList")?;
+    validate_gui_records(root, property_name, "ShapeList", "record", |shape| {
+        !shape.has_tag_name("TopoShape")
+            || (shape.attribute("file").is_none()
+                && shape.attribute("binary").is_none()
+                && shape.attribute("brep").is_none())
+    })
 }
 
 fn validate_gui_constraint_list(
     property: roxmltree::Node<'_, '_>,
     property_name: &str,
 ) -> Result<(), CodecError> {
-    let mut roots = property.children().filter(roxmltree::Node::is_element);
-    let Some(root) = roots.next().filter(|_| roots.next().is_none()) else {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} requires one ConstraintList value"
-        )));
-    };
-    if !root.has_tag_name("ConstraintList") {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} requires a leading ConstraintList value"
-        )));
-    }
-    let count = gui_list_count(root, property_name, "ConstraintList")?;
-    if root.children().filter(roxmltree::Node::is_element).count() != count
-        || root
-            .children()
-            .filter(roxmltree::Node::is_element)
-            .any(|constraint| !constraint.has_tag_name("Constrain"))
-    {
-        return Err(CodecError::malformed(format_args!(
-            "GUI property {property_name} ConstraintList count or record tag is invalid"
-        )));
-    }
-    Ok(())
+    let root = sole_gui_list(property, property_name, "ConstraintList")?;
+    validate_gui_records(
+        root,
+        property_name,
+        "ConstraintList",
+        "record tag",
+        |constraint| !constraint.has_tag_name("Constrain"),
+    )
 }
 
 #[derive(Clone)]
@@ -3181,10 +3089,16 @@ fn validate_gui_list_payloads(
                 parse_color_list(view, entry_name, requires_alpha_conversion)?;
             }
             "App::PropertyFloatList" => {
-                parse_float_list(view, entry_name)?;
+                validate_finite_list(view, entry_name, "float-list", "value", 8, |view| {
+                    Some(view.f64_le()?.is_finite())
+                })?;
             }
             "Part::PropertyFilletEdges" => {
-                parse_fillet_edges(view, entry_name)?;
+                validate_finite_list(view, entry_name, "fillet-edges", "radius", 20, |view| {
+                    view.i32_le()?;
+                    let [first, second] = [view.f64_le()?, view.f64_le()?];
+                    Some(first.is_finite() && second.is_finite())
+                })?;
             }
             "App::PropertyMaterialList" => {
                 let version = property
@@ -3208,10 +3122,14 @@ fn validate_gui_list_payloads(
                 );
             }
             "App::PropertyPlacementList" => {
-                parse_placement_list(view, entry_name)?;
+                validate_finite_list(view, entry_name, "placement-list", "value", 56, |view| {
+                    finite_scalars::<7>(view)
+                })?;
             }
             "App::PropertyVectorList" => {
-                parse_vector_list(view, entry_name)?;
+                validate_finite_list(view, entry_name, "vector-list", "value", 24, |view| {
+                    finite_scalars::<3>(view)
+                })?;
             }
             _ => {}
         }
@@ -3262,108 +3180,42 @@ fn read_gui_counted<'a, T>(
     Some(values)
 }
 
-fn parse_float_list(mut view: View<'_>, entry_name: &str) -> Result<(), CodecError> {
+/// Refuses a `kind` side entry whose counted `stride`-byte records do not fill
+/// it, or hold a `quantity` that `finite` reads as not finite.
+fn validate_finite_list<'a>(
+    mut view: View<'a>,
+    entry_name: &str,
+    kind: &str,
+    quantity: &str,
+    stride: usize,
+    finite: impl FnMut(&mut View<'a>) -> Option<bool>,
+) -> Result<(), CodecError> {
     let count = view.req_u32_le()?;
-    let values = read_gui_counted(&mut view, count, 8, View::f64_le).ok_or_else(|| {
+    let records = read_gui_counted(&mut view, count, stride, finite).ok_or_else(|| {
         CodecError::malformed(format_args!(
-            "float-list entry {entry_name} count exceeds its payload"
+            "{kind} entry {entry_name} count exceeds its payload"
         ))
     })?;
-    if values.iter().any(|value| !value.is_finite()) {
+    if records.contains(&false) {
         return Err(CodecError::malformed(format_args!(
-            "float-list entry {entry_name} has a non-finite value"
+            "{kind} entry {entry_name} has a non-finite {quantity}"
         )));
     }
     if !view.is_empty() {
         return Err(CodecError::malformed(format_args!(
-            "float-list entry {entry_name} has trailing bytes"
+            "{kind} entry {entry_name} has trailing bytes"
         )));
     }
     Ok(())
 }
 
-fn parse_vector_list(mut view: View<'_>, entry_name: &str) -> Result<(), CodecError> {
-    let count = view.req_u32_le()?;
-    let values = read_gui_counted(&mut view, count, 24, |view| {
-        Some((view.f64_le()?, view.f64_le()?, view.f64_le()?))
-    })
-    .ok_or_else(|| {
-        CodecError::malformed(format_args!(
-            "vector-list entry {entry_name} count exceeds its payload"
-        ))
-    })?;
-    if values
-        .iter()
-        .flat_map(|value| [value.0, value.1, value.2])
-        .any(|value| !value.is_finite())
-    {
-        return Err(CodecError::malformed(format_args!(
-            "vector-list entry {entry_name} has a non-finite value"
-        )));
+/// Whether the next `N` scalars are all finite.
+fn finite_scalars<const N: usize>(view: &mut View<'_>) -> Option<bool> {
+    let mut finite = true;
+    for _ in 0..N {
+        finite &= view.f64_le()?.is_finite();
     }
-    if !view.is_empty() {
-        return Err(CodecError::malformed(format_args!(
-            "vector-list entry {entry_name} has trailing bytes"
-        )));
-    }
-    Ok(())
-}
-
-fn parse_placement_list(mut view: View<'_>, entry_name: &str) -> Result<(), CodecError> {
-    let count = view.req_u32_le()?;
-    let values = read_gui_counted(&mut view, count, 56, |view| {
-        Some([
-            view.f64_le()?,
-            view.f64_le()?,
-            view.f64_le()?,
-            view.f64_le()?,
-            view.f64_le()?,
-            view.f64_le()?,
-            view.f64_le()?,
-        ])
-    })
-    .ok_or_else(|| {
-        CodecError::malformed(format_args!(
-            "placement-list entry {entry_name} count exceeds its payload"
-        ))
-    })?;
-    if values.iter().flatten().any(|value| !value.is_finite()) {
-        return Err(CodecError::malformed(format_args!(
-            "placement-list entry {entry_name} has a non-finite value"
-        )));
-    }
-    if !view.is_empty() {
-        return Err(CodecError::malformed(format_args!(
-            "placement-list entry {entry_name} has trailing bytes"
-        )));
-    }
-    Ok(())
-}
-
-fn parse_fillet_edges(mut view: View<'_>, entry_name: &str) -> Result<(), CodecError> {
-    let count = view.req_u32_le()?;
-    let values = read_gui_counted(&mut view, count, 20, |view| {
-        Some((view.i32_le()?, view.f64_le()?, view.f64_le()?))
-    })
-    .ok_or_else(|| {
-        CodecError::malformed(format_args!(
-            "fillet-edges entry {entry_name} count exceeds its payload"
-        ))
-    })?;
-    if values
-        .iter()
-        .any(|(_, radius1, radius2)| !radius1.is_finite() || !radius2.is_finite())
-    {
-        return Err(CodecError::malformed(format_args!(
-            "fillet-edges entry {entry_name} has a non-finite radius"
-        )));
-    }
-    if !view.is_empty() {
-        return Err(CodecError::malformed(format_args!(
-            "fillet-edges entry {entry_name} has trailing bytes"
-        )));
-    }
-    Ok(())
+    Some(finite)
 }
 
 fn parse_material_list(
@@ -3527,9 +3379,11 @@ fn transfer_shape_appearances(
             continue;
         };
         let body_ids = match displayed_shape_payload(object_id, &lookups.shapes)? {
-            Some(payload) => lookups
-                .topology
-                .bodies_under(ir, std::iter::once(payload.id.as_str())),
+            Some(payload) => bodies_under(
+                &lookups.topology.bodies,
+                ir,
+                std::iter::once(payload.id.as_str()),
+            ),
             None => Vec::new(),
         };
         let group = displayed_shape_topology(object_id, &lookups.shapes, "Face")?;
@@ -3642,7 +3496,7 @@ fn unbound_topology(
         }
         return Ok(counts);
     }
-    let payload = crate::brep::parse_reference_payload(&name, view)?;
+    let payload = crate::brep::parse_shape_payload(&name, view.window())?;
     let Some(tables) = crate::brep::Tables::from_shape(&payload) else {
         return Ok(counts);
     };
@@ -3779,20 +3633,6 @@ impl<'i> TopologyIndex<'i> {
             vertices: IdIndex::new(ir.geometry.vertices.iter().map(|vertex| vertex.id.as_str())),
         }
     }
-
-    fn bodies_under<'p>(
-        &self,
-        ir: &CadIr,
-        payload_ids: impl IntoIterator<Item = &'p str>,
-    ) -> Vec<cadmpeg_ir::ids::BodyId> {
-        let mut body_ids = Vec::new();
-        for payload_id in payload_ids {
-            for index in self.bodies.under(&[payload_id]) {
-                body_ids.push(ir.geometry.bodies[index].id.clone());
-            }
-        }
-        body_ids
-    }
 }
 
 /// Arena positions by id, and by native id key for payload-prefix queries.
@@ -3843,6 +3683,15 @@ pub(crate) fn select_shape_bodies<'a>(
     payload_ids: impl IntoIterator<Item = &'a str>,
 ) -> Vec<cadmpeg_ir::ids::BodyId> {
     let bodies = IdIndex::new(ir.geometry.bodies.iter().map(|body| body.id.as_str()));
+    bodies_under(&bodies, ir, payload_ids)
+}
+
+/// The bodies of each payload, from `bodies`, the index of `ir`'s body arena.
+fn bodies_under<'p>(
+    bodies: &IdIndex<'_>,
+    ir: &CadIr,
+    payload_ids: impl IntoIterator<Item = &'p str>,
+) -> Vec<cadmpeg_ir::ids::BodyId> {
     let mut body_ids = Vec::new();
     for payload_id in payload_ids {
         for index in bodies.under(&[payload_id]) {

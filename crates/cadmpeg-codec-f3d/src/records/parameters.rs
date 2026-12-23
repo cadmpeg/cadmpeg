@@ -447,6 +447,15 @@ impl DesignParameter {
     pub(crate) fn expression_offset(&self) -> u64 {
         self.expression_offset
     }
+    /// Byte length of the expression trailer, which stands between the
+    /// expression and the code-unit count of the source kind.
+    pub(crate) fn expression_trailer_length(&self) -> Option<u64> {
+        let units = u64::try_from(self.expression.as_str().encode_utf16().count()).ok()?;
+        self.source_kind_offset
+            .checked_sub(4)?
+            .checked_sub(self.expression_offset)?
+            .checked_sub(units.checked_mul(2)?)
+    }
     /// Evaluated scalar offset.
     pub(crate) fn evaluated_value_offset(&self) -> u64 {
         self.evaluated_value_offset

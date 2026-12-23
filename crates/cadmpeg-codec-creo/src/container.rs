@@ -469,6 +469,8 @@ pub(crate) struct SurfaceScan {
     /// Owners named by the rows of complete counted frames in the selected
     /// material model geometry namespace.
     pub(crate) row_owners: Vec<crate::surface::owners::SurfaceRowOwner>,
+    /// Visible surface rows reachable from the `qlt_array` quilt roots.
+    pub(crate) quilt_geometry_ids: BTreeSet<u32>,
     /// Typed fixed-prefix surface rows from the DEPDB cross-section geometry
     /// namespace. These are kept separate from model-face surface rows.
     pub(crate) cross_section_rows: Vec<SurfaceRow>,
@@ -590,11 +592,57 @@ pub(crate) struct CurveScan {
     /// Curve rows from the separate invisible and construction geometry
     /// namespace. These rows do not participate in model topology.
     pub(crate) nonvisible_topology_rows: Vec<CurveTopologyRow>,
+    /// Non-visible curve rows joined as same-face successor targets of the
+    /// visible topology graph.
+    pub(crate) scoped_nonvisible_topology_rows: Vec<CurveTopologyRow>,
     /// Complete one-sided curve rows from the DEPDB cross-section namespace.
     pub(crate) cross_section_rows: Vec<DepdbCurveRow>,
 }
 
 impl CurveScan {
+    /// Model topology rows, including the scoped non-visible successor rows.
+    pub(crate) fn joined_topology_rows(&self) -> impl Iterator<Item = &CurveTopologyRow> {
+        self.topology_rows
+            .iter()
+            .chain(&self.scoped_nonvisible_topology_rows)
+    }
+
+    /// Whether `curve_id` names only a scoped non-visible topology row.
+    pub(crate) fn is_nonvisible_curve(&self, curve_id: u32) -> bool {
+        self.scoped_nonvisible_topology_rows
+            .iter()
+            .any(|row| row.id == curve_id)
+            && !self.topology_rows.iter().any(|row| row.id == curve_id)
+    }
+
+    /// The curve identity namespace and section name of `curve_id`.
+    pub(crate) fn curve_namespace(
+        &self,
+        curve_id: u32,
+    ) -> (&'static cadmpeg_ir::ids::IdentityNamespace, &'static str) {
+        const VISIBLE: &cadmpeg_ir::ids::IdentityNamespace = &crate::identity::VISIBGEOM_CURVE;
+        const NONVISIBLE: &cadmpeg_ir::ids::IdentityNamespace = &crate::identity::NOVISGEOM_CURVE;
+        if self.is_nonvisible_curve(curve_id) {
+            (NONVISIBLE, "NovisGeom")
+        } else {
+            (VISIBLE, "VisibGeom")
+        }
+    }
+
+    /// The edge identity namespace of `curve_id`.
+    pub(crate) fn edge_namespace(
+        &self,
+        curve_id: u32,
+    ) -> &'static cadmpeg_ir::ids::IdentityNamespace {
+        const VISIBLE: &cadmpeg_ir::ids::IdentityNamespace = &crate::identity::VISIBGEOM_EDGE;
+        const NONVISIBLE: &cadmpeg_ir::ids::IdentityNamespace = &crate::identity::NOVISGEOM_EDGE;
+        if self.is_nonvisible_curve(curve_id) {
+            NONVISIBLE
+        } else {
+            VISIBLE
+        }
+    }
+
     pub(crate) fn legacy_two_chart_paths(&self) -> impl Iterator<Item = &TwoChartPcurveSamples> {
         self.two_chart_pcurves
             .iter()
@@ -3002,6 +3050,12 @@ pub(crate) fn scan_bytes<'a>(
         |record| record.offset,
     )?;
     surface_rows.as_mut_slice().sort_by_key(|left| left.offset);
+    let quilt_roots: Vec<u32> = model_geometry_sections
+        .iter()
+        .flat_map(|section| crate::surface::owners::quilt_geometry_roots(section.region))
+        .collect();
+    let quilt_geometry_ids =
+        crate::surface::owners::quilt_geometry_ids(&quilt_roots, &surface_rows);
     let (cross_rows_per_section, cross_section_surface_rows) =
         cross_section_surface_rows_per_section(sections, &mut local_work_cap_losses);
     let (_, nonvisible_surface_parameters) = surface_parameters_for_section_rows(
@@ -3175,9 +3229,21 @@ pub(crate) fn scan_bytes<'a>(
         prototype_pcurves(&model_geometry_sections, &mut local_work_cap_losses)?;
     let bound_prototype_pcurves =
         curve::bind_prototype_pcurves(&prototype_pcurves, &curve_prototype_topology);
-    let (half_edges, loops) = topology::build(&curve_topology_rows)?;
+    let scoped_nonvisible_topology_rows = topology::scoped_nonvisible_successors(
+        &curve_topology_rows,
+        &nonvisible_curve_topology_rows,
+        &curve_parameters,
+        &nonvisible_curve_parameters,
+    );
+    let joined_topology_rows: Vec<_> = curve_topology_rows
+        .iter()
+        .chain(&scoped_nonvisible_topology_rows)
+        .cloned()
+        .collect();
+    let (half_edges, loops) = topology::build(&joined_topology_rows)?;
     let vertex_orbits = topology::vertex_orbits(&half_edges)?;
-    let face_components = topology::face_components(&curve_topology_rows)?;
+    let mut face_components = topology::face_components(&curve_topology_rows)?;
+    topology::extend_component_curves(&mut face_components, &joined_topology_rows);
     let datum_planes = datum_planes(sections, &mut local_work_cap_losses)?;
     let feature_operation_states = feature_operation_states(sections)?;
     let model_dimensions = model_dimensions(sections)?;
@@ -3358,6 +3424,7 @@ pub(crate) fn scan_bytes<'a>(
             rows: surface_rows,
             nonvisible_rows: nonvisible_surface_rows,
             row_owners: surface_row_owners,
+            quilt_geometry_ids,
             cross_section_rows: cross_section_surface_rows,
             parameters: surface_parameters,
             nonvisible_parameters: nonvisible_surface_parameters,
@@ -3409,6 +3476,7 @@ pub(crate) fn scan_bytes<'a>(
             bound_prototype_pcurves,
             topology_rows: curve_topology_rows,
             nonvisible_topology_rows: nonvisible_curve_topology_rows,
+            scoped_nonvisible_topology_rows,
             cross_section_rows: cross_section_curve_rows,
         },
         topology: TopologyScan {
@@ -3762,7 +3830,7 @@ mod feature_row_definition_tests {
     use crate::feature;
     use crate::feature::operations::{FeatureOperation, FeatureRecipe, FeatureReferenceName};
     use crate::feature::rows::FeatureRow;
-    use crate::surface::SurfaceRow;
+    use crate::test_support::surface_row;
 
     fn feature_row_definitions(rows: &[FeatureRow]) -> Vec<super::FeatureDefinition> {
         super::feature_row_definitions(rows).expect("feature row definitions admitted")
@@ -3777,15 +3845,7 @@ mod feature_row_definition_tests {
 
     #[test]
     fn surface_and_curve_generators_are_structural_feature_identities() {
-        let surface = SurfaceRow {
-            id: 12,
-            kind: crate::surface::SurfaceKind::Plane,
-            feature_id: 40,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 0,
-        };
+        let surface = surface_row(12, crate::surface::SurfaceKind::Plane, 40, 0);
         let curve = CurveTopologyRow {
             id: 45,
             type_byte: 8,

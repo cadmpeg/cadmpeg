@@ -26,12 +26,7 @@ fn work_plane_validator_checks_solved_matrix_and_source_offset_for_each_form() {
                 json::to_value(scope).unwrap(),
             )
             .unwrap();
-            let ctx = super::super::Ctx::new(
-                &ir,
-                &native,
-                service_ctx,
-                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            );
+            let ctx = super::validation_ctx(&ir, &native, service_ctx);
             assert!(super::super::work_geometry::valid_work_plane_construction(
                 &ctx,
                 &scope,
@@ -81,12 +76,7 @@ fn work_plane_validator_refuses_a_frame_whose_typed_placement_does_not_bind() {
             design_placement_constructions: vec![unbound],
             ..Default::default()
         };
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            service_ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
+        let ctx = super::validation_ctx(&ir, &native, service_ctx);
         assert!(!super::super::work_geometry::valid_work_plane_construction(
             &ctx,
             &scope,
@@ -123,12 +113,7 @@ fn work_plane_validator_rejects_modern_controls_that_do_not_bind_the_retained_fr
                     design_placement_constructions: vec![unbound],
                     ..Default::default()
                 };
-                let ctx = super::super::Ctx::new(
-                    &ir,
-                    &native,
-                    service_ctx,
-                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-                );
+                let ctx = super::validation_ctx(&ir, &native, service_ctx);
                 assert!(!super::super::work_geometry::valid_work_plane_construction(
                     &ctx,
                     &scope,
@@ -261,12 +246,7 @@ fn work_plane_validator_admits_input_selections_only_on_an_angle_or_offset_place
                 scope
             };
             let valid = |native: &crate::native::F3dNative, scope: &DesignParameterScope| {
-                let ctx = super::super::Ctx::new(
-                    &ir,
-                    native,
-                    service_ctx,
-                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-                );
+                let ctx = super::validation_ctx(&ir, native, service_ctx);
                 super::super::work_geometry::valid_work_plane_construction(&ctx, scope, STREAM)
             };
             let read = vec![selection(FIRST, 131), selection(SECOND, 230)];
@@ -453,12 +433,7 @@ fn work_plane_validator_admits_recipe_inputs_only_on_a_tangent_placement() {
                 scope
             };
             let valid = |native: &crate::native::F3dNative, scope: &DesignParameterScope| {
-                let ctx = super::super::Ctx::new(
-                    &ir,
-                    native,
-                    service_ctx,
-                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-                );
+                let ctx = super::validation_ctx(&ir, native, service_ctx);
                 super::super::work_geometry::valid_work_plane_construction(&ctx, scope, STREAM)
             };
             let read = vec![input(FIRST, 150, face), input(SECOND, 250, vertex)];
@@ -545,12 +520,7 @@ fn work_plane_validator_refuses_an_unresolved_construction_on_a_typed_frame() {
             design_placement_constructions: vec![placement],
             ..Default::default()
         };
-        let ctx = super::super::Ctx::new(
-            &ir,
-            &native,
-            service_ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-        );
+        let ctx = super::validation_ctx(&ir, &native, service_ctx);
         assert!(super::super::work_geometry::valid_work_plane_construction(
             &ctx,
             &scope,
@@ -765,12 +735,7 @@ fn work_plane_validator_admits_a_typed_three_point_construction_only_under_its_p
         };
         let valid = |placement: &DesignPlacementConstruction, scope: &DesignParameterScope| {
             let native = native(placement);
-            let ctx = super::super::Ctx::new(
-                &ir,
-                &native,
-                service_ctx,
-                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            );
+            let ctx = super::validation_ctx(&ir, &native, service_ctx);
             super::super::work_geometry::valid_work_plane_construction(&ctx, scope, STREAM)
         };
         let with_construction = |mut scope: DesignParameterScope| {
@@ -901,12 +866,7 @@ fn work_plane_validator_checks_sketch_profile_and_path_curve_selections() {
                 design_types: vec![design_type(0, guid, version, vec![u64::from(REC)])],
                 ..Default::default()
             };
-            let ctx = super::super::Ctx::new(
-                &ir,
-                &native,
-                service_ctx,
-                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            );
+            let ctx = super::validation_ctx(&ir, &native, service_ctx);
             super::super::work_geometry::valid_work_plane_construction(&ctx, &s, STREAM)
         };
         assert!(valid_offset(SKETCH_PROFILE_TYPE_GUID, 0, profile(200, 152)));
@@ -957,12 +917,7 @@ fn work_plane_validator_checks_sketch_profile_and_path_curve_selections() {
                 ],
                 ..Default::default()
             };
-            let ctx = super::super::Ctx::new(
-                &ir,
-                &native,
-                service_ctx,
-                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
-            );
+            let ctx = super::validation_ctx(&ir, &native, service_ctx);
             super::super::work_geometry::valid_work_plane_construction(&ctx, &s, STREAM)
         };
         assert!(valid_path(CURVE_IDENTITY_GUID, curve(300, 11, 229)));
@@ -973,5 +928,52 @@ fn work_plane_validator_checks_sketch_profile_and_path_curve_selections() {
         assert!(!valid_path(CURVE_IDENTITY_GUID, curve(0, 11, 229)));
         assert!(!valid_path(CURVE_IDENTITY_GUID, curve(300, 0, 229)));
         assert!(!valid_path(CURVE_IDENTITY_GUID, curve(300, 11, 220)));
+    });
+}
+
+#[test]
+fn work_plane_validator_admits_only_the_plane_entity_directly_before_the_scope() {
+    use crate::test_support::origin_types::{other_type_row, plane_entity_row, plane_row};
+    const META: &str = "f3d:Design/MetaStream.dat";
+    crate::test_support::with_decode_context(|service_ctx| {
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let valid = |entity: Option<u32>, types| {
+            let mut scope = crate::test_support::work_plane::scope_referencing(&[73]);
+            scope.record_index = 407;
+            scope.with_work_plane_transform(
+                [
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ]
+                .try_into()
+                .unwrap(),
+            );
+            scope.work_plane_frame_mut().unwrap().work_plane_entity = entity;
+            let native = crate::native::F3dNative {
+                design_types: vec![types],
+                ..Default::default()
+            };
+            let ctx = super::super::Ctx::new(
+                &ir,
+                &native,
+                service_ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
+            super::super::work_geometry::valid_work_plane_construction(
+                &ctx,
+                &scope,
+                "f3d:Design/BulkStream.dat",
+            )
+        };
+        assert!(valid(Some(406), plane_entity_row(META, 406)));
+        assert!(valid(None, other_type_row(META, 406)));
+        assert!(!valid(Some(405), plane_entity_row(META, 405)));
+        assert!(valid(Some(406), plane_row(META, 406)));
+        let mut unknown = plane_row(META, 406);
+        unknown.set_version(2);
+        assert!(!valid(Some(406), unknown));
+        assert!(!valid(Some(406), other_type_row(META, 406)));
     });
 }

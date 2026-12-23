@@ -4,6 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Bound;
 
+use cadmpeg_core::text::{maybe_halfway_tie_f32, maybe_halfway_tie_f64};
+
 use crate::text::grammar::STORED;
 use crate::text::syntax::{Numbers, Packed, Value};
 
@@ -78,6 +80,10 @@ pub(super) struct Finished {
 pub(super) struct Emitter {
     chunks: Vec<String>,
     past_len: usize,
+    /// Total bytes already drained into a live [`StreamState`].
+    drained_len: usize,
+    /// Set if a rollback attempted to truncate past [`Self::drained_len`].
+    stream_rollback: bool,
     text: String,
     depth: usize,
     /// Each open block, innermost last.
@@ -185,12 +191,137 @@ impl Emitter {
     }
 
     pub(super) fn begin_layer(&mut self, header: &str) {
-        debug_assert!(self.chunks.is_empty() && self.text.is_empty());
+        debug_assert!(self.chunks.is_empty() && self.text.is_empty() && self.drained_len == 0);
         self.text.push_str(header);
     }
+}
 
+/// Chunked layer output returned without flattening into one contiguous buffer.
+pub(super) struct ChunkedLayer {
+    pub(super) chunks: Vec<String>,
+    pub(super) meta: Finished,
+    pub(super) stream_rollback: bool,
+}
+
+/// Live streaming destination for flushed USDA chunks.
+///
+/// Tracks leading header bytes so `holds_prims` matches the contiguous check
+/// byte-for-byte, and latches `aborted` if any rewrite condition invalidates
+/// already-flushed output.
+pub(super) struct StreamState<'a> {
+    sink: cadmpeg_ir::codec::write::SpoolSink<'a>,
+    skip_header: usize,
+    holds_prims: bool,
+    aborted: bool,
+}
+
+impl<'a> StreamState<'a> {
+    pub(super) fn new(spool: &'a dyn cadmpeg_core::decode::Spool, header_len: usize) -> Self {
+        Self {
+            sink: cadmpeg_ir::codec::write::SpoolSink::new(spool),
+            skip_header: header_len,
+            holds_prims: false,
+            aborted: false,
+        }
+    }
+
+    fn note_chunk(&mut self, chunk: &str) {
+        if self.holds_prims {
+            return;
+        }
+        if self.skip_header >= chunk.len() {
+            self.skip_header -= chunk.len();
+            return;
+        }
+        if !chunk[self.skip_header..].trim().is_empty() {
+            self.holds_prims = true;
+        }
+        self.skip_header = 0;
+    }
+
+    pub(super) fn flush_chunk(&mut self, chunk: String) {
+        if self.aborted || chunk.is_empty() {
+            return;
+        }
+        self.note_chunk(&chunk);
+        self.sink
+            .write_shared(std::sync::Arc::new(chunk.into_bytes()));
+    }
+
+    pub(super) fn is_aborted(&self) -> bool {
+        self.aborted
+    }
+
+    pub(super) fn abort(&mut self) {
+        self.aborted = true;
+    }
+
+    pub(super) fn finish(self) -> (cadmpeg_ir::hash::digest::Sha256Digest, bool) {
+        (self.sink.finish(), self.holds_prims)
+    }
+}
+
+impl Emitter {
+    /// Drains completed chunks into `stream` without waiting for `layer()` to
+    /// finish. Leaves any block already marked past-range in memory so it can
+    /// roll back cleanly; latches `stream.aborted` if a rollback or rewrite
+    /// condition has already occurred.
+    pub(super) fn drain_to_stream(
+        &mut self,
+        stream: &mut StreamState<'_>,
+        flush_text_if_large: bool,
+    ) {
+        if stream.aborted {
+            return;
+        }
+        if self.stream_rollback
+            || self.left_out.has_physx_placeholders
+            || !self.left_out.prims.is_empty()
+        {
+            stream.abort();
+            return;
+        }
+        if self.blocks.iter().any(|block| block.past_range)
+            || self.pending.as_ref().is_some_and(|(_, _, head)| *head)
+        {
+            return;
+        }
+        if flush_text_if_large && self.text.len() >= CHUNK_LIMIT {
+            self.flush_chunk();
+        }
+        if self.chunks.is_empty() {
+            return;
+        }
+        for chunk in self.chunks.drain(..) {
+            self.past_len -= chunk.len();
+            self.drained_len += chunk.len();
+            stream.flush_chunk(chunk);
+        }
+        debug_assert_eq!(self.past_len, 0);
+    }
+
+    /// Consumes the emitter without concatenating its chunks into one `String`.
+    pub(super) fn into_chunks(mut self) -> ChunkedLayer {
+        if !self.text.is_empty() {
+            self.chunks.push(self.text);
+        }
+        ChunkedLayer {
+            chunks: self.chunks,
+            meta: Finished {
+                text: String::new(),
+                depth: 0,
+                stored: self.stored.unwrap_or_default(),
+                ..self.left_out
+            },
+            stream_rollback: self.stream_rollback,
+        }
+    }
+}
+
+impl Emitter {
     /// The text, and what was left out because the layer does not state it.
     pub(crate) fn finish(self) -> Finished {
+        debug_assert_eq!(self.drained_len, 0, "cannot finish a drained Emitter");
         let text = if self.chunks.is_empty() {
             self.text
         } else {
@@ -211,7 +342,7 @@ impl Emitter {
     }
 
     fn total_len(&self) -> usize {
-        self.past_len + self.text.len()
+        self.drained_len + self.past_len + self.text.len()
     }
 
     fn flush_chunk(&mut self) {
@@ -241,7 +372,12 @@ impl Emitter {
     }
 
     fn truncate(&mut self, len: usize) {
-        while len < self.past_len {
+        if len < self.drained_len {
+            self.stream_rollback = true;
+            return;
+        }
+        let local = len - self.drained_len;
+        while local < self.past_len {
             if let Some(last) = self.chunks.pop() {
                 self.past_len -= last.len();
                 self.text = last;
@@ -249,7 +385,7 @@ impl Emitter {
                 break;
             }
         }
-        self.text.truncate(len - self.past_len);
+        self.text.truncate(local - self.past_len);
     }
 
     /// Writes one indented line.
@@ -458,9 +594,15 @@ impl Emitter {
                 out.push(',');
             }
         };
-        if format.threes() && !self.skipping {
+        if let Some(tok) = format.repeated_token().filter(|_| !self.skipping) {
             let mut line = " ".repeat(self.depth * INDENT);
-            line.push_str("3, 3, 3, 3, 3, 3, 3, 3,\n");
+            for at in 0..VALUES_PER_LINE {
+                if at > 0 {
+                    line.push_str(", ");
+                }
+                line.push_str(tok);
+            }
+            line.push_str(",\n");
             let lines = (4096 / line.len()).max(1).min(last);
             let block = line.repeat(lines);
             for _ in 0..last / lines {
@@ -513,16 +655,21 @@ impl Emitter {
                     true
                 },
             );
+        } else if !checked {
+            // Write clean numeric/token rows directly into `self.text` without
+            // a scratch line buffer or marker scans.
+            for (index, values) in items.chunks(VALUES_PER_LINE).enumerate() {
+                self.reserve(indent + values.len() * 24 + 2);
+                push_spaces(&mut self.text, indent);
+                append(&mut self.text, index, values);
+                self.text.push('\n');
+            }
         } else {
             let mut line = String::new();
             for (index, values) in items.chunks(VALUES_PER_LINE).enumerate() {
                 line.clear();
                 append(&mut line, index, values);
-                if checked {
-                    self.line(&line);
-                } else {
-                    self.raw_line(&line);
-                }
+                self.line(&line);
             }
         }
         self.outdent();
@@ -548,8 +695,8 @@ pub(crate) trait Format<T>: Sync {
     fn may_mark(&self) -> bool {
         false
     }
-    fn threes(&self) -> bool {
-        false
+    fn repeated_token(&self) -> Option<&'static str> {
+        None
     }
 }
 
@@ -617,8 +764,38 @@ impl<T> Format<T> for Constant {
             len: items.len(),
         })
     }
-    fn threes(&self) -> bool {
-        self.0 == 3
+    fn repeated_token(&self) -> Option<&'static str> {
+        (self.0 == 3).then_some("3")
+    }
+}
+
+/// One pre-quoted static token for every item.
+pub(crate) struct ConstToken(pub(crate) &'static str);
+
+impl<T> Format<T> for ConstToken {
+    fn text(&self, out: &mut String, _: T) {
+        out.push_str(self.0);
+    }
+
+    fn pack(&self, _: &[T]) -> Option<Numbers> {
+        None
+    }
+
+    fn repeated_token(&self) -> Option<&'static str> {
+        Some(self.0)
+    }
+}
+
+/// A boolean formatted as one of two pre-quoted static tokens.
+pub(crate) struct BoolToken(pub(crate) &'static str, pub(crate) &'static str);
+
+impl Format<bool> for BoolToken {
+    fn text(&self, out: &mut String, value: bool) {
+        out.push_str(if value { self.0 } else { self.1 });
+    }
+
+    fn pack(&self, _: &[bool]) -> Option<Numbers> {
+        None
     }
 }
 
@@ -664,6 +841,58 @@ pub(crate) const POINTS: Binary32 = Binary32(PAST_RANGE_POINT);
 /// `float` tuples: a value past the binary32 range leaves the attribute out
 /// ([`floats`]).
 pub(crate) const FLOATS: Binary32 = Binary32(PAST_RANGE_VALUE);
+
+/// Pre-checked `float` tuples known to stay within binary32 range.
+pub(crate) struct FloatsClean;
+
+pub(crate) const FLOATS_CLEAN: FloatsClean = FloatsClean;
+
+impl<const N: usize> Format<[f64; N]> for FloatsClean {
+    fn text(&self, out: &mut String, value: [f64; N]) {
+        out.push('(');
+        for (at, v) in value.iter().enumerate() {
+            if at > 0 {
+                out.push_str(", ");
+            }
+            push_real32(out, crate::text::value::round_f32(*v));
+        }
+        out.push(')');
+    }
+
+    fn width(&self) -> usize {
+        N
+    }
+
+    fn pack(&self, items: &[[f64; N]]) -> Option<Numbers> {
+        FLOATS.pack(items)
+    }
+}
+
+/// Pre-rounded, pre-checked binary32 point tuples.
+pub(crate) struct PointsF32;
+
+pub(crate) const POINTS_F32: PointsF32 = PointsF32;
+
+impl<const N: usize> Format<[f32; N]> for PointsF32 {
+    fn text(&self, out: &mut String, value: [f32; N]) {
+        out.push('(');
+        for (at, v) in value.iter().enumerate() {
+            if at > 0 {
+                out.push_str(", ");
+            }
+            push_real32(out, *v);
+        }
+        out.push(')');
+    }
+
+    fn width(&self) -> usize {
+        N
+    }
+
+    fn pack(&self, items: &[[f32; N]]) -> Option<Numbers> {
+        Some(Numbers::DirectF32(items.as_flattened().to_vec()))
+    }
+}
 
 impl<const N: usize> Format<[f64; N]> for Binary32 {
     fn text(&self, out: &mut String, value: [f64; N]) {
@@ -1079,14 +1308,40 @@ pub(super) fn push_formatted(out: &mut String, arguments: std::fmt::Arguments<'_
     std::fmt::Write::write_fmt(out, arguments).unwrap_or(());
 }
 
+/// `zmij` uses plain fixed decimal across `dec_exp` -6..=12 for f32; cap below
+/// `2^23` so integer halfway ties never enter the fast path.
+const LARGEST_ZMIJ_F32: f64 = 8_388_608.0;
+
 /// Appends [`real`] of `value` to `out`.
 pub(super) fn push_real(out: &mut String, value: f64) {
     if !value.is_finite() {
         out.push_str(non_finite(value));
         return;
     }
+    if value == 0.0 {
+        out.push_str(if value.is_sign_negative() { "-0" } else { "0" });
+        return;
+    }
+    if value == 1.0 {
+        out.push('1');
+        return;
+    }
+    if value == -1.0 {
+        out.push_str("-1");
+        return;
+    }
     let magnitude = value.abs();
-    if magnitude == 0.0 || (SMALLEST_PLAIN..LARGEST_PLAIN).contains(&magnitude) {
+    if (SMALLEST_PLAIN..LARGEST_PLAIN).contains(&magnitude) {
+        // `zmij` uses plain fixed decimal across `dec_exp` -5..=15 for f64,
+        // matching Rust's `Display` except for a trailing ".0" on integers
+        // and halfway tie-breaking (round-half-to-even vs `std::fmt`).
+        let mut buf = zmij::Buffer::new();
+        let text = buf.format_finite(value);
+        let plain = text.strip_suffix(".0").unwrap_or(text);
+        if !maybe_halfway_tie_f64(value, plain) {
+            out.push_str(plain);
+            return;
+        }
         push_formatted(out, format_args!("{value}"));
     } else {
         push_formatted(out, format_args!("{value:e}"));
@@ -1106,8 +1361,29 @@ fn push_real32(out: &mut String, value: f32) {
         out.push_str(non_finite(f64::from(value)));
         return;
     }
+    if value == 0.0 {
+        out.push_str(if value.is_sign_negative() { "-0" } else { "0" });
+        return;
+    }
+    if value == 1.0 {
+        out.push('1');
+        return;
+    }
+    if value == -1.0 {
+        out.push_str("-1");
+        return;
+    }
     let magnitude = f64::from(value.abs());
-    if magnitude == 0.0 || (SMALLEST_PLAIN..LARGEST_PLAIN).contains(&magnitude) {
+    if (SMALLEST_PLAIN..LARGEST_ZMIJ_F32).contains(&magnitude) {
+        let mut buf = zmij::Buffer::new();
+        let text = buf.format_finite(value);
+        let plain = text.strip_suffix(".0").unwrap_or(text);
+        if !maybe_halfway_tie_f32(value, plain) {
+            out.push_str(plain);
+            return;
+        }
+        push_formatted(out, format_args!("{value}"));
+    } else if (SMALLEST_PLAIN..LARGEST_PLAIN).contains(&magnitude) {
         push_formatted(out, format_args!("{value}"));
     } else {
         push_formatted(out, format_args!("{value:e}"));
@@ -1213,3 +1489,184 @@ pub(super) fn tuple32(values: &[f32]) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod format_parity_tests {
+    use super::{
+        push_formatted, push_real, push_real32, BoolToken, ConstToken, Emitter, LARGEST_PLAIN,
+        SMALLEST_PLAIN,
+    };
+
+    fn ref_push_real(out: &mut String, value: f64) {
+        if !value.is_finite() {
+            out.push_str(super::non_finite(value));
+            return;
+        }
+        let magnitude = value.abs();
+        if magnitude == 0.0 || (SMALLEST_PLAIN..LARGEST_PLAIN).contains(&magnitude) {
+            push_formatted(out, format_args!("{value}"));
+        } else {
+            push_formatted(out, format_args!("{value:e}"));
+        }
+    }
+
+    fn ref_push_real32(out: &mut String, value: f32) {
+        if !value.is_finite() {
+            out.push_str(super::non_finite(f64::from(value)));
+            return;
+        }
+        let magnitude = f64::from(value.abs());
+        if magnitude == 0.0 || (SMALLEST_PLAIN..LARGEST_PLAIN).contains(&magnitude) {
+            push_formatted(out, format_args!("{value}"));
+        } else {
+            push_formatted(out, format_args!("{value:e}"));
+        }
+    }
+
+    fn next_u64(state: &mut u64) -> u64 {
+        let mut x = *state;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        *state = x;
+        x
+    }
+
+    #[test]
+    fn zmij_push_real_matches_std_fmt_byte_for_byte() {
+        let boundaries = [
+            0.0_f64,
+            -0.0,
+            1.0,
+            -1.0,
+            2.0,
+            -42.0,
+            1000.0,
+            1e-6,
+            -1e-6,
+            9.999_999_999_999_999e-6,
+            1e-5,
+            -1e-5,
+            1.000_000_000_000_001e-5,
+            0.1,
+            0.125,
+            std::f64::consts::PI,
+            9.999_999_999_999_998e14,
+            1e14,
+            1e15,
+            -1e15,
+            1e16,
+            662_936_471_232_937.3,
+            15_422_185.833_007_813,
+            0.000_010_728_836_059_570_313,
+            f64::MIN_POSITIVE,
+            f64::MIN_POSITIVE * 0.5,
+            f64::MAX,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+        ];
+        let mut fast = String::new();
+        let mut reference = String::new();
+        for v in boundaries {
+            fast.clear();
+            reference.clear();
+            push_real(&mut fast, v);
+            ref_push_real(&mut reference, v);
+            assert_eq!(fast, reference, "mismatch on boundary f64 {v:?}");
+        }
+        let mut rng = 0x9E37_79B9_7F4A_7C15_u64;
+        for _ in 0..100_000 {
+            let v = f64::from_bits(next_u64(&mut rng));
+            fast.clear();
+            reference.clear();
+            push_real(&mut fast, v);
+            ref_push_real(&mut reference, v);
+            assert_eq!(fast, reference, "mismatch on f64 {v:?}");
+        }
+    }
+
+    #[test]
+    fn zmij_push_real32_matches_std_fmt_byte_for_byte() {
+        let boundaries = [
+            0.0_f32,
+            -0.0,
+            1.0,
+            -1.0,
+            2.0,
+            -42.0,
+            1000.0,
+            1e-7,
+            1e-6,
+            9.999_999e-6,
+            1e-5,
+            -1e-5,
+            0.1,
+            std::f32::consts::PI,
+            1e12,
+            9.999_999e12,
+            1e13,
+            -1e13,
+            1e14,
+            1e15,
+            -1e15,
+            f32::MIN_POSITIVE,
+            2_616_772.3_f32,
+            7.019_531_3_f32,
+            492_138.13_f32,
+            f32::MIN_POSITIVE * 0.5,
+            f32::MAX,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN,
+        ];
+        let mut fast = String::new();
+        let mut reference = String::new();
+        for v in boundaries {
+            fast.clear();
+            reference.clear();
+            push_real32(&mut fast, v);
+            ref_push_real32(&mut reference, v);
+            assert_eq!(fast, reference, "mismatch on boundary f32 {v:?}");
+        }
+        let mut rng = 0xD1B5_4A32_D192_ED03_u64;
+        for _ in 0..100_000 {
+            let bits = u32::try_from(next_u64(&mut rng) & 0xFFFF_FFFF).unwrap_or(0);
+            let v = f32::from_bits(bits);
+            fast.clear();
+            reference.clear();
+            push_real32(&mut fast, v);
+            ref_push_real32(&mut reference, v);
+            assert_eq!(fast, reference, "mismatch on f32 {v:?}");
+        }
+    }
+
+    #[test]
+    fn const_and_bool_token_formatters_match_array() {
+        for len in 0..=25 {
+            let items: Vec<bool> = (0..len).map(|i| i % 3 == 0).collect();
+            let mut via_array = Emitter::default();
+            let quoted_const: Vec<String> = vec!["\"general\"".to_owned(); len];
+            via_array.array("uniform token[] a", &quoted_const, "");
+            let quoted_bool: Vec<String> = items
+                .iter()
+                .map(|&b| if b { "\"same\"" } else { "\"opposite\"" }.to_owned())
+                .collect();
+            via_array.array("uniform token[] b", &quoted_bool, "");
+
+            let mut via_values = Emitter::default();
+            via_values.values("uniform token[] a", &items, "", &ConstToken("\"general\""));
+            via_values.values(
+                "uniform token[] b",
+                &items,
+                "",
+                &BoolToken("\"same\"", "\"opposite\""),
+            );
+            assert_eq!(
+                via_values.finish().text,
+                via_array.finish().text,
+                "mismatch at len {len}"
+            );
+        }
+    }
+}

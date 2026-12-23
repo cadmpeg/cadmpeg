@@ -4,13 +4,18 @@
 use cadmpeg_core::decode::{u64_from_index, View};
 
 use super::assembly_operand_paths::StreamTypes;
+use crate::design::decode::joint_motion::entries::{skip_properties, skip_reference};
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::identity::Located;
 
-/// The kind code of the joint record before `scope`: the u32 after its six
-/// freedom slots. `None` where a slot is filled, and in a joint record of
-/// another version than 5 or 6, which stores no code there.
+/// The bytes of a connector frame whose identity flag is clear.
+const FRAME_MATRIX_LEN: usize = 128;
+
+/// The kind code of the joint record before `scope`. Versions 5 and 6 store it
+/// after the six freedom slots, versions 3 and 4 after the connectors. `None`
+/// where a slot is filled, in a joint record of another version, and in one
+/// that does not follow the grammar.
 pub(super) fn read(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -19,7 +24,7 @@ pub(super) fn read(
 ) -> Option<Located<u32>> {
     let joint = scope.checked_sub(1)?;
     let (guid, version) = types.get(&u64::from(joint))?;
-    if !guid.eq_ignore_ascii_case(JOINT_TYPE_GUID) || !matches!(version, 5 | 6) {
+    if !guid.eq_ignore_ascii_case(JOINT_TYPE_GUID) || !matches!(version, 3..=6) {
         return None;
     }
     let start = *records.offsets(joint).first()?;
@@ -32,14 +37,16 @@ pub(super) fn read(
     }
     if flag(&mut view)? {
         for _ in 0..view.u32_le()? {
-            let mut at = view.position();
-            crate::bytes::take_reference(record, &mut at)?;
-            view.seek(at)?;
+            skip_reference(record, &mut view)?;
             view.skip(size_of::<u32>())?;
         }
     }
-    if flag(&mut view)? && view.u32_le()? != 0 {
-        return None;
+    skip_properties(record, &mut view)?;
+    // The joint ordinal, and in version 4 one byte.
+    match version {
+        3 => view.skip(4)?,
+        4 => view.skip(5)?,
+        _ => {}
     }
     if view
         .take(6 * size_of::<u32>())?
@@ -48,10 +55,48 @@ pub(super) fn read(
     {
         return None;
     }
+    if *version > 4 {
+        return code(&mut view);
+    }
+    for _ in 0..view.u32_le()? {
+        connector(record, &mut view)?;
+    }
+    let code = code(&mut view)?;
+    ends(record, &mut view)?.then_some(code)
+}
+
+/// The kind code at the cursor.
+fn code(view: &mut View<'_>) -> Option<Located<u32>> {
     Some(Located {
         offset: u64_from_index(view.position()),
         value: view.u32_le()?,
     })
+}
+
+/// Move past a connector: its identity flag with the matrix that a clear flag
+/// has, the counted references of its occurrence path, and the reference to
+/// the component where that path starts.
+fn connector(record: &[u8], view: &mut View<'_>) -> Option<()> {
+    if !flag(view)? {
+        view.skip(FRAME_MATRIX_LEN)?;
+    }
+    for _ in 0..view.u32_le()? {
+        skip_reference(record, view)?;
+    }
+    skip_reference(record, view)?;
+    Some(())
+}
+
+/// Whether the record ends after its LP-UTF16 name, a zero byte, and one
+/// reference.
+fn ends(record: &[u8], view: &mut View<'_>) -> Option<bool> {
+    let units = usize::try_from(view.u32_le()?).ok()?;
+    view.skip(units.checked_mul(2)?)?;
+    if flag(view)? {
+        return Some(false);
+    }
+    skip_reference(record, view)?;
+    Some(view.position() == record.len())
 }
 
 fn flag(view: &mut View<'_>) -> Option<bool> {
@@ -132,7 +177,143 @@ mod tests {
             assert_eq!(code(&bytes, 6), None);
         }
         let (bytes, at) = joint_record(2, false, None, 11);
-        assert_eq!(code(&bytes, 4), None);
+        for version in [2, 4, 7] {
+            assert_eq!(code(&bytes, version), None);
+        }
         assert_eq!(code(&bytes[..at + 3], 6), None);
+    }
+
+    /// The parts of an older joint record that differ between records.
+    #[derive(Clone, Copy)]
+    struct Older {
+        version: u32,
+        /// The connectors; every second one has an identity frame.
+        connectors: u32,
+        typed: bool,
+        slot: Option<usize>,
+        name: &'static str,
+        /// Whether the record names a joint list after its name.
+        listed: bool,
+        /// Bytes between the last reference and the next record.
+        surplus: usize,
+    }
+
+    const OLDER: Older = Older {
+        version: 4,
+        connectors: 2,
+        typed: false,
+        slot: None,
+        name: "",
+        listed: true,
+        surplus: 0,
+    };
+
+    /// A version-3 or version-4 joint record with the kind code `code` after
+    /// its connectors, the record after it, and the offset of the code.
+    fn older_record(older: Older, code: u32) -> (Vec<u8>, usize) {
+        let reference = |out: &mut Vec<u8>, target: u32| {
+            if older.typed {
+                out.push(1);
+                out.extend(u64::from(target).to_le_bytes());
+                out.extend(36_u32.to_le_bytes());
+                out.extend(JOINT_TYPE_GUID.as_bytes());
+                out.extend([0; 2]);
+            } else {
+                push_marked_reference(out, target);
+            }
+        };
+        let mut bytes = vec![0; 7];
+        indexed_header(&mut bytes, *b"331", JOINT);
+        bytes.extend([0; 8]);
+        bytes.extend([1, 1, 0, 0, 0]);
+        reference(&mut bytes, 40);
+        bytes.extend(2_u32.to_le_bytes());
+        // An empty property block, then the joint ordinal.
+        bytes.extend([1, 0, 0, 0, 0]);
+        bytes.extend(7_u32.to_le_bytes());
+        if older.version == 4 {
+            bytes.push(0);
+        }
+        let slots = bytes.len();
+        bytes.extend([0; 24]);
+        if let Some(slot) = older.slot {
+            bytes[slots + 4 * slot] = 1;
+        }
+        bytes.extend(older.connectors.to_le_bytes());
+        for connector in 0..older.connectors {
+            let identity = connector % 2 == 1;
+            bytes.push(u8::from(identity));
+            if !identity {
+                bytes.extend([0; FRAME_MATRIX_LEN]);
+            }
+            let path = connector % 3;
+            bytes.extend(path.to_le_bytes());
+            for step in 0..path {
+                reference(&mut bytes, 50 + step);
+            }
+            reference(&mut bytes, 60);
+        }
+        let code_at = bytes.len();
+        bytes.extend(code.to_le_bytes());
+        bytes.extend(u32::try_from(older.name.len()).unwrap().to_le_bytes());
+        bytes.extend(older.name.encode_utf16().flat_map(u16::to_le_bytes));
+        bytes.push(0);
+        if older.listed {
+            reference(&mut bytes, 70);
+        } else {
+            bytes.push(0);
+        }
+        bytes.resize(bytes.len() + older.surplus, 0);
+        indexed_header(&mut bytes, *b"332", SCOPE);
+        (bytes, code_at)
+    }
+
+    #[test]
+    fn versions_3_and_4_store_the_code_after_the_connectors() {
+        for version in [3, 4] {
+            for connectors in [0, 2, 3, 48] {
+                for typed in [false, true] {
+                    for (name, listed) in [("", true), ("Hinge", true), ("", false)] {
+                        for value in [0, 11, 5] {
+                            let older = Older {
+                                version,
+                                connectors,
+                                typed,
+                                name,
+                                listed,
+                                ..OLDER
+                            };
+                            let (bytes, at) = older_record(older, value);
+                            assert_eq!(
+                                code(&bytes, version),
+                                Some((value, u64_from_index(at))),
+                                "{version} {connectors} {typed} {name} {listed}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_older_joint_record_outside_the_grammar_has_no_code() {
+        for version in [3, 4] {
+            let older = Older { version, ..OLDER };
+            for slot in 0..6 {
+                let slot = Some(slot);
+                assert_eq!(
+                    code(&older_record(Older { slot, ..older }, 0).0, version),
+                    None
+                );
+            }
+            let surplus = 1;
+            assert_eq!(
+                code(&older_record(Older { surplus, ..older }, 11).0, version),
+                None
+            );
+        }
+        // The versions place the slots at different offsets.
+        assert_eq!(code(&older_record(OLDER, 11).0, 3), None);
     }
 }

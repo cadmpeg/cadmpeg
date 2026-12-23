@@ -436,6 +436,7 @@ pub(super) struct ProfileIndex<'a> {
     /// Neutral curve entity id by segment, sketch ordinal, and associative
     /// id; `None` when the id names more than one curve.
     curves: HashMap<(&'a str, u32, i64), Option<String>>,
+    selected_curves: HashMap<(&'a str, u32), Option<(u32, String)>>,
     by_id: HashMap<&'a str, &'a ReadEntity>,
     incomplete_sketches: HashMap<(&'a str, u32), Vec<Option<LoopCurve>>>,
     non_curves: std::collections::HashSet<String>,
@@ -490,6 +491,22 @@ impl<'a> ProfileIndex<'a> {
             let sketch = entity.sketch.index().checked_sub(1)?;
             Some((token, sketch, *entity, i64::from(link.associative_id)))
         };
+        let mut selected_curves = HashMap::new();
+        for link in entity_style_links {
+            if link.entity_type != CURVE_LINK_ENTITY_TYPE {
+                continue;
+            }
+            let Some((token, sketch, entity, _)) = resolve_link(link) else {
+                continue;
+            };
+            let Some(id) = crate::sketch::entity_id(entity) else {
+                continue;
+            };
+            selected_curves
+                .entry((token, link.identity.record_ordinal))
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some((sketch, id.as_str().to_owned())));
+        }
         let mut owner_associative_ids = HashMap::new();
         let mut max_sketch_associative_ids = HashMap::<_, i64>::new();
         for link in entity_style_links {
@@ -635,6 +652,7 @@ impl<'a> ProfileIndex<'a> {
                 })
                 .collect(),
             curves,
+            selected_curves,
             by_id: entities
                 .iter()
                 .map(|entity| (entity.id.as_str(), entity))
@@ -759,6 +777,17 @@ impl<'a> ProfileIndex<'a> {
         inner: Option<&[bool]>,
         material: bool,
     ) -> Option<ProfileRead> {
+        if let [ordinal] = links {
+            if let Some(Some((owner, id))) = self.selected_curves.get(&(token, *ordinal)) {
+                if *owner == sketch_ordinal
+                    && matches!(sketch.profiles.as_slice(), [profile]
+                        if matches!(profile.as_slice(), [use_] if use_.entity.as_str() == id))
+                {
+                    return self.whole_sketch(token, sketch_ordinal, sketch);
+                }
+                return None;
+            }
+        }
         let incomplete = self
             .incomplete_sketches
             .get(&(token, sketch_ordinal))
@@ -1451,10 +1480,6 @@ fn polar_point(curve: LoopCurve, angle: f64) -> Point2 {
     }
 }
 
-fn is_full_circle(entity: &ReadEntity) -> bool {
-    matches!(entity.curve.planar, Some(PlanarCurve::Circle { .. }))
-}
-
 /// The curves of a closed loop as an oriented chain that starts along the
 /// first curve.
 fn chain(curves: &[&ReadEntity]) -> Option<Vec<CurveUse>> {
@@ -1463,10 +1488,21 @@ fn chain(curves: &[&ReadEntity]) -> Option<Vec<CurveUse>> {
         reversed,
     };
     let (first, rest) = curves.split_first()?;
-    let start = LoopCurve::new(first, false)?;
     if rest.is_empty() {
-        return is_full_circle(first).then(|| vec![use_(first, false)]);
+        let closed = match &first.curve.planar {
+            Some(PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. }) => true,
+            Some(PlanarCurve::Nurbs(curve)) => {
+                curve.periodic()
+                    && curve
+                        .control_points()
+                        .first()
+                        .is_some_and(|point| Some(point) == curve.control_points().last())
+            }
+            _ => false,
+        };
+        return closed.then(|| vec![use_(first, false)]);
     }
+    let start = LoopCurve::new(first, false)?;
     let (origin, mut at) = start.ends();
     let mut uses = vec![use_(first, false)];
     let mut remaining = rest

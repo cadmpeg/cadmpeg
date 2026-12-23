@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::revolution::transfer_resolved_revolution_surfaces;
+use crate::test_support::feature_entity_table;
+use crate::test_support::surface_row;
+use crate::test_support::table_entry;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
@@ -60,80 +63,6 @@ fn revolution_generating_ids_insert_segment_id() {
 
 fn saved_spline_definition() -> crate::feature::definitions::FeatureDefinition {
     crate::feature::definitions::FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(40),
-            owner_feature_id: Some(40),
-        },
-        body: Vec::new(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: Some(crate::feature::definitions::test_support::with_points(
-            crate::feature::definitions::FeatureVariableTable {
-                rows_end: 0,
-                declared_count: 0,
-                entity_ref: None,
-                rows: Vec::new(),
-                offset: 0,
-            },
-            vec![
-                crate::feature::definitions::FeatureSectionPoint {
-                    point_id: 1,
-                    u: Some(0.0),
-                    v: Some(-1.0),
-                },
-                crate::feature::definitions::FeatureSectionPoint {
-                    point_id: 2,
-                    u: Some(0.0),
-                    v: Some(1.0),
-                },
-            ],
-        )),
-        segments: Some(crate::feature::definitions::FeatureSegmentTable {
-            declared_count: 1,
-            has_elided_prototype: false,
-            entity_ref: None,
-            rows: (vec![crate::feature::definitions::FeatureSegment {
-                kind: crate::feature::definitions::FeatureSegmentKind::Line([1, 2]),
-                directions: [None; 3],
-                center_id: None,
-                arc_orientation: None,
-                vertical_horizontal: None,
-                radius_ref: None,
-                radius2_ref: None,
-                external_id: 99,
-                body: Vec::new(),
-                offset: 0,
-            }])
-            .into_iter()
-            .map(crate::feature::segment_rows::SegmentRow::Ordinary)
-            .collect(),
-            offset: 0,
-        }),
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: Some(crate::feature::definitions::FeatureOrderTable {
-            declared_count: 1,
-            has_prototype: false,
-            entity_ref: None,
-            rows: vec![crate::feature::definitions::FeatureOrderRow {
-                external_id: 7,
-                internal_id: 1,
-                bitmask: 0,
-                offset: 0,
-            }],
-            offset: 0,
-        }),
-        section_3d: Some(crate::feature::definitions::FeatureSection3d {
-            sketch_plane_entity_id: None,
-            sketch_plane_flip: None,
-            reference_planes: crate::feature::definitions::ReferencePlanes::Named(Vec::new()),
-            reference_plane_datum_geometry_id: None,
-            orientation: crate::feature::definitions::FeatureSectionOrientation::default(),
-            dimension_ids: Vec::new(),
-            offset: 0,
-        }),
-        dimensions: None,
-        relations: None,
         saved_section: Some(crate::feature::definitions::FeatureSavedSection {
             entities: vec![crate::feature::definitions::FeatureSavedEntity::Spline(
                 crate::feature::definitions::FeatureSavedSpline {
@@ -154,7 +83,7 @@ fn saved_spline_definition() -> crate::feature::definitions::FeatureDefinition {
             )],
             offset: 0,
         }),
-        offset: 0,
+        ..crate::test_support::axis_line_section_definition()
     }
 }
 
@@ -251,60 +180,12 @@ fn saved_spline_revolution_rejects_duplicate_model_curve_ids() {
 fn saved_spline_revolution_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.definitions.push(saved_spline_definition());
-    scan.features.section_transforms.push(
-        crate::placement::FeatureSectionTransform::new(
-            40,
-            Some(40),
-            [0.0; 3],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            0,
-        )
-        .expect("valid section frame"),
-    );
-    scan.features
-        .operations
-        .push(crate::feature::operations::FeatureOperation {
-            feature_id: 40,
-            kind: crate::feature::operations::OperationKind::Revolve,
-            name: crate::feature::operations::OperationName::Derived,
-            recipe: crate::feature::operations::RecipeResolution::Resolved(
-                crate::feature::operations::FeatureRecipe::ProtrudeRevolve,
-            ),
-            display_state_conflict: false,
-            depdb: None,
-            offset: 0,
-        });
-    scan.features
-        .revolution_extents
-        .push(crate::feature::rows::FeatureRevolutionExtent {
-            feature_id: 40,
-            offset: 0,
-        });
-    scan.surfaces.rows.push(crate::surface::SurfaceRow {
-        id: 20,
-        kind: crate::surface::SurfaceKind::Spline,
-        feature_id: 40,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    });
+    crate::test_support::push_revolve_of_section_40(&mut scan);
+    scan.surfaces
+        .rows
+        .push(surface_row(20, crate::surface::SurfaceKind::Spline, 40, 0));
     scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
-            40,
-            29,
-            vec![crate::feature::entity::FeatureEntityTableEntry {
-                entity_id: 20,
-                payload: crate::feature::entity::entry_payload(200, Some(7), None, None),
-                prefixed: false,
-                offset: 0,
-                end_offset: 0,
-            }],
-            &std::collections::BTreeSet::new(),
-            0,
-        )
-        .with_surface_ids([20]),
+        feature_entity_table(40, 29, vec![table_entry(20, 200, Some(7))]).with_surface_ids([20]),
     );
 
     scan

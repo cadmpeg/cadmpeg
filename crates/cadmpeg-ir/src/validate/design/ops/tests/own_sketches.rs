@@ -20,7 +20,7 @@ fn a_feature_picks_a_sketch_of_its_own() {
                     value: None,
                     reversed: None,
                 }],
-                ..empty_construction()
+                ..unsolved_construction()
             })),
             ..profile_sketch()
         });

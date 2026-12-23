@@ -3,6 +3,7 @@
 
 use super::pmi_bounds::{kind_and_number, parameters_with_records};
 use super::*;
+use crate::test_support::design;
 
 const EPS_VALUE: f64 = 1.0e-9;
 
@@ -70,7 +71,7 @@ fn assert_display_rounded(
         rounded.message
     );
     for (feature, literal, millimetres) in expected {
-        let owner = ParameterOwner::Feature(feature_named(&ir, feature).id.clone());
+        let owner = ParameterOwner::Feature(design::feature(&ir, feature).id.clone());
         let parameter = parameters
             .iter()
             .find(|parameter| parameter.owner.as_ref() == Some(&owner))

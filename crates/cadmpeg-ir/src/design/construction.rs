@@ -21,10 +21,10 @@ use super::options::NativeOptions;
 use super::selection::OrderedSelection;
 use crate::design::ids::ConfigurationId;
 use crate::math::portable::Portable;
-use crate::math::Vector3;
+use crate::math::{Point3, Vector3};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use crate::transform::Transform;
-use crate::units::FinitePoint3;
+use crate::units::{FinitePoint3, FiniteVector3};
 use crate::units::{Tolerances, UnitVector3};
 
 mod sealed {
@@ -118,6 +118,28 @@ pub struct Construction<K: ConstructionKind> {
     /// The construction's value in each other configuration for which the
     /// source stores one.
     pub resolved_in: BTreeMap<ConfigurationId, K::Value>,
+}
+
+impl<K: ConstructionKind> Construction<K> {
+    /// A construction from `inputs` to `resolved`, with no later step,
+    /// selector, method or other configuration.
+    #[must_use]
+    pub fn new(inputs: Vec<ConstructionInput>, resolved: Option<K::Value>) -> Self {
+        Self {
+            inputs,
+            after: Vec::new(),
+            solution: None,
+            mode: None,
+            resolved,
+            resolved_in: BTreeMap::new(),
+        }
+    }
+}
+
+impl<K: ConstructionKind> Default for Construction<K> {
+    fn default() -> Self {
+        Self::new(Vec::new(), None)
+    }
 }
 
 /// The wire form of [`Construction`].
@@ -220,6 +242,22 @@ pub struct ConstructionInput {
         deserialize_with = "deserialize_reversed"
     )]
     pub reversed: Option<bool>,
+}
+
+impl ConstructionInput {
+    /// The picks that the whole subject is coincident with.
+    #[must_use]
+    pub fn coincident(reference: OrderedSelection) -> Self {
+        Self {
+            role: Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Coincident,
+            }),
+            reference: Some(InputReference::Picks(reference)),
+            value: None,
+            reversed: None,
+        }
+    }
 }
 
 /// The reference of a construction input.
@@ -542,6 +580,52 @@ pub struct FrameValue {
 }
 
 impl FrameValue {
+    /// Whether the frame is at the origin with the model axes.
+    #[must_use]
+    pub fn is_identity(&self) -> bool {
+        let origin = self.origin.get();
+        origin.x == 0.0
+            && origin.y == 0.0
+            && origin.z == 0.0
+            && self.x_axis == UnitVector3::X_AXIS
+            && self.y_axis == UnitVector3::Y_AXIS
+            && self.z_axis == UnitVector3::Z_AXIS
+    }
+
+    /// The frame of an affine transform: its translation and its columns, or
+    /// `None` where a column has no unit direction.
+    #[must_use]
+    pub fn from_transform(transform: &Transform) -> Option<Self> {
+        let [x, y, z] = transform.affine_rows();
+        let column =
+            |index: usize| UnitVector3::normalized(Vector3::new(x[index], y[index], z[index]));
+        Some(Self {
+            origin: FinitePoint3::new(Point3::new(x[3], y[3], z[3]))?,
+            x_axis: column(0)?,
+            y_axis: column(1)?,
+            z_axis: column(2)?,
+        })
+    }
+
+    /// The right-handed frame whose z axis is `normal` and whose x axis is
+    /// `u_axis`, or `None` where an axis has no unit direction.
+    #[must_use]
+    pub fn from_normal_and_u_axis(
+        origin: FinitePoint3,
+        normal: FiniteVector3,
+        u_axis: FiniteVector3,
+    ) -> Option<Self> {
+        let z_axis = UnitVector3::normalized_nonzero(normal)?;
+        let x_axis = UnitVector3::normalized_nonzero(u_axis)?;
+        let y_axis = UnitVector3::normalized(z_axis.as_raw().cross(*x_axis.as_raw()))?;
+        Some(Self {
+            origin,
+            x_axis,
+            y_axis,
+            z_axis,
+        })
+    }
+
     /// Whether the axes are perpendicular and right-handed within the angular
     /// tolerance. A construction resolves to no frame that fails this; a
     /// decoder that reads one leaves the resolved value out.

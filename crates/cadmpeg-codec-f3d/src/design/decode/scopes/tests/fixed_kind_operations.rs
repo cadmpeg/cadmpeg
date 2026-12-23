@@ -66,9 +66,7 @@ fn fixed_kind_edge_and_revolve_operations(
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
                 175, 176, 181, 182, 186, 190, 193,
             ]);
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     let expected = Some(DesignDraftOperation {
@@ -98,10 +96,7 @@ fn fixed_kind_edge_and_revolve_operations(
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
                 181, 182, 186, 190, 193, 175, 176,
             ]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert_eq!(
@@ -120,10 +115,7 @@ fn fixed_kind_edge_and_revolve_operations(
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
                 175, 181, 182, 186, 190, 193,
             ]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert_eq!(
@@ -140,10 +132,7 @@ fn fixed_kind_edge_and_revolve_operations(
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![175, 176, 181, 182, 186]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert_eq!(
@@ -160,10 +149,7 @@ fn fixed_kind_edge_and_revolve_operations(
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
                 175, 176, 181, 182, 186, 190, 193,
             ]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
 
@@ -196,10 +182,7 @@ fn fixed_kind_edge_and_revolve_operations(
                 .unwrap();
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![77, 50, 78, 79, 87, 88]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert_eq!(
@@ -249,10 +232,7 @@ fn fixed_kind_edge_and_revolve_operations(
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![50, 77]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert_eq!(
@@ -304,10 +284,7 @@ fn fixed_kind_edge_and_revolve_operations(
     fillet_scope
         .try_edit(|draft| {
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![89]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert_eq!(
@@ -359,10 +336,7 @@ fn fixed_kind_edge_and_revolve_operations(
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![92, 95, 98, 101]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     let fixed = exact_fixed_fillet_parameters(
@@ -548,10 +522,7 @@ fn fixed_kind_edge_and_revolve_operations(
                 .try_into()
                 .unwrap();
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![86]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert_eq!(
@@ -582,10 +553,7 @@ fn fixed_kind_edge_and_revolve_operations(
         .try_edit(|draft| {
             draft.reference_members =
                 crate::records::identity::ReferenceRun::unlocated(vec![86, 96]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     assert_eq!(
@@ -671,9 +639,7 @@ fn fixed_kind_edge_and_revolve_operations(
                 200, 201, 202, 203, 1_779, 1_780, 204,
             ]);
             draft.reference_count_offset = draft.byte_offset + 9;
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     let revolve_construction = exact_path_feature_construction(
@@ -719,10 +685,7 @@ fn fixed_kind_edge_and_revolve_operations(
             draft.byte_offset = u64_from_index(indexed_revolve_start);
             draft.reference_count_offset = draft.byte_offset + 9;
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     indexed_revolve_scope.class_tag =
@@ -735,9 +698,7 @@ fn fixed_kind_edge_and_revolve_operations(
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
                 200, 201, 202, 203, 204, 205, 1_790, 1_791,
             ]);
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     let indexed_angle = crate::records::parameters::DesignParameterOwner::try_from(
@@ -848,9 +809,7 @@ fn fixed_kind_edge_and_revolve_operations(
                 indexed_angle_record_index,
             ]);
             draft.reference_count_offset = draft.byte_offset + 9;
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     let mut direction_pair_angle = indexed_angle.clone();
@@ -983,9 +942,7 @@ fn fixed_kind_edge_and_revolve_operations(
                     206,
                 ]);
                 draft.reference_count_offset = draft.byte_offset + 9;
-                draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-                draft.layout_fixture_references();
-                draft.layout_fixture_tail();
+                draft.layout_fixture_in_frame();
             })
             .unwrap();
         let construction = |bytes: &[u8]| {
@@ -1151,9 +1108,7 @@ fn fixed_kind_edge_and_revolve_operations(
                     206,
                 ]);
                 draft.reference_count_offset = draft.byte_offset + 9;
-                draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-                draft.layout_fixture_references();
-                draft.layout_fixture_tail();
+                draft.layout_fixture_in_frame();
             })
             .unwrap();
         let along_offset = direction_pair_angle.evaluated_value_offset();
@@ -1247,10 +1202,7 @@ fn fixed_kind_edge_and_revolve_operations(
             draft.byte_offset = u64_from_index(legacy_revolve_start);
             draft.reference_count_offset = draft.byte_offset + 9;
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
+            draft.layout_fixture_frame();
         })
         .unwrap();
     legacy_revolve_scope.class_tag =
@@ -1268,9 +1220,7 @@ fn fixed_kind_edge_and_revolve_operations(
                 legacy_angle_record_index,
                 204,
             ]);
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     let legacy_angle = crate::records::parameters::DesignParameterOwner::try_from(
@@ -1424,9 +1374,7 @@ fn fixed_kind_edge_and_revolve_operations(
                 205,
                 206,
             ]);
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     assert_eq!(
@@ -1467,9 +1415,7 @@ fn fixed_kind_edge_and_revolve_operations(
                 legacy_angle_record_index,
                 204,
             ]);
-            draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
-            draft.layout_fixture_references();
-            draft.layout_fixture_tail();
+            draft.layout_fixture_in_frame();
         })
         .unwrap();
     assert_eq!(

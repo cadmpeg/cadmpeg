@@ -1,9 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Queries over assembly fixtures.
+//! Records and queries of assembly fixtures.
 
-use cadmpeg_ir::ids::OccurrenceId;
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+
+/// The part definition `id`, stored in the file that places it, that owns
+/// `bodies`.
+///
+/// # Panics
+///
+/// Panics if `id` breaks the identity grammar.
+#[track_caller]
+pub fn part_definition(id: &str, bodies: Vec<BodyId>) -> ProductDefinition {
+    let mut definition = ProductDefinition::new(
+        ProductDefinitionId::mint(id).expect("identity grammar"),
+        Storage::Embedded,
+    );
+    definition.kind = Some(ProductDefinitionKind::Part);
+    definition.bodies = bodies;
+    definition
+}
+
+/// The placement that moves by (`x`, `y`, `z`).
+///
+/// # Panics
+///
+/// Panics if a component is not finite.
+#[track_caller]
+pub fn translation(x: f64, y: f64, z: f64) -> Transform {
+    Transform::affine([[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]])
+        .expect("finite translation")
+}
 
 /// The occurrences from a root definition's occurrence down to `id`, when
 /// each owning definition on the way is placed by exactly one occurrence.

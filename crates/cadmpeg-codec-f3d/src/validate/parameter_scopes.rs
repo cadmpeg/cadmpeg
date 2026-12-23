@@ -287,6 +287,9 @@ pub(super) fn validate_parameter_scopes(
             .contour_flange_operation()
             .is_none_or(|operation| operation.valid_for_scope(scope))
             && scope
+                .bend_operation()
+                .is_none_or(|operation| operation.valid_for_scope(scope))
+            && scope
                 .unfold_operation()
                 .is_none_or(|operation| operation.valid_for_scope(scope))
             && scope
@@ -399,25 +402,7 @@ pub(super) fn validate_parameter_scopes(
                     operation.aggregate_operand_record_index(),
                     operation.settings_record_index,
                 ];
-                match &operation.parameter_owners {
-                    crate::records::feature::sheet_metal::DesignHemParameterOwners::GapLength {
-                        gap_owner_record_index,
-                        length_owner_record_index,
-                    } => claimed.extend([*gap_owner_record_index, *length_owner_record_index]),
-                    crate::records::feature::sheet_metal::DesignHemParameterOwners::RadiusAngle {
-                        radius_owner_record_index,
-                        angle_owner_record_index,
-                    } => claimed.extend([*radius_owner_record_index, *angle_owner_record_index]),
-                    crate::records::feature::sheet_metal::DesignHemParameterOwners::GapLengthRadius {
-                        gap_owner_record_index,
-                        length_owner_record_index,
-                        radius_owner_record_index,
-                    } => claimed.extend([
-                        *gap_owner_record_index,
-                        *length_owner_record_index,
-                        *radius_owner_record_index,
-                    ]),
-                }
+                claimed.extend(operation.parameter_owners.slots().into_iter().flatten());
                 claimed.iter().copied().collect::<HashSet<_>>().len() == claimed.len()
                     && claimed.len() == scope.reference_members().len()
                     && claimed.iter().all(|index| {
@@ -626,6 +611,9 @@ pub(super) fn validate_parameter_scopes(
                     .any(|carrier| {
                         evidence.frame_length == u64_from_index(carrier.length)
                             && carrier.matches_offsets(origin)
+                            && (!carrier.is_identity
+                                || origin.joint_origin_transform
+                                    == crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY)
                             && carrier.has_registered_types(target, stream_types)
                             && carrier
                                 .construction_index(
@@ -857,14 +845,11 @@ pub(super) fn validate_parameter_scopes(
                                     );
                                 let envelope_ends = paths.each_ref().map(|path| {
                                     let link = path.link();
-                                    let skipped_index = (rigid_as_built || compact_as_built)
-                                        && design::assembly::typed_as_built_path_wrapper_gap(
-                                            link.locator_record_index,
-                                            path.record_index,
-                                            link.wrapper_record_index,
-                                            stream_types,
-                                        )
-                                        && path.two_keys_in_one_typed_record();
+                                    let skipped_index = design::assembly::path_has_wrapper_gap(
+                                        scope,
+                                        path,
+                                        stream_types,
+                                    );
                                     let continuation_count = if counted_wrapper && !skipped_index {
                                         link.wrapper_record_index
                                             .checked_sub(link.locator_record_index)?
@@ -1162,6 +1147,7 @@ pub(super) fn validate_parameter_scopes(
                     rigid_group_members_link(scope, alignment, rigid_as_built, stream_types);
                 operand_frames_link
                     && alignment.additional_tail_reference.is_none()
+                    && alignment.joint_reference.is_none()
                     && (alignment.additional_owner_run.is_none()
                         || design::assembly::placement_ordered_as_built_scope(scope)
                         || design::assembly::ownerless_as_built_scope(scope))
@@ -1302,6 +1288,13 @@ pub(super) fn validate_parameter_scopes(
                     }
                     _ => false,
                 };
+                let frame_matches_transform =
+                    match crate::records::feature::assembly_features::component_insert_tail_form(
+                        scope,
+                    ) {
+                        Some(form) => form.admits(scope, construction),
+                        None => frame_matches_transform,
+                    };
                 let role_valid = valid_component_insert_role(&construction.neutron_role);
                 scope
                     .reference_members()
@@ -1900,6 +1893,7 @@ pub(super) fn validate_parameter_scopes(
                 side_extent_discriminators,
                 side_extent_discriminator_offsets,
                 first_side_target_ordinal,
+                distance_tail,
                 opaque_distance_word,
                 extent,
                 direction_face_extend_offsets,
@@ -2059,18 +2053,23 @@ pub(super) fn validate_parameter_scopes(
                     operation_offset
                         .checked_sub(scope.byte_offset())
                         .and_then(|operation| usize::try_from(operation).ok())
-                        .is_some_and(|operation| {
-                            design::decode::scopes::extrude::admits_opaque_distance_word(
+                        .zip(
+                            word.byte_offset
+                                .checked_sub(side_extent_discriminator_offsets[0])
+                                .and_then(|place| usize::try_from(place).ok()),
+                        )
+                        .is_some_and(|(operation, place)| {
+                            design::decode::scopes::extrude::OpaqueDistanceWordForm {
                                 operation,
-                                direction_face_extend_values,
-                                side_extent_discriminators,
-                                solid_operation,
+                                typed: typed_references,
+                                direction_face_extend: direction_face_extend_values,
+                                side_extents: side_extent_discriminators,
+                                solid: solid_operation,
                                 start,
-                            )
+                                measured: distance_tail.is_some(),
+                            }
+                            .admits(word.value, place)
                         })
-                        && side_extent_discriminator_offsets[0].checked_add(u64_from_index(
-                            crate::layout::current_extrude_non_target_extent_pair::TARGET_OPTION,
-                        )) == Some(word.byte_offset)
                 });
                 let second_side_offset_valid = (if side_extent_discriminators == [2, 2]
                     || (side_extent_discriminators == [2, 1]

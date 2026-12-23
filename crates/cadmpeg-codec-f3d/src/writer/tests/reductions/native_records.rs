@@ -13,17 +13,13 @@ use super::assert_valid;
 use crate::records::sketch_links::{SketchCurveLink, SketchLinkSense};
 use crate::test_support::assert_written_with_loss;
 use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
+use crate::test_support::round_trip::into_source_less;
 
 const OMITTED: &str = "export/native.records-omitted";
 
 /// The messages of the `export:native.records-omitted` losses of `report`.
 fn omitted(report: &ExportReport) -> Vec<&str> {
-    report
-        .losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == OMITTED)
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged(&report.losses, OMITTED)
 }
 
 /// `report` drops no native record set whole: no Design stream and no
@@ -48,12 +44,7 @@ fn write_with_bytes(ir: &CadIr) -> (ExportReport, Vec<u8>, CadIr) {
     )
     .and_then(|plan| plan.write_to(&mut bytes))
     .expect("the writer writes the document");
-    let decoded = cadmpeg_ir::codec::Codec::decode(
-        &crate::F3dCodec,
-        &mut std::io::Cursor::new(&bytes),
-        &cadmpeg_ir::codec::DecodeOptions::default(),
-    )
-    .expect("the written file decodes");
+    let decoded = crate::test_support::native_fixture::decode_full(&bytes);
     (report, bytes, decoded.into_parts().0)
 }
 
@@ -175,6 +166,7 @@ fn body_visibility(
         entity_suffix: 985,
         browser_node_entity: 986,
         visible,
+        display: None,
     })
     .expect("a body visibility")
 }
@@ -1021,14 +1013,7 @@ fn several_asm_histories_are_dropped_and_the_design_stream_is_written() {
         &cadmpeg_ir::codec::DecodeOptions::default(),
     )
     .expect("the history fixture decodes");
-    let (mut ir, _, _) = decoded.into_parts();
-    ir.source = None;
-    ir.set_native_unknowns(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        "f3d",
-        &[],
-    )
-    .expect("the unknown records clear");
+    let mut ir = into_source_less(decoded);
     let first = f3d_native(&ir).asm_histories[0].id.clone();
     let second = "f3d:generated:asm-history#1".to_owned();
     f3d_native_mut(&mut ir).asm_histories.push(AsmHistory::new(
@@ -1423,12 +1408,7 @@ const SKETCHED: &[u8] =
 
 /// [`SKETCHED`] decoded, with no source file.
 fn sketched() -> CadIr {
-    let decoded = cadmpeg_ir::codec::Codec::decode(
-        &crate::F3dCodec,
-        &mut std::io::Cursor::new(SKETCHED),
-        &cadmpeg_ir::codec::DecodeOptions::default(),
-    )
-    .expect("design decode");
+    let decoded = crate::test_support::native_fixture::decode_full(SKETCHED);
     let (mut ir, _, _) = decoded.into_parts();
     ir.source = None;
     ir

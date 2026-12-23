@@ -1030,6 +1030,7 @@ fn a_construction_plane_identity_names_the_next_work_plane_without_an_assumption
                 reference: None,
                 work_plane_construction: None,
                 input_selections: None,
+                work_plane_entity: None,
             });
         }
         let operand: crate::records::topology::entity_selection::DesignEntitySelectionOperand =

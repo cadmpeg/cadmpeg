@@ -1,37 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 
-use cadmpeg_ir::math::Point3;
-
-use crate::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalFaceSense, AsmHistoricalPlane,
-};
-
 const EPS_START_OFFSET_ANGULAR: f64 = 1.0e-9;
 const EPS_START_OFFSET_LENGTH: f64 = 1.0e-12;
 
 fn length(value: f64) -> Length {
     Length::new(value).expect("finite length")
-}
-
-fn plane_face(forward: bool) -> AsmHistoricalTopology {
-    AsmHistoricalTopology {
-        faces: vec![7],
-        surfaces: vec![70],
-        face_surfaces: vec![AsmHistoricalCarrierBinding {
-            entity: 7,
-            carrier: 70,
-        }]
-        .into(),
-        surface_planes: vec![AsmHistoricalPlane {
-            surface: 70,
-            origin: Point3::new(0.0, 0.0, 3.0),
-            normal: Vector3::new(0.0, 0.0, 1.0),
-        }]
-        .into(),
-        face_senses: vec![AsmHistoricalFaceSense { face: 7, forward }].into(),
-        ..AsmHistoricalTopology::default()
-    }
 }
 
 #[test]
@@ -73,19 +47,4 @@ fn a_start_offset_has_no_travel_reading_when_the_outward_normal_is_perpendicular
         EPS_START_OFFSET_ANGULAR,
     );
     assert_eq!(along, None);
-}
-
-#[test]
-fn a_historical_face_points_outward_by_its_sense() {
-    assert_eq!(
-        historical_outward(&plane_face(true), 7),
-        Some(Vector3::new(0.0, 0.0, 1.0))
-    );
-    assert_eq!(
-        historical_outward(&plane_face(false), 7),
-        Some(Vector3::new(0.0, 0.0, -1.0))
-    );
-    let mut unsensed = plane_face(true);
-    unsensed.face_senses.clear();
-    assert_eq!(historical_outward(&unsensed, 7), None);
 }
