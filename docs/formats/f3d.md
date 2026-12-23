@@ -4954,6 +4954,7 @@ A profile selection of an `Extrude`, a `Loft` profile section, or a `Face` sourc
 
 - The members reference curve identities absent from the `Sketch`.
 - The member rings match no unique region of the `Sketch` curve arrangement.
+- The curve selections of a profile group name construction curves of the `Sketch`, or a curve that no single `Sketch` holds.
 - The selection lists multiple loop indices without exterior flags, leaving the hole loops ambiguous.
 
 ### 3.2 Materials
