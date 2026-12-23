@@ -1122,7 +1122,7 @@ fn bind_terminal_surface_extend_edge<'a>(
     let Some((state_id, topology, edge)) = matched else {
         return Ok(());
     };
-    // The operand stores the state number alone, which is local to a history.
+    // Operands of one group are compared by the number of their terminal state.
     if terminal_topologies
         .iter()
         .filter(|(other, _)| *other == state_id)

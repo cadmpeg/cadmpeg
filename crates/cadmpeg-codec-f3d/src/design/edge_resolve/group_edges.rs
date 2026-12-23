@@ -713,11 +713,13 @@ fn two_clause_selection(
         .collect::<Vec<_>>();
     let mut slots = Vec::new();
     if member_slots.iter().all(Option::is_some) {
-        for slot in member_slots.iter().flatten() {
-            if !slots.contains(slot) {
-                slots.push(*slot);
-            }
-        }
+        let mut seen = HashSet::new();
+        slots.extend(
+            member_slots
+                .iter()
+                .flatten()
+                .filter(|slot| seen.insert(**slot)),
+        );
     }
     let member_evidence =
         member_evidence(group, state_id, &member_slots, true, operands, identities);
