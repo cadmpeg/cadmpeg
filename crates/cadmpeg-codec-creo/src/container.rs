@@ -3078,12 +3078,12 @@ pub(crate) fn scan_bytes<'a>(
     let unit_heap_scale_mm = unit_heap_scale_metres
         .map(|metres| metres * 1000.0)
         .filter(|millimetres| millimetres.is_finite() && *millimetres > 0.0);
-    let mut unit_heap_conflict = None;
+    let mut heap_conflict = None;
     let unit_heap_scale = match (unit_heap_name_mm, unit_heap_scale_mm) {
         (Some(name_mm), Some(scale_mm)) => {
             let largest = name_mm.abs().max(scale_mm.abs()).max(1.0);
             if (name_mm - scale_mm).abs() > EPS_UNIT_HEAP_NAME_SCALE * largest {
-                unit_heap_conflict = Some(UnitHeapConflict {
+                heap_conflict = Some(UnitHeapConflict {
                     name: unit_heap_name.unwrap_or_default(),
                     name_mm,
                     scale_metres: unit_heap_scale_metres.unwrap_or(scale_mm / 1000.0),
@@ -3097,11 +3097,21 @@ pub(crate) fn scan_bytes<'a>(
     }
     .filter(|millimetres| millimetres.is_finite() && *millimetres > 0.0)
     .and_then(cadmpeg_ir::scalar::PositiveReal::new);
+    let mut unit_heap_conflict = None;
     let principal_unit = match binary_principal_unit(&data) {
         BinaryUnitSelection::Selected(unit) => Some(unit),
-        BinaryUnitSelection::Absent | BinaryUnitSelection::Unsupported => legacy_ascii
-            .and_then(|framing| framing.persistence.principal_unit_system())
-            .or_else(|| unit_heap_scale.map(unit_system_from_length_scale_mm)),
+        BinaryUnitSelection::Absent | BinaryUnitSelection::Unsupported => {
+            if let Some(unit) =
+                legacy_ascii.and_then(|framing| framing.persistence.principal_unit_system())
+            {
+                Some(unit)
+            } else if let Some(scale) = unit_heap_scale {
+                unit_heap_conflict = heap_conflict;
+                Some(unit_system_from_length_scale_mm(scale))
+            } else {
+                None
+            }
+        }
         BinaryUnitSelection::Conflicting => None,
     };
     let family_table = family_table(&data, sections);

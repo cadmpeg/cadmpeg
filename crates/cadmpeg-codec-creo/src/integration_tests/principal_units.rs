@@ -205,3 +205,50 @@ fn conflicting_unit_name_and_heap_scale_keep_the_scale_and_report_both() {
     assert!(message.contains("25.4"), "{message}");
     assert!(message.contains("0.001"), "{message}");
 }
+
+#[test]
+fn supported_selector_ignores_a_disagreeing_unit_heap() {
+    let unit = unit_section(0.0625, "mm");
+    let compressed = unix_compress_literals(&unit);
+    let mut visible = b"srf_array\0\xf8\x01".to_vec();
+    push_generated_plane_row(
+        &mut visible,
+        7,
+        false,
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 2.0, 4.0],
+    );
+    let basic = b"_principal_sys_units_id\0\x36".to_vec();
+    let data = build_toc_sections_prt(&[
+        ("BasicData", &basic, basic.len()),
+        ("VisibGeom", &visible, visible.len()),
+        ("UnitSystemDef_L03", &compressed, unit.len()),
+    ]);
+    let decoded = decode(data);
+    assert_valid(&decoded);
+    let units = decoded
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find_map(|d| d.units.as_ref())
+        .expect("root units");
+    assert_eq!(units.length, cadmpeg_ir::design::units::UnitSymbol::In);
+    let value = json::to_value(decoded.ir()).expect("CADIR serializes");
+    let surface = value["geometry"]["surfaces"]
+        .as_array()
+        .expect("surfaces")
+        .iter()
+        .find(|row| row["id"] == "creo:visibgeom:surface#7")
+        .expect("plane");
+    assert_eq!(
+        surface["geometry"]["value"]["origin"],
+        cadmpeg_core::json!({"x":25.4, "y":50.8, "z":101.6})
+    );
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code != crate::loss::CreoLossCode::GeometryLengthUnitAssumed.kind()));
+}
