@@ -1573,7 +1573,7 @@ fn bind_one_extrude_profile_selection_indexed(
                     PlanarProfileRef::Native(_) | PlanarProfileRef::SketchSelection { .. },
                 ),
                 _,
-            ) => true,
+            ) => !transition_refused,
             _ => false,
         };
         if needs_cap {
