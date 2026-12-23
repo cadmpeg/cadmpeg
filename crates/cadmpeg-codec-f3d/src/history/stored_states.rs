@@ -13,7 +13,9 @@
 //! takes the revision of a slot from the board of a later state that updates
 //! that slot twice is not read. The history, its head, and each state are
 //! decoded as tasks of the decode: one whose charges the decode's resource
-//! limits left refuse is not read, and the decode goes on.
+//! limits left refuse is not read, and the decode goes on. The records of a
+//! state are not output, so the decode gets their charges back. The design
+//! states charge the differences between states that they keep.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -68,13 +70,46 @@ pub(crate) fn task<T>(
     work: impl FnOnce(&DecodeContext<'_>) -> Result<Result<T, String>, CodecError>,
 ) -> Result<Result<T, String>, CodecError> {
     let arena = DecodeArena::new();
-    match ctx.try_transaction(&arena, work) {
+    fitting(what, ctx.try_transaction(&arena, work))
+}
+
+/// The outcome of a task, where one that does not fit says so of `what`.
+fn fitting<T>(
+    what: &str,
+    outcome: Result<Result<T, String>, Rollback<CodecError>>,
+) -> Result<Result<T, String>, CodecError> {
+    match outcome {
         Ok(out) => Ok(out),
         Err(Rollback::Failed(error)) => Err(error),
         Err(Rollback::Unfit) => Ok(Err(format!(
             "{what} does not fit the decode's resource limits left"
         ))),
     }
+}
+
+/// Runs `work`, whose records last only until the decode has stepped past
+/// them, as a task of `ctx`. The task must fit in what `ctx` has left, and
+/// `ctx` gets its charges back.
+fn transient<T>(
+    ctx: &DecodeContext<'_>,
+    work: impl FnOnce(&DecodeContext<'_>) -> Result<T, CodecError>,
+) -> Result<T, Rollback<CodecError>> {
+    let arena = DecodeArena::new();
+    let returned: Result<std::convert::Infallible, _> =
+        ctx.try_transaction(&arena, |attempt| Err(work(attempt)));
+    match returned {
+        Ok(never) => match never {},
+        Err(Rollback::Failed(out)) => out.map_err(Rollback::Failed),
+        Err(Rollback::Unfit) => Err(Rollback::Unfit),
+    }
+}
+
+/// The read of the record table of one stored state as a [`transient`] task.
+fn state_task<T>(
+    ctx: &DecodeContext<'_>,
+    work: impl FnOnce(&DecodeContext<'_>) -> Result<Result<T, String>, CodecError>,
+) -> Result<Result<T, String>, CodecError> {
+    fitting("its record table", transient(ctx, work))
 }
 
 /// The model blob of one ASM history.
@@ -647,7 +682,7 @@ impl StateReader {
                 }
                 let projection = at_head && want.consumed.is_empty();
                 *decoder.prior.borrow_mut() = sink.release(want);
-                let decoded = task(ctx, "its record table", |ctx| {
+                let decoded = state_task(ctx, |ctx| {
                     #[cfg(test)]
                     decoder.check_state(ctx, |ctx| {
                         Ok(decoder
@@ -875,7 +910,7 @@ impl StateReader {
                     }
                     let projection = at_head && want.consumed.is_empty();
                     *head_decoder.prior.borrow_mut() = sink.release(want);
-                    let mut records = task(ctx, "its record table", |attempt| {
+                    let mut records = state_task(ctx, |attempt| {
                         head_decoder.state(
                             attempt,
                             versions,
@@ -952,7 +987,6 @@ impl StateReader {
          -> Result<(), CodecError> {
             let serial_decoder = factory.make(&self.work, seg.first_seq, head_unit_workers);
             let mut versions = seg.start_versions.clone();
-            let mut fallback_prior: Option<StateRecords> = None;
             for (item_idx, item) in seg.items.iter().enumerate() {
                 if sink.done() {
                     break;
@@ -971,44 +1005,30 @@ impl StateReader {
                 let mut released = sink.release(&item.want);
                 if released.is_none() && item_idx == 0 {
                     if let Some(warmup) = &seg.warmup {
-                        struct FallbackWarmupDone;
-                        let arena = DecodeArena::new();
                         let saved_seq = serial_decoder.sequence.get();
                         serial_decoder.sequence.set(warmup.seq);
-                        // Fallback warmup rolls back its transaction after capturing prior state.
-                        if matches!(
-                            ctx.try_transaction(
-                                &arena,
-                                |attempt| -> Result<(), FallbackWarmupDone> {
-                                    if let Ok(Ok(rec)) = serial_decoder.state(
-                                        attempt,
-                                        &warmup.versions,
-                                        held,
-                                        &found,
-                                        &warmup.want.consumed,
-                                        false,
-                                    ) {
-                                        fallback_prior = Some(rec);
-                                    }
-                                    Err(FallbackWarmupDone)
-                                },
-                            ),
-                            Err(cadmpeg_core::decode::Rollback::Unfit)
-                        ) {
-                            fallback_prior = None;
-                        }
+                        let prior = transient(ctx, |attempt| {
+                            serial_decoder.state(
+                                attempt,
+                                &warmup.versions,
+                                held,
+                                &found,
+                                &warmup.want.consumed,
+                                false,
+                            )
+                        });
                         *serial_decoder.table.borrow_mut() = table::RecordTable::default();
                         *serial_decoder.patch.borrow_mut() = None;
                         serial_decoder.carriers.clear();
                         serial_decoder.sequence.set(saved_seq);
-                        if let Some(rec) = fallback_prior.take() {
-                            sink.restore(rec);
+                        if let Ok(Ok(prior)) = prior {
+                            sink.restore(prior);
                         }
                         released = sink.release(&item.want);
                     }
                 }
                 *serial_decoder.prior.borrow_mut() = released;
-                let decoded = task(ctx, "its record table", |attempt| {
+                let decoded = state_task(ctx, |attempt| {
                     serial_decoder.state(
                         attempt,
                         &versions,
@@ -1056,40 +1076,19 @@ impl StateReader {
                     if !first.projection
                         && compactor.is_some_and(|c| c.can_compact(&warmup.want, &first.want))
                     {
-                        struct WarmupDone;
-                        let arena = DecodeArena::new();
-                        let mut warmup_state = None;
-                        let mut warmup_refused = false;
                         local_decoder.sequence.set(warmup.seq);
-                        let tx = local_ctx.try_transaction(
-                            &arena,
-                            |attempt| -> Result<(), WarmupDone> {
-                                match local_decoder.state(
-                                    attempt,
-                                    &warmup.versions,
-                                    held,
-                                    &found,
-                                    &warmup.want.consumed,
-                                    false,
-                                ) {
-                                    Ok(Ok(rec)) => {
-                                        warmup_state = Some(rec);
-                                        Err(WarmupDone)
-                                    }
-                                    Ok(Err(_)) => Err(WarmupDone),
-                                    Err(_) => {
-                                        warmup_refused = true;
-                                        Err(WarmupDone)
-                                    }
-                                }
-                            },
-                        );
-                        if warmup_refused
-                            || matches!(tx, Err(cadmpeg_core::decode::Rollback::Unfit))
-                        {
-                            return None;
-                        }
-                        if let Some(rec) = warmup_state {
+                        let warmup_state = transient(local_ctx, |attempt| {
+                            local_decoder.state(
+                                attempt,
+                                &warmup.versions,
+                                held,
+                                &found,
+                                &warmup.want.consumed,
+                                false,
+                            )
+                        })
+                        .ok()?;
+                        if let Ok(rec) = warmup_state {
                             versions = warmup.versions.clone();
                             prev_state = Some(rec);
                             warmed = true;
@@ -1167,7 +1166,7 @@ impl StateReader {
                 if let Some(prev_rec) = prev_state.take() {
                     *local_decoder.prior.borrow_mut() = Some(prev_rec);
                 }
-                let decoded = task(local_ctx, "its record table", |attempt| {
+                let decoded = state_task(local_ctx, |attempt| {
                     local_decoder.state(
                         attempt,
                         &versions,
@@ -1524,7 +1523,7 @@ impl StateReader {
                     }
                     let projection = at_head && want.consumed.is_empty();
                     *tail_decoder.prior.borrow_mut() = sink.release(want);
-                    let decoded = task(ctx, "its record table", |attempt| {
+                    let decoded = state_task(ctx, |attempt| {
                         tail_decoder.state(
                             attempt,
                             versions,

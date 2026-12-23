@@ -297,17 +297,13 @@ fn read_unnamed(
 #[test]
 fn a_plain_head_want_that_is_not_read_leaves_an_earlier_state_readable() {
     let bytes = crate::history::tests::budgets::geometry_history(true);
-    let earlier = entities(|ctx| {
+    let head = entities(|ctx| {
         let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
-        assert!(read_unnamed(ctx, &bytes, &plain_wants(&[1]), &reader).is_ok());
+        assert!(read_unnamed(ctx, &bytes, &BTreeSet::new(), &reader).is_ok());
     });
-    let both = entities(|ctx| {
-        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
-        assert!(read_unnamed(ctx, &bytes, &plain_wants(&[1, 2]), &reader).is_ok());
-    });
-    assert!(both > earlier);
     let mut policy = DecodePolicy::desktop();
-    policy.limits.max_entities = earlier;
+    // The state before the head holds no entity.
+    policy.limits.max_entities = head;
     crate::test_support::with_decode_policy(&policy, |ctx| {
         let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
         let (read, states) =
@@ -539,17 +535,33 @@ fn each_stored_state_that_does_not_fit_is_refused_as_the_model_decode_refuses_it
     let head = entities(|ctx| {
         read_states(ctx, &bytes, &current, &BTreeSet::new());
     });
+    let read_within = |limit| {
+        let mut policy = DecodePolicy::desktop();
+        policy.limits.max_entities = limit;
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            read_states(ctx, &bytes, &current, &wanted)
+        })
+    };
+    let refused = read_within(head);
+    assert_eq!(refused.len(), CHANGES.states);
+    assert!(refused.iter().all(|(_, records)| records.is_err()));
+    // The records of one state at a time need room, however many are read.
+    let read = read_within(2 * head);
+    assert_eq!(read.len(), CHANGES.states);
+    assert!(read.iter().all(|(_, records)| records.is_ok()));
+}
+
+#[test]
+fn the_decode_gets_back_the_charges_of_the_stored_states() {
+    let bytes = CHANGES.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    let head = entities(|ctx| {
+        read_states(ctx, &bytes, &current, &BTreeSet::new());
+    });
     let all = entities(|ctx| {
         read_states(ctx, &bytes, &current, &wanted);
     });
-    assert!(all > head);
-    let mut policy = DecodePolicy::desktop();
-    policy.limits.max_entities = head + (all - head) / 2;
-    let states = crate::test_support::with_decode_policy(&policy, |ctx| {
-        read_states(ctx, &bytes, &current, &wanted)
-    });
-    assert!(states.iter().any(|(_, records)| records.is_ok()));
-    assert!(states.iter().any(|(_, records)| records.is_err()));
+    assert_eq!(all, head);
 }
 
 #[test]
@@ -984,7 +996,7 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
         ));
     });
     assert!(charged > 0);
-    for limit in [charged, charged - 1, 0] {
+    for limit in [2 * charged, charged + charged / 2, charged, charged - 1, 0] {
         let serial_refusal = run_stepper(
             1,
             MAX_STATE_WORK,

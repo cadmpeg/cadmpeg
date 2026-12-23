@@ -48,7 +48,7 @@ fn a_new_body_loft_with_a_sheet_output_is_a_surface_loft() {
 }
 
 #[test]
-fn the_design_timeline_fits_within_the_measured_entity_budget() {
+fn a_stored_state_needs_entity_room_only_while_the_decode_reads_it() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
     use cadmpeg_core::CodecError;
 
@@ -73,7 +73,8 @@ fn the_design_timeline_fits_within_the_measured_entity_budget() {
     };
     assert!(!required.ir.design.containers.is_empty());
     let mut policy = DecodePolicy::default();
-    policy.limits.max_entities = limit.used;
+    // The largest stored state holds fewer entities than the decode keeps.
+    policy.limits.max_entities = 2 * limit.used;
     let (bounded, root) =
         DecodeContext::from_root_bytes_at(bytes, &arena, &policy, DecodeDepth::Design)
             .expect("bounded fixture root");
@@ -82,7 +83,7 @@ fn the_design_timeline_fits_within_the_measured_entity_budget() {
         cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         root,
     )
-    .expect("the measured budget admits the timeline");
+    .expect("the budget admits the timeline");
     assert_eq!(decoded.ir, required.ir);
     assert_eq!(decoded.body.losses, required.body.losses);
 }
