@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Absence spellings of the flattened coil-record readers.
 
+use crate::records::feature::test_support::absent_after_refusing_null_keys;
 use cadmpeg_core::serde_erase::json;
 
 fn placement(explicit: bool) -> super::DesignCoilPlacement {
@@ -33,12 +34,6 @@ fn placement(explicit: bool) -> super::DesignCoilPlacement {
     }
 }
 
-#[derive(serde::Serialize)]
-struct NestedRecord<'a, T: serde::Serialize> {
-    id: &'static str,
-    value: &'a T,
-}
-
 #[test]
 fn coil_placement_borrowed_wire_matches_owned_wire_bytes() {
     for record in [placement(false), placement(true)] {
@@ -53,15 +48,11 @@ fn coil_placement_borrowed_wire_matches_owned_wire_bytes() {
 #[test]
 fn coil_placement_native_retained_limit_refuses_before_clone() {
     let placement = placement(true);
-    let record = NestedRecord {
-        id: "f3d:native:coil-placement#0",
-        value: &placement,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:coil-placement#0",
+        &placement,
         "design_parameter_scopes",
-        || super::COIL_PLACEMENT_CLONE_COUNT.with(|count| count.set(0)),
-        || super::COIL_PLACEMENT_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::COIL_PLACEMENT_CLONE_COUNT,
     );
 }
 
@@ -95,15 +86,11 @@ fn coil_scope_native_retained_limit_refuses_before_clone() {
         placement: Some(placement(true)),
         ..Default::default()
     };
-    let record = NestedRecord {
-        id: "f3d:native:coil-scope#0",
-        value: &scope,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:coil-scope#0",
+        &scope,
         "design_parameter_scopes",
-        || super::COIL_SCOPE_CLONE_COUNT.with(|count| count.set(0)),
-        || super::COIL_SCOPE_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::COIL_SCOPE_CLONE_COUNT,
     );
 }
 
@@ -117,12 +104,8 @@ fn coil_secondary_identity_wire_refuses_a_null_identity() {
         )]
         secondary: Option<crate::records::identity::DesignSecondaryIdentity<u64>>,
     }
-    for key in ["secondary_identity", "curve_secondary_identity"] {
-        let mut wire = cadmpeg_core::json!({});
-        wire[key] = serde_json::Value::Null;
-        assert!(json::from_value::<Probe>(wire.clone()).is_err(), "{wire}");
-    }
-    let absent: Probe = json::from_value(cadmpeg_core::json!({})).unwrap();
+    let absent: Probe =
+        absent_after_refusing_null_keys(&["secondary_identity", "curve_secondary_identity"]);
     assert!(absent.secondary.is_none());
 }
 
@@ -133,12 +116,7 @@ fn coil_recipe_design_wire_refuses_a_null_design_key() {
         #[serde(flatten, deserialize_with = "super::deserialize_coil_recipe_design")]
         design: Option<crate::records::recipes::ConstructionRecipeDesign<String>>,
     }
-    for key in ["design_id", "design_selector"] {
-        let mut wire = cadmpeg_core::json!({});
-        wire[key] = serde_json::Value::Null;
-        assert!(json::from_value::<Probe>(wire.clone()).is_err(), "{wire}");
-    }
-    let absent: Probe = json::from_value(cadmpeg_core::json!({})).unwrap();
+    let absent: Probe = absent_after_refusing_null_keys(&["design_id", "design_selector"]);
     assert!(absent.design.is_none());
 }
 

@@ -2,20 +2,21 @@
 //! Blends whose supports share several edges along the blend axis.
 
 use super::{
-    bind_unbound, blends, history_between, input, line, native, output, proven, slots, x, y, z,
-    SCOPE_ID,
+    bind_unbound, blend_cylinder, blends, history_between, input, line, native, output, proven, x,
+    y, z, SCOPE_ID,
 };
 use crate::history::fillet_blends::{
     consumption_conflicts, transition_blends, Blend, Found, SharedEdge,
 };
 use crate::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge,
+    AsmHistoricalCarrierBinding, AsmHistoricalCurveAxis, AsmHistoricalEdge,
     AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding, AsmHistoricalPoint,
     AsmHistoricalSurfaceAxis, AsmHistoricalSurfaceRadius, AsmHistoricalTopology,
 };
 use crate::loss::F3dLossCode;
 use crate::test_support::history::face_edge_transition;
 use crate::test_support::history::single_loop_faces;
+use crate::test_support::treatments::historical_slots;
 use cadmpeg_ir::math::Point3;
 use std::collections::HashSet;
 
@@ -304,16 +305,7 @@ fn second_blend_on_18() -> AsmHistoricalTopology {
         (21, &[33, 34]),
     ]);
     for surface in [120, 121] {
-        output.surface_cylinders.push(AsmHistoricalCylinder {
-            surface,
-            origin: Point3::new(3.0, 3.0, 0.0),
-            axis: z(),
-            radius: 3.0,
-        });
-        output.surface_radii.push(AsmHistoricalSurfaceRadius {
-            surface,
-            radius: 3.0,
-        });
+        blend_cylinder(&mut output, surface, Point3::new(3.0, 3.0, 0.0), z(), 3.0);
     }
     output.edge_samples = spanned_output().edge_samples;
     output
@@ -464,7 +456,7 @@ fn an_unbound_fillet_takes_a_covering_history_only_when_no_other_history_binds()
     // One history binds by a shared edge and the other through the covering
     // reading: the shared-edge history ranks first and binds.
     let (edges, bindings) = bind_unbound(&mut [proven(), covering("f3d:covering")]);
-    assert_eq!(slots(&edges), ["17"]);
+    assert_eq!(historical_slots(&edges), ["17"]);
     assert_eq!(
         bindings.inferred_scope_histories,
         [(SCOPE_ID.to_owned(), "f3d:proven".to_owned())]
@@ -479,7 +471,7 @@ fn an_unbound_fillet_takes_a_covering_history_only_when_no_other_history_binds()
         .all(|note| note.code != F3dLossCode::HistoricalFilletEdgeCovering.kind()));
 
     let (edges, bindings) = bind_unbound(&mut [unresolved(), covering("f3d:covering")]);
-    assert_eq!(slots(&edges), ["17"]);
+    assert_eq!(historical_slots(&edges), ["17"]);
     assert_eq!(
         bindings.inferred_scope_histories,
         [(SCOPE_ID.to_owned(), "f3d:covering".to_owned())]
@@ -515,16 +507,7 @@ fn disjoint_blends_on_one_axis_replace_separate_shared_edges() {
         (21, &[33, 34]),
     ]);
     for surface in [120, 121] {
-        output.surface_cylinders.push(AsmHistoricalCylinder {
-            surface,
-            origin: Point3::new(3.0, 3.0, 0.0),
-            axis: z(),
-            radius: 3.0,
-        });
-        output.surface_radii.push(AsmHistoricalSurfaceRadius {
-            surface,
-            radius: 3.0,
-        });
+        blend_cylinder(&mut output, surface, Point3::new(3.0, 3.0, 0.0), z(), 3.0);
     }
     for (edge, height) in [(30, 0.0), (31, 4.0), (33, 6.0), (34, 10.0)] {
         output.edge_samples.push(AsmHistoricalEdgeSample {

@@ -693,38 +693,23 @@ mod tail_bodies {
     use super::*;
     use crate::design::decode::body_reference_tails::TailBodyNodes;
     use crate::design_v11::body::tests::{picks, Document};
-    use crate::history_records::{
-        AsmEntityVersion, AsmHistoricalRelation, AsmHistoricalTopology, AsmHistory,
-    };
+    use crate::history_records::{AsmEntityVersion, AsmHistory};
     use crate::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
     use crate::records::feature::combine::DesignCombineBodyNode;
     use crate::records::feature::scope::DesignParameterScope;
     use crate::records::topology::extrude_selection::DesignOperandRole;
+    use crate::test_support::history::bodies_topology;
     use cadmpeg_ir::design::selection::SetSelection;
 
     pub(super) const HISTORY: &str = "f3d:asset/Breps.BlobParts/BREP.a.smbh:asm-history#1";
     pub(super) const CREATOR: u32 = 3;
-
-    fn topology(bodies: &[i64]) -> AsmHistoricalTopology {
-        AsmHistoricalTopology {
-            bodies: bodies.to_vec(),
-            body_regions: bodies
-                .iter()
-                .map(|&owner_ref| AsmHistoricalRelation {
-                    owner_ref,
-                    member_refs: Vec::new(),
-                })
-                .collect(),
-            ..AsmHistoricalTopology::default()
-        }
-    }
 
     /// The history whose states 0 and 1 hold `before` and `created`, and whose
     /// state 2 holds `created`.
     pub(super) fn history(before: &[i64], created: &[i64]) -> AsmHistory {
         let state = |state_id, previous, bodies: &[i64]| {
             let mut state = crate::test_support::history::linked_state(state_id, previous);
-            state.1 = Some(topology(bodies));
+            state.1 = Some(bodies_topology(bodies));
             state.2 = bodies
                 .iter()
                 .map(|&entity_ref| AsmEntityVersion {

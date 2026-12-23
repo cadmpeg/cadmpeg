@@ -14,18 +14,9 @@ fn face(slot: i64) -> FaceId {
 
 fn reference() -> DesignRecipeReference {
     DesignRecipeReference {
-        selector: 2,
-        selector_offset: 0,
-        token: "37".into(),
-        token_integer: 0,
         token_offset: 4,
-        design_reference: -73,
         design_reference_offset: 8,
-        candidate_faces: vec![face(10)],
-        candidate_edges: Vec::new(),
-        alternate_selector_faces: Vec::new(),
-        alternate_selector_edges: Vec::new(),
-        operand_offset: None,
+        ..crate::test_support::history::unlocated_recipe_reference(2, "37", -73, &[10])
     }
 }
 

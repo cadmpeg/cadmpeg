@@ -72,20 +72,10 @@ mod xref;
 
 fn recipe_reference() -> crate::records::dimensions::DesignRecipeReference {
     crate::records::dimensions::DesignRecipeReference {
-        selector: 1,
         selector_offset: 20,
-        token: "3".into(),
-        token_integer: 0,
         token_offset: 28,
-        design_reference: 329,
         design_reference_offset: 37,
-        candidate_faces: vec![
-            cadmpeg_ir::ids::FaceId::mint("f3d:brep:entity#10").expect("identity grammar")
-        ],
-        candidate_edges: Vec::new(),
-        alternate_selector_faces: Vec::new(),
-        alternate_selector_edges: Vec::new(),
-        operand_offset: None,
+        ..crate::test_support::history::unlocated_recipe_reference(1, "3", 329, &[10])
     }
 }
 

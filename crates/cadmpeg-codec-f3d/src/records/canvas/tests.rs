@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::assert_wire_preserved;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -141,34 +142,12 @@ fn canvas_image_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn canvas_image_native_retained_limit_refuses_before_record_clone() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-
     let image = crate::test_support::canvas::canvas_image_fixture();
-    let arena_name = "design_canvas_images";
-    let needed = json::to_vec(&image).unwrap().len();
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_retained_bytes = u64::try_from(needed).unwrap() - 1;
-    let (limited, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    super::CANVAS_IMAGE_CLONE_COUNT.with(|count| count.set(0));
-    let error = namespace
-        .set_arena(&limited, arena_name, std::slice::from_ref(&image))
-        .unwrap_err();
-    super::CANVAS_IMAGE_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-    assert!(matches!(
-        cadmpeg_core::CodecError::from(error),
-        cadmpeg_core::CodecError::ResourceLimit(limit)
-            if limit.dimension == ResourceDimension::RetainedBytes
-                && limit.operation == "serialize native record"
-    ));
-
-    let (service, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    namespace
-        .set_arena(&service, arena_name, std::slice::from_ref(&image))
-        .unwrap();
-    assert_eq!(namespace.arenas()[arena_name].len(), 1);
+    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
+        &image,
+        "design_canvas_images",
+        &super::CANVAS_IMAGE_CLONE_COUNT,
+    );
 }
 
 #[test]
@@ -187,12 +166,7 @@ fn canvas_image_wire_derives_visibility_and_geometry_values() {
             let wire: crate::records::canvas::DesignCanvasImageWire =
                 json::from_value(value).expect("Canvas wire");
             let expected = json::to_string(&wire).expect("Canvas wire bytes");
-            let image: crate::records::canvas::DesignCanvasImage =
-                serde_json::from_str(&expected).expect("Canvas image");
-            assert_eq!(
-                json::to_string(&image).expect("Canvas image bytes"),
-                expected
-            );
+            assert_wire_preserved::<crate::records::canvas::DesignCanvasImage>(&expected);
         }
     }
     for geometry_reference_offset in [424, 428] {
@@ -201,13 +175,8 @@ fn canvas_image_wire_derives_visibility_and_geometry_values() {
         let wire: crate::records::canvas::DesignCanvasImageWire =
             json::from_value(value).expect("Canvas scope form");
         let expected = json::to_string(&wire).expect("Canvas scope wire");
-        let image: crate::records::canvas::DesignCanvasImage =
-            serde_json::from_str(&expected).expect("Canvas scope binding");
+        let image: crate::records::canvas::DesignCanvasImage = assert_wire_preserved(&expected);
         assert_eq!(image.scope_byte_offset(), 402);
-        assert_eq!(
-            json::to_string(&image).expect("Canvas scope bytes"),
-            expected
-        );
     }
     let mut unicode = base.clone();
     unicode["label"] = cadmpeg_core::json!("A😀");
@@ -225,13 +194,8 @@ fn canvas_image_wire_derives_visibility_and_geometry_values() {
     let wire: crate::records::canvas::DesignCanvasImageWire =
         json::from_value(unicode).expect("Canvas Unicode wire");
     let expected = json::to_string(&wire).expect("Canvas Unicode bytes");
-    let image: crate::records::canvas::DesignCanvasImage =
-        serde_json::from_str(&expected).expect("Canvas Unicode frame");
+    let image: crate::records::canvas::DesignCanvasImage = assert_wire_preserved(&expected);
     assert_eq!(image.scope_byte_offset(), 392);
-    assert_eq!(
-        json::to_string(&image).expect("Canvas Unicode output"),
-        expected
-    );
     for field in [
         "scope_reference_offset",
         "visibility_offset",

@@ -60,21 +60,12 @@ fn dimension_locus_group_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn dimension_locus_group_native_retained_limit_refuses_before_clone() {
-    #[derive(serde::Serialize)]
-    struct NestedRecord<'a> {
-        id: &'static str,
-        value: &'a super::DesignDimensionLocusGroup,
-    }
     let group = locus_group(0x1010, 3);
-    let record = NestedRecord {
-        id: "f3d:native:locus-group#0",
-        value: &group,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:locus-group#0",
+        &group,
         "design_parameter_scopes",
-        || super::DIMENSION_LOCUS_GROUP_CLONE_COUNT.with(|count| count.set(0)),
-        || super::DIMENSION_LOCUS_GROUP_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::DIMENSION_LOCUS_GROUP_CLONE_COUNT,
     );
 }
 
@@ -162,23 +153,14 @@ fn annotation_frame_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn annotation_frame_native_retained_limit_refuses_before_clone() {
-    #[derive(serde::Serialize)]
-    struct NestedRecord<'a> {
-        id: &'static str,
-        value: &'a Frame,
-    }
     let frame = Frame::try_new(draft(100))
         .map_err(|error| error.to_string())
         .unwrap();
-    let record = NestedRecord {
-        id: "f3d:native:annotation-frame#0",
-        value: &frame,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:annotation-frame#0",
+        &frame,
         "design_parameter_scopes",
-        || super::DIMENSION_ANNOTATION_CLONE_COUNT.with(|count| count.set(0)),
-        || super::DIMENSION_ANNOTATION_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::DIMENSION_ANNOTATION_CLONE_COUNT,
     );
 }
 
@@ -305,8 +287,7 @@ fn dimension_locus_pair_native_retained_limit_refuses_before_record_clone() {
     crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
         &record,
         "design_dimension_locus_pairs",
-        || super::DIMENSION_LOCUS_PAIR_CLONE_COUNT.with(|count| count.set(0)),
-        || super::DIMENSION_LOCUS_PAIR_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::DIMENSION_LOCUS_PAIR_CLONE_COUNT,
     );
 }
 

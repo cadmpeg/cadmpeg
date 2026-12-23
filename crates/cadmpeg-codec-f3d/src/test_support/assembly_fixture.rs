@@ -10,6 +10,29 @@ use crate::test_support::cross_document_reference;
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::smbh_header_fixture::synthetic_smbh;
 use crate::test_support::streams_fixture::design_metastream_with_records;
+use crate::test_support::zip_fixture::{manifest_archive, root_manifest_archive};
+
+/// The redirection stream of `root.f3d` with the reference rows `rows`.
+pub(crate) fn redirection_table(rows: &[serde_json::Value]) -> Vec<u8> {
+    cadmpeg_core::serde_erase::json::to_vec(&cadmpeg_core::json!({
+        "name": "RedirectionsStream", "schema-version": 0,
+        "designs": [{"file-version": 1, "targetFileName": "root.f3d",
+                     "displayName": "root", "lineageUrn": "urn:l", "versionUrn": "urn:v"}],
+        "references": rows
+    }))
+    .unwrap()
+}
+
+/// A redirection-stream reference row from `root.f3d` to `target`.
+pub(crate) fn redirection_row(kind: &str, target: &str) -> serde_json::Value {
+    cadmpeg_core::json!({
+        "from": "root.f3d", "relativePath": target, "type": kind,
+        "properties": [
+            {"neutronRole": {"value": "role", "dataType": "STRING"}},
+            {"neutronData": {"value": "data", "dataType": "STRING"}}
+        ]
+    })
+}
 
 /// A `RedirectionsStream.dat` body with one self design entry plus one design
 /// and one XREF reference per `(relative_path, role)` pair.
@@ -213,39 +236,29 @@ pub(crate) fn f3d_with_reference_entries(
     component_references: &[u8],
     redirections: &[u8],
 ) -> Vec<u8> {
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file("Properties.dat", stored).unwrap();
-    let properties = format!(
+    let json = format!(
         r#"{{"docstruct":{{"version":"1.0.0","type":"{doc_type}","subtype":"synthetic","attributes":{{}}}}}}"#
     );
-    zip.write_all(&u32::try_from(properties.len()).unwrap().to_le_bytes())
-        .unwrap();
-    zip.write_all(properties.as_bytes()).unwrap();
-    zip.start_file("ComponentReferenceData.json", stored)
-        .unwrap();
-    zip.write_all(component_references).unwrap();
-    zip.start_file("RedirectionsStream.dat", stored).unwrap();
-    zip.write_all(redirections).unwrap();
-    zip.finish().unwrap().into_inner()
+    let mut properties = u32::try_from(json.len()).unwrap().to_le_bytes().to_vec();
+    properties.extend_from_slice(json.as_bytes());
+    manifest_archive(&[
+        ("Properties.dat", &properties),
+        ("ComponentReferenceData.json", component_references),
+        ("RedirectionsStream.dat", redirections),
+    ])
 }
 
 /// A BREP-less `.f3d` whose `Properties.dat` is the empty slot (u32 `0`) and
 /// whose redirections table references `targets`.
 pub(crate) fn f3d_with_empty_properties_slot(own_name: &str, targets: &[(&str, &str)]) -> Vec<u8> {
-    let redirections = redirections_json(own_name, targets);
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    write_synthetic_manifests(&mut zip, stored);
-    zip.start_file("Properties.dat", stored).unwrap();
-    zip.write_all(&0_u32.to_le_bytes()).unwrap();
-    zip.start_file("ComponentReferenceData.json", stored)
-        .unwrap();
-    zip.write_all(b"{}").unwrap();
-    zip.start_file("RedirectionsStream.dat", stored).unwrap();
-    zip.write_all(redirections.as_bytes()).unwrap();
-    zip.finish().unwrap().into_inner()
+    manifest_archive(&[
+        ("Properties.dat", &0_u32.to_le_bytes()),
+        ("ComponentReferenceData.json", b"{}"),
+        (
+            "RedirectionsStream.dat",
+            redirections_json(own_name, targets).as_bytes(),
+        ),
+    ])
 }
 
 /// A minimal ASM text stream: the three header lines, an `asmheader`, one `body`
@@ -304,18 +317,12 @@ pub(crate) fn f3z_archive_with_design_description(
     members: &[(&str, &[u8])],
     design_description: &[u8],
 ) -> Vec<u8> {
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-    for (name, bytes) in members {
-        zip.start_file(*name, stored).unwrap();
-        zip.write_all(bytes).unwrap();
-    }
-    zip.start_file("Manifest.json", stored).unwrap();
-    zip.write_all(format!(r#"{{"root":"{root_name}"}}"#).as_bytes())
-        .unwrap();
-    zip.start_file("DesignDescription.json", stored).unwrap();
-    zip.write_all(design_description).unwrap();
-    zip.finish().unwrap().into_inner()
+    root_manifest_archive(
+        CompressionMethod::Stored,
+        root_name,
+        members,
+        design_description,
+    )
 }
 
 pub(crate) const XREF_ROLE: &str = "aaaabbbb-cccc-dddd-eeee-ffff00001111";

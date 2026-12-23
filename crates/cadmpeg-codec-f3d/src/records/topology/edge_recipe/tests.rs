@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edge-recipe selector contexts, recipe structures and their sidecar counts.
 
+use crate::test_support::assert_wire_preserved;
 use cadmpeg_core::serde_erase::json;
-
-#[derive(serde::Serialize)]
-struct NestedRecord<'a, T: serde::Serialize> {
-    id: &'static str,
-    value: &'a T,
-}
 
 fn selector_context() -> super::DesignEdgeRecipeSelectorContext {
     json::from_value(cadmpeg_core::json!({
@@ -42,15 +37,11 @@ fn edge_recipe_selector_context_borrowed_wire_matches_owned_wire_bytes() {
 #[test]
 fn edge_recipe_selector_context_native_retained_limit_refuses_before_clone() {
     let context = selector_context();
-    let record = NestedRecord {
-        id: "f3d:native:selector-context#0",
-        value: &context,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:selector-context#0",
+        &context,
         "design_parameter_scopes",
-        || super::EDGE_RECIPE_SELECTOR_CONTEXT_CLONE_COUNT.with(|count| count.set(0)),
-        || super::EDGE_RECIPE_SELECTOR_CONTEXT_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::EDGE_RECIPE_SELECTOR_CONTEXT_CLONE_COUNT,
     );
 }
 
@@ -71,15 +62,11 @@ fn surface_patch_structure_native_retained_limit_refuses_before_clone() {
     let structure = super::DesignSurfacePatchRecipeStructure {
         clauses: [surface_patch_clause(), surface_patch_clause()],
     };
-    let record = NestedRecord {
-        id: "f3d:native:surface-patch-structure#0",
-        value: &structure,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:surface-patch-structure#0",
+        &structure,
         "design_parameter_scopes",
-        || super::SURFACE_PATCH_STRUCTURE_CLONE_COUNT.with(|count| count.set(0)),
-        || super::SURFACE_PATCH_STRUCTURE_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::SURFACE_PATCH_STRUCTURE_CLONE_COUNT,
     );
 }
 
@@ -96,15 +83,11 @@ fn surface_patch_clause_borrowed_wire_matches_owned_wire_bytes() {
 #[test]
 fn surface_patch_clause_native_retained_limit_refuses_before_clone() {
     let clause = surface_patch_clause();
-    let record = NestedRecord {
-        id: "f3d:native:surface-patch-clause#0",
-        value: &clause,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:surface-patch-clause#0",
+        &clause,
         "design_parameter_scopes",
-        || super::SURFACE_PATCH_CLAUSE_CLONE_COUNT.with(|count| count.set(0)),
-        || super::SURFACE_PATCH_CLAUSE_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::SURFACE_PATCH_CLAUSE_CLONE_COUNT,
     );
 }
 
@@ -118,15 +101,11 @@ fn topology_recipe_side_borrowed_wire_matches_owned_wire_bytes() {
 #[test]
 fn topology_recipe_side_native_retained_limit_refuses_before_clone() {
     let side = topology_recipe_side();
-    let record = NestedRecord {
-        id: "f3d:native:topology-recipe-side#0",
-        value: &side,
-    };
-    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
-        &record,
+    crate::test_support::native_fixture::assert_nested_native_retained_limit(
+        "f3d:native:topology-recipe-side#0",
+        &side,
         "design_parameter_scopes",
-        || super::TOPOLOGY_RECIPE_SIDE_CLONE_COUNT.with(|count| count.set(0)),
-        || super::TOPOLOGY_RECIPE_SIDE_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::TOPOLOGY_RECIPE_SIDE_CLONE_COUNT,
     );
 }
 
@@ -211,9 +190,8 @@ fn topology_recipe_derived_ordinals_preserve_wire_and_reject_conflicts() {
     }
     for (outer, vertex) in [(1_u32, 0_u32), (4, 3), (u32::MAX, u32::MAX - 1)] {
         let wire = format!(r#"{{"outer":{outer},"middle":-1,"vertex_ordinal":{vertex}}}"#);
-        let triplet: super::DesignTopologyRecipeTriplet = serde_json::from_str(&wire).unwrap();
+        let triplet: super::DesignTopologyRecipeTriplet = assert_wire_preserved(&wire);
         assert_eq!(triplet.vertex_ordinal(), vertex);
-        assert_eq!(json::to_string(&triplet).unwrap(), wire);
         let mut invalid = json::to_value(triplet).unwrap();
         invalid["vertex_ordinal"] = cadmpeg_core::json!(outer);
         assert!(
@@ -240,8 +218,7 @@ fn topology_recipe_derived_ordinals_preserve_wire_and_reject_conflicts() {
 fn surface_patch_recipe_requires_two_clauses_and_preserves_root_wire() {
     let clause = r#"{"fields":[[0],[0],[2,0],[0,0],[0],[0,0]],"face_reference_ordinals":[0,0],"edge_reference_ordinals":[0,0],"payload_entry_count":0,"entries":[]}"#;
     let wire = format!(r#"{{"root":2,"clauses":[{clause},{clause}]}}"#);
-    let structure: super::DesignSurfacePatchRecipeStructure = serde_json::from_str(&wire).unwrap();
-    assert_eq!(json::to_string(&structure).unwrap(), wire);
+    assert_wire_preserved::<super::DesignSurfacePatchRecipeStructure>(&wire);
     let invalid_root = wire.replace("\"root\":2", "\"root\":1");
     assert!(
         serde_json::from_str::<super::DesignSurfacePatchRecipeStructure>(&invalid_root)

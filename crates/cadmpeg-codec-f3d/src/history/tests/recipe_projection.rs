@@ -15,6 +15,38 @@ use crate::history::face_boundaries::{side_one_common_edge, side_one_recipe_edge
 use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use cadmpeg_core::serde_erase::json;
 
+fn recipe_side(
+    header_value: i32,
+    scalars: Vec<i32>,
+) -> crate::records::topology::edge_recipe::DesignTopologyRecipeSide {
+    crate::records::topology::edge_recipe::DesignTopologyRecipeSide {
+        header_value,
+        scalars,
+        payload_prefix: vec![0],
+        entries: Vec::new(),
+    }
+}
+
+/// A reference context that states its shared edge slots alone.
+fn shared_edge_context(
+    reference_ordinal: u32,
+    shared_edge_slots: Vec<i64>,
+) -> crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
+    crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
+        reference_ordinal,
+        result_faces: Vec::new(),
+        result_face_boundary_ids: Vec::new(),
+        result_shared_edge_slots: Vec::new(),
+        preceding_faces: Vec::new(),
+        preceding_face_boundary_ids: Vec::new(),
+        preceding_support_face_slots: Vec::new(),
+        preceding_support_face_boundary_ids: Vec::new(),
+        shared_edge_slots,
+        changed_shared_edge_slots: Vec::new(),
+        changed_reference_edge_slots: Vec::new(),
+    }
+}
+
 #[test]
 fn projection_caches_end_after_history_consumers() {
     let state = (
@@ -94,38 +126,14 @@ fn projection_caches_end_after_history_consumers() {
 
 #[test]
 fn side_one_edge_uses_nonzero_references_and_ignores_second_side() {
-    let side = |header_value, scalars: Vec<i32>| {
-        crate::records::topology::edge_recipe::DesignTopologyRecipeSide {
-            header_value,
-            scalars,
-            payload_prefix: vec![0],
-
-            entries: Vec::new(),
-        }
-    };
     let structure = crate::records::topology::edge_recipe::DesignEdgeRecipeStructure {
         root: 2,
-        sides: vec![side(1, vec![0, 2]), side(3, vec![0, 0])],
-    };
-    let context = |reference_ordinal, shared_edge_slots| {
-        crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
-            reference_ordinal,
-            result_faces: Vec::new(),
-            result_face_boundary_ids: Vec::new(),
-            result_shared_edge_slots: Vec::new(),
-            preceding_faces: Vec::new(),
-            preceding_face_boundary_ids: Vec::new(),
-            preceding_support_face_slots: Vec::new(),
-            preceding_support_face_boundary_ids: Vec::new(),
-            shared_edge_slots,
-            changed_shared_edge_slots: Vec::new(),
-            changed_reference_edge_slots: Vec::new(),
-        }
+        sides: vec![recipe_side(1, vec![0, 2]), recipe_side(3, vec![0, 0])],
     };
     let contexts = vec![
-        context(0, vec![40, 41]),
-        context(1, vec![41, 42]),
-        context(2, vec![99]),
+        shared_edge_context(0, vec![40, 41]),
+        shared_edge_context(1, vec![41, 42]),
+        shared_edge_context(2, vec![99]),
     ];
 
     assert_eq!(
@@ -134,9 +142,9 @@ fn side_one_edge_uses_nonzero_references_and_ignores_second_side() {
     );
 
     let ambiguous_contexts = vec![
-        context(0, vec![40, 41]),
-        context(1, vec![40, 41]),
-        context(2, vec![99]),
+        shared_edge_context(0, vec![40, 41]),
+        shared_edge_context(1, vec![40, 41]),
+        shared_edge_context(2, vec![99]),
     ];
     let selector = crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext {
         selector: 0,
@@ -166,22 +174,10 @@ fn side_one_single_face_boundary_resolves_without_incidence_candidates() {
     })
     .unwrap()
     .unwrap();
-    let context = |reference_ordinal, shared_edge_slots| {
-        crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
-            reference_ordinal,
-            result_faces: Vec::new(),
-            result_face_boundary_ids: Vec::new(),
-            result_shared_edge_slots: Vec::new(),
-            preceding_faces: Vec::new(),
-            preceding_face_boundary_ids: Vec::new(),
-            preceding_support_face_slots: Vec::new(),
-            preceding_support_face_boundary_ids: Vec::new(),
-            shared_edge_slots,
-            changed_shared_edge_slots: Vec::new(),
-            changed_reference_edge_slots: Vec::new(),
-        }
-    };
-    let mut contexts = [context(0, vec![31]), context(1, vec![31, 32])];
+    let mut contexts = [
+        shared_edge_context(0, vec![31]),
+        shared_edge_context(1, vec![31, 32]),
+    ];
     let selectors = [
         crate::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext {
             selector: 0,
@@ -207,39 +203,15 @@ fn side_one_single_face_boundary_resolves_without_incidence_candidates() {
 
 #[test]
 fn side_one_common_edge_requires_one_shared_candidate_without_incidence_fallback() {
-    let side = |header_value, scalars: Vec<i32>| {
-        crate::records::topology::edge_recipe::DesignTopologyRecipeSide {
-            header_value,
-            scalars,
-            payload_prefix: vec![0],
-
-            entries: Vec::new(),
-        }
-    };
     let structure = crate::records::topology::edge_recipe::DesignEdgeRecipeStructure {
         root: 2,
-        sides: vec![side(0, vec![2, 1]), side(0, vec![1, 3])],
-    };
-    let context = |reference_ordinal, shared_edge_slots| {
-        crate::records::topology::historical_context::DesignEdgeRecipeReferenceContext {
-            reference_ordinal,
-            result_faces: Vec::new(),
-            result_face_boundary_ids: Vec::new(),
-            result_shared_edge_slots: Vec::new(),
-            preceding_faces: Vec::new(),
-            preceding_face_boundary_ids: Vec::new(),
-            preceding_support_face_slots: Vec::new(),
-            preceding_support_face_boundary_ids: Vec::new(),
-            shared_edge_slots,
-            changed_shared_edge_slots: Vec::new(),
-            changed_reference_edge_slots: Vec::new(),
-        }
+        sides: vec![recipe_side(0, vec![2, 1]), recipe_side(0, vec![1, 3])],
     };
     // The first side names references 2 and 1; reference 3 is in a later side.
     let contexts = vec![
-        context(0, vec![139, 255, 737, 757]),
-        context(1, vec![737, 739, 741]),
-        context(2, vec![737]),
+        shared_edge_context(0, vec![139, 255, 737, 757]),
+        shared_edge_context(1, vec![737, 739, 741]),
+        shared_edge_context(2, vec![737]),
     ];
     assert_eq!(
         side_one_common_edge(Some(&structure), &contexts, &[737, 739, 741, 757]),
@@ -252,16 +224,19 @@ fn side_one_common_edge_requires_one_shared_candidate_without_incidence_fallback
     );
     // Two shared candidates stay unresolved.
     let ambiguous = vec![
-        context(0, vec![139, 737]),
-        context(1, vec![139, 737]),
-        context(2, vec![]),
+        shared_edge_context(0, vec![139, 737]),
+        shared_edge_context(1, vec![139, 737]),
+        shared_edge_context(2, vec![]),
     ];
     assert_eq!(
         side_one_common_edge(Some(&structure), &ambiguous, &[139, 737]),
         None
     );
     // Disjoint reference sets select nothing.
-    let disjoint = vec![context(0, vec![5423]), context(1, vec![5396])];
+    let disjoint = vec![
+        shared_edge_context(0, vec![5423]),
+        shared_edge_context(1, vec![5396]),
+    ];
     assert_eq!(
         side_one_common_edge(Some(&structure), &disjoint, &[5396, 5423]),
         None
