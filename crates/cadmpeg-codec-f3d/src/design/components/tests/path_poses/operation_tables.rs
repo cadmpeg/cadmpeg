@@ -392,6 +392,23 @@ fn the_table_of_the_present_chain_decides_beside_a_superseded_table() {
 }
 
 #[test]
+fn two_tables_of_the_present_chain_beside_a_superseded_table_give_no_pose() {
+    let (carriers, components) = fixture(1);
+    let leaf = instance(&carriers, &[100, 500, 600]);
+    let stored = decide(&carriers, &components, &[], &[]).world(&leaf);
+    let older = [(&LEAF_CHAIN[1..], tabled())];
+    // Tables that share one path are one entry without a pose.
+    for (shared, native, superseded) in [(&LEAF_CHAIN[..], 1, 0), (&LEAF_CHAIN[2..], 0, 1)] {
+        let decided = decide_beside_unread(&carriers, &components, &[], &older, &[shared]);
+        assert_close(decided.world(&leaf), stored);
+        assert_eq!(decided.applied, 0);
+        let count = |code| decided.notes(code).len();
+        assert_eq!(count(F3dLossCode::OperationPoseNative), native);
+        assert_eq!(count(F3dLossCode::OperationPoseSuperseded), superseded);
+    }
+}
+
+#[test]
 fn a_record_of_the_present_chain_decides_beside_a_superseded_table() {
     let (carriers, components) = fixture(1);
     let leaf = instance(&carriers, &[100, 500, 600]);

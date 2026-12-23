@@ -317,11 +317,7 @@ pub(crate) mod operation_pose {
         ) -> Option<OperationPose> {
             let entries = self.by_target.get(&(stream.to_owned(), target))?;
             let tables = entries.iter().filter(|(_, pose)| pose.is_some()).count();
-            if tables != 0
-                && entries
-                    .iter()
-                    .all(|(path, pose)| pose.is_none() || self.is_superseded(id, path))
-            {
+            if tables != 0 && entries.iter().all(|(path, _)| self.is_superseded(id, path)) {
                 losses.push(F3dLossCode::OperationPoseSuperseded.note(format!(
                     "occurrence {id}: the path of each of {tables} operation table(s) omits an outer containing occurrence; the poses are assumed to be older than the present container and stay native (DR-1244)"
                 )));

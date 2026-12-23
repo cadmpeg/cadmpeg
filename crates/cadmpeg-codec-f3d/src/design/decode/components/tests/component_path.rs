@@ -297,6 +297,40 @@ fn zero_fill_after_the_last_component_path_record_is_no_part_of_it() {
 }
 
 #[test]
+fn a_component_path_record_cut_before_its_closing_targets_stays_unread_in_zero_fill() {
+    let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
+    let closing = local_reference(6).len();
+    for tagged in [true, false] {
+        let first = registered_path(100, tagged);
+        let last = registered_path(101, tagged);
+        let matrix = translation(0.5)
+            .as_flattened()
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect::<Vec<_>>();
+        let matrix_end = matrix.len()
+            + last
+                .windows(matrix.len())
+                .position(|window| window == matrix)
+                .unwrap();
+        // From the end of the matrix to the presence byte of the second closing reference.
+        for cut in matrix_end..=last.len() - closing + 1 {
+            let mut damaged = last[..cut].to_vec();
+            damaged.resize(last.len() + 64, 0);
+            let records = [first.clone(), damaged];
+            assert_eq!(unread_paths_of(&records), 1, "cut at {cut}");
+            let (bulk, meta) = path_stream(&records);
+            let meta = crate::metastream::parse(&meta, "MetaStream.dat").unwrap();
+            let carriers = crate::xref::component_path_carriers(&bulk, &meta, magic).unwrap();
+            let [carrier] = &carriers[..] else {
+                panic!("{} carriers, cut at {cut}", carriers.len());
+            };
+            assert_eq!(carrier.carrier_record_index, 100);
+        }
+    }
+}
+
+#[test]
 fn a_tag_byte_of_zero_or_one_after_the_counted_references_is_not_the_tagged_run() {
     let modern = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
     let elements = [(10, 0), (11, 0)];

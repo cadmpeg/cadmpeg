@@ -1254,7 +1254,8 @@ fn typed_occurrence_placement_records(
 }
 
 /// The component-path records of one Design stream. The last primary record of
-/// a stream ends at its closing references where zero bytes alone follow them.
+/// a stream ends at its closing references where zero bytes alone follow them
+/// and both name a record.
 fn component_path_records(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
@@ -1278,7 +1279,8 @@ fn component_path_len(body: &[u8]) -> Option<usize> {
     let longest = body.len().min(content + UNTYPED_REFERENCE_LEN);
     (content..=longest).find(|len| {
         body.get(..*len)
-            .is_some_and(|record| component_path_closing_chain(record).is_some())
+            .and_then(component_path_closing_chain)
+            .is_some_and(|chain| chain.closings_name_records)
     })
 }
 
@@ -2583,6 +2585,8 @@ struct ClosedPlacement {
     /// `None` is the stored identity form.
     transform: Option<[[f64; 4]; 4]>,
     tail_offset: usize,
+    /// Whether both closing references are non-null with a target other than `0`.
+    closings_name_records: bool,
 }
 
 /// Read the optional identity marker, the matrix it selects, and the closing
@@ -2667,10 +2671,13 @@ fn placement_matrix_and_tail_with(
             transform = Some(matrix);
             cursor += 128;
         }
-        if placement_tail_with(body, cursor, serializer_magic, allow_legacy_closing).is_some() {
+        if let Some(closings_name_records) =
+            placement_tail_with(body, cursor, serializer_magic, allow_legacy_closing)
+        {
             return Some(ClosedPlacement {
                 transform,
                 tail_offset: cursor,
+                closings_name_records,
             });
         }
     }
@@ -2680,6 +2687,7 @@ fn placement_matrix_and_tail_with(
 struct ClosingOccurrenceChain<'a> {
     references: View<'a>,
     count: usize,
+    closings_name_records: bool,
 }
 
 fn component_path_closing_chain(body: &[u8]) -> Option<ClosingOccurrenceChain<'_>> {
@@ -2704,6 +2712,7 @@ fn component_path_closing_chain(body: &[u8]) -> Option<ClosingOccurrenceChain<'_
     Some(ClosingOccurrenceChain {
         references: view.child(start, end)?,
         count,
+        closings_name_records: placement.closings_name_records,
     })
 }
 
@@ -4062,13 +4071,14 @@ fn occurrence_path_members(body: &[u8]) -> Option<(PathMembers, usize)> {
 }
 
 /// Consume the three reference runs that close a placement, returning `Some`
-/// only when they end exactly at the record end.
+/// only when they end exactly at the record end. The value states whether both
+/// closing references are non-null with a target other than `0`.
 fn placement_tail_with(
     body: &[u8],
     mut at: usize,
     serializer_magic: Option<u32>,
     allow_legacy: bool,
-) -> Option<()> {
+) -> Option<bool> {
     let count = usize::try_from(View::u32_le_at(body, at)?).ok()?;
     if count > 256 {
         return None;
@@ -4094,9 +4104,15 @@ fn placement_tail_with(
         at = at.checked_add(4)?.checked_add(tagged.checked_mul(4)?)?;
         take_reference(body, &mut at)?;
     }
-    take_reference(body, &mut at)?;
-    take_reference(body, &mut at)?;
-    (at == body.len()).then_some(())
+    let closings = [
+        take_reference(body, &mut at)?,
+        take_reference(body, &mut at)?,
+    ];
+    (at == body.len()).then(|| {
+        closings
+            .iter()
+            .all(|closing| closing.target().is_some_and(|target| target != 0))
+    })
 }
 
 /// A matrix whose linear block is orthonormal with determinant `1` or `-1`.
