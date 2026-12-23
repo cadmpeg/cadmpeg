@@ -176,8 +176,8 @@ Spec §5.1 · layout: byte offsets · size: 24 B
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 4 | 4 | `node_id` | `u32` | big | spec | \| SHELL (13) \| `node_id +4`, `attributes +8` (=1) |
-| 8 | 2 | `attributes` | `xmt_ref` | big | spec | `attributes +8` (=1), `body_ref +10` |
+| 4 | 4 | `node_id` | `u32` | big | spec | \| SHELL (13) \| `node_id +4`, `attributes +8` |
+| 8 | 2 | `attributes` | `xmt_ref` | big | spec | `attributes +8`, `body_ref +10` |
 | 10 | 2 | `body_ref` | `xmt_ref` | big | spec | `body_ref +10`, `next_shell +12` (=1) |
 | 12 | 2 | `next_shell` | `xmt_ref` | big | spec | `next_shell +12` (=1), `first_face +14` |
 | 14 | 2 | `first_face` | `xmt_ref` | big | spec | `first_face +14`, sentinels `+16/+18` (=1) |

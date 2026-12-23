@@ -9113,172 +9113,6 @@ Spec §3.1 · layout: byte offsets · size: 66 B
 | 53 | 8 | `unit_pair` | `f32[2]` | little | spec | f32 constants |
 | 61 | 5 | `marker` | `bytes[5]` | little | spec | marker |
 
-## `sketch_curve_tail_1_reference`
-
-Spec §3.1 · layout: byte offsets · size: 25 B
-
-N = 1. Offsets are relative to the end of the 96-byte analytic payload.
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `reference_marker` | `u8` | little | spec | `0x01` |
-| 1 | 4 | `reference_record_index` | `u32` | little | spec | u32 `record_index` |
-| 5 | 6 | `reference_zero_trailer` | `bytes[6]` | little | spec | six zero bytes |
-| 11 | 5 | `zero_pad` | `bytes[5]` | little | spec | `P = 5` when `N = 1` |
-| 16 | 3 | `opaque` | `bytes[3]` | little | spec | three opaque bytes |
-| 19 | 1 | `tail_marker` | `u8` | little | spec | u8 tail marker |
-| 20 | 4 | `flag_guard` | `u32` | little | spec | u32 `1` |
-| 24 | 1 | `construction_flag` | `u8` | little | spec | u8 construction flag |
-
-## `sketch_curve_tail_2_references`
-
-Spec §3.1 · layout: byte offsets · size: 34 B
-
-N = 2. Offsets are relative to the end of the 96-byte analytic payload.
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `first_reference_marker` | `u8` | little | spec | `0x01` |
-| 1 | 4 | `first_reference_record_index` | `u32` | little | spec | u32 `record_index` |
-| 5 | 6 | `first_reference_zero_trailer` | `bytes[6]` | little | spec | six zero bytes |
-| 11 | 1 | `second_reference_marker` | `u8` | little | spec | `0x01` |
-| 12 | 4 | `second_reference_record_index` | `u32` | little | spec | u32 `record_index` |
-| 16 | 6 | `second_reference_zero_trailer` | `bytes[6]` | little | spec | six zero bytes |
-| 22 | 3 | `zero_pad` | `bytes[3]` | little | spec | `P = 3` when `N` is `2` or `3` |
-| 25 | 3 | `opaque` | `bytes[3]` | little | spec | three opaque bytes |
-| 28 | 1 | `tail_marker` | `u8` | little | spec | u8 tail marker |
-| 29 | 4 | `flag_guard` | `u32` | little | spec | u32 `1` |
-| 33 | 1 | `construction_flag` | `u8` | little | spec | u8 construction flag |
-
-## `sketch_curve_tail_3_references`
-
-Spec §3.1 · layout: byte offsets · size: 45 B
-
-N = 3. Offsets are relative to the end of the 96-byte analytic payload.
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `first_reference_marker` | `u8` | little | spec | `0x01` |
-| 1 | 4 | `first_reference_record_index` | `u32` | little | spec | u32 `record_index` |
-| 5 | 6 | `first_reference_zero_trailer` | `bytes[6]` | little | spec | six zero bytes |
-| 11 | 1 | `second_reference_marker` | `u8` | little | spec | `0x01` |
-| 12 | 4 | `second_reference_record_index` | `u32` | little | spec | u32 `record_index` |
-| 16 | 6 | `second_reference_zero_trailer` | `bytes[6]` | little | spec | six zero bytes |
-| 22 | 1 | `third_reference_marker` | `u8` | little | spec | `0x01` |
-| 23 | 4 | `third_reference_record_index` | `u32` | little | spec | u32 `record_index` |
-| 27 | 6 | `third_reference_zero_trailer` | `bytes[6]` | little | spec | six zero bytes |
-| 33 | 3 | `zero_pad` | `bytes[3]` | little | spec | `P = 3` when `N` is `2` or `3` |
-| 36 | 3 | `opaque` | `bytes[3]` | little | spec | three opaque bytes |
-| 39 | 1 | `tail_marker` | `u8` | little | spec | u8 tail marker |
-| 40 | 4 | `flag_guard` | `u32` | little | spec | u32 `1` |
-| 44 | 1 | `construction_flag` | `u8` | little | spec | u8 construction flag |
-
-## `sketch_curve_control_frame_tail`
-
-Spec §3.1 · layout: byte offsets · size: 115 B
-
-Two inline-typed sketch-point references. Offsets are relative to the end of the analytic payload of the line or arc record.
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `first_reference_marker` | `u8` | little | spec | 51-byte inline-typed references · value `1` |
-| 1 | 8 | `first_reference_record_index` | `u64` | little | derived | Sum of the widths the cited paragraph states for the fields before it. |
-| 9 | 4 | `first_reference_guid_length` | `u32` | little | derived | Sum of the widths the cited paragraph states for the fields before it. · value `36` |
-| 13 | 36 | `first_reference_type_guid` | `bytes[36]` | little | derived | Sum of the widths the cited paragraph states for the fields before it. |
-| 49 | 2 | `first_reference_zero_trailer` | `bytes[2]` | little | derived | Sum of the widths the cited paragraph states for the fields before it. |
-| 51 | 1 | `second_reference_marker` | `u8` | little | derived | Sum of the widths the cited paragraph states for the fields before it. · value `1` |
-| 52 | 8 | `second_reference_record_index` | `u64` | little | derived | Sum of the widths the cited paragraph states for the fields before it. |
-| 60 | 4 | `second_reference_guid_length` | `u32` | little | derived | Sum of the widths the cited paragraph states for the fields before it. · value `36` |
-| 64 | 36 | `second_reference_type_guid` | `bytes[36]` | little | derived | Sum of the widths the cited paragraph states for the fields before it. |
-| 100 | 2 | `second_reference_zero_trailer` | `bytes[2]` | little | derived | Sum of the widths the cited paragraph states for the fields before it. |
-| 102 | 3 | `pad` | `bytes[3]` | little | derived | Sum of the widths the cited paragraph states for the fields before it. |
-| 105 | 3 | `opaque` | `bytes[3]` | little | derived | Sum of the widths the cited paragraph states for the fields before it. |
-| 108 | 1 | `tail_marker` | `u8` | little | derived | Sum of the widths the cited paragraph states for the fields before it. · value `0` |
-| 109 | 4 | `lane` | `u32` | little | derived | Sum of the widths the cited paragraph states for the fields before it. · value `0` |
-| 113 | 1 | `flag` | `u8` | little | derived | Sum of the widths the cited paragraph states for the fields before it. · value `0` |
-| 114 | 1 | `trailer` | `u8` | little | derived | Sum of the widths the cited paragraph states for the fields before it. · value `1` |
-
-## `sketch_curve_short_tail_1_reference`
-
-Spec §3.1 · layout: byte offsets · size: 24 B
-
-N = 1, two opaque bytes. Offsets are relative to the end of the 96-byte analytic payload. The decoder reads `tail_byte` as the tail marker (DR-890) and a `lane` of 1 as construction geometry (DR-898).
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `reference_marker` | `u8` | little | spec | `0x01` |
-| 1 | 4 | `reference_record_index` | `u32` | little | spec | u32 `record_index` |
-| 5 | 6 | `reference_zero_trailer` | `bytes[6]` | little | spec | six zero bytes |
-| 11 | 5 | `zero_pad` | `bytes[5]` | little | spec | `P = 5` when `N = 1` |
-| 16 | 2 | `opaque` | `bytes[2]` | little | spec | two opaque bytes in place of the three |
-| 18 | 1 | `tail_byte` | `u8` | little | spec | one byte follows the two opaque bytes |
-| 19 | 4 | `lane` | `u32` | little | spec | u32 lane that is `0` or `1` |
-| 23 | 1 | `trailing_one` | `u8` | little | spec | a byte that is `1` |
-
-## `sketch_curve_short_tail_2_references`
-
-Spec §3.1 · layout: byte offsets · size: 33 B
-
-N = 2, two opaque bytes. Offsets are relative to the end of the 96-byte analytic payload. The decoder reads `tail_byte` as the tail marker (DR-890) and a `lane` of 1 as construction geometry (DR-898).
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `first_reference_marker` | `u8` | little | spec | `0x01` |
-| 1 | 4 | `first_reference_record_index` | `u32` | little | spec | u32 `record_index` |
-| 5 | 6 | `first_reference_zero_trailer` | `bytes[6]` | little | spec | six zero bytes |
-| 11 | 1 | `second_reference_marker` | `u8` | little | spec | `0x01` |
-| 12 | 4 | `second_reference_record_index` | `u32` | little | spec | u32 `record_index` |
-| 16 | 6 | `second_reference_zero_trailer` | `bytes[6]` | little | spec | six zero bytes |
-| 22 | 3 | `zero_pad` | `bytes[3]` | little | spec | `P = 3` when `N` is `2` or `3` |
-| 25 | 2 | `opaque` | `bytes[2]` | little | spec | two opaque bytes in place of the three |
-| 27 | 1 | `tail_byte` | `u8` | little | spec | one byte follows the two opaque bytes |
-| 28 | 4 | `lane` | `u32` | little | spec | u32 lane that is `0` or `1` |
-| 32 | 1 | `trailing_one` | `u8` | little | spec | a byte that is `1` |
-
-## `sketch_curve_short_tail_3_references`
-
-Spec §3.1 · layout: byte offsets · size: 44 B
-
-N = 3, two opaque bytes. Offsets are relative to the end of the 96-byte analytic payload. The decoder reads `tail_byte` as the tail marker (DR-890) and a `lane` of 1 as construction geometry (DR-898).
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `first_reference_marker` | `u8` | little | spec | `0x01` |
-| 1 | 4 | `first_reference_record_index` | `u32` | little | spec | u32 `record_index` |
-| 5 | 6 | `first_reference_zero_trailer` | `bytes[6]` | little | spec | six zero bytes |
-| 11 | 1 | `second_reference_marker` | `u8` | little | spec | `0x01` |
-| 12 | 4 | `second_reference_record_index` | `u32` | little | spec | u32 `record_index` |
-| 16 | 6 | `second_reference_zero_trailer` | `bytes[6]` | little | spec | six zero bytes |
-| 22 | 1 | `third_reference_marker` | `u8` | little | spec | `0x01` |
-| 23 | 4 | `third_reference_record_index` | `u32` | little | spec | u32 `record_index` |
-| 27 | 6 | `third_reference_zero_trailer` | `bytes[6]` | little | spec | six zero bytes |
-| 33 | 3 | `zero_pad` | `bytes[3]` | little | spec | `P = 3` when `N` is `2` or `3` |
-| 36 | 2 | `opaque` | `bytes[2]` | little | spec | two opaque bytes in place of the three |
-| 38 | 1 | `tail_byte` | `u8` | little | spec | one byte follows the two opaque bytes |
-| 39 | 4 | `lane` | `u32` | little | spec | u32 lane that is `0` or `1` |
-| 43 | 1 | `trailing_one` | `u8` | little | spec | a byte that is `1` |
-
 ## `sheet_metal_region_carrier_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 36 B
@@ -15608,56 +15442,90 @@ Offsets are relative to the curve's indexed header. The point references follow.
 | 130 | 55 | `crv_secondary_id` | `bytes[55]` | little | spec | the properties `EntityGenesis`, `crv_primary_id`, and `crv_secondary_id` of type `IntrinsicMetaTypeuint64` |
 | 185 | 96 | `analytic_payload` | `bytes[96]` | little | spec | and the 96-byte analytic payload |
 
-## `sketch_item_curve_tail_one_point`
+## `sketch_curve_members_v7`
 
-Spec §Records of a Sketch item · layout: byte offsets · size: 44 B
+Spec §3.1 · layout: byte offsets · size: 8 B
 
-The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to the end of the one point reference (`p = 5`). The sketch container reference follows.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 5 | `pad` | `bytes[5]` | little | spec | The curve tail stores `p` pad bytes, with `p = 5` after one point reference and `p = 3` after two or three |
-| 5 | 1 | `curve_flag_a` | `u8` | little | spec | the curve flag `A` |
-| 6 | 1 | `reference_flag_b` | `u8` | little | spec | `B` is `1` for projected geometry |
-| 7 | 2 | `zero_pair` | `bytes[2]` | little | spec | two zero bytes, the u32 construction flag, `u8 1`, four zero bytes · value `[0, 0]` |
-| 9 | 4 | `construction_flag` | `u32` | little | spec | the construction flag is `1` for construction geometry |
-| 13 | 1 | `marker` | `u8` | little | spec | two zero bytes, the u32 construction flag, `u8 1`, four zero bytes · value `1` |
-| 14 | 4 | `zero_run_4` | `bytes[4]` | little | spec | two zero bytes, the u32 construction flag, `u8 1`, four zero bytes · value `[0, 0, 0, 0]` |
-| 18 | 1 | `projected_marker` | `u8` | little | spec | a u8 `1` that projected geometry can store as `0` |
-| 19 | 12 | `run_12` | `bytes[12]` | little | spec | twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes |
-| 31 | 4 | `scale_a` | `f32` | little | spec | twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes · value `1.0` |
-| 35 | 4 | `scale_b` | `f32` | little | spec | twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes · value `1.0` |
-| 39 | 5 | `zero_run_5` | `bytes[5]` | little | spec | twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes · value `[0, 0, 0, 0, 0]` |
-
-## `sketch_item_curve_tail_points`
-
-Spec §Records of a Sketch item · layout: byte offsets · size: 42 B
-
-The common form; DR-901 gives the 46- and 53-byte tails. Offsets are relative to the end of the two or three point references (`p = 3`), or to offset 19 of a conic's nested sketch-curve sequence (sketch_conic_curve_members_head). The sketch container reference follows.
+Base-type version 7. Offsets are relative to the end of the point-reference slots. A u32 count and that many references follow, then sketch_curve_members_end.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 3 | `pad` | `bytes[3]` | little | spec | The curve tail stores `p` pad bytes, with `p = 5` after one point reference and `p = 3` after two or three |
-| 3 | 1 | `curve_flag_a` | `u8` | little | spec | the curve flag `A` |
-| 4 | 1 | `reference_flag_b` | `u8` | little | spec | `B` is `1` for projected geometry |
-| 5 | 2 | `zero_pair` | `bytes[2]` | little | spec | two zero bytes, the u32 construction flag, `u8 1`, four zero bytes · value `[0, 0]` |
-| 7 | 4 | `construction_flag` | `u32` | little | spec | the construction flag is `1` for construction geometry |
-| 11 | 1 | `marker` | `u8` | little | spec | two zero bytes, the u32 construction flag, `u8 1`, four zero bytes · value `1` |
-| 12 | 4 | `zero_run_4` | `bytes[4]` | little | spec | two zero bytes, the u32 construction flag, `u8 1`, four zero bytes · value `[0, 0, 0, 0]` |
-| 16 | 1 | `projected_marker` | `u8` | little | spec | a u8 `1` that projected geometry can store as `0` |
-| 17 | 12 | `run_12` | `bytes[12]` | little | spec | twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes |
-| 29 | 4 | `scale_a` | `f32` | little | spec | twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes · value `1.0` |
-| 33 | 4 | `scale_b` | `f32` | little | spec | twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes · value `1.0` |
-| 37 | 5 | `zero_run_5` | `bytes[5]` | little | spec | twelve bytes, the f32 values `1.0` and `1.0`, and five zero bytes · value `[0, 0, 0, 0, 0]` |
+| 0 | 1 | `construction` | `u8` | little | spec | \| construction \| |
+| 1 | 1 | `flag_z` | `u8` | little | spec | \| `Z` \| |
+| 2 | 1 | `zero_a` | `u8` | little | spec | \| zero, first \| · value `0` |
+| 3 | 1 | `fixed` | `u8` | little | spec | \| fixed \| |
+| 4 | 1 | `curve_flag_a` | `u8` | little | spec | \| `A` \| |
+| 5 | 1 | `reference_flag_b` | `u8` | little | spec | \| `B` \| |
+| 6 | 1 | `zero_b` | `u8` | little | spec | \| zero, second \| · value `0` |
+| 7 | 1 | `flag_i` | `u8` | little | spec | \| `I` \| |
+
+## `sketch_curve_members_v8`
+
+Spec §3.1 · layout: byte offsets · size: 11 B
+
+Base-type version 8. Offsets are relative to the end of the point-reference slots. A u32 count and that many references follow, then sketch_curve_members_end.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `flag_g` | `u8` | little | spec | \| `G` \| |
+| 1 | 1 | `zero_a` | `u8` | little | spec | \| zero, first \| · value `0` |
+| 2 | 1 | `fixed` | `u8` | little | spec | \| fixed \| |
+| 3 | 1 | `curve_flag_a` | `u8` | little | spec | \| `A` \| |
+| 4 | 1 | `reference_flag_b` | `u8` | little | spec | \| `B` \| |
+| 5 | 1 | `zero_b` | `u8` | little | spec | \| zero, second \| · value `0` |
+| 6 | 4 | `construction` | `u32` | little | spec | \| construction \| |
+| 10 | 1 | `flag_i` | `u8` | little | spec | \| `I` \| |
+
+## `sketch_curve_members_v9`
+
+Spec §3.1 · layout: byte offsets · size: 12 B
+
+Base-type version 9. Offsets are relative to the end of the point-reference slots, or to offset 19 of the nested sequence of a conic (sketch_conic_curve_members_head). A u32 count and that many references follow, then sketch_curve_members_end.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `flag_g` | `u8` | little | spec | \| `G` \| |
+| 1 | 1 | `zero_a` | `u8` | little | spec | \| zero, first \| · value `0` |
+| 2 | 1 | `fixed` | `u8` | little | spec | \| fixed \| |
+| 3 | 1 | `curve_flag_a` | `u8` | little | spec | \| `A` \| |
+| 4 | 1 | `reference_flag_b` | `u8` | little | spec | \| `B` \| |
+| 5 | 2 | `zero_pair` | `bytes[2]` | little | spec | \| zero, second \| · value `[0, 0]` |
+| 7 | 4 | `construction` | `u32` | little | spec | \| construction \| |
+| 11 | 1 | `flag_i` | `u8` | little | spec | \| `I` \| |
+
+## `sketch_curve_members_end`
+
+Spec §3.1 · layout: byte offsets · size: 22 B
+
+Offsets are relative to the end of the counted reference list of the base members.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `projected_marker` | `u8` | little | spec | a u8 `P`, an f32 red, green, and blue display colour, the f32 values `1.0` and `1.0`, and a zero byte |
+| 1 | 4 | `red` | `f32` | little | spec | a u8 `P`, an f32 red, green, and blue display colour, the f32 values `1.0` and `1.0`, and a zero byte |
+| 5 | 4 | `green` | `f32` | little | spec | a u8 `P`, an f32 red, green, and blue display colour, the f32 values `1.0` and `1.0`, and a zero byte |
+| 9 | 4 | `blue` | `f32` | little | spec | a u8 `P`, an f32 red, green, and blue display colour, the f32 values `1.0` and `1.0`, and a zero byte |
+| 13 | 4 | `scale_a` | `f32` | little | spec | a u8 `P`, an f32 red, green, and blue display colour, the f32 values `1.0` and `1.0`, and a zero byte · value `1.0` |
+| 17 | 4 | `scale_b` | `f32` | little | spec | a u8 `P`, an f32 red, green, and blue display colour, the f32 values `1.0` and `1.0`, and a zero byte · value `1.0` |
+| 21 | 1 | `zero` | `u8` | little | spec | a u8 `P`, an f32 red, green, and blue display colour, the f32 values `1.0` and `1.0`, and a zero byte · value `0` |
 
 ## `sketch_conic_curve_members_head`
 
 Spec §3.1 · layout: byte offsets · size: 19 B
 
-Offsets are relative to the nested header at the conic frame's member end. The curve tail (sketch_item_curve_tail_points) follows at offset 19.
+Offsets are relative to the nested header at the conic frame's member end. The base members (sketch_curve_members_v9 for base-type version 9) follow at offset 19.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
