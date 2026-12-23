@@ -1990,6 +1990,7 @@ fn picked(
 const MAX_RESULT_COMPARISONS: usize = 1 << 24;
 
 /// Per-pass caches indexed by immutable entering history topology snapshot.
+#[derive(Default)]
 pub(crate) struct SketchDerivationCaches<'a> {
     recipe_topologies: RecipeTopologyCache<'a>,
     face_recipes: SnapshotCache<'a, AsmHistoricalTopology, FaceRecipeIndex>,
@@ -2001,21 +2002,6 @@ pub(crate) struct SketchDerivationCaches<'a> {
     live_faces: Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
     live_edges: Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
     live_vertices: Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
-}
-
-impl Default for SketchDerivationCaches<'_> {
-    fn default() -> Self {
-        Self {
-            recipe_topologies: RecipeTopologyCache::default(),
-            face_recipes: SnapshotCache::default(),
-            topology_queries: TopologyQueryCache::default(),
-            edge_traces: SnapshotCache::default(),
-            search_exhausted: false,
-            live_faces: None,
-            live_edges: None,
-            live_vertices: None,
-        }
-    }
 }
 
 /// The face that `references` admit and whose boundary gives `results`.
