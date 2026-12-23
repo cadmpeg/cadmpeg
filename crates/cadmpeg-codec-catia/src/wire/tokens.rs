@@ -7,32 +7,31 @@
 //! between those position-threading loops and the cursor.
 
 use super::cursor::Cursor;
+use cadmpeg_core::decode::View;
 
 /// Reads a reference token at `*position`, advancing `*position` past it.
 ///
-/// `extended` selects the token dialect. Most `e5` payloads use the restricted
-/// dialect (`extended = false`): the lead bytes `0x38`, `0x18`, `0x10`,
-/// `0x08`, and any `0x80..=0xff`. `b5` payloads use the extended dialect
-/// (`extended = true`), which additionally recognises `0x30`, `0x28`, and
-/// `0x20`. Any other lead byte fails the read without advancing.
-pub(crate) fn object_ref(bytes: &[u8], position: &mut usize, extended: bool) -> Option<u32> {
+/// Bits `0x08`, `0x10`, and `0x20` of the lead state which of the three value
+/// bytes follow. A lead of `0x80..=0xff` is the value itself. Any other lead
+/// byte fails the read without advancing.
+pub(crate) fn object_ref(bytes: &[u8], position: &mut usize) -> Option<u32> {
     let mut cursor = Cursor::new_at(bytes, *position)?;
-    let value = cursor.object_ref(extended)?;
+    let value = cursor.object_ref()?;
     *position = cursor.position();
     Some(value)
 }
 
 /// Reads a count-prefixed reference list: a lead byte `0x80 + count` followed
-/// by `count` reference tokens of the given `extended` dialect.
+/// by `count` reference tokens.
 ///
 /// Returns the references and the offset just past the last token. Callers
 /// that require the payload to be fully consumed check the returned offset
 /// against the payload length themselves.
-pub(crate) fn counted_refs(payload: &[u8], extended: bool) -> Option<(Vec<u32>, usize)> {
+pub(crate) fn counted_refs(payload: &[u8]) -> Option<(Vec<u32>, usize)> {
     let count = payload.first().and_then(|lead| lead.checked_sub(0x80))?;
     let mut position = 1;
     let references = (0..count)
-        .map(|_| object_ref(payload, &mut position, extended))
+        .map(|_| object_ref(payload, &mut position))
         .collect::<Option<Vec<_>>>();
     references.map(|references| (references, position))
 }
@@ -50,5 +49,135 @@ pub(crate) fn compact_atom(data: &[u8], at: usize) -> Option<(u32, usize)> {
             at + 2,
         )),
         _ => None,
+    }
+}
+
+/// Read an entity-identity token and return the identity and its end offset.
+///
+/// `80 <u32le>` holds the identity. The compact `81..=D0` token holds
+/// `lead - 81`, and the paged `D1..=E4 <low>` token holds
+/// `(lead - D1) * 256 + low`. Identity zero names no entity.
+pub(crate) fn entity_identity(data: &[u8], at: usize) -> Option<(u32, usize)> {
+    match *data.get(at)? {
+        0x80 => Some((View::u32_le_at(data, at + 1)?, at + 5)),
+        lead @ 0x81..=0xd0 => Some((u32::from(lead - 0x81), at + 1)),
+        lead @ 0xd1..=0xe4 => Some((
+            u32::from(lead - 0xd1) * 256 + u32::from(*data.get(at + 1)?),
+            at + 2,
+        )),
+        _ => None,
+    }
+}
+
+/// The zero-based catalog entry that the field tag `34..=FD` selects.
+pub(crate) fn tag_entry(tag: u8) -> Option<usize> {
+    match tag {
+        0x34..=0xfd => Some(usize::from(tag - 0x34)),
+        _ => None,
+    }
+}
+
+/// The zero-based catalog entry that the stored word of a wide field selects.
+/// The word is a one-based ordinal.
+pub(crate) fn ordinal_entry(ordinal: u32) -> Option<usize> {
+    usize::try_from(ordinal.checked_sub(1)?).ok()
+}
+
+/// Read a catalog field token and return the zero-based entry it selects and
+/// its end offset.
+///
+/// A field token is one tag byte `34..=FD` or `32 <ordinal:u32le>`.
+pub(crate) fn catalog_entry(data: &[u8], at: usize) -> Option<(usize, usize)> {
+    match *data.get(at)? {
+        0x32 => Some((ordinal_entry(View::u32_le_at(data, at + 1)?)?, at + 5)),
+        tag => Some((tag_entry(tag)?, at + 1)),
+    }
+}
+
+/// The compact definition prefix `<lead> <flags> <class> <second>` at `at`,
+/// where the class and the second field are each a field token: the offsets of
+/// the two tokens and the end of the prefix.
+pub(crate) fn compact_prefix(data: &[u8], at: usize) -> Option<(usize, usize, usize)> {
+    const LEAD_BITS: u8 = 0x1f;
+    const FLAG_BITS: u8 = 0x0d;
+    let class = at.checked_add(2)?;
+    let [lead, flags] = *data.get(at..class)? else {
+        return None;
+    };
+    (lead & !LEAD_BITS == 0 && flags & !FLAG_BITS == 0).then_some(())?;
+    let (_, second) = catalog_entry(data, class)?;
+    let (_, end) = catalog_entry(data, second)?;
+    Some((class, second, end))
+}
+
+/// Read a catalog field token from `view` and return the zero-based entry it
+/// selects.
+pub(crate) fn read_catalog_entry(view: &mut View<'_>) -> Option<u32> {
+    let entry = match view.u8()? {
+        0x32 => ordinal_entry(view.u32_le()?)?,
+        tag => tag_entry(tag)?,
+    };
+    u32::try_from(entry).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{catalog_entry, compact_prefix, entity_identity};
+
+    #[test]
+    fn a_compact_prefix_is_a_lead_flags_and_two_field_tokens() {
+        for lead in [0x00, 0x01, 0x06, 0x08, 0x09, 0x10, 0x16, 0x18] {
+            for flags in [0x00, 0x01, 0x04, 0x08, 0x0d] {
+                assert_eq!(
+                    compact_prefix(&[0xea, lead, flags, 0x35, 0x36, 0xea], 1),
+                    Some((3, 4, 5)),
+                    "{lead:02x} {flags:02x}"
+                );
+            }
+        }
+        assert_eq!(
+            compact_prefix(&[0x00, 0x08, 0x32, 2, 0, 0, 0, 0x36], 0),
+            Some((2, 7, 8))
+        );
+        for prefix in [
+            &[0x35, 0x00, 0x35, 0x36][..],
+            &[0x00, 0x02, 0x35, 0x36],
+            &[0x00, 0x00, 0xfe, 0xf6],
+            &[0x00, 0x00, 0x35],
+        ] {
+            assert_eq!(compact_prefix(prefix, 0), None, "{prefix:02x?}");
+        }
+    }
+
+    #[test]
+    fn the_field_token_forms_select_one_continuous_run_of_entries() {
+        assert_eq!(catalog_entry(&[0x34], 0), Some((0, 1)));
+        assert_eq!(catalog_entry(&[0xfd], 0), Some((201, 1)));
+        assert_eq!(catalog_entry(&[0x32, 203, 0, 0, 0], 0), Some((202, 5)));
+        assert_eq!(catalog_entry(&[0x32, 1, 0, 0, 0], 0), Some((0, 5)));
+    }
+
+    #[test]
+    fn a_byte_outside_the_field_token_forms_selects_no_entry() {
+        for byte in [0x00, 0x31, 0x33, 0xfe, 0xff] {
+            assert_eq!(catalog_entry(&[byte], 0), None, "{byte:02x}");
+        }
+        assert_eq!(catalog_entry(&[0x32, 0, 0, 0, 0], 0), None);
+        assert_eq!(catalog_entry(&[0x32, 1, 0, 0], 0), None);
+    }
+
+    #[test]
+    fn the_entity_identity_forms_name_one_continuous_range() {
+        assert_eq!(entity_identity(&[0x81], 0), Some((0, 1)));
+        assert_eq!(entity_identity(&[0xd0], 0), Some((79, 1)));
+        assert_eq!(entity_identity(&[0xd1, 80], 0), Some((80, 2)));
+        assert_eq!(entity_identity(&[0xe4, 0xff], 0), Some((5119, 2)));
+        assert_eq!(
+            entity_identity(&[0x80, 0x00, 0x14, 0, 0], 0),
+            Some((5120, 5))
+        );
+        assert_eq!(entity_identity(&[0x80, 7, 0, 0], 0), None);
+        assert_eq!(entity_identity(&[0xd1], 0), None);
+        assert_eq!(entity_identity(&[0x32, 7, 0, 0, 0], 0), None);
     }
 }
