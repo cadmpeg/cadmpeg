@@ -1258,6 +1258,48 @@ fn an_unread_member_beside_a_sketch_operand_is_a_native_pick() {
     assert!(stated.native("profile"));
 }
 
+/// A member that selects a design object beside a sketch-profile operand has
+/// no known meaning in the profile.
+#[test]
+fn a_selected_object_beside_a_sketch_operand_is_a_native_pick() {
+    let mut document = length(over_face(DISTANCE, UP, false), "AlongDistance", 8.0);
+    let sketch = add_sketch(&mut document);
+    document.records.design_construction_operand_groups =
+        vec![group(0, 100, &[101, 131], DesignOperandRole::PROFILE)];
+    let stated = document.entities([entity(131, 39, None)]).stated();
+    let [sketch_pick, selected] = picks(&extrude(&stated).profile) else {
+        panic!("expected two picks")
+    };
+    assert_eq!(sketch_pick.target, PickTarget::Sketch(sketch));
+    assert_eq!(
+        *selected,
+        crate::design_v11::read::named(PickTarget::Native { within: None }, 131u32)
+    );
+    assert!(stated.native("profile"));
+}
+
+/// Several sketch-profile operands and a face in a parent and a child group
+/// are all sources of the profile.
+#[test]
+fn several_sketch_operands_and_a_face_in_two_profile_groups_are_all_named() {
+    let mut document = length(over_face(DISTANCE, UP, false), "AlongDistance", 8.0);
+    let extrude_scope = document.records.design_parameter_scopes[0]
+        .extrude_mut()
+        .unwrap();
+    let first = extrude_scope.extrude_profile.take().unwrap();
+    let mut second = first.clone();
+    second.record_index = 102;
+    extrude_scope.extrude_native_profiles = Some(vec![first, second]);
+    document.records.design_construction_operand_groups = vec![
+        group(0, 100, &[101, 102, 110], DesignOperandRole::PROFILE),
+        group(1, 110, &[121], DesignOperandRole::PROFILE),
+    ];
+    let stated = document.stated();
+    let profile = &extrude(&stated).profile;
+    assert_eq!(names(profile), [101, 102, 121]);
+    assert!(picks(profile)[2].witness.is_some());
+}
+
 fn charged(stated: &Stated, code: F3dLossCode) -> bool {
     stated.losses.iter().any(|loss| loss.code == code.kind())
 }

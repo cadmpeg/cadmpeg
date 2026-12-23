@@ -2251,9 +2251,10 @@ impl<'a> Read<'a> {
     }
 
     /// `sketch`, what the sketch-profile operands of the extrusion `scope`
-    /// select, with a pick of each other member of its profile groups that
-    /// selects no sketch entity. These members and the first sketch-profile
-    /// operand keep their stored order.
+    /// select, with a pick of each other member of its profile groups. These
+    /// members and the first sketch-profile operand keep their stored order. A
+    /// member that selects a design object which `sketch` does not name is a
+    /// native pick.
     fn with_profile_members(
         &self,
         scope: &'a DesignParameterScope,
@@ -2281,12 +2282,25 @@ impl<'a> Read<'a> {
         {
             if operands.contains(&member.value) {
                 reached = true;
-            } else if self.group_at(scope, member.value).is_none()
-                && self.entity(scope, member.value).is_none()
-            {
-                let others = if reached { &mut after } else { &mut before };
-                others.push(self.pick(scope, member.value));
+                continue;
             }
+            if self.group_at(scope, member.value).is_some() {
+                continue;
+            }
+            let mut pick = self.pick(scope, member.value);
+            if self.entity(scope, member.value).is_some() {
+                let named_already = !matches!(pick.target, PickTarget::Native { .. })
+                    && picks
+                        .as_slice()
+                        .iter()
+                        .any(|held| held.target == pick.target);
+                if named_already {
+                    continue;
+                }
+                pick = named(PickTarget::Native { within: None }, member.value);
+            }
+            let others = if reached { &mut after } else { &mut before };
+            others.push(pick);
         }
         if before.is_empty() && after.is_empty() {
             return sketch;
@@ -2327,10 +2341,14 @@ impl<'a> Read<'a> {
             return None;
         }
         let picks = match scope.extrude_native_profiles() {
-            Some(profiles) => profiles
-                .iter()
-                .map(|profile| self.pick(scope, profile.record_index))
-                .collect(),
+            Some(profiles) => {
+                let picks = profiles
+                    .iter()
+                    .map(|profile| self.pick(scope, profile.record_index))
+                    .collect();
+                let sketch = selections::selection(picks).ok()?;
+                return Some(self.with_profile_members(scope, sketch));
+            }
             None if groups.is_empty() => {
                 return self.group_selection(scope, self.swept_edges(scope)?);
             }
