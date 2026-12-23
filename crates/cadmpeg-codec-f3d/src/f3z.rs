@@ -436,6 +436,7 @@ fn finalize_result(
                         root_body_tails: root
                             .map_or(&[][..], |(_, walk)| walk.body_tails.as_slice()),
                         pre_compact: None,
+                        pre_compact_annotations: None,
                     },
                     losses,
                 )?;

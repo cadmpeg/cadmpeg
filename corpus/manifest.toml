@@ -4390,6 +4390,18 @@ sha256 = "a5aea78c4ed763f32082793b155940405c89d6787061ce9f4b61727c3d0e184a"
 notes = "Variable fillet on a revolution. Made by us with Alibre Design 28.1 automation; CC0-1.0. Repository GUID, key and local times scrubbed for the native part; STEP export time normalized to UTC for its twin."
 
 [[file]]
+filename = "f3d/fillet_three_edges_at_corner.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "5d47119cadbaf5e0869166631799eeed78c4665e7ad8d45678c825452312dd0b"
+notes = "CC0 Fusion API save. 2 mm constant-radius Fillet, rolling-ball corner, on the three edges of a 40 x 30 x 10 mm box that meet at (40, 0, 10)."
+
+[[file]]
 filename = "f3d/shell_closed.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
