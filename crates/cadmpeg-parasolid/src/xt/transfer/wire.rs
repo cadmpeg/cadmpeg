@@ -392,14 +392,34 @@ pub(crate) fn attach_wire_topology(
         .iter()
         .map(|item| item.id.clone())
         .collect();
+    let mut body_slots: std::collections::HashMap<_, _> = ir
+        .geometry
+        .bodies
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(i, r)| (r.id.clone(), i))
+        .collect();
+    let mut region_slots: std::collections::HashMap<_, _> = ir
+        .geometry
+        .regions
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(i, r)| (r.id.clone(), i))
+        .collect();
+    let mut shell_slots: std::collections::HashMap<_, _> = ir
+        .geometry
+        .shells
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(i, r)| (r.id.clone(), i))
+        .collect();
     for (stream, wire) in wires {
         let scope = profiles.identity.scope(XtScopeRole::Stream(wire.ordinal))?;
         for body_fact in &wire.bodies {
-            let existing = ir
-                .geometry
-                .bodies
-                .iter()
-                .position(|body| body.id == body_fact.body);
+            let existing = body_slots.get(&body_fact.body).copied();
             let mut regions = BTreeMap::<RegionId, Vec<ShellId>>::new();
             for shell_fact in &body_fact.shells {
                 for edge in &shell_fact.edges {
@@ -432,19 +452,14 @@ pub(crate) fn attach_wire_topology(
                 }
                 let region = match shell_fact.region.clone() {
                     Some(region)
-                        if ir.geometry.regions.iter().any(|candidate| {
-                            candidate.id == region && candidate.body == body_fact.body
-                        }) =>
+                        if region_slots
+                            .get(&region)
+                            .is_some_and(|&i| ir.geometry.regions[i].body == body_fact.body) =>
                     {
                         region
                     }
-                    Some(region)
-                        if !ir
-                            .geometry
-                            .regions
-                            .iter()
-                            .any(|candidate| candidate.id == region) =>
-                    {
+                    Some(region) if !region_slots.contains_key(&region) => {
+                        region_slots.insert(region.clone(), ir.geometry.regions.len());
                         ir.geometry.regions.push(Region::new(
                             region.clone(),
                             body_fact.body.clone(),
@@ -457,12 +472,8 @@ pub(crate) fn attach_wire_topology(
                             profiles.identity.kind(XtIdentityKind::Region),
                             format_args!("wire-shell-{}", shell_fact.shell_xmt),
                         )?;
-                        if !ir
-                            .geometry
-                            .regions
-                            .iter()
-                            .any(|candidate| candidate.id == region)
-                        {
+                        if !region_slots.contains_key(&region) {
+                            region_slots.insert(region.clone(), ir.geometry.regions.len());
                             ir.geometry.regions.push(Region::new(
                                 region.clone(),
                                 body_fact.body.clone(),
@@ -490,21 +501,20 @@ pub(crate) fn attach_wire_topology(
                     }
                     wire_vertices.push(vertex.vertex.clone());
                 }
-                if let Some(index) = ir
-                    .geometry
-                    .shells
-                    .iter()
-                    .position(|shell| shell.id == shell_fact.shell)
-                {
+                if let Some(index) = shell_slots.get(&shell_fact.shell).copied() {
                     let shell = &mut ir.geometry.shells[index];
                     shell.region = region.clone();
+                    let mut known: std::collections::HashSet<_> =
+                        shell.wire_edges().cloned().collect();
                     for edge in wire_edges {
-                        if !shell.wire_edges().any(|known| known == &edge) {
+                        if known.insert(edge.clone()) {
                             shell.add_wire_edge(edge);
                         }
                     }
+                    let mut known: std::collections::HashSet<_> =
+                        shell.free_vertices().cloned().collect();
                     for vertex in wire_vertices {
-                        if !shell.free_vertices().any(|known| known == &vertex) {
+                        if known.insert(vertex.clone()) {
                             shell.add_free_vertex(vertex);
                         }
                     }
@@ -514,6 +524,7 @@ pub(crate) fn attach_wire_topology(
                             "XT wire shell: body selection set must not be empty",
                         ));
                     }
+                    shell_slots.insert(shell_fact.shell.clone(), ir.geometry.shells.len());
                     ir.geometry.shells.push(Shell::with_members(
                         shell_fact.shell.clone(),
                         region.clone(),
@@ -538,6 +549,7 @@ pub(crate) fn attach_wire_topology(
                     body.kind = BodyKind::General;
                 }
             } else {
+                body_slots.insert(body_fact.body.clone(), ir.geometry.bodies.len());
                 ir.geometry.bodies.push(Body {
                     id: body_fact.body.clone(),
                     kind: BodyKind::Wire,
@@ -555,14 +567,14 @@ pub(crate) fn attach_wire_topology(
                 );
             }
             for (region, shells) in regions {
-                if let Some(region) = ir
-                    .geometry
-                    .regions
-                    .iter_mut()
-                    .find(|candidate| candidate.id == region)
+                if let Some(region) = region_slots
+                    .get(&region)
+                    .map(|&i| &mut ir.geometry.regions[i])
                 {
+                    let mut known: std::collections::HashSet<_> =
+                        region.stated_shells().cloned().collect();
                     for shell in shells {
-                        if !region.stated_shells().any(|known| known == &shell) {
+                        if known.insert(shell.clone()) {
                             region.push_shell(shell);
                         }
                     }

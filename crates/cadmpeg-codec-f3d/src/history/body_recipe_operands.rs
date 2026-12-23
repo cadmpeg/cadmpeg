@@ -18,7 +18,7 @@ use crate::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub(crate) fn bind_body_recipe_operand_history_candidates(
     operands: &mut [crate::records::topology::body_recipe::DesignBodyRecipeOperand],
@@ -88,10 +88,14 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             })
             .collect()
     };
+    // The history of each operand and the state before its feature.
+    let entered = jobs
+        .iter()
+        .map(|(history, previous, (position, _))| (*position, (*history, *previous)))
+        .collect::<FastMap<_, _>>();
     let mut length_assumed = BTreeSet::new();
     // Combine operands that name another body than the only one of their state.
-    // A body slot is local to one history, so they take none from an operand
-    // with the same recipe identity.
+    // They take none from an operand with the same recipe identity.
     let mut refused = BTreeSet::new();
     {
         let snapshot: &[crate::records::topology::body_recipe::DesignBodyRecipeOperand] = operands;
@@ -264,23 +268,27 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             selector.value,
         )))
     };
-    let mut resolved_by_identity = HashMap::new();
-    let mut assumed_identities = HashSet::new();
+    // A body slot is local to one history, so the slots of an identity are kept
+    // by history.
+    let mut resolved_by_identity = HashMap::<_, BTreeMap<usize, IdentitySlot>>::new();
     for (position, operand) in operands.iter().enumerate() {
-        let (Some(identity), Some(body)) = (identity(operand)?, operand.resolved_body_slot) else {
+        let (Some(identity), Some(body), Some((history, _))) = (
+            identity(operand)?,
+            operand.resolved_body_slot,
+            entered.get(&position),
+        ) else {
             continue;
         };
-        if length_assumed.contains(&position) {
-            assumed_identities.insert(identity.clone());
-        }
+        let bound = IdentitySlot {
+            body: Some(body),
+            length_assumed: length_assumed.contains(&position),
+        };
         resolved_by_identity
             .entry(identity)
-            .and_modify(|resolved| {
-                if *resolved != Some(body) {
-                    *resolved = None;
-                }
-            })
-            .or_insert(Some(body));
+            .or_default()
+            .entry(*history)
+            .and_modify(|slot| *slot = slot.with(bound))
+            .or_insert(bound);
     }
     let mut jobs = Vec::new();
     for (position, operand) in operands.iter_mut().enumerate() {
@@ -293,16 +301,22 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
         let Some(identity) = identity(operand)? else {
             continue;
         };
-        operand.resolved_body_slot = resolved_by_identity.get(&identity).copied().flatten();
-        let Some(body_slot) = operand.resolved_body_slot else {
+        let Some(by_history) = resolved_by_identity.get(&identity) else {
             continue;
         };
-        if assumed_identities.contains(&identity) {
+        let state = entered.get(&position).copied();
+        let slot = match state {
+            Some((history, _)) => by_history.get(&history).copied(),
+            None => by_history.values().copied().reduce(IdentitySlot::with),
+        };
+        let Some((slot, body_slot)) = slot.and_then(|slot| Some((slot, slot.body?))) else {
+            continue;
+        };
+        operand.resolved_body_slot = Some(body_slot);
+        if slot.length_assumed {
             length_assumed.insert(position);
         }
-        if let Some((history, _, previous)) =
-            body_recipe_operand_state_indexes(operand, &scopes_by_key, histories.get())
-        {
+        if let Some((history, previous)) = state {
             jobs.push((history, previous, (position, body_slot)));
         }
     }
@@ -353,6 +367,24 @@ pub(super) fn body_link_length_assumed(operand: &str) -> LossNote {
     F3dLossCode::BodyLinkLengthAssumed.note(format!(
         "body operand {operand}: a body group that states a length other than the length of its Design id is assumed to link that Design entity; this link decides the body of the operand"
     ))
+}
+
+/// The body slot of the operands with one recipe identity.
+#[derive(Clone, Copy)]
+struct IdentitySlot {
+    /// `None` when the operands select different slots.
+    body: Option<i64>,
+    /// Whether a link of another stated length decides the slot of an operand.
+    length_assumed: bool,
+}
+
+impl IdentitySlot {
+    fn with(self, other: Self) -> Self {
+        Self {
+            body: self.body.filter(|_| self.body == other.body),
+            length_assumed: self.length_assumed || other.length_assumed,
+        }
+    }
 }
 
 /// The one body slot that a (Design id, Design reference) pair links, and
