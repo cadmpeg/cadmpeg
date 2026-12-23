@@ -198,6 +198,29 @@ impl Read<'_> {
         lists.next().is_none().then_some((lane, list))
     }
 
+    /// The history records of the section and of the path of the sweep
+    /// `record`, where the archive walk read their feature numbers.
+    pub(in crate::design_v11) fn sweep_sources(
+        &self,
+        record: &records::Feature,
+    ) -> [Option<&'_ records::Feature>; 2] {
+        let exact = self.objects.witnessed.exact_profiles;
+        let walked = |lane: &FeatureInputLane| exact.sweep(&lane.id, &record.name);
+        let Some(sweep) = self.lane(|lane| walked(lane).is_some()).and_then(walked) else {
+            return [None, None];
+        };
+        [sweep.section, sweep.path].map(|source| {
+            let source = source?;
+            let mut named = self
+                .histories
+                .iter()
+                .filter(|history| history.id == record.parent)
+                .flat_map(|history| &history.features)
+                .filter(|other| other.source_value() == Some(source));
+            named.next().filter(|_| named.next().is_none())
+        })
+    }
+
     fn hops(&self, vector: &str) -> &[Vec<u32>] {
         self.hops.by_vector.get(vector).map_or(&[], Vec::as_slice)
     }

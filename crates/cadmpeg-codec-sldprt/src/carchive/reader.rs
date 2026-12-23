@@ -544,6 +544,17 @@ pub(crate) struct WalkedFaceReference {
     pub(crate) hops: Vec<WalkedFaceHop>,
 }
 
+/// The sources of a sweep that the walk read, by the numbers of their features.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WalkedSweep {
+    /// The name of the sweep feature.
+    pub(crate) name: String,
+    /// The feature of the cross-section.
+    pub(crate) section: Option<u32>,
+    /// The feature of the path.
+    pub(crate) path: Option<u32>,
+}
+
 /// The place of a component in an assembly, from a `moReferenceChain_c` object.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ComponentPath {
@@ -690,6 +701,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) sketch_planes: Vec<SketchPlanePointer>,
     /// The `moCompRefPlane_c` objects read, by their tag position.
     pub(crate) plane_objects: SharedMap<HashMap<usize, PlaneObject>>,
+    /// The sweeps read, in stream order.
+    pub(crate) sweeps: Vec<WalkedSweep>,
     /// Every `moFaceRef_c` object read, in stream order.
     pub(crate) face_refs: Vec<WalkedFaceReference>,
     /// Every `moEndSpec_c` object read, in stream order.
@@ -872,6 +885,7 @@ pub(crate) struct Snapshot {
     profile_bodies: usize,
     sketch_planes: usize,
     plane_objects: SharedMap<HashMap<usize, PlaneObject>>,
+    sweeps: usize,
     face_refs: usize,
     end_specs: usize,
     plane_face_refs: SharedMap<HashMap<usize, Vec<usize>>>,
@@ -935,6 +949,7 @@ impl<'b> Reader<'b> {
             profile_bodies: Vec::new(),
             sketch_planes: Vec::new(),
             plane_objects: SharedMap::default(),
+            sweeps: Vec::new(),
             face_refs: Vec::new(),
             end_specs: Vec::new(),
             plane_face_refs: SharedMap::default(),
@@ -1047,6 +1062,7 @@ impl<'b> Reader<'b> {
             profile_bodies: self.profile_bodies.len(),
             sketch_planes: self.sketch_planes.len(),
             plane_objects: self.plane_objects.clone(),
+            sweeps: self.sweeps.len(),
             face_refs: self.face_refs.len(),
             end_specs: self.end_specs.len(),
             plane_face_refs: self.plane_face_refs.clone(),
@@ -1099,6 +1115,7 @@ impl<'b> Reader<'b> {
         self.profile_bodies.truncate(snapshot.profile_bodies);
         self.sketch_planes.truncate(snapshot.sketch_planes);
         self.plane_objects = snapshot.plane_objects;
+        self.sweeps.truncate(snapshot.sweeps);
         self.face_refs.truncate(snapshot.face_refs);
         self.end_specs.truncate(snapshot.end_specs);
         self.plane_face_refs = snapshot.plane_face_refs;
