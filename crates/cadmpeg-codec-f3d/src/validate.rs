@@ -417,7 +417,8 @@ fn has_compacted_member(namespace: &cadmpeg_ir::NativeNamespace) -> bool {
     let mut all_members = crate::history_records::fast_map::FastSet::default();
     let mut full_members = crate::history_records::fast_map::FastSet::default();
     for (arena, records) in namespace.arenas() {
-        let never_linked = native::F3dNative::is_never_linked_source_backed(arena.as_str());
+        let never_linked = native::F3dNative::is_never_linked_source_backed(arena.as_str())
+            && !native::F3dNative::is_standalone_only_source_backed(arena.as_str());
         for record in records {
             if let Some(key) = member_key(record.id()) {
                 all_members.insert(key);
