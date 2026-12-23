@@ -191,8 +191,8 @@ fn an_elliptical_arc_moves_only_while_the_listed_radii_reach_its_solved_ends() {
 }
 
 #[test]
-fn a_spline_whose_solved_end_moved_keeps_its_control_points_with_a_loss() {
-    for (end, moved) in [(0.01, false), (0.011, true)] {
+fn a_spline_keeps_its_control_points_with_a_loss_whether_or_not_its_ends_agree() {
+    for end in [0.01, 0.011] {
         let listed = listed_segment(
             0.0,
             1.0,
@@ -206,8 +206,32 @@ fn a_spline_whose_solved_end_moved_keeps_its_control_points_with_a_loss() {
         ];
         let (entity, report) = applied(&listed, &solved, false);
         assert_eq!(entity, listed);
-        assert_eq!(charged(&report), usize::from(moved));
+        assert_eq!(charged(&report), 1);
     }
+}
+
+#[test]
+fn a_half_ellipse_moves_and_charges_the_radius_that_its_ends_do_not_reach() {
+    let listed = listed_segment(
+        0.0,
+        1.0,
+        &json!({"btType":"BTCurveGeometryEllipse-1189","clockwise":false,"radius":0.004,
+            "minorRadius":0.002,"xCenter":0.0,"yCenter":0.0,"xDir":1.0,"yDir":0.0}),
+    );
+    let solved = [
+        point("curve.start", 0.014, 0.02),
+        point("curve.end", 0.006, 0.02),
+        segment(
+            "skEllipticalArc",
+            0.0,
+            PI,
+            &json!({"center2d":{"x":0.01,"y":0.02},"majorAxis2d":{"x":1.0,"y":0.0}}),
+        ),
+    ];
+    let (entity, report) = applied(&listed, &solved, false);
+    assert!(close(&entity["geometry"]["xCenter"], 0.01));
+    assert!(close(&entity["endParam"], PI));
+    assert_eq!(charged(&report), 1);
 }
 
 #[test]

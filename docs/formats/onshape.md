@@ -553,9 +553,13 @@ states `center2d` and `radius`; an `skText` states `lowerLeftCornerPosition2d`,
 the decoder takes its angles from the solved points that `startPointId` and
 `endPointId` name. An `skEllipticalArc` states no radii, and an
 `skSplineSegment` states no control points. The decoder keeps the listed radii
-or control points when the solved end points agree with them. A solved entity
-that is missing, has another form, or does not agree keeps the geometry of
-`features.json` and charges `sketch.solution-unread`. A `sketches.json` whose
+when the solved end points lie at their solved parameters on the ellipse with
+these radii, and charges `sketch.solution-unread` when an end point does not
+depend on one of them, as on a half ellipse. It keeps the listed control points
+of a spline and charges the same loss, because equal end points do not state
+the curve between them. A solved entity that is missing, has another form, or
+does not agree keeps the geometry of `features.json` and charges the same
+loss. A `sketches.json` whose
 `sketches` table is empty or unreadable, or whose row lists no `entities`,
 charges the same loss for each sketch that it leaves unsolved. A suppressed
 sketch without a solved row charges no loss.

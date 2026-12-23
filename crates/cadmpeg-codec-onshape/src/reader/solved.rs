@@ -112,7 +112,7 @@ fn solve(entity: &mut Value, row: &Value, solution: &Solved<'_>) -> Mapping<()> 
             .ok_or("the sketch entity has no geometry")?;
         write(geometry, changes.geometry)?;
     }
-    Ok(())
+    changes.unstated.map_or(Ok(()), |reason| Err(reason.into()))
 }
 
 fn write(row: &mut Row, fields: Vec<(&'static str, f64)>) -> Mapping<()> {
@@ -128,6 +128,8 @@ fn write(row: &mut Row, fields: Vec<(&'static str, f64)>) -> Mapping<()> {
 struct Changes {
     entity: Vec<(&'static str, f64)>,
     geometry: Vec<(&'static str, f64)>,
+    /// The listed geometry that stays and that the solved sketch cannot confirm.
+    unstated: Option<&'static str>,
 }
 
 fn changes(entity: &Value, row: &Value, solution: &Solved<'_>) -> Mapping<Changes> {
@@ -138,7 +140,7 @@ fn changes(entity: &Value, row: &Value, solution: &Solved<'_>) -> Mapping<Change
             let [x, y] = pair(row, "position2d")?;
             return Ok(Changes {
                 entity: vec![("x", x), ("y", y)],
-                geometry: Vec::new(),
+                ..Changes::default()
             });
         }
         (Some("BTMSketchTextEntity-1761"), Some("skText")) => {
@@ -153,7 +155,7 @@ fn changes(entity: &Value, row: &Value, solution: &Solved<'_>) -> Mapping<Change
                     ("baselineDirectionY", dy),
                     ("ascent", number(source, "height")?),
                 ],
-                geometry: Vec::new(),
+                ..Changes::default()
             });
         }
         _ => {}
@@ -182,17 +184,18 @@ fn changes(entity: &Value, row: &Value, solution: &Solved<'_>) -> Mapping<Change
             Ok(Changes {
                 entity: parameters(row)?,
                 geometry: vec![("pntX", x), ("pntY", y), ("dirX", dx), ("dirY", dy)],
+                ..Changes::default()
             })
         }
         (Some("BTCurveGeometryCircle-115"), Some("skCircle"), false) => {
             let [x, y] = pair(geometry, "center2d")?;
             Ok(Changes {
-                entity: Vec::new(),
                 geometry: vec![
                     ("xCenter", x),
                     ("yCenter", y),
                     ("radius", number(geometry, "radius")?),
                 ],
+                ..Changes::default()
             })
         }
         (Some("BTCurveGeometryCircle-115"), Some("skArc"), true) => {
@@ -234,6 +237,7 @@ fn arc(
             ("yCenter", y),
             ("radius", number(geometry, "radius")?),
         ],
+        ..Changes::default()
     })
 }
 
@@ -260,9 +264,12 @@ fn ellipse(
     let [dx, dy] = pair(geometry, "majorAxis2d")?;
     let radii = [number(listed, "radius")?, number(listed, "minorRadius")?];
     let span = parameters(row)?;
+    let mut reached = [false; 2];
     for ((_, parameter), point) in span.iter().zip(ends(entity, row, solution)?) {
         let (sine, cosine) = parameter.sin_cos();
         let [major, minor] = [radii[0] * cosine, radii[1] * sense * sine];
+        reached[0] |= major.abs() > SOLVED_END_TOLERANCE_M;
+        reached[1] |= minor.abs() > SOLVED_END_TOLERANCE_M;
         let at = [x + major * dx - minor * dy, y + major * dy + minor * dx];
         if !meets(at, point) {
             return Err("the solved ends are not on an ellipse with the listed radii".into());
@@ -271,11 +278,13 @@ fn ellipse(
     Ok(Changes {
         entity: span,
         geometry: vec![("xCenter", x), ("yCenter", y), ("xDir", dx), ("yDir", dy)],
+        unstated: (reached != [true; 2])
+            .then_some("the solved ends do not reach both listed radii of the ellipse"),
     })
 }
 
 /// A spline. The solved sketch states no control points, so the listed ones
-/// hold only where the end points are still the same.
+/// stay, and equal end points do not confirm the shape between them.
 fn spline(entity: &Value, listed: &Value, row: &Value, solution: &Solved<'_>) -> Mapping<Changes> {
     let controls = rows(listed, "controlPoints")?
         .iter()
@@ -286,7 +295,10 @@ fn spline(entity: &Value, listed: &Value, row: &Value, solution: &Solved<'_>) ->
     };
     let [start, end] = ends(entity, row, solution)?;
     if meets([*x0, *y0], start) && meets([*x1, *y1], end) {
-        Ok(Changes::default())
+        Ok(Changes {
+            unstated: Some("the solved spline has the listed ends and states no control points"),
+            ..Changes::default()
+        })
     } else {
         Err("the solved spline ends at other points and states no control points".into())
     }
