@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 
-use cadmpeg_core::decode::{ByteRange, DecodeContext, ExpandSpec, View};
+use cadmpeg_core::decode::{index_from_u32, ByteRange, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::{CodecError, ContainerEntry};
 mod admission;
 mod entry;
@@ -354,6 +354,52 @@ impl<'a> ArchiveSnapshot<'a> {
     /// Returns declarations in directory order, or physical order during recovery.
     pub fn entries(&self) -> &[EntryRecord] {
         &self.entries
+    }
+
+    /// Detection probe for bytes that do not start at a local header: whether
+    /// they end in a ZIP directory that lists a member `matches`. A directory
+    /// that does not parse answers `false`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the resource refusal of reading the directory.
+    pub fn footer_lists(
+        ctx: &DecodeContext<'_>,
+        bytes: &[u8],
+        matches: impl FnMut(&str) -> bool,
+    ) -> Result<bool, CodecError> {
+        if !Self::has_footer(bytes) {
+            return Ok(false);
+        }
+        match Self::contains_matching_name(ctx, View::over_retained(bytes), matches) {
+            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+            found => Ok(found.unwrap_or(false)),
+        }
+    }
+
+    /// The stored bytes of member `name`, at their offsets in `root`, the
+    /// bytes this archive was read from.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when no member has the name, or its stored range is
+    /// unbounded or lies outside `root`.
+    pub fn stored_member<'root>(
+        &self,
+        root: View<'root>,
+        name: &str,
+    ) -> Result<View<'root>, CodecError> {
+        let entry = self
+            .entry(name)
+            .ok_or_else(|| CodecError::malformed(format_args!("no member named {name:?}")))?;
+        let range = entry.stored_range()?;
+        usize::try_from(range.start)
+            .ok()
+            .zip(usize::try_from(range.end).ok())
+            .and_then(|(start, end)| View::over_retained(root.window()).child(start, end))
+            .ok_or_else(|| {
+                CodecError::malformed(format_args!("member {name:?} escapes the package"))
+            })
     }
 
     /// Finds an entry record by its exact archive name.
@@ -940,31 +986,27 @@ pub struct PhysicalSpan {
     pub role: ZipSpanRole,
 }
 
-fn u16_at(bytes: &[u8], offset: u64) -> Result<u16, CodecError> {
+/// The integer that `read` takes from the ZIP source at `offset`.
+fn integer_at<T>(
+    bytes: &[u8],
+    offset: u64,
+    read: fn(&[u8], usize) -> Option<T>,
+) -> Result<T, CodecError> {
     let start = usize::try_from(offset)
         .map_err(|_| CodecError::Malformed("ZIP offset does not fit memory".into()))?;
-    let raw = bytes
-        .get(start..start + 2)
-        .ok_or_else(|| CodecError::Malformed("truncated ZIP integer".into()))?;
-    View::u16_le_at(raw, 0).ok_or_else(|| CodecError::Malformed("truncated ZIP integer".into()))
+    read(bytes, start).ok_or_else(|| CodecError::Malformed("truncated ZIP integer".into()))
+}
+
+fn u16_at(bytes: &[u8], offset: u64) -> Result<u16, CodecError> {
+    integer_at(bytes, offset, View::u16_le_at)
 }
 
 fn u32_at(bytes: &[u8], offset: u64) -> Result<u32, CodecError> {
-    let start = usize::try_from(offset)
-        .map_err(|_| CodecError::Malformed("ZIP offset does not fit memory".into()))?;
-    let raw = bytes
-        .get(start..start + 4)
-        .ok_or_else(|| CodecError::Malformed("truncated ZIP integer".into()))?;
-    View::u32_le_at(raw, 0).ok_or_else(|| CodecError::Malformed("truncated ZIP integer".into()))
+    integer_at(bytes, offset, View::u32_le_at)
 }
 
 fn u64_at(bytes: &[u8], offset: u64) -> Result<u64, CodecError> {
-    let start = usize::try_from(offset)
-        .map_err(|_| CodecError::Malformed("ZIP offset does not fit memory".into()))?;
-    let raw = bytes
-        .get(start..start + 8)
-        .ok_or_else(|| CodecError::Malformed("truncated ZIP integer".into()))?;
-    View::u64_le_at(raw, 0).ok_or_else(|| CodecError::Malformed("truncated ZIP integer".into()))
+    integer_at(bytes, offset, View::u64_le_at)
 }
 
 fn signature_at(bytes: &[u8], offset: u64) -> Option<[u8; 4]> {
@@ -1313,6 +1355,52 @@ fn declared_storage(
                 uncompressed_size,
             )
         }
+    }
+}
+
+/// The member that the local header at the start of a ZIP states.
+#[derive(Debug, Clone, Copy)]
+pub struct LeadingMember<'a> {
+    /// The stated member name.
+    pub name: &'a str,
+    /// The stated compression method.
+    pub method: u16,
+    /// The bytes after the header: the stated compressed size of them, or all
+    /// of them where the header states no size or more than the buffer holds.
+    /// `None` when the buffer ends before the data starts.
+    pub payload: Option<&'a [u8]>,
+}
+
+impl<'a> LeadingMember<'a> {
+    /// Reads the local header at the start of `bytes`, without a check of its
+    /// signature. `None` when the fixed fields or the name are not whole, or
+    /// the name is not UTF-8.
+    #[must_use]
+    pub fn read(bytes: &'a [u8]) -> Option<Self> {
+        /// Length of the fixed part of a local file header.
+        const HEADER_LEN: usize = 30;
+        const METHOD: usize = 8;
+        const COMPRESSED_SIZE: usize = 18;
+        const NAME_LEN: usize = 26;
+        const EXTRA_LEN: usize = 28;
+        let method = View::u16_le_at(bytes, METHOD)?;
+        let compressed = View::u32_le_at(bytes, COMPRESSED_SIZE)?;
+        let name_len = View::u16_le_at(bytes, NAME_LEN)?;
+        let extra_len = View::u16_le_at(bytes, EXTRA_LEN)?;
+        let name_end = HEADER_LEN.checked_add(usize::from(name_len))?;
+        let data_start = name_end.checked_add(usize::from(extra_len))?;
+        let name = std::str::from_utf8(bytes.get(HEADER_LEN..name_end)?).ok()?;
+        let payload = bytes
+            .get(data_start..)
+            .map(|rest| match index_from_u32(compressed) {
+                0 => rest,
+                declared => rest.get(..declared).unwrap_or(rest),
+            });
+        Some(Self {
+            name,
+            method,
+            payload,
+        })
     }
 }
 

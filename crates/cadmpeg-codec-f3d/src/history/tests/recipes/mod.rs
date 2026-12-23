@@ -14,6 +14,7 @@ use crate::records::topology::{
     construction::DesignConstructionOperandGroup,
     construction::DesignConstructionOperandGroupFrame, extrude_selection::DesignOperandRole,
 };
+use crate::test_support::operand_group_frame;
 
 mod body_history;
 mod hem_carriers;
@@ -57,24 +58,8 @@ fn direct_body_fixture() -> (
                 offset: 0,
             }],
             lost_edge_references: Vec::new(),
-            frame: DesignConstructionOperandGroupFrame::try_from(
-                crate::records::topology::construction::DesignConstructionOperandGroupFrameDraft {
-                    member_count_offset: 0,
-                    auxiliary_records: Vec::new(),
-                    auxiliary_paths: Vec::new(),
-                    trailing_records: Vec::new(),
-                    trailing_transforms: Vec::new(),
-                    trailing_dual_transforms: Vec::new(),
-                    trailing_flags: Vec::new(),
-                    opaque_index: 1,
-                    opaque_index_offset: 18,
-                    opaque_scalar: 0.0,
-                    opaque_scalar_offset: 22,
-                    variant: false,
-                    closing_flag: false,
-                },
-            )
-            .unwrap(),
+            frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(0, 18))
+                .unwrap(),
             operand_role:
                 crate::records::topology::construction::DesignConstructionOperandRole::Other(
                     DesignOperandRole::BODIES_B,

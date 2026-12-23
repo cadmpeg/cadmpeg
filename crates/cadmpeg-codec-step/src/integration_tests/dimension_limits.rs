@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Limit dimensions retain absolute limits through STEP generation.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::Tolerance;
 use cadmpeg_ir::pmi::PmiDefinition;
 
-use crate::export::write_step;
 use crate::test_support::exchange::decode_inline;
+use crate::test_support::exchange::{decode_source, written_step};
 use crate::test_support::pmi_limits::LIMIT_DIMENSION;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::StepSchema;
 
 const EPS_LIMIT: f64 = 1.0e-12;
 
@@ -25,23 +22,14 @@ fn limit_dimensions_round_trip_with_and_without_a_nominal() {
             LIMIT_DIMENSION.replace("(#12,#11,#13)", "(#12,#13)")
         };
         let result = decode_inline(&input);
-        let mut output = Vec::new();
-        write_step(
-            result.ir(),
-            &mut output,
-            StepSchema::Ap242Edition3,
-            &StepWriteOptions::default(),
-        )
-        .expect("write limits");
-        let text = std::str::from_utf8(&output).expect("STEP text");
+        let output = written_step(result.ir(), StepSchema::Ap242Edition3).0;
+        let text = &output;
         for name in ["'lower limit'", "'upper limit'"] {
             assert!(text.contains(name), "{name} in {text}");
         }
         assert_eq!(text.contains("'nominal value'"), with_nominal);
         assert!(!text.contains("PLUS_MINUS_TOLERANCE"));
-        let roundtrip = StepCodec::default()
-            .decode(&mut Cursor::new(output), &DecodeOptions::default())
-            .expect("decode generated limits");
+        let roundtrip = decode_source(output);
         let dimension = roundtrip
             .ir()
             .model

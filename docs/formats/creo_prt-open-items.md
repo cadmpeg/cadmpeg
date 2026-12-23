@@ -1099,8 +1099,14 @@ angle value differs only in the `dim_type` `21` dimension. A partial angle also
 leaves the internal-centerline axis path unresolved when the section holds no
 unique `u=0` line, and the full-turn carrier axis rule does not apply to it.
 
+A one-sided partial angle transfers its magnitude with an unread axis. The end
+cap of the generated solid fixes the rotation sense geometrically; no rule
+reads that sense yet.
+
 **Need.** Identify the direction state and the side-value and reference
-owners before constructing a partial angular interval. Missing values do not
+owners before constructing a directed partial angular interval. Save one
+270-degree revolve, flip its direction, and save it again; compare the two
+feature rows. Missing values do not
 imply zero, a partial turn, or a full turn. Preserve the complete raw choice
 vectors.
 
@@ -1180,10 +1186,12 @@ class-200 entries and a source-less class-200 cylinder entry outside the defined
 four-entry circular forms?
 
 **Known.** `creo_prt.md` §6 defines the general cap-pair rule with unique
-source-less class-204 and class-203 entries and populated source identifiers on
-every remaining class-200 entry. The separate circular forms define exactly four
-entries. Placed cap planes and a materialized cylinder do not select the current
-source profile in a table outside those forms.
+source-less class-204 and class-203 entries and populated source identifiers
+on every remaining class-200 entry. The separate circular forms define exactly
+four entries. Placed cap planes and a materialized cylinder do not select the
+current source profile in a table outside those forms. In the two-cap table
+with one source-less class-200 cylinder entry, the decoder infers the circle
+profile by elimination and reports `creo/feature.sweep-profile-inferred`.
 
 **Need.** Define current profile selection and the source-profile and cap-use
 roles of all entries before deriving an operation span from the cap pair.
@@ -1522,7 +1530,10 @@ assigns each visible face to its body (`creo_prt.md` §3 and §5); grouping
 considers admitted faces that are not active-datum rows without a visible row,
 keeps quilt-only or null-owned components native, reports quilt-only and
 non-visible/active-datum components as non-body rather than unowned, and leaves
-mixed body/non-body visible ownership unresolved. An unmaterialized next target
+mixed body/non-body visible ownership unresolved. A `qlt_array` entry with
+`data_type = 39` names a quilt `first_geom_ptr`; following `next_geom_ptr`
+over `srf_array` rows resolves that quilt's visible faces and keeps them native
+as a non-body component. An unmaterialized next target
 prevents a complete roster; equal opaque body-ID images alone do not establish
 a general multibody grammar.
 

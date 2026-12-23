@@ -1,9 +1,9 @@
 //! Byte-level tests of where a child's framed block meets its owner's block tail.
 
-use crate::carchive::reader::Reader;
 use crate::carchive::rules::feature::owner_block_tail;
-use crate::test_support::carchive::{named_feature_object, reader_over};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::named_feature_object;
+use crate::test_support::carchive::read_with;
+use crate::test_support::carchive::read_with_classes;
 
 /// The tail record of a feature block, from the block's fixed bytes on: the 35 fixed bytes and
 /// what `named_feature_object` writes after them.
@@ -17,11 +17,9 @@ fn fixed_and_tail() -> Vec<u8> {
 }
 
 fn owner_tail(bytes: &[u8]) -> Option<usize> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let reader: Reader<'_> = reader_over(&ctx, bytes);
-    owner_block_tail(&reader, "moSMMiteredFlange_c", 64).expect("search")
+    read_with(bytes, None, |reader| {
+        owner_block_tail(reader, "moSMMiteredFlange_c", 64).expect("search")
+    })
 }
 
 #[test]
@@ -38,13 +36,11 @@ fn an_owner_block_tail_can_follow_u32_one_and_four_zero_bytes() {
 
 /// Reads the feature object of `class` in `bytes`; returns whether it read and where it ended.
 fn feature_end(bytes: &[u8], class: &str) -> (bool, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let known = std::collections::HashMap::from([(1, std::sync::Arc::<str>::from("moNodeName_c"))]);
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 2, Some(16000));
-    let read = crate::carchive::rules::feature::feature(&mut reader, class).is_ok();
-    (read, reader.p)
+    read_with_classes(bytes, known, 2, Some(16000), |reader| {
+        let read = crate::carchive::rules::feature::feature(reader, class).is_ok();
+        (read, reader.p)
+    })
 }
 
 #[test]

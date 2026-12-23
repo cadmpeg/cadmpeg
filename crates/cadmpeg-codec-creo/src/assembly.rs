@@ -47,6 +47,7 @@ pub(crate) enum RowFault {
     Unread,
 }
 
+use crate::psb::complete_compact;
 use RowFault::{Broken, Unread};
 
 /// One component placed by the assembly.
@@ -111,13 +112,13 @@ impl MemberTable {
 /// `None` means `payload` holds no `members` field, more than one, or an
 /// array header that does not frame one.
 pub(crate) fn member_table(payload: &[u8]) -> Option<MemberTable> {
-    let start = unique_field(payload)?;
+    let start = crate::psb::exactly_one_match(payload, MEMBERS_FIELD)?;
     let mut view = View::over_retained(payload);
     view.seek(start.checked_add(MEMBERS_FIELD.len())?)?;
     expect(&mut view, &[0xf1, 0xf8])?;
-    let declared = compact(&mut view)?;
+    let declared = complete_compact(&mut view)?;
     expect(&mut view, &[0xf7])?;
-    let element = compact(&mut view)?;
+    let element = complete_compact(&mut view)?;
     expect(&mut view, &[0xfb, 0xe3])?;
     let mut table = MemberTable {
         offset: start,
@@ -201,13 +202,6 @@ pub(crate) fn member_fields(payload: &[u8]) -> impl Iterator<Item = usize> + '_ 
     })
 }
 
-fn unique_field(payload: &[u8]) -> Option<usize> {
-    let first = cadmpeg_core::bytes::find(payload, MEMBERS_FIELD)?;
-    cadmpeg_core::bytes::find_from(payload, MEMBERS_FIELD, first + 1)
-        .is_none()
-        .then_some(first)
-}
-
 fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
     (view.take(bytes.len())? == bytes).then_some(())
 }
@@ -215,12 +209,6 @@ fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
 /// [`expect`] inside a row, where a differing token breaks the grammar.
 fn token(view: &mut View<'_>, bytes: &[u8]) -> Result<(), RowFault> {
     expect(view, bytes).ok_or(Broken)
-}
-
-fn compact(view: &mut View<'_>) -> Option<u32> {
-    let (value, end) = crate::psb::complete_compact_int(view.window(), view.position())?;
-    view.seek(end)?;
-    Some(value)
 }
 
 /// A NUL-terminated UTF-8 model name. A name without its NUL in the section,
@@ -275,7 +263,7 @@ fn optional_named(view: &mut View<'_>, kind: u8, field: &[u8]) -> Result<bool, R
 fn element_repeat(view: &mut View<'_>, element: u32) -> Result<(), RowFault> {
     if view.unread().starts_with(&[0xf1, 0xf7]) {
         view.skip(2).ok_or(Broken)?;
-        if compact(view).ok_or(Broken)? != element {
+        if complete_compact(view).ok_or(Broken)? != element {
             return Err(Broken);
         }
     }
@@ -293,7 +281,7 @@ fn null_reference(view: &mut View<'_>) -> Result<(), RowFault> {
 
 fn schema_row(view: &mut View<'_>, element: u32) -> Result<(Member, u8), RowFault> {
     named(view, 0x01, b"id")?;
-    let id = compact(view).ok_or(Broken)?;
+    let id = complete_compact(view).ok_or(Broken)?;
     named(view, 0x01, b"type")?;
     let kind = MemberKind::from_byte(view.u8().ok_or(Broken)?);
     named(view, 0x0a, b"name")?;
@@ -329,7 +317,7 @@ fn schema_row(view: &mut View<'_>, element: u32) -> Result<(Member, u8), RowFaul
 }
 
 fn positional_row(view: &mut View<'_>, element: u32) -> Result<(Member, u8), RowFault> {
-    let id = compact(view).ok_or(Broken)?;
+    let id = complete_compact(view).ok_or(Broken)?;
     let kind = MemberKind::from_byte(view.u8().ok_or(Broken)?);
     let child = name(view)?;
     let family_name = name(view)?;

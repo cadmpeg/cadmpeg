@@ -4,7 +4,12 @@ use super::{
     FeatureSimpleHoleConstructionGroup, FeatureSimpleHoleRepeatedScalarLane,
     FeatureSimpleHoleRepeatedScalarLaneBlockReferences,
 };
+use crate::native::features::holes::{
+    feature_simple_hole_templates, feature_threaded_hole_templates,
+};
 use crate::native::features::operation_record::FeatureOperationRecord;
+use crate::test_support::test_wire::assert_canonical_wire;
+use crate::test_support::test_wire::with_member;
 use cadmpeg_core::serde_erase::json;
 
 use crate::native::features::test_support::check_lane_wire;
@@ -29,28 +34,10 @@ fn hole_package_group_uses(
     crate::native::features::holes::feature_hole_package_construction_group_uses(lanes, groups)
 }
 
-fn simple_hole_templates(
-    labels: &[crate::native::features::FeatureOperationLabel],
-    records: &[FeatureOperationRecord],
-    strings: &[crate::native::features::FeaturePayloadString],
-) -> Vec<crate::native::features::holes::FeatureSimpleHoleTemplate> {
-    crate::native::features::holes::feature_simple_hole_templates(labels, records, strings)
-}
-
-fn threaded_hole_templates(
-    labels: &[crate::native::features::FeatureOperationLabel],
-    records: &[FeatureOperationRecord],
-    strings: &[crate::native::features::FeaturePayloadString],
-) -> Vec<crate::native::features::holes::FeatureThreadedHoleTemplate> {
-    crate::native::features::holes::feature_threaded_hole_templates(labels, records, strings)
-}
-
 #[test]
 fn symbolic_thread_text_frame_derives_marker() {
     let json = r#"{"id":"frame","symbolic_thread":"thread","ordinal":0,"marker":3,"value":"CUT","source_offset":10}"#;
-    let frame: crate::native::features::holes::FeatureSymbolicThreadTextFrame =
-        serde_json::from_str(json).unwrap();
-    assert_eq!(json::to_string(&frame).unwrap(), json);
+    assert_canonical_wire::<crate::native::features::holes::FeatureSymbolicThreadTextFrame>(json);
     for marker in [0, 4, 255] {
         let invalid = json.replace("\"marker\":3", &format!("\"marker\":{marker}"));
         let error = serde_json::from_str::<
@@ -93,9 +80,7 @@ fn symbolic_thread_container() -> crate::container::Container<'static> {
         &[(&[0xff; 4], "SYMBOLIC_THREAD", payload)],
         &[],
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    crate::container::scan_bytes(file).expect("symbolic thread container")
+    crate::test_support::test_prt::ug_part_container(part)
 }
 
 #[test]
@@ -146,7 +131,7 @@ fn nx_simple_hole_template_requires_exact_ordered_tokens() {
         .unwrap(),
         source_offset: 130,
     };
-    let templates = simple_hole_templates(
+    let templates = feature_simple_hole_templates(
         std::slice::from_ref(&label),
         std::slice::from_ref(&record),
         std::slice::from_ref(&string),
@@ -229,7 +214,7 @@ fn nx_simple_hole_template_requires_exact_ordered_tokens() {
         .unwrap(),
         source_offset: 130,
     };
-    let counterbored_templates = simple_hole_templates(
+    let counterbored_templates = feature_simple_hole_templates(
         &[counterbored_label],
         &[counterbored_record],
         &[counterbored_string],
@@ -256,7 +241,7 @@ fn nx_simple_hole_template_requires_exact_ordered_tokens() {
         .unwrap(),
         source_offset: 130,
     };
-    let countersunk_templates = simple_hole_templates(
+    let countersunk_templates = feature_simple_hole_templates(
         &[countersunk_label],
         &[countersunk_record],
         &[countersunk_string],
@@ -271,7 +256,7 @@ fn nx_simple_hole_template_requires_exact_ordered_tokens() {
     duplicate.id = "payload-string#3-1".to_string();
     duplicate.ordinal = 1;
     duplicate.source_offset += 64;
-    assert!(simple_hole_templates(
+    assert!(feature_simple_hole_templates(
         std::slice::from_ref(&label),
         std::slice::from_ref(&record),
         &[string.clone(), duplicate],
@@ -285,7 +270,7 @@ fn nx_simple_hole_template_requires_exact_ordered_tokens() {
         value: crate::payload_text::PayloadText::new("Hole_Unknown".to_string()).unwrap(),
         source_offset: 194,
     };
-    assert!(simple_hole_templates(
+    assert!(feature_simple_hole_templates(
         std::slice::from_ref(&label),
         std::slice::from_ref(&record),
         &[string.clone(), unknown],
@@ -297,7 +282,7 @@ fn nx_simple_hole_template_requires_exact_ordered_tokens() {
         "Hole_GeneralHole_Simple_Through_EndChamfer_StartChamfer".to_string(),
     )
     .unwrap();
-    assert!(simple_hole_templates(&[label], &[record], &[malformed]).is_empty());
+    assert!(feature_simple_hole_templates(&[label], &[record], &[malformed]).is_empty());
 }
 
 #[test]
@@ -338,7 +323,7 @@ fn nx_threaded_hole_template_requires_simple_hole_and_exact_tokens() {
         .unwrap(),
         source_offset: 130,
     };
-    let templates = threaded_hole_templates(
+    let templates = feature_threaded_hole_templates(
         std::slice::from_ref(&label),
         std::slice::from_ref(&record),
         std::slice::from_ref(&string),
@@ -367,7 +352,7 @@ fn nx_threaded_hole_template_requires_simple_hole_and_exact_tokens() {
 
     let mut non_simple_label = label.clone();
     non_simple_label.value = "CBORE_HOLE".to_string();
-    assert!(threaded_hole_templates(
+    assert!(feature_threaded_hole_templates(
         &[non_simple_label],
         std::slice::from_ref(&record),
         std::slice::from_ref(&string),
@@ -378,7 +363,7 @@ fn nx_threaded_hole_template_requires_simple_hole_and_exact_tokens() {
     duplicate.id = "payload-string#threaded-1".to_string();
     duplicate.ordinal = 1;
     duplicate.source_offset += 64;
-    assert!(threaded_hole_templates(
+    assert!(feature_threaded_hole_templates(
         std::slice::from_ref(&label),
         std::slice::from_ref(&record),
         &[string.clone(), duplicate],
@@ -390,7 +375,7 @@ fn nx_threaded_hole_template_requires_simple_hole_and_exact_tokens() {
         "Hole_ThreadedHole_M Profile_Blind_Extra".to_string(),
     )
     .unwrap();
-    assert!(threaded_hole_templates(&[label], &[record], &[unknown]).is_empty());
+    assert!(feature_threaded_hole_templates(&[label], &[record], &[unknown]).is_empty());
 }
 
 fn repeated_scalar_lane_container() -> crate::container::Container<'static> {
@@ -405,9 +390,7 @@ fn repeated_scalar_lane_container() -> crate::container::Container<'static> {
         &[(&[0xff; 4], "SIMPLE HOLE", payload)],
         &[],
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    crate::container::scan_bytes(file).expect("repeated scalar lane container")
+    crate::test_support::test_prt::ug_part_container(part)
 }
 
 fn repeated_scalar_block_reference_container() -> crate::container::Container<'static> {
@@ -434,9 +417,7 @@ fn repeated_scalar_block_reference_container() -> crate::container::Container<'s
         &[(&[3, 0xff, 0xff, 0xff], "SIMPLE HOLE", payload)],
         &store,
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    crate::container::scan_bytes(file).expect("repeated scalar block reference container")
+    crate::test_support::test_prt::ug_part_container(part)
 }
 
 fn hole_package_lane_container() -> crate::container::Container<'static> {
@@ -449,9 +430,7 @@ fn hole_package_lane_container() -> crate::container::Container<'static> {
         &[(&[0xff; 4], "HOLE PACKAGE", payload)],
         &store,
     );
-    let file =
-        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
-    crate::container::scan_bytes(file).expect("hole package lane container")
+    crate::test_support::test_prt::ug_part_container(part)
 }
 
 #[test]
@@ -873,9 +852,7 @@ fn simple_hole_reference_pairs_preserve_wire_and_reject_wrong_witness_wrappers()
     use crate::om::simple_hole_references::{FIRST_PREFIX, SECOND_PREFIX};
     let json = r#"{"id":"references","operation_label":"operation","first_data_blocks":["a","b"],"second_data_blocks":["c","d"],"first_reference_offsets":[10,13],"second_reference_offsets":[30,32]}"#;
     let base: serde_json::Value = serde_json::from_str(json).unwrap();
-    let record: FeatureSimpleHoleRepeatedScalarLaneBlockReferences =
-        serde_json::from_str(json).unwrap();
-    assert_eq!(json::to_string(&record).unwrap(), json);
+    assert_canonical_wire::<FeatureSimpleHoleRepeatedScalarLaneBlockReferences>(json);
     for first in [false, true] {
         for second in [false, true] {
             let mut wire = base.clone();
@@ -897,9 +874,12 @@ fn simple_hole_reference_pairs_preserve_wire_and_reject_wrong_witness_wrappers()
         ("first_reference_prefix", SECOND_PREFIX),
         ("second_reference_prefix", FIRST_PREFIX),
     ] {
-        let mut wire = base.clone();
-        wire[field] = cadmpeg_core::json!(cadmpeg_ir::native::bytes::NativeBytes::from(prefix));
-        let error = json::from_value::<FeatureSimpleHoleRepeatedScalarLaneBlockReferences>(wire)
+        let error =
+            json::from_value::<FeatureSimpleHoleRepeatedScalarLaneBlockReferences>(with_member(
+                &base,
+                field,
+                cadmpeg_core::json!(cadmpeg_ir::native::bytes::NativeBytes::from(prefix)),
+            ))
             .unwrap_err();
         assert!(error.to_string().contains(field));
     }

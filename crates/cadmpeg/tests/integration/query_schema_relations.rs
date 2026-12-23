@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Inferred `query schema` relation-column integration tests.
 
-use cadmpeg_core::serde_erase::json;
 use predicates::prelude::{predicate, PredicateBooleanExt};
 use tempfile::tempdir;
 
-use crate::binary_support::cadmpeg;
+use crate::binary_support::{cadmpeg, success_json};
 use crate::query_support::write;
 
 const REL_DOC: &str = r#"{
@@ -52,12 +51,14 @@ fn schema_relation_column_marks_ref_and_refs() {
             "relation=ref|refs paths are graph --follow fields and join keys",
         ));
 
-    let json = cadmpeg()
-        .args(["query", "schema", "--json", "file", path, "design.features"])
-        .output()
-        .unwrap();
-    assert!(json.status.success());
-    let value: serde_json::Value = json::from_slice(&json.stdout).unwrap();
+    let value = success_json(cadmpeg().args([
+        "query",
+        "schema",
+        "--json",
+        "file",
+        path,
+        "design.features",
+    ]));
     assert_eq!(value["command"], "query");
     let fields = value["payload"]["fields"].as_array().unwrap();
     let by_path: std::collections::BTreeMap<&str, &serde_json::Value> = fields

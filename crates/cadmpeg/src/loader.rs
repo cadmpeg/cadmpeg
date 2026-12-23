@@ -376,25 +376,7 @@ mod tests {
         let path = directory.path().join("part.cadir.json");
         let text = CadIr::empty().to_canonical_json().unwrap();
         std::fs::write(&path, &text).unwrap();
-        let report: DecodeReport = json::from_value(cadmpeg_core::json!({
-            "identity": {"kind": "unclassified", "format": "test"},
-            "transfer": {"kind": "design", "geometry_transferred": false},
-            "coverage": {},
-            "losses": [],
-            "notes": [],
-            "transfer_ledger": {"entries": []},
-        }))
-        .unwrap();
-        let sidecar = DecodeSidecar::bind_sha256(
-            cadmpeg_ir::hash::digest::Sha256Digest::digest(text.as_bytes()),
-            report,
-            SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(b"source")),
-        );
-        std::fs::write(
-            cadmpeg_ir::decode_sidecar_path(&path).unwrap(),
-            sidecar.to_canonical_json().unwrap(),
-        )
-        .unwrap();
+        crate::test_support::write_sidecar(&path, &text, crate::test_support::source_fidelity(&[]));
 
         let outcome = load_artifact(
             &InputCatalog::with_builtins(),
@@ -493,50 +475,13 @@ mod tests {
     fn a_record_the_read_gives_up_takes_its_sidecar_annotations() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("part.cadir.json");
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let given_up = ir.geometry.points[0].id.as_str();
-        let kept = ir.geometry.points[1].id.as_str();
-        let mut value = json::to_value(&ir).unwrap();
-        value["geometry"]["points"][0]["position"] = cadmpeg_core::json!("not a point");
-        let text = value.to_string();
+        let (text, given_up, kept) = crate::test_support::cube_with_unreadable_point();
         std::fs::write(&path, &text).unwrap();
-        let report: DecodeReport = json::from_value(cadmpeg_core::json!({
-            "identity": {"kind": "unclassified", "format": "test"},
-            "transfer": {"kind": "design", "geometry_transferred": false},
-            "coverage": {},
-            "losses": [],
-            "notes": [],
-            "transfer_ledger": {"entries": []},
-        }))
-        .unwrap();
-        let stream =
-            cadmpeg_ir::annotations::StreamHandle::new(cadmpeg_ir::stream_name!("test:source"));
-        let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
-        annotations.note(
-            cadmpeg_ir::ids::Identity::new(given_up).expect("identity grammar"),
-            &stream,
-            0,
-            None,
+        crate::test_support::write_sidecar(
+            &path,
+            &text,
+            crate::test_support::source_fidelity(&[&given_up, &kept]),
         );
-        annotations.note(
-            cadmpeg_ir::ids::Identity::new(kept).expect("identity grammar"),
-            &stream,
-            0,
-            None,
-        );
-        let mut fidelity =
-            SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(b"source"));
-        fidelity.annotations = annotations.build();
-        let sidecar = DecodeSidecar::bind_sha256(
-            cadmpeg_ir::hash::digest::Sha256Digest::digest(text.as_bytes()),
-            report,
-            fidelity,
-        );
-        std::fs::write(
-            cadmpeg_ir::decode_sidecar_path(&path).unwrap(),
-            sidecar.to_canonical_json().unwrap(),
-        )
-        .unwrap();
 
         let outcome = load_artifact(
             &InputCatalog::with_builtins(),

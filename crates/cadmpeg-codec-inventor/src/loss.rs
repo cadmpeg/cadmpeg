@@ -19,7 +19,7 @@
 //! default.
 
 use cadmpeg_ir::report::{
-    loss::{LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind},
+    loss::{LossKind, LossNote, LossTaxonomy, NamespacedLossKind},
     Severity,
 };
 
@@ -353,8 +353,21 @@ pub(crate) enum InventorLossCode {
     FeatureSplitModeOneNative,
     /// Split mode 2 operands differ from the selected-face construction.
     FeatureSplitModeTwoNative,
-    /// A surface-tool Split retains its unresolved kept side.
+    /// A sketch-tool body trim retains its unresolved kept side.
     FeatureSplitTrimSideNative,
+    /// A surface-tool body trim reads its side Boolean against the tool's
+    /// oriented normal.
+    FeatureSplitTrimSideAssumed,
+    /// A surface-tool body trim applies the segment-major-19 form to another
+    /// segment major version.
+    FeatureSplitTrimVersionAssumed,
+    /// A solid Split or body trim reads its sketch tool as the selected curves
+    /// projected along the sketch normal.
+    FeatureSplitSketchToolAssumed,
+    /// A solid Split reads more than two result bodies.
+    FeatureSplitResultCountAssumed,
+    /// A selected-face Split reads more than one face item.
+    FeatureSplitFaceCountAssumed,
     /// Selected Split faces retain their historical selector identity.
     FeatureSplitFaceSelectionNative,
     /// Selected-face Split uses the segment-major-19 control reading.
@@ -895,6 +908,11 @@ impl InventorLossCode {
             Self::FeatureSplitModeOneNative => "feature.split-mode-one-native",
             Self::FeatureSplitModeTwoNative => "feature.split-mode-two-native",
             Self::FeatureSplitTrimSideNative => "feature.split-trim-side-native",
+            Self::FeatureSplitTrimSideAssumed => "feature.split-trim-side-assumed",
+            Self::FeatureSplitTrimVersionAssumed => "feature.split-trim-version-assumed",
+            Self::FeatureSplitSketchToolAssumed => "feature.split-sketch-tool-assumed",
+            Self::FeatureSplitResultCountAssumed => "feature.split-result-count-assumed",
+            Self::FeatureSplitFaceCountAssumed => "feature.split-face-count-assumed",
             Self::FeatureSplitFaceSelectionNative => "feature.split-face-selection-native",
             Self::FeatureSplitFaceControlsAssumed => "feature.split-face-controls-assumed",
             Self::FeatureFlatPatternFixedFaceUnstated => "feature.flat-pattern-fixed-face-unstated",
@@ -1184,6 +1202,11 @@ impl InventorLossCode {
             | Self::FeatureSplitModeOneNative
             | Self::FeatureSplitModeTwoNative
             | Self::FeatureSplitTrimSideNative
+            | Self::FeatureSplitTrimSideAssumed
+            | Self::FeatureSplitTrimVersionAssumed
+            | Self::FeatureSplitSketchToolAssumed
+            | Self::FeatureSplitResultCountAssumed
+            | Self::FeatureSplitFaceCountAssumed
             | Self::FeatureSplitFaceControlsAssumed
             | Self::FeatureSplitFaceSelectionNative
             | Self::FeatureFlatPatternFixedFaceUnstated
@@ -1319,12 +1342,7 @@ impl InventorLossCode {
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
         NamespacedLossKind::new(
-            const {
-                match LossNamespace::new("inventor") {
-                    Ok(namespace) => namespace,
-                    Err(_) => panic!("reserved codec namespace"),
-                }
-            },
+            cadmpeg_ir::loss_namespace!("inventor"),
             self.code(),
             self.shared_taxonomy(),
         )
@@ -1353,7 +1371,6 @@ impl InventorLossCode {
 #[cfg(test)]
 mod tests {
     use super::InventorLossCode;
-    use std::collections::BTreeSet;
 
     /// Value-level golden: the stable string form of every code, pinned.
     #[test]
@@ -1506,6 +1523,11 @@ mod tests {
                 "feature.split-mode-one-native",
                 "feature.split-mode-two-native",
                 "feature.split-trim-side-native",
+                "feature.split-trim-side-assumed",
+                "feature.split-trim-version-assumed",
+                "feature.split-sketch-tool-assumed",
+                "feature.split-result-count-assumed",
+                "feature.split-face-count-assumed",
                 "feature.split-face-selection-native",
                 "feature.split-face-controls-assumed",
                 "feature.body-selection-native",
@@ -1631,18 +1653,10 @@ mod tests {
     /// Codes are unique and use the stable `family.detail` kebab shape.
     #[test]
     fn codes_are_unique_and_well_formed() {
-        let mut seen = BTreeSet::new();
-        for code in InventorLossCode::ALL {
-            let text = code.code();
-            assert!(seen.insert(text), "duplicate code {text}");
-            let (family, detail) = text.split_once('.').expect("family.detail shape");
-            assert!(!family.is_empty() && !detail.is_empty());
-            assert!(
-                text.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'-'),
-                "code {text} is not lowercase kebab"
-            );
-        }
+        cadmpeg_test_support::losses::assert_codes_well_formed(
+            InventorLossCode::ALL.iter().map(|code| code.code()),
+            u8::is_ascii_lowercase,
+        );
     }
 
     #[test]

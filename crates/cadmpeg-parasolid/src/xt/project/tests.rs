@@ -7,20 +7,12 @@ use super::{
     polyline_vertex_range, prune_unreferenced_carriers, retain_live_annotations, CurvePointCache,
     EdgeGeometryRange, EdgeRangeReading,
 };
+use crate::test_support::fixed_record::{cone_record, put_f64, put_ref, put_vec3, record};
+use crate::test_support::with_decode_context;
 use crate::xt::carrier::geometry_work::GeometryWorkBudget;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::Point3;
-
-/// A service-policy decode context for bounded geometry evaluation.
-fn with_decode_context<T>(f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::service();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)
-        .expect("empty test input fits the service policy");
-    f(&ctx)
-}
 
 #[test]
 fn a_pcurve_use_range_snaps_to_the_knot_domain() {
@@ -1115,40 +1107,6 @@ fn an_edge_whose_vertices_sit_in_reverse_order_on_an_open_spline_runs_against_it
     assert!(!super::open_spline_runs_from_end_to_start(
         &closed, near_end, near_start
     ));
-}
-
-/// One fixed-length record: a `00 <tag>` header then a zeroed payload the
-/// caller fills at the documented offsets.
-fn record(tag: u8, len: usize) -> Vec<u8> {
-    let mut bytes = vec![0_u8; len];
-    bytes[1] = tag;
-    bytes
-}
-
-fn put_ref(bytes: &mut [u8], at: usize, value: u16) {
-    bytes[at..at + 2].copy_from_slice(&value.to_be_bytes());
-}
-
-fn put_f64(bytes: &mut [u8], at: usize, value: f64) {
-    bytes[at..at + 8].copy_from_slice(&value.to_be_bytes());
-}
-
-fn put_vec3(bytes: &mut [u8], at: usize, xyz: [f64; 3]) {
-    for (index, value) in xyz.into_iter().enumerate() {
-        put_f64(bytes, at + 8 * index, value);
-    }
-}
-
-fn cone_record(xmt: u16, sine: f64, cosine: f64) -> Vec<u8> {
-    let mut bytes = record(0x34, 115);
-    put_ref(&mut bytes, 2, xmt);
-    bytes[18] = b'+';
-    put_vec3(&mut bytes, 43, [0.0, 0.0, 1.0]);
-    put_f64(&mut bytes, 67, 0.001);
-    put_f64(&mut bytes, 75, sine);
-    put_f64(&mut bytes, 83, cosine);
-    put_vec3(&mut bytes, 91, [1.0, 0.0, 0.0]);
-    bytes
 }
 
 fn torus_record(xmt: u16, major: f64) -> Vec<u8> {

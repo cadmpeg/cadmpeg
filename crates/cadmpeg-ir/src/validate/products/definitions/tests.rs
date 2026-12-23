@@ -2,6 +2,7 @@
 //! Part 10, Products (§8.1): each rule broken once by an invented document,
 //! and the document that obeys it.
 
+use crate::validate::products::tests::found;
 use cadmpeg_core::decode::ContentScope;
 use cadmpeg_core::text::NonBlankString;
 
@@ -18,7 +19,6 @@ use crate::products::{
 use crate::report::Severity;
 use crate::transform::Transform;
 use crate::validate::design::fixture::{self, id};
-use crate::validate::validate_neutral;
 
 fn occurrence(key: &str) -> OccurrenceId {
     id("occurrence", key)
@@ -74,17 +74,6 @@ fn occurrence_mut<'a>(ir: &'a mut CadIr, key: &str) -> &'a mut Occurrence {
         .iter_mut()
         .find(|occurrence| occurrence.id == id)
         .unwrap()
-}
-
-/// The severity and entity of each finding whose message holds `fragment`.
-fn found(ir: &CadIr, fragment: &str) -> Vec<(Severity, Option<String>)> {
-    validate_neutral(ir)
-        .unwrap()
-        .findings
-        .into_iter()
-        .filter(|finding| finding.message.contains(fragment))
-        .map(|finding| (finding.severity, finding.entity))
-        .collect()
 }
 
 fn error_on(key: &str, kind: &str) -> Vec<(Severity, Option<String>)> {

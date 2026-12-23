@@ -1,3 +1,4 @@
+use super::decode_alignment;
 use super::*;
 use cadmpeg_core::serde_erase::json;
 
@@ -82,25 +83,6 @@ fn owner_run_fixture(
     (bytes, scope, owners, types)
 }
 
-fn decode(
-    bytes: &[u8],
-    scope: &DesignParameterScope,
-    owners: &[DesignParameterOwner],
-    types: &StreamTypes<'_>,
-) -> Option<DesignAssemblyAlignment> {
-    crate::test_support::with_decode_context(|ctx| {
-        alignment(
-            ctx,
-            bytes,
-            &IndexedRecordOffsets::build(bytes),
-            scope,
-            owners,
-            types,
-        )
-    })
-    .unwrap()
-}
-
 #[test]
 fn counted_owner_runs_keep_four_alignment_lanes_and_exact_source_positions() {
     for version in [4, 5] {
@@ -119,7 +101,7 @@ fn counted_owner_runs_keep_four_alignment_lanes_and_exact_source_positions() {
                     + 2 * u64_from_index(name.encode_utf16().count())
                     - 16;
                 assert_eq!(scope.frame_length(), expected);
-                let decoded = decode(&bytes, &scope, &owners, &types).unwrap_or_else(|| {
+                let decoded = decode_alignment(&bytes, &scope, &owners, &types).unwrap_or_else(|| {
                     panic!("version={version} count={count} expanded={expanded} identity={identity} name={name} parsed={}", parse(&bytes, &scope, &types).is_some())
                 });
                 assert!(valid_alignment(&scope, &decoded, &types, &owners));
@@ -177,12 +159,12 @@ fn counted_owner_runs_refuse_broken_counts_references_and_truncated_fields() {
         ] {
             let mut damaged = bytes.clone();
             damaged[at] = value;
-            assert!(decode(&damaged, &scope, &owners, &types).is_none());
+            assert!(decode_alignment(&damaged, &scope, &owners, &types).is_none());
         }
         for value in [0_u64, 100, 999, u64::from(u32::MAX) + 1] {
             let mut damaged = bytes.clone();
             damaged[first + 1..first + 9].copy_from_slice(&value.to_le_bytes());
-            assert!(decode(&damaged, &scope, &owners, &types).is_none());
+            assert!(decode_alignment(&damaged, &scope, &owners, &types).is_none());
         }
         let mut damaged = bytes.clone();
         damaged[count..count + 4].copy_from_slice(&u32::MAX.to_le_bytes());
@@ -197,9 +179,9 @@ fn counted_owner_runs_refuse_broken_counts_references_and_truncated_fields() {
 fn counted_owner_runs_validate_owner_membership_order_and_native_offsets() {
     for version in [4, 5] {
         let (bytes, scope, owners, types) = owner_run_fixture(version, 2, true, false, "Assemble");
-        let decoded = decode(&bytes, &scope, &owners, &types).unwrap();
+        let decoded = decode_alignment(&bytes, &scope, &owners, &types).unwrap();
         assert!(!valid_alignment(&scope, &decoded, &types, &owners[..5]));
-        assert!(decode(&bytes, &scope, &owners[..5], &types).is_none());
+        assert!(decode_alignment(&bytes, &scope, &owners[..5], &types).is_none());
         let mut duplicate = owners.clone();
         duplicate.push(owners[4].clone());
         assert!(!valid_alignment(&scope, &decoded, &types, &duplicate));
@@ -208,7 +190,7 @@ fn counted_owner_runs_validate_owner_membership_order_and_native_offsets() {
             let mut wire = json::to_value(&changed[4]).unwrap();
             wire[field] = cadmpeg_core::json!(9);
             changed[4] = json::from_value(wire).unwrap();
-            assert!(decode(&bytes, &scope, &changed, &types).is_none());
+            assert!(decode_alignment(&bytes, &scope, &changed, &types).is_none());
         }
         for mutation in 0..5 {
             let mut changed = decoded.clone();
@@ -228,12 +210,12 @@ fn counted_owner_runs_validate_owner_membership_order_and_native_offsets() {
 #[test]
 fn counted_owner_runs_shift_qualified_locators_and_project_with_a_named_motion_assumption() {
     for qualified in [false, true] {
-        let (mut bytes, mut scope, owners, mut types) =
+        let (mut bytes, scope, owners, mut types) =
             owner_run_fixture(5, 3, false, false, "Assemble");
         if qualified {
             append_locator_paths(&mut bytes, &mut types, Some((false, 2)));
         }
-        let decoded = decode(&bytes, &scope, &owners, &types).unwrap();
+        let decoded = decode_alignment(&bytes, &scope, &owners, &types).unwrap();
         assert!(valid_alignment(&scope, &decoded, &types, &owners));
         assert_eq!(
             matches!(
@@ -242,15 +224,7 @@ fn counted_owner_runs_shift_qualified_locators_and_project_with_a_named_motion_a
             ),
             qualified
         );
-        if let DesignScopePayloadMut::Assemble(slot) = scope.payload_mut() {
-            *slot = Some(decoded);
-        }
-        let projected = crate::design::assembly::project_assembly_joints(
-            &[scope],
-            &[],
-            &crate::design::components::ComponentInserts::default(),
-            &[],
-        );
+        let projected = project_alignment(scope, decoded);
         assert_eq!(projected.joints.len(), 1);
         assert!(projected.losses.iter().any(|loss| loss.code
             == crate::loss::F3dLossCode::AssemblyAdditionalOwnerMotionAssumed.kind()));

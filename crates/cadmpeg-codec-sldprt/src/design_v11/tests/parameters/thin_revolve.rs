@@ -2,6 +2,8 @@
 //! Native thin revolve parameter bindings.
 
 use super::*;
+use crate::test_support::design;
+use crate::test_support::history::with_history;
 
 fn native_thin_revolve_parameters(kind: &str, class: &str) {
     use cadmpeg_ir::design::options::NativeOption;
@@ -43,7 +45,7 @@ fn native_thin_revolve_parameters(kind: &str, class: &str) {
         )
         .unwrap();
     let ir = result.ir();
-    let feature = feature_named(ir, "Thin");
+    let feature = design::feature(ir, "Thin");
     let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
         panic!("thin revolve: {:?}", feature.definition.operation)
     };
@@ -107,7 +109,7 @@ fn a_full_thin_revolve_states_its_angle_in_its_span_alone() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let feature = feature_named(result.ir(), "Thin");
+    let feature = design::feature(result.ir(), "Thin");
     let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {
         panic!("thin revolve: {:?}", feature.definition.operation)
     };

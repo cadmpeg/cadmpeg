@@ -66,6 +66,8 @@ fn a_bend_with_an_unread_line_keeps_its_inside_radius() {
     let (ir, losses) = projected(&operation::Operation::BendWithUnreadLine {
         native: SELECTION.to_owned(),
         inside_radius: cadmpeg_ir::scalar::NonNegativeLength::new(2.0).expect("radius"),
+        plate: None,
+        controls: None,
     });
     assert!(losses.is_empty());
     let feature = &ir.design.features[0];
@@ -108,6 +110,8 @@ fn a_partial_bend_binds_its_radius_parameter() {
     let recorded = operation::Operation::BendWithUnreadLine {
         native: SELECTION.to_owned(),
         inside_radius: cadmpeg_ir::scalar::NonNegativeLength::new(2.0).expect("radius"),
+        plate: None,
+        controls: None,
     };
     let (mut stated, _, _) = recorded::stated(&recorded, selections::SketchData::default());
     let parameter = cadmpeg_ir::design::ids::ParameterId::mint("inventor:design:parameter#radius")
@@ -130,6 +134,8 @@ fn a_bend_with_an_unread_line_can_state_a_sharp_radius() {
     let (ir, _) = projected(&operation::Operation::BendWithUnreadLine {
         native: SELECTION.to_owned(),
         inside_radius: radius,
+        plate: None,
+        controls: None,
     });
     let FeatureOperation::SheetMetal(sheet) = &ir.design.features[0].definition.operation else {
         panic!("sheet metal");
@@ -233,4 +239,42 @@ fn an_attached_contour_with_a_native_profile_keeps_its_dimensions() {
             cadmpeg_ir::scalar::NonNegativeLength::new(1.5).expect("radius")
         ))
     );
+}
+
+/// A bend whose line is unread names the plate it joins to the sheet and
+/// states its own relief and transition lengths.
+#[test]
+fn a_bend_with_an_unread_line_names_its_plate_and_its_own_relief() {
+    let nonnegative = |value| cadmpeg_ir::scalar::NonNegativeLength::new(value).expect("length");
+    let (ir, _) = projected(&operation::Operation::BendWithUnreadLine {
+        native: SELECTION.to_owned(),
+        inside_radius: nonnegative(2.0),
+        plate: None,
+        controls: Some(operands::BendControls {
+            relief: operands::BendRelief {
+                width: positive(3.0),
+                depth: positive(4.0),
+                minimum_remnant: nonnegative(5.0),
+                seam_gap: nonnegative(6.0),
+            },
+            transition: nonnegative(7.0),
+        }),
+    });
+    let FeatureOperation::SheetMetal(sheet) = &ir.design.features[0].definition.operation else {
+        panic!("sheet metal");
+    };
+    for (key, value) in [
+        (cadmpeg_ir::codec_name!("inventor:relief_width"), 3.0),
+        (cadmpeg_ir::codec_name!("inventor:relief_depth"), 4.0),
+        (cadmpeg_ir::codec_name!("inventor:minimum_remnant"), 5.0),
+        (cadmpeg_ir::codec_name!("inventor:seam_gap"), 6.0),
+        (cadmpeg_ir::codec_name!("inventor:transition_radius"), 7.0),
+    ] {
+        assert_eq!(
+            sheet.native_options.get(&key),
+            Some(&cadmpeg_ir::design::options::NativeOption::Length(
+                Dimension::Literal(length(value))
+            ))
+        );
+    }
 }

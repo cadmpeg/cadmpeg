@@ -3,6 +3,7 @@
 //! and a schedule that runs independent items on them in item order. The
 //! worker threads stay between calls while calls keep coming.
 
+use std::cell::Cell;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
@@ -16,11 +17,47 @@ use pool::WorkerPool;
 /// A test runner that already runs a test per core sets it to 1.
 pub const THREADS_ENV: &str = "CADMPEG_THREADS";
 
-/// Returns the worker threads one call may use: `CADMPEG_THREADS` when it
-/// holds a positive integer, else the available parallelism. Every value
-/// gives the same output; 1 takes each site's serial path.
+thread_local! {
+    /// Whether the calls of this thread run inside [`serially`].
+    static SERIAL: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Restores [`SERIAL`] when [`serially`] ends, also by a panic.
+struct RestoreSerial(bool);
+
+impl Drop for RestoreSerial {
+    fn drop(&mut self) {
+        SERIAL.set(self.0);
+    }
+}
+
+/// Runs `work` on the calling thread with a [`parallelism`] of 1. While it
+/// runs, [`join_pool`], [`Schedule::ordered`] and [`stream`] start no worker
+/// for the calling thread, also with a worker count from before the call. The
+/// limit does not reach a thread that `work` starts itself. The output is the
+/// same as without the limit. A caller that makes many short calls, such as one
+/// measurement for each stored state of a design, saves the memory that
+/// worker threads keep between calls.
+pub fn serially<R>(work: impl FnOnce() -> R) -> R {
+    let _restore = RestoreSerial(SERIAL.replace(true));
+    work()
+}
+
+/// Returns the worker threads one call may use: 1 inside [`serially`], else
+/// `CADMPEG_THREADS` when it holds a positive integer, else the available
+/// parallelism. Every value gives the same output; 1 takes each site's
+/// serial path.
 #[must_use]
 pub fn parallelism() -> usize {
+    if SERIAL.get() {
+        1
+    } else {
+        process_parallelism()
+    }
+}
+
+/// The worker threads of the process, whatever the calling thread limits.
+fn process_parallelism() -> usize {
     static THREADS: OnceLock<usize> = OnceLock::new();
     *THREADS.get_or_init(|| {
         std::env::var(THREADS_ENV)
@@ -34,15 +71,22 @@ pub fn parallelism() -> usize {
 /// Runs `caller` on the calling thread while up to `helpers` workers of the
 /// process's pool each run `task` once, returning what `caller` returned once
 /// every started run of `task` has returned.
+///
+/// Inside [`serially`], `caller` runs without workers.
 pub fn join_pool<F: Fn() + Sync, R>(helpers: usize, task: &F, caller: impl FnOnce() -> R) -> R {
+    let helpers = if SERIAL.get() { 0 } else { helpers };
     WorkerPool::global().join(helpers, task, caller)
 }
 
 /// Returns the number of idle helper permits currently available in the
-/// process's worker pool.
+/// process's worker pool, and 0 inside [`serially`].
 #[must_use]
 pub fn available_helpers() -> usize {
-    WorkerPool::global().free_workers()
+    if SERIAL.get() {
+        0
+    } else {
+        WorkerPool::global().free_workers()
+    }
 }
 
 type IdleCleanups = Mutex<Vec<fn()>>;
@@ -110,11 +154,12 @@ pub struct Ordered<R, P> {
 }
 
 impl Schedule {
-    /// Whether every item runs on the calling thread. Such a schedule reads
-    /// no clock, so it runs where the target has none.
+    /// Whether every item runs on the calling thread: with fewer than two
+    /// workers, and inside [`serially`]. Such a schedule reads no clock, so it
+    /// runs where the target has none.
     #[must_use]
     pub fn runs_serially(self) -> bool {
-        self.workers < 2
+        self.workers < 2 || SERIAL.get()
     }
 
     /// Runs each item below `count` once and returns the results in item
@@ -235,7 +280,8 @@ struct StreamState<T> {
 /// worker has claimed the item the consumer takes next, the calling thread
 /// produces it. A `consume` that returns `false` stops the stream: no item
 /// past it is produced or consumed. A panic in `produce` resumes on the
-/// calling thread when the consumer reaches its item.
+/// calling thread when the consumer reaches its item. Inside [`serially`],
+/// the calling thread produces every item.
 pub fn stream<T: Send>(
     count: usize,
     workers: usize,
@@ -245,7 +291,7 @@ pub fn stream<T: Send>(
     mut consume: impl FnMut(usize, T) -> bool,
 ) {
     let workers = workers.min(count);
-    if workers <= 1 {
+    if workers <= 1 || SERIAL.get() {
         for at in 0..count {
             if !consume(at, produce(at)) {
                 return;
@@ -358,6 +404,72 @@ pub fn stream<T: Send>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn serial_work_starts_no_worker_and_ends_with_its_call() {
+        let outside = parallelism();
+        let runs = AtomicUsize::new(0);
+        let task = || {
+            runs.fetch_add(1, Ordering::Relaxed);
+        };
+        serially(|| {
+            assert_eq!(parallelism(), 1);
+            assert_eq!(available_helpers(), 0);
+            assert!(Schedule::default().runs_serially());
+            serially(|| assert_eq!(parallelism(), 1));
+            assert_eq!(parallelism(), 1);
+            join_pool(4, &task, || std::thread::sleep(Duration::from_millis(20)));
+            let elsewhere = std::thread::scope(|scope| scope.spawn(parallelism).join());
+            assert_eq!(elsewhere.expect("the thread ends"), outside);
+        });
+        assert_eq!(runs.load(Ordering::Relaxed), 0);
+        assert_eq!(parallelism(), outside);
+        let panicked = std::panic::catch_unwind(|| serially(|| panic!("ends the serial work")));
+        assert!(panicked.is_err());
+        assert_eq!(parallelism(), outside);
+    }
+
+    #[test]
+    fn a_worker_count_from_before_serial_work_starts_no_worker_in_it() {
+        let schedule = Schedule {
+            serial_span: Duration::ZERO,
+            workers: 4,
+        };
+        assert!(!schedule.runs_serially());
+        let caller = std::thread::current().id();
+        serially(|| {
+            assert!(schedule.runs_serially());
+            let ordered = schedule.ordered(
+                8,
+                |at| at,
+                || -> Option<()> { panic!("no workers") },
+                |(), at| at,
+            );
+            assert_eq!(ordered.serial, (0..8).collect::<Vec<_>>());
+            assert!(ordered.parallel.is_empty());
+            let mut next = 0;
+            stream(
+                64,
+                schedule.workers,
+                Window {
+                    items: 8,
+                    weight: usize::MAX,
+                },
+                |at| {
+                    assert_eq!(std::thread::current().id(), caller);
+                    at
+                },
+                |_| 1,
+                |at, value| {
+                    assert_eq!((at, value), (next, next));
+                    next += 1;
+                    true
+                },
+            );
+            assert_eq!(next, 64);
+        });
+        assert!(!schedule.runs_serially());
+    }
 
     #[test]
     fn the_items_after_the_serial_span_run_in_parallel_in_order() {

@@ -1,13 +1,10 @@
+use super::open_selection_search;
 use crate::solve::mesh_quotient::quotient::MeshQuotient;
-use crate::solve::mesh_quotient::selection_state::{
-    possible_face_choices, possible_face_equations, MeshSelectionSearch,
-};
 use crate::solve::mesh_quotient::{
-    SearchOutcome, MAX_FACE_EQUATION_CACHE_ENTRIES, MAX_MESH_CONSTRAINT_OPERATIONS,
+    MAX_FACE_EQUATION_CACHE_ENTRIES, MAX_MESH_CONSTRAINT_OPERATIONS,
 };
 use crate::solve::missing_edge::{MeshBoundaryEdgeCandidate, MeshFaceBoundaryAssignment};
 use cadmpeg_core::decode::WorkBudget;
-use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -31,28 +28,7 @@ fn face_equation_cache_ignores_unrelated_quotient_components() {
         ]],
     }]];
     let candidates = vec![vec![]; 3];
-    let search = MeshSelectionSearch {
-        ctx: &ctx,
-        assignments: &assignments,
-        possible_face_equations: possible_face_equations(&assignments),
-        possible_face_choices: possible_face_choices(
-            &assignments,
-            &possible_face_equations(&assignments),
-        ),
-        face_work: vec![Some(1)],
-        edge_candidates: &candidates,
-        edge_rows: &[],
-        vertex_points: &[],
-        candidate_gauge: None,
-        port_identities: None,
-        fixed_face_directions: Vec::new(),
-        fixed_edge_orientations: Vec::new(),
-        edge_has_fixed_direction: Vec::new(),
-        selected: vec![None],
-        visited_states: HashSet::new(),
-        outcome: SearchOutcome::Open,
-        face_equation_cache: RefCell::default(),
-    };
+    let search = open_selection_search(&ctx, &assignments, &candidates);
     let mut quotient =
         MeshQuotient::new((0..6).map(|_| Arc::new(HashSet::from([0, 1, 2]))).collect());
 

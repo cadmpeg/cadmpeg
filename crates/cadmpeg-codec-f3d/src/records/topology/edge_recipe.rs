@@ -377,6 +377,18 @@ pub(crate) struct DesignTopologyRecipeSide {
     pub(crate) entries: Vec<DesignTopologyRecipeEntry>,
 }
 
+impl DesignTopologyRecipeSide {
+    /// The zero-based reference ordinal of each nonzero value in the header
+    /// and the scalars, in stored order. An item is `None` when its value is
+    /// not an ordinal.
+    pub(crate) fn reference_ordinals(&self) -> impl Iterator<Item = Option<usize>> + '_ {
+        std::iter::once(self.header_value)
+            .chain(self.scalars.iter().copied())
+            .filter(|value| *value != 0)
+            .map(|value| usize::try_from(value).ok()?.checked_sub(1))
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     pub(super) static TOPOLOGY_RECIPE_SIDE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

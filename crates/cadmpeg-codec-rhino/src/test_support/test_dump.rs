@@ -8,6 +8,7 @@ use crate::loss::Diagnostics;
 use crate::settings;
 use crate::wire::Uuid;
 use crate::MAGIC;
+use cadmpeg_test_support::bytes::push_lp_utf16;
 
 pub(crate) fn header(version: &str) -> Vec<u8> {
     let mut bytes = MAGIC.to_vec();
@@ -73,14 +74,8 @@ pub(crate) fn uuid_bytes() -> Vec<u8> {
 }
 
 pub(crate) fn utf16_bytes(value: &str) -> Vec<u8> {
-    let mut units: Vec<u16> = value.encode_utf16().collect();
-    units.push(0);
-    let mut bytes = (u32::try_from(units.len()).expect("fixture value fits u32"))
-        .to_le_bytes()
-        .to_vec();
-    for unit in units {
-        bytes.extend(unit.to_le_bytes());
-    }
+    let mut bytes = Vec::new();
+    push_lp_utf16(&mut bytes, &format!("{value}\0"));
     bytes
 }
 
@@ -221,7 +216,8 @@ pub(crate) fn anonymous_chunk(archive: ArchiveVersion, minor: i32, body: &[u8]) 
     versioned_anonymous_chunk(archive, 1, minor, body)
 }
 
-fn versioned_anonymous_chunk(
+/// An anonymous chunk whose body opens with the version `major`.`minor`.
+pub(crate) fn versioned_anonymous_chunk(
     archive: ArchiveVersion,
     major: i32,
     minor: i32,
@@ -602,22 +598,23 @@ pub(crate) fn object_record_with_payload(
     class_uuid: [u8; 16],
     payload: &[u8],
 ) -> Vec<u8> {
-    let object_type = short_chunk(archive, 0x8200_0071, object_type);
-    let mut uuid_body = class_uuid.to_vec();
-    uuid_body.extend(crc32fast::hash(&class_uuid).to_le_bytes());
-    let uuid = long_chunk(archive, 0x0002_fffb, &uuid_body);
-    let class_data = crc_chunk(archive, 0x0002_fffc, payload);
-    let class_end = short_chunk(archive, 0x8002_7fff, 0);
-    let class = long_chunk(
+    object_record_with_class_userdata(archive, object_type, class_uuid, payload, &[])
+}
+
+/// An object record whose class wrapper carries `userdata` chunks.
+pub(crate) fn object_record_with_class_userdata(
+    archive: ArchiveVersion,
+    object_type: i64,
+    class_uuid: [u8; 16],
+    payload: &[u8],
+    userdata: &[u8],
+) -> Vec<u8> {
+    framed_object_record(
         archive,
-        0x0002_7ffa,
-        &[uuid, class_data, class_end].concat(),
-    );
-    let object_end = short_chunk(archive, 0x8200_007f, 0);
-    nested_crc_chunk(
-        archive,
-        0x2000_8070 | TCODE_CRC,
-        &[object_type, class, object_end].concat(),
+        object_type,
+        &[class_wrapper_with_userdata(
+            archive, class_uuid, payload, userdata,
+        )],
     )
 }
 
@@ -625,39 +622,30 @@ pub(crate) fn object_record_with_attribute_userdata(
     archive: ArchiveVersion,
     object_type: i64,
     class_uuid: [u8; 16],
+    payload: &[u8],
     attributes: &[u8],
     userdata: &[u8],
 ) -> Vec<u8> {
-    let object_type = short_chunk(archive, 0x8200_0071, object_type);
-    let mut uuid_body = class_uuid.to_vec();
-    uuid_body.extend(crc32fast::hash(&class_uuid).to_le_bytes());
-    let uuid = long_chunk(archive, 0x0002_fffb, &uuid_body);
-    let class_data = crc_chunk(archive, 0x0002_fffc, &[]);
-    let class_end = short_chunk(archive, 0x8002_7fff, 0);
-    let class = long_chunk(
-        archive,
-        0x0002_7ffa,
-        &[uuid, class_data, class_end].concat(),
-    );
+    let class = class_wrapper(archive, class_uuid, payload);
     let attributes = crc_chunk(archive, 0x0200_8072, attributes);
     let attribute_userdata = long_chunk(
         archive,
         0x0200_0073,
         &[userdata, &short_chunk(archive, 0x8002_7fff, 0)].concat(),
     );
-    let object_end = short_chunk(archive, 0x8200_007f, 0);
-    nested_crc_chunk(
+    framed_object_record(
         archive,
-        0x2000_8070 | TCODE_CRC,
-        &[
-            object_type,
-            class,
-            attributes,
-            attribute_userdata,
-            object_end,
-        ]
-        .concat(),
+        object_type,
+        &[class, attributes, attribute_userdata],
     )
+}
+
+/// The object record frame around its type word, `chunks` and end marker.
+fn framed_object_record(archive: ArchiveVersion, object_type: i64, chunks: &[Vec<u8>]) -> Vec<u8> {
+    let mut body = short_chunk(archive, 0x8200_0071, object_type);
+    body.extend(chunks.concat());
+    body.extend(short_chunk(archive, 0x8200_007f, 0));
+    nested_crc_chunk(archive, 0x2000_8070 | TCODE_CRC, &body)
 }
 
 pub(crate) fn class_wrapper(
@@ -665,16 +653,7 @@ pub(crate) fn class_wrapper(
     class_uuid: [u8; 16],
     payload: &[u8],
 ) -> Vec<u8> {
-    let mut uuid_body = class_uuid.to_vec();
-    uuid_body.extend(crc32fast::hash(&class_uuid).to_le_bytes());
-    let uuid = long_chunk(archive, 0x0002_fffb, &uuid_body);
-    let class_data = crc_chunk(archive, 0x0002_fffc, payload);
-    let class_end = short_chunk(archive, 0x8002_7fff, 0);
-    long_chunk(
-        archive,
-        0x0002_7ffa,
-        &[uuid, class_data, class_end].concat(),
-    )
+    class_wrapper_with_userdata(archive, class_uuid, payload, &[])
 }
 
 pub(crate) fn class_wrapper_with_userdata(
@@ -716,37 +695,24 @@ pub(crate) fn class_userdata_with_payload(
     class_userdata_with_anonymous_payload(archive, class_uuid, application_uuid, 1, userdata_body)
 }
 
-pub(crate) fn class_userdata_with_anonymous_payload(
-    archive: ArchiveVersion,
-    class_uuid: [u8; 16],
-    application_uuid: [u8; 16],
-    major: i32,
-    userdata_body: &[u8],
-) -> Vec<u8> {
-    let userdata_payload = versioned_anonymous_chunk(archive, major, 0, userdata_body);
+fn identity_transform() -> Vec<u8> {
     let mut transform = Vec::with_capacity(16 * 8);
     for index in 0..16 {
         let value: f64 = if index % 5 == 0 { 1.0 } else { 0.0 };
         transform.extend(value.to_le_bytes());
     }
-    let header_body = [
-        class_uuid.to_vec(),
-        class_uuid.to_vec(),
-        1_i32.to_le_bytes().to_vec(),
-        transform,
-        application_uuid.to_vec(),
-        vec![0],
-        50_i32.to_le_bytes().to_vec(),
-        0_i32.to_le_bytes().to_vec(),
-    ]
-    .concat();
-    let header = crc_chunk(archive, 0x0002_fff9, &header_body);
+    transform
+}
+
+/// A version 2.2 userdata chunk: its header chunk and its payload chunk.
+fn framed_class_userdata(archive: ArchiveVersion, header_body: &[u8], payload: &[u8]) -> Vec<u8> {
+    let header = crc_chunk(archive, 0x0002_fff9, header_body);
     let mut body = vec![0x22];
     let header_range_start = body.len();
     body.extend(header);
     let header_range_end = body.len();
     let payload_range_start = body.len();
-    body.extend(crc_chunk(archive, 0x4000_8000, &userdata_payload));
+    body.extend(crc_chunk(archive, 0x4000_8000, payload));
     let payload_range_end = body.len();
     crc_chunk_excluding(
         archive,
@@ -759,21 +725,38 @@ pub(crate) fn class_userdata_with_anonymous_payload(
     )
 }
 
+pub(crate) fn class_userdata_with_anonymous_payload(
+    archive: ArchiveVersion,
+    class_uuid: [u8; 16],
+    application_uuid: [u8; 16],
+    major: i32,
+    userdata_body: &[u8],
+) -> Vec<u8> {
+    let userdata_payload = versioned_anonymous_chunk(archive, major, 0, userdata_body);
+    let header_body = [
+        class_uuid.to_vec(),
+        class_uuid.to_vec(),
+        1_i32.to_le_bytes().to_vec(),
+        identity_transform(),
+        application_uuid.to_vec(),
+        vec![0],
+        50_i32.to_le_bytes().to_vec(),
+        0_i32.to_le_bytes().to_vec(),
+    ]
+    .concat();
+    framed_class_userdata(archive, &header_body, &userdata_payload)
+}
+
 pub(crate) fn class_userdata_v1_with_direct_payload(
     archive: ArchiveVersion,
     class_uuid: [u8; 16],
     userdata_body: &[u8],
 ) -> Vec<u8> {
-    let mut transform = Vec::with_capacity(16 * 8);
-    for index in 0..16 {
-        let value: f64 = if index % 5 == 0 { 1.0 } else { 0.0 };
-        transform.extend(value.to_le_bytes());
-    }
     let mut body = vec![0x10];
     body.extend(class_uuid);
     body.extend(class_uuid);
     body.extend(0_i32.to_le_bytes());
-    body.extend(transform);
+    body.extend(identity_transform());
     let payload_start = body.len();
     body.extend(crc_chunk(archive, 0x4000_8000, userdata_body));
     let payload_end = body.len();
@@ -814,39 +797,18 @@ pub(crate) fn class_userdata_v2_with_class_and_item_direct_payload(
     writer_version: u32,
     userdata_body: &[u8],
 ) -> Vec<u8> {
-    let mut transform = Vec::with_capacity(16 * 8);
-    for index in 0..16 {
-        let value: f64 = if index % 5 == 0 { 1.0 } else { 0.0 };
-        transform.extend(value.to_le_bytes());
-    }
     let header_body = [
         class_uuid.to_vec(),
         item_uuid.to_vec(),
         0_i32.to_le_bytes().to_vec(),
-        transform,
+        identity_transform(),
         application_uuid.to_vec(),
         vec![0],
         archive_version.to_le_bytes().to_vec(),
         writer_version.to_le_bytes().to_vec(),
     ]
     .concat();
-    let header = crc_chunk(archive, 0x0002_fff9, &header_body);
-    let mut body = vec![0x22];
-    let header_range_start = body.len();
-    body.extend(header);
-    let header_range_end = body.len();
-    let payload_range_start = body.len();
-    body.extend(crc_chunk(archive, 0x4000_8000, userdata_body));
-    let payload_range_end = body.len();
-    crc_chunk_excluding(
-        archive,
-        0x0002_7ffd,
-        &body,
-        &[
-            header_range_start..header_range_end,
-            payload_range_start..payload_range_end,
-        ],
-    )
+    framed_class_userdata(archive, &header_body, userdata_body)
 }
 
 pub(crate) fn mesh_parameters(archive: ArchiveVersion) -> Vec<u8> {
@@ -892,16 +854,7 @@ pub(crate) fn object_record_without_end(
     class_uuid: [u8; 16],
 ) -> Vec<u8> {
     let object_type = short_chunk(archive, 0x8200_0071, object_type);
-    let mut uuid_body = class_uuid.to_vec();
-    uuid_body.extend(crc32fast::hash(&class_uuid).to_le_bytes());
-    let uuid = long_chunk(archive, 0x0002_fffb, &uuid_body);
-    let class_data = crc_chunk(archive, 0x0002_fffc, &[]);
-    let class_end = short_chunk(archive, 0x8002_7fff, 0);
-    let class = long_chunk(
-        archive,
-        0x0002_7ffa,
-        &[uuid, class_data, class_end].concat(),
-    );
+    let class = class_wrapper(archive, class_uuid, &[]);
     nested_crc_chunk(
         archive,
         0x2000_8070 | TCODE_CRC,
@@ -913,24 +866,9 @@ pub(crate) fn object_record_with_unknown_trailer(
     archive: ArchiveVersion,
     class_uuid: [u8; 16],
 ) -> Vec<u8> {
-    let object_type = short_chunk(archive, 0x8200_0071, 1);
-    let mut uuid_body = class_uuid.to_vec();
-    uuid_body.extend(crc32fast::hash(&class_uuid).to_le_bytes());
-    let uuid = long_chunk(archive, 0x0002_fffb, &uuid_body);
-    let class_data = crc_chunk(archive, 0x0002_fffc, &[]);
-    let class_end = short_chunk(archive, 0x8002_7fff, 0);
-    let class = long_chunk(
-        archive,
-        0x0002_7ffa,
-        &[uuid, class_data, class_end].concat(),
-    );
+    let class = class_wrapper(archive, class_uuid, &[]);
     let unknown = long_chunk(archive, 0x0200_1000, &[1, 2, 3]);
-    let object_end = short_chunk(archive, 0x8200_007f, 0);
-    nested_crc_chunk(
-        archive,
-        0x2000_8070 | TCODE_CRC,
-        &[object_type, class, unknown, object_end].concat(),
-    )
+    framed_object_record(archive, 1, &[class, unknown])
 }
 
 pub(crate) fn minimal_document(version: &str, tables: &[Vec<u8>]) -> Vec<u8> {

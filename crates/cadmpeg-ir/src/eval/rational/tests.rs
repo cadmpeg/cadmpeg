@@ -180,20 +180,7 @@ fn budgeted_sum(
     shared: bool,
     budget: usize,
 ) -> (Result<Option<Lanes>, EvaluationRefusal>, Option<usize>) {
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let parent = cadmpeg_core::decode::WorkBudget::new(budget);
-    let sum = EvaluationAdmission::Decode(&ctx)
-        .within_work_slice(&parent, |admission| {
-            Ok::<_, crate::eval::EvaluationFailure<()>>(shaped_sum(
-                &Scratch::new(admission),
-                terms,
-                shape,
-                shared,
-            ))
-        })
-        .expect("no session refusal");
-    ctx.finish_session().expect("the session finishes");
-    (sum, (!parent.exhausted()).then(|| parent.remaining()))
+    budgeted(budget, |scratch| shaped_sum(scratch, terms, shape, shared))
 }
 
 #[test]
