@@ -7365,6 +7365,24 @@ pub(crate) mod sheet_metal_settings_leading_prefix {
     pub(crate) const ZERO_RUN_12: usize = 21;
 }
 
+/// Byte offsets for the `component_aggregate_head` record.
+///
+/// Spec §3.1. Record length 21 B.
+///
+/// ```text
+/// Start of a component aggregate, up to the content of its property block.
+/// ```
+pub(crate) mod component_aggregate_head {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 21;
+    /// Offset of `zero` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO: usize = 11;
+    /// Stated value of `zero` (`bytes[9]`). Spec §3.1.
+    pub(crate) const ZERO_VALUE: [u8; 9] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `property_block` (`u8`). Spec §3.1.
+    pub(crate) const PROPERTY_BLOCK: usize = 20;
+}
+
 /// Byte offsets for the `local_component_occurrence_prefix` record.
 ///
 /// Spec §3.1. Record length 209 B.
