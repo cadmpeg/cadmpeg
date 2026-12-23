@@ -109,7 +109,7 @@ where
         operand.deleted_boundary_edge_slots.clear();
         operand.transition_deleted_edge_slots.clear();
         operand.clause_edge_slots.clear();
-        operand.two_clause_edge_slot = None;
+        operand.two_clause_edge = false;
         operand.updated_boundary_edge_slots.clear();
         operand.treatment_radius_candidates.clear();
         operand.changed_boundary_edge_contexts.clear();
@@ -1041,8 +1041,8 @@ pub(super) fn historical_edge_axis(
 }
 
 /// The edge that the two-clause tail of a `SurfaceExtend` operand selects in
-/// `topology`, for names of one Design reference each and a shared face name
-/// of one face.
+/// `topology`, for a standard prefix whose operands have one Design reference
+/// each and a shared face reference of one face.
 fn surface_extend_edge_slot<'a>(
     operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
     topology: &'a AsmHistoricalTopology,
@@ -1050,7 +1050,10 @@ fn surface_extend_edge_slot<'a>(
 ) -> Option<i64> {
     let structure = operand.surface_patch_recipe_structure.as_ref()?;
     let references = &operand.recipe_references;
-    if crate::records::dimensions::reference_lanes(references).len() != references.len() {
+    if !crate::design::decode::dimension_frames::one_reference_per_operand(
+        &operand.recipe_prefix_bytes,
+        references,
+    ) {
         return None;
     }
     let [first, second] = &structure.clauses;
@@ -1085,22 +1088,13 @@ fn bind_terminal_surface_extend_edge<'a>(
     let Some((state_id, topology, edge)) = matched else {
         return Ok(());
     };
-    match operand.recipe_state_id {
-        Some(bound) if bound != state_id => {}
-        Some(_) => {
-            crate::design::edge_resolve::bind_two_clause_edge(operand, edge);
-        }
-        None => {
-            let mut bound = operand.clone();
-            bind_active_edge_operand_candidates(
-                &mut bound,
-                &[(state_id, topology)],
-                topology_queries,
-            )?;
-            if crate::design::edge_resolve::bind_two_clause_edge(&mut bound, edge) {
-                *operand = bound;
-            }
-        }
+    let mut bound = operand.clone();
+    bind_active_edge_operand_candidates(&mut bound, &[(state_id, topology)], topology_queries)?;
+    if operand.recipe_state_id.is_some() && bound != *operand {
+        return Ok(());
+    }
+    if crate::design::edge_resolve::bind_two_clause_edge(&mut bound, edge) {
+        *operand = bound;
     }
     Ok(())
 }

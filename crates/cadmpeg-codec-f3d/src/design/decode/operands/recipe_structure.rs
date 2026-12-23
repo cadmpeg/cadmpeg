@@ -64,6 +64,14 @@ pub(in crate::design::decode) fn edge_recipe_prelude_length(
     Some(length)
 }
 
+/// The face-reference count `word` of a clause when `words` words follow it.
+/// Each reference takes an ordinal and a delimiter.
+pub(super) fn clause_face_count(word: i32, words: usize) -> Option<usize> {
+    usize::try_from(word)
+        .ok()
+        .filter(|count| (1..=words / 2).contains(count))
+}
+
 /// Decode the alternate two-clause edge-recipe grammar of `SurfacePatch` and
 /// `SurfaceExtend`.
 ///
@@ -80,9 +88,7 @@ pub(crate) fn surface_patch_recipe_structure(
     let mut clauses = Vec::new();
     for _ in 0..2 {
         let (&face_count_word, tail) = remaining.split_first()?;
-        let face_count = usize::try_from(face_count_word)
-            .ok()
-            .filter(|count| (1..=tail.len() / 2).contains(count))?;
+        let face_count = clause_face_count(face_count_word, tail.len())?;
         remaining = tail;
         let mut fields = Vec::new();
         let mut face_reference_ordinals = Vec::with_capacity(face_count);

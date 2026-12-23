@@ -298,12 +298,8 @@ fn an_extension_keeps_the_standard_edge_where_the_two_rules_differ() {
         assert_eq!(standard.resolved_edge_slot, Some(TARGET), "{executed}");
         assert!(!standard.recipe_selectors.is_empty(), "{executed}");
         let mut extend = bind(&DesignFeatureKind::SurfaceExtend, true);
-        assert_eq!(
-            extend.two_clause_edge_slot,
-            (tail_edge == TARGET).then_some(TARGET),
-            "{executed}"
-        );
-        extend.two_clause_edge_slot = None;
+        assert_eq!(extend.two_clause_edge, tail_edge == TARGET, "{executed}");
+        extend.two_clause_edge = false;
         extend.surface_patch_recipe_structure = None;
         assert_eq!(extend, standard, "{tail_edge} {executed}");
     }
@@ -547,8 +543,54 @@ fn the_terminal_fields_of_an_extension_and_its_edge_describe_one_state() {
     assert_eq!(bound.terminal_candidate_faces, [face(FACE)]);
     assert_eq!(bound.terminal_boundary_edge_slots, [21, TARGET, 23, 24]);
 
-    let kept = bind(12, &[(1, &other_face), (4, &second)]);
-    assert_eq!(kept.recipe_state_id, Some(1));
-    assert_eq!(kept.terminal_candidate_faces, [face(12)]);
-    assert_eq!(kept.resolved_edge_slot, None);
+    // State numbers are local to a history, so two histories can share one.
+    for other_state in [4, 1] {
+        let kept = bind(12, &[(1, &other_face), (other_state, &second)]);
+        assert_eq!(kept.recipe_state_id, Some(1));
+        assert_eq!(kept.terminal_candidate_faces, [face(12)]);
+        assert_eq!(kept.resolved_edge_slot, None);
+    }
+}
+
+#[test]
+fn an_extension_takes_a_tail_edge_only_from_a_standard_prefix_of_single_references() {
+    let topology = topology([21, TARGET, 23, 24]);
+    let bind = |change: &dyn Fn(&mut DesignEdgeOperand)| {
+        let mut records = decoded(DesignFeatureKind::SurfaceExtend);
+        let references = &mut records.operand.recipe_references;
+        references[0].candidate_edges =
+            vec![EdgeId::mint(format!("f3d:brep:entity#{TARGET}")).unwrap()];
+        references[1].candidate_faces =
+            vec![FaceId::mint(format!("f3d:brep:entity#{FACE}")).unwrap()];
+        change(&mut records.operand);
+        bound_records(records, false, &topology).resolved_edge_slot
+    };
+    assert_eq!(bind(&|_| {}), Some(TARGET));
+    let grouped = |operand: &mut DesignEdgeOperand| {
+        let mut prefix = operand.recipe_prefix_bytes.to_vec();
+        prefix[14..18].copy_from_slice(&4u32.to_le_bytes());
+        operand.recipe_prefix_bytes = prefix.into();
+    };
+    assert_eq!(bind(&grouped), None);
+    let two_references = |operand: &mut DesignEdgeOperand| {
+        let references = &mut operand.recipe_references;
+        references[3].selector_offset = references[2].selector_offset;
+    };
+    assert_eq!(bind(&two_references), None);
+    let two_names = |operand: &mut DesignEdgeOperand| {
+        for reference in &mut operand.recipe_references[2..] {
+            reference.operand_offset = Some(1);
+        }
+    };
+    assert_eq!(bind(&two_names), None);
+}
+
+#[test]
+fn a_second_bind_drops_an_edge_of_the_tail() {
+    let mut records = decoded(DesignFeatureKind::SurfaceExtend);
+    records.operand.two_clause_edge = true;
+    records.operand.resolved_edge_slot = Some(TARGET);
+    let operand = bound_records(records, true, &topology([21, 25, 23, 24]));
+    assert_eq!(operand.resolved_edge_slot, None);
+    assert!(!operand.two_clause_edge);
 }

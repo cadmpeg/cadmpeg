@@ -714,24 +714,37 @@ fn a_surface_extend_tail_follows_the_clause_count_and_its_delimiter() {
     let references = decoded(DesignFeatureKind::SurfaceExtend)
         .operand
         .recipe_references;
-    let mut program = PROGRAM;
-    program[..7].copy_from_slice(&[-1, -1, 2, 0, 1, 1, 1]);
     for (kind, read) in [
         (DesignFeatureKind::SurfacePatch, true),
         (DesignFeatureKind::SurfaceExtend, false),
     ] {
         let tail = |program: &[i32]| two_clause_recipe_structure(&kind, program, &references);
         assert!(tail(&PROGRAM).is_some(), "{kind:?}");
-        assert_eq!(tail(&program).is_some(), read, "{kind:?}");
+        for (word, value) in [(5, 1), (6, 1)] {
+            let mut program = PROGRAM;
+            program[word] = value;
+            assert_eq!(tail(&program).is_some(), read, "{kind:?} {word}");
+        }
     }
 }
 
 #[test]
 fn a_face_count_past_the_recipe_words_reads_no_tail() {
-    use crate::design::decode::operands::recipe_structure::surface_patch_recipe_structure;
+    use crate::design::decode::operands::recipe_structure::{
+        clause_face_count, surface_patch_recipe_structure,
+    };
     use crate::test_support::two_clause_edge_recipe::PROGRAM;
 
+    for (word, count) in [
+        (-1, None),
+        (0, None),
+        (3, Some(3)),
+        (4, None),
+        (i32::MAX, None),
+    ] {
+        assert_eq!(clause_face_count(word, 7), count, "{word}");
+    }
     let mut program = PROGRAM;
-    program[7] = i32::MAX;
+    program[7] = 24;
     assert!(surface_patch_recipe_structure(&program, 4).is_none());
 }

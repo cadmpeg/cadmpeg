@@ -5087,15 +5087,15 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 ### DR-4352. Two-clause edge recipes outside one shared edge of one shared face
 
-**Question.** Which edge does a `SurfacePatch` or `SurfaceExtend` operand with the two-clause recipe tail select when its clauses share no edge ordinal or several face ordinals, when the shared edge does not bound the shared face, or when the shared face name has several faces? Do the clause ordinals count prefix names or Design references, where a name has several Design references? When the words of the tail also match the standard two-side grammar and the two rules select different edges, which edge is the selected one?
+**Question.** Which edge does a `SurfacePatch` or `SurfaceExtend` operand with the two-clause recipe tail select when its clauses share no edge ordinal or several face ordinals, when the shared edge does not bound the shared face, or when the shared face name has several faces? Do the clause ordinals count prefix operands or Design references, where an operand has several Design references? When the words of the tail also match the standard two-side grammar and the two rules select different edges, which edge is the selected one?
 
-**Known.** `f3d.md` §3.1 "An edge operand of a `SurfacePatch` or `SurfaceExtend` scope can use an alternate recipe tail" gives the tail and the rule for one shared edge and one shared face. The two grammars read the same ordinals differently: the clause ordinals are zero-based, and the first-side values are one-based.
+**Known.** `f3d.md` §3.1 "An edge operand of a `SurfacePatch` or `SurfaceExtend` scope can use an alternate recipe tail" gives the tail and the rule for one shared edge and one shared face. The two grammars read the same ordinals differently: the clause ordinals are zero-based, and the first-side values are one-based. The counted-name standard prefix of §3.1 gives all names and Design references of one operand one recipe-program ordinal.
 
-**Need.** A `SurfaceExtend` and a `SurfacePatch` that each select one edge of a face with two or more faces around an end vertex of the edge, saved with the picked edge known; the same pick after an edit that splits the supporting face; and the same pick after an edit that gives one name a second Design reference.
+**Need.** A `SurfaceExtend` and a `SurfacePatch` that each select one edge of a face with two or more faces around an end vertex of the edge, saved with the picked edge known; the same pick after an edit that splits the supporting face; the same pick after an edit that gives one name a second Design reference; an operand whose clauses share no edge ordinal, with the picked edge known; and an operand whose words match both grammars where the two rules select different edges, with the picked edge known.
 
-**Conflict.** None.
+**Conflict.** The rule for the historical edge of one operand counts Design references. The rule for a member of a `SurfacePatch` boundary path counts prefix operands. They read one ordinal as two different references when an earlier operand of the prefix has several Design references.
 
-**Note.** A `SurfacePatch` operand reads the ordinals as Design-reference ordinals. A `SurfaceExtend` operand takes no edge from the tail when a name has several Design references or the shared face name has several faces, and it keeps the edge of the standard rules when the two rules differ. Its edge then has the losses of the standard rules.
+**Note.** The two counts of a `SurfacePatch` stay as they are. A `SurfaceExtend` operand takes no edge from the tail when the prefix has another form than the standard one, when an operand of the prefix has several names or Design references, or when the shared face reference has several faces, and it keeps the edge of the standard rules when the two rules differ. Its edge then has the losses of the standard rules.
 
 ### DR-4065Q. Untyped T-spline record kinds and unresolved radial symmetry pairs
 
