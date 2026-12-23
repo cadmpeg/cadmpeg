@@ -707,7 +707,7 @@ fn each_unadmitted_byte_rejects_the_set_list() {
         (21, 9),
         (36, 1),
         (41, 1),
-        (42, 0),
+        (42, 2),
         (67, 35),
         (set_start + 23, 0),
         (set_start + 26, 2),
