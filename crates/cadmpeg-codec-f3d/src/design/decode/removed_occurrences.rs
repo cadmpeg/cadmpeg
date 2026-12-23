@@ -28,7 +28,7 @@ use crate::metastream::{
     indexed_header_selects, primary_record_frames, MetaStream, PrimaryRecordFrame,
     MODERN_SERIALIZER_MAGIC,
 };
-use crate::records::entity_header::SegmentTypeData;
+use crate::records::entity_header::{DesignFeatureTimeline, SegmentTypeData};
 use crate::records::feature::assembly_features::{
     DesignComponentOccurrence, DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
 };
@@ -108,30 +108,48 @@ struct AppliedRemove {
     /// The stream can store an occurrence path in the operation table of the
     /// carrier, so the Remove can act on one placement of the container.
     path_unread: bool,
+    /// No decoded timeline lists the Remove, and a timeline of the stream is
+    /// not decoded.
+    timeline_unread: bool,
+}
+
+/// What a note says beyond its loss code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reason {
+    TailAssumed,
+    Suppressed {
+        path_assumed: bool,
+        timeline_assumed: bool,
+    },
+    Unread,
+    Moved,
+    Unlisted,
+    MarkerContradicted,
+    RootInstance,
+    NoOccurrence,
 }
 
 /// Notes of which at most [`MAX_REMOVE_NOTES`] name their record.
 #[derive(Debug, Default, PartialEq)]
 struct CappedNotes {
     named: Vec<LossNote>,
-    /// The first further note of each loss code, with and without the path
-    /// assumption, and the count of the further records that give it.
-    further: Vec<(bool, LossNote, u64)>,
+    /// The first further note of each loss code and reason, and the count of
+    /// the further records that give it.
+    further: Vec<(Reason, LossNote, u64)>,
 }
 
 impl CappedNotes {
-    /// Add `note`, which names the path assumption when `path_assumed`.
-    fn push(&mut self, note: LossNote, path_assumed: bool) {
+    fn push(&mut self, note: LossNote, reason: Reason) {
         if self.named.len() < MAX_REMOVE_NOTES {
             self.named.push(note);
         } else if let Some((_, _, count)) = self
             .further
             .iter_mut()
-            .find(|(assumed, first, _)| *assumed == path_assumed && first.code == note.code)
+            .find(|(other, first, _)| *other == reason && first.code == note.code)
         {
             *count += 1;
         } else {
-            self.further.push((path_assumed, note, 1));
+            self.further.push((reason, note, 1));
         }
     }
 
@@ -151,8 +169,8 @@ impl CappedNotes {
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Removals {
     applied: Vec<AppliedRemove>,
-    /// The `RemoveInstance` records that suppress no occurrence although
-    /// their state is not read as inactive.
+    /// The `RemoveInstance` records that suppress no occurrence and whose
+    /// state is not read as inactive or contradicts their timeline.
     native: CappedNotes,
     /// The assumptions under which an item tail is read.
     assumed: CappedNotes,
@@ -162,9 +180,10 @@ pub(crate) struct Removals {
 pub(crate) fn decode_removals(
     scan: &ContainerScan<'_>,
     scopes: &[DesignParameterScope],
+    timelines: &[DesignFeatureTimeline],
 ) -> Result<Removals, CodecError> {
     let mut out = Removals::default();
-    let mut cuts = CutRemovals::by_stream(scopes);
+    let mut found = Vec::new();
     for entry in scan
         .entries
         .iter()
@@ -173,6 +192,16 @@ pub(crate) fn decode_removals(
         let Some(meta) = super::meta::metadata_for_bulk_stream(scan, &entry.name)? else {
             continue;
         };
+        let removals = remove_records(&meta);
+        if !removals.is_empty() {
+            found.push((entry, meta, removals));
+        }
+    }
+    if found.is_empty() {
+        return Ok(out);
+    }
+    let mut stated = StreamScopes::by_stream(scopes, timelines);
+    for (entry, meta, removals) in found {
         let meta_name = super::components::meta_stream_name(&entry.name);
         let magic = crate::metastream::serializer_magic(scan.entry_bytes(&meta_name)?, &meta_name)?;
         let scope = crate::ids::native_scope(&entry.name);
@@ -180,47 +209,141 @@ pub(crate) fn decode_removals(
             bytes: scan.entry_bytes(&entry.name)?,
             meta: &meta,
             entry: &entry.name,
-            cuts: cuts.remove(scope.as_str()).unwrap_or_default(),
+            stated: stated.remove(scope.as_str()).unwrap_or_default(),
             scope: &scope,
             path_unread: magic != MODERN_SERIALIZER_MAGIC,
         };
-        stream.read(&mut out)?;
+        stream.read(&removals, &mut out)?;
     }
     Ok(out)
 }
 
-/// The `RemoveInstance` records of a stream that a `CutPaste` states.
-#[derive(Default)]
-struct CutRemovals {
-    named: BTreeSet<u64>,
-    /// A `CutPaste` of the stream does not state its removal.
-    partial: bool,
+/// The records that a type-table row of `meta` registers as `RemoveInstance`.
+fn remove_records(meta: &MetaStream) -> BTreeSet<u64> {
+    meta.types
+        .iter()
+        .filter(|row| {
+            row.type_guid
+                .as_str()
+                .eq_ignore_ascii_case(REMOVE_INSTANCE_TYPE_GUID)
+        })
+        .flat_map(|row| row.entities.values().copied())
+        .collect()
 }
 
-impl CutRemovals {
-    /// The removals of the `CutPaste` scopes by the native scope of their
-    /// stream.
-    fn by_stream(scopes: &[DesignParameterScope]) -> HashMap<&str, Self> {
+/// The sides of the rollback marker that the other items of a timeline leave
+/// to an item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MarkerSides {
+    /// No later item is built, so the item can stand after the marker.
+    after: bool,
+    /// The other items do not place the marker before the item.
+    before: bool,
+}
+
+/// What the scopes and the timelines of a stream state about its
+/// `RemoveInstance` records.
+#[derive(Default)]
+struct StreamScopes {
+    /// The records that a `CutPaste` states.
+    cut: BTreeSet<u64>,
+    /// A `CutPaste` of the stream does not state its removal.
+    partial: bool,
+    /// The rolled-back flag of each scope that stores one.
+    rolled_back: HashMap<u64, bool>,
+    /// The items of the decoded timelines.
+    items: HashMap<u64, MarkerSides>,
+    /// How many timelines are decoded.
+    timelines: usize,
+}
+
+impl StreamScopes {
+    /// The statements by the native scope of their stream.
+    fn by_stream<'a>(
+        scopes: &'a [DesignParameterScope],
+        timelines: &'a [DesignFeatureTimeline],
+    ) -> HashMap<&'a str, Self> {
         let mut out = HashMap::<_, Self>::new();
-        for scope in scopes
-            .iter()
-            .filter(|scope| scope.kind_name() == "CutPaste")
-        {
+        for scope in scopes {
             let Some(stream) = crate::ids::native_stream(&scope.id) else {
                 continue;
             };
-            let cuts = out.entry(stream).or_default();
+            let stated = out.entry(stream).or_default();
+            if let Some(flags) = scope.tail_flags {
+                stated
+                    .rolled_back
+                    .insert(u64::from(scope.record_index), flags.rolled_back);
+            }
+            if scope.kind_name() != "CutPaste" {
+                continue;
+            }
             match scope.occurrence_transfer.as_ref().map(|cut| &cut.source) {
                 Some(DesignOccurrenceTransferSource::Cut {
                     removal_record_index,
                     ..
                 }) => {
-                    cuts.named.insert(u64::from(*removal_record_index));
+                    stated.cut.insert(u64::from(*removal_record_index));
                 }
-                _ => cuts.partial = true,
+                _ => stated.partial = true,
             }
         }
+        for timeline in timelines {
+            let Some(stream) = crate::ids::native_stream(timeline.id()) else {
+                continue;
+            };
+            let items = timeline.frame().items().iter().map(|item| item.value);
+            out.entry(stream).or_default().list(items);
+        }
         out
+    }
+
+    /// Add the items of one timeline in their order.
+    fn list(&mut self, items: impl Iterator<Item = u64>) {
+        let run = items
+            .map(|item| (item, self.rolled_back.get(&item).copied()))
+            .collect::<Vec<_>>();
+        let last_built = run.iter().rposition(|(_, flag)| *flag == Some(false));
+        let marker = run
+            .iter()
+            .position(|(_, flag)| *flag == Some(true))
+            .filter(|first| last_built.is_none_or(|last| last < *first));
+        for (at, (item, _)) in run.into_iter().enumerate() {
+            let sides = MarkerSides {
+                after: last_built.is_none_or(|last| last <= at),
+                before: marker.is_none_or(|marker| at <= marker),
+            };
+            self.items
+                .entry(item)
+                .and_modify(|stated| {
+                    stated.after &= sides.after;
+                    stated.before &= sides.before;
+                })
+                .or_insert(sides);
+        }
+        self.timelines += 1;
+    }
+
+    /// Why the timelines do not support the state of the Remove `entity`,
+    /// which is not suppressed. `timeline_unread` when a timeline of the
+    /// stream is not decoded.
+    fn refuse(
+        &self,
+        entity: u64,
+        rolled_back: bool,
+        timeline_unread: bool,
+    ) -> Option<(Reason, &'static str)> {
+        match self.items.get(&entity) {
+            None if rolled_back || timeline_unread => None,
+            None => Some((
+                Reason::Unlisted,
+                "no timeline of the stream lists the record; no occurrence is stated as suppressed for it.",
+            )),
+            Some(sides) if rolled_back && sides.after || !rolled_back && sides.before => None,
+            Some(_) => Some((
+                Reason::MarkerContradicted,
+                "the rolled-back flags of the record and of the other items of its timeline give no one marker position; no occurrence is stated as suppressed for it.",
+            )),
+        }
     }
 }
 
@@ -231,7 +354,7 @@ struct StreamRemovals<'a> {
     entry: &'a str,
     /// Native scope of the stream.
     scope: &'a str,
-    cuts: CutRemovals,
+    stated: StreamScopes,
     path_unread: bool,
 }
 
@@ -266,21 +389,8 @@ struct RegisteredRecord<'a> {
 }
 
 impl StreamRemovals<'_> {
-    fn read(&self, out: &mut Removals) -> Result<(), CodecError> {
-        let removals = self
-            .meta
-            .types
-            .iter()
-            .filter(|row| {
-                row.type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(REMOVE_INSTANCE_TYPE_GUID)
-            })
-            .flat_map(|row| row.entities.values().copied())
-            .collect::<BTreeSet<_>>();
-        if removals.is_empty() {
-            return Ok(());
-        }
+    /// Read the records `removals`, which [`remove_records`] gives.
+    fn read(&self, removals: &BTreeSet<u64>, out: &mut Removals) -> Result<(), CodecError> {
         let frames = primary_record_frames(self.meta, self.bytes.len())?;
         let starts = frames
             .iter()
@@ -288,7 +398,19 @@ impl StreamRemovals<'_> {
             .map(|frame| (frame.entity_id, frame.start))
             .collect::<HashMap<_, _>>();
         let records = self.records(&frames);
-        for &entity in removals.difference(&self.cuts.named) {
+        let timelines = self
+            .meta
+            .types
+            .iter()
+            .filter(|row| {
+                row.type_guid
+                    .as_str()
+                    .eq_ignore_ascii_case(super::meta::FEATURE_TIMELINE_TYPE_GUID)
+            })
+            .map(|row| row.entities.len())
+            .sum::<usize>();
+        let timeline_unread = self.stated.timelines < timelines;
+        for &entity in removals.difference(&self.stated.cut) {
             let record = RemoveRecord {
                 entry: self.entry.to_owned(),
                 entity,
@@ -298,30 +420,40 @@ impl StreamRemovals<'_> {
                 .get(&(RecordKind::Remove, entity))
                 .and_then(|record| Some((read_removal(record.members)?, record.owner)));
             let Some((removal, owner)) = removal else {
-                out.native.push(record.unread(), false);
+                out.native.push(record.unread(), Reason::Unread);
                 continue;
             };
             let (state, target) = match removal {
                 Removal::Moved => {
-                    if !self.cuts.partial {
+                    if !self.stated.partial {
                         out.native.push(record.note(
                             F3dLossCode::RemovedOccurrenceNative,
-                            "the record is the removal half of a CutPaste, and no CutPaste scope of the stream states it; its occurrence is not stated as suppressed.",
-                        ), false);
+                            "its occurrence key is not null, as in the removal half of a CutPaste, and no decoded CutPaste scope of the stream states it; no occurrence is stated as suppressed for it.",
+                        ), Reason::Moved);
                     }
                     continue;
                 }
                 Removal::Inactive(state) => (state, None),
                 Removal::Applied { relation, state } => {
                     let Some(target) = carrier(&records, relation, owner) else {
-                        out.native.push(record.unread(), false);
+                        out.native.push(record.unread(), Reason::Unread);
                         continue;
                     };
                     (state, Some(target))
                 }
             };
+            if !state.suppressed() {
+                if let Some((reason, text)) =
+                    self.stated
+                        .refuse(entity, state.rolled_back, timeline_unread)
+                {
+                    let note = record.note(F3dLossCode::RemovedOccurrenceNative, text);
+                    out.native.push(note, reason);
+                    continue;
+                }
+            }
             for note in state.assumption_notes(&record.to_string()) {
-                out.assumed.push(record.placed(note), false);
+                out.assumed.push(record.placed(note), Reason::TailAssumed);
             }
             let Some(target) = target else {
                 continue;
@@ -331,6 +463,7 @@ impl StreamRemovals<'_> {
                 stream: self.scope.to_owned(),
                 target,
                 path_unread: self.path_unread,
+                timeline_unread: timeline_unread && !self.stated.items.contains_key(&entity),
             });
         }
         Ok(())
@@ -395,7 +528,7 @@ fn carrier(
     let relation = records
         .get(&(RecordKind::Relation, index))
         .filter(|record| record.owner == owner)?;
-    let (carrier, guid) = super::scopes::relation_carrier(relation.members)?;
+    let (carrier, guid) = super::scopes::derived_instance::relation_carrier(relation.members)?;
     guid.is_none_or(|guid| guid.eq_ignore_ascii_case(OCCURRENCE_PLACEMENT_TYPE_GUID))
         .then(|| u32::try_from(carrier).ok())?
 }
@@ -468,6 +601,12 @@ pub(crate) fn apply_removals(
         mut native,
         assumed,
     } = removals;
+    if applied.is_empty() {
+        return [assumed, native]
+            .into_iter()
+            .flat_map(CappedNotes::into_losses)
+            .collect();
+    }
     let paths = applied
         .iter()
         .map(|entry| CarrierPath {
@@ -496,14 +635,24 @@ pub(crate) fn apply_removals(
     for (remove, (root, positions)) in applied.iter().zip(&placed) {
         let target = remove.target;
         if positions.is_empty() {
-            native.push(remove.record.note(
-                F3dLossCode::RemovedOccurrenceNative,
-                if *root {
-                    format!("the placement carrier {target} is a root instance of the stream, which is not stated as suppressed.")
-                } else {
-                    format!("the placement carrier {target} has no neutral occurrence; no occurrence is stated as suppressed.")
-                },
-            ), false);
+            let (reason, text) = if *root {
+                (
+                    Reason::RootInstance,
+                    "is a root instance of the stream, which is not stated as suppressed.",
+                )
+            } else {
+                (
+                    Reason::NoOccurrence,
+                    "has no neutral occurrence; no occurrence is stated as suppressed.",
+                )
+            };
+            native.push(
+                remove.record.note(
+                    F3dLossCode::RemovedOccurrenceNative,
+                    format_args!("the placement carrier {target} {text}"),
+                ),
+                reason,
+            );
             continue;
         }
         let path_assumed = positions
@@ -515,20 +664,26 @@ pub(crate) fn apply_removals(
                         .is_some_and(|parent| !roots.contains_key(parent))
             })
             .count();
-        let assumption = if path_assumed == 0 {
+        let mut assumption = if path_assumed == 0 {
             String::new()
         } else {
             format!(
                 " {path_assumed} of them stand in a component of a stream that can store an occurrence path for the Remove; the Remove is read as acting on every placement of that component (open item DR-4344)."
             )
         };
+        if remove.timeline_unread {
+            assumption.push_str(" A timeline of the stream is not decoded; the Remove is read as an item that it lists.");
+        }
         suppressed.push(remove.record.note(
             F3dLossCode::RemovedOccurrenceSuppressed,
             format_args!(
-                "the Remove takes the occurrence of the placement carrier {target} out of the design; {} placement(s) of it are stated as suppressed, and no neutral operation states the Remove.{assumption}",
+                "the Remove takes the occurrence of the placement carrier {target} out of the design; {} occurrence record(s) of it are stated as suppressed, and no neutral operation states the Remove.{assumption}",
                 positions.len()
             ),
-        ), path_assumed != 0);
+        ), Reason::Suppressed {
+            path_assumed: path_assumed != 0,
+            timeline_assumed: remove.timeline_unread,
+        });
     }
     for position in placed.iter().flat_map(|(_, positions)| positions) {
         occurrences[*position].suppressed = Some(true);

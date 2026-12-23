@@ -413,8 +413,18 @@ fn relation_frame(
 }
 
 /// The placement-carrier reference of the occurrence relation that `frame`
-/// holds, whichever timeline item its scope reference names.
+/// holds in one of its three forms, whichever timeline item its scope
+/// reference names.
 pub(in crate::design::decode) fn relation_carrier(frame: &[u8]) -> Option<LocalReference<'_>> {
+    if ![
+        crate::layout::component_insert_relation_345_57::LEN,
+        crate::layout::component_insert_relation_child_393_58::LEN,
+        crate::layout::component_insert_typed_relation_177::LEN,
+    ]
+    .contains(&frame.len())
+    {
+        return None;
+    }
     let references = relation_references(frame)?;
     references
         .iter()

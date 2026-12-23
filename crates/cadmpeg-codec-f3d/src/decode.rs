@@ -2605,6 +2605,7 @@ impl<'a> F3dDecodeSession<'a> {
                 crate::design::decode::removed_occurrences::decode_removals(
                     self.scan,
                     &prereqs.design_parameter_scopes,
+                    prereqs.feature_timelines().unwrap_or_default(),
                 )?,
                 &local_components,
             ));

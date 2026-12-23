@@ -34255,7 +34255,7 @@ offset = 0
 type = "bytes[76]"
 source = "derived"
 anchor = "the occurrence key, seven zero bytes, the history-state word, the LP-UTF16 item kind and the item tail are contiguous"
-note = "Sum of the widths of the preceding fields: a 76-byte LP-UTF16 GUID, seven zero bytes and a u32."
+note = "The run starts with this field."
 
 [[record.field]]
 name = "zero_run_7"
@@ -34263,7 +34263,7 @@ offset = 76
 type = "bytes[7]"
 source = "derived"
 anchor = "the occurrence key, seven zero bytes, the history-state word, the LP-UTF16 item kind and the item tail are contiguous"
-note = "Sum of the widths of the preceding fields: a 76-byte LP-UTF16 GUID, seven zero bytes and a u32."
+note = "Width of the preceding field, a 76-byte LP-UTF16 GUID."
 value = [0, 0, 0, 0, 0, 0, 0]
 
 [[record.field]]
@@ -34272,7 +34272,7 @@ offset = 83
 type = "u32"
 source = "derived"
 anchor = "the occurrence key, seven zero bytes, the history-state word, the LP-UTF16 item kind and the item tail are contiguous"
-note = "Sum of the widths of the preceding fields: a 76-byte LP-UTF16 GUID, seven zero bytes and a u32."
+note = "Sum of the widths of the preceding fields: a 76-byte LP-UTF16 GUID and seven zero bytes."
 
 [[record.field]]
 name = "kind_length"

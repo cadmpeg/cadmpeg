@@ -2334,7 +2334,7 @@ fn tail_flags_at(
 
 /// The timeline state of a feature item tail that starts at `kind_end` and
 /// ends at the paired header `paired_at`, in a plain or the typed form, or in
-/// the end-anchored form of 76 bytes.
+/// the form without the null reference slot.
 pub(in crate::design::decode) fn item_tail_flags(
     bytes: &[u8],
     kind_end: usize,
@@ -2347,11 +2347,22 @@ pub(in crate::design::decode) fn item_tail_flags(
                 .map_or(0, |(label, _)| label.encode_utf16().count());
             typed_scope_tail(bytes, kind_end, paired_at, false, label)
         })
-        .or_else(|| {
-            (paired_at.checked_sub(kind_end)? == crate::layout::unslotted_item_tail::LEN)
-                .then(|| end_anchored_scope_tail(bytes, kind_end, paired_at, false))?
-        })?;
+        .or_else(|| unslotted_scope_tail(bytes.get(kind_end..paired_at)?))?;
     tail_flags_at(bytes, kind_end, at)
+}
+
+/// The timeline state offsets of the 76-byte tail, which is the plain 77-byte
+/// form without the zero byte of its null reference slot.
+fn unslotted_scope_tail(tail: &[u8]) -> Option<TailStateAt> {
+    use crate::layout::unslotted_item_tail as unslotted;
+    let tail: &[u8; unslotted::LEN] = tail.try_into().ok()?;
+    let (before, after) = tail.split_at(unslotted::PREVIOUS_HISTORY_STATE_ID);
+    let mut slotted = [0; unslotted::LEN + 1];
+    slotted[..before.len()].copy_from_slice(before);
+    slotted[before.len() + 1..].copy_from_slice(after);
+    let mut at = plain_scope_tail(&slotted, 0, slotted.len(), None)?.state;
+    at.flags -= 1;
+    Some(at)
 }
 
 /// The timeline state offsets of a typed-reference tail in the 196-byte form,
