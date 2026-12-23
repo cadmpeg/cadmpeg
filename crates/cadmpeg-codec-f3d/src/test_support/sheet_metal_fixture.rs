@@ -15,8 +15,8 @@ const OWNER_GUID: &str = "D91D429C-1BB5-4640-B49F-69AF14F463E9";
 const CARRIER_GUID: &str = "CAA55628-037B-4D01-9C74-26118F70B63E";
 const OVERRIDE_GUID: &str = "9C4242C5-68AE-4C93-B839-AA1989258D06";
 
-const SCOPE: u32 = 1500;
-const SETTINGS: u32 = 1510;
+pub(crate) const SCOPE: u32 = 1500;
+pub(crate) const SETTINGS: u32 = 1510;
 const PRESENTATION: u32 = 1511;
 const BEND_GROUP: u32 = 1520;
 const STATIONARY_GROUP: u32 = 1521;
@@ -30,7 +30,7 @@ const OVERRIDE: u32 = 1535;
 
 /// Append the settings record of the scope, its presentation record, the rule
 /// and the allowance record of the rule.
-fn append_settings(records: &mut RecordArchive, rule: Rule) {
+pub(crate) fn append_settings(records: &mut RecordArchive, rule: Rule) {
     let mut settings = vec![0; 10 + 4 + 9];
     push_reference_u64(&mut settings, u64::from(rule.index));
     settings.extend_from_slice(&[0; 2]);

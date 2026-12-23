@@ -13,7 +13,8 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
 use crate::features::feature_id;
 use crate::sketches::sketch_id;
-use crate::test_support::loft::{loft_document, loft_document_with, LOFT_SET};
+use crate::test_support::legacy;
+use crate::test_support::loft::{loft_document, loft_document_with, GuideForm, LOFT_SET};
 use crate::test_support::{Member2d, ProfileFrame};
 use crate::SolidEdgeCodec;
 
@@ -327,10 +328,14 @@ fn unread_named_extent_marks_members() {
 
 #[test]
 fn legacy_profile_classes_keep_loft_section_order() {
-    let result = decode(crate::test_support::legacy::loft_document(&[
-        (frame(0.0), circle(0.0, 0.006)),
-        (frame(0.015), circle(0.0, 0.004)),
-    ]));
+    let result = decode(legacy::loft_document(
+        &[
+            (frame(0.0), circle(0.0, 0.006)),
+            (frame(0.015), circle(0.0, 0.004)),
+        ],
+        &[],
+        GuideForm::Counted,
+    ));
     assert_eq!(
         section_sketches(loft(&result)),
         vec![
@@ -340,4 +345,57 @@ fn legacy_profile_classes_keep_loft_section_order() {
     );
     assert!(codes(&result).contains(&"feature.legacy-operands-assumed".to_owned()));
     assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
+}
+
+#[test]
+fn a_loft_whose_operands_end_at_the_guide_position_has_no_guide() {
+    let result = decode(legacy::loft_document(
+        &two_sections(),
+        &[],
+        GuideForm::Operands,
+    ));
+    let loft = loft(&result);
+    assert_eq!(loft.sections.len(), 2);
+    assert!(loft.guides.is_empty());
+    assert_eq!(loft.shape.closed, Some(Dimension::Literal(false)));
+    let codes = codes(&result);
+    assert!(!codes.contains(&"feature.extent-unread".to_owned()));
+    assert!(!codes.contains(&"feature.loft-guides-assumed".to_owned()));
+    assert!(!codes.contains(&"sketch.unread".to_owned()));
+}
+
+#[test]
+fn profiles_in_an_operand_list_are_assumed_guides() {
+    for count in 1..=3_u8 {
+        let guides: Vec<_> = (0..count)
+            .map(|step| (guide_frame(), guide_arc(0.009 + 0.001 * f64::from(step))))
+            .collect();
+        let result = decode(legacy::loft_document(
+            &two_sections(),
+            &guides,
+            GuideForm::Operands,
+        ));
+        let expected: Vec<_> = (0..u32::from(count))
+            .map(|step| PickTarget::Sketch(sketch_id(LOFT_SET + 21 + 10 * step)))
+            .collect();
+        assert_eq!(guide_targets(loft(&result)), expected);
+        assert_eq!(loft(&result).sections.len(), 2);
+        let codes = codes(&result);
+        assert!(codes.contains(&"feature.loft-guides-assumed".to_owned()));
+        assert!(!codes.contains(&"feature.extent-unread".to_owned()));
+    }
+}
+
+#[test]
+fn operands_without_an_end_marker_leave_the_loft_unresolved() {
+    let result = decode(legacy::loft_document(
+        &two_sections(),
+        &[],
+        GuideForm::Unended,
+    ));
+    assert!(matches!(
+        operation(&result),
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
 }

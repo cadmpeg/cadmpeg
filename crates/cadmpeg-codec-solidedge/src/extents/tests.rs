@@ -348,12 +348,22 @@ fn revolution_of(
     angle: Slot,
     axis_point: [f64; 3],
 ) -> DecodeResult {
+    revolution_of_kind(13.0, members, side, angle, axis_point)
+}
+
+fn revolution_of_kind(
+    kind: f64,
+    members: &[Member2d],
+    side: f64,
+    angle: Slot,
+    axis_point: [f64; 3],
+) -> DecodeResult {
     decode(extent_document(
         REVOLVE,
         &XZ,
         members,
         Slots {
-            kind: Slot::Double(13.0),
+            kind: Slot::Double(kind),
             side: Slot::Double(side),
             third: Slot::Axis {
                 point: axis_point,
@@ -429,6 +439,36 @@ fn symmetric_revolve_states_the_total_angle() {
             assert_eq!(*measure, Some(SymmetricMeasure::Total));
         }
         other => panic!("expected a symmetric span, found {other:?}"),
+    }
+}
+
+#[test]
+fn extent_kind_17_states_a_full_turn_to_both_sides() {
+    let result = revolution_of_kind(17.0, &bar(), 3.0, Slot::Double(TAU), [0.0; 3]);
+    match revolve_of(&result).span.as_ref().unwrap() {
+        Span::Symmetric {
+            amount: Some(Dimension::Literal(amount)),
+            measure,
+            limit: None,
+        } => {
+            assert!((amount.get() - TAU).abs() <= EPS_VALUE);
+            assert_eq!(*measure, Some(SymmetricMeasure::Total));
+        }
+        other => panic!("expected a symmetric span, found {other:?}"),
+    }
+    let codes = codes(&result);
+    assert!(!codes.contains(&"feature.extent-unread".to_owned()));
+    assert!(!codes.contains(&"feature.revolve-angle-assumed".to_owned()));
+    assert_eq!(design_errors(&result), Vec::<String>::new());
+}
+
+#[test]
+fn extent_kind_17_keeps_a_partial_angle_and_its_side() {
+    for (side, wanted) in [(2.0, -FRAC_PI_2), (1.0, FRAC_PI_2)] {
+        let result = revolution_of_kind(17.0, &bar(), side, Slot::Double(FRAC_PI_2), [0.0; 3]);
+        assert!((sweep(revolve_of(&result)) - wanted).abs() <= EPS_VALUE);
+        assert!(codes(&result).contains(&"feature.revolve-angle-assumed".to_owned()));
+        assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
     }
 }
 
