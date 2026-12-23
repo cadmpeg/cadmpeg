@@ -60,6 +60,8 @@ pub mod decode;
 /// Polynomial B-spline approximation of native helix paths.
 pub mod helix_nurbs;
 
+mod helix_surface;
+
 mod analytic_partials;
 mod basis;
 mod bezier;
@@ -6627,6 +6629,9 @@ fn model_surface_point_inner(
         .ok_or(EvaluationFailure::NoValue)?;
     let carrier_interval = record_u_interval(procedural.record_bounds());
     match procedural.definition() {
+        ProceduralSurfaceDefinition::Helix { construction } => {
+            helix_surface::surface_jet(construction, u, v).map(|jet| jet.point)
+        }
         ProceduralSurfaceDefinition::Extrusion(definition_payload) => model_native_extrusion_point(
             admission,
             index,
@@ -8523,6 +8528,11 @@ fn model_surface_mapping_selected<'ir>(
         orientation: 1.0,
     };
     match procedural.map(crate::geometry::ProceduralSurface::definition) {
+        Some(ProceduralSurfaceDefinition::Helix { construction })
+            if carrier.geometry.solved_cache().is_none() =>
+        {
+            helix_surface::surface_jet(construction, u, v).map(direct)
+        }
         Some(ProceduralSurfaceDefinition::AxisRevolution(definition_payload)) => {
             model_axis_revolution_jet(
                 admission,

@@ -323,6 +323,11 @@ pub(super) fn model_surface_point_by_id_inner<'ir>(
         let carrier_interval =
             procedural.and_then(|procedural| record_u_interval(procedural.record_bounds()));
         let result = match procedural.map(crate::geometry::ProceduralSurface::definition) {
+            Some(ProceduralSurfaceDefinition::Helix { construction })
+                if surface.geometry.solved_cache().is_none() =>
+            {
+                jet_evaluation(super::helix_surface::surface_jet(construction, u, v))
+            }
             Some(ProceduralSurfaceDefinition::AxisRevolution(definition_payload)) if normal => {
                 jet_evaluation(model_axis_revolution_jet(
                     admission,
