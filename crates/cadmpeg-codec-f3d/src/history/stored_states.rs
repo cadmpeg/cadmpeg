@@ -128,11 +128,12 @@ fn fits_beside(
     if kept == 0 {
         return Ok(Ok(()));
     }
-    let total = u64_from_index(kept.saturating_add(count));
     fitting(
         RECORD_TABLE,
         transient(ctx, |attempt| {
-            attempt.charge_entities(total, "keep F3D stored states")?;
+            for records in [kept, count] {
+                attempt.charge_entities(u64_from_index(records), "keep F3D stored states")?;
+            }
             Ok(Ok(()))
         }),
     )
