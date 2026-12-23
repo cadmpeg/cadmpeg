@@ -706,7 +706,7 @@ fn unresolved(family: OperationFamily, native_options: NativeOptions) -> Feature
 }
 
 /// A direction across `normal`, the same for each call with one normal.
-fn across(normal: UnitVector3) -> Option<UnitVector3> {
+pub(super) fn across(normal: UnitVector3) -> Option<UnitVector3> {
     let n = normal.as_raw();
     let basis = if n.x.abs() <= n.y.abs() && n.x.abs() <= n.z.abs() {
         Vector3::new(1.0, 0.0, 0.0)

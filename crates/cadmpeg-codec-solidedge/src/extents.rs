@@ -118,7 +118,7 @@ fn shape(function: &str) -> Option<Shape> {
 }
 
 /// The sketch a feature owns: its identifier, frame, the model-space end
-/// points of its lines and its circular curves, in millimetres.
+/// points of its lines and its circular and elliptical curves, in millimetres.
 pub(crate) struct Profile {
     pub(crate) id: SketchId,
     frame: FrameValue,
@@ -155,7 +155,7 @@ impl Profile {
     }
 }
 
-/// A circle or arc in model space: the points `centre + u cos t + v sin t`
+/// A circle, ellipse or arc in model space: the points `centre + u cos t + v sin t`
 /// for `t` from `start` through `sweep` radians.
 struct ModelArc {
     centre: Vector3,
@@ -601,6 +601,7 @@ struct ProfileRun<'a> {
     sketches: &'a [SketchId],
     geometry: &'a [Profile],
     stored: usize,
+    cut: bool,
     keys: &'a BTreeMap<u32, BodyId>,
 }
 
@@ -617,13 +618,13 @@ fn extrude(
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
-    cut: bool,
     run: &ProfileRun<'_>,
 ) -> Result<ReadExtrude, String> {
     let ProfileRun {
         sketches: profiles,
         geometry: profile_geometry,
         stored,
+        cut,
         ..
     } = *run;
     let shift = stored
@@ -1012,6 +1013,33 @@ fn profile_geometry(ir: &CadIr, id: &SketchId, frame: FrameValue) -> Profile {
                     sweep: (end.get() - start.get()).rem_euclid(std::f64::consts::TAU),
                 });
             }
+            PlanarCurve::Ellipse {
+                center,
+                major,
+                radii: [first, second],
+                range,
+            } => {
+                let (c, [du, dv]) = (center.get(), major.get());
+                let (first, second) = (first.get(), second.get());
+                let [start, sweep] = range.map_or([0.0, std::f64::consts::TAU], |[start, end]| {
+                    let sweep = (end.get() - start.get()).rem_euclid(std::f64::consts::TAU);
+                    [start.get(), sweep]
+                });
+                let combined = |across: f64, up: f64| {
+                    Vector3::new(
+                        x.x * across + y.x * up,
+                        x.y * across + y.y * up,
+                        x.z * across + y.z * up,
+                    )
+                };
+                arcs.push(ModelArc {
+                    centre: model_point(&frame, c.u, c.v),
+                    u: combined(first * du, first * dv),
+                    v: combined(-second * dv, second * du),
+                    start,
+                    sweep,
+                });
+            }
             PlanarCurve::Nurbs(spline) => poles.extend(
                 spline
                     .control_points()
@@ -1128,46 +1156,24 @@ pub(crate) fn project(
                     sketches: &sketches,
                     geometry: &geometry,
                     stored: profiles.len(),
+                    cut,
                     keys,
                 };
                 let ReadExtrude {
                     mut operation,
                     profile_side_unread,
                     limit_note,
-                } = extrude(cluster, types, &object, end, cut, &run)?;
+                } = extrude(cluster, types, &object, end, &run)?;
                 losses.extend(limit_note);
                 combined = combined::read(ir, &id, &profiles, &sketches);
-                let open_side = if combined.is_some() {
-                    Ok((BTreeMap::new(), false))
+                let side = if combined.is_some() {
+                    Ok((BTreeMap::new(), open_side::Assumed::default()))
                 } else {
                     open_side::read(ir, cluster, types, &object, end, &profiles, &run)
                 };
-                match open_side {
-                    Ok((options, several)) => {
-                        if !options.is_empty() {
-                            losses.push(SolidEdgeLossCode::FeatureOpenProfileSideAssumed.note(
-                                format!(
-                                    "feature object {:#x}: the side of the open profile is assumed to follow the walk that the first listed member sets, with the profile normal towards the viewer",
-                                    object.id
-                                ),
-                            ));
-                        }
-                        if several {
-                            losses.push(SolidEdgeLossCode::FeatureOpenProfileSideAssumed.note(
-                                format!(
-                                    "feature object {:#x}: the profile has several open chains; its side is assumed to select the material of each chain",
-                                    object.id
-                                ),
-                            ));
-                        }
-                        if let FeatureOperation::Extrude(extrude) = &mut operation {
-                            extrude.native_options.extend(options);
-                        }
-                    }
-                    Err(reason) => losses.push(
-                        SolidEdgeLossCode::FeatureOpenProfileSideUnread
-                            .note(format!("feature object {:#x}: {reason}", object.id)),
-                    ),
+                if let FeatureOperation::Extrude(extrude) = &mut operation {
+                    let target = &mut extrude.native_options;
+                    open_side::state(side, object.id, !cut, target, losses);
                 }
                 if profile_side_unread {
                     losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
@@ -1243,9 +1249,10 @@ pub(crate) fn project(
                 Ok(operation)
             })(),
             Shape::Revolve { cut } => {
-                let sketch = end
+                let stored = end
                     .checked_add(crate::sketches::PROFILE_AFTER_NAME)
-                    .and_then(|at| View::u32_le_at(object.bytes, at))
+                    .and_then(|at| View::u32_le_at(object.bytes, at));
+                let sketch = stored
                     .and_then(|profile| {
                         crate::sketches::stated_sketch(ir, &id, profile, "revolution").ok()
                     })
@@ -1260,6 +1267,19 @@ pub(crate) fn project(
                 revolve(cluster, types, &object, end, &profile, losses).map(|mut operation| {
                     if let FeatureOperation::Revolve(ref mut definition) = operation {
                         definition.output = output(cut);
+                        let run = ProfileRun {
+                            sketches: std::slice::from_ref(&profile.id),
+                            geometry: std::slice::from_ref(&profile),
+                            stored: 1,
+                            cut,
+                            keys,
+                        };
+                        let profiles = stored.as_slice();
+                        let side =
+                            open_side::read(ir, cluster, types, &object, end, profiles, &run);
+                        let target = &mut definition.native_options;
+                        // Several chains are settled for extruded cutouts only.
+                        open_side::state(side, object.id, true, target, losses);
                     }
                     operation
                 })

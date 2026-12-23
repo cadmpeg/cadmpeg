@@ -1944,7 +1944,7 @@ impl<'a> F3dDecodeSession<'a> {
         pending: Option<PendingBeside>,
     ) -> Result<AuthoredDecoded, CodecError> {
         self.admit_model_entities("admit F3D geometry entities")?;
-        let prereqs = self.decode_product_prereqs(&path, pending)?;
+        let mut prereqs = self.decode_product_prereqs(&path, pending)?;
         self.report
             .losses
             .extend(prereqs.design_parameter_scope_losses.iter().cloned());
@@ -1990,7 +1990,7 @@ impl<'a> F3dDecodeSession<'a> {
                 prereqs.design_unbound_component_naming_spaces,
             ),
         );
-        let path = self.decode_products(path, &prereqs)?;
+        let path = self.decode_products(path, &mut prereqs)?;
         let design = self.decode_design_state(&path, &prereqs)?;
         self.finalize(path, prereqs, design)
     }
@@ -2334,7 +2334,7 @@ impl<'a> F3dDecodeSession<'a> {
     fn decode_products(
         &mut self,
         path: SessionPath,
-        prereqs: &prereqs::ProductPrereqs,
+        prereqs: &mut prereqs::ProductPrereqs,
     ) -> Result<FinalizePath, CodecError> {
         let scan = self.scan;
         let act = match self.prefetched_act.take() {
@@ -2468,6 +2468,11 @@ impl<'a> F3dDecodeSession<'a> {
             .extend(crate::design::decode::components::unbound_roots_loss(
                 &local_components,
             ));
+        crate::design::components::paths::mark_superseded(
+            &mut prereqs.design_component_occurrences,
+            &prereqs.design_component_paths,
+            &local_components,
+        );
         let bodies = finalize_path.component_bodies(
             &self.ir.geometry.bodies,
             !prereqs.design_body_members.is_empty()
@@ -2508,6 +2513,13 @@ impl<'a> F3dDecodeSession<'a> {
             )?),
             None => None,
         };
+        if let Ok(Some(table)) = &mut prereqs.xref {
+            crate::xref_compose::superseded::mark(
+                &mut table.references,
+                &local_sources,
+                &local.occurrences,
+            );
+        }
         let external_losses = crate::tree::assemble(
             &mut self.ir.model,
             crate::tree::Projected {
@@ -2531,6 +2543,15 @@ impl<'a> F3dDecodeSession<'a> {
             &self.ir.model.product_definitions,
         );
         self.report.losses.extend(external_losses);
+        if let Some(table) = prereqs.xref_table() {
+            for failure in crate::xref_compose::own_path::unreached_placements(
+                &self.ir.model,
+                table,
+                &prereqs.design_component_occurrences,
+            )? {
+                report_unstated_pose(&mut self.report, table, failure);
+            }
+        }
         let has_assembly = self.ir.model.product_definitions.len() > 1
             || self.ir.model.occurrences.len() > 1
             || !prereqs.design_component_occurrences.is_empty()
@@ -2649,20 +2670,25 @@ impl<'a> F3dDecodeSession<'a> {
         if geometry_only(self.ctx, self.scan, &self.report_scope) {
             return Ok(finalize_path);
         }
+        let occurrence_paths = crate::design::components::paths::LocalOccurrencePaths::new(
+            &prereqs.design_component_occurrences,
+            prereqs
+                .xref_table()
+                .map_or(&[], |table| table.references.as_slice()),
+            &self.ir.model.product_definitions,
+            &self.ir.model.occurrences,
+            &prereqs.design_parameter_scopes,
+        );
+        crate::design::assembly::separate_joint::withhold_unprojected(
+            &mut prereqs.design_parameter_scopes,
+            &occurrence_paths,
+        );
         let mut joints = crate::design::assembly::project_assembly_joints_with_paths(
             &prereqs.design_parameter_scopes,
             &prereqs.design_component_occurrences,
             &component_inserts,
             &prereqs.design_joint_motions,
-            &crate::design::components::paths::LocalOccurrencePaths::new(
-                &prereqs.design_component_occurrences,
-                prereqs
-                    .xref_table()
-                    .map_or(&[], |table| table.references.as_slice()),
-                &self.ir.model.product_definitions,
-                &self.ir.model.occurrences,
-                &prereqs.design_parameter_scopes,
-            ),
+            &occurrence_paths,
         );
         self.report
             .losses
@@ -3091,7 +3117,7 @@ fn standalone(
         &mut decoded.body.losses,
     )?;
     decoded.records.component_paths = Vec::new();
-    let (_, operation_protected) = crate::xref_compose::operation_pose::project_protected(
+    let operations = crate::xref_compose::operation_pose::project_protected(
         ctx,
         token,
         &mut decoded.ir,
@@ -3099,13 +3125,12 @@ fn standalone(
         &std::collections::BTreeSet::new(),
         &mut decoded.body.losses,
     )?;
-    crate::design::assembly::rigid_group_poses::state_member_poses(
+    crate::xref_compose::own_path::place_with_rigid_groups(
         ctx,
         token,
         &mut decoded.ir,
         &decoded.joints,
-        &operation_protected,
-        &std::collections::BTreeMap::new(),
+        operations,
         &mut decoded.body.losses,
     )?;
     let has_scene =
@@ -4190,6 +4215,40 @@ fn annotate_docstruct(
     Ok(())
 }
 
+fn failed_target<'t>(
+    table: &'t crate::xref::XrefTable,
+    failure: &crate::xref::OccurrencePlacementFailure,
+) -> Cow<'t, str> {
+    table
+        .references
+        .iter()
+        .find(|reference| {
+            failure
+                .link_names
+                .iter()
+                .any(|role| role == reference.neutron_role.as_str())
+        })
+        .map_or(Cow::Borrowed("an unresolved target"), |reference| {
+            table.message_name(reference.relative_path.as_str())
+        })
+}
+
+/// Report a compact legacy placement whose insertion frame is taken as its pose.
+fn report_unstated_pose(
+    report: &mut DecodeBody,
+    table: &crate::xref::XrefTable,
+    failure: &crate::xref::OccurrencePlacementFailure,
+) {
+    push_loss_vec(
+        &mut report.losses,
+        F3dLossCode::XrefPlacementPoseUnstated,
+        format_args!(
+            "external occurrence {} has compact legacy placement carrier {:?} for roles {:?}; it stores only the insertion frame, which is taken as its pose because neither a direct operation table nor a component-path carrier states another",
+            failed_target(table, failure), failure.carrier_record_index, failure.link_names
+        ),
+    );
+}
+
 /// Report typed occurrence placements whose role path was readable but whose
 /// generation-specific payload did not close.
 fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::XrefTable) {
@@ -4198,7 +4257,7 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
             &mut report.losses,
             F3dLossCode::XrefCurrentPoseAmbiguous,
             format_args!(
-                "external occurrence placement {placement} is named by component-path carriers {carriers:?}; it keeps its occurrence-placement matrix"
+                "external occurrence placement {placement} is named by component-path carriers {carriers:?}, whose occurrence chains name no owner; none of them is selected"
             ),
         );
     }
@@ -4249,29 +4308,11 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
         );
     }
     for failure in &table.placement_failures {
-        let target = table
-            .references
-            .iter()
-            .find(|reference| {
-                failure
-                    .link_names
-                    .iter()
-                    .any(|role| role == reference.neutron_role.as_str())
-            })
-            .map_or(Cow::Borrowed("an unresolved target"), |reference| {
-                table.message_name(reference.relative_path.as_str())
-            });
         if failure.pose_unstated {
-            push_loss_vec(
-                &mut report.losses,
-                F3dLossCode::XrefPlacementPoseUnstated,
-                format_args!(
-                    "external occurrence {} has compact legacy placement carrier {:?} for roles {:?}; it stores only the insertion frame, which is taken as its pose because neither a direct operation table nor a component-path carrier states another",
-                    target, failure.carrier_record_index, failure.link_names
-                ),
-            );
+            report_unstated_pose(report, table, failure);
             continue;
         }
+        let target = failed_target(table, failure);
         push_loss_vec(
             &mut report.losses,
             F3dLossCode::XrefPlacementUndecoded,

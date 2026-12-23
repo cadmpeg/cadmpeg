@@ -6,22 +6,8 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use crate::test_support::design_facts::{
-    bodies_after, feature, operation, pick_records, picks, rows, wire,
+    bodies_after, feature, operation, pick_records, resolved_bodies, rows, wire,
 };
-
-/// The one body that each pick of `selection` resolves to.
-fn resolved_bodies(selection: &Value) -> Vec<String> {
-    picks(selection)
-        .iter()
-        .map(|pick| {
-            let [entity] = rows(&pick["resolved"]) else {
-                panic!("one resolved entity: {pick}");
-            };
-            assert_eq!(entity["kind"], "body", "{pick}");
-            entity["value"].as_str().expect("body").to_owned()
-        })
-        .collect()
-}
 
 /// The body that each New Body Extrude adds to the state before it, in
 /// timeline order.

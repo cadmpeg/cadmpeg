@@ -13,6 +13,7 @@ mod packed;
 mod relation_solving;
 mod relation_text_functions;
 mod relations;
+mod row_boundary;
 mod rows;
 mod scan;
 mod seam;

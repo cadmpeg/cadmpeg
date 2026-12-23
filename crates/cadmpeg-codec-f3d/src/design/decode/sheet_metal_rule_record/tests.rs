@@ -169,3 +169,78 @@ fn a_truncated_rule_or_another_version_is_refused() {
     }
     assert!(values(Rule::new(2), 0).is_none());
 }
+
+/// A version-1 rule body with the inline tail in place of its second name and
+/// the values after it.
+fn inline_tail_body() -> Vec<u8> {
+    let entry = |bytes: &mut Vec<u8>, expression: &str, value: f64| {
+        lp_utf16(bytes, expression);
+        bytes.extend(value.to_le_bytes());
+    };
+    let reference = |bytes: &mut Vec<u8>, index: u64| {
+        bytes.push(1);
+        bytes.extend(index.to_le_bytes());
+        bytes.extend([0, 0]);
+    };
+    let mut bytes = vec![0; 11];
+    bytes.extend(Rule::new(1).body());
+    let mut name = Vec::new();
+    lp_utf16(&mut name, "Alloy");
+    let at = bytes.windows(name.len()).position(|part| part == name);
+    bytes.truncate(at.expect("the second name"));
+    bytes.extend(0.3_f64.to_le_bytes());
+    lp_utf16(&mut bytes, "Alloy");
+    entry(&mut bytes, "0.7 mm", 0.07);
+    entry(&mut bytes, "1.25 mm", 0.125);
+    reference(&mut bytes, 62);
+    lp_utf16(&mut bytes, "mm");
+    bytes.push(1);
+    lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000001");
+    lp_utf16(&mut bytes, "Alloy (mm)");
+    bytes.extend(2_u32.to_le_bytes());
+    reference(&mut bytes, 30);
+    reference(&mut bytes, 31);
+    bytes
+}
+
+#[test]
+fn a_version_one_rule_with_an_inline_tail_states_its_radius_and_name() {
+    let bytes = inline_tail_body();
+    let types = HashMap::from([(30, (SETTINGS_GUID, 3)), (31, (SETTINGS_GUID, 3))]);
+    let values = read(View::over_retained(&bytes), 1, &types, |_| None).unwrap();
+    assert_eq!(values.bend_radius.unwrap().value.get(), 0.5);
+    assert_eq!(values.thickness.unwrap().value.get(), 0.125);
+    assert!(values.k_factor.is_none());
+    assert_eq!(values.name.as_deref(), Some("Alloy (mm)"));
+    assert!(!values.assumed);
+}
+
+#[test]
+fn an_inline_tail_ends_its_record_and_names_settings_records() {
+    let bytes = inline_tail_body();
+    let read = |bytes: &[u8], guid| {
+        let types = HashMap::from([(31, (guid, 3))]);
+        read(View::over_retained(bytes), 1, &types, |_| None).is_some()
+    };
+    assert!(read(&bytes, SETTINGS_GUID));
+    assert!(!read(&bytes, ALLOWANCE_GUID));
+    assert!(!read(&bytes[..bytes.len() - 1], SETTINGS_GUID));
+    let mut longer = bytes.clone();
+    longer.push(0);
+    assert!(!read(&longer, SETTINGS_GUID));
+}
+
+#[test]
+fn a_version_zero_rule_stores_a_boolean_after_its_first_entry() {
+    let mut bytes = vec![0; 11];
+    bytes.extend(Rule::new(0).body());
+    let mut entry = Vec::new();
+    lp_utf16(&mut entry, "Thickness");
+    let at = bytes.windows(entry.len()).position(|part| part == entry);
+    let at = at.expect("the first entry") + entry.len() + 8;
+    for (byte, reads) in [(0, true), (1, true), (2, false)] {
+        bytes[at] = byte;
+        let values = read(View::over_retained(&bytes), 0, &HashMap::new(), |_| None);
+        assert_eq!(values.is_some(), reads, "byte {byte}");
+    }
+}

@@ -9,9 +9,8 @@ use super::super::operation::{Operation, SplitFaceTool};
 use crate::{
     feature::{
         motion::BODY_SELECTION_TYPE, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
-        PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, BOOLEAN_TYPE, BOUNDARY_PATCH_TYPE,
-        FACE_COLLECTION_TYPE, FACE_ITEM_TYPE, FEATURE_TYPE, PROFILE_SELECTION_TYPE,
-        SURFACE_BODY_TYPE,
+        PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex, BOOLEAN_TYPE,
+        BOUNDARY_PATCH_TYPE, FACE_COLLECTION_TYPE, FACE_ITEM_TYPE, FEATURE_TYPE, SURFACE_BODY_TYPE,
     },
     pmdc::PmDcReference,
     record_identity::RecordTypeId,
@@ -105,23 +104,32 @@ pub(super) fn definition<'a>(
     ) {
         return None;
     }
-    let [face] = references(
+    let items = references(
         *faces,
         FACE_COLLECTION_TYPE,
         PmDcFeatureReferenceFamily::FaceCollection,
-    )?
-    else {
+    )?;
+    if items.is_empty() {
         return None;
-    };
-    let PmDcFeaturePropertyKind::FaceItem { index_references } =
-        &typed(*face, FACE_ITEM_TYPE)?.kind
-    else {
-        return None;
-    };
-    if index_references.marker() != 2
-        || !matches!(index_references.values(), [value] if *value != 0)
-    {
-        return None;
+    }
+    let mut distinct_items = HashSet::new();
+    let mut distinct_selectors = HashSet::new();
+    for item in items {
+        if !distinct_items.insert(item.index()) {
+            return None;
+        }
+        let PmDcFeaturePropertyKind::FaceItem { index_references } =
+            &typed(*item, FACE_ITEM_TYPE)?.kind
+        else {
+            return None;
+        };
+        let [selector] = index_references.values() else {
+            return None;
+        };
+        if index_references.marker() != 2 || *selector == 0 || !distinct_selectors.insert(*selector)
+        {
+            return None;
+        }
     }
     let patch_refs = references(
         *patches,
@@ -138,33 +146,11 @@ pub(super) fn definition<'a>(
             }
         }
         super::TOOL_SKETCH => {
-            if work_plane.qualified() || work_plane.index() != 0 || patch_refs.is_empty() {
+            if work_plane.qualified() || work_plane.index() != 0 {
                 return None;
             }
-            let mut distinct = HashSet::new();
-            let mut links = Vec::with_capacity(patch_refs.len());
-            for reference in patch_refs {
-                if !distinct.insert(reference.index()) {
-                    return None;
-                }
-                let selection = typed(*reference, PROFILE_SELECTION_TYPE)?;
-                let PmDcFeaturePropertyKind::ProfileSelection {
-                    entity_link,
-                    value: 0,
-                } = selection.kind
-                else {
-                    return None;
-                };
-                if !entity_link.qualified() || entity_link.index() == 0 {
-                    return None;
-                }
-                links.push(entity_link);
-            }
-            let curves = sketch(&links)?;
-            SplitFaceTool::Sketch {
-                native: resolve(patches.index())?.id(),
-                curves,
-            }
+            let (native, curves) = super::sketch_selection(*patches, &resolve, &sketch)?;
+            SplitFaceTool::Sketch { native, curves }
         }
         _ => return None,
     };
@@ -172,6 +158,12 @@ pub(super) fn definition<'a>(
         targets: resolve(faces.index())?.id(),
         tool,
     })
+}
+
+/// Whether the face collection lists more than one item.
+pub(super) fn count_assumed(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> bool {
+    crate::feature::references(source, 2, PmDcFeatureReferenceFamily::FaceCollection, index)
+        .is_some_and(|items| items.references().len() > 1)
 }
 
 pub(super) fn controls_assumed(source: &PmDcFeature) -> bool {

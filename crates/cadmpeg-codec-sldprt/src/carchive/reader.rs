@@ -725,6 +725,9 @@ pub(crate) enum WalkedEntity {
     Edge(Vec<Vec<u32>>),
     /// A vertex, by the faces that meet at it.
     Vertex(Vec<Vec<u32>>),
+    /// A body, by the list of the face that its component names. `None` for a body of another
+    /// document, and for a face without a list.
+    Body(Option<Vec<u32>>),
     /// A point of the sketch whose feature has the number `sketch`, and the model position, in
     /// metres, that the reference stores after its handle block.
     SketchPoint { sketch: u32, held: Option<[f64; 3]> },
@@ -738,7 +741,11 @@ const ENTITY_CLASSES: &[&str] = &[
     "moCompEdge_c",
     "moCompVertex_c",
     SKETCH_ENTITY_CLASS,
+    "moCompSolidBody_c",
+    "moCompSurfaceBody_c",
 ];
+/// The classes of a component that names a body.
+const BODY_CLASSES: &[&str] = &["moCompSolidBody_c", "moCompSurfaceBody_c"];
 /// The class of a component that names an entity of a sketch.
 const SKETCH_ENTITY_CLASS: &str = "moCompSketchEntHandle_c";
 
@@ -885,6 +892,9 @@ pub(crate) struct Reader<'b> {
     pub(crate) end_specs: Vec<WalkedEndSpec>,
     /// The modeled threads read, in stream order.
     pub(crate) threads: Vec<WalkedThread>,
+    /// Where the body of each `moThinSpec_c` object read starts, and its wall type, in stream
+    /// order.
+    pub(crate) thin_walls: Vec<(usize, u32)>,
     /// The identity hops that the objects read name, in stream order, each with the position after
     /// the pointer or the hop that names it.
     hop_reads: Vec<(usize, WalkedFaceHop)>,
@@ -893,7 +903,7 @@ pub(crate) struct Reader<'b> {
     entities: SharedMap<HashMap<usize, Option<WalkedEntity>>>,
     /// The components that the objects read name, in stream order, each with the position after
     /// the pointer or the component.
-    entity_reads: Vec<(usize, Option<WalkedEntity>)>,
+    pub(crate) entity_reads: Vec<(usize, Option<WalkedEntity>)>,
     /// Every `moFromEndSpec_c` object read that starts at a named entity, in stream order.
     pub(crate) starts: Vec<WalkedStart>,
     /// Indices into `face_refs` associated with each `moCompRefPlane_c` tag
@@ -1081,6 +1091,7 @@ pub(crate) struct Snapshot {
     end_specs: usize,
     edge_refs: usize,
     threads: usize,
+    thin_walls: usize,
     hop_reads: usize,
     entities: SharedMap<HashMap<usize, Option<WalkedEntity>>>,
     entity_reads: usize,
@@ -1151,6 +1162,7 @@ impl<'b> Reader<'b> {
             end_specs: Vec::new(),
             edge_refs: Vec::new(),
             threads: Vec::new(),
+            thin_walls: Vec::new(),
             hop_reads: Vec::new(),
             entities: SharedMap::default(),
             entity_reads: Vec::new(),
@@ -1270,6 +1282,7 @@ impl<'b> Reader<'b> {
             end_specs: self.end_specs.len(),
             edge_refs: self.edge_refs.len(),
             threads: self.threads.len(),
+            thin_walls: self.thin_walls.len(),
             hop_reads: self.hop_reads.len(),
             entities: self.entities.clone(),
             entity_reads: self.entity_reads.len(),
@@ -1329,6 +1342,7 @@ impl<'b> Reader<'b> {
         self.end_specs.truncate(snapshot.end_specs);
         self.edge_refs.truncate(snapshot.edge_refs);
         self.threads.truncate(snapshot.threads);
+        self.thin_walls.truncate(snapshot.thin_walls);
         self.hop_reads.truncate(snapshot.hop_reads);
         self.entities = snapshot.entities;
         self.entity_reads.truncate(snapshot.entity_reads);
@@ -2181,7 +2195,11 @@ impl<'b> Reader<'b> {
             );
         }
         if ENTITY_CLASSES.contains(&&*class) {
-            let entity = self.entity(&class, at, &value);
+            let entity = self.entity(&class, at, &value).or_else(|| {
+                BODY_CLASSES
+                    .contains(&&*class)
+                    .then_some(WalkedEntity::Body(None))
+            });
             self.entities.insert(at, entity.clone());
             self.entity_reads.push((self.p, entity));
         }
@@ -2216,8 +2234,12 @@ impl<'b> Reader<'b> {
         }
         let first = self.hop_reads.partition_point(|(end, _)| *end <= at);
         let mut lists = self.hop_reads[first..].iter().map(|(_, hop)| hop.list());
-        if class == "moCompFace_c" {
-            return lists.next()?.map(WalkedEntity::Face);
+        match class {
+            "moCompFace_c" => return lists.next()?.map(WalkedEntity::Face),
+            _ if BODY_CLASSES.contains(&class) => {
+                return lists.next()?.map(|list| WalkedEntity::Body(Some(list)));
+            }
+            _ => {}
         }
         lists.collect::<Option<Vec<_>>>().map(WalkedEntity::Vertex)
     }
