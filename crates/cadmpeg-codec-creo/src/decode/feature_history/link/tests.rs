@@ -2,6 +2,7 @@
 
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::Operation;
+use crate::test_support::table_entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::link::{
@@ -99,40 +100,32 @@ fn history_link_records_sketch_dependency() {
     );
 }
 
-#[test]
-fn rowless_generated_profile_requires_a_framed_side_table() {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
+/// Feature 7's side table and the plane rows of its materialized surfaces.
+fn rowless_profile_fixture() -> (
+    crate::feature::entity::FeatureEntityTable,
+    [crate::surface::SurfaceRow; 3],
+) {
     let table = crate::feature::entity::FeatureEntityTable::new(
         7,
         29,
         vec![
-            entry(29, 204, None),
-            entry(30, 203, None),
-            entry(31, 200, Some(11)),
-            entry(32, 200, Some(13)),
+            table_entry(29, 204, None),
+            table_entry(30, 203, None),
+            table_entry(31, 200, Some(11)),
+            table_entry(32, 200, Some(13)),
         ],
         &std::collections::BTreeSet::new(),
         0,
     )
     .with_surface_ids([29, 30, 32]);
-    let row = |id| crate::surface::SurfaceRow {
-        id,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 7,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
-    let rows = vec![row(29), row(30), row(32)];
+    let rows = [29, 30, 32]
+        .map(|id| crate::test_support::surface_row(id, crate::surface::SurfaceKind::Plane, 7, 0));
+    (table, rows)
+}
+
+#[test]
+fn rowless_generated_profile_requires_a_framed_side_table() {
+    let (table, rows) = rowless_profile_fixture();
     assert!(section_entity_is_generated_profile(
         true,
         Some(7),
@@ -156,37 +149,7 @@ fn rowless_generated_profile_requires_a_framed_side_table() {
 
 #[test]
 fn rowless_generated_profile_rejects_duplicate_entity_ids() {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
-    let mut table = crate::feature::entity::FeatureEntityTable::new(
-        7,
-        29,
-        vec![
-            entry(29, 204, None),
-            entry(30, 203, None),
-            entry(31, 200, Some(11)),
-            entry(32, 200, Some(13)),
-        ],
-        &std::collections::BTreeSet::new(),
-        0,
-    )
-    .with_surface_ids([29, 30, 32]);
-    let row = |id| crate::surface::SurfaceRow {
-        id,
-        kind: crate::surface::SurfaceKind::Plane,
-        feature_id: 7,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
-    let rows = [row(29), row(30), row(32)];
+    let (mut table, rows) = rowless_profile_fixture();
     assert!(section_entity_is_generated_profile(
         true,
         Some(7),
@@ -211,22 +174,14 @@ fn two_cap_circular_profile_fixture() -> (
     crate::feature::entity::FeatureEntityTable,
     [crate::surface::SurfaceRow; 3],
 ) {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
     let table = crate::feature::entity::FeatureEntityTable::new(
         7,
         29,
         vec![
-            entry(29, 204, None),
-            entry(30, 203, None),
-            entry(31, 200, Some(11)),
-            entry(32, 200, None),
+            table_entry(29, 204, None),
+            table_entry(30, 203, None),
+            table_entry(31, 200, Some(11)),
+            table_entry(32, 200, None),
         ],
         &std::collections::BTreeSet::new(),
         0,
@@ -321,15 +276,7 @@ fn two_cap_circular_profile_rejects_competing_or_mixed_tables() {
         &[table.clone(), table.clone()],
         &rows
     ));
-    table
-        .entries
-        .push(crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(200, Some(12), None, None),
-            entity_id: 33,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        });
+    table.entries.push(table_entry(33, 200, Some(12)));
     assert!(!circular_profile_admitted(
         std::slice::from_ref(&table),
         &rows
@@ -350,13 +297,7 @@ fn ordered_binding_fixture() -> (
     let table = crate::feature::entity::FeatureEntityTable::new(
         17,
         100,
-        vec![crate::feature::entity::FeatureEntityTableEntry {
-            entity_id: 43,
-            payload: crate::feature::entity::entry_payload(200, Some(9), None, None),
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        }],
+        vec![table_entry(43, 200, Some(9))],
         &std::collections::BTreeSet::new(),
         0,
     )

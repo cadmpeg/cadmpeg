@@ -108,11 +108,8 @@ fn a_feature_with_rows_alone_follows_the_operations_whose_rows_precede_it() {
 
 fn one_feature_row() -> crate::feature::rows::FeatureRow {
     crate::feature::rows::FeatureRow {
-        feature_id: 40,
-        root_schema_class: None,
-        stream_offset: 0,
-        body: vec![0; 2].try_into().expect("row body"),
         body_offset: 30,
         offset: 20,
+        ..crate::test_support::feature_row(40, None)
     }
 }

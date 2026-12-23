@@ -6,9 +6,13 @@ use crate::curve::expression_records;
 use crate::curve::quantity_value;
 use crate::curve::solve_unique_affine_system;
 use crate::curve::tests::evaluate_expression_program;
+use crate::curve::tests::evaluate_expression_program_details;
+use crate::curve::tests::evaluate_source;
+use crate::curve::tests::expression_lines;
+use crate::curve::tests::length;
+use crate::curve::tests::number;
 use crate::curve::AffineEquationRow;
 use crate::curve::CurveExpressionEquation;
-use crate::curve::CurveExpressionLine;
 use crate::curve::CurveExpressionSolveBlock;
 use crate::curve::CurveExpressionValue;
 use crate::curve::ExternalRelationSymbols;
@@ -55,17 +59,6 @@ fn affine_math_arguments_fit_fixed_three_slot_frame() {
         .expect("unsupported arity needs no collection"),
         None,
     );
-}
-
-fn evaluate_expression_program_details(
-    lines: &[CurveExpressionLine],
-    model_name: Option<&str>,
-    external_symbols: &ExternalRelationSymbols,
-) -> crate::curve::CurveExpressionEvaluation {
-    crate::decode::with_service_context(|ctx| {
-        crate::curve::evaluate_expression_program_details(ctx, lines, model_name, external_symbols)
-    })
-    .expect("test curve expression evaluation")
 }
 
 fn infer_solve_variable_dimensions(
@@ -115,12 +108,7 @@ fn decodes_counted_curve_expression_source_lines() {
     );
     assert_eq!(records[0].assignments[0].expression, "5");
     assert!(records[0].assignments[0].dependencies.is_empty());
-    assert_eq!(
-        records[0].assignments[0].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(5.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(records[0].assignments[0].value, Some(number(5.0)));
     assert_eq!(
         records[0].assignments[1].parameter_target(),
         Some(("theta", None))
@@ -130,43 +118,24 @@ fn decodes_counted_curve_expression_source_lines() {
     assert_eq!(records[0].assignments[1].value, None);
     assert_eq!(records[0].assignments[2].value, None);
     assert_eq!(records[0].assignments[3].dependencies, ["r"]);
-    assert_eq!(
-        records[0].assignments[3].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(11.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(records[0].assignments[3].value, Some(number(11.0)));
 }
 
 #[test]
 fn standalone_equality_does_not_create_an_assignment() {
-    let lines = ["ghost==missing", "seen=exists('ghost')", "flag=1==1"]
-        .into_iter()
-        .enumerate()
-        .map(|(offset, text)| CurveExpressionLine {
-            text: text.to_owned(),
-            offset,
-        })
-        .collect::<Vec<_>>();
-
     let assignments =
-        evaluate_expression_program(&lines, None, &ExternalRelationSymbols::default());
+        evaluate_source(&["ghost==missing", "seen=exists('ghost')", "flag=1==1"]).assignments;
 
     assert_eq!(assignments.len(), 2);
     assert_eq!(assignments[0].parameter_target(), Some(("seen", None)));
     assert_eq!(assignments[0].value, None);
     assert_eq!(assignments[1].parameter_target(), Some(("flag", None)));
-    assert_eq!(
-        assignments[1].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(assignments[1].value, Some(number(1.0)));
 }
 
 #[test]
 fn retains_simultaneous_equations_without_sequential_assignments() {
-    let lines = [
+    let lines = expression_lines(&[
         "area=100",
         "base=10",
         "width=99",
@@ -178,14 +147,7 @@ fn retains_simultaneous_equations_without_sequential_assignments() {
         "present=exists('width')",
         "after_width=width",
         "result=area+1",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(offset, text)| CurveExpressionLine {
-        text: text.to_owned(),
-        offset,
-    })
-    .collect::<Vec<_>>();
+    ]);
 
     let program = curve_expression_solve_program(&lines);
     assert!(!program.unresolved_control);
@@ -225,36 +187,21 @@ fn retains_simultaneous_equations_without_sequential_assignments() {
     assert_eq!(assignments[2].parameter_target(), Some(("width", None)));
     assert_eq!(assignments[2].value, None);
     assert_eq!(assignments[3].parameter_target(), Some(("offset", None)));
-    assert_eq!(
-        assignments[3].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(11.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(assignments[3].value, Some(number(11.0)));
     assert_eq!(assignments[4].parameter_target(), Some(("present", None)));
-    assert_eq!(
-        assignments[4].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(assignments[4].value, Some(number(1.0)));
     assert_eq!(
         assignments[5].parameter_target(),
         Some(("after_width", None))
     );
     assert_eq!(assignments[5].value, None);
     assert_eq!(assignments[6].parameter_target(), Some(("result", None)));
-    assert_eq!(
-        assignments[6].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(101.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(assignments[6].value, Some(number(101.0)));
 }
 
 #[test]
 fn solves_complete_affine_simultaneous_equations() {
-    let lines = [
+    let evaluation = evaluate_source(&[
         "x=0",
         "y=0",
         "sum=10",
@@ -263,29 +210,9 @@ fn solves_complete_affine_simultaneous_equations() {
         "x-y=2",
         "FOR x,y",
         "product=x*y",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(offset, text)| CurveExpressionLine {
-        text: text.to_owned(),
-        offset,
-    })
-    .collect::<Vec<_>>();
+    ]);
 
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
-
-    assert_eq!(
-        evaluation.solve_solutions[&3],
-        [
-            CurveExpressionValue::Number(
-                cadmpeg_ir::scalar::FiniteReal::new(6.0).expect("finite relation fixture")
-            ),
-            CurveExpressionValue::Number(
-                cadmpeg_ir::scalar::FiniteReal::new(4.0).expect("finite relation fixture")
-            ),
-        ]
-    );
+    assert_eq!(evaluation.solve_solutions[&3], [number(6.0), number(4.0),]);
     assert_eq!(evaluation.assignments.len(), 4);
     assert_eq!(
         evaluation
@@ -294,82 +221,37 @@ fn solves_complete_affine_simultaneous_equations() {
             .map(|assignment| assignment.value.clone())
             .collect::<Vec<_>>(),
         [
-            Some(CurveExpressionValue::Number(
-                cadmpeg_ir::scalar::FiniteReal::new(6.0).expect("finite relation fixture")
-            )),
-            Some(CurveExpressionValue::Number(
-                cadmpeg_ir::scalar::FiniteReal::new(4.0).expect("finite relation fixture")
-            )),
-            Some(CurveExpressionValue::Number(
-                cadmpeg_ir::scalar::FiniteReal::new(10.0).expect("finite relation fixture")
-            )),
-            Some(CurveExpressionValue::Number(
-                cadmpeg_ir::scalar::FiniteReal::new(24.0).expect("finite relation fixture")
-            )),
+            Some(number(6.0)),
+            Some(number(4.0)),
+            Some(number(10.0)),
+            Some(number(24.0)),
         ]
     );
 }
 
 #[test]
 fn solves_affine_systems_without_previous_numeric_values() {
-    let lines = ["SOLVE", "x+y=10[mm]", "x-y=2[mm]", "FOR x,y", "sum=x+y"]
-        .into_iter()
-        .enumerate()
-        .map(|(offset, text)| CurveExpressionLine {
-            text: text.to_owned(),
-            offset,
-        })
-        .collect::<Vec<_>>();
+    let evaluation = evaluate_source(&["SOLVE", "x+y=10[mm]", "x-y=2[mm]", "FOR x,y", "sum=x+y"]);
 
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
-
-    assert_eq!(
-        evaluation.solve_solutions[&0],
-        [
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(6.0).expect("finite relation fixture")
-            ),
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(4.0).expect("finite relation fixture")
-            ),
-        ]
-    );
-    assert_eq!(
-        evaluation.assignments[0].value,
-        Some(CurveExpressionValue::Length(
-            cadmpeg_ir::scalar::FiniteReal::new(10.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(evaluation.solve_solutions[&0], [length(6.0), length(4.0),]);
+    assert_eq!(evaluation.assignments[0].value, Some(length(10.0)));
 }
 
 #[test]
 fn infers_missing_solve_dimensions_through_known_quantities() {
-    let lines = [
+    let evaluation = evaluate_source(&[
         "speed=2[mm/s]",
         "total=10[mm]",
         "SOLVE",
         "distance+speed*duration=total",
         "duration=2[s]",
         "FOR distance,duration",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(offset, text)| CurveExpressionLine {
-        text: text.to_owned(),
-        offset,
-    })
-    .collect::<Vec<_>>();
-
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
+    ]);
 
     assert_eq!(
         evaluation.solve_solutions[&2],
         [
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(6.0).expect("finite relation fixture")
-            ),
+            length(6.0),
             quantity_value(2.0, RelationDimension::TIME).expect("finite relation fixture"),
         ]
     );
@@ -377,17 +259,7 @@ fn infers_missing_solve_dimensions_through_known_quantities() {
 
 #[test]
 fn leaves_free_solve_dimensions_unresolved() {
-    let lines = ["SOLVE", "x+y=y", "x-y=x", "FOR x,y"]
-        .into_iter()
-        .enumerate()
-        .map(|(offset, text)| CurveExpressionLine {
-            text: text.to_owned(),
-            offset,
-        })
-        .collect::<Vec<_>>();
-
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
+    let evaluation = evaluate_source(&["SOLVE", "x+y=y", "x-y=x", "FOR x,y"]);
 
     assert!(evaluation.solve_solutions.is_empty());
     assert!(evaluation.assignments.is_empty());
@@ -395,17 +267,7 @@ fn leaves_free_solve_dimensions_unresolved() {
 
 #[test]
 fn rejects_missing_solve_dimensions_with_conflicting_units() {
-    let lines = ["SOLVE", "x=1[mm]", "x=1[s]", "FOR x"]
-        .into_iter()
-        .enumerate()
-        .map(|(offset, text)| CurveExpressionLine {
-            text: text.to_owned(),
-            offset,
-        })
-        .collect::<Vec<_>>();
-
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
+    let evaluation = evaluate_source(&["SOLVE", "x=1[mm]", "x=1[s]", "FOR x"]);
 
     assert!(evaluation.solve_solutions.is_empty());
     assert!(evaluation.assignments.is_empty());
@@ -413,17 +275,7 @@ fn rejects_missing_solve_dimensions_with_conflicting_units() {
 
 #[test]
 fn leaves_underdetermined_affine_systems_unsolved() {
-    let lines = ["x=0", "y=0", "SOLVE", "x+y=10", "FOR x,y"]
-        .into_iter()
-        .enumerate()
-        .map(|(offset, text)| CurveExpressionLine {
-            text: text.to_owned(),
-            offset,
-        })
-        .collect::<Vec<_>>();
-
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
+    let evaluation = evaluate_source(&["x=0", "y=0", "SOLVE", "x+y=10", "FOR x,y"]);
 
     assert!(evaluation.solve_solutions.is_empty());
     assert_eq!(evaluation.assignments[0].value, None);
@@ -432,20 +284,13 @@ fn leaves_underdetermined_affine_systems_unsolved() {
 
 #[test]
 fn rejects_overflow_when_reducing_affine_comparison() {
-    let overflow = [
+    let overflow = expression_lines(&[
         "x=0",
         "limit=1e308",
         "SOLVE",
         "if(limit-(-limit)>0,x,0)=1",
         "FOR x",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(offset, text)| CurveExpressionLine {
-        text: text.to_owned(),
-        offset,
-    })
-    .collect::<Vec<_>>();
+    ]);
     let evaluation =
         evaluate_expression_program_details(&overflow, None, &ExternalRelationSymbols::default());
     assert!(evaluation.solve_solutions.is_empty());
@@ -454,138 +299,54 @@ fn rejects_overflow_when_reducing_affine_comparison() {
 
 #[test]
 fn solves_affine_systems_with_fixed_boolean_annihilators() {
-    let lines = ["x=0", "y=0", "SOLVE", "x=3", "y+(0&x)+(x&0)=4", "FOR x,y"]
-        .into_iter()
-        .enumerate()
-        .map(|(offset, text)| CurveExpressionLine {
-            text: text.to_owned(),
-            offset,
-        })
-        .collect::<Vec<_>>();
+    let lines = expression_lines(&["x=0", "y=0", "SOLVE", "x=3", "y+(0&x)+(x&0)=4", "FOR x,y"]);
 
     let evaluation =
         evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
 
-    assert_eq!(
-        evaluation.solve_solutions[&2],
-        [
-            CurveExpressionValue::Number(
-                cadmpeg_ir::scalar::FiniteReal::new(3.0).expect("finite relation fixture")
-            ),
-            CurveExpressionValue::Number(
-                cadmpeg_ir::scalar::FiniteReal::new(4.0).expect("finite relation fixture")
-            ),
-        ]
-    );
+    assert_eq!(evaluation.solve_solutions[&2], [number(3.0), number(4.0),]);
 
-    let lines = ["x=0", "y=0", "SOLVE", "x=3", "y+(1|x)+(x|1)=6", "FOR x,y"]
-        .into_iter()
-        .enumerate()
-        .map(|(offset, text)| CurveExpressionLine {
-            text: text.to_owned(),
-            offset,
-        })
-        .collect::<Vec<_>>();
+    let lines = expression_lines(&["x=0", "y=0", "SOLVE", "x=3", "y+(1|x)+(x|1)=6", "FOR x,y"]);
 
     let evaluation =
         evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
 
-    assert_eq!(
-        evaluation.solve_solutions[&2],
-        [
-            CurveExpressionValue::Number(
-                cadmpeg_ir::scalar::FiniteReal::new(3.0).expect("finite relation fixture")
-            ),
-            CurveExpressionValue::Number(
-                cadmpeg_ir::scalar::FiniteReal::new(4.0).expect("finite relation fixture")
-            ),
-        ]
-    );
+    assert_eq!(evaluation.solve_solutions[&2], [number(3.0), number(4.0),]);
 }
 
 #[test]
 fn solves_affine_systems_with_fixed_function_powers() {
-    let lines = [
+    let evaluation = evaluate_source(&[
         "x=0[mm]",
         "y=0",
         "SOLVE",
         "pow(x,1)=3[mm]",
         "y+pow(x,0)=5",
         "FOR x,y",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(offset, text)| CurveExpressionLine {
-        text: text.to_owned(),
-        offset,
-    })
-    .collect::<Vec<_>>();
+    ]);
 
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
-
-    assert_eq!(
-        evaluation.solve_solutions[&2],
-        [
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(3.0).expect("finite relation fixture")
-            ),
-            CurveExpressionValue::Number(
-                cadmpeg_ir::scalar::FiniteReal::new(4.0).expect("finite relation fixture")
-            ),
-        ]
-    );
+    assert_eq!(evaluation.solve_solutions[&2], [length(3.0), number(4.0),]);
 }
 
 #[test]
 fn solves_affine_systems_with_branch_and_sign_invariants() {
-    let lines = [
+    let evaluation = evaluate_source(&[
         "x=0",
         "y=0[mm]",
         "SOLVE",
         "x=3",
         "if(x,y,y)+sign(0[mm],x)=4[mm]",
         "FOR x,y",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(offset, text)| CurveExpressionLine {
-        text: text.to_owned(),
-        offset,
-    })
-    .collect::<Vec<_>>();
+    ]);
 
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
-
-    assert_eq!(
-        evaluation.solve_solutions[&2],
-        [
-            CurveExpressionValue::Number(
-                cadmpeg_ir::scalar::FiniteReal::new(3.0).expect("finite relation fixture")
-            ),
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(4.0).expect("finite relation fixture")
-            ),
-        ]
-    );
+    assert_eq!(evaluation.solve_solutions[&2], [number(3.0), length(4.0),]);
 }
 
 #[test]
 fn leaves_inconsistent_affine_systems_unsolved() {
-    let lines = [
+    let evaluation = evaluate_source(&[
         "x=0", "y=0", "SOLVE", "x+y=10", "x-y=2", "x+y=11", "FOR x,y",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(offset, text)| CurveExpressionLine {
-        text: text.to_owned(),
-        offset,
-    })
-    .collect::<Vec<_>>();
-
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
+    ]);
 
     assert!(evaluation.solve_solutions.is_empty());
     assert_eq!(evaluation.assignments[0].value, None);
@@ -594,17 +355,7 @@ fn leaves_inconsistent_affine_systems_unsolved() {
 
 #[test]
 fn solves_unique_nonlinear_simultaneous_equations() {
-    let lines = ["x=2", "SOLVE", "x*x*x=8", "FOR x", "after=x+1"]
-        .into_iter()
-        .enumerate()
-        .map(|(offset, text)| CurveExpressionLine {
-            text: text.to_owned(),
-            offset,
-        })
-        .collect::<Vec<_>>();
-
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
+    let evaluation = evaluate_source(&["x=2", "SOLVE", "x*x*x=8", "FOR x", "after=x+1"]);
 
     let [CurveExpressionValue::Number(solution)] = evaluation.solve_solutions[&1].as_slice() else {
         panic!("expected one numeric nonlinear solution");
@@ -618,17 +369,7 @@ fn solves_unique_nonlinear_simultaneous_equations() {
 
 #[test]
 fn rejects_nonlinear_roots_with_rank_deficient_jacobian() {
-    let lines = ["x=0", "SOLVE", "x*x*x=0", "FOR x"]
-        .into_iter()
-        .enumerate()
-        .map(|(offset, text)| CurveExpressionLine {
-            text: text.to_owned(),
-            offset,
-        })
-        .collect::<Vec<_>>();
-
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
+    let evaluation = evaluate_source(&["x=0", "SOLVE", "x*x*x=0", "FOR x"]);
 
     assert!(evaluation.solve_solutions.is_empty());
     assert_eq!(evaluation.assignments.len(), 1);
@@ -637,17 +378,7 @@ fn rejects_nonlinear_roots_with_rank_deficient_jacobian() {
 
 #[test]
 fn leaves_nonlinear_systems_without_previous_values_unsolved() {
-    let lines = ["SOLVE", "x*x*x=8", "FOR x"]
-        .into_iter()
-        .enumerate()
-        .map(|(offset, text)| CurveExpressionLine {
-            text: text.to_owned(),
-            offset,
-        })
-        .collect::<Vec<_>>();
-
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
+    let evaluation = evaluate_source(&["SOLVE", "x*x*x=8", "FOR x"]);
 
     assert!(evaluation.solve_solutions.is_empty());
     assert!(evaluation.assignments.is_empty());
@@ -655,17 +386,7 @@ fn leaves_nonlinear_systems_without_previous_values_unsolved() {
 
 #[test]
 fn rejects_nonlinear_systems_with_multiple_roots() {
-    let lines = ["x=1", "SOLVE", "x*x=4", "FOR x"]
-        .into_iter()
-        .enumerate()
-        .map(|(offset, text)| CurveExpressionLine {
-            text: text.to_owned(),
-            offset,
-        })
-        .collect::<Vec<_>>();
-
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
+    let evaluation = evaluate_source(&["x=1", "SOLVE", "x*x=4", "FOR x"]);
 
     assert!(evaluation.solve_solutions.is_empty());
     assert_eq!(evaluation.assignments.len(), 1);
@@ -674,17 +395,7 @@ fn rejects_nonlinear_systems_with_multiple_roots() {
 
 #[test]
 fn leaves_discrete_unary_not_forms_unsolved() {
-    let lines = ["x=1", "SOLVE", "~x=0", "x=1", "FOR x"]
-        .into_iter()
-        .enumerate()
-        .map(|(offset, text)| CurveExpressionLine {
-            text: text.to_owned(),
-            offset,
-        })
-        .collect::<Vec<_>>();
-
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
+    let evaluation = evaluate_source(&["x=1", "SOLVE", "~x=0", "x=1", "FOR x"]);
 
     assert!(evaluation.solve_solutions.is_empty());
     assert_eq!(evaluation.assignments[0].value, None);
@@ -713,7 +424,7 @@ fn affine_solver_is_invariant_under_independent_equation_scaling() {
 
 #[test]
 fn solves_dimensioned_affine_simultaneous_equations() {
-    let lines = [
+    let evaluation = evaluate_source(&[
         "x=0[mm]",
         "y=0[mm]",
         "SOLVE",
@@ -721,41 +432,11 @@ fn solves_dimensioned_affine_simultaneous_equations() {
         "x-y=2[mm]",
         "FOR x,y",
         "area=x*y",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(offset, text)| CurveExpressionLine {
-        text: text.to_owned(),
-        offset,
-    })
-    .collect::<Vec<_>>();
+    ]);
 
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
-
-    assert_eq!(
-        evaluation.solve_solutions[&2],
-        [
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(6.0).expect("finite relation fixture")
-            ),
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(4.0).expect("finite relation fixture")
-            ),
-        ]
-    );
-    assert_eq!(
-        evaluation.assignments[0].value,
-        Some(CurveExpressionValue::Length(
-            cadmpeg_ir::scalar::FiniteReal::new(6.0).expect("finite relation fixture")
-        ))
-    );
-    assert_eq!(
-        evaluation.assignments[1].value,
-        Some(CurveExpressionValue::Length(
-            cadmpeg_ir::scalar::FiniteReal::new(4.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(evaluation.solve_solutions[&2], [length(6.0), length(4.0),]);
+    assert_eq!(evaluation.assignments[0].value, Some(length(6.0)));
+    assert_eq!(evaluation.assignments[1].value, Some(length(4.0)));
     assert_eq!(
         evaluation.assignments[2].value,
         Some(
@@ -772,7 +453,7 @@ fn solves_dimensioned_affine_simultaneous_equations() {
 
 #[test]
 fn solves_affine_piecewise_expressions_with_unknown_independent_branches() {
-    let lines = [
+    let evaluation = evaluate_source(&[
         "x=0[mm]",
         "y=0[mm]",
         "SOLVE",
@@ -780,51 +461,21 @@ fn solves_affine_piecewise_expressions_with_unknown_independent_branches() {
         "max(x-1[mm],x-3[mm])-y=3[mm]",
         "if(x+1[mm]>x,x,x+100[mm])-y=4[mm]",
         "FOR x,y",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(offset, text)| CurveExpressionLine {
-        text: text.to_owned(),
-        offset,
-    })
-    .collect::<Vec<_>>();
+    ]);
 
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
-
-    assert_eq!(
-        evaluation.solve_solutions[&2],
-        [
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(6.0).expect("finite relation fixture")
-            ),
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(2.0).expect("finite relation fixture")
-            ),
-        ]
-    );
+    assert_eq!(evaluation.solve_solutions[&2], [length(6.0), length(2.0),]);
 }
 
 #[test]
 fn leaves_unknown_dependent_piecewise_systems_unsolved() {
-    let lines = [
+    let evaluation = evaluate_source(&[
         "x=0[mm]",
         "y=0[mm]",
         "SOLVE",
         "min(x,-x)+y=10[mm]",
         "x-y=2[mm]",
         "FOR x,y",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(offset, text)| CurveExpressionLine {
-        text: text.to_owned(),
-        offset,
-    })
-    .collect::<Vec<_>>();
-
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
+    ]);
 
     assert!(evaluation.solve_solutions.is_empty());
     assert_eq!(evaluation.assignments[0].value, None);
@@ -833,7 +484,7 @@ fn leaves_unknown_dependent_piecewise_systems_unsolved() {
 
 #[test]
 fn solves_parallel_affine_clamps_deadbands_and_tolerance_tests() {
-    let lines = [
+    let evaluation = evaluate_source(&[
         "x=0[mm]",
         "y=0[mm]",
         "SOLVE",
@@ -842,51 +493,21 @@ fn solves_parallel_affine_clamps_deadbands_and_tolerance_tests() {
         "near(x+1[mm],x+2[mm],1[mm])=1",
         "dbl_in_tol(x+2[mm],x+1[mm],1[mm])=1",
         "FOR x,y",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(offset, text)| CurveExpressionLine {
-        text: text.to_owned(),
-        offset,
-    })
-    .collect::<Vec<_>>();
+    ]);
 
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
-
-    assert_eq!(
-        evaluation.solve_solutions[&2],
-        [
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(8.0).expect("finite relation fixture")
-            ),
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(0.0).expect("finite relation fixture")
-            ),
-        ]
-    );
+    assert_eq!(evaluation.solve_solutions[&2], [length(8.0), length(0.0),]);
 }
 
 #[test]
 fn leaves_unknown_dependent_clamps_unsolved() {
-    let lines = [
+    let evaluation = evaluate_source(&[
         "x=0[mm]",
         "y=0[mm]",
         "SOLVE",
         "bound(x,0[mm],10[mm])+y=10[mm]",
         "x-y=2[mm]",
         "FOR x,y",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(offset, text)| CurveExpressionLine {
-        text: text.to_owned(),
-        offset,
-    })
-    .collect::<Vec<_>>();
-
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
+    ]);
 
     assert!(evaluation.solve_solutions.is_empty());
     assert_eq!(evaluation.assignments[0].value, None);
@@ -895,7 +516,7 @@ fn leaves_unknown_dependent_clamps_unsolved() {
 
 #[test]
 fn solves_affine_systems_with_different_unknown_dimensions() {
-    let lines = [
+    let evaluation = evaluate_source(&[
         "distance=0[mm]",
         "duration=0[s]",
         "speed=2[mm/s]",
@@ -904,24 +525,12 @@ fn solves_affine_systems_with_different_unknown_dimensions() {
         "distance+speed*duration=total",
         "duration=2[s]",
         "FOR distance,duration",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(offset, text)| CurveExpressionLine {
-        text: text.to_owned(),
-        offset,
-    })
-    .collect::<Vec<_>>();
-
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
+    ]);
 
     assert_eq!(
         evaluation.solve_solutions[&4],
         [
-            CurveExpressionValue::Length(
-                cadmpeg_ir::scalar::FiniteReal::new(6.0).expect("finite relation fixture")
-            ),
+            length(6.0),
             quantity_value(2.0, RelationDimension::TIME).expect("finite relation fixture"),
         ]
     );
@@ -945,12 +554,7 @@ fn infers_integral_dimensions_through_sqrt_for_untyped_variables() {
         for_offset: 1,
         work_caps: std::collections::BTreeSet::new(),
     };
-    let values = BTreeMap::from([(
-        "length".to_owned(),
-        CurveExpressionValue::Length(
-            cadmpeg_ir::scalar::FiniteReal::new(2.0).expect("finite relation fixture"),
-        ),
-    )]);
+    let values = BTreeMap::from([("length".to_owned(), length(2.0))]);
 
     assert_eq!(
         infer_solve_variable_dimensions(
@@ -984,22 +588,12 @@ fn infers_integral_dimensions_through_sqrt_for_untyped_variables() {
 
 #[test]
 fn preserves_reserved_quantity_dimensions_in_affine_systems() {
-    let lines = [
+    let evaluation = evaluate_source(&[
         "acceleration=0[mm/s^2]",
         "SOLVE",
         "acceleration=G",
         "FOR acceleration",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(offset, text)| CurveExpressionLine {
-        text: text.to_owned(),
-        offset,
-    })
-    .collect::<Vec<_>>();
-
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
+    ]);
 
     assert_eq!(
         evaluation.solve_solutions[&1],
@@ -1010,17 +604,7 @@ fn preserves_reserved_quantity_dimensions_in_affine_systems() {
 
 #[test]
 fn leaves_dimensionally_inconsistent_affine_systems_unsolved() {
-    let lines = ["x=0[mm]", "SOLVE", "x=1[s]", "FOR x"]
-        .into_iter()
-        .enumerate()
-        .map(|(offset, text)| CurveExpressionLine {
-            text: text.to_owned(),
-            offset,
-        })
-        .collect::<Vec<_>>();
-
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
+    let evaluation = evaluate_source(&["x=0[mm]", "SOLVE", "x=1[s]", "FOR x"]);
 
     assert!(evaluation.solve_solutions.is_empty());
     assert_eq!(evaluation.assignments[0].value, None);
@@ -1028,14 +612,7 @@ fn leaves_dimensionally_inconsistent_affine_systems_unsolved() {
 
 #[test]
 fn unterminated_solve_block_cannot_create_assignments() {
-    let lines = ["before=1", "SOLVE", "false_parameter=2", "after=3"]
-        .into_iter()
-        .enumerate()
-        .map(|(offset, text)| CurveExpressionLine {
-            text: text.to_owned(),
-            offset,
-        })
-        .collect::<Vec<_>>();
+    let lines = expression_lines(&["before=1", "SOLVE", "false_parameter=2", "after=3"]);
 
     let program = curve_expression_solve_program(&lines);
     assert!(program.unresolved_control);
@@ -1050,7 +627,7 @@ fn unterminated_solve_block_cannot_create_assignments() {
 fn unresolved_non_smooth_blocks_invalidate_seeds_without_losing_constants() {
     for seed in [-4, 0, 4] {
         for equation in ["min(x,-x)=-2", "mod(x,2)=0"] {
-            let lines = [
+            let lines = expression_lines(&[
                 format!("x={seed}"),
                 "c=7".to_owned(),
                 "SOLVE".to_owned(),
@@ -1058,11 +635,7 @@ fn unresolved_non_smooth_blocks_invalidate_seeds_without_losing_constants() {
                 "FOR x".to_owned(),
                 "r=x+c".to_owned(),
                 "q=c+1".to_owned(),
-            ]
-            .into_iter()
-            .enumerate()
-            .map(|(offset, text)| CurveExpressionLine { text, offset })
-            .collect::<Vec<_>>();
+            ]);
             let evaluation = evaluate_expression_program_details(
                 &lines,
                 None,
@@ -1091,16 +664,8 @@ fn unresolved_non_smooth_blocks_invalidate_seeds_without_losing_constants() {
 #[test]
 fn nonlinear_explicit_zero_is_a_seed_and_failed_blocks_do_not_leak_old_values() {
     for (equation, expected) in [("x*x*x+x=10", Some(2.0)), ("x*x+1=0", None)] {
-        let lines = ["x=0", "c=7", "SOLVE", equation, "FOR x", "r=x+c", "q=c+1"]
-            .into_iter()
-            .enumerate()
-            .map(|(offset, text)| CurveExpressionLine {
-                text: text.to_owned(),
-                offset,
-            })
-            .collect::<Vec<_>>();
         let evaluation =
-            evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
+            evaluate_source(&["x=0", "c=7", "SOLVE", equation, "FOR x", "r=x+c", "q=c+1"]);
         if let Some(expected) = expected {
             let [CurveExpressionValue::Number(value)] = evaluation.solve_solutions[&2].as_slice()
             else {
@@ -1125,7 +690,7 @@ fn nonlinear_explicit_zero_is_a_seed_and_failed_blocks_do_not_leak_old_values() 
 
 #[test]
 fn preceding_affine_solution_supplies_the_next_nonlinear_seed() {
-    let lines = [
+    let evaluation = evaluate_source(&[
         "SOLVE",
         "x=2",
         "FOR x",
@@ -1133,16 +698,7 @@ fn preceding_affine_solution_supplies_the_next_nonlinear_seed() {
         "x*x*x+x=10",
         "FOR x",
         "after=x+1",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(offset, text)| CurveExpressionLine {
-        text: text.to_owned(),
-        offset,
-    })
-    .collect::<Vec<_>>();
-    let evaluation =
-        evaluate_expression_program_details(&lines, None, &ExternalRelationSymbols::default());
+    ]);
     assert_eq!(evaluation.solve_solutions.len(), 2);
     for offset in [0, 3] {
         let [CurveExpressionValue::Number(value)] = evaluation.solve_solutions[&offset].as_slice()

@@ -178,15 +178,7 @@ mod tests {
     use crate::surface::{SurfaceKind, SurfaceRow};
 
     fn row(id: u32, offset: usize) -> SurfaceRow {
-        SurfaceRow {
-            id,
-            kind: SurfaceKind::Plane,
-            feature_id: 1,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset,
-        }
+        crate::test_support::surface_row(id, SurfaceKind::Plane, 1, offset)
     }
 
     fn datum(id: u32, offset_in_payload: usize) -> crate::datum::DatumCylinder {

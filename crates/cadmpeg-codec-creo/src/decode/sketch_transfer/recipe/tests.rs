@@ -2,23 +2,10 @@
 
 use super::{feature_row_schema_classes, feature_schema_class, FeatureSchemaClasses};
 use crate::feature::schema::SchemaClass;
+use crate::test_support::feature_row;
 
 fn row(schema_class: SchemaClass) -> crate::feature::rows::FeatureRow {
     feature_row(40, Some(schema_class))
-}
-
-fn feature_row(
-    feature_id: u32,
-    root_schema_class: Option<SchemaClass>,
-) -> crate::feature::rows::FeatureRow {
-    crate::feature::rows::FeatureRow {
-        feature_id,
-        root_schema_class,
-        stream_offset: 0,
-        body: vec![0; 2].try_into().expect("row body"),
-        body_offset: 0,
-        offset: 0,
-    }
 }
 
 fn operation(

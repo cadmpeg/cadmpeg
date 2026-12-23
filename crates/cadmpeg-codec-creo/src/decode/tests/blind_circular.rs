@@ -13,6 +13,7 @@ use crate::decode::feature_history::round::{
     unique_positive_length,
 };
 use crate::decode::operation::{ExtrudeExtent, Operation, Round};
+use crate::test_support::table_entry;
 use cadmpeg_ir::scalar::NonZeroLength;
 
 use crate::decode::holes::sweep::{
@@ -32,20 +33,11 @@ use cadmpeg_ir::scalar::PositiveLength;
 
 #[test]
 fn blind_circular_sweep_requires_materialized_cap_and_cylinder_entries() {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
     let entries = vec![
-        entry(43, 204, None),
-        entry(46, 203, None),
-        entry(49, 200, Some(4)),
-        entry(51, 200, None),
+        table_entry(43, 204, None),
+        table_entry(46, 203, None),
+        table_entry(49, 200, Some(4)),
+        table_entry(51, 200, None),
     ];
     let table = crate::feature::entity::FeatureEntityTable::new(
         40,
@@ -109,10 +101,10 @@ fn blind_circular_sweep_requires_materialized_cap_and_cylinder_entries() {
     assert!(single_cap_circular_sweep_geometry(&scan, 40).is_some());
 
     let reversed_entries = vec![
-        entry(143, 204, None),
-        entry(146, 203, None),
-        entry(149, 200, Some(4)),
-        entry(151, 200, None),
+        table_entry(143, 204, None),
+        table_entry(146, 203, None),
+        table_entry(149, 200, Some(4)),
+        table_entry(151, 200, None),
     ];
     scan.features.entity_tables.push(
         crate::feature::entity::FeatureEntityTable::new(
@@ -236,20 +228,11 @@ fn two_cap_circular_sweep_joins_materialized_caps_and_one_cylinder() {
             row_offset: 0,
             offset: 0,
         });
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
     let entries = vec![
-        entry(828, 204, None),
-        entry(831, 203, None),
-        entry(834, 200, Some(22)),
-        entry(836, 200, None),
+        table_entry(828, 204, None),
+        table_entry(831, 203, None),
+        table_entry(834, 200, Some(22)),
+        table_entry(836, 200, None),
     ];
     scan.features.entity_tables.push(
         crate::feature::entity::FeatureEntityTable::new(
@@ -289,23 +272,14 @@ fn two_cap_circular_sweep_joins_materialized_caps_and_one_cylinder() {
 
 #[test]
 fn compact_hole_materialized_core_establishes_the_simple_form() {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
     let mut table = crate::feature::entity::FeatureEntityTable::new(
         107,
         29,
         vec![
-            entry(109, 204, None),
-            entry(112, 203, None),
-            entry(115, 200, Some(0)),
-            entry(117, 200, None),
+            table_entry(109, 204, None),
+            table_entry(112, 203, None),
+            table_entry(115, 200, Some(0)),
+            table_entry(117, 200, None),
         ],
         &std::collections::BTreeSet::new(),
         0,
@@ -386,12 +360,12 @@ fn compact_hole_materialized_core_establishes_the_simple_form() {
         107,
         29,
         vec![
-            entry(109, 204, None),
-            entry(112, 203, None),
-            entry(120, 204, None),
-            entry(121, 203, None),
-            entry(115, 200, Some(0)),
-            entry(117, 200, None),
+            table_entry(109, 204, None),
+            table_entry(112, 203, None),
+            table_entry(120, 204, None),
+            table_entry(121, 203, None),
+            table_entry(115, 200, Some(0)),
+            table_entry(117, 200, None),
         ],
         &std::collections::BTreeSet::new(),
         0,

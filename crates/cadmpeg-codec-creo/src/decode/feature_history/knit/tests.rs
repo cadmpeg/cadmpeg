@@ -3,6 +3,7 @@
 use super::super::selections::feature_result_edge_ids_by_feature;
 use super::{feature_result_surface_ids, merge_operation};
 use crate::decode::operation::{Operand, Operation};
+use crate::test_support::table_entry;
 
 fn one_knit_scan() -> crate::container::ContainerScan<'static> {
     let entry = |entity_id, class_id, offset| crate::feature::entity::FeatureEntityTableEntry {
@@ -209,19 +210,10 @@ fn feature_result_faces_require_unique_owned_materialized_table_surfaces() {
         next_surface: 0,
         offset: 0,
     };
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
     let table = crate::feature::entity::FeatureEntityTable::new(
         97,
         29,
-        vec![entry(98, 200, Some(1)), entry(145, 203, None)],
+        vec![table_entry(98, 200, Some(1)), table_entry(145, 203, None)],
         &std::collections::BTreeSet::new(),
         0,
     )
@@ -259,20 +251,20 @@ fn feature_result_faces_require_unique_owned_materialized_table_surfaces() {
     );
 
     let mut duplicate = table.clone();
-    let extra = entry(98, 204, None);
+    let extra = table_entry(98, 204, None);
     duplicate.entries.push(extra);
     duplicate.mark_surface_id(98);
     assert!(feature_result_surface_ids(&[duplicate], &rows, 97).is_none());
 
     let mut missing = table;
-    missing.entries[1] = entry(146, 203, None);
+    missing.entries[1] = table_entry(146, 203, None);
     missing.mark_surface_id(146);
     assert!(feature_result_surface_ids(&[missing], &rows, 97).is_none());
 
     let foreign = crate::feature::entity::FeatureEntityTable::new(
         97,
         29,
-        vec![entry(145, 203, None)],
+        vec![table_entry(145, 203, None)],
         &std::collections::BTreeSet::new(),
         0,
     )

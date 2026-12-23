@@ -1,18 +1,13 @@
 use super::transfer_analytic_pcurve_carriers;
+use crate::test_support::cylinder_geometry;
+use crate::test_support::model_surface;
+use crate::test_support::sphere_geometry;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-};
-use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
 
 #[test]
 fn sampled_intersection_disagreement_keeps_legacy_linear_fallback() {
-    let surface = |id: u32, geometry: SolvedSurfaceGeometry| Surface {
-        id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(geometry),
-        source_object: None,
-    };
+    let surface = |id: u32, geometry: SolvedSurfaceGeometry| model_surface(id, geometry);
     let transfer = |samples: Vec<[[f64; 2]; 2]>, surfaces: Vec<Surface>| {
         let mut scan = crate::test_support::empty_container_scan();
         scan.curves
@@ -42,26 +37,15 @@ fn sampled_intersection_disagreement_keeps_legacy_linear_fallback() {
     let sphere_radius = 1.0 + 5.0e-10;
     let unit_cylinder = surface(
         10,
-        SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                1.0,
-            )
-            .expect("unit cylinder fixture"),
-        ),
+        cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0),
     );
     let sphere = surface(
         11,
-        SolvedSurfaceGeometry::Sphere(
-            cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                sphere_radius,
-            )
-            .expect("sphere fixture"),
+        sphere_geometry(
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            sphere_radius,
         ),
     );
     let height = (sphere_radius * sphere_radius - 1.0).sqrt();

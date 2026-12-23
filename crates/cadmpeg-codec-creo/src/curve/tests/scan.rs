@@ -3,6 +3,7 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use crate::test_support::build_prt;
+use crate::test_support::scan_visibgeom;
 use crate::test_support::visibgeom_payload;
 use crate::test_support::world;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -148,7 +149,7 @@ fn scan_decodes_long_terminated_rows_in_each_curve_namespace() {
     payload.extend_from_slice(b"crv_array\0topol_ref_data\0");
     payload.extend_from_slice(b"\x08\x08\x05\x01\xf6\x0c\x0d\x08\x08\0\0\xe3");
     payload.extend_from_slice(b"\xe1\xf5\x05\xf6\xe3");
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_visibgeom(payload);
 
     assert_eq!(scan.curves.topology_rows.len(), 2);
     assert_eq!(scan.curves.topology_rows[0].id, 7);
@@ -236,7 +237,7 @@ fn scan_resolves_section_scalar_cache_in_curve_rows() {
     payload.extend_from_slice(b"topol_ref_data\0\x07\x08\x04\x01\xf6");
     payload.extend_from_slice(&[0x18, 0x00, 0xff]);
     payload.extend_from_slice(b"\x0a\x0b\x07\x07\0\0\xe3\xe1\xe3");
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_visibgeom(payload);
 
     assert_eq!(scan.curves.parameters.len(), 1);
     assert_eq!(scan.curves.parameters[0].scalar_values(), vec![3.0]);
@@ -322,18 +323,44 @@ fn scan_decodes_pcurve_endpoints_in_both_face_frames() {
     .is_empty());
 }
 
+/// One positional curve row, from its id to the end of its body, on faces 10 and 11.
+fn positional_row_payload(row: &[u8]) -> Vec<u8> {
+    let mut payload = visibgeom_payload(0, 1);
+    payload.extend_from_slice(b"topol_ref_data\0");
+    payload.extend_from_slice(row);
+    payload.extend_from_slice(b"\x0a\x0b\x07\x07\0\0\xe3\xe1\xe3");
+    payload
+}
+
+fn push_quarter_turn_slots(payload: &mut Vec<u8>) {
+    payload.extend_from_slice(&[0x12, 0xe4]);
+    payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
+    payload.extend_from_slice(&[0x12, 0xe4, 0x12]);
+    payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
+}
+
+/// The quarter-turn point array of labelled prototype curve 44.
+fn scan_labeled_prototype_points(label: &[u8], tail: &[u8]) -> container::ContainerScan<'static> {
+    let mut payload = visibgeom_payload(0, 0);
+    payload.extend_from_slice(b"crv_id\0\x2c type\0\x00 ");
+    payload.extend_from_slice(label);
+    payload.extend_from_slice(b"\xf9\x02\x04");
+    push_quarter_turn_slots(&mut payload);
+    payload.extend_from_slice(tail);
+    payload.extend_from_slice(b"topol_ref_data\0");
+    scan_visibgeom(payload)
+}
+
 #[test]
 fn scan_decodes_positive_dict_pcurve_slots() {
-    let mut payload = visibgeom_payload(0, 1);
-    payload.extend_from_slice(b"topol_ref_data\0\x07\x00\x04\x01\xf6");
-    payload.extend_from_slice(&[0x0f, 0xe4]);
-    payload.extend_from_slice(&[0x98, 1, 2, 3, 4, 5, 6]);
-    payload.extend_from_slice(&[0x0f, 0xe4, 0x2f, 0x43, 0]);
-    payload.extend_from_slice(&[0x98, 1, 2, 3, 4, 5, 6]);
-    payload.extend_from_slice(&[0x2f, 0x43, 0]);
-    payload.extend_from_slice(b"\x0a\x0b\x07\x07\0\0\xe3\xe1\xe3");
+    let mut row = b"\x07\x00\x04\x01\xf6".to_vec();
+    row.extend_from_slice(&[0x0f, 0xe4]);
+    row.extend_from_slice(&[0x98, 1, 2, 3, 4, 5, 6]);
+    row.extend_from_slice(&[0x0f, 0xe4, 0x2f, 0x43, 0]);
+    row.extend_from_slice(&[0x98, 1, 2, 3, 4, 5, 6]);
+    row.extend_from_slice(&[0x2f, 0x43, 0]);
 
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_visibgeom(positional_row_payload(&row));
     let expected = f64::from_be_bytes([0x40, 0x0d, 1, 2, 3, 4, 5, 6]);
 
     assert_eq!(scan.curves.parameters.len(), 1);
@@ -355,15 +382,10 @@ fn scan_decodes_positive_dict_pcurve_slots() {
 
 #[test]
 fn scan_decodes_standalone_quarter_turn_slots_in_pcurve_endpoint_frames() {
-    let mut payload = visibgeom_payload(0, 1);
-    payload.extend_from_slice(b"topol_ref_data\0\x07\x08\x04\x01\xf6");
-    payload.extend_from_slice(&[0x12, 0xe4]);
-    payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-    payload.extend_from_slice(&[0x12, 0xe4, 0x12]);
-    payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-    payload.extend_from_slice(&[0xe4]);
-    payload.extend_from_slice(b"\x0a\x0b\x07\x07\0\0\xe3\xe1\xe3");
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let mut row = b"\x07\x08\x04\x01\xf6".to_vec();
+    push_quarter_turn_slots(&mut row);
+    row.extend_from_slice(&[0xe4]);
+    let scan = scan_visibgeom(positional_row_payload(&row));
 
     assert_eq!(scan.curves.parameters.len(), 1);
     assert_eq!(scan.curves.parameters[0].scalar_tokens.len(), 8);
@@ -382,13 +404,11 @@ fn scan_decodes_standalone_quarter_turn_slots_in_pcurve_endpoint_frames() {
 #[test]
 fn scan_decodes_held_scalar_slots_in_pcurve_endpoint_frames() {
     let held_value = [0x29, 0xf6, 0x49];
-    let mut payload = visibgeom_payload(0, 1);
-    payload.extend_from_slice(b"topol_ref_data\0\x07\x00\x04\x01\xf6");
-    payload.extend_from_slice(&[0x0f, 0xd7, 0xe8, 0x03]);
-    payload.extend_from_slice(&held_value);
-    payload.extend_from_slice(&[0x1e, 0x0f, 0xe4, 0x0f, 0xe4, 0x0f, 0xe4]);
-    payload.extend_from_slice(b"\x0a\x0b\x07\x07\0\0\xe3\xe1\xe3");
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let mut row = b"\x07\x00\x04\x01\xf6".to_vec();
+    row.extend_from_slice(&[0x0f, 0xd7, 0xe8, 0x03]);
+    row.extend_from_slice(&held_value);
+    row.extend_from_slice(&[0x1e, 0x0f, 0xe4, 0x0f, 0xe4, 0x0f, 0xe4]);
+    let scan = scan_visibgeom(positional_row_payload(&row));
 
     let held = crate::psb::short_form_float(&held_value, 0)
         .expect("complete held scalar")
@@ -406,27 +426,20 @@ fn scan_decodes_held_scalar_slots_in_pcurve_endpoint_frames() {
 
 #[test]
 fn scan_withholds_nine_slot_pcurve_endpoint_frames() {
-    let mut payload = visibgeom_payload(0, 1);
-    payload.extend_from_slice(b"topol_ref_data\0\x07\x08\x04\x01\xf6");
-    payload.extend_from_slice(&[0x12, 0xe4]);
-    payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-    payload.extend_from_slice(&[0x12, 0xe4, 0x12]);
-    payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-    payload.extend_from_slice(&[0xe4, 0x12]);
-    payload.extend_from_slice(b"\x0a\x0b\x07\x07\0\0\xe3\xe1\xe3");
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let mut row = b"\x07\x08\x04\x01\xf6".to_vec();
+    push_quarter_turn_slots(&mut row);
+    row.extend_from_slice(&[0xe4, 0x12]);
+    let scan = scan_visibgeom(positional_row_payload(&row));
 
     assert!(scan.curves.pcurves.is_empty());
 }
 
 #[test]
 fn scan_withholds_pcurve_endpoints_with_unclaimed_body_bytes() {
-    let mut payload = visibgeom_payload(0, 1);
-    payload.extend_from_slice(b"topol_ref_data\0\x07\x00\x04\x01\xf6");
-    payload.extend([0x0f; 8]);
-    payload.push(0xff);
-    payload.extend_from_slice(b"\x0a\x0b\x07\x07\0\0\xe3\xe1\xe3");
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let mut row = b"\x07\x00\x04\x01\xf6".to_vec();
+    row.extend([0x0f; 8]);
+    row.push(0xff);
+    let scan = scan_visibgeom(positional_row_payload(&row));
 
     assert_eq!(scan.curves.parameters.len(), 1);
     assert_eq!(scan.curves.parameters[0].scalar_tokens.len(), 8);
@@ -544,15 +557,7 @@ fn scan_validates_fc05_circle_from_record_points() {
 
 #[test]
 fn scan_decodes_labeled_prototype_pcurve_uvs() {
-    let mut payload = visibgeom_payload(0, 0);
-    payload.extend_from_slice(b"crv_id\0\x2c type\0\x00 crv_pnt_arr\0\xf9\x02\x04");
-    payload.extend_from_slice(&[0x12, 0xe4]);
-    payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-    payload.extend_from_slice(&[0x12, 0xe4, 0x12]);
-    payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-    payload.extend_from_slice(&[0xe4]);
-    payload.extend_from_slice(b"topol_ref_data\0");
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_labeled_prototype_points(b"crv_pnt_arr\0", &[0xe4]);
 
     assert_eq!(scan.curves.prototype_pcurves.len(), 1);
     let prototype = &scan.curves.prototype_pcurves[0];
@@ -574,15 +579,7 @@ fn scan_withholds_non_exact_labeled_prototype_pcurve_arrays() {
         vec![0xe4, 0x12],
         vec![0x18, 0xe7, 0x04, 0x2f, 0x08, 0x00, 0xe4, 0x18],
     ] {
-        let mut payload = visibgeom_payload(0, 0);
-        payload.extend_from_slice(b"crv_id\0\x2c type\0\x00 crv_pnt_arr\0\xf9\x02\x04");
-        payload.extend_from_slice(&[0x12, 0xe4]);
-        payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-        payload.extend_from_slice(&[0x12, 0xe4, 0x12]);
-        payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-        payload.extend_from_slice(&tail);
-        payload.extend_from_slice(b"topol_ref_data\0");
-        let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+        let scan = scan_labeled_prototype_points(b"crv_pnt_arr\0", &tail);
 
         assert!(scan.curves.prototype_pcurves.is_empty());
     }
@@ -590,15 +587,7 @@ fn scan_withholds_non_exact_labeled_prototype_pcurve_arrays() {
 
 #[test]
 fn scan_withholds_displaced_labeled_prototype_pcurve_wrapper() {
-    let mut payload = visibgeom_payload(0, 0);
-    payload.extend_from_slice(b"crv_id\0\x2c type\0\x00 crv_pnt_arr\0junk\xf9\x02\x04");
-    payload.extend_from_slice(&[0x12, 0xe4]);
-    payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-    payload.extend_from_slice(&[0x12, 0xe4, 0x12]);
-    payload.extend_from_slice(&[0x46, 0x08, 0, 0, 0, 0, 0, 0]);
-    payload.extend_from_slice(&[0xe4]);
-    payload.extend_from_slice(b"topol_ref_data\0");
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_labeled_prototype_points(b"crv_pnt_arr\0junk", &[0xe4]);
 
     assert!(scan.curves.prototype_pcurves.is_empty());
 }
@@ -611,7 +600,7 @@ fn scan_withholds_duplicate_labeled_prototype_pcurve_arrays() {
     payload.extend_from_slice(b"crv_pnt_arr\0\xf9\x02\x04");
     payload.extend([0x0f; 8]);
     payload.extend_from_slice(b"topol_ref_data\0");
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_visibgeom(payload);
 
     assert!(scan.curves.prototype_pcurves.is_empty());
 }
@@ -673,7 +662,7 @@ fn scan_withholds_duplicate_labeled_prototype_topology_fields() {
           crv_hdr_geom_ptr[1]\0\x0b next_crv_hdr_ptr[0]\0\x2c next_crv_hdr_ptr[1]\0\x2c",
     );
     payload.extend_from_slice(b"topol_ref_data\0");
-    let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+    let scan = scan_visibgeom(payload);
 
     assert!(scan.curves.prototype_topology.is_empty());
 }
@@ -723,7 +712,7 @@ fn numerical_ranges_fc05_circle_residual_scales_with_radius() {
         }
         payload.push(0xff);
         payload.extend_from_slice(b"\x0a\x0b\x07\x07\0\0\xe3\xe1\xe3");
-        let scan = container::scan_bytes_ok(build_prt("c", &[("VisibGeom", payload)]));
+        let scan = scan_visibgeom(payload);
         assert_eq!(!scan.curves.fc05_circles.is_empty(), accepted);
     }
 }

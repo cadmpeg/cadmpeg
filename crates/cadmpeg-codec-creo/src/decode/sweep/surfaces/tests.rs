@@ -4,7 +4,10 @@ use super::{
     push_saved_spline_loss, transfer_saved_spline_curves, unique_feature_surface_row,
     JoinedLaneRecords,
 };
-use crate::decode::tests::surface_row;
+use crate::test_support::cylinder_geometry;
+use crate::test_support::model_surface;
+use crate::test_support::surface_row;
+use crate::test_support::table_entry;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::AnnotationBuilder;
 
@@ -58,7 +61,7 @@ fn revolved_nurbs_surface_sweeps_the_directrix_through_nine_columns() {
 
 #[test]
 fn generated_surface_binding_requires_one_matching_row() {
-    let row = surface_row(31, 7, crate::surface::SurfaceKind::Plane);
+    let row = surface_row(31, crate::surface::SurfaceKind::Plane, 7, 0);
     assert!(unique_feature_surface_row(
         std::slice::from_ref(&row),
         31,
@@ -272,20 +275,15 @@ fn saved_spline_extrusion_transfers_one_surface() {
     });
     scan.surfaces.rows.push(surface_row(
         20,
-        40,
         crate::surface::SurfaceKind::Extrusion(crate::surface::ExtrusionVariant::Linear),
+        40,
+        0,
     ));
     scan.features.entity_tables.push(
         crate::feature::entity::FeatureEntityTable::new(
             40,
             29,
-            vec![crate::feature::entity::FeatureEntityTableEntry {
-                entity_id: 20,
-                payload: crate::feature::entity::entry_payload(200, Some(7), None, None),
-                prefixed: false,
-                offset: 0,
-                end_offset: 0,
-            }],
+            vec![table_entry(20, 200, Some(7))],
             &std::collections::BTreeSet::new(),
             0,
         )
@@ -294,7 +292,7 @@ fn saved_spline_extrusion_transfers_one_surface() {
     for (id, z) in [(21, -1.0), (22, 1.0)] {
         scan.surfaces
             .rows
-            .push(surface_row(id, 40, crate::surface::SurfaceKind::Plane));
+            .push(surface_row(id, crate::surface::SurfaceKind::Plane, 40, 0));
         scan.planes.outlines.push(crate::surface::OutlinePlane {
             surface_id: id,
             origin: [0.0, 0.0, z],
@@ -966,24 +964,8 @@ fn envelope_replay_scan(
     scan
 }
 
-fn first_instance_cylinder(id: u32) -> cadmpeg_ir::geometry::Surface {
-    use cadmpeg_ir::geometry::analytic::CylinderSurface;
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
-    use cadmpeg_ir::math::{Point3, Vector3};
-    Surface {
-        id: cadmpeg_ir::ids::SurfaceId::mint(format!("creo:visibgeom:surface#{id}"))
-            .expect("surface"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            CylinderSurface::try_new(
-                Point3::new(0., 0., 0.),
-                Vector3::new(0., 0., 1.),
-                Vector3::new(1., 0., 0.),
-                3.,
-            )
-            .expect("cylinder"),
-        )),
-        source_object: None,
-    }
+fn first_instance_cylinder_geometry() -> cadmpeg_ir::geometry::SolvedSurfaceGeometry {
+    cylinder_geometry([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 3.0)
 }
 
 fn run_envelope_replays(
@@ -1010,7 +992,9 @@ fn run_envelope_replays(
 fn a_matching_angular_envelope_replays_the_first_instance_carrier_and_charges_the_summary() {
     let scan = envelope_replay_scan(&[(7, 10), (8, 30)], &[20]);
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(first_instance_cylinder(7));
+    ir.geometry
+        .surfaces
+        .push(model_surface(7, first_instance_cylinder_geometry()));
     let (transferred, losses) = run_envelope_replays(&scan, &mut ir);
     assert_eq!(transferred, 1);
     assert_eq!(ir.geometry.surfaces.len(), 2);
@@ -1054,9 +1038,10 @@ fn an_envelope_replay_without_a_resolved_first_instance_stays_native() {
 fn an_envelope_replay_with_two_qualifying_prototypes_stays_native() {
     let scan = envelope_replay_scan(&[(6, 5), (7, 10), (8, 30)], &[8, 20]);
     let mut ir = CadIr::empty();
-    ir.geometry
-        .surfaces
-        .extend([first_instance_cylinder(6), first_instance_cylinder(7)]);
+    ir.geometry.surfaces.extend([
+        model_surface(6, first_instance_cylinder_geometry()),
+        model_surface(7, first_instance_cylinder_geometry()),
+    ]);
     let (transferred, losses) = run_envelope_replays(&scan, &mut ir);
     assert_eq!(transferred, 0);
     assert_eq!(ir.geometry.surfaces.len(), 2);

@@ -235,17 +235,7 @@ impl<'a> CodeReader<'a> {
 
 #[cfg(test)]
 mod tests {
-    fn codes(values: &[u16]) -> Vec<u8> {
-        let mut bytes = vec![0; values.len().saturating_mul(9).div_ceil(8)];
-        for (index, value) in values.iter().copied().enumerate() {
-            for bit in 0..9 {
-                bytes[(index * 9 + bit) / 8] |= u8::try_from((value >> bit) & 1)
-                    .expect("required invariant")
-                    << ((index * 9 + bit) % 8);
-            }
-        }
-        bytes
-    }
+    use crate::test_support::nine_bit_codes;
 
     use super::CLEAR;
 
@@ -308,7 +298,7 @@ mod tests {
     #[test]
     fn non_block_mode_starts_with_literal_dictionary_slot_256() {
         let mut stream = vec![0x1f, 0x9d, 0x10];
-        stream.extend(codes(&[u16::from(b'A'), u16::from(b'A'), 256]));
+        stream.extend(nine_bit_codes(&[u16::from(b'A'), u16::from(b'A'), 256]));
         assert_eq!(decode(&stream, 4), Some(b"AAAA".to_vec()));
     }
 
@@ -360,10 +350,10 @@ mod tests {
     #[test]
     fn block_mode_clear_reserves_the_clear_code() {
         let mut stream = vec![0x1f, 0x9d, 0x90];
-        let mut first_block = codes(&[u16::from(b'A'), CLEAR]);
+        let mut first_block = nine_bit_codes(&[u16::from(b'A'), CLEAR]);
         first_block.resize(9, 0);
         stream.extend(first_block);
-        stream.extend(codes(&[u16::from(b'B'), u16::from(b'C'), 257]));
+        stream.extend(nine_bit_codes(&[u16::from(b'B'), u16::from(b'C'), 257]));
         assert_eq!(decode(&stream, 5), Some(b"ABCBC".to_vec()));
     }
     #[test]
@@ -380,7 +370,7 @@ mod tests {
     #[test]
     fn lzw_rejects_invalid_code_after_declared_prefix() {
         let mut stream = vec![0x1f, 0x9d, 0x10];
-        stream.extend(codes(&[65, 400]));
+        stream.extend(nine_bit_codes(&[65, 400]));
         crate::decode::with_service_context(|ctx| {
             assert!(matches!(
                 super::decode(ctx, &stream, 1),
@@ -402,10 +392,10 @@ mod tests {
     #[test]
     fn lzw_rejects_invalid_clear_literal_after_declared_prefix() {
         let mut stream = vec![0x1f, 0x9d, 0x90];
-        let mut first_block = codes(&[u16::from(b'A'), CLEAR]);
+        let mut first_block = nine_bit_codes(&[u16::from(b'A'), CLEAR]);
         first_block.resize(9, 0);
         stream.extend(first_block);
-        stream.extend(codes(&[CLEAR]));
+        stream.extend(nine_bit_codes(&[CLEAR]));
         crate::decode::with_service_context(|ctx| {
             assert!(matches!(
                 super::decode(ctx, &stream, 1),

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::test_support::blank_definition;
 
 use crate::test_support::build_prt;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -92,31 +93,9 @@ fn datum(id: u32, axis: crate::axis::Axis, offset: f64) -> DatumPlaneRecord {
     .expect("valid datum fixture")
 }
 
-fn blank_definition() -> FeatureDefinition {
-    FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(42),
-            owner_feature_id: Some(42),
-        },
-        body: Vec::new(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: None,
-        segments: None,
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
-        dimensions: None,
-        relations: None,
-        saved_section: None,
-        offset: 0,
-    }
-}
-
 #[test]
 fn placement_without_reference_sources_resolves_nothing() {
-    let mut definition = blank_definition();
+    let mut definition = blank_definition(42, Some(42));
     definition.section_3d = Some(FeatureSection3d {
         sketch_plane_entity_id: Some(2),
         sketch_plane_flip: None,
@@ -141,7 +120,7 @@ fn placement_without_reference_sources_resolves_nothing() {
 
 #[test]
 fn only_the_section_location_frame_supplies_the_section_plane() {
-    let mut definition = blank_definition();
+    let mut definition = blank_definition(42, Some(42));
     let placement_record = FeatureParameterFrame {
         kind: FeatureParameterFrameKind::LocalSystem,
         owner: FeatureParameterFrameOwner::PlacementRecord,
@@ -173,7 +152,7 @@ fn only_the_section_location_frame_supplies_the_section_plane() {
 
 #[test]
 fn unique_complete_local_system_supplies_section_plane_equation() {
-    let mut definition = blank_definition();
+    let mut definition = blank_definition(42, Some(42));
     definition.parameter_frames = vec![FeatureParameterFrame {
         kind: FeatureParameterFrameKind::LocalSystem,
         owner: FeatureParameterFrameOwner::SectionLocation,
@@ -300,18 +279,6 @@ fn plane_namespace_collision_withholds_equation() {
 #[test]
 fn resolves_perpendicular_datum_frame() {
     let definition = FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(42),
-            owner_feature_id: Some(42),
-        },
-        body: Vec::new(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: None,
-        segments: None,
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
         section_3d: Some(FeatureSection3d {
             sketch_plane_entity_id: Some(2),
             sketch_plane_flip: Some(BinaryFlag::Clear),
@@ -321,10 +288,8 @@ fn resolves_perpendicular_datum_frame() {
             dimension_ids: Vec::new(),
             offset: 100,
         }),
-        dimensions: None,
-        relations: None,
-        saved_section: None,
         offset: 90,
+        ..blank_definition(42, Some(42))
     };
     assert_eq!(
         resolve(
@@ -359,7 +324,7 @@ fn resolves_perpendicular_datum_frame() {
 
 #[test]
 fn resolves_reference_flip_from_selected_positional_row() {
-    let mut definition = blank_definition();
+    let mut definition = blank_definition(42, Some(42));
     definition.section_3d = Some(FeatureSection3d {
         sketch_plane_entity_id: Some(2),
         sketch_plane_flip: Some(BinaryFlag::Clear),
@@ -415,7 +380,7 @@ fn resolves_reference_flip_from_selected_positional_row() {
 
 #[test]
 fn rejects_duplicate_selected_positional_reference_rows() {
-    let mut definition = blank_definition();
+    let mut definition = blank_definition(42, Some(42));
     definition.section_3d = Some(FeatureSection3d {
         sketch_plane_entity_id: Some(2),
         sketch_plane_flip: Some(BinaryFlag::Clear),
@@ -466,7 +431,7 @@ fn rejects_duplicate_selected_positional_reference_rows() {
 
 #[test]
 fn resolves_section_from_complete_local_frame_when_references_are_unresolved() {
-    let mut definition = blank_definition();
+    let mut definition = blank_definition(42, Some(42));
     definition.parameter_frames = vec![FeatureParameterFrame {
         kind: FeatureParameterFrameKind::LocalSystem,
         owner: FeatureParameterFrameOwner::SectionLocation,
@@ -515,7 +480,7 @@ fn resolves_section_from_complete_local_frame_when_references_are_unresolved() {
 
 #[test]
 fn parallel_reference_uses_only_a_unique_valid_owned_local_frame() {
-    let mut definition = blank_definition();
+    let mut definition = blank_definition(42, Some(42));
     definition.identity = crate::feature::definitions::DefinitionIdentity::Parsed {
         schema_id: std::num::NonZeroU32::new(7301),
         owner_feature_id: Some(7301),
@@ -603,18 +568,6 @@ fn parallel_reference_uses_only_a_unique_valid_owned_local_frame() {
 #[test]
 fn resolves_generated_section_from_declared_cap_pair() {
     let definition = FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(917),
-            owner_feature_id: Some(40),
-        },
-        body: Vec::new(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: None,
-        segments: None,
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
         section_3d: Some(FeatureSection3d {
             sketch_plane_entity_id: Some(42),
             sketch_plane_flip: None,
@@ -624,10 +577,8 @@ fn resolves_generated_section_from_declared_cap_pair() {
             dimension_ids: Vec::new(),
             offset: 100,
         }),
-        dimensions: None,
-        relations: None,
-        saved_section: None,
         offset: 90,
+        ..blank_definition(917, Some(40))
     };
     let rows = [43, 92].map(|id| SurfaceRow {
         id,
@@ -729,13 +680,6 @@ fn resolves_generated_section_from_declared_cap_pair() {
 #[test]
 fn resolves_oblique_reference_from_an_earlier_extruded_line() {
     let source = FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(917),
-            owner_feature_id: Some(40),
-        },
-        body: Vec::new(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
         variables: Some(crate::feature::definitions::test_support::with_points(
             FeatureVariableTable {
                 rows_end: 0,
@@ -778,9 +722,6 @@ fn resolves_oblique_reference_from_an_earlier_extruded_line() {
             .collect(),
             offset: 20,
         }),
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
         section_3d: Some(FeatureSection3d {
             sketch_plane_entity_id: Some(2),
             sketch_plane_flip: None,
@@ -790,24 +731,10 @@ fn resolves_oblique_reference_from_an_earlier_extruded_line() {
             dimension_ids: Vec::new(),
             offset: 30,
         }),
-        dimensions: None,
-        relations: None,
-        saved_section: None,
         offset: 5,
+        ..blank_definition(917, Some(40))
     };
     let dependent = FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(579),
-            owner_feature_id: Some(579),
-        },
-        body: Vec::new(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: None,
-        segments: None,
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
         section_3d: Some(FeatureSection3d {
             sketch_plane_entity_id: Some(799),
             sketch_plane_flip: None,
@@ -817,10 +744,8 @@ fn resolves_oblique_reference_from_an_earlier_extruded_line() {
             dimension_ids: Vec::new(),
             offset: 40,
         }),
-        dimensions: None,
-        relations: None,
-        saved_section: None,
         offset: 35,
+        ..blank_definition(579, Some(579))
     };
     let generated_plane = SurfaceRow {
         id: 43,
@@ -888,18 +813,6 @@ fn resolves_oblique_reference_from_an_earlier_extruded_line() {
 #[test]
 fn resolves_orientation_from_an_outline_plane_carrier() {
     let definition = FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(42),
-            owner_feature_id: Some(42),
-        },
-        body: Vec::new(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: None,
-        segments: None,
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
         section_3d: Some(FeatureSection3d {
             sketch_plane_entity_id: Some(2),
             sketch_plane_flip: Some(BinaryFlag::Clear),
@@ -909,10 +822,8 @@ fn resolves_orientation_from_an_outline_plane_carrier() {
             dimension_ids: Vec::new(),
             offset: 100,
         }),
-        dimensions: None,
-        relations: None,
-        saved_section: None,
         offset: 90,
+        ..blank_definition(42, Some(42))
     };
     let reference = OutlinePlane {
         surface_id: 4,
@@ -945,18 +856,6 @@ fn resolves_orientation_from_an_outline_plane_carrier() {
 #[test]
 fn resolves_generated_sketch_datum_from_unique_parent_relation() {
     let definition = FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(80),
-            owner_feature_id: Some(40),
-        },
-        body: Vec::new(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: None,
-        segments: None,
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
         section_3d: Some(FeatureSection3d {
             sketch_plane_entity_id: Some(42),
             sketch_plane_flip: None,
@@ -971,10 +870,8 @@ fn resolves_generated_sketch_datum_from_unique_parent_relation() {
             dimension_ids: Vec::new(),
             offset: 100,
         }),
-        dimensions: None,
-        relations: None,
-        saved_section: None,
         offset: 90,
+        ..blank_definition(80, Some(40))
     };
     let geometry_table = FeatureGeometryTable {
         feature_id: 40,
@@ -1074,18 +971,6 @@ fn resolves_generated_sketch_datum_from_unique_parent_relation() {
 #[test]
 fn resolves_generated_plane_from_contextually_unambiguous_envelope_axis() {
     let definition = FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(80),
-            owner_feature_id: Some(40),
-        },
-        body: Vec::new(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
-        variables: None,
-        segments: None,
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
         section_3d: Some(FeatureSection3d {
             sketch_plane_entity_id: Some(42),
             sketch_plane_flip: None,
@@ -1095,10 +980,8 @@ fn resolves_generated_plane_from_contextually_unambiguous_envelope_axis() {
             dimension_ids: Vec::new(),
             offset: 100,
         }),
-        dimensions: None,
-        relations: None,
-        saved_section: None,
         offset: 90,
+        ..blank_definition(80, Some(40))
     };
     let geometry_table = FeatureGeometryTable {
         feature_id: 40,
@@ -1183,13 +1066,6 @@ fn resolves_section_frame_from_two_generated_arc_cylinders() {
         offset: usize::try_from(external_id).expect("fixture index fits usize"),
     };
     let definition = FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(917),
-            owner_feature_id: Some(40),
-        },
-        body: Vec::new(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
         variables: Some(crate::feature::definitions::test_support::with_points(
             FeatureVariableTable {
                 rows_end: 0,
@@ -1221,14 +1097,8 @@ fn resolves_section_frame_from_two_generated_arc_cylinders() {
                 .collect(),
             offset: 110,
         }),
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
-        dimensions: None,
-        relations: None,
-        saved_section: None,
         offset: 90,
+        ..blank_definition(917, Some(40))
     };
     let rows = [
         SurfaceRow {
@@ -1392,13 +1262,6 @@ fn resolves_section_frame_from_complete_generated_planar_prism() {
         offset: usize::try_from(external_id).expect("fixture index fits usize"),
     };
     let definition = FeatureDefinition {
-        identity: crate::feature::definitions::DefinitionIdentity::Parsed {
-            schema_id: std::num::NonZeroU32::new(917),
-            owner_feature_id: Some(10),
-        },
-        body: Vec::new(),
-        parameter_frames: Vec::new(),
-        outlines: Vec::new(),
         variables: Some(crate::feature::definitions::test_support::with_points(
             FeatureVariableTable {
                 rows_end: 0,
@@ -1445,14 +1308,8 @@ fn resolves_section_frame_from_complete_generated_planar_prism() {
             .collect(),
             offset: 110,
         }),
-        trim_entities: None,
-        trim_vertices: None,
-        order_table: None,
-        section_3d: None,
-        dimensions: None,
-        relations: None,
-        saved_section: None,
         offset: 90,
+        ..blank_definition(917, Some(10))
     };
     let outline = |surface_id, origin, normal: [f64; 3]| OutlinePlane {
         surface_id,
@@ -1838,7 +1695,7 @@ fn placement_reference_candidates_keep_explicit_target_and_raw_class_identity_se
 
 #[test]
 fn reference_normal_places_an_asymmetric_profile_on_positive_u() {
-    let mut definition = blank_definition();
+    let mut definition = blank_definition(42, Some(42));
     definition.section_3d = Some(FeatureSection3d {
         sketch_plane_entity_id: Some(2),
         sketch_plane_flip: Some(BinaryFlag::Clear),
@@ -1905,7 +1762,7 @@ fn complete_saved_section_frame_keeps_its_axes_with_reference_flips() {
             .first()
             .expect("definition")
             .clone();
-        definition.identity = blank_definition().identity;
+        definition.identity = blank_definition(42, Some(42)).identity;
         let sources = PlacementSources {
             datums: &[],
             surface_rows: &[],
@@ -1959,7 +1816,7 @@ fn left_handed_saved_section_frame_falls_back_to_reconstruction() {
         .first()
         .expect("definition")
         .clone();
-    definition.identity = blank_definition().identity;
+    definition.identity = blank_definition(42, Some(42)).identity;
     let frame = definition.parameter_frames.first().expect("frame");
     assert_eq!(
         frame

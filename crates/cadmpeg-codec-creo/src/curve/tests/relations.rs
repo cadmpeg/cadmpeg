@@ -7,9 +7,12 @@ use crate::curve::expression_records;
 use crate::curve::reevaluate_expression_records;
 use crate::curve::relation_round;
 use crate::curve::tests::evaluate_expression_program;
+use crate::curve::tests::evaluate_source;
+use crate::curve::tests::expression_lines;
+use crate::curve::tests::length;
+use crate::curve::tests::number;
 use crate::curve::CreoMathFunction;
 use crate::curve::CurveExpressionActivation;
-use crate::curve::CurveExpressionLine;
 use crate::curve::CurveExpressionSystemSymbolFamily;
 use crate::curve::CurveExpressionTarget;
 use crate::curve::CurveExpressionValue;
@@ -76,32 +79,19 @@ fn observe_relation_symbol(
 
 #[test]
 fn declares_units_only_on_new_relation_parameters() {
-    let lines = [
+    let assignments = evaluate_source(&[
         "span[inch]=2",
         "copy=span+25.4[mm]",
         "span[mm]=50.8[mm]",
         "bad[degree]=1[mm]",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(offset, text)| CurveExpressionLine {
-        text: text.to_owned(),
-        offset,
-    })
-    .collect::<Vec<_>>();
-    let assignments =
-        evaluate_expression_program(&lines, None, &ExternalRelationSymbols::default());
+    ])
+    .assignments;
 
     assert_eq!(
         assignments[0].parameter_target(),
         Some(("span", Some("inch")))
     );
-    assert_eq!(
-        assignments[0].value,
-        Some(CurveExpressionValue::Length(
-            cadmpeg_ir::scalar::FiniteReal::new(50.8).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(assignments[0].value, Some(length(50.8)));
     let Some(CurveExpressionValue::Length(copy)) = &assignments[1].value else {
         panic!("dimensioned copy");
     };
@@ -127,21 +117,11 @@ fn evaluates_creo_math_functions_without_treating_function_names_as_dependencies
     assert_eq!(assignments[1].dependencies, ["a"]);
     assert!((numeric_value(assignments[1].value.as_ref()) - 3.25).abs() < EPS_RELATION_VALUE);
     assert!(assignments[2].dependencies.is_empty());
-    assert_eq!(
-        assignments[2].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(11.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(assignments[2].value, Some(number(11.0)));
     assert_eq!(assignments[3].dependencies, ["custom", "a"]);
     assert_eq!(assignments[3].value, None);
     assert!(assignments[4].dependencies.is_empty());
-    assert_eq!(
-        assignments[4].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(1000.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(assignments[4].value, Some(number(1000.0)));
 
     let values = BTreeMap::new();
     let cases = [
@@ -256,20 +236,9 @@ fn evaluates_creo_math_functions_without_treating_function_names_as_dependencies
     assert_eq!(
         evaluate_creo_numeric_relation_function(
             CreoMathFunction::Mod,
-            &[
-                CurveExpressionValue::Length(
-                    cadmpeg_ir::scalar::FiniteReal::new(f64::MAX).expect("finite relation fixture")
-                ),
-                CurveExpressionValue::Length(
-                    cadmpeg_ir::scalar::FiniteReal::new(tiny_divisor)
-                        .expect("finite relation fixture")
-                ),
-            ],
+            &[length(f64::MAX), length(tiny_divisor),],
         ),
-        Some(CurveExpressionValue::Length(
-            cadmpeg_ir::scalar::FiniteReal::new(expected_remainder)
-                .expect("finite relation fixture")
-        ))
+        Some(length(expected_remainder))
     );
     let excessive_power_depth = format!("{}2", "2^".repeat(129));
     crate::decode::with_service_context(|ctx| {
@@ -321,14 +290,7 @@ fn retains_context_function_arguments_without_function_dependencies() {
         "aa=min(table_parameter)",
         "ab=max(table_parameter)",
     ];
-    let lines = expressions
-        .into_iter()
-        .enumerate()
-        .map(|(offset, text)| CurveExpressionLine {
-            text: text.to_owned(),
-            offset,
-        })
-        .collect::<Vec<_>>();
+    let lines = expression_lines(&expressions);
 
     let assignments =
         evaluate_expression_program(&lines, None, &ExternalRelationSymbols::default());
@@ -390,14 +352,7 @@ fn retains_context_function_arguments_without_function_dependencies() {
 
 #[test]
 fn retains_scoped_model_name_calls_without_parameter_dependencies() {
-    let lines = ["component_name=rel_model_name:27()", "copy=component_name"]
-        .into_iter()
-        .enumerate()
-        .map(|(offset, text)| CurveExpressionLine {
-            text: text.to_owned(),
-            offset,
-        })
-        .collect::<Vec<_>>();
+    let lines = expression_lines(&["component_name=rel_model_name:27()", "copy=component_name"]);
 
     let assignments = evaluate_expression_program(
         &lines,
@@ -425,27 +380,14 @@ fn retains_scoped_model_name_calls_without_parameter_dependencies() {
 
 #[test]
 fn evaluates_scoped_symbol_targets_without_declaring_local_parameters() {
-    let lines = [
+    let lines = expression_lines(&[
         "d7:0=driver+1",
         "width:fid_25:cid_12=5",
         "copy=d7:0*2",
         "present=exists('width:fid_25:cid_12')",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(offset, text)| CurveExpressionLine {
-        text: text.to_owned(),
-        offset,
-    })
-    .collect::<Vec<_>>();
+    ]);
     let mut external_symbols = ExternalRelationSymbols::default();
-    observe_relation_symbol(
-        &mut external_symbols,
-        "driver",
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(2.0).expect("finite relation fixture"),
-        )),
-    );
+    observe_relation_symbol(&mut external_symbols, "driver", Some(number(2.0)));
 
     let assignments = evaluate_expression_program(&lines, None, &external_symbols);
 
@@ -457,12 +399,7 @@ fn evaluates_scoped_symbol_targets_without_declaring_local_parameters() {
         }
     );
     assert_eq!(assignments[0].dependencies, ["driver"]);
-    assert_eq!(
-        assignments[0].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(3.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(assignments[0].value, Some(number(3.0)));
     assert_eq!(
         assignments[1].target,
         CurveExpressionTarget::ScopedSymbol {
@@ -470,18 +407,8 @@ fn evaluates_scoped_symbol_targets_without_declaring_local_parameters() {
         }
     );
     assert_eq!(assignments[2].dependencies, ["d7:0"]);
-    assert_eq!(
-        assignments[2].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(6.0).expect("finite relation fixture")
-        ))
-    );
-    assert_eq!(
-        assignments[3].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(assignments[2].value, Some(number(6.0)));
+    assert_eq!(assignments[3].value, Some(number(1.0)));
     assert!(assignments[..2]
         .iter()
         .all(|assignment| assignment.parameter_target().is_none()));
@@ -512,11 +439,7 @@ fn classifies_and_evaluates_unscoped_system_symbol_targets() {
         .map(|(index, (name, _))| format!("{name}={}", index + 1))
         .collect::<Vec<_>>();
     sources.push("sum=d7+sd8+rd9+rsd10+kd11+Ad12+p13+tpm14+tp15+tm16".to_owned());
-    let lines = sources
-        .into_iter()
-        .enumerate()
-        .map(|(offset, text)| CurveExpressionLine { text, offset })
-        .collect::<Vec<_>>();
+    let lines = expression_lines(&sources);
 
     let assignments =
         evaluate_expression_program(&lines, None, &ExternalRelationSymbols::default());
@@ -536,29 +459,18 @@ fn classifies_and_evaluates_unscoped_system_symbol_targets() {
         assignments
             .last()
             .and_then(|assignment| assignment.value.clone()),
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(55.0).expect("finite relation fixture")
-        ))
+        Some(number(55.0))
     );
 }
 
 #[test]
 fn retains_registered_function_write_targets_and_argument_dependencies() {
-    let lines = [
+    let assignments = evaluate_source(&[
         "store_value(component,if(row==1,2,3),column,\"literal\")=driver*2",
         "notify_regeneration()=5",
         "result=driver",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(offset, text)| CurveExpressionLine {
-        text: text.to_owned(),
-        offset,
-    })
-    .collect::<Vec<_>>();
-
-    let assignments =
-        evaluate_expression_program(&lines, None, &ExternalRelationSymbols::default());
+    ])
+    .assignments;
 
     assert_eq!(assignments.len(), 3);
     assert_eq!(
@@ -593,23 +505,14 @@ fn retains_registered_function_write_targets_and_argument_dependencies() {
 
 #[test]
 fn retains_table_cell_targets_without_defining_scalar_parameters() {
-    let lines = [
+    let assignments = evaluate_source(&[
         "value(samples,row_index,column_index)=driver*2",
         "VALUE(series,2)=5",
         "after=value(samples,row_index,column_index)",
         "value(samples,if(row_index==1,2,3),column_index)=driver",
         "value (spaced,row_index)=driver",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(offset, text)| CurveExpressionLine {
-        text: text.to_owned(),
-        offset,
-    })
-    .collect::<Vec<_>>();
-
-    let assignments =
-        evaluate_expression_program(&lines, None, &ExternalRelationSymbols::default());
+    ])
+    .assignments;
 
     assert_eq!(assignments.len(), 5);
     assert_eq!(
@@ -681,14 +584,7 @@ fn evaluates_string_relations_and_ignores_literal_contents_in_dependencies() {
         "bad=-'text'",
         "bad_pattern=string_pattern(label,'[')",
     ];
-    let lines = sources
-        .iter()
-        .enumerate()
-        .map(|(offset, text)| CurveExpressionLine {
-            text: (*text).to_owned(),
-            offset,
-        })
-        .collect::<Vec<_>>();
+    let lines = expression_lines(&sources);
     let assignments =
         evaluate_expression_program(&lines, None, &ExternalRelationSymbols::default());
 
@@ -702,58 +598,18 @@ fn evaluates_string_relations_and_ignores_literal_contents_in_dependencies() {
         assignments[1].value,
         Some(CurveExpressionValue::String("steel-2".into()))
     );
-    assert_eq!(
-        assignments[2].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(3.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(assignments[2].value, Some(number(3.0)));
     assert_eq!(
         assignments[3].value,
         Some(CurveExpressionValue::String("tee".into()))
     );
-    assert_eq!(
-        assignments[4].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(3.0).expect("finite relation fixture")
-        ))
-    );
-    assert_eq!(
-        assignments[5].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite relation fixture")
-        ))
-    );
-    assert_eq!(
-        assignments[6].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite relation fixture")
-        ))
-    );
-    assert_eq!(
-        assignments[7].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite relation fixture")
-        ))
-    );
-    assert_eq!(
-        assignments[8].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite relation fixture")
-        ))
-    );
-    assert_eq!(
-        assignments[9].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite relation fixture")
-        ))
-    );
-    assert_eq!(
-        assignments[10].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(0.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(assignments[4].value, Some(number(3.0)));
+    assert_eq!(assignments[5].value, Some(number(1.0)));
+    assert_eq!(assignments[6].value, Some(number(1.0)));
+    assert_eq!(assignments[7].value, Some(number(1.0)));
+    assert_eq!(assignments[8].value, Some(number(1.0)));
+    assert_eq!(assignments[9].value, Some(number(1.0)));
+    assert_eq!(assignments[10].value, Some(number(0.0)));
     assert_eq!(
         assignments[11].value,
         Some(CurveExpressionValue::String(String::new()))
@@ -888,14 +744,7 @@ fn proves_exists_for_local_and_external_relation_symbols() {
         "unknown=1",
         "ENDIF",
     ];
-    let lines = sources
-        .iter()
-        .enumerate()
-        .map(|(offset, text)| CurveExpressionLine {
-            text: (*text).to_owned(),
-            offset,
-        })
-        .collect::<Vec<_>>();
+    let lines = expression_lines(&sources);
     let mut external_symbols = ExternalRelationSymbols::default();
     observe_relation_symbol(&mut external_symbols, "d42", None);
     let assignments = evaluate_expression_program(&lines, None, &external_symbols);
@@ -903,30 +752,15 @@ fn proves_exists_for_local_and_external_relation_symbols() {
     assert_eq!(assignments.len(), 5);
     assert!(assignments[0].dependencies.is_empty());
     assert_eq!(assignments[0].activation, CurveExpressionActivation::Active);
-    assert_eq!(
-        assignments[0].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(assignments[0].value, Some(number(1.0)));
     assert_eq!(
         assignments[1].activation,
         CurveExpressionActivation::Inactive
     );
     assert_eq!(assignments[1].value, None);
-    assert_eq!(
-        assignments[2].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(5.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(assignments[2].value, Some(number(5.0)));
     assert_eq!(assignments[3].activation, CurveExpressionActivation::Active);
-    assert_eq!(
-        assignments[3].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(3.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(assignments[3].value, Some(number(3.0)));
     assert_eq!(
         assignments[4].activation,
         CurveExpressionActivation::Conditional
@@ -936,28 +770,19 @@ fn proves_exists_for_local_and_external_relation_symbols() {
 
 #[test]
 fn exists_preserves_qualified_identity_when_values_conflict() {
-    let lines = [
+    let lines = expression_lines(&[
         "external=exists('WIDTH:FID_7:CID_3')",
         "value=width:fid_7:cid_3",
         "other=exists('width:fid_7:cid_4')",
         "local=exists('custom:TID_9')",
         "custom:tid_9=missing",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(offset, text)| CurveExpressionLine {
-        text: text.to_owned(),
-        offset,
-    })
-    .collect::<Vec<_>>();
+    ]);
     let mut external_symbols = ExternalRelationSymbols::default();
     for value in [1.0, 2.0] {
         observe_relation_symbol(
             &mut external_symbols,
             "width:fid_7:cid_3",
-            Some(CurveExpressionValue::Number(
-                cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite relation fixture"),
-            )),
+            Some(number(value)),
         );
     }
     let assignments = evaluate_expression_program(&lines, None, &external_symbols);
@@ -997,39 +822,16 @@ fn reevaluates_expression_records_after_external_symbols_are_decoded() {
 
 #[test]
 fn external_symbol_values_require_agreeing_observations() {
-    let lines = [CurveExpressionLine {
-        text: "value=d42+1".to_owned(),
-        offset: 0,
-    }];
+    let lines = expression_lines(&["value=d42+1"]);
     let mut external_symbols = ExternalRelationSymbols::default();
-    observe_relation_symbol(
-        &mut external_symbols,
-        "D42",
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(2.0).expect("finite relation fixture"),
-        )),
-    );
-    observe_relation_symbol(
-        &mut external_symbols,
-        "d42",
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(2.0).expect("finite relation fixture"),
-        )),
-    );
+    observe_relation_symbol(&mut external_symbols, "D42", Some(number(2.0)));
+    observe_relation_symbol(&mut external_symbols, "d42", Some(number(2.0)));
     assert_eq!(
         evaluate_expression_program(&lines, None, &external_symbols)[0].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(3.0).expect("finite relation fixture")
-        ))
+        Some(number(3.0))
     );
 
-    observe_relation_symbol(
-        &mut external_symbols,
-        "d42",
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(4.0).expect("finite relation fixture"),
-        )),
-    );
+    observe_relation_symbol(&mut external_symbols, "d42", Some(number(4.0)));
     assert_eq!(
         evaluate_expression_program(&lines, None, &external_symbols)[0].value,
         None
@@ -1046,19 +848,11 @@ fn binds_relation_symbols_case_insensitively_and_preserves_scoped_dependencies()
     assert_eq!(assignments[1].dependencies, ["radius"]);
     assert_eq!(
         assignments[1].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(5.0 + std::f64::consts::PI)
-                .expect("finite relation fixture")
-        ))
+        Some(number(5.0 + std::f64::consts::PI))
     );
     assert_eq!(assignments[2].dependencies, ["d1:2", "PARAM:FID_20"]);
     assert_eq!(assignments[2].value, None);
-    assert_eq!(
-        assignments[3].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(7.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(assignments[3].value, Some(number(7.0)));
     assert_eq!(
         evaluate_expression("pi", &BTreeMap::new()),
         Some(std::f64::consts::PI)
@@ -1100,52 +894,22 @@ fn evaluates_nested_relation_conditionals_in_source_order() {
         evaluate_expression_program(&record.lines, None, &ExternalRelationSymbols::default());
 
     assert_eq!(assignments.len(), 8);
-    assert_eq!(
-        assignments[0].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(0.0).expect("finite relation fixture")
-        ))
-    );
-    assert_eq!(
-        assignments[1].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(5.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(assignments[0].value, Some(number(0.0)));
+    assert_eq!(assignments[1].value, Some(number(5.0)));
     assert_eq!(
         assignments[2].activation,
         CurveExpressionActivation::Inactive
     );
     assert_eq!(assignments[2].value, None);
-    assert_eq!(
-        assignments[3].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(6.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(assignments[3].value, Some(number(6.0)));
     assert_eq!(
         assignments[4].activation,
         CurveExpressionActivation::Inactive
     );
-    assert_eq!(
-        assignments[5].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(5.0).expect("finite relation fixture")
-        ))
-    );
-    assert_eq!(
-        assignments[6].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(5.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(assignments[5].value, Some(number(5.0)));
+    assert_eq!(assignments[6].value, Some(number(5.0)));
     assert_eq!(assignments[7].parameter_target(), Some(("iffy", None)));
-    assert_eq!(
-        assignments[7].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(9.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(assignments[7].value, Some(number(9.0)));
 }
 
 #[test]
@@ -1161,13 +925,7 @@ fn curve_equations_retain_but_do_not_evaluate_prohibited_constructs() {
         .iter()
         .all(|assignment| assignment.value.is_none()));
     let mut symbols = ExternalRelationSymbols::default();
-    observe_relation_symbol(
-        &mut symbols,
-        "external",
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(5.0).expect("finite relation fixture"),
-        )),
-    );
+    observe_relation_symbol(&mut symbols, "external", Some(number(5.0)));
     crate::decode::with_service_context(|ctx| {
         reevaluate_expression_records(ctx, &mut records, None, &symbols)
     })
@@ -1222,18 +980,8 @@ fn unresolved_reassignment_invalidates_the_previous_scalar_value() {
     let records = expression_records(payload);
     let assignments = &records[0].assignments;
 
-    assert_eq!(
-        assignments[0].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(5.0).expect("finite relation fixture")
-        ))
-    );
-    assert_eq!(
-        assignments[1].value,
-        Some(CurveExpressionValue::Number(
-            cadmpeg_ir::scalar::FiniteReal::new(6.0).expect("finite relation fixture")
-        ))
-    );
+    assert_eq!(assignments[0].value, Some(number(5.0)));
+    assert_eq!(assignments[1].value, Some(number(6.0)));
     assert_eq!(assignments[2].value, None);
     assert_eq!(assignments[3].value, None);
 }

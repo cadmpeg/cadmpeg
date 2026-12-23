@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::curve::tests::length;
+use crate::curve::tests::single_unknown_block;
 use crate::curve::{DimensionProbeKind, DimensionProbeValue, RelationEvaluationContext};
 use cadmpeg_core::CodecError;
 use std::collections::BTreeMap;
@@ -26,35 +28,12 @@ fn dimension_arithmetic_preserves_service_values() {
 fn dimension_conversion_result(
     name: &str,
 ) -> Result<Option<Vec<crate::curve::RelationDimension>>, CodecError> {
-    use crate::curve::{
-        CurveExpressionEquation, CurveExpressionSolveBlock, CurveExpressionValue, SolveUnknown,
-    };
     let mut expression = name.to_owned();
     for _ in 0..8 {
         expression = format!("({expression}^127)");
     }
-    let block = CurveExpressionSolveBlock {
-        equations: vec![CurveExpressionEquation {
-            left: expression,
-            right: "1".to_owned(),
-            dependencies: vec![name.to_owned()],
-            offset: 0,
-        }],
-        assignments: Vec::new(),
-        unknowns: vec![SolveUnknown {
-            name: "x".to_owned(),
-            solution: None,
-        }],
-        offset: 0,
-        for_offset: 1,
-        work_caps: std::collections::BTreeSet::new(),
-    };
-    let values = BTreeMap::from([(
-        "length".to_owned(),
-        CurveExpressionValue::Length(
-            cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite relation fixture"),
-        ),
-    )]);
+    let block = single_unknown_block(&expression, "1", name);
+    let values = BTreeMap::from([("length".to_owned(), length(1.0))]);
     crate::decode::with_service_context(|ctx| {
         crate::curve::infer_solve_variable_dimensions(
             ctx,

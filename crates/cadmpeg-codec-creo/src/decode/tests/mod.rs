@@ -12,6 +12,8 @@ use crate::decode::sketch::radii::{
 use crate::decode::sketch_transfer::skamp_constraints::section_skamp_constraints_for_geometry;
 use crate::decode::sweep::nurbs::extruded_geometry_surface;
 use crate::decode::sweep::surfaces::placed_section_geometry_curve;
+use crate::test_support::surface_row;
+use crate::test_support::table_entry;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::{CurveGeometry, SurfaceGeometry};
 use std::collections::BTreeMap;
@@ -73,52 +75,27 @@ fn parameter_slot(value: f64) -> crate::surface::SurfaceParameterScalar {
     }
 }
 
-pub(super) fn surface_row(
-    id: u32,
-    feature_id: u32,
-    kind: crate::surface::SurfaceKind,
-) -> crate::surface::SurfaceRow {
-    crate::surface::SurfaceRow {
-        id,
-        kind,
-        feature_id,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    }
-}
-
 fn simple_drilled_recipe_table(feature_id: u32) -> crate::feature::entity::FeatureEntityTable {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
     let entries = vec![
-        entry(21, 204, None),
-        entry(22, 203, None),
-        entry(19, 200, None),
-        entry(11, 200, Some(1)),
-        entry(13, 200, Some(2)),
-        entry(15, 200, Some(3)),
-        entry(17, 200, Some(4)),
-        entry(23, 204, None),
-        entry(24, 203, None),
-        entry(12, 200, Some(1)),
-        entry(14, 200, Some(2)),
-        entry(16, 200, Some(3)),
-        entry(18, 200, Some(4)),
-        entry(31, 204, None),
-        entry(32, 203, None),
-        entry(33, 200, Some(1)),
-        entry(34, 200, Some(2)),
-        entry(35, 200, Some(3)),
-        entry(36, 200, Some(4)),
+        table_entry(21, 204, None),
+        table_entry(22, 203, None),
+        table_entry(19, 200, None),
+        table_entry(11, 200, Some(1)),
+        table_entry(13, 200, Some(2)),
+        table_entry(15, 200, Some(3)),
+        table_entry(17, 200, Some(4)),
+        table_entry(23, 204, None),
+        table_entry(24, 203, None),
+        table_entry(12, 200, Some(1)),
+        table_entry(14, 200, Some(2)),
+        table_entry(16, 200, Some(3)),
+        table_entry(18, 200, Some(4)),
+        table_entry(31, 204, None),
+        table_entry(32, 203, None),
+        table_entry(33, 200, Some(1)),
+        table_entry(34, 200, Some(2)),
+        table_entry(35, 200, Some(3)),
+        table_entry(36, 200, Some(4)),
     ];
     crate::feature::entity::FeatureEntityTable::new(
         feature_id,
@@ -132,10 +109,10 @@ fn simple_drilled_recipe_table(feature_id: u32) -> crate::feature::entity::Featu
 
 fn simple_drilled_recipe_surface_rows(feature_id: u32) -> Vec<crate::surface::SurfaceRow> {
     vec![
-        surface_row(11, feature_id, crate::surface::SurfaceKind::Cone),
-        surface_row(12, feature_id, crate::surface::SurfaceKind::Cone),
-        surface_row(13, feature_id, crate::surface::SurfaceKind::Cylinder),
-        surface_row(14, feature_id, crate::surface::SurfaceKind::Cylinder),
+        surface_row(11, crate::surface::SurfaceKind::Cone, feature_id, 0),
+        surface_row(12, crate::surface::SurfaceKind::Cone, feature_id, 0),
+        surface_row(13, crate::surface::SurfaceKind::Cylinder, feature_id, 0),
+        surface_row(14, crate::surface::SurfaceKind::Cylinder, feature_id, 0),
     ]
 }
 
@@ -198,6 +175,21 @@ fn section_skamp_constraints(
         section_skamp_constraints_for_geometry(ctx, definition, sketch, None)
     })
     .expect("test section solve")
+}
+
+pub(in crate::decode) fn service_feature_plane_equations(
+    scan: &crate::container::ContainerScan<'_>,
+    ir: &cadmpeg_ir::document::CadIr,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    feature_id: u32,
+) -> Option<Vec<([f64; 3], [f64; 3])>> {
+    crate::decode::sweep::planes::feature_plane_equations(scan, ir, source_carriers, feature_id)
+        .map(|planes| {
+            planes
+                .into_iter()
+                .map(|plane| (plane.origin, plane.normal))
+                .collect::<Vec<_>>()
+        })
 }
 
 pub(super) fn opaque(external_id: u32) -> crate::feature::definitions::FeatureOpaqueSegment {

@@ -94,10 +94,11 @@ fn companion_origin_sign_is_owned_by_class932() {
     for (class, expected) in [(932, -0.17), (913, 0.17)] {
         let mut scan = crate::test_support::empty_container_scan();
         scan.features.rows = vec![feature(class)];
-        scan.surfaces.rows = vec![crate::decode::tests::surface_row(
+        scan.surfaces.rows = vec![crate::test_support::surface_row(
             17,
-            6,
             SurfaceKind::Cylinder,
+            6,
+            0,
         )];
         scan.surfaces.parameters = vec![signed_origin_companion()];
         crate::decode::with_service_context(|ctx| {
@@ -185,10 +186,11 @@ fn cap_envelope_withholding_preserves_raw_body_without_numeric_claims() {
     let bytes = body(true);
     let mut scan = crate::container::scan_bytes_ok(crate::test_support::build_prt("cap", &[]));
     scan.features.rows = vec![feature(932)];
-    scan.surfaces.rows = vec![crate::decode::tests::surface_row(
+    scan.surfaces.rows = vec![crate::test_support::surface_row(
         17,
-        6,
         SurfaceKind::Cylinder,
+        6,
+        0,
     )];
     scan.surfaces.parameters = vec![record(bytes.clone())];
     crate::decode::with_service_context(|ctx| {
@@ -208,10 +210,11 @@ fn cap_envelope_withholding_preserves_raw_body_without_numeric_claims() {
 #[test]
 fn cap_envelope_withholding_requires_unambiguous_cylinder_owner() {
     let mut scan = crate::container::scan_bytes_ok(crate::test_support::build_prt("cap", &[]));
-    scan.surfaces.rows = vec![crate::decode::tests::surface_row(
+    scan.surfaces.rows = vec![crate::test_support::surface_row(
         17,
-        6,
         SurfaceKind::Cylinder,
+        6,
+        0,
     )];
     scan.surfaces.parameters = vec![record(body(true))];
     for classes in [vec![], vec![feature(913)], vec![feature(932), feature(913)]] {
@@ -235,10 +238,11 @@ fn cap_envelope_withholding_requires_unambiguous_cylinder_owner() {
 fn cap_envelope_withholding_blocks_feature_membership_circle_fallback() {
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.rows = vec![feature(932)];
-    scan.surfaces.rows = vec![crate::decode::tests::surface_row(
+    scan.surfaces.rows = vec![crate::test_support::surface_row(
         17,
-        6,
         SurfaceKind::Cylinder,
+        6,
+        0,
     )];
     scan.surfaces.parameters = vec![record(body(true))];
     scan.features

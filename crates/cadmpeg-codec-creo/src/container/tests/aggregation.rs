@@ -36,21 +36,14 @@ fn legacy_nonvisible_surface_rows_are_aggregated() {
     );
 }
 
-fn placement_plane_fixture(surface_id: u32) -> crate::surface::OutlinePlane {
-    crate::surface::OutlinePlane {
-        surface_id,
-        origin: [0.0; 3],
-        normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-        u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
-        offset: usize::try_from(surface_id).expect("small fixture ID"),
-    }
-}
-
 #[test]
 fn placement_outline_planes_add_positional_planes_missing_from_outline() {
     let rows = crate::container::placement_outline_planes(
-        &[placement_plane_fixture(7)],
-        &[placement_plane_fixture(7), placement_plane_fixture(8)],
+        &[crate::test_support::z_outline_plane(7, 0.0, 7)],
+        &[
+            crate::test_support::z_outline_plane(7, 0.0, 7),
+            crate::test_support::z_outline_plane(8, 0.0, 8),
+        ],
     );
     assert_eq!(
         rows.iter().map(|row| row.surface_id).collect::<Vec<_>>(),

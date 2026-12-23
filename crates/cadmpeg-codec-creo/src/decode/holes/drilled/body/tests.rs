@@ -171,31 +171,16 @@ mod boundaries {
 
     use crate::decode::source_carriers::SourceUnitCarriers;
     use crate::surface::SurfaceKind;
+    use crate::test_support::table_entry;
 
     const FEATURE: u32 = 9;
 
     fn row(id: u32, kind: SurfaceKind, feature_id: u32) -> crate::surface::SurfaceRow {
-        crate::surface::SurfaceRow {
-            id,
-            kind,
-            feature_id,
-            reversed: false,
-            boundary_type: crate::surface::BoundaryType::Code00,
-            next_surface: 0,
-            offset: 0,
-        }
+        crate::test_support::surface_row(id, kind, feature_id, 0)
     }
 
     fn edge(id: u32, faces: [u32; 2]) -> crate::curve::CurveTopologyRow {
-        crate::curve::CurveTopologyRow {
-            id,
-            type_byte: 0,
-            feature_id: FEATURE,
-            directions: [1, 1],
-            faces: faces.map(std::num::NonZeroU32::new),
-            next_edges: [id, id],
-            offset: 0,
-        }
+        crate::test_support::curve_topology_row(id, FEATURE, faces)
     }
 
     fn circle(id: u32, height: f64) -> Curve {
@@ -289,20 +274,7 @@ mod boundaries {
     fn table_of(entity_ids: [u32; 4]) -> crate::feature::entity::FeatureEntityTable {
         let entries = entity_ids
             .into_iter()
-            .map(
-                |entity_id| crate::feature::entity::FeatureEntityTableEntry {
-                    payload: crate::feature::entity::entry_payload(
-                        200,
-                        Some(entity_id),
-                        None,
-                        None,
-                    ),
-                    entity_id,
-                    prefixed: false,
-                    offset: 0,
-                    end_offset: 0,
-                },
-            )
+            .map(|entity_id| table_entry(entity_id, 200, Some(entity_id)))
             .collect();
         crate::feature::entity::FeatureEntityTable::new(
             FEATURE,
@@ -331,18 +303,23 @@ mod boundaries {
         assert!((hole.depth - 10.0).abs() < 1e-12);
     }
 
-    #[test]
-    fn cone_circles_that_do_not_agree_give_no_hole() {
-        let (scan, ir) = scene([0.0, 1.0]);
+    #[track_caller]
+    fn assert_no_hole(scan: &crate::container::ContainerScan<'_>, ir: &CadIr) {
         assert!(super::super::drilled_hole_from_boundaries(
-            &scan,
-            &ir,
+            scan,
+            ir,
             &SourceUnitCarriers::default(),
             FEATURE,
             &table(),
         )
         .expect("scan reads")
         .is_none());
+    }
+
+    #[test]
+    fn cone_circles_that_do_not_agree_give_no_hole() {
+        let (scan, ir) = scene([0.0, 1.0]);
+        assert_no_hole(&scan, &ir);
     }
 
     #[test]
@@ -351,30 +328,14 @@ mod boundaries {
         ir.geometry
             .curves
             .retain(|curve| curve.id.as_str() != "creo:visibgeom:curve#24");
-        assert!(super::super::drilled_hole_from_boundaries(
-            &scan,
-            &ir,
-            &SourceUnitCarriers::default(),
-            FEATURE,
-            &table(),
-        )
-        .expect("scan reads")
-        .is_none());
+        assert_no_hole(&scan, &ir);
     }
 
     #[test]
     fn a_table_without_two_cylinders_and_two_cones_gives_no_hole() {
         let (mut scan, ir) = scene([0.0, 0.0]);
         scan.surfaces.rows[4].kind = SurfaceKind::Plane;
-        assert!(super::super::drilled_hole_from_boundaries(
-            &scan,
-            &ir,
-            &SourceUnitCarriers::default(),
-            FEATURE,
-            &table(),
-        )
-        .expect("scan reads")
-        .is_none());
+        assert_no_hole(&scan, &ir);
     }
 
     fn read_hole(

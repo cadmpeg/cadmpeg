@@ -7,6 +7,7 @@ use crate::decode::sweep::extent::{
     generated_rectilinear_plane_extent, ExtrusionCarrierSpan,
 };
 use crate::decode::sweep::planes::{generated_cap_plane_extent, ordered_parallel_cap_extent};
+use crate::test_support::table_entry;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
@@ -84,25 +85,18 @@ fn stored_end_cap_orients_a_unidirectional_carrier() {
 
 #[test]
 fn end_cap_role_accepts_an_owned_nonvisible_start_and_unlinked_side() {
-    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
+    use crate::feature::entity::FeatureEntityTable;
     use crate::surface::{BoundaryType, ExtrusionVariant, SurfaceKind, SurfaceRow};
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-    let entry = |id, class, source| FeatureEntityTableEntry {
-        entity_id: id,
-        payload: entry_payload(class, source, None, None),
-        prefixed: false,
-        offset: 0,
-        end_offset: 0,
-    };
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.entity_tables.push(FeatureEntityTable::new(
         7,
         29,
         vec![
-            entry(31, 204, None),
-            entry(32, 203, None),
-            entry(33, 200, Some(5)),
-            entry(34, 200, None),
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(5)),
+            table_entry(34, 200, None),
         ],
         &std::collections::BTreeSet::from([32, 33, 34]),
         0,
@@ -218,22 +212,13 @@ fn ordered_parallel_caps_define_blind_direction_and_depth() {
 
 #[test]
 fn generated_table_cap_classes_bind_the_ordered_cap_planes() {
-    let entry =
-        |entity_id, class_id, source_entity_id| crate::feature::entity::FeatureEntityTableEntry {
-            payload: crate::feature::entity::entry_payload(class_id, source_entity_id, None, None),
-
-            entity_id,
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
     let table = crate::feature::entity::FeatureEntityTable::new(
         7,
         29,
         vec![
-            entry(31, 204, None),
-            entry(32, 203, None),
-            entry(33, 200, Some(11)),
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(11)),
         ],
         &std::collections::BTreeSet::new(),
         0,
@@ -308,28 +293,21 @@ fn generated_table_cap_classes_bind_the_ordered_cap_planes() {
 
 #[test]
 fn retained_cap_envelopes_define_travel_before_an_unlinked_cylinder() {
-    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
+    use crate::feature::entity::FeatureEntityTable;
     use crate::surface::{
         BoundaryType, PlaneEnvelope, PlaneEnvelopeRecord, SurfaceKind, SurfaceRow,
     };
 
-    let entry = |id, class, source| FeatureEntityTableEntry {
-        entity_id: id,
-        payload: entry_payload(class, source, None, None),
-        prefixed: false,
-        offset: 0,
-        end_offset: 0,
-    };
     let mut scan = crate::test_support::empty_container_scan();
     scan.features.entity_tables.push(
         FeatureEntityTable::new(
             7,
             79,
             vec![
-                entry(31, 204, None),
-                entry(32, 203, None),
-                entry(33, 200, Some(4)),
-                entry(34, 200, None),
+                table_entry(31, 204, None),
+                table_entry(32, 203, None),
+                table_entry(33, 200, Some(4)),
+                table_entry(34, 200, None),
             ],
             &std::collections::BTreeSet::new(),
             0,
@@ -449,12 +427,12 @@ fn retained_cap_envelopes_define_travel_before_an_unlinked_cylinder() {
         7,
         29,
         vec![
-            entry(31, 204, None),
-            entry(32, 203, None),
-            entry(33, 200, Some(4)),
-            entry(35, 200, Some(5)),
-            entry(36, 200, Some(6)),
-            entry(37, 200, Some(7)),
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(4)),
+            table_entry(35, 200, Some(5)),
+            table_entry(36, 200, Some(6)),
+            table_entry(37, 200, Some(7)),
         ],
         &std::collections::BTreeSet::new(),
         0,
@@ -472,10 +450,10 @@ fn retained_cap_envelopes_define_travel_before_an_unlinked_cylinder() {
         7,
         29,
         vec![
-            entry(31, 204, None),
-            entry(32, 203, None),
-            entry(33, 200, Some(4)),
-            entry(38, 200, None),
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(4)),
+            table_entry(38, 200, None),
         ],
         &std::collections::BTreeSet::new(),
         0,

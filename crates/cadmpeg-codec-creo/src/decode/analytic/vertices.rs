@@ -847,16 +847,13 @@ mod tests {
     /// A circle of the given radius centred on the chart origin, whose frame is
     /// the chart frame.
     fn chart_circle(radius: f64) -> PlanarConicEquation {
-        PlanarConicEquation {
-            origin: CHART_ORIGIN,
-            normal: [0.0, 0.0, 1.0],
-            x_axis: CHART_U_AXIS,
-            y_axis: CHART_V_AXIS,
-            quadratic: [1.0 / (radius * radius), 1.0 / (radius * radius)],
-            linear: [0.0, 0.0],
-            constant: -1.0,
-            scale: radius,
-        }
+        planar_conic(
+            CHART_ORIGIN,
+            CHART_U_AXIS,
+            CHART_V_AXIS,
+            [1.0 / (radius * radius), 1.0 / (radius * radius)],
+            radius,
+        )
     }
 
     /// The conic's own equation at a model point. Every conic here has constant
@@ -893,6 +890,36 @@ mod tests {
         .expect("conic parameters")
     }
 
+    /// A chart-plane conic with no linear terms and constant -1.
+    fn planar_conic(
+        origin: [f64; 3],
+        x_axis: [f64; 3],
+        y_axis: [f64; 3],
+        quadratic: [f64; 2],
+        scale: f64,
+    ) -> PlanarConicEquation {
+        PlanarConicEquation {
+            origin,
+            normal: [0.0, 0.0, 1.0],
+            x_axis,
+            y_axis,
+            quadratic,
+            linear: [0.0, 0.0],
+            constant: -1.0,
+            scale,
+        }
+    }
+
+    #[track_caller]
+    fn assert_on_conics(parameters: &[[f64; 2]], conics: &[PlanarConicEquation; 2]) {
+        for &parameter in parameters {
+            let point = chart_point(parameter);
+            for &conic in conics {
+                assert!(conic_value(conic, point).abs() <= EPS_TEST_CONIC_RESIDUAL);
+            }
+        }
+    }
+
     #[test]
     fn numerical_followup_chart_along_a_hyperbola_asymptote_states_no_extra_root() {
         // The chart v axis is the asymptote direction (a, b) of the hyperbola
@@ -900,28 +927,21 @@ mod tests {
         // zero and the restricted conic is linear in v.
         let semi_axis = 100.0;
         let semi_conjugate_axis = 200.0;
-        let hyperbola = PlanarConicEquation {
-            origin: [-800.0, -700.0, 0.0],
-            normal: [0.0, 0.0, 1.0],
-            x_axis: normalize([semi_conjugate_axis, semi_axis, 0.0]).expect("planar unit axis"),
-            y_axis: normalize([-semi_axis, semi_conjugate_axis, 0.0]).expect("planar unit axis"),
-            quadratic: [
+        let hyperbola = planar_conic(
+            [-800.0, -700.0, 0.0],
+            normalize([semi_conjugate_axis, semi_axis, 0.0]).expect("planar unit axis"),
+            normalize([-semi_axis, semi_conjugate_axis, 0.0]).expect("planar unit axis"),
+            [
                 1.0 / (semi_axis * semi_axis),
                 -1.0 / (semi_conjugate_axis * semi_conjugate_axis),
             ],
-            linear: [0.0, 0.0],
-            constant: -1.0,
-            scale: semi_conjugate_axis,
-        };
+            semi_conjugate_axis,
+        );
         let circle = chart_circle(1000.0);
 
         let parameters = stated_parameters(circle, hyperbola);
         assert_eq!(parameters.len(), 2);
-        for parameter in parameters {
-            let point = chart_point(parameter);
-            assert!(conic_value(circle, point).abs() <= EPS_TEST_CONIC_RESIDUAL);
-            assert!(conic_value(hyperbola, point).abs() <= EPS_TEST_CONIC_RESIDUAL);
-        }
+        assert_on_conics(&parameters, &[circle, hyperbola]);
 
         let chart =
             restrict_planar_conic_to_chart(hyperbola, CHART_ORIGIN, CHART_U_AXIS, CHART_V_AXIS);
@@ -938,31 +958,24 @@ mod tests {
         let parameter_on_ellipse: f64 = 2.857_871_476_802_07;
         let x_axis = normalize([heading.cos(), heading.sin(), 0.0]).expect("planar unit axis");
         let y_axis = normalize([-heading.sin(), heading.cos(), 0.0]).expect("planar unit axis");
-        let ellipse = PlanarConicEquation {
-            origin: std::array::from_fn(|coordinate| {
+        let ellipse = planar_conic(
+            std::array::from_fn(|coordinate| {
                 -(semi_major_axis * parameter_on_ellipse.cos()) * x_axis[coordinate]
                     - (semi_minor_axis * parameter_on_ellipse.sin()) * y_axis[coordinate]
             }),
-            normal: [0.0, 0.0, 1.0],
             x_axis,
             y_axis,
-            quadratic: [
+            [
                 1.0 / (semi_major_axis * semi_major_axis),
                 1.0 / (semi_minor_axis * semi_minor_axis),
             ],
-            linear: [0.0, 0.0],
-            constant: -1.0,
-            scale: semi_minor_axis,
-        };
+            semi_minor_axis,
+        );
         let circle = chart_circle(9.629_502_301_664_337e5);
 
         let parameters = stated_parameters(circle, ellipse);
         assert!(!parameters.is_empty());
-        for parameter in parameters {
-            let point = chart_point(parameter);
-            assert!(conic_value(circle, point).abs() <= EPS_TEST_CONIC_RESIDUAL);
-            assert!(conic_value(ellipse, point).abs() <= EPS_TEST_CONIC_RESIDUAL);
-        }
+        assert_on_conics(&parameters, &[circle, ellipse]);
 
         let chart =
             restrict_planar_conic_to_chart(ellipse, CHART_ORIGIN, CHART_U_AXIS, CHART_V_AXIS);
@@ -978,26 +991,19 @@ mod tests {
         // bound and no correction of the refinement reaches that; only a
         // tolerance that grows with the candidate's own magnitude does.
         let heading = std::f64::consts::FRAC_PI_4;
-        let hyperbola = PlanarConicEquation {
-            origin: [200.0, 0.0, 0.0],
-            normal: [0.0, 0.0, 1.0],
-            x_axis: normalize([heading.cos(), heading.sin(), 0.0]).expect("planar unit axis"),
-            y_axis: normalize([-heading.sin(), heading.cos(), 0.0]).expect("planar unit axis"),
-            quadratic: [1.0 / (20.0 * 20.0), -1.0 / (40.0 * 40.0)],
-            linear: [0.0, 0.0],
-            constant: -1.0,
-            scale: 40.0,
-        };
+        let hyperbola = planar_conic(
+            [200.0, 0.0, 0.0],
+            normalize([heading.cos(), heading.sin(), 0.0]).expect("planar unit axis"),
+            normalize([-heading.sin(), heading.cos(), 0.0]).expect("planar unit axis"),
+            [1.0 / (20.0 * 20.0), -1.0 / (40.0 * 40.0)],
+            40.0,
+        );
         let circle = chart_circle(100.0);
 
         let parameters = stated_parameters(circle, hyperbola);
 
         assert_eq!(parameters.len(), 2);
-        for parameter in parameters {
-            let point = chart_point(parameter);
-            assert!(conic_value(circle, point).abs() <= EPS_TEST_CONIC_RESIDUAL);
-            assert!(conic_value(hyperbola, point).abs() <= EPS_TEST_CONIC_RESIDUAL);
-        }
+        assert_on_conics(&parameters, &[circle, hyperbola]);
     }
 
     #[test]
@@ -1007,16 +1013,13 @@ mod tests {
         // coefficient is 3.2e-15 of its largest one, and a rule that reads that
         // ratio against a fixed fraction drops it and states the left branch
         // pair alone.
-        let hyperbola = PlanarConicEquation {
-            origin: [5000.0, 0.0, 0.0],
-            normal: [0.0, 0.0, 1.0],
-            x_axis: CHART_U_AXIS,
-            y_axis: CHART_V_AXIS,
-            quadratic: [1.0 / (20.0 * 20.0), -1.0 / (80.0 * 80.0)],
-            linear: [0.0, 0.0],
-            constant: -1.0,
-            scale: 80.0,
-        };
+        let hyperbola = planar_conic(
+            [5000.0, 0.0, 0.0],
+            CHART_U_AXIS,
+            CHART_V_AXIS,
+            [1.0 / (20.0 * 20.0), -1.0 / (80.0 * 80.0)],
+            80.0,
+        );
         let circle = chart_circle(10000.0);
 
         let parameters = stated_parameters(circle, hyperbola);
@@ -1036,11 +1039,7 @@ mod tests {
                 .count(),
             2
         );
-        for parameter in parameters {
-            let point = chart_point(parameter);
-            assert!(conic_value(circle, point).abs() <= EPS_TEST_CONIC_RESIDUAL);
-            assert!(conic_value(hyperbola, point).abs() <= EPS_TEST_CONIC_RESIDUAL);
-        }
+        assert_on_conics(&parameters, &[circle, hyperbola]);
     }
 
     #[test]
@@ -1061,21 +1060,16 @@ mod tests {
         let semi_minor_axis = SEMI_MAJOR_AXIS * 0.9_f64.sqrt();
         let x_axis = [HEADING.cos(), HEADING.sin(), 0.0];
         let y_axis = [-HEADING.sin(), HEADING.cos(), 0.0];
-        let ellipse = PlanarConicEquation {
-            origin: std::array::from_fn(|coordinate| {
-                (RADIUS - SEMI_MAJOR_AXIS) * x_axis[coordinate]
-            }),
-            normal: [0.0, 0.0, 1.0],
+        let ellipse = planar_conic(
+            std::array::from_fn(|coordinate| (RADIUS - SEMI_MAJOR_AXIS) * x_axis[coordinate]),
             x_axis,
             y_axis,
-            quadratic: [
+            [
                 1.0 / (SEMI_MAJOR_AXIS * SEMI_MAJOR_AXIS),
                 1.0 / (semi_minor_axis * semi_minor_axis),
             ],
-            linear: [0.0, 0.0],
-            constant: -1.0,
-            scale: SEMI_MAJOR_AXIS,
-        };
+            SEMI_MAJOR_AXIS,
+        );
         let circle = chart_circle(RADIUS);
 
         let parameters = stated_parameters(circle, ellipse);

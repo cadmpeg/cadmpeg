@@ -3,12 +3,12 @@ use super::{
     pcurve_edge_endpoint_evidence_with_diagnostics, transfer_analytic_pcurve_carriers,
     ModelSurfaceIndex, TwoChartEndpointSets, TwoChartMapping,
 };
+use crate::test_support::cylinder_geometry;
+use crate::test_support::model_surface;
+use crate::test_support::xy_plane_surface;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-};
-use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::math::Point3;
 
 fn cap_ruling_case() -> (crate::container::ContainerScan<'static>, CadIr) {
     let mut scan = crate::test_support::empty_container_scan();
@@ -23,19 +23,10 @@ fn cap_ruling_case() -> (crate::container::ContainerScan<'static>, CadIr) {
             offset: 20,
         });
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("creo:visibgeom:surface#8".to_owned()).expect("surface identity"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                Point3::new(2.0, 3.0, 4.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                5.0,
-            )
-            .expect("cylinder"),
-        )),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(model_surface(
+        8,
+        cylinder_geometry([2.0, 3.0, 4.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 5.0),
+    ));
     (scan, ir)
 }
 
@@ -154,22 +145,14 @@ fn cap_ruling_rejects_duplicate_curve_identity() {
     });
 }
 
-#[test]
-fn cap_envelope_withholding_blocks_single_chart_pcurve_promotion() {
+/// Curve 9 maps through its one present chart until `withhold` names it.
+#[track_caller]
+fn assert_withholding_blocks_single_chart(
+    withhold: impl FnOnce(&mut crate::container::ContainerScan<'static>),
+) {
     let mut scan = crate::test_support::empty_container_scan();
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("creo:visibgeom:surface#8".to_owned()).expect("surface identity"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("plane chart"),
-        )),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(xy_plane_surface(8));
     let pcurve = crate::curve::TwoChartPcurveSamples {
         curve_id: 9,
         faces: [7, 8],
@@ -184,7 +167,7 @@ fn cap_envelope_withholding_blocks_single_chart_pcurve_promotion() {
                 .expect("ordinary missing chart"),
             Some(TwoChartEndpointSets::Second(_))
         ));
-        scan.surfaces.withheld_cap_curve_ids.insert(9);
+        withhold(&mut scan);
         assert!(matches!(
             map_two_chart_endpoint_sets(ctx, &scan, &surfaces, &pcurve, &carriers)
                 .expect("explicitly withheld chart"),
@@ -216,62 +199,15 @@ fn cap_envelope_withholding_blocks_single_chart_pcurve_promotion() {
 }
 
 #[test]
+fn cap_envelope_withholding_blocks_single_chart_pcurve_promotion() {
+    assert_withholding_blocks_single_chart(|scan| {
+        scan.surfaces.withheld_cap_curve_ids.insert(9);
+    });
+}
+
+#[test]
 fn compact_cone_origin_withholding_blocks_single_chart_pcurve_promotion() {
-    let mut scan = crate::test_support::empty_container_scan();
-    let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("creo:visibgeom:surface#8".to_owned()).expect("surface identity"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .expect("plane chart"),
-        )),
-        source_object: None,
-    });
-    let pcurve = crate::curve::TwoChartPcurveSamples {
-        curve_id: 9,
-        faces: [7, 8],
-        samples: vec![[[0.0, 0.0], [0.0, 0.0]], [[0.0, 1.0], [0.0, 1.0]]],
-        offset: 0,
-    };
-    crate::decode::with_service_context(|ctx| {
-        let surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
-        let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
-        assert!(matches!(
-            mapped_two_chart_endpoint_sets(ctx, &scan, &surfaces, &pcurve, &carriers)
-                .expect("ordinary missing chart"),
-            Some(TwoChartEndpointSets::Second(_))
-        ));
+    assert_withholding_blocks_single_chart(|scan| {
         scan.surfaces.withheld_cone_origin_curve_ids.insert(9);
-        assert!(matches!(
-            map_two_chart_endpoint_sets(ctx, &scan, &surfaces, &pcurve, &carriers)
-                .expect("explicitly withheld chart"),
-            TwoChartMapping::Withheld
-        ));
-        assert!(
-            mapped_two_chart_endpoint_sets(ctx, &scan, &surfaces, &pcurve, &carriers)
-                .expect("withheld endpoint sets")
-                .is_none()
-        );
-        scan.curves.two_chart_pcurves.push(pcurve);
-        let (evidence, _) =
-            pcurve_edge_endpoint_evidence_with_diagnostics(ctx, &scan, &ir, &carriers)
-                .expect("bounded pcurve evidence");
-        assert!(evidence.is_empty());
-        assert!(transfer_analytic_pcurve_carriers(
-            ctx,
-            &scan,
-            &mut ir,
-            &mut cadmpeg_ir::AnnotationBuilder::new(),
-            &mut Vec::new(),
-            &mut crate::decode::source_carriers::SourceUnitCarriers::default()
-        )
-        .expect("withheld carrier")
-        .is_empty());
     });
-    assert!(ir.geometry.curves.is_empty());
-    assert!(ir.geometry.points.is_empty());
 }

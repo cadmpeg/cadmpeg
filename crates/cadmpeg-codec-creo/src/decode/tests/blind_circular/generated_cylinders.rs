@@ -9,6 +9,7 @@ use crate::decode::sweep::extent::{
 use crate::decode::sweep::planes::{
     agreed_generated_cylinder_extent, unique_available_positional_cylinder_frame_records,
 };
+use crate::test_support::table_entry;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
@@ -241,23 +242,16 @@ fn bounded_generated_cylinders_define_a_blind_extrusion() {
             expected
         );
 
-        let entry = |entity_id, class, source| crate::feature::entity::FeatureEntityTableEntry {
-            entity_id,
-            payload: crate::feature::entity::entry_payload(class, source, None, None),
-            prefixed: false,
-            offset: 0,
-            end_offset: 0,
-        };
         scan.features
             .entity_tables
             .push(crate::feature::entity::FeatureEntityTable::new(
                 7,
                 79,
                 vec![
-                    entry(31, 204, None),
-                    entry(32, 203, None),
-                    entry(34, 200, Some(4)),
-                    entry(33, 200, None),
+                    table_entry(31, 204, None),
+                    table_entry(32, 203, None),
+                    table_entry(34, 200, Some(4)),
+                    table_entry(33, 200, None),
                 ],
                 &BTreeSet::new(),
                 0,

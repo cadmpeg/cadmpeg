@@ -676,18 +676,11 @@ mod tests {
         point_id: u32,
         offset: usize,
     ) -> crate::feature::definitions::FeatureSegment {
-        crate::feature::definitions::FeatureSegment {
-            kind: crate::feature::definitions::FeatureSegmentKind::Point(point_id),
-            directions: [None; 3],
-            center_id: None,
-            arc_orientation: None,
-            vertical_horizontal: None,
-            radius_ref: None,
-            radius2_ref: None,
+        crate::test_support::feature_segment(
+            crate::feature::definitions::FeatureSegmentKind::Point(point_id),
             external_id,
-            body: Vec::new(),
             offset,
-        }
+        )
     }
 
     #[test]
