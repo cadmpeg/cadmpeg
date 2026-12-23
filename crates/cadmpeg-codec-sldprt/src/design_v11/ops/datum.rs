@@ -19,6 +19,7 @@ use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeOwner, PickTarget, Picked, Picks, Selection,
 };
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
@@ -133,10 +134,24 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
         }
     }
     if let (DatumElement::Plane(plane), true) =
-        (&element, read.datums.offsets.contains_key(&record.id))
+        (&mut element, read.datums.offsets.contains_key(&record.id))
     {
-        for input in &plane.inputs {
-            if let Some(InputReference::Picks(reference)) = &input.reference {
+        let placed = plane.resolved.clone();
+        for input in &mut plane.inputs {
+            if let Some(InputReference::Picks(reference)) = &mut input.reference {
+                if reference.picks == Picks::Unread {
+                    let distance = match &input.value {
+                        Some(ScalarDimension::Length(Dimension::Literal(length))) => length.get(),
+                        _ => 0.0,
+                    };
+                    let face = read
+                        .plane_reference_face(record)
+                        .filter(|list| solid_admits(&reader, list, placed.as_ref(), distance))
+                        .and_then(|list| reader.named_face(&list));
+                    if let Some(picks) = super::picks::named(std::iter::once(face)) {
+                        reference.picks = picks;
+                    }
+                }
                 if reference.picks == Picks::Unread && !silent {
                     reader.unread("the reference of an offset plane");
                 }
@@ -181,6 +196,52 @@ fn bind_face_owner(element: &mut DatumElement, owner: &FeatureId) {
         }
     }
 }
+
+/// How far the distance between a stored plane and its reference face can lie
+/// from the stated offset, in millimetres.
+const EPS_OFFSET_FACE: f64 = 1.0e-4;
+
+/// Whether the solid lets the face of `list` be the reference of the plane
+/// `placed` at `distance`: the solid holds no face of that list, or one of
+/// them lies in a parallel plane at that distance.
+fn solid_admits(
+    reader: &Reader<'_>,
+    list: &[u32],
+    placed: Option<&PlaneValue>,
+    distance: f64,
+) -> bool {
+    let context = reader.context;
+    let mut held = context
+        .names
+        .identities()
+        .iter()
+        .chain(context.names.wrapped())
+        .filter(|identity| identity.values.as_slice() == list)
+        .filter_map(|identity| {
+            let face = context
+                .faces
+                .iter()
+                .find(|face| face.id == identity.target)?;
+            context.surfaces.iter().find(|row| row.id == face.surface)
+        })
+        .peekable();
+    let Some(placed) = placed.filter(|_| held.peek().is_some()) else {
+        return true;
+    };
+    let normal = *placed.normal.as_raw();
+    held.any(|surface| {
+        let Some(SolvedSurfaceGeometry::Plane(plane)) = surface.geometry.solved() else {
+            return false;
+        };
+        let between = placed.origin.get().vector_from(plane.origin().get());
+        let parallel = plane.frame().axis().as_raw().cross(normal).norm() <= EPS_PARALLEL_FACE;
+        parallel && (between.dot(normal).abs() - distance.abs()).abs() <= EPS_OFFSET_FACE
+    })
+}
+
+/// The sine of the largest angle between a stored plane and the reference
+/// face it is parallel to.
+const EPS_PARALLEL_FACE: f64 = 1.0e-6;
 
 /// The datum that the datums of `read` hold for `record`.
 fn element(record: &records::Feature, read: &Read<'_>) -> Option<DatumElement> {
