@@ -246,6 +246,8 @@ pub(crate) enum CreoLossCode {
     FeatureRecognizedIncomplete,
     /// Chamfers whose setback is the one distance dimension that the model's dimension table states for the feature.
     FeatureChamferDistanceAssumed,
+    /// The stored axis sign of a compact simple hole is read as its drilling direction.
+    FeatureHoleDirectionAssumed,
     /// Shell wall direction follows linked planar surface offsets.
     FeatureShellDirectionInferred,
     /// A shell wall dimension, direction, or removed-face selection is unread.
@@ -463,6 +465,7 @@ impl CreoLossCode {
             Self::FeatureConstructionIncomplete => "feature.construction-incomplete",
             Self::FeatureRecognizedIncomplete => "feature.recognized-incomplete",
             Self::FeatureChamferDistanceAssumed => "feature.chamfer-distance-assumed",
+            Self::FeatureHoleDirectionAssumed => "feature.hole-direction-assumed",
             Self::FeatureShellDirectionInferred => "feature.shell-direction-inferred",
             Self::FeatureShellDefinitionIncomplete => "feature.shell-definition-incomplete",
             Self::FeatureNativeSemantics => "feature.native-semantics",
@@ -621,6 +624,7 @@ impl CreoLossCode {
             | Self::FeatureConstructionIncomplete
             | Self::FeatureRecognizedIncomplete
             | Self::FeatureChamferDistanceAssumed
+            | Self::FeatureHoleDirectionAssumed
             | Self::FeatureShellDirectionInferred
             | Self::FeatureShellDefinitionIncomplete
             | Self::FeatureNativeSemantics
@@ -781,6 +785,7 @@ impl CreoLossCode {
             | Self::FeatureConstructionIncomplete
             | Self::FeatureRecognizedIncomplete
             | Self::FeatureChamferDistanceAssumed
+            | Self::FeatureHoleDirectionAssumed
             | Self::FeatureShellDirectionInferred
             | Self::FeatureShellDefinitionIncomplete
             | Self::FeatureNativeSemantics
@@ -994,6 +999,7 @@ mod tests {
                 "feature.construction-incomplete",
                 "feature.recognized-incomplete",
                 "feature.chamfer-distance-assumed",
+                "feature.hole-direction-assumed",
                 "feature.shell-direction-inferred",
                 "feature.shell-definition-incomplete",
                 "feature.native-semantics",
@@ -1080,6 +1086,14 @@ mod tests {
             assert!(note.provenance.is_none());
         }
     }
+    #[test]
+    fn hole_direction_loss_has_a_stable_code() {
+        assert_eq!(
+            super::CreoLossCode::FeatureHoleDirectionAssumed.code(),
+            "feature.hole-direction-assumed"
+        );
+    }
+
     #[test]
     fn shell_losses_have_stable_codes() {
         assert_eq!(

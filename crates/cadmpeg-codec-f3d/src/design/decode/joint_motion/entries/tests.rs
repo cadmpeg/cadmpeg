@@ -109,6 +109,15 @@ fn a_limited_rotation_and_a_driven_slide_are_both_read() {
         assert_eq!(slide.code.value, 6);
         assert_eq!(slide.word.maximum, None);
         assert_eq!((slide.word.word, slide.word.value), (2, Some(0.6)));
+        let expression = |entry: &crate::design::decode::joint_motion::FreedomEntry| {
+            entry
+                .word
+                .expression
+                .as_ref()
+                .map(|text| text.as_str().to_owned())
+        };
+        assert_eq!(expression(rotation), None);
+        assert_eq!(expression(slide).as_deref(), Some("6 mm"));
         assert!(!rotation.locked.value && !slide.locked.value);
     }
 }

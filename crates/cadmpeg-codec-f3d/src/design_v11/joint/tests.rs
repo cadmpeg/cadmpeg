@@ -617,7 +617,10 @@ fn other_freedom_codes_state_a_native_motion_with_native_lanes() {
             .get(&codec_name("limit_minimum").unwrap()),
         Some(&NativeOption::Real(Dimension::Literal(finite(-1.0))))
     );
-    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(
+        crate::test_support::loss_codes(&losses),
+        [F3dLossCode::AssemblyJointLimitsUnread.kind()]
+    );
 }
 
 #[test]

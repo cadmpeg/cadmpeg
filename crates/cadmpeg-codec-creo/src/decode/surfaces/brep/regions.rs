@@ -192,7 +192,7 @@ fn arcs_cross(first: &CircularArc, second: &CircularArc) -> bool {
     })
 }
 
-fn simple_polygon(polygon: &[[f64; 2]]) -> bool {
+pub(super) fn simple_polygon(polygon: &[[f64; 2]]) -> bool {
     if polygon.len() < 3 || polygon.iter().flatten().any(|value| !value.is_finite()) {
         return false;
     }
@@ -339,11 +339,23 @@ fn outer_region(
                     }
                 }
                 let [lower, upper] = &mut bounds;
-                for ((lower, upper), coordinate) in
-                    lower.iter_mut().zip(upper.iter_mut()).zip(carrier.0)
-                {
-                    *lower = lower.min(coordinate - carrier.1);
-                    *upper = upper.max(coordinate + carrier.1);
+                for point in [first, last] {
+                    for axis in 0..2 {
+                        lower[axis] = lower[axis].min(point[axis]);
+                        upper[axis] = upper[axis].max(point[axis]);
+                    }
+                }
+                for direction in [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]] {
+                    let point = [
+                        carrier.0[0] + carrier.1 * direction[0],
+                        carrier.0[1] + carrier.1 * direction[1],
+                    ];
+                    if arc_contains(&bounded_arc, point) {
+                        for axis in 0..2 {
+                            lower[axis] = lower[axis].min(point[axis]);
+                            upper[axis] = upper[axis].max(point[axis]);
+                        }
+                    }
                 }
                 arcs.push(bounded_arc);
                 edges.push(RegionEdge::Arc(bounded_arc));
