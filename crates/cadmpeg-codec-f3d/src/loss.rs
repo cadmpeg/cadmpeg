@@ -232,7 +232,8 @@ pub(crate) enum F3dLossCode {
     LocalOccurrenceOwnerCycle,
     /// Repeated local instance trees exceed the decode limits.
     LocalOccurrenceExpansionLimit,
-    /// A component feature names no unique expanded occurrence.
+    /// A component feature, or a `Combine` tool of another component than its
+    /// target, names no unique expanded occurrence.
     FeatureOccurrencePathUnresolved,
     /// A sketch collection owner does not bind one component definition.
     SketchOwnerUnresolved,
@@ -904,7 +905,9 @@ pub(crate) enum F3dLossCode {
     /// A body-recipe operand takes an assumed history: the unique one whose BREP
     /// holds every candidate face of the operand, where several histories hold
     /// its state pair; or that of the operands with the same recipe, where no
-    /// one history has the state pair of the scope and the operand.
+    /// one history has the state pair of the scope and the operand. A `Combine`
+    /// tool is assumed to be a body of the history of its target, where the
+    /// component of one of the two is unknown.
     HistoricalBodyRecipeHistoryInferred,
     /// A `Fillet` edge is the best-ranked deleted one of several geometric candidates.
     HistoricalFilletEdgeAmbiguous,
