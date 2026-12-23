@@ -429,7 +429,10 @@
                                       "kind": "generated",
                                       "value": {
                                         "feature": "alibre:step:feature#312",
-                                        "index": 2,
+                                        "generator": {
+                                          "kind": "sketch_entity",
+                                          "value": "alibre:step:sketch-entity#255"
+                                        },
                                         "kind": "face",
                                         "role": {
                                           "kind": "side"
@@ -440,7 +443,10 @@
                                       "kind": "generated",
                                       "value": {
                                         "feature": "alibre:step:feature#312",
-                                        "index": 3,
+                                        "generator": {
+                                          "kind": "sketch_entity",
+                                          "value": "alibre:step:sketch-entity#256"
+                                        },
                                         "kind": "face",
                                         "role": {
                                           "kind": "side"
@@ -642,7 +648,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#312",
-                "index": 4,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#257"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -668,7 +677,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#312",
-                "index": 3,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#256"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -719,7 +731,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#312",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#254"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -770,7 +785,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#312",
-                "index": 2,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#255"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -796,7 +814,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#317",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#259"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -822,7 +843,10 @@
               "kind": "generated",
               "value": {
                 "feature": "alibre:step:feature#315",
-                "index": 1,
+                "generator": {
+                  "kind": "sketch_entity",
+                  "value": "alibre:step:sketch-entity#258"
+                },
                 "kind": "face",
                 "role": {
                   "kind": "side"
@@ -9787,7 +9811,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "ec3413f2552f6166464e83add74230f4a9cb85d3fa640cc12217b58b917a6c7f",
+    "content_digest": "40f382762da28a6a655d93b05e51964c1390eb4332ed444ebeca926261ef4e4c",
     "decode_digest": "b598f9b6fc90607ca5d5fdb669b841371d72853d860a9d2edfefd26d4441eb68",
     "file_digests": {},
     "retained_records": {},

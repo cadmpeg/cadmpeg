@@ -486,6 +486,7 @@ pub(crate) mod operation_pose {
         token: NativeToken,
         scan: &crate::container::ContainerScan<'_>,
         ir: &cadmpeg_ir::CadIr,
+        paths: &[crate::records::component_path::DesignComponentPath],
         losses: &mut Vec<LossNote>,
     ) -> Result<BTreeMap<String, OperationPose>, CodecError> {
         if ctx.container_only() {
@@ -510,15 +511,17 @@ pub(crate) mod operation_pose {
                 "design_component_naming_spaces",
             )
             .collect::<Result<Vec<_>, _>>()?;
-        let roots = crate::design::decode::components::decode_local_components(scan, &spaces)?
-            .into_iter()
+        let components = crate::design::decode::components::decode_local_components(scan, &spaces)?;
+        let roots = components
+            .iter()
             .filter_map(|(stream, components)| {
                 let record = components.root_component?;
                 let entity = components.roots.get(&record)?.root_entity;
-                Some((stream, RootComponent { record, entity }))
+                Some((stream.clone(), RootComponent { record, entity }))
             })
             .collect();
-        bind(ctx, ns, &ir.model, table, &roots, losses)
+        let local_paths = (paths, &components);
+        bind(ctx, ns, &ir.model, table, &roots, local_paths, losses)
     }
 
     /// The component that the root instance of a Design stream places.
@@ -527,13 +530,18 @@ pub(crate) mod operation_pose {
         pub(crate) entity: u64,
     }
 
-    /// The operation table that poses each occurrence record.
+    /// The operation table that poses each occurrence record. `paths` are the
+    /// local component paths of the document, with its component structure.
     pub(crate) fn bind(
         ctx: &DecodeContext<'_>,
         ns: &cadmpeg_ir::NativeNamespace,
         model: &cadmpeg_ir::document::Model,
         mut table: OperationTables,
         roots: &BTreeMap<String, RootComponent>,
+        (paths, components): (
+            &[crate::records::component_path::DesignComponentPath],
+            &BTreeMap<String, crate::design::decode::components::StreamComponents>,
+        ),
         losses: &mut Vec<LossNote>,
     ) -> Result<BTreeMap<String, OperationPose>, CodecError> {
         let mut result = BTreeMap::new();
@@ -561,6 +569,8 @@ pub(crate) mod operation_pose {
                 "design_component_occurrences",
             )
             .collect::<Result<Vec<_>, _>>()?;
+        let superseded =
+            crate::design::components::paths::superseded_paths(paths, &locals, components);
         let mut occ_records = BTreeMap::<&str, (&str, u64)>::new();
         for r in &xrefs {
             if let Some(source) = &r.placement_source {
@@ -686,7 +696,7 @@ pub(crate) mod operation_pose {
                 continue;
             };
             matched.insert((stream.to_owned(), u64::from(r.record_index)));
-            if r.current_pose.is_some() {
+            if crate::design::components::paths::current_pose(&r, &superseded).is_some() {
                 if selection
                     .by_target
                     .contains_key(&(stream.to_owned(), u64::from(r.record_index)))

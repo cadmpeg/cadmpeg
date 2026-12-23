@@ -785,7 +785,16 @@ fn a_superseded_own_path_admits_only_the_table_of_the_present_chain() {
         )]);
         let mut losses = Vec::new();
         let namespace = ir.native.own(token).unwrap();
-        let bound = bind(&ctx, namespace, &ir.model, table, &roots, &mut losses).unwrap();
+        let bound = bind(
+            &ctx,
+            namespace,
+            &ir.model,
+            table,
+            &roots,
+            (&[], &BTreeMap::new()),
+            &mut losses,
+        )
+        .unwrap();
         assert_eq!(bound.contains_key(&records[0].id), applies, "{case}");
         let codes = losses.iter().map(|loss| &loss.code).collect::<Vec<_>>();
         let native = F3dLossCode::OperationPoseNative.kind();
