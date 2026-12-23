@@ -2,9 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -13,13 +11,10 @@ use super::{native_parameter_loop_polygon_service, ordered_native_parameter_face
 
 #[test]
 fn native_parameter_loops_admit_circle_arc_and_line_chord() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
+    let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ));
     let lp = crate::test_support::closed_loop(
         std::num::NonZeroU32::new(5),
@@ -167,13 +162,10 @@ fn native_parameter_loops_admit_circle_arc_and_line_chord() {
 
 #[test]
 fn native_parameter_loops_order_a_circle_arc_segment_with_a_polygon() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
+    let surface = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ));
     let make_loop = |curve_ids: &[u32]| {
         crate::test_support::closed_loop(

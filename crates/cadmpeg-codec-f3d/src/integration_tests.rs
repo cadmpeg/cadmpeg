@@ -44,6 +44,7 @@ mod fusion_combine_tools;
 mod fusion_copy_paste;
 mod fusion_cut_taper;
 mod fusion_cylinder_489;
+mod fusion_double_tags;
 mod fusion_edge_recipe_nodes;
 mod fusion_extrude_distance_sign;
 mod fusion_extrude_face_side;
@@ -659,6 +660,27 @@ fn named_target(plan: &cadmpeg_ir::codec::write::ExportPlan) -> String {
     .to_string()
 }
 
+/// `plan` names `target` and writes `source` back byte for byte.
+#[track_caller]
+fn assert_replays(
+    plan: cadmpeg_ir::codec::write::ExportPlan,
+    target: &str,
+    source: &[u8],
+    case: &str,
+) {
+    assert!(
+        matches!(
+            plan.report().write_path(),
+            cadmpeg_ir::report::export::WritePath::VerbatimReplay { .. }
+        ),
+        "{case}"
+    );
+    assert_eq!(named_target(&plan), target, "{case}");
+    let mut written = Vec::new();
+    plan.write_to(&mut written).unwrap();
+    assert_eq!(written, source, "{case}");
+}
+
 /// The flagship case: `convert in.f3d -o out.f3d` on an archive that is not the
 /// catalog row keeps the archive it was handed, and says so.
 ///
@@ -672,14 +694,7 @@ fn inherit_replays_an_off_catalog_dialect_and_names_it() {
     let result = decode(source.clone());
     let plan = plan(&result, true, TargetRequest::Unnamed).expect("preservation is available");
 
-    assert!(matches!(
-        plan.report().write_path(),
-        cadmpeg_ir::report::export::WritePath::VerbatimReplay { .. }
-    ));
-    assert_eq!(named_target(&plan), "f3d:unknown");
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    assert_eq!(written, source);
+    assert_replays(plan, "f3d:unknown", &source, "off-catalog source");
 }
 
 /// A dialect this codec reads but cannot generate is written as the catalog
@@ -759,14 +774,12 @@ fn a_same_dialect_request_replays_under_both_spellings() {
         TargetRequest::Explicit("3-2-0-0"),
     ] {
         let plan = plan(&result, true, request).expect("the source's own dialect is writable");
-        assert!(matches!(
-            plan.report().write_path(),
-            cadmpeg_ir::report::export::WritePath::VerbatimReplay { .. }
-        ));
-        assert_eq!(named_target(&plan), "f3d:manifest-3-2-0-0");
-        let mut written = Vec::new();
-        plan.write_to(&mut written).unwrap();
-        assert_eq!(written, source, "{request:?}");
+        assert_replays(
+            plan,
+            "f3d:manifest-3-2-0-0",
+            &source,
+            &format!("{request:?}"),
+        );
     }
 }
 

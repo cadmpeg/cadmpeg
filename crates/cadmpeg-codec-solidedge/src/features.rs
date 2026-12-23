@@ -23,6 +23,7 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::construction_features::{EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
@@ -140,7 +141,8 @@ struct Entries {
 pub(crate) struct SectionList {
     last: u32,
     objects: Vec<u32>,
-    /// The section objects that are not items of the feature list.
+    /// The section objects that are not items of the feature list. In a
+    /// predecessor chain, the objects that a listed mirror group stands for.
     apart: Vec<u32>,
     /// The number of entries of the flat-pattern section.
     flat: usize,
@@ -216,7 +218,10 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
             return Navigator::Features {
                 last,
                 listed,
-                sections: SectionList::default(),
+                sections: SectionList {
+                    apart: groups.replaced(cluster, types),
+                    ..SectionList::default()
+                },
                 opaque_tail: false,
             };
         }
@@ -872,24 +877,29 @@ pub(crate) fn function_span(object: &Object<'_>) -> Option<(String, usize)> {
     Some((String::from_utf8(name.to_vec()).ok()?, end))
 }
 
-/// The offset after the one occurrence of `name` in `bytes` that follows its
-/// own `u32` byte count. `name` includes its zero byte. `None` where the bytes
-/// hold no counted occurrence or more than one.
-pub(crate) fn counted_name_end(bytes: &[u8], name: &[u8]) -> Option<usize> {
-    let mut ends = bytes
-        .windows(name.len())
-        .enumerate()
-        .filter_map(|(at, value)| {
-            (value == name
-                && at
-                    .checked_sub(4)
-                    .and_then(|start| View::u32_le_at(bytes, start))
-                    .and_then(|count| usize::try_from(count).ok())
-                    == Some(name.len()))
-            .then_some(at + name.len())
-        });
-    let end = ends.next()?;
-    ends.next().is_none().then_some(end)
+/// Each `CLSID_JMPart` feature of `listed` whose function name `wanted`
+/// admits: its object identifier, that name, the object and the offset after
+/// the name.
+pub(crate) fn part_functions<'c, 'a>(
+    cluster: &'c Cluster<'a>,
+    types: &'c TypeTable,
+    listed: &'c [Listed],
+    wanted: impl Fn(&str) -> bool + 'c,
+) -> impl Iterator<Item = (u32, &'c str, Object<'a>, usize)> + 'c {
+    listed.iter().filter_map(move |entry| {
+        let Kind::Function(Some(function)) = &entry.kind else {
+            return None;
+        };
+        if !wanted(function) {
+            return None;
+        }
+        let object = cluster.object(entry.object)?;
+        if types.class_name(object.form, object.flags) != Some(PART_CLASS) {
+            return None;
+        }
+        let (_, end) = function_span(&object)?;
+        Some((entry.object, function.as_str(), object, end))
+    })
 }
 
 /// The operation family of a function name. The families are the decoder's
@@ -1052,7 +1062,7 @@ fn timeline(
             native_ref: None,
         });
     }
-    let mut folders = Vec::new();
+    let mut folders: Vec<Folder> = Vec::new();
     let mut unnamed_folder = false;
     for entry in listed {
         let Kind::Folder(members) = &entry.kind else {
@@ -1064,7 +1074,7 @@ fn timeline(
             .as_deref()
             .and_then(|members| folder_run(members, &index, name))
         {
-            Some(folder) if folders.iter().any(|stated| crosses(stated, &folder)) => {
+            Some(folder) if folders.iter().any(|stated| stated.crosses(&folder)) => {
                 losses.push(SolidEdgeLossCode::FeatureFolderUnread.note(format!(
                     "folder object {:#x} overlaps an earlier folder without nesting; it is not \
                      stated",
@@ -1158,14 +1168,6 @@ fn item_names(bytes: &[u8], wanted: &BTreeSet<u32>) -> BTreeMap<u32, String> {
         names.remove(&id);
     }
     names
-}
-
-/// Whether two folder runs share a feature and neither holds the other.
-fn crosses(first: &Folder, second: &Folder) -> bool {
-    let overlap = first.first <= second.last && second.first <= first.last;
-    let first_holds = first.first <= second.first && second.last <= first.last;
-    let second_holds = second.first <= first.first && first.last <= second.last;
-    overlap && !first_holds && !second_holds
 }
 
 /// The rollback position after the first `built` listed items: before the next
@@ -1263,7 +1265,25 @@ pub(crate) fn state_current_bodies(ir: &mut CadIr) {
         return;
     };
     let bodies = root.bodies.clone();
+    let embedded = ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|definition| matches!(definition.storage, Storage::Embedded))
+        .flat_map(|definition| &definition.bodies);
+    let unproduced: Vec<_> = root
+        .instance_bodies
+        .iter()
+        .flat_map(|instance| &instance.bodies)
+        .chain(embedded)
+        .cloned()
+        .collect();
     for scope in &mut ir.design.scopes {
+        // No listed feature of the assembly produces the body of an embedded
+        // document.
+        if scope.definition == root.id {
+            scope.unproduced.extend(unproduced.iter().cloned());
+        }
         for current in &mut scope.current {
             current.bodies.clone_from(&bodies);
         }

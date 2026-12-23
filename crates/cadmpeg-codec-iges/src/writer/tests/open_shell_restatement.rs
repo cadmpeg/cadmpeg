@@ -2,10 +2,9 @@
 //! An open shell written for an IGES version that defines none, and an
 //! analytic face written outside a B-rep.
 
-use std::f64::consts::{FRAC_1_SQRT_2, TAU};
-
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+use super::face_coedges;
+use super::pcurve_samples;
+use super::written;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::LoopId;
@@ -15,31 +14,25 @@ use cadmpeg_ir::topology::{BodyKind, FaceLoops, Loop, LoopBoundary, LoopRing, Pc
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
+use cadmpeg_test_support::losses::charged;
 use cadmpeg_test_support::solids::{CYLINDER_HEIGHT, CYLINDER_RADIUS};
+use std::f64::consts::FRAC_1_SQRT_2;
+use std::f64::consts::TAU;
 
 use crate::test_support::decoded_with;
 use crate::test_support::test_closed_cylinder::solid_cylinder;
-use crate::{IgesCodec, IgesVersion};
+use crate::IgesVersion;
 
-fn written(ir: &CadIr, version: IgesVersion) -> (Vec<LossNote>, Vec<u8>) {
-    let plan = IgesCodec
-        .plan(
-            EncodeInput::new(ir, None)
-                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
-        )
-        .expect("the document is written");
-    let losses = plan.report().losses.clone();
-    let mut bytes = Vec::new();
-    plan.write_to(&mut bytes).expect("the file is written");
-    (losses, bytes)
-}
-
-fn charged<'a>(losses: &'a [LossNote], code: &str) -> Vec<&'a str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == code)
-        .map(|loss| loss.message.as_str())
-        .collect()
+/// The losses and bytes of the write of `ir` at `version` with its body
+/// stretched by two along x.
+#[track_caller]
+fn written_stretched(mut ir: CadIr, version: IgesVersion) -> (Vec<LossNote>, Vec<u8>) {
+    ir.geometry.bodies[0].transform = Transform::affine([
+        [2.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ]);
+    written(&ir, version)
 }
 
 fn keyed(id: &str, key: &str) -> bool {
@@ -428,46 +421,7 @@ fn curved_boundary_points(read: &CadIr) -> Vec<Point3> {
             }
         })
         .expect("a face reads back on a solved curved support");
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
-        .expect("an evaluation context");
-    let mut points = Vec::new();
-    for loop_id in face.loops.stated() {
-        let loop_ = geometry
-            .loops
-            .iter()
-            .find(|loop_| loop_.id == *loop_id)
-            .expect("the face loop reads back");
-        for coedge_id in loop_.coedges() {
-            let coedge = geometry
-                .coedges
-                .iter()
-                .find(|coedge| coedge.id == *coedge_id)
-                .expect("the loop coedge reads back");
-            for pcurve_use in &coedge.pcurves {
-                let pcurve = geometry
-                    .pcurves
-                    .iter()
-                    .find(|pcurve| pcurve.id == pcurve_use.pcurve)
-                    .expect("the parameter curve reads back");
-                let [start, end] = pcurve
-                    .parameter_range()
-                    .expect("a bounded parameter curve")
-                    .get();
-                for step in 0..=8 {
-                    let parameter = (f64::from(step) / 8.0).mul_add(end - start, start);
-                    let uv = cadmpeg_ir::eval::decode::pcurve_uv(&ctx, &pcurve.geometry, parameter)
-                        .expect("a parameter point")
-                        .get();
-                    points.push(
-                        cadmpeg_ir::eval::decode::surface_point_solved(&ctx, surface, uv.u, uv.v)
-                            .expect("a point on the support")
-                            .get(),
-                    );
-                }
-            }
-        }
-    }
+    let points = pcurve_samples(read, surface, &face_coedges(read, face), 8).0;
     assert!(
         !points.is_empty(),
         "the curved face boundary carries parameter curves"
@@ -527,13 +481,7 @@ fn a_cylinder_face_without_parameter_curves_writes_computed_ones() {
 
 #[test]
 fn a_cylinder_under_a_non_uniform_scale_writes_an_elliptic_rational_support() {
-    let mut ir = open_cylinder(isoparametric_side());
-    ir.geometry.bodies[0].transform = Transform::affine([
-        [2.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ]);
-    let (losses, bytes) = written(&ir, IgesVersion::V5_1);
+    let (losses, bytes) = written_stretched(open_cylinder(isoparametric_side()), IgesVersion::V5_1);
     assert!(
         charged(&losses, "iges/writer.face-omitted").is_empty(),
         "{losses:#?}"
@@ -553,13 +501,7 @@ fn a_cylinder_under_a_non_uniform_scale_writes_an_elliptic_rational_support() {
 
 #[test]
 fn a_solid_cylinder_under_a_non_uniform_scale_writes_an_elliptic_rational_support() {
-    let mut ir = solid_cylinder();
-    ir.geometry.bodies[0].transform = Transform::affine([
-        [2.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ]);
-    let (losses, bytes) = written(&ir, IgesVersion::V5_3);
+    let (losses, bytes) = written_stretched(solid_cylinder(), IgesVersion::V5_3);
     assert!(
         charged(&losses, "iges/writer.body-omitted").is_empty(),
         "{losses:#?}"
@@ -628,13 +570,7 @@ fn seamless_cylinder() -> CadIr {
 
 #[test]
 fn a_seamless_cylinder_band_under_a_non_uniform_scale_writes_its_full_turn_face() {
-    let mut ir = seamless_cylinder();
-    ir.geometry.bodies[0].transform = Transform::affine([
-        [2.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ]);
-    let (losses, bytes) = written(&ir, IgesVersion::V5_3);
+    let (losses, bytes) = written_stretched(seamless_cylinder(), IgesVersion::V5_3);
     for code in [
         "iges/writer.body-omitted",
         "iges/writer.face-omitted",

@@ -12,17 +12,9 @@ fn text_field(text: &str) -> Vec<u8> {
 
 /// A wide discriminator-6 owned dimension parameter with the given comment.
 fn wide_owned(comment: &str) -> Vec<u8> {
-    let mut frame = parameter_record(
-        Some(0xee),
-        "40.00 mm",
-        "Linear Dimension-2",
-        Some("mm"),
-        "d1",
-        4.0,
-    );
-    frame[22..30].copy_from_slice(&6u64.to_le_bytes());
+    let mut frame = owned_dimension_record();
     frame[31..35].copy_from_slice(&3u32.to_le_bytes());
-    frame.splice(22..22, [0; 4]);
+    widen_discriminator(&mut frame, 6);
     let expression_end = 50 + 4 + 2 * "40.00 mm".len();
     frame.splice(expression_end..expression_end, [0; 2]);
     frame.splice(31..35, text_field(comment));
@@ -32,8 +24,7 @@ fn wide_owned(comment: &str) -> Vec<u8> {
 /// A wide discriminator-6 document parameter with the given comment.
 fn wide_document(comment: &str) -> Vec<u8> {
     let mut frame = parameter_record(None, "12 mm", "User Parameter", Some("mm"), "uf", 1.2);
-    frame[22..30].copy_from_slice(&6u64.to_le_bytes());
-    frame.splice(22..22, [0; 4]);
+    widen_discriminator(&mut frame, 6);
     let expression_end = 40 + 4 + 2 * "12 mm".len();
     frame.splice(expression_end..expression_end, [0; 2]);
     frame.splice(31..35, text_field(comment));

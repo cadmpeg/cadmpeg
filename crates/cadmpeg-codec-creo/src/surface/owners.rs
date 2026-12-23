@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Owners named by `srf_array` rows through `topol_ref_data`.
 
+use crate::psb::exactly_one_match;
 use crate::psb::token;
 
 use super::SurfaceRow;
@@ -233,13 +234,6 @@ fn owner(list_id: Option<u32>, list_type: u8) -> Option<SurfaceOwner> {
         (Some(id), LIST_TYPE_QUILT) => Some(SurfaceOwner::Quilt(id)),
         _ => None,
     }
-}
-
-fn exactly_one_match(region: &[u8], needle: &[u8]) -> Option<usize> {
-    let first = cadmpeg_core::bytes::find(region, needle)?;
-    cadmpeg_core::bytes::find_from(region, needle, first + 1)
-        .is_none()
-        .then_some(first)
 }
 
 #[cfg(test)]

@@ -51,12 +51,7 @@ pub(super) fn plain_circle(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
     compact_int(bytes, &mut at)?;
     let mut view = View::over_retained(bytes.get(at..)?);
     let center = [view.f64_le()?, view.f64_le()?];
-    let radius = PositiveReal::new(view.f64_le()?)?.get();
-    let range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
-    if view.u8()? != 1 || !view.f64_le()?.is_finite() || !view.is_empty() {
-        return None;
-    }
-    fit_circle(center, radius, range.endpoints())
+    circle_trailer(view, center)
 }
 
 pub(super) fn owned_circle(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
@@ -69,15 +64,17 @@ pub(super) fn owned_circle(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
         0x0d => true,
         _ => false,
     };
-    let decode = |mut view: View<'_>| {
-        let radius = PositiveReal::new(view.f64_le()?)?.get();
-        let range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
-        if view.u8()? != 1 || !view.f64_le()?.is_finite() || !view.is_empty() {
-            return None;
-        }
-        fit_circle(center, radius, range.endpoints())
-    };
-    marked.then(|| decode(view)).flatten()
+    marked.then(|| circle_trailer(view, center)).flatten()
+}
+
+/// The radius, angular range and closing fields that end a circle trim.
+fn circle_trailer(mut view: View<'_>, center: [f64; 2]) -> Option<(PcurveGeometry, [f64; 2])> {
+    let radius = PositiveReal::new(view.f64_le()?)?.get();
+    let range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
+    if view.u8()? != 1 || !view.f64_le()?.is_finite() || !view.is_empty() {
+        return None;
+    }
+    fit_circle(center, radius, range.endpoints())
 }
 
 fn fit_circle([u, v]: [f64; 2], r: f64, range: [f64; 2]) -> Option<(PcurveGeometry, [f64; 2])> {

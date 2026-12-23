@@ -383,6 +383,17 @@ pub enum EntityDefinition<S: SketchSpace> {
     },
 }
 
+impl<S: SketchSpace> EntityDefinition<S> {
+    /// A free entity's own curve, or a defined one's solved cache.
+    #[must_use]
+    pub fn solved_curve(&self) -> Option<&S::Curve> {
+        match self {
+            Self::Free(curve) => Some(curve),
+            Self::Defined { solved, .. } => solved.as_ref(),
+        }
+    }
+}
+
 /// The defining form of a `Defined` entity.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

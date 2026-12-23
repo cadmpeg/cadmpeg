@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, StoredOrigin};
-use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::SldprtLossCode;
@@ -47,13 +46,10 @@ fn surface_import_assumed(class: Option<&str>, kind: &str) -> bool {
 }
 
 fn stated_import(features: &mut [Feature], record: &str, losses: &mut Vec<LossNote>) -> bool {
-    let mut matching = features
-        .iter_mut()
-        .filter(|feature| feature.native_ref.as_ref().map(Identity::as_str) == Some(record));
-    let Some(feature) = matching.next() else {
+    let Some(feature) = super::sole_feature_of_record(features, record) else {
         return false;
     };
-    if matching.next().is_some() || !state(&mut feature.definition.operation) {
+    if !state(&mut feature.definition.operation) {
         return false;
     }
     losses.push(SldprtLossCode::FeatureImportedOptionsUnread.note(format!(
@@ -64,22 +60,7 @@ fn stated_import(features: &mut [Feature], record: &str, losses: &mut Vec<LossNo
 }
 
 fn state(operation: &mut FeatureOperation) -> bool {
-    let FeatureOperation::Native {
-        native_options,
-        source_settings,
-        ..
-    } = operation
-    else {
-        return false;
-    };
-    *operation = FeatureOperation::Stored {
-        bodies: None,
-        tessellations: Vec::new(),
-        origin: StoredOrigin::Imported {},
-        native_options: std::mem::take(native_options),
-        source_settings: std::mem::take(source_settings),
-    };
-    true
+    super::keep_stored(operation, || StoredOrigin::Imported {})
 }
 
 #[cfg(test)]

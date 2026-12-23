@@ -13,17 +13,13 @@ use super::assert_valid;
 use crate::records::sketch_links::{SketchCurveLink, SketchLinkSense};
 use crate::test_support::assert_written_with_loss;
 use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
+use crate::test_support::round_trip::into_source_less;
 
 const OMITTED: &str = "export/native.records-omitted";
 
 /// The messages of the `export:native.records-omitted` losses of `report`.
 fn omitted(report: &ExportReport) -> Vec<&str> {
-    report
-        .losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == OMITTED)
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged(&report.losses, OMITTED)
 }
 
 /// `report` drops no native record set whole: no Design stream and no
@@ -1017,14 +1013,7 @@ fn several_asm_histories_are_dropped_and_the_design_stream_is_written() {
         &cadmpeg_ir::codec::DecodeOptions::default(),
     )
     .expect("the history fixture decodes");
-    let (mut ir, _, _) = decoded.into_parts();
-    ir.source = None;
-    ir.set_native_unknowns(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        "f3d",
-        &[],
-    )
-    .expect("the unknown records clear");
+    let mut ir = into_source_less(decoded);
     let first = f3d_native(&ir).asm_histories[0].id.clone();
     let second = "f3d:generated:asm-history#1".to_owned();
     f3d_native_mut(&mut ir).asm_histories.push(AsmHistory::new(

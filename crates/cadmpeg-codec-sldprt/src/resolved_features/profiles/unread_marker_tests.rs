@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::history::bare_lane;
+use crate::test_support::records::input_name;
+use crate::test_support::sketch_records::unstated_marker;
 use std::collections::BTreeMap;
 
 use crate::design_read::nodes::{Node, Role};
@@ -23,7 +26,7 @@ use crate::resolved_features::sketch_lists::{
     ARC_POINTS_DO_NOT_DEFINE_CIRCLE, CURVE_RECORD_NOT_LISTED,
 };
 use crate::test_support::sketch_records::{
-    framed_line_sketch, framed_line_sketch_with_states, sketch_record_head,
+    framed_line_sketch, framed_line_sketch_with_states, marker_payload, sketch_record_head,
 };
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 
@@ -43,12 +46,7 @@ fn marker_at(
     kind: SketchInputKind,
     coordinates_m: Option<[f64; 2]>,
 ) -> SketchInputEntity {
-    let mut marker = SketchInputEntity::new(id, "lane", ordinal, offset, kind);
-    marker.feature_ref = Some("feature-native".into());
-    marker.state_value = None;
-    marker.coordinates_m = coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
-    marker.links = None;
-    marker
+    unstated_marker(id, "feature-native", ordinal, offset, kind, coordinates_m)
 }
 
 fn native_kind(entity: &SketchEntity) -> Option<&str> {
@@ -103,20 +101,9 @@ fn charged_projection(
 /// A lane `id` that holds `payload` and `markers`.
 fn test_lane(id: &str, markers: Vec<SketchInputEntity>, payload: Vec<u8>) -> FeatureInputLane {
     FeatureInputLane {
-        id: id.into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: markers,
+        ..bare_lane(id)
     }
 }
 
@@ -290,10 +277,7 @@ fn each_placeholder_takes_its_marker_role_and_resolved_geometry_is_untouched() {
 /// (the direct-center layout), coordinates in metres.
 pub(super) fn inline_arc_record(center: [f64; 2], start: [f64; 2], end: [f64; 2]) -> Vec<u8> {
     let prefix = super::super::LEGACY_EXTENDED_SKETCH_MARKER;
-    let mut payload = vec![0; 138 + prefix.len()];
-    payload[..prefix.len()].copy_from_slice(prefix);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf]);
+    let mut payload = marker_payload(prefix, 138 + prefix.len());
     payload[17..21].copy_from_slice(&2u32.to_le_bytes());
     payload[23..29].copy_from_slice(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00]);
     payload[31..39].copy_from_slice(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00]);
@@ -429,6 +413,25 @@ fn a_placeholder_with_held_record_geometry_charges_the_losses_held_with_it() {
     );
 }
 
+/// The held record geometry `geometry` with no centre and no note.
+fn held_line(
+    geometry: SketchGeometry,
+    construction: bool,
+    outside_profile: bool,
+) -> HeldListedEntity {
+    HeldListedEntity::new(
+        ListedEntity {
+            geometry,
+            endpoints: None,
+            center: None,
+            construction: Some(construction),
+            outside_profile,
+        },
+        |_| None,
+        Vec::new(),
+    )
+}
+
 /// A placeholder whose marker has held `sgSketch` record geometry in its
 /// sketch takes that geometry and the record's construction mark and charges
 /// no loss; the same marker in another sketch keeps its role and its loss.
@@ -445,17 +448,7 @@ fn a_placeholder_with_held_record_geometry_takes_it_without_a_loss() {
     let mut held = HeldMarkerGeometry::default();
     held.listed.insert(
         (read.sketch.clone(), "marker-read".to_owned()),
-        HeldListedEntity::new(
-            ListedEntity {
-                geometry: line.clone(),
-                endpoints: None,
-                center: None,
-                construction: Some(true),
-                outside_profile: false,
-            },
-            |_| None,
-            Vec::new(),
-        ),
+        held_line(line.clone(), true, false),
     );
     let mut entities = vec![read, other_sketch];
     let mut losses = Vec::new();
@@ -483,17 +476,7 @@ fn a_placeholder_with_held_state_zero_record_geometry_is_outside_the_profile() {
     let mut held = HeldMarkerGeometry::default();
     held.listed.insert(
         (read.sketch.clone(), "marker-read".to_owned()),
-        HeldListedEntity::new(
-            ListedEntity {
-                geometry: line,
-                endpoints: None,
-                center: None,
-                construction: Some(false),
-                outside_profile: true,
-            },
-            |_| None,
-            Vec::new(),
-        ),
+        held_line(line, false, true),
     );
     let mut entities = vec![read];
     let finalized = finalize_unread_marker_entities(&mut entities, held, &mut Vec::new());
@@ -1502,22 +1485,15 @@ fn a_sketch_without_entity_markers_keeps_the_curve_its_record_reads() {
         .all(|loss| loss.code != SldprtLossCode::SketchCurveRecordUnread.kind()));
 }
 
-/// The guard of a feature object whose markers give no entity: where the
-/// feature's markers stand in another lane, the lane without them binds the
-/// feature to no sketch of records alone, and the lane with them reads its
-/// markers.
-#[test]
-fn a_lane_without_the_features_markers_binds_no_sketch_of_records() {
+/// Projects the spline records lane `lane-a`, which holds `record_markers` and
+/// names the feature, beside the lane `lane-b` whose markers read a framed
+/// line. Asserts that no sketch comes from `lane-a` and that `lane-b` gives the
+/// line.
+#[track_caller]
+fn assert_records_lane_binds_no_sketch(record_markers: Vec<SketchInputEntity>) {
     let (spline_payload, _, _) = framed_spline_sketch();
-    let mut records_lane = test_lane("lane-a", Vec::new(), spline_payload);
-    records_lane.names = vec![crate::records::FeatureInputName {
-        id: "name".into(),
-        parent: "lane-a".into(),
-        ordinal: 0,
-        offset: 0,
-        object_id: None,
-        value: "generated-profile".into(),
-    }];
+    let mut records_lane = test_lane("lane-a", record_markers, spline_payload);
+    records_lane.names = vec![input_name("name", "lane-a", 0, "generated-profile")];
     let points = [[0.0, 0.0], [0.01, 0.0]];
     let (payload, point_offsets, line_offsets) = framed_line_sketch(&points, &[(0, 1, 4)]);
     let mut markers = point_offsets
@@ -1558,11 +1534,19 @@ fn a_lane_without_the_features_markers_binds_no_sketch_of_records() {
     }));
 }
 
+/// The guard of a feature object whose markers give no entity: where the
+/// feature's markers stand in another lane, the lane without them binds the
+/// feature to no sketch of records alone, and the lane with them reads its
+/// markers.
+#[test]
+fn a_lane_without_the_features_markers_binds_no_sketch_of_records() {
+    assert_records_lane_binds_no_sketch(Vec::new());
+}
+
 /// A relation marker in the lane without the feature's geometry markers does
 /// not bind a sketch of records. The geometry markers in the other lane do.
 #[test]
 fn a_relation_marker_does_not_bind_a_sketch_of_records_beside_geometry() {
-    let (spline_payload, _, _) = framed_spline_sketch();
     let relation = marker_at(
         "relation",
         0,
@@ -1570,51 +1554,5 @@ fn a_relation_marker_does_not_bind_a_sketch_of_records_beside_geometry() {
         SketchInputKind::Relation(SketchRelationKind::Vertical),
         None,
     );
-    let mut records_lane = test_lane("lane-a", vec![relation], spline_payload);
-    records_lane.names = vec![crate::records::FeatureInputName {
-        id: "name".into(),
-        parent: "lane-a".into(),
-        ordinal: 0,
-        offset: 0,
-        object_id: None,
-        value: "generated-profile".into(),
-    }];
-    let points = [[0.0, 0.0], [0.01, 0.0]];
-    let (payload, point_offsets, line_offsets) = framed_line_sketch(&points, &[(0, 1, 4)]);
-    let mut markers = point_offsets
-        .iter()
-        .zip(points)
-        .enumerate()
-        .map(|(index, (&offset, coordinates))| {
-            marker_at(
-                &format!("synthetic:test:id#point-{index}"),
-                u32::try_from(index).unwrap(),
-                offset,
-                SketchInputKind::Point,
-                Some(coordinates),
-            )
-        })
-        .collect::<Vec<_>>();
-    markers.push(marker_at(
-        "synthetic:test:id#line",
-        2,
-        line_offsets[0],
-        SketchInputKind::LineOrCircle,
-        None,
-    ));
-    let marker_lane = test_lane("lane-b", markers, payload);
-    let (sketches, entities, _) = lanes_projection(&[records_lane, marker_lane], &mut Vec::new());
-    assert!(
-        sketches
-            .iter()
-            .all(|sketch| !sketch.id.as_str().contains("lane-a")),
-        "{sketches:?}"
-    );
-    assert!(entities.iter().any(|entity| {
-        entity.native_ref.as_deref() == Some("synthetic:test:id#line")
-            && matches!(
-                entity.geometry.definition(),
-                SketchGeometryDefinition::Line { .. }
-            )
-    }));
+    assert_records_lane_binds_no_sketch(vec![relation]);
 }

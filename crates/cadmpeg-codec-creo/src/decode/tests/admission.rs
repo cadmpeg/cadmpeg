@@ -4,6 +4,7 @@
 //! No external CAD file is used; every fixture is a hand-built PSB byte image
 //! exercising the `#UGC:2` framing, the `#\n#<name>\n` section-boundary rule, the
 //! persistence-layout signals, and the `srf_array`/`crv_array` count headers.
+use crate::test_support::visible_surface;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use crate::test_support::allfeatur_row;
@@ -289,11 +290,7 @@ fn decode_expands_and_retains_compressed_jpeg_thumbnail() {
 fn decode_projects_orphan_geometry_generator_as_stored_geometry() {
     let mut payload = visibgeom_payload(1, 0);
     payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
-    let data = build_prt("c", &[("VisibGeom", payload)]);
-
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_section("VisibGeom", payload);
     let feature = design::feature(result.ir(), 4);
 
     assert_eq!(design::native_kind(feature), "creo:stored_geometry");
@@ -311,13 +308,7 @@ fn decode_projects_orphan_geometry_generator_as_stored_geometry() {
         ),
         0
     );
-    let surface = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
-        .expect("retained unresolved surface carrier");
+    let surface = visible_surface(&result.ir().geometry.surfaces, 7);
     assert!(matches!(
         surface.geometry,
         cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
@@ -532,11 +523,7 @@ fn decode_retains_mdlstatus_states_and_projects_only_agreement() {
     assert_eq!(scan.features.operations[3].kind.as_str(), "Draft");
     assert_eq!(scan.features.operations[4].kind.as_str(), "Surface");
 
-    let result = EditableDecodeResult::from(
-        CreoCodec
-            .decode(&mut Cursor::new(data), &DecodeOptions::default())
-            .expect("decode"),
-    );
+    let result = EditableDecodeResult::from(crate::test_support::decode_prt(&data));
     let states =
         &result.ir().native.namespace_any("creo").unwrap().arenas()["feature_operation_states"];
     assert_eq!(states.len(), 7);
@@ -600,19 +587,13 @@ fn disagreeing_operation_states_do_not_fall_back_to_schema_operations() {
             ("AllFeatur", allfeatur_row(4, [0xeb, 0x04], 913, &[])),
         ],
     );
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_prt(&data);
     assert!(design::find_feature(result.ir(), 4).is_none());
 }
 
 #[test]
 fn decode_preserves_stored_feature_identifier_keyword() {
-    let data = build_prt("c", &[("MdlStatus", b"Surface ID 45\0".to_vec())]);
-
-    let result = CreoCodec
-        .decode(&mut Cursor::new(data), &DecodeOptions::default())
-        .expect("decode");
+    let result = crate::test_support::decode_section("MdlStatus", b"Surface ID 45\0".to_vec());
     let feature = design::feature(result.ir(), 45);
 
     assert_eq!(feature.name.as_deref(), Some("Surface ID 45"));

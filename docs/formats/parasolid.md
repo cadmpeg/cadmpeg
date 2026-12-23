@@ -1485,7 +1485,11 @@ centre. The natural normal points away from the ball centre, and the FACE
 sense is stated against that normal. A spine that is a chart (§6.3) of the
 centre locus approximates the locus. The exact centre at a chart point is the
 point of the chart's normal plane at the ball radius from both supports.
-Where the two contacts are one point, the section is that point. A SWEPT_SURF
+Where the two contacts are one point, the section is that point. A chart can
+end at such a point, where the supports touch. Within the rounding of the
+supports, the centres solved just before it leave the locus sideways. The
+centres then run from the last chart stretch to the stored end in one piece,
+along which the ball touches both supports at its radius. A SWEPT_SURF
 or SPUN_SURF support states its extent through the FACE that it carries. A
 SWEPT_SURF support that no FACE carries is bounded along its ruling by the
 vertices and edge points of the blend FACE, one ball diameter past each end of
@@ -1493,8 +1497,12 @@ them, and its profile and direction state it without a FACE. A support
 construction of another kind that no FACE carries states no ruling extent, and
 the blend then has no solved surface.
 
-A solved cache of the blend surface is fitted to these sections. Where a
-station beyond the FACE's vertex span has no support foot, ball centre, or
+A solved cache of the blend surface is fitted to these sections. Several
+FACEs can lie on one BLEND_SURF, for example the two images of a mirrored
+feature. They have one cache, so its span covers the vertices of all of them,
+and each test below against FACE vertices applies to all of them. A cache that
+spans one of these FACEs can lie far from another. Where a
+station beyond that vertex span has no support foot, ball centre, or
 radius contact, the fit uses the vertex span without an added margin. The cache
 runs along the spine in `u`, which is the spine parameter `t`, and across
 each section in `v`, from the contact on the first serialized support at

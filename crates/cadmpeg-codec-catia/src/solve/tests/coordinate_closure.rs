@@ -34,15 +34,21 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+#[track_caller]
+fn propagated_port_points(
+    ports: &[[u32; 2]],
+    pairs: &[Option<[usize; 2]>],
+) -> Option<Vec<Option<[usize; 2]>>> {
+    crate::test_support::with_service_context(|ctx| propagate_edge_port_points(ctx, ports, pairs))
+        .expect("propagate edge port points")
+}
+
 #[test]
 fn endpoint_ports_propagate_resolved_pairs_to_unresolved_edges() {
     let ports = [[10, 11], [11, 12], [12, 13], [13, 10]];
     let pairs = [Some([0, 1]), Some([1, 2]), None, Some([3, 0])];
     assert_eq!(
-        crate::test_support::with_service_context(|ctx| propagate_edge_port_points(
-            ctx, &ports, &pairs
-        ))
-        .expect("propagate edge port points"),
+        propagated_port_points(&ports, &pairs),
         Some(vec![Some([0, 1]), Some([1, 2]), Some([2, 3]), Some([3, 0]),])
     );
 }
@@ -158,32 +164,14 @@ fn partial_endpoint_ports_propagate_known_components_only() {
 #[test]
 fn endpoint_port_propagation_requires_a_point_bijection() {
     assert_eq!(
-        crate::test_support::with_service_context(|ctx| propagate_edge_port_points(
-            ctx,
-            &[[10, 11]],
-            &[Some([0, 1])]
-        ))
-        .expect("propagate edge port points"),
+        propagated_port_points(&[[10, 11]], &[Some([0, 1])]),
         Some(vec![Some([0, 1])])
     );
     assert_eq!(
-        crate::test_support::with_service_context(|ctx| propagate_edge_port_points(
-            ctx,
-            &[[10, 11], [10, 12]],
-            &[Some([0, 1]), Some([0, 1])]
-        ))
-        .expect("propagate edge port points"),
+        propagated_port_points(&[[10, 11], [10, 12]], &[Some([0, 1]), Some([0, 1])]),
         None
     );
-    assert_eq!(
-        crate::test_support::with_service_context(|ctx| propagate_edge_port_points(
-            ctx,
-            &[[10, 11]],
-            &[Some([0, 0])]
-        ))
-        .expect("propagate edge port points"),
-        None
-    );
+    assert_eq!(propagated_port_points(&[[10, 11]], &[Some([0, 0])]), None);
 }
 
 #[test]
@@ -192,10 +180,7 @@ fn endpoint_port_propagation_closes_equal_port_edges() {
     let pairs = [Some([0, 1]), Some([1, 2]), None];
 
     assert_eq!(
-        crate::test_support::with_service_context(|ctx| propagate_edge_port_points(
-            ctx, &ports, &pairs
-        ))
-        .expect("propagate edge port points"),
+        propagated_port_points(&ports, &pairs),
         Some(vec![Some([0, 1]), Some([1, 2]), Some([0, 0])])
     );
 }

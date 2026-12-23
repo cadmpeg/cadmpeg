@@ -1,20 +1,11 @@
-use std::collections::HashMap;
+use crate::test_support::carchive::declaration;
+use crate::test_support::carchive::read_with;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-use crate::carchive::reader::{Ptr, Reader, Res, Stop};
+use crate::carchive::reader::{Ptr, Res, Stop};
 use crate::carchive::rules::feature::M12345;
 
 /// The version of the file the object is read in: a unit component writes 20 bytes after its `ff` bytes.
 const VERSION: u32 = 16000;
-
-/// A class declaration of `name`.
-fn declaration(name: &str) -> Vec<u8> {
-    let mut bytes = vec![0xff, 0xff, 0x01, 0x00];
-    bytes.extend(u16::try_from(name.len()).expect("length").to_le_bytes());
-    bytes.extend(name.as_bytes());
-    bytes
-}
 
 /// A `moCompReferenceCurve_c` with feature number `feature`: its unit component, a handle block, f64 `1`, `flag`,
 /// `body` and the eight `ff` bytes and six zero bytes that end it.
@@ -47,12 +38,10 @@ fn ending() -> Vec<u8> {
 
 /// The result of reading the object at the start of `bytes` and the offset the read ended at.
 fn read(bytes: &[u8]) -> (Res<Ptr>, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(VERSION));
-    let result = reader.ptr(None);
-    (result, reader.p)
+    read_with(bytes, Some(VERSION), |reader| {
+        let result = reader.ptr(None);
+        (result, reader.p)
+    })
 }
 
 #[test]

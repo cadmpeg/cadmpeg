@@ -7,6 +7,7 @@ use crate::resolved_features::markers::compact_legacy_142_profile_curve_coordina
 use crate::resolved_features::markers::inline_arc_coordinates;
 use crate::resolved_features::markers::marker_coordinates;
 use crate::resolved_features::markers::sketch_input_entities;
+use crate::test_support::sketch_records::marker_payload;
 
 fn compact_legacy_142_profile_curve_payload(
     tag: [u8; 2],
@@ -14,10 +15,7 @@ fn compact_legacy_142_profile_curve_payload(
     start: [f64; 2],
     end: [f64; 2],
 ) -> Vec<u8> {
-    let mut payload = vec![0; 142 + LEGACY_SKETCH_MARKER.len()];
-    payload[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
-    payload[5..13].fill(0xff);
-    payload[13..17].copy_from_slice(&(-1.0f32).to_le_bytes());
+    let mut payload = marker_payload(LEGACY_SKETCH_MARKER, 142 + LEGACY_SKETCH_MARKER.len());
     payload[17..21].copy_from_slice(&2u32.to_le_bytes());
     payload[23..27].copy_from_slice(&[0x04, 0x00, 0x02, 0x00]);
     payload[27..29].copy_from_slice(&1u16.to_le_bytes());

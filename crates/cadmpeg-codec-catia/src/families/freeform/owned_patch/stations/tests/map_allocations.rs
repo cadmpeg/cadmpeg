@@ -1,21 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::*;
+use crate::test_support::test_b2::b2_frame;
 use crate::wire::records::consolidated_records;
 
 #[test]
 fn owned_class24_map_preserves_target_and_source_domains() {
-    let frame = |class: u8, payload: &[u8]| {
-        let mut bytes = vec![
-            0xb2,
-            3,
-            class,
-            u8::try_from(payload.len()).expect("bounded payload"),
-            5,
-        ];
-        bytes.extend_from_slice(payload);
-        bytes
-    };
     let mut mapping = vec![0x82, 3, 7, 0x0a, 0x87, 0x0d];
     for value in [0.0_f64, 2.0, 0.0001, 0.0, 1.0, 2.0, 0.0, 0.0001] {
         mapping.extend(value.to_le_bytes());
@@ -24,9 +14,9 @@ fn owned_class24_map_preserves_target_and_source_domains() {
     for value in [0.0_f64, 0.0, 1.0] {
         line.extend(value.to_le_bytes());
     }
-    let mut bytes = frame(0x24, &mapping);
-    bytes.extend(frame(0x18, &line));
-    bytes.extend(frame(0x18, &line));
+    let mut bytes = b2_frame(0x24, 5, &mapping);
+    bytes.extend(b2_frame(0x18, 5, &line));
+    bytes.extend(b2_frame(0x18, 5, &line));
     let records = consolidated_records(&bytes);
     let resolve = |index: usize, reference: AllocationReference| {
         if reference.encoding == AllocationReferenceEncoding::OwnedChild {

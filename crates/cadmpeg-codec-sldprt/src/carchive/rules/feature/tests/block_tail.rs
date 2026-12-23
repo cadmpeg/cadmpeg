@@ -2,8 +2,8 @@
 
 use super::super::feature;
 use super::{feature_bytes, next_object};
-use crate::carchive::reader::{Reader, Stop};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::carchive::reader::Stop;
+use crate::test_support::carchive::{read_with, read_with_classes};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -25,13 +25,34 @@ fn read_block_tail(
     version: Option<u32>,
     class: &str,
 ) -> (Result<(), Stop>, usize, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let known = HashMap::from([(1, Arc::<str>::from("moNodeName_c"))]);
-    let mut reader = Reader::new(&ctx, bytes, 0, known, 2, version);
-    let result = feature(&mut reader, class).map(|_| ());
-    (result, reader.p, reader.layout_assumptions.len())
+    read_with_classes(bytes, known, 2, version, |reader| {
+        let result = feature(reader, class).map(|_| ());
+        (result, reader.p, reader.layout_assumptions.len())
+    })
+}
+
+/// Reads a `class` feature object of `version` that writes `own` after its block,
+/// and asserts that the read succeeds, ends `consumed` bytes past the block and
+/// charges `charges` layout assumptions.
+#[track_caller]
+fn assert_block_tail(version: u32, class: &str, own: &[u8], consumed: usize, charges: usize) {
+    let bytes = feature_with_own(version, own);
+    let end = bytes.len() - own.len();
+    let (result, at, assumptions) = read_block_tail(&bytes, Some(version), class);
+    assert!(result.is_ok(), "{version}");
+    assert_eq!(at, end + consumed, "{version}");
+    assert_eq!(assumptions, charges, "{version}");
+}
+
+/// The layout assumptions charged by a read, which succeeds, of a `class` feature
+/// object of `version` that writes `own` after its block.
+#[track_caller]
+fn block_tail_charges(version: u32, class: &str, own: &[u8]) -> usize {
+    let bytes = feature_with_own(version, own);
+    let (result, _, assumptions) = read_block_tail(&bytes, Some(version), class);
+    assert!(result.is_ok(), "{class} {version}");
+    assumptions
 }
 
 #[test]
@@ -39,13 +60,7 @@ fn a_sketch_feature_block_tail_is_confirmed_by_its_ten_zero_bytes_and_sketch_obj
     for version in [9000, 10000, 15000] {
         let mut own = vec![0_u8; 10];
         own.extend(next_object());
-        let bytes = feature_with_own(version, &own);
-        let end = bytes.len() - own.len();
-        let (result, at, assumptions) =
-            read_block_tail(&bytes, Some(version), "moProfileFeature_c");
-        assert!(result.is_ok(), "{version}");
-        assert_eq!(at, end, "{version}");
-        assert_eq!(assumptions, 0, "{version}");
+        assert_block_tail(version, "moProfileFeature_c", &own, 0, 0);
     }
 }
 
@@ -53,13 +68,7 @@ fn a_sketch_feature_block_tail_is_confirmed_by_its_ten_zero_bytes_and_sketch_obj
 fn a_sketch_feature_block_tail_without_the_sketch_object_charges_the_layout() {
     for version in [9000, 10000, 15000] {
         let own = vec![0_u8; 14];
-        let bytes = feature_with_own(version, &own);
-        let end = bytes.len() - own.len();
-        let (result, at, assumptions) =
-            read_block_tail(&bytes, Some(version), "moProfileFeature_c");
-        assert!(result.is_ok(), "{version}");
-        assert_eq!(at, end, "{version}");
-        assert_eq!(assumptions, 1, "{version}");
+        assert_block_tail(version, "moProfileFeature_c", &own, 0, 1);
     }
 }
 
@@ -67,12 +76,7 @@ fn a_sketch_feature_block_tail_without_the_sketch_object_charges_the_layout() {
 fn a_reference_plane_block_tail_is_confirmed_by_its_own_bytes() {
     for version in [9000, 10000, 15000] {
         let own = reference_plane_own_bytes(1);
-        let bytes = feature_with_own(version, &own);
-        let end = bytes.len() - own.len();
-        let (result, at, assumptions) = read_block_tail(&bytes, Some(version), "moRefPlane_c");
-        assert!(result.is_ok(), "{version}");
-        assert_eq!(at, end, "{version}");
-        assert_eq!(assumptions, 0, "{version}");
+        assert_block_tail(version, "moRefPlane_c", &own, 0, 0);
     }
 }
 
@@ -80,12 +84,7 @@ fn a_reference_plane_block_tail_is_confirmed_by_its_own_bytes() {
 fn a_reference_plane_block_tail_without_its_second_one_word_charges_the_layout() {
     for version in [9000, 10000, 15000] {
         let own = reference_plane_own_bytes(2);
-        let bytes = feature_with_own(version, &own);
-        let end = bytes.len() - own.len();
-        let (result, at, assumptions) = read_block_tail(&bytes, Some(version), "moRefPlane_c");
-        assert!(result.is_ok(), "{version}");
-        assert_eq!(at, end, "{version}");
-        assert_eq!(assumptions, 1, "{version}");
+        assert_block_tail(version, "moRefPlane_c", &own, 0, 1);
     }
 }
 
@@ -105,13 +104,7 @@ fn a_body_folder_block_tail_is_confirmed_by_its_own_zero_bytes() {
     for (version, lead, consumed) in [(9000, 10, 0), (10000, 12, 0), (15000, 12, 4)] {
         let mut own = vec![0_u8; lead];
         own.extend(next_object());
-        let bytes = feature_with_own(version, &own);
-        let end = bytes.len() - own.len();
-        let (result, at, assumptions) =
-            read_block_tail(&bytes, Some(version), "moSolidBodyFolder_c");
-        assert!(result.is_ok(), "{version}");
-        assert_eq!(at, end + consumed, "{version}");
-        assert_eq!(assumptions, 0, "{version}");
+        assert_block_tail(version, "moSolidBodyFolder_c", &own, consumed, 0);
     }
 }
 
@@ -120,25 +113,18 @@ fn a_body_folder_block_tail_without_an_object_after_its_zero_bytes_charges_the_l
     for (version, lead, consumed) in [(9000, 10, 0), (10000, 12, 0), (15000, 12, 4)] {
         let mut own = vec![0_u8; lead];
         own.extend([0x01, 0x00, 0xff, 0xff]);
-        let bytes = feature_with_own(version, &own);
-        let end = bytes.len() - own.len();
-        let (result, at, assumptions) =
-            read_block_tail(&bytes, Some(version), "moSolidBodyFolder_c");
-        assert!(result.is_ok(), "{version}");
-        assert_eq!(at, end + consumed, "{version}");
-        assert_eq!(assumptions, 1, "{version}");
+        assert_block_tail(version, "moSolidBodyFolder_c", &own, consumed, 1);
     }
 }
 
 /// Whether the bytes after a feature block confirm that its tail ends at `at`, for `class` and
 /// `version` (§2.3).
 fn confirmed(own: &[u8], version: u32, class: &str, at: usize) -> bool {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(own, &arena, &DecodePolicy::desktop()).expect("context");
     let known = HashMap::from([(1, Arc::<str>::from("moNodeName_c"))]);
-    let mut reader = Reader::new(&ctx, own, at, known, 2, Some(version));
-    super::super::own_bytes::own_tail_at(&mut reader, class, at)
+    read_with_classes(own, known, 2, Some(version), |reader| {
+        reader.p = at;
+        super::super::own_bytes::own_tail_at(reader, class, at)
+    })
 }
 
 /// A feature body head with no bodies: twelve zero bytes, five u32 `0` and u16 `1` (§2.3).
@@ -168,10 +154,11 @@ fn a_feature_body_block_tail_is_confirmed_by_its_body_head() {
     ] {
         for version in [9000, 10000] {
             let own = body_head();
-            let bytes = feature_with_own(version, &own);
-            let (result, _, assumptions) = read_block_tail(&bytes, Some(version), class);
-            assert!(result.is_ok(), "{class} {version}");
-            assert_eq!(assumptions, 0, "{class} {version}");
+            assert_eq!(
+                block_tail_charges(version, class, &own),
+                0,
+                "{class} {version}"
+            );
         }
     }
 }
@@ -181,10 +168,11 @@ fn a_feature_body_block_tail_without_its_body_head_charges_the_layout() {
     for class in ["moExtrusion_c", "moHoleWzd_c", "moLPattern_c"] {
         for version in [9000, 10000] {
             let own = vec![0_u8; 16];
-            let bytes = feature_with_own(version, &own);
-            let (result, _, assumptions) = read_block_tail(&bytes, Some(version), class);
-            assert!(result.is_ok(), "{class} {version}");
-            assert_eq!(assumptions, 1, "{class} {version}");
+            assert_eq!(
+                block_tail_charges(version, class, &own),
+                1,
+                "{class} {version}"
+            );
         }
     }
 }
@@ -218,10 +206,11 @@ fn a_material_folder_block_tail_without_its_object_charges_the_layout() {
         let mut own = empty_cstring();
         own.extend(0_u32.to_le_bytes());
         own.extend([0_u8; 8]);
-        let bytes = feature_with_own(version, &own);
-        let (result, _, assumptions) = read_block_tail(&bytes, Some(version), "moMaterialFolder_c");
-        assert!(result.is_ok(), "{version}");
-        assert_eq!(assumptions, 1, "{version}");
+        assert_eq!(
+            block_tail_charges(version, "moMaterialFolder_c", &own),
+            1,
+            "{version}"
+        );
     }
 }
 
@@ -274,10 +263,7 @@ fn a_folder_with_no_own_bytes_is_confirmed_behind_its_u32_zero() {
 fn a_material_folder_block_tail_whose_cstring_reaches_no_object_charges_the_layout() {
     let mut own = empty_cstring();
     own.extend([0_u8; 12]);
-    let bytes = feature_with_own(9000, &own);
-    let (result, _, assumptions) = read_block_tail(&bytes, Some(9000), "moMaterialFolder_c");
-    assert!(result.is_ok());
-    assert_eq!(assumptions, 1);
+    assert_eq!(block_tail_charges(9000, "moMaterialFolder_c", &own), 1);
 }
 
 #[test]
@@ -301,10 +287,7 @@ fn a_body_folder_block_tail_from_11000_is_confirmed_by_its_zero_bytes_after_the_
     own.extend([0_u8; 12]);
     own.extend(0x72_u16.to_le_bytes());
     own.extend(object);
-    let bytes = feature_with_own(15000, &own);
-    let (result, _, assumptions) = read_block_tail(&bytes, Some(15000), "moSolidBodyFolder_c");
-    assert!(result.is_ok());
-    assert_eq!(assumptions, 0);
+    assert_eq!(block_tail_charges(15000, "moSolidBodyFolder_c", &own), 0);
 }
 
 #[test]
@@ -323,33 +306,20 @@ fn a_favourite_folder_block_tail_is_confirmed_by_its_two_words() {
 fn a_favourite_folder_block_tail_is_confirmed_by_its_empty_count() {
     let mut own = vec![0_u8; 2];
     own.extend(next_object());
-    let bytes = feature_with_own(9000, &own);
-    let end = bytes.len() - own.len();
-    let (result, at, assumptions) = read_block_tail(&bytes, Some(9000), "moFavoriteFolder_c");
-    assert!(result.is_ok());
-    assert_eq!(at, end);
-    assert_eq!(assumptions, 0);
+    assert_block_tail(9000, "moFavoriteFolder_c", &own, 0, 0);
 }
 
 #[test]
 fn a_favourite_folder_block_tail_with_one_word_charges_the_layout() {
     let own = vec![0_u8; 4];
-    let bytes = feature_with_own(10000, &own);
-    let (result, _, assumptions) = read_block_tail(&bytes, Some(10000), "moFavoriteFolder_c");
-    assert!(result.is_ok());
-    assert_eq!(assumptions, 1);
+    assert_eq!(block_tail_charges(10000, "moFavoriteFolder_c", &own), 1);
 }
 
 #[test]
 fn a_history_folder_block_tail_is_confirmed_by_its_count_and_first_item() {
     let mut own = vec![1_u8, 0];
     own.extend(next_object());
-    let bytes = feature_with_own(9000, &own);
-    let end = bytes.len() - own.len();
-    let (result, at, assumptions) = read_block_tail(&bytes, Some(9000), "moHistoryFolder_c");
-    assert!(result.is_ok());
-    assert_eq!(at, end);
-    assert_eq!(assumptions, 0);
+    assert_block_tail(9000, "moHistoryFolder_c", &own, 0, 0);
 }
 
 #[test]
@@ -379,10 +349,7 @@ fn a_docs_folder_block_tail_is_confirmed_by_its_u32_and_next_object() {
 fn a_docs_folder_block_tail_without_the_next_object_charges_the_layout() {
     let mut own = folder_own_word();
     own.extend([0_u8; 8]);
-    let bytes = feature_with_own(15000, &own);
-    let (result, _, assumptions) = read_block_tail(&bytes, Some(15000), "moDocsFolder_c");
-    assert!(result.is_ok());
-    assert_eq!(assumptions, 1);
+    assert_eq!(block_tail_charges(15000, "moDocsFolder_c", &own), 1);
 }
 
 #[test]
@@ -476,43 +443,27 @@ fn a_selection_set_folder_block_tail_without_its_object_is_not_confirmed() {
 #[test]
 fn a_notes_area_folder_block_tail_is_confirmed_by_its_u32_zero_and_next_object() {
     let own = next_object();
-    let bytes = feature_with_own(15000, &own);
-    let end = bytes.len() - own.len();
-    let (result, at, assumptions) = read_block_tail(&bytes, Some(15000), "moNotesAreaFtrFolder_c");
-    assert!(result.is_ok());
-    assert_eq!(at, end);
-    assert_eq!(assumptions, 0);
+    assert_block_tail(15000, "moNotesAreaFtrFolder_c", &own, 0, 0);
 }
 
 #[test]
 fn a_notes_area_folder_block_tail_before_11000_charges_the_layout() {
     let mut own = vec![0_u8; 8];
     own.extend(next_object());
-    let bytes = feature_with_own(10000, &own);
-    let (result, _, assumptions) = read_block_tail(&bytes, Some(10000), "moNotesAreaFtrFolder_c");
-    assert!(result.is_ok());
-    assert_eq!(assumptions, 1);
+    assert_eq!(block_tail_charges(10000, "moNotesAreaFtrFolder_c", &own), 1);
 }
 
 #[test]
 fn a_cosmetic_thread_block_tail_is_confirmed_by_its_frame_object() {
     let mut own = vec![0_u8; 2];
     own.extend(next_object());
-    let bytes = feature_with_own(15000, &own);
-    let end = bytes.len() - own.len();
-    let (result, at, assumptions) = read_block_tail(&bytes, Some(15000), "moCosmeticThread_c");
-    assert!(result.is_ok());
-    assert_eq!(at, end);
-    assert_eq!(assumptions, 0);
+    assert_block_tail(15000, "moCosmeticThread_c", &own, 0, 0);
 }
 
 #[test]
 fn a_cosmetic_thread_block_tail_without_its_frame_object_charges_the_layout() {
     let own = vec![0_u8; 10];
-    let bytes = feature_with_own(15000, &own);
-    let (result, _, assumptions) = read_block_tail(&bytes, Some(15000), "moCosmeticThread_c");
-    assert!(result.is_ok());
-    assert_eq!(assumptions, 1);
+    assert_eq!(block_tail_charges(15000, "moCosmeticThread_c", &own), 1);
 }
 
 #[test]
@@ -535,10 +486,11 @@ fn a_cosmetic_thread_block_tail_before_11000_with_another_object_charges_the_lay
     for version in [9000, 10000] {
         let mut own = vec![0_u8; 2];
         own.extend(next_object());
-        let bytes = feature_with_own(version, &own);
-        let (result, _, assumptions) = read_block_tail(&bytes, Some(version), "moCosmeticThread_c");
-        assert!(result.is_ok(), "{version}");
-        assert_eq!(assumptions, 1, "{version}");
+        assert_eq!(
+            block_tail_charges(version, "moCosmeticThread_c", &own),
+            1,
+            "{version}"
+        );
     }
 }
 
@@ -555,11 +507,8 @@ fn a_block_tail_string_can_be_followed_by_byte_one() {
     };
     for (flag, read) in [(0, true), (1, true), (2, false)] {
         let bytes = tail(flag);
-        let arena = DecodeArena::new();
-        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
-            .expect("context");
-        let reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-        assert_eq!(tailat(&reader, 0), Ok(read.then_some(4)), "{flag}");
+        let read_at = read_with(&bytes, None, |reader| tailat(reader, 0));
+        assert_eq!(read_at, Ok(read.then_some(4)), "{flag}");
     }
 }
 

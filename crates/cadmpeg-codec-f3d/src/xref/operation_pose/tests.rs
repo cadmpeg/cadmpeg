@@ -7,20 +7,29 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::loss::F3dLossCode;
-use crate::records::xref::{XrefOperationPose, XrefPlacementSource};
+use crate::records::xref::XrefOperationPose;
 use crate::test_support::local_reference;
 use crate::xref_compose::operation_pose::{bind, bind_source_roots, project, RootComponent};
 use cadmpeg_ir::products::Occurrence;
 
-fn frame(prefix: usize, explicit: bool) -> Vec<u8> {
+/// An operation table through its placement path, with `prefix` zero bytes
+/// before the path count.
+fn table_head(prefix: usize, path: &[u64]) -> Vec<u8> {
     let mut body = 3_u32.to_le_bytes().to_vec();
     body.extend(b"318");
     body.extend(20_u64.to_le_bytes());
     body.extend(0_u32.to_le_bytes());
     body.extend(std::iter::repeat_n(0, prefix));
     body.extend(0_u32.to_le_bytes());
-    body.extend(1_u32.to_le_bytes());
-    body.extend(local_reference(10));
+    body.extend(u32::try_from(path.len()).unwrap().to_le_bytes());
+    for placement in path {
+        body.extend(local_reference(*placement));
+    }
+    body
+}
+
+fn frame(prefix: usize, explicit: bool) -> Vec<u8> {
+    let mut body = table_head(prefix, &[10]);
     body.extend(local_reference(3));
     body.extend(0_u32.to_le_bytes());
     body.extend(1_u32.to_le_bytes());
@@ -41,16 +50,7 @@ fn frame(prefix: usize, explicit: bool) -> Vec<u8> {
 /// with `ordinals` values after its count, and two entries, the last with an
 /// explicit matrix.
 fn path_ordinal_frame(path: &[u64], count: u32, ordinals: &[u32]) -> Vec<u8> {
-    let mut body = 3_u32.to_le_bytes().to_vec();
-    body.extend(b"318");
-    body.extend(20_u64.to_le_bytes());
-    body.extend(0_u32.to_le_bytes());
-    body.extend([0; 6]);
-    body.extend(0_u32.to_le_bytes());
-    body.extend(u32::try_from(path.len()).unwrap().to_le_bytes());
-    for placement in path {
-        body.extend(local_reference(*placement));
-    }
+    let mut body = table_head(6, path);
     body.push(2);
     body.extend(count.to_le_bytes());
     for ordinal in ordinals {
@@ -474,28 +474,7 @@ fn version_4_partial_outer_binding_keeps_every_instance_on_its_stored_pose() {
 }
 
 fn reference() -> XrefReference {
-    XrefReference {
-        id: "f3d:xref:reference#0-occurrence-0".into(),
-        ordinal: 0,
-        occurrence_ordinal: 0,
-        placement_source: Some(XrefPlacementSource {
-            frame_bytes: Vec::new().into(),
-            occurrence_guid: None,
-            stream: "f3d:Design/BulkStream.dat".into(),
-            carrier_record_index: 10,
-            owner: None,
-        }),
-        from: "root.f3d".to_owned().try_into().unwrap(),
-        relative_path: "part.f3d".to_owned().try_into().unwrap(),
-        neutron_role: "role".to_owned().try_into().unwrap(),
-        neutron_data: String::new(),
-        transform: None,
-        current_pose: None,
-        operation_pose: None,
-        contained_poses: Vec::new(),
-        owned_poses: Vec::new(),
-        hidden_contained: Vec::new(),
-    }
+    crate::test_support::placed_xref_reference(0, "f3d:Design/BulkStream.dat", 10)
 }
 
 #[test]
@@ -1162,16 +1141,7 @@ fn direct_table_targets_follow_the_zero_run_of_each_version() {
 }
 
 fn multi_path_frame(prefix: usize, path: &[u64], x_cm: f64, removed_tail: bool) -> Vec<u8> {
-    let mut body = 3_u32.to_le_bytes().to_vec();
-    body.extend(b"318");
-    body.extend(20_u64.to_le_bytes());
-    body.extend(0_u32.to_le_bytes());
-    body.extend(std::iter::repeat_n(0, prefix));
-    body.extend(0_u32.to_le_bytes());
-    body.extend(u32::try_from(path.len()).unwrap().to_le_bytes());
-    for placement in path {
-        body.extend(local_reference(*placement));
-    }
+    let mut body = table_head(prefix, path);
     body.extend(local_reference(3));
     body.extend(0_u32.to_le_bytes());
     body.extend(1_u32.to_le_bytes());
@@ -1298,17 +1268,8 @@ fn entry_frame(
     final_flags: [u8; 2],
     world: [[f64; 4]; 4],
 ) -> Vec<u8> {
-    let mut body = 3_u32.to_le_bytes().to_vec();
-    body.extend(b"318");
-    body.extend(20_u64.to_le_bytes());
-    body.extend(0_u32.to_le_bytes());
-    body.extend(std::iter::repeat_n(0, if version == 0 { 2 } else { 6 }));
-    body.extend(0_u32.to_le_bytes());
+    let mut body = table_head(if version == 0 { 2 } else { 6 }, path);
     let count = u32::try_from(path.len()).unwrap();
-    body.extend(count.to_le_bytes());
-    for placement in path {
-        body.extend(local_reference(*placement));
-    }
     if version == 4 {
         body.push(2);
         body.extend(count.to_le_bytes());

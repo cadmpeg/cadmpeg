@@ -10,6 +10,7 @@ use super::{
 use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
 use crate::curves::GeometryError;
 use crate::settings::MillimeterScale;
+use crate::test_support::test_dump::anonymous_chunk;
 use crate::test_support::test_dump::{crc_chunk, long_chunk, push_f64, push_i32};
 use crate::wire::Uuid;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -111,6 +112,14 @@ fn read_sum(
     with_test_context(|ctx| super::read_sum(ctx, data, reader, scale, archive, depth))
 }
 
+/// Appends the knot count and each knot.
+fn push_knots(bytes: &mut Vec<u8>, knots: &[f64]) {
+    push_i32(bytes, i32::try_from(knots.len()).expect("test count"));
+    for knot in knots {
+        push_f64(bytes, *knot);
+    }
+}
+
 fn curve_payload(version: u8, rational: bool, knots: &[f64]) -> Vec<u8> {
     let mut bytes = vec![version];
     push_i32(&mut bytes, 3);
@@ -120,10 +129,7 @@ fn curve_payload(version: u8, rational: bool, knots: &[f64]) -> Vec<u8> {
     push_i32(&mut bytes, 0);
     push_i32(&mut bytes, 0);
     bytes.extend([0; 48]);
-    push_i32(&mut bytes, i32::try_from(knots.len()).expect("test count"));
-    for knot in knots {
-        push_f64(&mut bytes, *knot);
-    }
+    push_knots(&mut bytes, knots);
     push_i32(&mut bytes, 6);
     for index in 0..6 {
         push_f64(&mut bytes, f64::from(index));
@@ -149,13 +155,7 @@ fn curve_2d_payload(rational: bool) -> Vec<u8> {
     push_i32(&mut bytes, 0);
     bytes.extend([0; 48]);
     let knots = [0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0];
-    push_i32(
-        &mut bytes,
-        i32::try_from(knots.len()).expect("fixture value fits i32"),
-    );
-    for knot in knots {
-        push_f64(&mut bytes, knot);
-    }
+    push_knots(&mut bytes, &knots);
     push_i32(&mut bytes, 6);
     for index in 0..6 {
         push_f64(&mut bytes, f64::from(index));
@@ -186,20 +186,8 @@ pub(crate) fn surface_payload(
     push_i32(&mut bytes, 0);
     push_i32(&mut bytes, 0);
     bytes.extend([0; 48]);
-    push_i32(
-        &mut bytes,
-        i32::try_from(u_knots.len()).expect("test count"),
-    );
-    for knot in u_knots {
-        push_f64(&mut bytes, *knot);
-    }
-    push_i32(
-        &mut bytes,
-        i32::try_from(v_knots.len()).expect("test count"),
-    );
-    for knot in v_knots {
-        push_f64(&mut bytes, *knot);
-    }
+    push_knots(&mut bytes, u_knots);
+    push_knots(&mut bytes, v_knots);
     push_i32(&mut bytes, u_count * v_count);
     for i in 0..u_count {
         for j in 0..v_count {
@@ -226,21 +214,9 @@ fn surface_2d_payload(rational: bool) -> Vec<u8> {
     push_i32(&mut bytes, 0);
     bytes.extend([0; 48]);
     let u_knots = [10.0, 11.0, 12.0];
-    push_i32(
-        &mut bytes,
-        i32::try_from(u_knots.len()).expect("fixture value fits i32"),
-    );
-    for knot in u_knots {
-        push_f64(&mut bytes, knot);
-    }
+    push_knots(&mut bytes, &u_knots);
     let v_knots = [20.0, 21.0];
-    push_i32(
-        &mut bytes,
-        i32::try_from(v_knots.len()).expect("fixture value fits i32"),
-    );
-    for knot in v_knots {
-        push_f64(&mut bytes, knot);
-    }
+    push_knots(&mut bytes, &v_knots);
     push_i32(&mut bytes, 6);
     for i in 0..3 {
         for j in 0..2 {
@@ -317,13 +293,6 @@ fn revolution_prefix(version: u8) -> Vec<u8> {
     bytes
 }
 
-fn anonymous(minor: i32, body: &[u8]) -> Vec<u8> {
-    let mut payload = 1_i32.to_le_bytes().to_vec();
-    payload.extend(minor.to_le_bytes());
-    payload.extend(body);
-    crc_chunk(ArchiveVersion::V5, 0x4000_8000, &payload)
-}
-
 pub(crate) fn clipping_plane_payload(item_order_valid: bool) -> Vec<u8> {
     let carrier = crc_chunk(
         ArchiveVersion::V5,
@@ -336,7 +305,7 @@ pub(crate) fn clipping_plane_payload(item_order_valid: bool) -> Vec<u8> {
     clipping.push(1);
     let mut viewports = 1_i32.to_le_bytes().to_vec();
     viewports.extend([0x33; 16]);
-    clipping.extend(anonymous(0, &viewports));
+    clipping.extend(anonymous_chunk(ArchiveVersion::V5, 0, &viewports));
     clipping.extend(2.5_f64.to_le_bytes());
     clipping.push(1);
     clipping.push(if item_order_valid { 10 } else { 13 });
@@ -357,7 +326,7 @@ pub(crate) fn clipping_plane_payload(item_order_valid: bool) -> Vec<u8> {
     }
     clipping.push(0);
     clipping.extend([0xaa, 0xbb]);
-    let clipping = anonymous(5, &clipping);
+    let clipping = anonymous_chunk(ArchiveVersion::V5, 5, &clipping);
     let mut outer = 1_i32.to_le_bytes().to_vec();
     outer.extend(2_i32.to_le_bytes());
     outer.extend(carrier);

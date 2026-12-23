@@ -5,6 +5,7 @@ use crate::records::component_path::{
     ComponentPathTransform, DesignComponentPath, DesignComponentPathElement,
     DesignComponentPathElementKind as Kind,
 };
+use crate::test_support::path_carrier::{carrier_record, element, single_closing_reference};
 use crate::test_support::{cross_document_reference, local_reference};
 
 /// A `CommonData` component-path carrier with the given local path elements.
@@ -20,42 +21,21 @@ fn path_carrier_with_tail(
     transform: [[f64; 4]; 4],
     tagged: bool,
 ) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(b"297");
-    bytes.extend_from_slice(&entity_id.to_le_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&u32::try_from(elements.len()).unwrap().to_le_bytes());
-    for (record, discriminator) in elements {
-        bytes.extend(local_reference(*record));
-        bytes.extend_from_slice(&discriminator.to_le_bytes());
-    }
-    bytes.push(0);
-    bytes.push(0);
-    for value in transform.into_iter().flatten() {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend(local_reference(8));
-    if tagged {
-        bytes.push(2);
-        bytes.extend_from_slice(&1_u32.to_le_bytes());
-        bytes.extend_from_slice(&42_u32.to_le_bytes());
-        bytes.extend(local_reference(8));
-    }
-    bytes.extend(local_reference(3));
-    bytes.extend(local_reference(6));
-    bytes
+    let elements: Vec<_> = elements
+        .iter()
+        .map(|(record, discriminator)| element(local_reference(*record), *discriminator))
+        .collect();
+    carrier_record(
+        b"297",
+        entity_id,
+        &elements,
+        Some(transform),
+        &single_closing_reference(8, tagged),
+    )
 }
 
 fn translation(x: f64) -> [[f64; 4]; 4] {
-    [
-        [1.0, 0.0, 0.0, x],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ]
+    crate::test_support::translation(x, 0.0, 0.0)
 }
 
 #[test]
@@ -227,6 +207,7 @@ fn unread_paths_of(records: &[Vec<u8>]) -> usize {
         context_uuid_offset: 12,
         name: None,
         name_offset: None,
+        body_context: None,
     };
     let streams = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         super::super::decode_local_components(scan, std::slice::from_ref(&space)).unwrap()
