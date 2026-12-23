@@ -2225,6 +2225,7 @@ impl<'a> F3dDecodeSession<'a> {
             material_assets,
         } = match pending {
             Some(PendingBeside::Direct(fork)) if self.ctx.commit_fork(&fork) => fork.value,
+            Some(PendingBeside::Trace(beside, trace)) if self.ctx.accept_trace(&trace) => beside,
             Some(PendingBeside::Single(fork)) if self.ctx.commit_fork(&fork) => match fork.value {
                 SingleBrepSlot::Beside(beside) => beside,
                 SingleBrepSlot::Stream(_) => decode_beside(self.ctx, self.scan, mode)?,
@@ -2450,12 +2451,11 @@ impl<'a> F3dDecodeSession<'a> {
                 || container::text_brep_names(scan).next().is_some(),
         );
         let hidden_bodies = self
-            .ir
-            .geometry
-            .bodies
+            .native
+            .body_visibilities
             .iter()
-            .filter(|body| body.visible == Some(false))
-            .map(|body| body.id.clone())
+            .filter(|visibility| !visibility.visible)
+            .map(|visibility| visibility.body.clone())
             .collect::<std::collections::BTreeSet<_>>();
         let local_sources = crate::design::components::LocalComponentSources {
             scopes: &prereqs.design_parameter_scopes,
@@ -2571,6 +2571,13 @@ impl<'a> F3dDecodeSession<'a> {
             )));
         }
         self.report.losses.extend(local.losses);
+        // The opacity of a body fades its final colour.
+        if matches!(finalize_path, FinalizePath::Geometry(_)) {
+            self.report.losses.extend(apply_body_opacities(
+                &mut self.ir,
+                &self.native.body_visibilities,
+            ));
+        }
         let mut component_inserts = crate::design::components::ComponentInserts::decide(
             &prereqs.design_parameter_scopes,
             prereqs.feature_timelines().unwrap_or_default(),
@@ -3114,8 +3121,8 @@ fn project_document(
     let sources = crate::design_v11::Sources {
         body_tails,
         records: &mut decoded.records,
-        sketches: &decoded.sketches,
-        parameters: &decoded.parameters,
+        sketches: &mut decoded.sketches,
+        parameters: &mut decoded.parameters,
     };
     let walk = crate::design_v11::Walk {
         histories,
@@ -3313,38 +3320,23 @@ fn decode_scanned_document<'a>(
 
     let (model_selection, unbound_body_bindings, all_body_visibility) =
         if cadmpeg_core::parallelism() > 1 {
-            let (sel, bind, vis) = crate::scoped::scope(|scope| {
-                let sel = scope.spawn(|| crate::design::decode::body::design_model_selection(scan));
+            let (fused, vis) = crate::scoped::scope(|scope| {
                 let vis =
                     scope.spawn(|| crate::design::decode::body::decode_all_body_visibility(scan));
-                let bind = crate::design::decode::body::decode_design_body_bindings(
-                    ctx,
-                    scan,
-                    None,
-                    &[],
-                    &std::collections::BTreeSet::new(),
-                );
+                let fused =
+                    crate::design::decode::body::design_model_selection_and_bindings(ctx, scan);
                 (
-                    sel.join()
-                        .unwrap_or_else(|_| Err(CodecError::malformed("model selection failed"))),
-                    bind,
+                    fused,
                     vis.join()
                         .unwrap_or_else(|_| Err(CodecError::malformed("body visibility failed"))),
                 )
             });
-            (sel?, bind?, Some(vis?))
+            let (sel, bind) = fused?;
+            (sel, bind, Some(vis?))
         } else {
-            (
-                crate::design::decode::body::design_model_selection(scan)?,
-                crate::design::decode::body::decode_design_body_bindings(
-                    ctx,
-                    scan,
-                    None,
-                    &[],
-                    &std::collections::BTreeSet::new(),
-                )?,
-                None,
-            )
+            let (sel, bind) =
+                crate::design::decode::body::design_model_selection_and_bindings(ctx, scan)?;
+            (sel, bind, None)
         };
     let model_breps = model_brep_candidates(scan, &model_selection.blob_names)?;
     let only_history_bodies = !unbound_body_bindings.is_empty()
@@ -3410,6 +3402,11 @@ fn decode_scanned_document<'a>(
             &mut |wave_breps, streams| {
                 let mut total_capacities =
                     (wave_breps.len() > 1).then(|| total_brep_capacities(&streams));
+                if decoded_brep_count > 1 {
+                    if let Some(totals) = total_capacities.take() {
+                        reserve_additional_brep_capacities(&mut brep, &totals);
+                    }
+                }
                 for (&candidate, stream) in wave_breps.iter().zip(streams) {
                     let stream = stream?;
                     brep_given_up.extend(stream.given_up);
@@ -5656,16 +5653,19 @@ fn prereq_mode(
 /// A bare EOF delta-state identifier is an empty partition boundary, not a
 /// historical record. Every other declared history tail remains conservative.
 pub(crate) fn source_has_history_records(scan: &ContainerScan<'_>) -> bool {
-    container::history_breps(scan).any(|brep| !brep.empty_history)
-        || container::design_breps(scan).any(|brep| {
-            brep.lazy
-                && brep.name.to_ascii_lowercase().ends_with(".smbh")
-                && scan
-                    .with_entry_bytes(&brep.name, |bytes| {
-                        Ok(container::has_non_empty_history(bytes))
-                    })
-                    .unwrap_or(false)
+    if container::history_breps(scan).any(|brep| !brep.empty_history) {
+        return true;
+    }
+    let mut lazy: Vec<&container::BrepFacts> = container::design_breps(scan)
+        .filter(|brep| brep.lazy && brep.name.to_ascii_lowercase().ends_with(".smbh"))
+        .collect();
+    lazy.sort_unstable_by_key(|brep| brep.uncompressed_len);
+    lazy.into_iter().any(|brep| {
+        scan.with_entry_bytes(&brep.name, |bytes| {
+            Ok(container::has_non_empty_history(bytes))
         })
+        .unwrap_or(false)
+    })
 }
 
 struct BesidePrereqs {
@@ -5680,6 +5680,7 @@ enum SingleBrepSlot {
 
 enum PendingBeside {
     Direct(cadmpeg_core::decode::Forked<BesidePrereqs>),
+    Trace(BesidePrereqs, cadmpeg_core::decode::DecodeTrace),
     Single(cadmpeg_core::decode::Forked<SingleBrepSlot>),
 }
 
@@ -5838,6 +5839,67 @@ fn total_brep_capacities(streams: &[Result<ModelStream, CodecError>]) -> BrepCap
     caps
 }
 
+fn reserve_additional_brep_capacities(brep: &mut Brep, totals: &BrepCapacities) {
+    macro_rules! reserve_asm {
+        ($($field:ident),+ $(,)?) => {
+            $(
+                if totals.$field > 0 {
+                    brep.asm.$field.reserve(totals.$field);
+                }
+            )+
+        };
+    }
+    macro_rules! reserve_brep {
+        ($($field:ident),+ $(,)?) => {
+            $(
+                if totals.$field > 0 {
+                    brep.$field.reserve(totals.$field);
+                }
+            )+
+        };
+    }
+    reserve_asm!(
+        bodies,
+        regions,
+        shells,
+        faces,
+        loops,
+        coedges,
+        edges,
+        vertices,
+        points,
+        surfaces,
+        curves,
+        pcurves,
+        procedural_surfaces,
+        procedural_curves,
+        edge_continuities,
+        edge_ownerships,
+        vertex_ownerships,
+        face_sidedness,
+        face_native_keys,
+        tolerant_coedge_parameters,
+        tolerant_edge_tails,
+        tolerant_vertex_tails,
+        mesh_surface_sentinels,
+        transform_hints,
+        body_native_keys,
+        wire_topologies,
+        attributes,
+        unknowns,
+        annotation_records,
+        unbounded_faces,
+        undecoded_procedural_curve_edges,
+        approximated_procedural_curve_edges,
+    );
+    reserve_brep!(
+        sketch_curve_links,
+        persistent_design_links,
+        persistent_subentity_tags,
+        creation_timestamps,
+    );
+}
+
 fn reserve_remaining_brep_capacities(brep: &mut Brep, totals: &BrepCapacities) {
     macro_rules! reserve_asm {
         ($($field:ident),+ $(,)?) => {
@@ -5939,18 +6001,22 @@ impl SelectedBreps {
             Vec<Result<ModelStream, CodecError>>,
         ) -> Result<(), CodecError>,
     ) -> Result<Option<PendingBeside>, CodecError> {
-        const WAVE_BYTES: u64 = 128 << 20;
-        const INFLIGHT_BYTES: u64 = 64 << 20;
+        let wants_history = ctx.wants(Product::ModelingHistory)
+            || ctx.wants(Product::StoredStates)
+            || ctx.wants_native("f3d");
+        let (wave_bytes, inflight_bytes): (u64, u64) = if wants_history {
+            (128 << 20, 64 << 20)
+        } else {
+            (256 << 20, 128 << 20)
+        };
         if breps.len() == 1 && workers >= 2 {
             let (streams, pending) = self.decode(ctx, scan, breps, workers);
             merge(breps, streams)?;
             self.solved.remove(&breps[0].name);
             return Ok(pending);
         }
-        let mut pending = None;
-        let mut all_committed = true;
+        let mut wave_ranges = Vec::new();
         let mut pos = 0;
-        let mut wave_index = 0;
         while pos < breps.len() {
             let mut end = pos + 1;
             let mut weight = breps[pos].uncompressed_len;
@@ -5959,46 +6025,34 @@ impl SelectedBreps {
                 let Some(sum) = weight.checked_add(next_w) else {
                     break;
                 };
-                if sum > WAVE_BYTES {
+                if sum > wave_bytes {
                     break;
                 }
                 weight = sum;
                 end += 1;
             }
-            let wave = &breps[pos..end];
-            let schedule = cadmpeg_core::decode::ForkOptions {
-                workers,
-                max_inflight_weight: Some(INFLIGHT_BYTES),
-            };
-            let (forks, wave_pending) = if wave_index == 0 {
-                ctx.fork_each_with_beside(
-                    schedule,
-                    wave,
-                    |candidate| candidate.uncompressed_len,
-                    |local, candidate| self.stream(local, scan, candidate).ok(),
-                    Some(|local: &DecodeContext<'_>| {
-                        decode_beside(local, scan, self.prereq_mode).ok()
-                    }),
-                )
-            } else {
-                (
-                    ctx.fork_each_with(
-                        schedule,
-                        wave,
-                        |candidate| candidate.uncompressed_len,
-                        |local, candidate| self.stream(local, scan, candidate).ok(),
-                    ),
-                    None,
-                )
-            };
+            wave_ranges.push(pos..end);
+            pos = end;
+        }
+        let schedule = cadmpeg_core::decode::ForkOptions {
+            workers,
+            max_inflight_weight: Some(inflight_bytes),
+        };
+        if wave_ranges.len() == 1 {
+            let wave = &breps[wave_ranges[0].clone()];
+            let (forks, wave_pending) = ctx.fork_each_with_beside(
+                schedule,
+                wave,
+                |candidate| candidate.uncompressed_len,
+                |local, candidate| self.stream(local, scan, candidate).ok(),
+                Some(|local: &DecodeContext<'_>| decode_beside(local, scan, self.prereq_mode).ok()),
+            );
             let mut streams = forks
                 .into_iter()
                 .map_while(|fork| ctx.commit_fork(&fork).then_some(Ok(fork.value)))
                 .collect::<Vec<_>>();
             let done = streams.len();
-            if done < wave.len() {
-                all_committed = false;
-            }
+            let all_committed = done == wave.len();
             for candidate in &wave[done..] {
                 streams.push(self.stream(ctx, scan, candidate));
             }
@@ -6006,13 +6060,65 @@ impl SelectedBreps {
             for candidate in wave {
                 self.solved.remove(&candidate.name);
             }
-            if wave_index == 0 {
-                pending = wave_pending.map(PendingBeside::Direct);
-            }
-            pos = end;
-            wave_index += 1;
+            return Ok(if all_committed {
+                wave_pending.map(PendingBeside::Direct)
+            } else {
+                None
+            });
         }
-        Ok(if all_committed { pending } else { None })
+        let prereq_mode = self.prereq_mode;
+        let beside_origin = ctx.checkpoint();
+        let spawn_beside = workers >= 2;
+        let (all_committed, beside_out) = crate::scoped::scope(|scope| {
+            let beside_handle = spawn_beside.then(|| {
+                scope.spawn(|| {
+                    let beside_arena = cadmpeg_core::decode::DecodeArena::new();
+                    let local = beside_origin.resume(&beside_arena);
+                    let value = decode_beside(&local, scan, prereq_mode).ok()?;
+                    let trace = local.take_trace();
+                    Some((value, trace))
+                })
+            });
+            let mut all_committed = true;
+            let mut wave_err = None;
+            for range in wave_ranges {
+                let wave = &breps[range];
+                let forks = ctx.fork_each_with(
+                    schedule,
+                    wave,
+                    |candidate| candidate.uncompressed_len,
+                    |local, candidate| self.stream(local, scan, candidate).ok(),
+                );
+                let mut streams = forks
+                    .into_iter()
+                    .map_while(|fork| ctx.commit_fork(&fork).then_some(Ok(fork.value)))
+                    .collect::<Vec<_>>();
+                let done = streams.len();
+                if done < wave.len() {
+                    all_committed = false;
+                }
+                for candidate in &wave[done..] {
+                    streams.push(self.stream(ctx, scan, candidate));
+                }
+                if let Err(err) = merge(wave, streams) {
+                    wave_err = Some(err);
+                    break;
+                }
+                for candidate in wave {
+                    self.solved.remove(&candidate.name);
+                }
+            }
+            let beside_out = beside_handle.and_then(|handle| handle.join().ok().flatten());
+            if let Some(err) = wave_err {
+                return Err(err);
+            }
+            Ok((all_committed, beside_out))
+        })?;
+        Ok(if all_committed {
+            beside_out.map(|(value, trace)| PendingBeside::Trace(value, trace))
+        } else {
+            None
+        })
     }
 
     fn decode<'a>(
@@ -6208,7 +6314,10 @@ impl SelectedBreps {
                 .get(&body.id)
                 .and_then(|selector| body_visibility_for(all_body_visibility, blob_name, *selector))
             {
-                body.visible = Some(visibility.visible);
+                body.visible = Some(crate::records::bodies::body_is_shown(
+                    visibility.visible,
+                    visibility.display,
+                ));
             }
         }
         if *qualify_ids {
@@ -6246,6 +6355,7 @@ impl SelectedBreps {
                         entity_suffix: visibility.entity_suffix,
                         browser_node_entity: visibility.browser_node_entity,
                         visible: visibility.visible,
+                        display: visibility.display,
                     },
                 )
                 .map_err(CodecError::Malformed)?;
@@ -6312,12 +6422,23 @@ fn try_decode_brep(
                 }
                 _ => return Ok((None, kernel)),
             };
-            let decoded = brep::decode(
+            let inner_workers = if bytes.len() >= (16 << 20) {
+                let total = cadmpeg_core::parallelism();
+                if total >= 2 {
+                    (total / 2).clamp(2, 8)
+                } else {
+                    1
+                }
+            } else {
+                1
+            };
+            let decoded = brep::decode_with_workers(
                 ctx,
                 &records,
                 bytes,
                 &brep_entry.name,
                 crate::ids::ID_FORMAT,
+                inner_workers,
             )?;
             Ok((Some(decoded), kernel))
         });
@@ -7159,6 +7280,93 @@ fn insert_appearance_color<'a, K: Eq + std::hash::Hash>(
     } else {
         colors.insert(id, Some(color));
     }
+}
+
+/// Multiply the opacity of each body into its display colour and the display
+/// colours of its faces. Returns the loss of the bodies without a colour,
+/// whose opacity has no home, and that of the assumed display members.
+fn apply_body_opacities(
+    ir: &mut CadIr,
+    visibilities: &[crate::records::bodies::BodyVisibility],
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let mut losses = Vec::new();
+    let assumed = visibilities
+        .iter()
+        .filter(|visibility| {
+            visibility
+                .display
+                .is_some_and(crate::records::bodies::BodyDisplay::is_assumed)
+        })
+        .count();
+    if assumed != 0 {
+        losses.push(F3dLossCode::BodyDisplayAssumed.note(format!(
+            "{assumed} body or bodies are hidden or translucent by a body-presentation record of a type version other than {}; its display members are assumed to mean what they mean in that version (DR-4238).",
+            crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION
+        )));
+    }
+    let opacities = visibilities
+        .iter()
+        .filter_map(|visibility| Some((&visibility.body, visibility.display?.opacity)))
+        .filter(|(_, opacity)| *opacity < 1.0)
+        .map(|(body, opacity)| (body, f64::from(opacity)))
+        .collect::<std::collections::HashMap<_, _>>();
+    if opacities.is_empty() {
+        return losses;
+    }
+    let mut transparent = 0_usize;
+    let mut fade = |color: &mut Option<cadmpeg_ir::topology::Color>, opacity: f64| {
+        transparent += usize::from(color.is_some_and(|color| color.a() < 1.0));
+        let faded = color.and_then(|color| {
+            cadmpeg_ir::topology::Color::new(color.r(), color.g(), color.b(), color.a() * opacity)
+        });
+        if faded.is_some() {
+            *color = faded;
+        }
+        faded.is_some()
+    };
+    let regions = ir
+        .geometry
+        .regions
+        .iter()
+        .map(|region| (&region.id, &region.body))
+        .collect::<std::collections::HashMap<_, _>>();
+    let shells = ir
+        .geometry
+        .shells
+        .iter()
+        .filter_map(|shell| {
+            let opacity = opacities.get(*regions.get(&shell.region)?)?;
+            Some((&shell.id, *opacity))
+        })
+        .collect::<std::collections::HashMap<_, _>>();
+    let mut painted = 0_usize;
+    for face in &mut ir.geometry.faces {
+        if let Some(opacity) = shells.get(&face.shell) {
+            painted += usize::from(fade(&mut face.color, *opacity));
+        }
+    }
+    if painted != 0 {
+        losses.push(F3dLossCode::BodyDisplayAssumed.note(format!(
+            "The opacity of a body is assumed to apply to the colours of its {painted} painted face(s) (DR-4238)."
+        )));
+    }
+    let mut colorless = 0_usize;
+    for body in &mut ir.geometry.bodies {
+        if let Some(opacity) = opacities.get(&body.id) {
+            colorless += usize::from(!fade(&mut body.color, *opacity));
+        }
+    }
+    if transparent != 0 {
+        losses.push(F3dLossCode::BodyDisplayAssumed.note(format!(
+            "The opacity of a body is assumed to multiply the alpha of {transparent} body or face colour(s) that are transparent themselves (DR-4238)."
+        )));
+    }
+    if colorless != 0 {
+        losses.push(F3dLossCode::BodyOpacityNative.note(format!(
+            "{colorless} translucent body or bodies have no display colour to hold their opacity; it is retained natively."
+        )));
+    }
+    losses
 }
 
 fn apply_appearance_base_colors(ir: &mut CadIr) {

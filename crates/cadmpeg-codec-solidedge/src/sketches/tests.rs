@@ -11,6 +11,7 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::units::FinitePoint2;
 
+use crate::test_support::standalone_profiles::protrusion_of_profiles;
 use crate::test_support::{
     profile_body, profile_group, sketch_document, sketch_document_with_classes, Member2d,
     ProfileFrame, SKETCH_CLASSES,
@@ -760,5 +761,179 @@ fn an_arc_runs_in_its_stored_direction() {
             messages(&result, "sketch.arc-direction-assumed").len(),
             assumed
         );
+    }
+}
+
+/// The profile group whose profile is object 111 and whose own members start at
+/// object 210.
+fn second_group(members: &[Member2d]) -> Vec<crate::test_support::Object> {
+    profile_group(110, &XY, 1, 210, members)
+}
+
+const SHARED_LINK: &str = "sketch.shared-curve-link-not-transferred";
+
+/// The key, sketch and curve of each stated sketch entity.
+fn stated(result: &DecodeResult) -> Vec<(String, String, PlanarCurve)> {
+    let key = |id: &str| id.rsplit('#').next().unwrap().to_owned();
+    let design = &result.ir().design;
+    design
+        .sketch_entities
+        .iter()
+        .zip(curves(result))
+        .map(|(entity, curve)| (key(entity.id.as_str()), key(entity.sketch.as_str()), curve))
+        .collect()
+}
+
+fn pairs(stated: &[(String, String, PlanarCurve)]) -> Vec<(&str, &str)> {
+    let mut pairs: Vec<_> = stated
+        .iter()
+        .map(|(id, sketch, _)| (id.as_str(), sketch.as_str()))
+        .collect();
+    pairs.sort_unstable();
+    pairs
+}
+
+#[test]
+fn two_profiles_that_share_a_line_both_state_it() {
+    let result = decode(protrusion_of_profiles(
+        None,
+        &[SET + 1, 111],
+        vec![
+            profile_group(
+                SET,
+                &XY,
+                1,
+                200,
+                &[
+                    Member2d::Line([0.0, 0.0, 0.04, 0.0]),
+                    Member2d::Line([0.04, 0.0, 0.0, 0.02]),
+                ],
+            ),
+            second_group(&[
+                Member2d::Shared(200),
+                Member2d::Line([0.04, 0.0, 0.0, -0.02]),
+            ]),
+        ],
+        &SKETCH_CLASSES,
+    ));
+    let stated = stated(&result);
+    assert_eq!(
+        pairs(&stated),
+        [
+            ("101-200", "101"),
+            ("111-200", "111"),
+            ("201", "101"),
+            ("211", "111"),
+        ]
+    );
+    let frame = frame_of(&result);
+    for (id, _, curve) in &stated {
+        if id.ends_with("-200") {
+            let ends = line_ends(&frame, curve);
+            assert_near(ends[0], [0.0, 0.0, 0.0]);
+            assert_near(ends[1], [40.0, 0.0, 0.0]);
+        }
+    }
+    assert!(!codes(&result).contains(&"id.repeated".to_owned()));
+    let link = messages(&result, SHARED_LINK);
+    assert_eq!(link.len(), 1);
+    assert!(link[0].starts_with("1 curve object(s)"));
+}
+
+#[test]
+fn a_standalone_sketch_and_the_profile_that_takes_its_arc_both_state_it() {
+    let result = decode(protrusion_of_profiles(
+        Some(SET + 1),
+        &[111],
+        vec![
+            profile_group(
+                SET,
+                &XY,
+                1,
+                200,
+                &[
+                    Member2d::Arc([0.034, 0.024, 0.006, 0.0, FRAC_PI_2]),
+                    Member2d::Line([0.0, 0.0, 0.04, 0.0]),
+                ],
+            ),
+            second_group(&[Member2d::Shared(200)]),
+        ],
+        &SKETCH_CLASSES,
+    ));
+    let owners: Vec<_> = result
+        .ir()
+        .design
+        .sketches
+        .iter()
+        .map(|sketch| (sketch.id.as_str(), sketch.owner.as_str()))
+        .collect();
+    assert_eq!(
+        owners,
+        [
+            ("solidedge:model:sketch#101", "solidedge:model:feature#101"),
+            ("solidedge:model:sketch#111", "solidedge:model:feature#10"),
+        ]
+    );
+    let stated = stated(&result);
+    assert_eq!(
+        pairs(&stated),
+        [("101-200", "101"), ("111-200", "111"), ("201", "101")]
+    );
+    for (id, _, curve) in &stated {
+        assert_eq!(
+            id.ends_with("-200"),
+            matches!(curve, PlanarCurve::Arc { radius, .. } if (radius.get() - 6.0).abs() <= EPS_MM)
+        );
+    }
+    assert!(!codes(&result).contains(&"id.repeated".to_owned()));
+    let link = messages(&result, SHARED_LINK);
+    assert_eq!(link.len(), 1);
+    assert!(link[0].starts_with("1 curve object(s)"));
+}
+
+#[test]
+fn a_dimension_of_a_shared_line_is_an_unread_member_of_each_profile() {
+    let classes = SKETCH_CLASSES.map(|class| match class {
+        "CLSID_JConstraint2d" => "CLSID_JDim",
+        other => other,
+    });
+    let result = decode(protrusion_of_profiles(
+        None,
+        &[SET + 1, 111],
+        vec![
+            profile_group(
+                SET,
+                &XY,
+                1,
+                200,
+                &[Member2d::Line([0.0, 0.0, 0.04, 0.0]), Member2d::Constraint],
+            ),
+            second_group(&[Member2d::Shared(200), Member2d::Shared(201)]),
+        ],
+        &classes,
+    ));
+    assert_eq!(
+        pairs(&stated(&result)),
+        [("101-200", "101"), ("111-200", "111")]
+    );
+    let relations = messages(&result, "sketch.relations-unread");
+    assert_eq!(relations.len(), 1);
+    assert!(relations[0].starts_with("2 profile member(s)"));
+}
+
+#[test]
+fn a_curve_of_one_stated_sketch_keeps_its_object_identifier() {
+    let first = || profile_group(SET, &XY, 1, 200, &[Member2d::Line([0.0, 0.0, 0.04, 0.0])]);
+    let alone = vec![first()];
+    let beside_an_unused_profile = vec![first(), second_group(&[Member2d::Shared(200)])];
+    for groups in [alone, beside_an_unused_profile] {
+        let result = decode(protrusion_of_profiles(
+            None,
+            &[SET + 1],
+            groups,
+            &SKETCH_CLASSES,
+        ));
+        assert_eq!(pairs(&stated(&result)), [("200", "101")]);
+        assert!(messages(&result, SHARED_LINK).is_empty());
     }
 }

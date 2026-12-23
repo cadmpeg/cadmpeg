@@ -2453,115 +2453,304 @@ impl<'r> Reader<'r, '_> {
             }
             let outer_workers = self.workers;
             let active_outer = AtomicUsize::new(0);
-            let indices = (0..parallel).collect::<Vec<_>>();
             let mut options = ForkOptions {
                 workers,
                 max_inflight_weight: Some(NORMAL_WINDOW),
             }
             .with_heavy_weight(u64_from_index(HEAVY_BYTES));
             options.max_heavy_concurrent = 1;
-            let mut wave_ends = vec![workers.min(parallel)];
-            let step = (2 * workers).clamp(16, 32);
-            let mut next = workers;
-            while next < parallel {
-                next = (next + step).min(parallel);
-                wave_ends.push(next);
-            }
-            'waves: for end in wave_ends {
-                let end = end.min(parallel);
-                let start = out.len();
-                if end <= start {
-                    continue;
+
+            let mut heavy_indices = Vec::new();
+            let mut normal_indices = Vec::new();
+            for (i, history) in histories.iter().enumerate().take(parallel) {
+                if history.blob.len() >= HEAVY_BYTES {
+                    heavy_indices.push(i);
+                } else {
+                    normal_indices.push(i);
                 }
-                let shared = AtomicUsize::new(reach.0);
-                let work = reader.work.remaining();
-                let revisions = revision_work.remaining();
-                let state_pool = Arc::new(AtomicWorkPool::new(work, workers));
-                let revision_pool = Arc::new(AtomicWorkPool::new(revisions, workers));
-                let forks = self.ctx.fork_each_with(
+            }
+            let use_heavy_first = !heavy_indices.is_empty() && !normal_indices.is_empty();
+
+            if use_heavy_first {
+                // Run heavy histories first while `out` holds no accumulated normal walks,
+                // then drain normal waves and commit everything in canonical `0..parallel` order.
+                heavy_indices.sort_unstable_by(|&a, &b| {
+                    histories[b].blob.len().cmp(&histories[a].blob.len())
+                });
+                let heavy_work = reader.work.remaining();
+                let heavy_revisions = revision_work.remaining();
+                let heavy_state_pool = Arc::new(AtomicWorkPool::new(heavy_work, workers));
+                let heavy_revision_pool = Arc::new(AtomicWorkPool::new(heavy_revisions, workers));
+                let heavy_shared = AtomicUsize::new(reach.0);
+                let heavy_forks = self.ctx.fork_each_with(
                     options,
-                    &indices[start..end],
+                    &heavy_indices,
                     |&index| u64_from_index(histories[index].blob.len()),
                     |ctx, &index| {
                         active_outer.fetch_add(1, Relaxed);
                         let _guard = OuterGuard(&active_outer);
                         let reader = stored_states::StateReader::with_budget(
                             ir.tolerances,
-                            WorkBudget::drawing_from(&state_pool, work),
+                            WorkBudget::drawing_from(&heavy_state_pool, heavy_work),
                         );
-                        let revision = Rc::new(WorkBudget::drawing_from(&revision_pool, revisions));
-                        let active = active_outer.load(Relaxed).max(1);
-                        let item_workers = if histories[index].blob.len() >= HEAVY_BYTES {
-                            outer_workers
-                        } else if active < outer_workers && end - start < outer_workers {
-                            (outer_workers / active).clamp(1, 4)
-                        } else {
-                            1
-                        };
+                        let revision = Rc::new(WorkBudget::drawing_from(
+                            &heavy_revision_pool,
+                            heavy_revisions,
+                        ));
                         let result = read(
                             ctx,
                             &reader,
                             &revision,
                             index,
-                            Reach(shared.load(Relaxed)),
-                            Some(&shared),
-                            item_workers,
+                            Reach(heavy_shared.load(Relaxed)),
+                            Some(&heavy_shared),
+                            outer_workers,
                         )
                         .ok()?;
                         if reader.work.exhausted() || revision.exhausted() {
                             return None;
                         }
-                        if !result.cancelled {
-                            shared.fetch_min(result.stop, Relaxed);
-                        }
                         Some((result, reader.work.consumed(), revision.consumed()))
                     },
                 );
-                let complete = forks.len() == end - start;
-                for fork in forks {
-                    let index = out.len();
-                    let (attempt, state, revision) = &fork.value;
-                    let head = heads[index].map(|state| Want {
-                        state,
-                        consumed: BTreeSet::new(),
-                    });
-                    let projected =
-                        owners[index].is_some() || !consumed[index].unconsumed().is_empty();
-                    // The item indices identify the exact prefix of this history's target sequence.
-                    if attempt.cancelled
-                        || attempt.items != reach.targets(head.as_ref(), wants, index, projected).1
-                    {
-                        let fallback_workers = if histories[index].blob.len() >= HEAVY_BYTES {
-                            self.workers
+                let mut heavy_pending = BTreeMap::new();
+                for (&index, fork) in heavy_indices.iter().zip(heavy_forks) {
+                    heavy_pending.insert(index, fork);
+                }
+                let heavy_set: BTreeSet<usize> = heavy_indices.iter().copied().collect();
+                let mut normal_pending = std::collections::VecDeque::new();
+                let mut normal_pos = 0_usize;
+                let step = (2 * workers).clamp(16, 32);
+                let mut first_wave = true;
+                'heavy_first_waves: while out.len() < parallel {
+                    let wave_cap = if first_wave {
+                        first_wave = false;
+                        workers
+                    } else {
+                        step
+                    };
+                    let wave_end = (normal_pos + wave_cap).min(normal_indices.len());
+                    let wave_slice = &normal_indices[normal_pos..wave_end];
+                    let complete = if wave_slice.is_empty() {
+                        true
+                    } else {
+                        let shared = AtomicUsize::new(reach.0);
+                        let work = reader.work.remaining();
+                        let revisions = revision_work.remaining();
+                        let state_pool = Arc::new(AtomicWorkPool::new(work, workers));
+                        let revision_pool = Arc::new(AtomicWorkPool::new(revisions, workers));
+                        let forks = self.ctx.fork_each_with(
+                            options,
+                            wave_slice,
+                            |&index| u64_from_index(histories[index].blob.len()),
+                            |ctx, &index| {
+                                active_outer.fetch_add(1, Relaxed);
+                                let _guard = OuterGuard(&active_outer);
+                                let reader = stored_states::StateReader::with_budget(
+                                    ir.tolerances,
+                                    WorkBudget::drawing_from(&state_pool, work),
+                                );
+                                let revision =
+                                    Rc::new(WorkBudget::drawing_from(&revision_pool, revisions));
+                                let active = active_outer.load(Relaxed).max(1);
+                                let item_workers =
+                                    if active < outer_workers && wave_slice.len() < outer_workers {
+                                        (outer_workers / active).clamp(1, 4)
+                                    } else {
+                                        1
+                                    };
+                                let result = read(
+                                    ctx,
+                                    &reader,
+                                    &revision,
+                                    index,
+                                    Reach(shared.load(Relaxed)),
+                                    Some(&shared),
+                                    item_workers,
+                                )
+                                .ok()?;
+                                if reader.work.exhausted() || revision.exhausted() {
+                                    return None;
+                                }
+                                if !result.cancelled {
+                                    shared.fetch_min(result.stop, Relaxed);
+                                }
+                                Some((result, reader.work.consumed(), revision.consumed()))
+                            },
+                        );
+                        let done = forks.len() == wave_slice.len();
+                        for (&index, fork) in wave_slice.iter().zip(forks) {
+                            normal_pending.push_back((index, fork));
+                        }
+                        normal_pos = wave_end;
+                        done
+                    };
+                    while out.len() < parallel {
+                        let index = out.len();
+                        let fork = if heavy_set.contains(&index) {
+                            let Some(fork) = heavy_pending.remove(&index) else {
+                                break 'heavy_first_waves;
+                            };
+                            fork
+                        } else if normal_pending.front().is_some_and(|(i, _)| *i == index) {
+                            let Some((_, fork)) = normal_pending.pop_front() else {
+                                break 'heavy_first_waves;
+                            };
+                            fork
                         } else {
-                            1
+                            break;
                         };
-                        let rerun = read(
-                            self.ctx,
-                            &reader,
-                            &revision_work,
-                            index,
-                            Reach(reach.0),
-                            None,
-                            fallback_workers,
-                        )?;
-                        reach.0 = reach.0.min(rerun.stop);
-                        out.push(rerun.walk);
+                        let (attempt, state, revision) = &fork.value;
+                        let head = heads[index].map(|state| Want {
+                            state,
+                            consumed: BTreeSet::new(),
+                        });
+                        let projected =
+                            owners[index].is_some() || !consumed[index].unconsumed().is_empty();
+                        if attempt.cancelled
+                            || attempt.items
+                                != reach.targets(head.as_ref(), wants, index, projected).1
+                        {
+                            let fallback_workers = if heavy_set.contains(&index) {
+                                self.workers
+                            } else {
+                                1
+                            };
+                            let rerun = read(
+                                self.ctx,
+                                &reader,
+                                &revision_work,
+                                index,
+                                Reach(reach.0),
+                                None,
+                                fallback_workers,
+                            )?;
+                            reach.0 = reach.0.min(rerun.stop);
+                            out.push(rerun.walk);
+                            continue;
+                        }
+                        if *state > reader.work.remaining()
+                            || *revision > revision_work.remaining()
+                            || !self.ctx.commit_fork(&fork)
+                        {
+                            break 'heavy_first_waves;
+                        }
+                        reader.work.charge_by(*state);
+                        revision_work.charge_by(*revision);
+                        reach.0 = reach.0.min(attempt.stop);
+                        out.push(fork.value.0.walk);
+                    }
+                    if !complete {
+                        break;
+                    }
+                }
+            } else {
+                let indices = (0..parallel).collect::<Vec<_>>();
+                let mut wave_ends = vec![workers.min(parallel)];
+                let step = (2 * workers).clamp(16, 32);
+                let mut next = workers;
+                while next < parallel {
+                    next = (next + step).min(parallel);
+                    wave_ends.push(next);
+                }
+                'waves: for end in wave_ends {
+                    let end = end.min(parallel);
+                    let start = out.len();
+                    if end <= start {
                         continue;
                     }
-                    if *state > reader.work.remaining()
-                        || *revision > revision_work.remaining()
-                        || !self.ctx.commit_fork(&fork)
-                    {
-                        break 'waves;
+                    let shared = AtomicUsize::new(reach.0);
+                    let work = reader.work.remaining();
+                    let revisions = revision_work.remaining();
+                    let state_pool = Arc::new(AtomicWorkPool::new(work, workers));
+                    let revision_pool = Arc::new(AtomicWorkPool::new(revisions, workers));
+                    let forks = self.ctx.fork_each_with(
+                        options,
+                        &indices[start..end],
+                        |&index| u64_from_index(histories[index].blob.len()),
+                        |ctx, &index| {
+                            active_outer.fetch_add(1, Relaxed);
+                            let _guard = OuterGuard(&active_outer);
+                            let reader = stored_states::StateReader::with_budget(
+                                ir.tolerances,
+                                WorkBudget::drawing_from(&state_pool, work),
+                            );
+                            let revision =
+                                Rc::new(WorkBudget::drawing_from(&revision_pool, revisions));
+                            let active = active_outer.load(Relaxed).max(1);
+                            let item_workers = if histories[index].blob.len() >= HEAVY_BYTES {
+                                outer_workers
+                            } else if active < outer_workers && end - start < outer_workers {
+                                (outer_workers / active).clamp(1, 4)
+                            } else {
+                                1
+                            };
+                            let result = read(
+                                ctx,
+                                &reader,
+                                &revision,
+                                index,
+                                Reach(shared.load(Relaxed)),
+                                Some(&shared),
+                                item_workers,
+                            )
+                            .ok()?;
+                            if reader.work.exhausted() || revision.exhausted() {
+                                return None;
+                            }
+                            if !result.cancelled {
+                                shared.fetch_min(result.stop, Relaxed);
+                            }
+                            Some((result, reader.work.consumed(), revision.consumed()))
+                        },
+                    );
+                    let complete = forks.len() == end - start;
+                    for fork in forks {
+                        let index = out.len();
+                        let (attempt, state, revision) = &fork.value;
+                        let head = heads[index].map(|state| Want {
+                            state,
+                            consumed: BTreeSet::new(),
+                        });
+                        let projected =
+                            owners[index].is_some() || !consumed[index].unconsumed().is_empty();
+                        // The item indices identify the exact prefix of this history's target sequence.
+                        if attempt.cancelled
+                            || attempt.items
+                                != reach.targets(head.as_ref(), wants, index, projected).1
+                        {
+                            let fallback_workers = if histories[index].blob.len() >= HEAVY_BYTES {
+                                self.workers
+                            } else {
+                                1
+                            };
+                            let rerun = read(
+                                self.ctx,
+                                &reader,
+                                &revision_work,
+                                index,
+                                Reach(reach.0),
+                                None,
+                                fallback_workers,
+                            )?;
+                            reach.0 = reach.0.min(rerun.stop);
+                            out.push(rerun.walk);
+                            continue;
+                        }
+                        if *state > reader.work.remaining()
+                            || *revision > revision_work.remaining()
+                            || !self.ctx.commit_fork(&fork)
+                        {
+                            break 'waves;
+                        }
+                        reader.work.charge_by(*state);
+                        revision_work.charge_by(*revision);
+                        reach.0 = reach.0.min(attempt.stop);
+                        out.push(fork.value.0.walk);
                     }
-                    reader.work.charge_by(*state);
-                    revision_work.charge_by(*revision);
-                    reach.0 = reach.0.min(attempt.stop);
-                    out.push(fork.value.0.walk);
-                }
-                if !complete {
-                    break;
+                    if !complete {
+                        break;
+                    }
                 }
             }
         }
