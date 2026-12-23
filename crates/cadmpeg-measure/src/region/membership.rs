@@ -84,40 +84,25 @@ pub(crate) struct Indicator {
 }
 
 impl Indicator {
-    /// Signed crossings of the leg `u = u0` from `v = from` to `v = to`.
-    fn along_v(&self, u0: f64, from: f64, to: f64) -> Outcome<i64> {
+    /// Signed crossings of the leg that holds axis `held` at `at` and runs
+    /// the other axis from `from` to `to`.
+    fn crossings(&self, held: usize, at: f64, from: f64, to: f64) -> Outcome<i64> {
+        let run = 1 - held;
         let direction: i64 = if to >= from { 1 } else { -1 };
+        // The sense of a segment that crosses with `held` increasing.
+        let sense: i64 = if held == 0 { 1 } else { -1 };
         let mut count = 0;
         for polyline in &self.loops {
             for (a, b) in polyline.segments() {
-                if a[0] == b[0] {
+                if a[held] == b[held] {
                     continue;
                 }
-                let side: i64 = if b[0] > a[0] { 1 } else { -1 };
-                for x in lifts(u0, [a[0].min(b[0]), a[0].max(b[0])], self.periods[0])? {
-                    let height = a[1] + (x - a[0]) / (b[0] - a[0]) * (b[1] - a[1]);
-                    if on_leg(height, from, to, self.periods[1]) {
-                        count += side * direction;
-                    }
-                }
-            }
-        }
-        Ok(count)
-    }
-
-    /// Signed crossings of the leg `v = v0` from `u = from` to `u = to`.
-    fn along_u(&self, v0: f64, from: f64, to: f64) -> Outcome<i64> {
-        let direction: i64 = if to >= from { 1 } else { -1 };
-        let mut count = 0;
-        for polyline in &self.loops {
-            for (a, b) in polyline.segments() {
-                if a[1] == b[1] {
-                    continue;
-                }
-                let side: i64 = if b[1] > a[1] { -1 } else { 1 };
-                for y in lifts(v0, [a[1].min(b[1]), a[1].max(b[1])], self.periods[1])? {
-                    let across = a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
-                    if on_leg(across, from, to, self.periods[0]) {
+                let side = if b[held] > a[held] { sense } else { -sense };
+                let range = [a[held].min(b[held]), a[held].max(b[held])];
+                for lift in lifts(at, range, self.periods[held])? {
+                    let crossing =
+                        a[run] + (lift - a[held]) / (b[held] - a[held]) * (b[run] - a[run]);
+                    if on_leg(crossing, from, to, self.periods[run]) {
                         count += side * direction;
                     }
                 }
@@ -140,9 +125,9 @@ impl Indicator {
         let v_target = self.nearest(1, v, target[1]);
         let u_target = self.nearest(0, u, target[0]);
         let level = self.clear_level(v_target);
-        Ok(1 + self.along_v(u, v, level)?
-            + self.along_u(level, u, u_target)?
-            + self.along_v(u_target, level, v_target)?)
+        Ok(1 + self.crossings(0, u, v, level)?
+            + self.crossings(1, level, u, u_target)?
+            + self.crossings(0, u_target, level, v_target)?)
     }
 
     /// `v`, or a level just above it halfway to the next polyline point
@@ -195,7 +180,7 @@ impl Indicator {
     /// loop point (`toward = −1`) on a domain whose `v` is not periodic.
     pub(crate) fn beyond(&self, toward: f64) -> Outcome<i64> {
         let [u, v] = self.reference;
-        Ok(1 + self.along_v(u, v, toward * f64::INFINITY)?)
+        Ok(1 + self.crossings(0, u, v, toward * f64::INFINITY)?)
     }
 }
 

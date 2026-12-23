@@ -9,16 +9,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_i64, truncate_f64_to_usize};
+use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 
-use super::geom::{corner, dot, norm, sub, Slot, NONE, V3};
+use super::geom::{cell_of, corner, dot, norm, sub, Cell, Slot, NONE, V3};
 use super::{adjacency, weld};
 use super::{
     MeshBrepError, MAX_REPAIR_PROBES, MAX_REPAIR_ROUNDS, REPAIR_PROBES_PER_TRIANGLE,
     REPAIR_SAMPLE_CELL_FACTOR,
 };
-
-type Cell = [i64; 3];
 
 /// A vertex found on an unpaired edge, ordered along that edge.
 struct OnEdge {
@@ -30,15 +28,6 @@ struct OnEdge {
 pub(super) struct Repaired {
     pub(super) tris: Vec<[usize; 3]>,
     pub(super) splits: usize,
-}
-
-fn cell_of(p: V3, inverse: f64) -> Result<Cell, MeshBrepError> {
-    let mut cell = [0_i64; 3];
-    for (slot, coordinate) in cell.iter_mut().zip(p) {
-        *slot = truncate_f64_to_i64((coordinate * inverse).floor())
-            .ok_or(MeshBrepError::CoordinateTooLarge)?;
-    }
-    Ok(cell)
 }
 
 fn lerp(a: V3, b: V3, t: f64) -> V3 {

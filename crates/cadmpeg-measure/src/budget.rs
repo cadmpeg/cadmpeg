@@ -710,16 +710,30 @@ impl ItemBudget<'_> {
         canal: (usize, Placement),
         t: f64,
     ) -> Option<CanalFrame> {
-        let own = self.read().columns.frame(canal, t.to_bits());
-        let (frame, units) = own.or_else(|| {
+        self.known_column_value(ctx, MemoKey::Frame(canal, t.to_bits()), |columns| {
+            columns.frame(canal, t.to_bits())
+        })
+    }
+
+    /// The value `find` reads from the columns this slice kept, or from those
+    /// kept ahead of it, charging the work it charged. `key` names the value
+    /// for the pass ahead when neither holds it.
+    fn known_column_value<T>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        key: MemoKey,
+        find: impl Fn(&ReusedColumns) -> Option<(T, usize)>,
+    ) -> Option<T> {
+        let own = find(&self.read().columns);
+        let (value, units) = own.or_else(|| {
             let ahead = self.ahead.as_ref()?;
-            let known = ahead.memo.columns.frame(canal, t.to_bits());
+            let known = find(&ahead.memo.columns);
             if known.is_none() {
-                ahead.miss(MemoKey::Frame(canal, t.to_bits()));
+                ahead.miss(key);
             }
             known
         })?;
-        self.repay(ctx, units).then_some(frame)
+        self.repay(ctx, units).then_some(value)
     }
 
     /// Keep `frame`, the section frame of the canal of `canal` at spine
@@ -772,16 +786,9 @@ impl ItemBudget<'_> {
         t: f64,
     ) -> Option<CanalColumn> {
         let canal = (blend, placement);
-        let own = self.read().columns.column(canal, t.to_bits());
-        let (column, units) = own.or_else(|| {
-            let ahead = self.ahead.as_ref()?;
-            let known = ahead.memo.columns.column(canal, t.to_bits());
-            if known.is_none() {
-                ahead.miss(MemoKey::Column(canal, t.to_bits()));
-            }
-            known
-        })?;
-        self.repay(ctx, units).then_some(column)
+        self.known_column_value(ctx, MemoKey::Column(canal, t.to_bits()), |columns| {
+            columns.column(canal, t.to_bits())
+        })
     }
 
     /// Keep `column`, the column of the canal of blend `blend` under
@@ -841,16 +848,9 @@ impl ItemBudget<'_> {
         canal: (usize, Placement),
         support: usize,
     ) -> Option<FootGrid> {
-        let own = self.read().columns.grid(canal, support);
-        let (grid, units) = own.or_else(|| {
-            let ahead = self.ahead.as_ref()?;
-            let known = ahead.memo.columns.grid(canal, support);
-            if known.is_none() {
-                ahead.miss(MemoKey::Grid(canal, support));
-            }
-            known
-        })?;
-        self.repay(ctx, units).then_some(grid)
+        self.known_column_value(ctx, MemoKey::Grid(canal, support), |columns| {
+            columns.grid(canal, support)
+        })
     }
 
     /// Keep `grid`, the foot grid of support `support` of the canal of blend

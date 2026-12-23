@@ -3,9 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::convert::truncate_f64_to_i64;
-
-use super::geom::{sub, Slot, NONE, V3};
+use super::geom::{cell_of, sub, Cell, Slot, NONE, V3};
 use super::MeshBrepError;
 
 /// Welded vertex table.
@@ -14,17 +12,6 @@ pub(super) struct Welded {
     pub(super) positions: Vec<V3>,
     /// Input index to welded index; `NONE` for unreferenced input points.
     pub(super) map: Vec<usize>,
-}
-
-type Cell = [i64; 3];
-
-fn cell_of(p: V3, inverse: f64) -> Result<Cell, MeshBrepError> {
-    let mut cell = [0_i64; 3];
-    for (slot, coordinate) in cell.iter_mut().zip(p) {
-        *slot = truncate_f64_to_i64((coordinate * inverse).floor())
-            .ok_or(MeshBrepError::CoordinateTooLarge)?;
-    }
-    Ok(cell)
 }
 
 /// Weld every point referenced by `triangles` to the lowest-numbered

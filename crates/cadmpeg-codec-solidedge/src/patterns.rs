@@ -21,9 +21,7 @@ use cadmpeg_ir::design::ops::shared::{
     CircularLayout, LinearLayout, LinearRun, MirrorLayout, PatternLayout, PatternRun, RunSides,
     Spacing,
 };
-use cadmpeg_ir::design::selection::{
-    Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, Selection,
-};
+use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
@@ -31,7 +29,9 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::construction;
-use crate::extents::{model_point, named, real_at, slot, MM_PER_M, PART_CLASS};
+use crate::extents::{
+    input_selection, model_point, named, named_of_class, real_at, slot, MM_PER_M, PART_CLASS,
+};
 use crate::features::{feature_id, function_span, Kind, Listed};
 use crate::layout::{arc_2d, fast_mirror_slots, line_2d, mirror_group, pattern_group};
 use crate::loss::SolidEdgeLossCode;
@@ -109,25 +109,11 @@ fn seed_of(
 }
 
 fn seeds(ids: &[u32]) -> Result<PatternSeeds, String> {
-    let picks = ids
-        .iter()
-        .map(|&id| Picked {
-            target: PickTarget::FeatureResult(feature_id(id)),
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        })
-        .collect();
-    let features: OrderedSelection = Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(picks).map_err(|_| "the seed selection is invalid".to_owned())?,
-        ),
-        native: None,
-    };
+    let features = input_selection(
+        ids.iter()
+            .map(|&id| PickTarget::FeatureResult(feature_id(id))),
+        "the seed selection is invalid",
+    )?;
     Ok(PatternSeeds::Features {
         features,
         method: None,
@@ -414,15 +400,13 @@ fn read_mirror(
     group: &Object<'_>,
 ) -> Result<FeatureOperation, String> {
     let (ids, plane_at) = mirror_seeds(cluster, types, listed, group)?;
-    let (plane, class) = named(
+    let plane = named_of_class(
         cluster,
         types,
         word(group, plane_at, "mirror plane")?,
         "mirror plane",
+        PLANE_CLASS,
     )?;
-    if class != PLANE_CLASS {
-        return Err(format!("the mirror plane object is of class {class}"));
-    }
     let layout = PatternLayout::Mirror(MirrorLayout {
         plane: crate::reference_planes::plane(&plane)?,
         stitch_tolerance: None,
