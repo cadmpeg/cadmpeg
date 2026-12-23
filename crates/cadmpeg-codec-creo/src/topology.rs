@@ -672,19 +672,6 @@ pub(crate) fn scoped_nonvisible_successors(
                     _ => None,
                 });
                 if let Some((next_id, next_side, next_nonvisible)) = stored {
-                    let matches_incoming = incoming.is_none()
-                        || exit.is_some_and(|exit| {
-                            endpoints
-                                .get(&(next_id, next_side))
-                                .is_some_and(|next_pair| {
-                                    points_match(next_pair[0], exit)
-                                        || points_match(next_pair[1], exit)
-                                })
-                        });
-                    if !matches_incoming {
-                        path_overrides.push(None);
-                        break;
-                    }
                     path_overrides.push(None);
                     current = (next_id, next_side, next_nonvisible);
                     incoming = exit;
