@@ -958,8 +958,6 @@ fn linked_tail(state: Option<i64>, history: Option<&'static str>) -> Tail<'stati
     }
 }
 
-const X: Option<&str> = Some("f3d:Breps/BREP.x:asm-history");
-
 #[test]
 fn a_linked_state_that_the_linking_item_does_not_take_falls_to_no_item() {
     for (tail, suppressed, reason) in [
