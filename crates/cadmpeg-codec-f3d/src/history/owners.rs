@@ -14,11 +14,13 @@ use cadmpeg_ir::{
     report::loss::LossNote,
 };
 
+use crate::design::components::HistoryPairOwner;
 use crate::design::decode::{components::decode_local_components, sketch_owners};
 use crate::design::features;
 use crate::design::parameters::Parameter;
 use crate::design::sketches::Sketches;
 use crate::design::stored_results;
+use crate::history::face_resolution::historical_brep_source;
 use crate::history::scope_graph::{ComponentHistoryNamespace, ScopeHistoryGraph};
 use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -50,6 +52,19 @@ struct Owned {
     partial: bool,
     /// The output body that an `UnStitch` scope consumes.
     consumed: Option<BodyId>,
+    /// Whether every body that the feature changes is outside the current
+    /// model, and the history of these bodies gives the owner.
+    changes_history: bool,
+}
+
+/// What the owners of the features read beside the native records.
+pub(crate) struct AttachInputs<'a> {
+    pub(crate) sketches: &'a Sketches,
+    pub(crate) parameters: &'a [Parameter],
+    /// The ASM history of each parameter scope that binds one, by scope id.
+    pub(crate) scope_histories: &'a HashMap<String, String>,
+    /// The owner of each history-only body-map pair, by pair id.
+    pub(crate) history_owners: &'a HashMap<String, HistoryPairOwner>,
 }
 
 /// Where the sketches of a document are listed, and the definitions that its
@@ -61,6 +76,76 @@ struct Sources<'a> {
     /// The definition whose collection lists a sketch.
     listed: &'a BTreeMap<SketchId, ProductDefinitionId>,
     implicit_roots: &'a BTreeSet<ProductDefinitionId>,
+    /// The definition that owns every body of the history that a scope
+    /// changes, by scope id.
+    changed: &'a BTreeMap<String, ProductDefinitionId>,
+}
+
+/// The definition that owns every body of the history whose state each scope
+/// changes, by scope id. The Design body map gives the bodies of the BREP blob
+/// that holds the history.
+fn changed_histories(
+    native: &F3dNative,
+    definitions: &[ProductDefinition],
+    inputs: &AttachInputs<'_>,
+) -> BTreeMap<String, ProductDefinitionId> {
+    if definitions.len() < 2
+        || !native
+            .design_body_bindings
+            .iter()
+            .any(|binding| binding.history_only)
+    {
+        return BTreeMap::new();
+    }
+    let mut holders = HashMap::<&BodyId, Option<&ProductDefinitionId>>::new();
+    for definition in definitions {
+        for body in &definition.bodies {
+            holders
+                .entry(body)
+                .and_modify(|holder| *holder = holder.filter(|held| **held == definition.id))
+                .or_insert(Some(&definition.id));
+        }
+    }
+    let mut blobs = HashMap::<(&str, &str), Option<&ProductDefinitionId>>::new();
+    for binding in &native.design_body_bindings {
+        let (Some(stream), Some(blob)) = (
+            native_stream(binding.id()),
+            binding.blob_name().strip_prefix("BREP."),
+        ) else {
+            continue;
+        };
+        let owner = if binding.history_only {
+            inputs
+                .history_owners
+                .get(binding.id().as_str())
+                .and_then(|owner| owner.container_owner.as_ref().or(owner.definition.as_ref()))
+        } else {
+            binding
+                .body
+                .as_ref()
+                .and_then(|body| holders.get(body).copied().flatten())
+        };
+        blobs
+            .entry((stream, blob))
+            .and_modify(|held| *held = held.filter(|held| Some(*held) == owner))
+            .or_insert(owner);
+    }
+    native
+        .design_parameter_scopes
+        .iter()
+        .filter(|scope| {
+            scope
+                .history_state_id()
+                .zip(scope.previous_history_state_id())
+                .is_some_and(|(state, previous)| state != previous)
+        })
+        .filter_map(|scope| {
+            let history = inputs.scope_histories.get(&scope.id)?;
+            let blob = historical_brep_source(history)?;
+            let owner = blobs.get(&(native_stream(&scope.id)?, blob)).copied()??;
+            Some((scope.id.clone(), owner.clone()))
+        })
+        .collect()
 }
 
 /// State on each scope of `native` the definition that owns its feature, and
@@ -69,11 +154,15 @@ pub(crate) fn attach(
     ctx: &DecodeContext<'_>,
     scan: &crate::container::ContainerScan<'_>,
     native: &mut F3dNative,
-    sketches: &Sketches,
-    parameters: &[Parameter],
+    inputs: &AttachInputs<'_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let AttachInputs {
+        sketches,
+        parameters,
+        ..
+    } = *inputs;
     let components = decode_local_components(scan, &native.design_component_naming_spaces)?;
     let implicit_roots = components
         .values()
@@ -103,12 +192,14 @@ pub(crate) fn attach(
         },
         losses,
     )?;
+    let changed = changed_histories(native, &ir.model.product_definitions, inputs);
     let sources = Sources {
         sketches,
         definitions: &ir.model.product_definitions,
         bodies: &ir.geometry.bodies,
         listed: &listed,
         implicit_roots: &implicit_roots,
+        changed: &changed,
     };
     let owned = read(native, &sources, parameters, losses)?;
     state(&owned, &mut native.design_parameter_scopes);
@@ -209,6 +300,7 @@ fn features(native: &F3dNative, sketches: &Sketches) -> Vec<Owned> {
                     placed,
                     partial: false,
                     consumed,
+                    changes_history: false,
                 }
             })
             .collect::<Vec<_>>();
@@ -321,6 +413,21 @@ fn read(
     }
     for (index, feature) in features.iter_mut().enumerate() {
         feature.owner = owners.remove(&feature.scope).flatten();
+        // A feature whose changed bodies a later feature consumes has no
+        // output body. It belongs to the definition that owns the bodies of
+        // the history that it changes.
+        let scope = &native.design_parameter_scopes[feature.scope];
+        if let (true, Some(owner), Some(holder)) = (
+            feature.outputs.is_empty(),
+            &feature.owner,
+            sources.changed.get(&scope.id),
+        ) {
+            feature.changes_history = true;
+            if owner != holder {
+                feature.owner = Some(holder.clone());
+                moved.push((index, holder.clone()));
+            }
+        }
         let owned_bodies = feature.owner.as_ref().and_then(|owner| {
             bodies_by_owner
                 .get(owner)
@@ -418,7 +525,7 @@ fn read(
 /// Moves the inputs a feature consumes to the definition its outputs moved
 /// it to, so that definition's history replays on its own.
 ///
-/// An input moves only when it produces no body and every feature that
+/// An input moves only when it produces and changes no body and every feature that
 /// consumes it already belongs to the new definition. The captured bodies of a
 /// base feature keep their component, and so does a sketch that a collection of
 /// another definition lists: the explicit collection reference outranks
@@ -445,6 +552,7 @@ fn follow_consumed_inputs(
             let scope = &native.design_parameter_scopes[row.scope];
             if row.owner.as_ref() == Some(&owner)
                 || !row.outputs.is_empty()
+                || row.changes_history
                 || scope.kind() == DesignFeatureKind::BaseFeature
                 || crate::records::feature::derived_base::is_derived_base(scope)
             {

@@ -485,8 +485,12 @@ impl Natives {
                     ctx,
                     scan,
                     &mut native,
-                    &crate::design::sketches::Sketches::default(),
-                    &parameters,
+                    &crate::history::owners::AttachInputs {
+                        sketches: &crate::design::sketches::Sketches::default(),
+                        parameters: &parameters,
+                        scope_histories: &std::collections::HashMap::new(),
+                        history_owners: &std::collections::HashMap::new(),
+                    },
                     &mut ir,
                     &mut Vec::new(),
                 )
