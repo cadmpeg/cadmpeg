@@ -2017,13 +2017,15 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 **Note.** The decoder takes the angle of each line from its bend-line record. Where a scope has no bend-line records that read, or they disagree with the reference table, it takes the angle from the owner that follows the line group in the table and reports `feature.bend-line-owner-order-assumed`. The native record keeps the control bytes and the position of each line. The position is the `zone` of the neutral Bend; a Bend whose lines store different positions or a position above 2, or whose bend-line records do not read, has no zone and reports `feature.design-operand-omitted`.
 
-### DR-4156. ConvertToSheetMetal second face, body and rule
+### DR-4156. ConvertToSheetMetal faces, body and rule
 
-**Question.** Is the second face of a `ConvertToSheetMetal` scope the one opposite the face that stays in place, at the sheet thickness, and which stored link names the body and the sheet-metal rule of the conversion?
+**Question.** Is the second face of a `ConvertToSheetMetal` scope the one opposite the face that stays in place, at the sheet thickness? Which stored link names the body and the sheet-metal rule of the conversion? Which face stays in place when the point pick and the first face group select different faces?
 
-**Known.** `f3d.md` §3.1 "A `ConvertToSheetMetal` scope turns a solid" gives the ordered references. The decoder keeps the second face in the source setting `f3d:convert_second_face`. It leaves the body unread and the rule and the thickness unstated, and reports them with `feature.design-operand-omitted`. A design that holds a conversion also holds a sheet-metal rule record whose name ends in `(Convert)` and whose first entry is the thickness. No reference of the scope names that record. Optional slot 0 of the settings record of a later sheet-metal feature names the conversion scope (`f3d.md` §3.1). That settings record names the rule of the later feature, which can be a different rule from the one whose name ends in `(Convert)`.
+**Known.** `f3d.md` §3.1 "A `ConvertToSheetMetal` scope turns a solid" gives the ordered references and the rule that a conversion makes. Optional slot 0 of the settings record of a later sheet-metal feature names the conversion scope. That settings record names the rule of the later feature, which can be a rule that the design took after the conversion.
 
-**Need.** One design with two conversions of bodies of different thickness, with the second face and the rule of each body.
+**Need.** One design with two conversions of bodies of different thickness, with the second face and the rule of each body. One design whose sheet-metal rule changes between a conversion and a later flange, with the rule of the conversion after the change.
+
+**Note.** The decoder keeps the second face in the source setting `f3d:convert_second_face` and leaves the body unread. It takes the face of the first group as the face that stays in place, and reports `feature.convert-face-order-assumed` when the point pick does not repeat its recipe. It takes the one rule whose name ends in `(Convert)` as the rule of the one conversion, which gives the thickness, and reports `feature.convert-rule-assumed`. Where the design holds several conversions or several such rules, or a settings record that names the conversion names another rule, it leaves the rule and the thickness unstated and reports `feature.design-operand-omitted`.
 
 ### DR-160. EdgeFlange corner controls
 

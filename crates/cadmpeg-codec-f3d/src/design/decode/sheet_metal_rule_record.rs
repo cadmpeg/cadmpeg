@@ -26,6 +26,8 @@ pub(super) struct RuleValues {
     /// Whether the places of the bend radius and the K factor are taken from
     /// the version-1 form.
     pub(super) assumed: bool,
+    /// The display name of the rule.
+    pub(super) name: Option<String>,
 }
 
 /// Read a rule record of `version` whose primary frame is `view`.
@@ -69,7 +71,7 @@ pub(super) fn read<'a>(
     view.u32_le()?;
     view.u32_le()?;
     entry(&mut view)?;
-    let (thickness, k_factor) = if version == 0 {
+    let (thickness, k_factor, name) = if version == 0 {
         text(&mut view)?;
         let k_factor = Located {
             offset: u64_from_index(view.position()),
@@ -77,10 +79,10 @@ pub(super) fn read<'a>(
         };
         text(&mut view)?;
         entry(&mut view)?;
-        text(&mut view)?;
+        let name = text(&mut view)?;
         let thickness = entry(&mut view)?;
         reference(&mut view)?;
-        (thickness, finite(k_factor))
+        (thickness, finite(k_factor), Some(name))
     } else {
         text(&mut view)?;
         text(&mut view)?;
@@ -88,14 +90,33 @@ pub(super) fn read<'a>(
         let thickness = entry(&mut view)?;
         reference(&mut view)?;
         let target = reference(&mut view)?;
-        (thickness, allowance(target, types, frame))
+        let name = closing_name(&mut view, types);
+        (thickness, allowance(target, types, frame), name)
     };
     Some(RuleValues {
         bend_radius,
         thickness: positive(thickness),
         k_factor,
         assumed: version == 0,
+        name,
     })
+}
+
+/// The name of a version-1 rule, whose frame closes with the settings records
+/// that name the rule.
+fn closing_name(view: &mut View<'_>, types: &HashMap<u64, (&str, u32)>) -> Option<String> {
+    text(view)?;
+    if view.u8()? > 1 {
+        return None;
+    }
+    text(view)?;
+    let name = text(view)?;
+    let count = view.u32_le()?;
+    let count = view.counted(u64::from(count), 11)?;
+    for _ in 0..count.get() {
+        settings_reference(view, types)?;
+    }
+    view.is_empty().then_some(name)
 }
 
 fn zeros(view: &mut View<'_>, count: usize) -> Option<()> {

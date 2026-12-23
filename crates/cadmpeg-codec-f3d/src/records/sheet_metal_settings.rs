@@ -19,12 +19,13 @@ pub(crate) const RELIEF_GUID: &str = "7C03CB51-CA81-4670-9B00-1A7C08692A8D";
 /// A feature's own corner shape.
 pub(crate) const CORNER_GUID: &str = "26B67EF0-ACDA-4DCD-A34C-F7E2BEBE1B76";
 
+const CONVERT_SLOT: usize = 0;
 const BEND_RADIUS_SLOT: usize = 1;
 const BEND_RADIUS_MASK: u32 = 4;
 /// Each optional slot of a known role, the type of the record it names, and
 /// the mask bits that a present slot sets.
 const SLOT_ROLES: [(usize, &str, u32); 4] = [
-    (0, CONVERT_GUID, 0),
+    (CONVERT_SLOT, CONVERT_GUID, 0),
     (BEND_RADIUS_SLOT, BEND_RADIUS_GUID, BEND_RADIUS_MASK),
     (2, RELIEF_GUID, 0xf0),
     (8, CORNER_GUID, 0x700),
@@ -215,6 +216,10 @@ impl DesignSheetMetalSettings {
     pub(crate) fn overrides_bend_radius(&self) -> bool {
         let bundle = self.inputs.slots().get(BEND_RADIUS_SLOT);
         self.mask & BEND_RADIUS_MASK != 0 || bundle.is_some_and(Option::is_some)
+    }
+    /// The conversion that made the sheet-metal body of the feature.
+    pub(crate) fn converted_by(&self) -> Option<u64> {
+        self.inputs.slots().get(CONVERT_SLOT).copied().flatten()
     }
     pub(crate) fn id(&self) -> &str {
         self.id.text()

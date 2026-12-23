@@ -30,6 +30,20 @@ fn a_rule_states_its_second_entry_as_radius_and_its_k_factor() {
 }
 
 #[test]
+fn a_rule_that_closes_states_its_name() {
+    for version in [0, 1] {
+        let named = Rule {
+            name: Some("Steel (Convert)"),
+            ..Rule::new(version)
+        };
+        let values = values(named, 0).unwrap();
+        assert_eq!(values.name.as_deref(), Some("Steel (Convert)"));
+        assert_eq!(values.k_factor.unwrap().value.get(), 0.3);
+    }
+    assert!(values(Rule::new(1), 0).unwrap().name.is_none());
+}
+
+#[test]
 fn a_rule_can_state_a_sharp_bend_and_a_zero_k_factor() {
     for version in [0, 1] {
         let zero = Rule {

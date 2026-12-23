@@ -5,11 +5,11 @@ use std::io::Cursor;
 
 use cadmpeg_ir::{Codec, DecodeOptions};
 
-use crate::test_support::design_facts::{feature, operation, picks, wire};
+use crate::test_support::design_facts::{feature, operation, picks, rows, scalar, wire};
 use crate::F3dCodec;
 
 #[test]
-fn a_converted_plate_states_the_face_that_stays_in_place() {
+fn a_converted_plate_states_its_rule_and_the_face_that_stays_in_place() {
     let bytes = include_bytes!("../../../../corpus/f3d/convert_to_sheet_metal.f3d");
     let result = F3dCodec
         .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
@@ -25,4 +25,18 @@ fn a_converted_plate_states_the_face_that_stays_in_place() {
     let second = picks(&sheet["source_settings"]["f3d:convert_second_face"]["value"]);
     assert_eq!((fixed.len(), second.len()), (1, 1), "{sheet}");
     assert_ne!(fixed[0], second[0]);
+    let rule = rows(&ir["design"]["sheet_metal_rules"])
+        .iter()
+        .find(|rule| rule["id"] == convert["rule"])
+        .unwrap_or_else(|| panic!("the rule of {sheet}"));
+    let thickness = scalar(&ir, &rule["thickness"]);
+    assert!((thickness - 2.0).abs() < 1e-9, "{rule}");
+    let charged = |code: &str| {
+        let losses = &result.report().losses;
+        losses
+            .iter()
+            .any(|loss| loss.code.to_string().ends_with(code))
+    };
+    assert!(charged("feature.convert-rule-assumed"));
+    assert!(!charged("feature.convert-face-order-assumed"));
 }
