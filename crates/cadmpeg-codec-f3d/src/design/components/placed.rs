@@ -59,7 +59,7 @@ pub(crate) fn read(
                 let mut placed = derived(scope, stored.as_ref(), sources, &mut losses);
                 placed.mirror_seed = stored
                     .as_ref()
-                    .and_then(|stored| mirror_seed(scope, stored, &mirrored, sources));
+                    .and_then(|stored| mirror_seed(scope, stored, &mirrored, sources, &mut losses));
                 Some(placed)
             }
             DesignScopePayload::CopyPaste(Some(operation)) => {
@@ -201,18 +201,34 @@ fn mirror_seed(
     stored: &DesignDerivedInstanceConstruction,
     mirrored: &HashSet<MirroredPath>,
     sources: &Sources<'_>,
+    losses: &mut Vec<LossNote>,
 ) -> Option<OccurrenceId> {
     let step = stored.component_mirror.as_ref()?;
-    let (seed, containers) = step.seed_path.split_last()?;
+    if stored.places_no_source() {
+        return None;
+    }
     let stream = crate::ids::native_stream(&scope.id)?;
-    let nested = (1..=containers.len()).any(|count| {
+    let nested = (1..step.seed_path.len()).any(|count| {
         mirrored.contains(&(
             stream.to_owned(),
             stored.reference.target,
-            containers[..count].to_vec(),
+            step.seed_path[..count].to_vec(),
         ))
     });
-    (!nested).then(|| keyed(stream, seed, sources)).flatten()
+    if nested {
+        return None;
+    }
+    let seed = step
+        .seed_path
+        .last()
+        .and_then(|seed| keyed(stream, seed, sources));
+    if seed.is_none() {
+        losses.push(F3dLossCode::FeatureOccurrencePathUnresolved.note(format!(
+            "{} is a step of a component mirror whose seed has no unique occurrence path; it is stated as the placement of its copy.",
+            scope.id
+        )));
+    }
+    seed
 }
 
 /// The copy that a paste of a local component names.

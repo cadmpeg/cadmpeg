@@ -24,4 +24,4 @@ rewrite_native_record!(DesignDerivedInstanceCarrier, []; {component_record_index
 rewrite_native_scalar!(DesignDerivedInstancePlacement);
 
 rewrite_native_record!(DesignDerivedInstanceReference, []; {target, type_guid});
-rewrite_native_record!(DesignPlacedOccurrences, []; {occurrences, unjoined});
+rewrite_native_record!(DesignPlacedOccurrences, []; {occurrences, unjoined, mirror_seed});

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::body::tests::{occurrence, scope, Document};
+use super::super::body::tests::{noted_with, occurrence, scope, Document};
 use super::*;
 use crate::records::feature::assembly_features::DesignPlacedOccurrences;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -592,8 +592,9 @@ fn a_wide_cut_paste_retains_the_earlier_world_frame_without_a_placement_loss() {
 }
 
 /// A step of a component-mirror item that places `result`, the copy of `seed`
-/// moved to x = `at` cm, across the plane x = 5 cm that record 41 selects.
-fn mirror_step(seed: Option<&str>, result: &str, at: f64) -> DesignParameterScope {
+/// with the axis signs `turn` moved to x = `at` cm, across the plane x = 5 cm
+/// that record 41 selects.
+fn mirror_step(seed: Option<&str>, result: &str, turn: [f64; 3], at: f64) -> DesignParameterScope {
     use crate::records::feature::assembly_features::{
         DesignComponentMirrorPlane, DesignComponentMirrorStep, DesignDerivedInstanceConstruction,
         DesignDerivedInstancePlacement, DesignDerivedInstanceReference,
@@ -602,11 +603,11 @@ fn mirror_step(seed: Option<&str>, result: &str, at: f64) -> DesignParameterScop
     use crate::records::feature::scope::DesignScopePayloadMut;
     let mut scope = placing(DesignFeatureKind::DerivedInstance, &[result], &[]);
     scope.placed_occurrences.as_mut().unwrap().mirror_seed = seed.map(occurrence);
-    let moved = |x: f64| {
+    let moved = |[i, j, k]: [f64; 3], x: f64| {
         let mut rows = [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
+            [i, 0.0, 0.0, 0.0],
+            [0.0, j, 0.0, 0.0],
+            [0.0, 0.0, k, 0.0],
             [0.0, 0.0, 0.0, 1.0],
         ];
         rows[0][3] = x;
@@ -620,12 +621,12 @@ fn mirror_step(seed: Option<&str>, result: &str, at: f64) -> DesignParameterScop
             reference: DesignDerivedInstanceReference::plain(40),
             placements: vec![DesignDerivedInstanceSourcePlacement {
                 reference: DesignDerivedInstanceReference::plain(70),
-                placement: moved(at),
+                placement: moved(turn, at),
             }],
             auxiliary_pairs: Vec::new(),
             repeated_references: Vec::new(),
             primary_reference: DesignDerivedInstanceReference::plain(70),
-            context_placement: moved(2.0),
+            context_placement: moved([1.0; 3], 2.0),
             trailer_guid: "00000000-0000-0000-0000-000000000000"
                 .to_owned()
                 .try_into()
@@ -655,11 +656,21 @@ fn mirror_step(seed: Option<&str>, result: &str, at: f64) -> DesignParameterScop
 fn a_mirror_step_states_its_seed_its_plane_and_its_result() {
     use super::super::body::tests::picks;
     use cadmpeg_ir::design::selection::{PickContext, StepRef};
-    for (at, resolves) in [(8.0, true), (7.0, false)] {
-        let stated = Document::new([mirror_step(Some("a"), "b", at)])
+    const FRAME: F3dLossCode = F3dLossCode::FeatureMirrorPlaneFrameAssumed;
+    let turned = [-1.0, 1.0, -1.0];
+    for (turn, at, resolves, assumed) in [
+        (turned, 8.0, true, false),
+        ([1.0, -1.0, -1.0], 8.0, true, true),
+        (turned, 7.0, false, false),
+    ] {
+        let stated = Document::new([mirror_step(Some("a"), "b", turn, at)])
             .occurrences(&["a", "b"])
             .stated();
         assert_eq!(stated.marked, !resolves);
+        assert_eq!(
+            stated.losses.iter().any(|loss| loss.code == FRAME.kind()),
+            assumed
+        );
         let FeatureOperation::MirrorComponents(mirror) = stated.operation else {
             panic!("expected a component mirror")
         };
@@ -694,11 +705,24 @@ fn a_mirror_step_states_its_seed_its_plane_and_its_result() {
 
 #[test]
 fn a_mirror_step_without_a_seed_places_its_occurrence() {
-    let stated = Document::new([mirror_step(None, "b", 8.0)])
+    let stated = Document::new([mirror_step(None, "b", [-1.0, 1.0, -1.0], 8.0)])
         .occurrences(&["a", "b"])
         .stated();
     let FeatureOperation::Place(place) = stated.operation else {
         panic!("expected a place")
     };
     assert_eq!(place.occurrence, occurrence("b"));
+}
+
+#[test]
+fn a_mirror_step_without_a_path_to_its_seed_charges_the_seed() {
+    let stated = Document::new([mirror_step(Some("lost"), "b", [-1.0, 1.0, -1.0], 8.0)])
+        .occurrences(&["a", "b"])
+        .stated();
+    assert!(noted_with(
+        &stated,
+        F3dLossCode::FeatureDesignOperandOmitted,
+        "the mirrored component"
+    ));
+    assert!(matches!(stated.operation, FeatureOperation::Place(_)));
 }

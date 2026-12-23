@@ -221,3 +221,34 @@ fn derived_instance_optional_keys_use_canonical_absence() {
     let decoded: DesignDerivedInstanceSource = json::from_value(source.clone()).unwrap();
     assert_eq!(json::to_value(decoded).unwrap(), source);
 }
+
+#[test]
+fn placed_occurrences_rewrite_their_mirror_seed() {
+    use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
+    let placed: super::DesignPlacedOccurrences = serde_json::from_str(
+        r#"{"occurrences":["f3d:model:occurrence#copy"],"mirror_seed":"f3d:model:occurrence#seed"}"#,
+    )
+    .unwrap();
+    let mut visited = Vec::new();
+    let rewritten = crate::test_support::with_decode_context(|ctx| {
+        placed
+            .visit_identity_references(ctx, &mut |id| {
+                visited.push(id.to_owned());
+                Ok(())
+            })
+            .unwrap();
+        let mut map = IdentityMap::new(|id: &str| Ok(id.replace("f3d:model", "f3d:member")));
+        placed.rewrite_identities(ctx, &mut map).unwrap()
+    });
+    assert_eq!(
+        visited,
+        ["f3d:model:occurrence#copy", "f3d:model:occurrence#seed"]
+    );
+    assert_eq!(
+        json::to_value(rewritten).unwrap(),
+        cadmpeg_core::json!({
+            "occurrences": ["f3d:member:occurrence#copy"],
+            "mirror_seed": "f3d:member:occurrence#seed"
+        })
+    );
+}

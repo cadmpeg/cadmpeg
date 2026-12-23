@@ -104,14 +104,9 @@ fn sole_mirror(result: &EditableDecodeResult, seed: &str, copy: &str, x: f64) ->
     let Some(InputReference::Picks(selection)) = &input.reference else {
         panic!("the plane input picks")
     };
-    assert!(
-        !result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code
-                == F3dLossCode::FeatureDerivedInstanceContextTransformAssumed.kind())
-    );
+    assert!(!result.report().losses.iter().any(|loss| loss.code
+        == F3dLossCode::FeatureDerivedInstanceContextTransformAssumed.kind()
+        || loss.code == F3dLossCode::FeatureMirrorPlaneFrameAssumed.kind()));
     sole(&selection.picks).target.clone()
 }
 
