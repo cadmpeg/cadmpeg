@@ -2,6 +2,7 @@
 //! The current geometry of a part holds the active configuration's bodies;
 //! the bodies another configuration stores are its evaluation's.
 
+use crate::test_support::native::configuration_read;
 use std::collections::BTreeSet;
 
 use super::{assert_valid, decode};
@@ -48,30 +49,6 @@ fn two_configurations_of(mut source: Vec<u8>) -> Vec<u8> {
 
 fn ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> BTreeSet<&'a str> {
     ids.into_iter().collect()
-}
-
-fn configuration_read(
-    ir: &cadmpeg_ir::CadIr,
-) -> Vec<crate::design_read::configurations::Configuration> {
-    let native = crate::test_support::native::sldprt_native(ir);
-    let mut configurations =
-        crate::design_read::configurations::read(&native.feature_histories).unwrap();
-    let active = ir.design.scopes[0].active_configuration.as_ref().unwrap();
-    let current = configurations
-        .iter_mut()
-        .find(|configuration| &configuration.id == active)
-        .unwrap();
-    current.active = true;
-    current.bodies = Some(
-        ir.geometry
-            .bodies
-            .iter()
-            .map(|body| body.id.clone())
-            .collect::<Vec<_>>()
-            .try_into()
-            .unwrap(),
-    );
-    configurations
 }
 
 #[test]

@@ -2,6 +2,8 @@
 use super::*;
 use crate::records::{Feature, FeatureInputName, ObjectId};
 use crate::test_support::history::bare_feature;
+use crate::test_support::history::bare_lane;
+use crate::test_support::records::input_class;
 use crate::test_support::records::input_name;
 use crate::test_support::recursion_depth_policy;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -81,11 +83,13 @@ fn cstring(text: &str) -> Vec<u8> {
 fn declared_document(bytes: &mut Vec<u8>, classes: &mut Vec<FeatureInputClass>, path: &str) {
     for name in [DOCUMENT_CLASS, STRING_HANDLE_CLASS] {
         classes.push(FeatureInputClass {
-            id: format!("class-{}", classes.len()),
-            parent: "lane".into(),
             ordinal: u32::try_from(classes.len()).unwrap(),
-            offset: u64::try_from(bytes.len()).unwrap(),
-            name: name.into(),
+            ..input_class(
+                &format!("class-{}", classes.len()),
+                "lane",
+                u64::try_from(bytes.len()).unwrap(),
+                name,
+            )
         });
         bytes.extend_from_slice(&[0xff, 0xff, 1, 0]);
         bytes.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
@@ -319,20 +323,10 @@ fn lane(
     names: Vec<FeatureInputName>,
 ) -> FeatureInputLane {
     FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
         native_payload: payload.into(),
         classes,
         names,
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     }
 }
 

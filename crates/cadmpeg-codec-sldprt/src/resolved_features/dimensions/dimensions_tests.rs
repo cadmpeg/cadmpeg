@@ -8,21 +8,20 @@ use super::{
 };
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
-use crate::design_read::sketches::{
-    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement,
-};
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputClass, FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind,
     FeatureInputReference, FeatureInputRelationFamily, FeatureInputRelationInstance,
     SketchInputKind, SketchInputLink, SketchRelationKind,
 };
+use crate::test_support::design::front_sketch;
 use crate::test_support::history::bare_lane;
 use crate::test_support::sketch_records::lane_marker;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
 use std::collections::{BTreeMap, HashMap};
 
@@ -731,19 +730,7 @@ fn declared_entity_handle_uses_curve_child_declaration_before_radius_uniqueness(
 #[test]
 fn transformed_dimensioned_arc_swaps_endpoint_identity_with_minor_geometry() {
     const EPS_FRAME: f64 = 1.0e-8;
-    let sketch = Sketch {
-        id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
-        name: None,
-        configuration: None,
-        placement: SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        profiles: crate::design_read::sketches::SketchProfiles::default(),
-        native_ref: None,
-    };
+    let sketch = front_sketch(SketchId::mint("synthetic:test:id#sketch").unwrap());
     let transform = super::super::transforms::sketch_frame_marker_transform(&sketch, EPS_FRAME)
         .expect("axis-aligned sketch has a marker transform");
     let arc = super::DimensionedArcNative {

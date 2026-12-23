@@ -26,6 +26,11 @@ pub(crate) fn cstring(text: &str) -> Vec<u8> {
     bytes
 }
 
+/// An object-name record: `04 80` and [`cstring`] of `text`.
+pub(crate) fn name_record(text: &str) -> Vec<u8> {
+    [&[0x04, 0x80][..], &cstring(text)].concat()
+}
+
 /// Appends [`cstring`] of `text`.
 pub(crate) fn put_cstring(bytes: &mut Vec<u8>, text: &str) {
     bytes.extend(cstring(text));
@@ -274,7 +279,29 @@ pub(crate) fn plan_fixture_write_with_native_envelope(
     Ok(plan.write_to(writer)?.write_path().clone())
 }
 
-fn decode_bytes(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
+/// Decodes `source`, applies `edit` to its native records, and asserts that
+/// native validation and the declined patch both state `reason`.
+#[track_caller]
+pub(crate) fn assert_edit_declined(
+    source: Vec<u8>,
+    edit: impl FnOnce(&mut crate::native::SldprtNative),
+    reason: &str,
+) {
+    let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decode_bytes(source));
+    native::update_sldprt_native(&mut decoded.ir_mut(), edit);
+    assert!(crate::resolved_features::validate::validate_native(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&SldprtCodec),
+        decoded.ir()
+    )
+    .unwrap()
+    .iter()
+    .any(|finding| finding.message.contains(reason)));
+    let error = plan_inherited_write_declined(decoded.ir(), decoded.source_fidelity());
+    assert!(error.contains(reason), "{error}");
+}
+
+pub(crate) fn decode_bytes(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
     SldprtCodec
@@ -316,6 +343,35 @@ pub(crate) fn set_dimension(ir: &mut CadIr, name: &str, value: f64, unit: UnitSy
             },
         )
         .unwrap();
+}
+
+/// Sets the dimension `name` to `millimetres` and writes the document back.
+pub(crate) fn write_with_dimension(
+    decoded: &mut cadmpeg_test_support::EditableDecodeResult,
+    name: &str,
+    millimetres: f64,
+) -> cadmpeg_ir::codec::DecodeResult {
+    set_dimension(&mut decoded.ir_mut(), name, millimetres, UnitSymbol::Mm);
+    write_patched(decoded.ir(), decoded.source_fidelity())
+}
+
+/// Moves the first point of the document to `moved` of its position and returns
+/// the document written with an authored native envelope.
+pub(crate) fn write_with_moved_point(
+    decoded: &mut cadmpeg_test_support::EditableDecodeResult,
+    moved: impl FnOnce(cadmpeg_ir::math::Point3) -> cadmpeg_ir::math::Point3,
+) -> Vec<u8> {
+    {
+        let mut ir = decoded.ir_mut();
+        let position = moved(ir.geometry.points[0].position().get());
+        ir.geometry.points[0].set_position(
+            cadmpeg_ir::units::FinitePoint3::new(position).expect("a finite position is a point"),
+        );
+    }
+    let mut encoded = Vec::new();
+    plan_fixture_write_with_native_envelope(decoded.ir(), decoded.source_fidelity(), &mut encoded)
+        .unwrap();
+    encoded
 }
 
 /// Writes with an authored native envelope a document whose edits the stored
@@ -446,6 +502,8 @@ pub(crate) mod cadir;
 pub(crate) mod carchive;
 pub(crate) mod container;
 pub(crate) mod datums;
+pub(crate) mod design;
+pub(crate) mod end_spec;
 pub(crate) mod history;
 pub(crate) mod hops;
 pub(crate) mod ir;

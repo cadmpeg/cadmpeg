@@ -389,16 +389,7 @@ fn a_feature_path_selects_its_outer_feature_and_admits_member_suffixes() {
         only(&archive.gtols).path,
         FeaturePath::Features(vec![300, 200])
     );
-    let root = root();
-    let (presentations, unresolved) = annotations(
-        &archive,
-        &root,
-        &mut project(&root),
-        &[],
-        None,
-        &mut Vec::new(),
-    )
-    .expect("presentation annotations");
+    let (presentations, unresolved) = presentations(&image);
     assert_eq!(unresolved, 0);
     assert_eq!(
         depicted(only(&presentations)).1,
@@ -442,16 +433,7 @@ fn feature_paths_that_disagree_leave_the_display_unlinked() {
     };
     let archive = parse(&image.bytes());
     assert_eq!(only(&archive.gtols).path, FeaturePath::Inconsistent);
-    let root = root();
-    let (_, unresolved) = annotations(
-        &archive,
-        &root,
-        &mut project(&root),
-        &[],
-        None,
-        &mut Vec::new(),
-    )
-    .expect("presentation annotations");
+    let (_, unresolved) = presentations(&image);
     assert_eq!(unresolved, 1);
 }
 
@@ -486,16 +468,7 @@ fn the_last_display_without_a_following_list_is_unframed() {
     let archive = parse(&image.bytes());
     assert_eq!(archive.gtols.len(), 1);
     assert_eq!(archive.unbounded.len(), 1);
-    let root = root();
-    let (presentations, unresolved) = annotations(
-        &archive,
-        &root,
-        &mut project(&root),
-        &[],
-        None,
-        &mut Vec::new(),
-    )
-    .expect("presentation annotations");
+    let (presentations, unresolved) = presentations(&image);
     assert_eq!(presentations.len(), 1);
     assert_eq!(unresolved, 0);
     assert!(archive.is_unframed());

@@ -21,6 +21,12 @@ pub(crate) fn declaration(name: &str) -> Vec<u8> {
     bytes
 }
 
+/// Writes the declaration of `name` over `bytes` at `offset`.
+pub(crate) fn declare_at(bytes: &mut [u8], offset: usize, name: &str) {
+    let declaration = declaration(name);
+    bytes[offset..offset + declaration.len()].copy_from_slice(&declaration);
+}
+
 /// The in-context support of a face reference in a file of `swVersion` 9000: the u16 gap, the
 /// two-sentinel face form of the handle block, twelve zero bytes, the face's box and a count of no
 /// bodies.

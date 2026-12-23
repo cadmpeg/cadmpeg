@@ -24,6 +24,7 @@ use crate::records::{
 use crate::test_support::history::bare_feature;
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
+use crate::test_support::name_record;
 use crate::test_support::put_class_declaration;
 use crate::test_support::put_f64_fields;
 use crate::test_support::records::{feature_lane, history_feature, input_class, input_name};
@@ -37,12 +38,8 @@ fn reference_point_lane(layout: usize, form: u16, point: [f64; 3]) -> FeatureInp
     let name_end = REFERENCE_POINT_NAME_END;
     let point_start = name_end + layout;
     let mut payload = vec![0; point_start + 34];
-    payload[..NAME_MARKER.len()].copy_from_slice(NAME_MARKER);
-    payload[NAME_MARKER.len()] = u8::try_from(name.encode_utf16().count()).unwrap();
-    for (index, code_unit) in name.encode_utf16().enumerate() {
-        let start = NAME_MARKER.len() + 1 + index * 2;
-        payload[start..start + 2].copy_from_slice(&code_unit.to_le_bytes());
-    }
+    let record = name_record(name);
+    payload[..record.len()].copy_from_slice(&record);
     payload[name_end..name_end + 8].copy_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0xc0]);
     payload[name_end + 8..name_end + 12].copy_from_slice(&2080_u32.to_le_bytes());
     for (index, value) in point.into_iter().enumerate() {

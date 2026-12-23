@@ -6,6 +6,7 @@ use super::parameters::parameter_named;
 use super::*;
 use crate::design_read::parameters::ParameterValue as Stored;
 use crate::design_v11::configurations::definitions::Stated;
+use crate::test_support::end_spec::dimensioned_end_spec;
 use crate::test_support::history::with_history;
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
@@ -545,18 +546,7 @@ fn with_configured_end(
 
 /// The end spec of an extrude in one direction, which ends as `code` states.
 fn end_spec(code: u8) -> Vec<u8> {
-    let mut spec = vec![0; 26];
-    spec[..2].copy_from_slice(&[0x0c, 0x8e]);
-    spec[4] = 1;
-    spec[18] = code;
-    spec.extend_from_slice(b"\xff\xff\x01\x00\x16\x00moDisplayDistanceDim_c");
-    let block = spec.len();
-    spec.resize(block + 16, 0);
-    spec[block + 9] = 0x20;
-    spec.extend_from_slice(&[0xff, 0xff, 0, 0, 3]);
-    spec.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
-    spec.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0xbf]);
-    spec
+    dimensioned_end_spec(0, &[(4, 1), (18, code)])
 }
 
 /// The limit at the end of the extrude that `definition` states.

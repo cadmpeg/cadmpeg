@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::history::bare_lane;
 use crate::test_support::records::input_name;
 use crate::test_support::sketch_records::unstated_marker;
 use std::collections::BTreeMap;
@@ -100,20 +101,9 @@ fn charged_projection(
 /// A lane `id` that holds `payload` and `markers`.
 fn test_lane(id: &str, markers: Vec<SketchInputEntity>, payload: Vec<u8>) -> FeatureInputLane {
     FeatureInputLane {
-        id: id.into(),
-        configuration: None,
         native_payload: payload.into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
         sketch_entities: markers,
+        ..bare_lane(id)
     }
 }
 

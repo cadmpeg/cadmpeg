@@ -41,6 +41,7 @@ use crate::records::{
     Feature, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
     FeatureInputRelationBinding,
 };
+use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
 use crate::test_support::records::{history_feature, input_name};
 
@@ -349,20 +350,9 @@ fn circle_scalar(
 
 fn lane(classes: Vec<FeatureInputClass>, scalars: Vec<FeatureInputScalar>) -> FeatureInputLane {
     FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: Vec::new().into(),
         classes,
-        names: Vec::new(),
         scalars,
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
+        ..bare_lane("lane")
     }
 }
 

@@ -30,6 +30,8 @@ use crate::resolved_features::selections::input_owned_edge_selections;
 use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
 use crate::resolved_features::LEGACY_SKETCH_MARKER;
 use crate::test_support::datums::component_record;
+use crate::test_support::design::front_sketch;
+use crate::test_support::design::point_entity;
 use crate::test_support::history::bare_lane;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -928,12 +930,8 @@ fn marker_circle_fit_requires_one_circle_through_every_endpoint() {
 fn connected_marker_arcs_use_their_shared_endpoint_circle() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let point = |id: &str, position| {
-        SketchEntity::new(
-            SketchEntityId::mint(format!("synthetic:test:id#entity-{id}")).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point { position }).unwrap(),
-        )
-        .with_native_ref(Some(id.into()))
+        point_entity(format!("synthetic:test:id#entity-{id}"), &sketch, position)
+            .with_native_ref(Some(id.into()))
     };
     let arc = |id: &str, start: &str, end: &str| {
         SketchEntity::new(
@@ -1025,17 +1023,8 @@ fn unowned_radial_records_do_not_override_complete_diameter_circles() {
     let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let feature = super::sketch_node(Some(sketch_id.clone()), "feature-native");
     let mut sketches = vec![Sketch {
-        id: sketch_id.clone(),
-        name: None,
-        configuration: None,
-        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: Some("lane".into()),
+        ..front_sketch(sketch_id.clone())
     }];
     let parameter = |ordinal: u32, diameter: f64| Parameter {
         id: ParameterId::mint(format!("synthetic:test:id#parameter-{ordinal}"))
@@ -1086,23 +1075,17 @@ fn unowned_radial_records_do_not_override_complete_diameter_circles() {
     .with_native_ref(Some("center".into()));
     let mut entities = vec![
         carrier,
-        SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#first-entity").unwrap(),
-            sketch_id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(5.0, 0.0),
-            })
-            .unwrap(),
+        point_entity(
+            "synthetic:test:id#first-entity",
+            &sketch_id,
+            Point2::new(5.0, 0.0),
         )
         .with_construction(true)
         .with_native_ref(Some("first".into())),
-        SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#second-entity").unwrap(),
-            sketch_id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(0.0, 8.0),
-            })
-            .unwrap(),
+        point_entity(
+            "synthetic:test:id#second-entity",
+            &sketch_id,
+            Point2::new(0.0, 8.0),
         )
         .with_construction(true)
         .with_native_ref(Some("second".into())),

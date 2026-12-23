@@ -264,24 +264,15 @@ fn tessellation_owner_parallel_matches_serial() {
         for i in 0..72_usize {
             let x = f64::from(u32::try_from(i).unwrap()) * 4.0;
             faces.push(super::add_square_face(&mut ir, &format!("f{i}"), x));
-            ir.model.tessellations.push(
-                cadmpeg_ir::tessellation::Tessellation::new(
-                    cadmpeg_ir::tessellation::TessellationId::mint(format!(
-                        "synthetic:test:tessellation#m{i}"
-                    ))
-                    .unwrap(),
-                    cadmpeg_ir::tessellation::TessellationMesh::List {
-                        vertices: vec![
-                            Point3::new(x + 0.5, 0.0, 0.0),
-                            Point3::new(x + 1.0, 0.0, 0.0),
-                            Point3::new(x + 0.5, 0.5, 0.0),
-                        ],
-                        triangles: vec![[0, 1, 2]],
-                    },
-                    Vec::new(),
-                )
-                .unwrap(),
-            );
+            ir.model.tessellations.push(super::mesh_from(
+                format!("synthetic:test:tessellation#m{i}"),
+                vec![
+                    Point3::new(x + 0.5, 0.0, 0.0),
+                    Point3::new(x + 1.0, 0.0, 0.0),
+                    Point3::new(x + 0.5, 0.5, 0.0),
+                ],
+                vec![[0, 1, 2]],
+            ));
         }
         super::set_shell_faces(&mut ir, &faces);
         ir

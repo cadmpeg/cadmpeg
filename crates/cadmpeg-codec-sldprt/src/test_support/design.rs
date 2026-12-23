@@ -1,0 +1,114 @@
+//! Lookups by name in a decoded design, and checks against its native record.
+
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::parameter::DesignParameter;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::CadIr;
+
+use super::native::sldprt_native;
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement, SketchProfiles,
+};
+
+#[track_caller]
+pub(crate) fn feature<'a>(ir: &'a CadIr, name: &str) -> &'a Feature {
+    ir.design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some(name))
+        .unwrap()
+}
+
+#[track_caller]
+pub(crate) fn operation<'a>(ir: &'a CadIr, name: &str) -> &'a FeatureOperation {
+    &feature(ir, name).definition.operation
+}
+
+#[track_caller]
+pub(crate) fn parameter<'a>(ir: &'a CadIr, name: &str) -> &'a DesignParameter {
+    ir.design
+        .parameters
+        .iter()
+        .find(|parameter| {
+            parameter
+                .name
+                .as_ref()
+                .is_some_and(|stored| stored.as_str() == name)
+        })
+        .unwrap()
+}
+
+/// The feature `name` refers to the native record of that name, which states
+/// `properties` and `dimensions`.
+#[track_caller]
+pub(crate) fn assert_native(
+    ir: &CadIr,
+    name: &str,
+    properties: &[(&str, &str)],
+    dimensions: &[(&str, &str)],
+) {
+    let native = sldprt_native(ir);
+    let record = native
+        .feature_histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .find(|record| record.name == name)
+        .unwrap();
+    assert_eq!(
+        feature(ir, name)
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(record.id.as_str())
+    );
+    for &(key, value) in properties {
+        assert_eq!(record.properties.get(key).map(String::as_str), Some(value));
+    }
+    for &(key, value) in dimensions {
+        assert_eq!(record.parameters.get(key).map(String::as_str), Some(value));
+    }
+}
+
+pub(crate) fn line_entity(
+    id: impl Into<String>,
+    sketch: &SketchId,
+    start: Point2,
+    end: Point2,
+) -> SketchEntity {
+    SketchEntity::new(
+        SketchEntityId::mint(id.into()).unwrap(),
+        sketch.clone(),
+        SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
+    )
+}
+
+pub(crate) fn point_entity(
+    id: impl Into<String>,
+    sketch: &SketchId,
+    position: Point2,
+) -> SketchEntity {
+    SketchEntity::new(
+        SketchEntityId::mint(id.into()).unwrap(),
+        sketch.clone(),
+        SketchGeometry::try_from(SketchGeometryDefinition::Point { position }).unwrap(),
+    )
+}
+
+/// The unnamed sketch `id` on the plane through the origin with normal `+Z` and
+/// u axis `+X`.
+pub(crate) fn front_sketch(id: SketchId) -> Sketch {
+    Sketch {
+        id,
+        name: None,
+        configuration: None,
+        placement: SketchPlacement::try_resolved(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+        profiles: SketchProfiles::default(),
+        native_ref: None,
+    }
+}

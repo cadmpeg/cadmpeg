@@ -31,6 +31,7 @@ mod sweep_path_section;
 mod swift_nominal;
 
 use crate::test_support::cstring;
+use crate::test_support::tessellation::sldprt_with_body_and_display_payload;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use cadmpeg_core::container::ContainerRole;
@@ -845,9 +846,7 @@ fn two_face_display_source(gap: &[u8], second_metadata: &[u8]) -> Vec<u8> {
             payload.extend_from_slice(second_metadata);
         }
     }
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x41, "Contents/DisplayLists", &payload));
-    source
+    sldprt_with_body_and_display_payload(&triangle_body(), &payload)
 }
 
 fn loss_codes(result: &EditableDecodeResult) -> Vec<&str> {

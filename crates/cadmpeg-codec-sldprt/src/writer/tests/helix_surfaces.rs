@@ -5,29 +5,16 @@ use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::test_support::container::make_block;
 use crate::test_support::container::sldprt_with_body;
-use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::triangle_body;
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
-use crate::SldprtCodec;
+use crate::test_support::decode_bytes;
+use crate::test_support::design::assert_native;
+use crate::test_support::design::operation;
+use crate::test_support::history::sldprt_with_keywords;
+use crate::test_support::history::with_history;
 
 const EPS_ANGLE: f64 = 1.0e-12;
-
-fn operation<'a>(
-    ir: &'a cadmpeg_ir::CadIr,
-    name: &str,
-) -> &'a cadmpeg_ir::design::feature::FeatureOperation {
-    &ir.design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
-        .unwrap()
-        .definition
-        .operation
-}
 
 fn curve<'a>(
     ir: &'a cadmpeg_ir::CadIr,
@@ -46,56 +33,14 @@ fn curve<'a>(
     &curve.definition
 }
 
-fn assert_native_feature(
-    ir: &cadmpeg_ir::CadIr,
-    name: &str,
-    properties: &[(&str, &str)],
-    dimensions: &[(&str, &str)],
-) {
-    let feature = ir
-        .design
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
-        .unwrap();
-    let native = sldprt_native(ir);
-    let record = native
-        .feature_histories
-        .iter()
-        .flat_map(|history| &history.features)
-        .find(|record| record.name == name)
-        .unwrap();
-    assert_eq!(
-        feature
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str),
-        Some(record.id.as_str())
-    );
-    for &(key, value) in properties {
-        assert_eq!(record.properties.get(key).map(String::as_str), Some(value));
-    }
-    for &(key, value) in dimensions {
-        assert_eq!(record.parameters.get(key).map(String::as_str), Some(value));
-    }
-}
-
 #[test]
 fn decode_reads_equation_driven_curve() {
     use cadmpeg_ir::design::ops::surface::CurveDefinition;
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><EquationDrivenCurve Name="Spiral" Type="EquationDrivenCurve" id="29" Parameter="t" XEquation="10*cos(t)" YEquation="10*sin(t)" ZEquation="t" Start="0" End="6.283185307179586" Closed="false"/></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(sldprt_with_keywords(br#"<Keywords><EquationDrivenCurve Name="Spiral" Type="EquationDrivenCurve" id="29" Parameter="t" XEquation="10*cos(t)" YEquation="10*sin(t)" ZEquation="t" Start="0" End="6.283185307179586" Closed="false"/></Keywords>"#));
     assert!(
         matches!(curve(decoded.ir(), "Spiral"), CurveDefinition::Native(kind) if kind.as_str() == "sldprt:equation-curve")
     );
-    assert_native_feature(
+    assert_native(
         decoded.ir(),
         "Spiral",
         &[
@@ -114,20 +59,12 @@ fn decode_reads_equation_driven_curve() {
 #[test]
 fn decode_reads_helix() {
     use cadmpeg_ir::design::ops::surface::CurveDefinition;
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Helix Name="Coil" Type="HelixSpiral" id="30" AxisOrigin="1mm,2mm,3mm" AxisDirection="0,0,1" Clockwise="true" Taper="none"><Dimension Name="Radius">4mm</Dimension><Dimension Name="Pitch">-2mm</Dimension><Dimension Name="Revolutions">3.5</Dimension></Helix></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(sldprt_with_keywords(br#"<Keywords><Helix Name="Coil" Type="HelixSpiral" id="30" AxisOrigin="1mm,2mm,3mm" AxisDirection="0,0,1" Clockwise="true" Taper="none"><Dimension Name="Radius">4mm</Dimension><Dimension Name="Pitch">-2mm</Dimension><Dimension Name="Revolutions">3.5</Dimension></Helix></Keywords>"#));
     assert!(matches!(
         curve(decoded.ir(), "Coil"),
         CurveDefinition::Helix(_)
     ));
-    assert_native_feature(
+    assert_native(
         decoded.ir(),
         "Coil",
         &[
@@ -143,25 +80,13 @@ fn decode_reads_helix() {
 #[test]
 fn decode_reads_slash_named_helix() {
     use cadmpeg_ir::design::ops::surface::CurveDefinition;
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Feature Name="Coil" Type="Helix/Spiral" id="30" AxisOrigin="1mm,2mm,3mm" AxisDirection="0,0,1"><Dimension Name="Radius">4mm</Dimension><Dimension Name="Pitch">2mm</Dimension><Dimension Name="Revolutions">3.5</Dimension></Feature></Keywords>"#,
-    ));
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_feature_classes_with_ids(&[("moHelix_c", "Coil", 30)]),
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let source = with_history(sldprt_with_body(&triangle_body()), br#"<Keywords><Feature Name="Coil" Type="Helix/Spiral" id="30" AxisOrigin="1mm,2mm,3mm" AxisDirection="0,0,1"><Dimension Name="Radius">4mm</Dimension><Dimension Name="Pitch">2mm</Dimension><Dimension Name="Revolutions">3.5</Dimension></Feature></Keywords>"#, &[("moHelix_c", "Coil", 30)]);
+    let decoded = decode_bytes(source);
     assert!(matches!(
         curve(decoded.ir(), "Coil"),
         CurveDefinition::Helix(_)
     ));
-    assert_native_feature(
+    assert_native(
         decoded.ir(),
         "Coil",
         &[("AxisOrigin", "1mm,2mm,3mm"), ("AxisDirection", "0,0,1")],
@@ -178,21 +103,9 @@ fn decode_reads_native_axis_helix() {
             swept::{HelixLaw, HelixShape},
         },
     };
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        r#"<Keywords><Feature Name="Helix/Spiral1" Type="Helix/Spiral" id="30"><Dimension Name="D3">3200</Dimension><Dimension Name="D4">12800</Dimension><Dimension Name="D5">0.25</Dimension><Dimension Name="D7">0°</Dimension></Feature></Keywords>"#
-            .as_bytes(),
-    ));
-    source.extend(make_block(
-        0x42,
-        "Contents/Config-0-ResolvedFeatures",
-        &resolved_feature_classes_with_ids(&[("moHelix_c", "Helix/Spiral1", 30)]),
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let source = with_history(sldprt_with_body(&triangle_body()), r#"<Keywords><Feature Name="Helix/Spiral1" Type="Helix/Spiral" id="30"><Dimension Name="D3">3200</Dimension><Dimension Name="D4">12800</Dimension><Dimension Name="D5">0.25</Dimension><Dimension Name="D7">0°</Dimension></Feature></Keywords>"#
+            .as_bytes(), &[("moHelix_c", "Helix/Spiral1", 30)]);
+    let decoded = decode_bytes(source);
     let CurveDefinition::Helix(helix) = curve(decoded.ir(), "Helix/Spiral1") else {
         panic!("helix")
     };
@@ -206,7 +119,7 @@ fn decode_reads_native_axis_helix() {
             ..
         }
     ));
-    assert_native_feature(
+    assert_native(
         decoded.ir(),
         "Helix/Spiral1",
         &[],
@@ -230,26 +143,19 @@ fn decode_reads_native_axis_helix() {
 fn decode_reads_wrap() {
     use cadmpeg_ir::design::feature::FeatureOperation;
     let base_bytes = sldprt_with_body(&triangle_body());
-    let base = SldprtCodec
-        .decode(
-            &mut Cursor::new(base_bytes.clone()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let base = decode_bytes(base_bytes.clone());
     let face = base.ir().geometry.faces[0].id.as_str().to_owned();
     let xml = format!(
         r#"<Keywords><Wrap Name="Mark" Type="Wrap" id="31" Profile="{face}" Face="{face}" Mode="Emboss" Method="Spline"><Dimension Name="Depth">2mm</Dimension></Wrap></Keywords>"#
     );
     let mut source = base_bytes;
     source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(source);
     assert!(matches!(
         operation(decoded.ir(), "Mark"),
         FeatureOperation::Emboss(_)
     ));
-    assert_native_feature(
+    assert_native(
         decoded.ir(),
         "Mark",
         &[
@@ -266,26 +172,19 @@ fn decode_reads_wrap() {
 fn decode_reads_move_copy_body() {
     use cadmpeg_ir::design::feature::FeatureOperation;
     let base_bytes = sldprt_with_body(&triangle_body());
-    let base = SldprtCodec
-        .decode(
-            &mut Cursor::new(base_bytes.clone()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let base = decode_bytes(base_bytes.clone());
     let body = base.ir().geometry.bodies[0].id.as_str().to_owned();
     let xml = format!(
         r#"<Keywords><MoveBody Name="Copy" Type="MoveCopyBody" id="32" Bodies="{body}" Translation="1mm,2mm,3mm" RotationOrigin="4mm,5mm,6mm" RotationAxis="0,0,1" Copies="2" Frame="model"><Dimension Name="Rotation">90deg</Dimension></MoveBody></Keywords>"#
     );
     let mut source = base_bytes;
     source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(source);
     assert!(matches!(
         operation(decoded.ir(), "Copy"),
         FeatureOperation::TransformBodies(_)
     ));
-    assert_native_feature(
+    assert_native(
         decoded.ir(),
         "Copy",
         &[
@@ -306,21 +205,14 @@ fn decode_reads_offset_surface() {
         dimension::Dimension, feature::FeatureOperation, parameter::ParameterValue,
     };
     let base_bytes = sldprt_with_body(&triangle_body());
-    let base = SldprtCodec
-        .decode(
-            &mut Cursor::new(base_bytes.clone()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let base = decode_bytes(base_bytes.clone());
     let face = base.ir().geometry.faces[0].id.as_str().to_owned();
     let xml = format!(
         r#"<Keywords><OffsetSurface Name="Offset" Type="OffsetSurface" id="33" Faces="{face}" Knit="true"><Dimension Name="Distance">2mm</Dimension></OffsetSurface></Keywords>"#
     );
     let mut source = base_bytes;
     source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(source);
     let FeatureOperation::Offset(offset) = operation(decoded.ir(), "Offset") else {
         panic!("offset")
     };
@@ -338,7 +230,7 @@ fn decode_reads_offset_surface() {
         .find(|parameter| &parameter.id == id)
         .unwrap();
     assert!(matches!(parameter.value, Some(ParameterValue::Number(value)) if value.get() == 2.0));
-    assert_native_feature(
+    assert_native(
         decoded.ir(),
         "Offset",
         &[("Faces", &face), ("Knit", "true")],
@@ -350,26 +242,19 @@ fn decode_reads_offset_surface() {
 fn decode_reads_knit_surface() {
     use cadmpeg_ir::design::feature::FeatureOperation;
     let base_bytes = sldprt_with_body(&triangle_body());
-    let base = SldprtCodec
-        .decode(
-            &mut Cursor::new(base_bytes.clone()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let base = decode_bytes(base_bytes.clone());
     let face = base.ir().geometry.faces[0].id.as_str().to_owned();
     let xml = format!(
         r#"<Keywords><KnitSurface Name="Knit" Type="Knit" id="34" Faces="{face}" MergeEntities="false" CreateSolid="false" CheckGeometry="true"><Dimension Name="GapTolerance">0.01mm</Dimension></KnitSurface></Keywords>"#
     );
     let mut source = base_bytes;
     source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(source);
     assert!(matches!(
         operation(decoded.ir(), "Knit"),
         FeatureOperation::Knit(_)
     ));
-    assert_native_feature(
+    assert_native(
         decoded.ir(),
         "Knit",
         &[
@@ -386,12 +271,7 @@ fn decode_reads_knit_surface() {
 fn decode_reads_cut_with_surface() {
     use cadmpeg_ir::design::feature::FeatureOperation;
     let base_bytes = sldprt_with_body(&triangle_body());
-    let base = SldprtCodec
-        .decode(
-            &mut Cursor::new(base_bytes.clone()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let base = decode_bytes(base_bytes.clone());
     let body = base.ir().geometry.bodies[0].id.as_str().to_owned();
     let face = base.ir().geometry.faces[0].id.as_str().to_owned();
     let xml = format!(
@@ -399,14 +279,12 @@ fn decode_reads_cut_with_surface() {
     );
     let mut source = base_bytes;
     source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(source);
     assert!(matches!(
         operation(decoded.ir(), "Cut"),
         FeatureOperation::Split(_)
     ));
-    assert_native_feature(
+    assert_native(
         decoded.ir(),
         "Cut",
         &[
@@ -423,12 +301,7 @@ fn decode_reads_cut_with_surface() {
 fn semantic_writer_preserves_missing_cut_with_surface_side_flag() {
     use cadmpeg_ir::design::feature::FeatureOperation;
     let base_bytes = sldprt_with_body(&triangle_body());
-    let base = SldprtCodec
-        .decode(
-            &mut Cursor::new(base_bytes.clone()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let base = decode_bytes(base_bytes.clone());
     let body = base.ir().geometry.bodies[0].id.as_str().to_owned();
     let face = base.ir().geometry.faces[0].id.as_str().to_owned();
     let xml = format!(
@@ -436,16 +309,12 @@ fn semantic_writer_preserves_missing_cut_with_surface_side_flag() {
     );
     let mut source = base_bytes;
     source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
-    let decoded = EditableDecodeResult::from(
-        SldprtCodec
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
-            .unwrap(),
-    );
+    let decoded = EditableDecodeResult::from(decode_bytes(source));
     assert!(matches!(
         operation(decoded.ir(), "Cut"),
         FeatureOperation::Split(_)
     ));
-    assert_native_feature(
+    assert_native(
         decoded.ir(),
         "Cut",
         &[
@@ -462,9 +331,7 @@ fn semantic_writer_preserves_missing_cut_with_surface_side_flag() {
         &mut encoded,
     )
     .unwrap();
-    let regenerated = SldprtCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .unwrap();
+    let regenerated = decode_bytes(encoded);
     let native = &sldprt_native(regenerated.ir()).feature_histories[0].features[0];
     assert!(!native.properties.contains_key("Reverse"));
     assert!(matches!(
@@ -477,30 +344,20 @@ fn semantic_writer_preserves_missing_cut_with_surface_side_flag() {
 fn semantic_writer_preserves_filled_surface_source_on_rename() {
     use cadmpeg_ir::design::feature::FeatureOperation;
     let base_bytes = sldprt_with_body(&triangle_body());
-    let base = SldprtCodec
-        .decode(
-            &mut Cursor::new(base_bytes.clone()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let base = decode_bytes(base_bytes.clone());
     let edge = base.ir().geometry.edges[0].id.as_str().to_owned();
     let face = base.ir().geometry.faces[0].id.as_str().to_owned();
     let mut source = base_bytes;
     source.extend(make_block(0x42, "swXmlContents/KeyWords", format!(r#"<Keywords><FilledSurface Name="Fill" Type="FillSurface" id="36" Boundary="{edge}" SupportFaces="{face}" Continuity="Tangent" MergeResult="false" Optimize="true"/></Keywords>"#).as_bytes()));
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &source,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_bytes(crate::test_support::container::native_envelope_fixture(
+        &source,
+    ));
     let mut decoded = EditableDecodeResult::from(decoded);
     assert!(matches!(
         operation(decoded.ir(), "Fill"),
         FeatureOperation::Patch(_)
     ));
-    assert_native_feature(
+    assert_native(
         decoded.ir(),
         "Fill",
         &[
@@ -525,7 +382,7 @@ fn semantic_writer_preserves_filled_surface_source_on_rename() {
         operation(regenerated.ir(), "Renamed fill"),
         FeatureOperation::Patch(_)
     ));
-    assert_native_feature(
+    assert_native(
         regenerated.ir(),
         "Renamed fill",
         &[
@@ -543,12 +400,7 @@ fn semantic_writer_preserves_filled_surface_source_on_rename() {
 fn decode_reads_trim_surface() {
     use cadmpeg_ir::design::feature::FeatureOperation;
     let base_bytes = sldprt_with_body(&triangle_body());
-    let base = SldprtCodec
-        .decode(
-            &mut Cursor::new(base_bytes.clone()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let base = decode_bytes(base_bytes.clone());
     let edge = base.ir().geometry.edges[0].id.as_str().to_owned();
     let face = base.ir().geometry.faces[0].id.as_str().to_owned();
     let xml = format!(
@@ -556,14 +408,12 @@ fn decode_reads_trim_surface() {
     );
     let mut source = base_bytes;
     source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(source);
     assert!(matches!(
         operation(decoded.ir(), "Trim"),
         FeatureOperation::Split(_)
     ));
-    assert_native_feature(
+    assert_native(
         decoded.ir(),
         "Trim",
         &[
@@ -580,26 +430,19 @@ fn decode_reads_trim_surface() {
 fn decode_reads_extend_surface() {
     use cadmpeg_ir::design::feature::FeatureOperation;
     let base_bytes = sldprt_with_body(&triangle_body());
-    let base = SldprtCodec
-        .decode(
-            &mut Cursor::new(base_bytes.clone()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let base = decode_bytes(base_bytes.clone());
     let face = base.ir().geometry.faces[0].id.as_str().to_owned();
     let xml = format!(
         r#"<Keywords><ExtendSurface Name="Extend" Type="SurfaceExtend" id="38" Faces="{face}" Method="Natural" CornerMode="Merge"><Dimension Name="Distance">2mm</Dimension></ExtendSurface></Keywords>"#
     );
     let mut source = base_bytes;
     source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(source);
     assert!(matches!(
         operation(decoded.ir(), "Extend"),
         FeatureOperation::Extend(_)
     ));
-    assert_native_feature(
+    assert_native(
         decoded.ir(),
         "Extend",
         &[
@@ -615,12 +458,7 @@ fn decode_reads_extend_surface() {
 fn decode_reads_all_ruled_surface_modes() {
     use cadmpeg_ir::design::feature::FeatureOperation;
     let base_bytes = sldprt_with_body(&triangle_body());
-    let base = SldprtCodec
-        .decode(
-            &mut Cursor::new(base_bytes.clone()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let base = decode_bytes(base_bytes.clone());
     let edge = base.ir().geometry.edges[0].id.as_str().to_owned();
     let face = base.ir().geometry.faces[0].id.as_str().to_owned();
     let xml = format!(
@@ -628,14 +466,12 @@ fn decode_reads_all_ruled_surface_modes() {
     );
     let mut source = base_bytes;
     source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(source);
     assert!(matches!(
         operation(decoded.ir(), "Ruled"),
         FeatureOperation::ImplicitSweep(_)
     ));
-    assert_native_feature(
+    assert_native(
         decoded.ir(),
         "Ruled",
         &[
@@ -653,12 +489,7 @@ fn decode_reads_all_ruled_surface_modes() {
 fn decode_reads_projected_curve() {
     use cadmpeg_ir::design::ops::surface::CurveDefinition;
     let base_bytes = sldprt_with_body(&triangle_body());
-    let base = SldprtCodec
-        .decode(
-            &mut Cursor::new(base_bytes.clone()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let base = decode_bytes(base_bytes.clone());
     let edge = base.ir().geometry.edges[0].id.as_str().to_owned();
     let face = base.ir().geometry.faces[0].id.as_str().to_owned();
     let xml = format!(
@@ -666,14 +497,12 @@ fn decode_reads_projected_curve() {
     );
     let mut source = base_bytes;
     source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(source);
     assert!(matches!(
         curve(decoded.ir(), "Projection"),
         CurveDefinition::Projection { .. }
     ));
-    assert_native_feature(
+    assert_native(
         decoded.ir(),
         "Projection",
         &[
@@ -691,12 +520,7 @@ fn decode_reads_projected_curve() {
 fn decode_reads_ordered_composite_curve() {
     use cadmpeg_ir::design::ops::surface::CurveDefinition;
     let base_bytes = sldprt_with_body(&triangle_body());
-    let base = SldprtCodec
-        .decode(
-            &mut Cursor::new(base_bytes.clone()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let base = decode_bytes(base_bytes.clone());
     let first = base.ir().geometry.edges[0].id.as_str().to_owned();
     let second = base.ir().geometry.edges[1].id.as_str().to_owned();
     let xml = format!(
@@ -704,13 +528,11 @@ fn decode_reads_ordered_composite_curve() {
     );
     let mut source = base_bytes;
     source.extend(make_block(0x42, "swXmlContents/KeyWords", xml.as_bytes()));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(source);
     assert!(
         matches!(curve(decoded.ir(), "Chain"), CurveDefinition::Native(kind) if kind.as_str() == "sldprt:composite-curve")
     );
-    assert_native_feature(
+    assert_native(
         decoded.ir(),
         "Chain",
         &[
@@ -727,15 +549,7 @@ fn decode_reads_typed_revolution() {
     use cadmpeg_ir::design::{
         feature::FeatureOperation, options::Boolean, parameter::ParameterValue,
     };
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Revolve Name="Turn" Type="Revolve" id="17" AxisOrigin="10mm,20mm,30mm" AxisDirection="0,1,0" Operation="Join"><Dimension Name="Angle">180deg</Dimension></Revolve></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(sldprt_with_keywords(br#"<Keywords><Revolve Name="Turn" Type="Revolve" id="17" AxisOrigin="10mm,20mm,30mm" AxisDirection="0,1,0" Operation="Join"><Dimension Name="Angle">180deg</Dimension></Revolve></Keywords>"#));
     let FeatureOperation::Revolve(revolve) = operation(decoded.ir(), "Turn") else {
         panic!("revolve")
     };
@@ -755,7 +569,7 @@ fn decode_reads_typed_revolution() {
     assert!(
         matches!(angle.value, Some(ParameterValue::Number(value)) if (value.get() - std::f64::consts::PI).abs() < EPS_ANGLE)
     );
-    assert_native_feature(
+    assert_native(
         decoded.ir(),
         "Turn",
         &[
@@ -774,21 +588,11 @@ fn semantic_writer_retains_partial_native_revolution_construction() {
         ops::shared::{Limit, Span},
         selection::Picks,
     };
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Revolve Name="Unknown turn" Type="Revolve" id="17" AxisOrigin="1mm,2mm,3mm" AxisDirection="0,0,1"/></Keywords>"#,
-    ));
+    let source = sldprt_with_keywords(br#"<Keywords><Revolve Name="Unknown turn" Type="Revolve" id="17" AxisOrigin="1mm,2mm,3mm" AxisDirection="0,0,1"/></Keywords>"#);
 
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(crate::test_support::container::native_envelope_fixture(
-                &(source),
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let decoded = decode_bytes(crate::test_support::container::native_envelope_fixture(
+        &source,
+    ));
     let mut decoded = EditableDecodeResult::from(decoded);
     let FeatureOperation::Revolve(revolve) = operation(decoded.ir(), "Unknown turn") else {
         panic!("revolve")
@@ -798,7 +602,7 @@ fn semantic_writer_retains_partial_native_revolution_construction() {
         matches!(&revolve.span, Some(Span::Between { end, .. }) if matches!(&**end, Limit::Unread))
     );
     assert_eq!(revolve.output.boolean, None);
-    assert_native_feature(
+    assert_native(
         decoded.ir(),
         "Unknown turn",
         &[("AxisOrigin", "1mm,2mm,3mm"), ("AxisDirection", "0,0,1")],
@@ -828,15 +632,7 @@ fn decode_reads_all_revolution_extents() {
         options::{Boolean, BooleanOp},
         selection::{NativeOwner, PickTarget, Picks},
     };
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Sketch Name="TurnProfile" Type="Sketch" id="40"/><Revolve Name="One" Type="Revolve" id="41" Profile="40" AxisOrigin="0mm,0mm,0mm" AxisDirection="0,0,1" EndCondition="OneSided" Operation="Join"><Dimension Name="Angle">90deg</Dimension></Revolve><Revolve Name="Sym" Type="Revolve" id="42" Profile="40" AxisOrigin="0mm,0mm,0mm" AxisDirection="0,1,0" EndCondition="Symmetric" Operation="NewBody"><Dimension Name="Angle">180deg</Dimension></Revolve><Revolve Name="Two" Type="Revolve" id="43" Profile="40" AxisOrigin="0mm,0mm,0mm" AxisDirection="1,0,0" EndCondition="TwoSided" Operation="Cut"><Dimension Name="Angle">30deg</Dimension><Dimension Name="Angle2">60deg</Dimension></Revolve></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let decoded = decode_bytes(sldprt_with_keywords(br#"<Keywords><Sketch Name="TurnProfile" Type="Sketch" id="40"/><Revolve Name="One" Type="Revolve" id="41" Profile="40" AxisOrigin="0mm,0mm,0mm" AxisDirection="0,0,1" EndCondition="OneSided" Operation="Join"><Dimension Name="Angle">90deg</Dimension></Revolve><Revolve Name="Sym" Type="Revolve" id="42" Profile="40" AxisOrigin="0mm,0mm,0mm" AxisDirection="0,1,0" EndCondition="Symmetric" Operation="NewBody"><Dimension Name="Angle">180deg</Dimension></Revolve><Revolve Name="Two" Type="Revolve" id="43" Profile="40" AxisOrigin="0mm,0mm,0mm" AxisDirection="1,0,0" EndCondition="TwoSided" Operation="Cut"><Dimension Name="Angle">30deg</Dimension><Dimension Name="Angle2">60deg</Dimension></Revolve></Keywords>"#));
     let ir = decoded.ir();
     let profile = ir
         .design
@@ -889,7 +685,7 @@ fn decode_reads_all_revolution_extents() {
         if source_op == "NewBody" {
             assert_eq!(revolve.output.boolean, Some(Boolean::NewBody));
         }
-        assert_native_feature(
+        assert_native(
             ir,
             name,
             &[

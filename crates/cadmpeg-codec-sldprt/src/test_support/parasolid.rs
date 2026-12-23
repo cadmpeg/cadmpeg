@@ -238,12 +238,12 @@ pub(crate) fn closed_cylinder_body() -> Vec<u8> {
     nodes.stream_body()
 }
 
-/// The octant of the unit sphere 100 bounded by three great-circle edges:
-/// EDGE 40 on the circle 72 about `+z` from `(1,0,0)` to `(0,1,0)`, EDGE 41
-/// on the circle 70 about `+x` to `(0,0,1)`, and EDGE 42 on the circle 71
-/// about `+y` back to `(1,0,0)`. FIN `30 + i` ends at VERTEX
-/// `50 + (i + 1) % 3`; VERTEXes 50, 51, and 52 are at POINTs 60, 61, and 62.
-pub(crate) fn sphere_patch_body() -> Vec<u8> {
+/// One sheet face bounded by one loop of three FINs: BODY 900, SHELL 901,
+/// REGION 902, FACE 10 on surface 100, LOOP 20, and for `i` in `0..3` the FIN
+/// `30 + i` of EDGE `40 + i` on `curves[i]`, which ends at VERTEX
+/// `50 + (i + 1) % 3`. VERTEXes 50, 51, and 52 are at POINTs 60, 61, and 62.
+/// The caller adds surface 100, the curves, and the points.
+fn three_fin_sheet(curves: [u16; 3]) -> XtNodes {
     let mut nodes = XtNodes::new();
     nodes
         .body(900, 3, 901, 902)
@@ -251,7 +251,7 @@ pub(crate) fn sphere_patch_body() -> Vec<u8> {
         .shell(901, 900, 902, 10)
         .face(10, 901, 20, 100, true, (1, 1), 1)
         .loop_(20, 30, 10, 1);
-    for i in 0..3 {
+    for (i, curve) in (0..3).zip(curves) {
         nodes
             .fin(
                 30 + i,
@@ -263,9 +263,19 @@ pub(crate) fn sphere_patch_body() -> Vec<u8> {
                 40 + i,
                 true,
             )
-            .edge(40 + i, 30 + i, [72, 70, 71][usize::from(i)])
+            .edge(40 + i, 30 + i, curve)
             .vertex(50 + i, 30 + (i + 2) % 3, 60 + i);
     }
+    nodes
+}
+
+/// The octant of the unit sphere 100 bounded by three great-circle edges:
+/// EDGE 40 on the circle 72 about `+z` from `(1,0,0)` to `(0,1,0)`, EDGE 41
+/// on the circle 70 about `+x` to `(0,0,1)`, and EDGE 42 on the circle 71
+/// about `+y` back to `(1,0,0)`. FIN `30 + i` ends at VERTEX
+/// `50 + (i + 1) % 3`; VERTEXes 50, 51, and 52 are at POINTs 60, 61, and 62.
+pub(crate) fn sphere_patch_body() -> Vec<u8> {
+    let mut nodes = three_fin_sheet([72, 70, 71]);
     nodes
         .point(60, [1.0, 0.0, 0.0])
         .point(61, [0.0, 1.0, 0.0])
@@ -1179,27 +1189,7 @@ pub(super) fn elliptical_sketch_body() -> Vec<u8> {
 /// to `(1,0,0)`. FIN `30 + i` ends at VERTEX `50 + (i + 1) % 3`; VERTEXes 50,
 /// 51, and 52 are at POINTs 60, 61, and 62.
 pub(super) fn arc_sketch_body() -> Vec<u8> {
-    let mut nodes = XtNodes::new();
-    nodes
-        .body(900, 3, 901, 902)
-        .region(902, 900, 901, (1, 1), b'S')
-        .shell(901, 900, 902, 10)
-        .face(10, 901, 20, 100, true, (1, 1), 1)
-        .loop_(20, 30, 10, 1);
-    for i in 0..3 {
-        nodes.fin(
-            30 + i,
-            20,
-            30 + (i + 1) % 3,
-            30 + (i + 2) % 3,
-            50 + (i + 1) % 3,
-            1,
-            40 + i,
-            true,
-        );
-        nodes.edge(40 + i, 30 + i, 70 + i);
-        nodes.vertex(50 + i, 30 + (i + 2) % 3, 60 + i);
-    }
+    let mut nodes = three_fin_sheet([70, 71, 72]);
     nodes
         .point(60, [1.0, 0.0, 0.0])
         .point(61, [0.0, 1.0, 0.0])

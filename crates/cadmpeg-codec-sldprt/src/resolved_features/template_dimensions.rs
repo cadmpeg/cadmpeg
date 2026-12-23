@@ -241,25 +241,17 @@ fn scalar(lane: &FeatureInputLane, feature: &Feature, name: &str) -> Option<f64>
 mod tests {
     use crate::test_support::history::bare_lane;
     use crate::test_support::history::classed_feature;
-    use std::collections::BTreeMap;
 
     use super::*;
     use crate::records::{FeatureInputName, FeatureInputScalar, FeatureInputScalarRole};
     use cadmpeg_ir::scalar::FiniteReal;
 
     fn history() -> FeatureHistory {
-        FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![
-                classed_feature("template", 2, Some(TEMPLATE_CLASS)),
-                classed_feature("gauge", 3, Some(GAUGE_TABLE_CLASS)),
-                classed_feature("flange", 4, Some("moSMBaseFlange_c")),
-            ],
-        }
+        crate::test_support::history::history(vec![
+            classed_feature("template", 2, Some(TEMPLATE_CLASS)),
+            classed_feature("gauge", 3, Some(GAUGE_TABLE_CLASS)),
+            classed_feature("flange", 4, Some("moSMBaseFlange_c")),
+        ])
     }
 
     /// The thickness dimension object with its four cells at the fixed gaps.

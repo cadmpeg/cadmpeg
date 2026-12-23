@@ -37,11 +37,7 @@ impl Entity {
 }
 
 pub(crate) fn empty_hole_pattern_nominal_fixture() -> Vec<u8> {
-    let body = triangle_sheet(&[owned_triangle(0, 700, 0.0)]).stream_body();
-    let mut source = sldprt_with_body(&body);
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
+    swift_part(
         br#"<Keywords>
             <Feature Name="Seed" Type="NativeSeed" id="1"/>
             <Pattern Name="LPattern6" Type="LinearPattern" id="2" Seeds="1" Direction="1,0,0">
@@ -53,13 +49,25 @@ pub(crate) fn empty_hole_pattern_nominal_fixture() -> Vec<u8> {
                 <Dimension Name="Depth">5mm</Dimension>
             </Hole>
         </Keywords>"#,
-    ));
+    )
+}
+
+/// A part with one triangle body whose Keywords history is `keywords` and whose
+/// `SWIFT/Schema` stream holds a diameter annotation.
+fn swift_part(keywords: &[u8]) -> Vec<u8> {
+    let body = triangle_sheet(&[owned_triangle(0, 700, 0.0)]).stream_body();
+    let mut source = sldprt_with_body(&body);
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
+    push_hole_pattern_swift(&mut source);
+    source
+}
+
+fn push_hole_pattern_swift(source: &mut Vec<u8>) {
     source.extend(make_block(
         0x40,
         "SWIFT/Schema",
         &hole_pattern_swift_payload(),
     ));
-    source
 }
 
 /// A Keywords history that holds one note.
@@ -68,26 +76,14 @@ pub(crate) const NOTE_KEYWORDS: &[u8] = br#"<Keywords Name="Part"><Configuration
 /// A part whose Keywords history holds a note and whose `SWIFT/Schema` stream
 /// holds the diameter annotation of [`empty_hole_pattern_nominal_fixture`].
 pub(crate) fn note_and_swift_fixture() -> Vec<u8> {
-    let body = triangle_sheet(&[owned_triangle(0, 700, 0.0)]).stream_body();
-    let mut source = sldprt_with_body(&body);
-    source.extend(make_block(0x42, "swXmlContents/KeyWords", NOTE_KEYWORDS));
-    source.extend(make_block(
-        0x40,
-        "SWIFT/Schema",
-        &hole_pattern_swift_payload(),
-    ));
-    source
+    swift_part(NOTE_KEYWORDS)
 }
 
 /// A part with no body whose `SWIFT/Schema` stream holds the diameter
 /// annotation of [`empty_hole_pattern_nominal_fixture`].
 pub(crate) fn faceless_swift_fixture() -> Vec<u8> {
     let mut source = outer_header();
-    source.extend(make_block(
-        0x40,
-        "SWIFT/Schema",
-        &hole_pattern_swift_payload(),
-    ));
+    push_hole_pattern_swift(&mut source);
     source
 }
 
@@ -203,7 +199,7 @@ fn encode_section(name: &str, end: &str, section: &Section, bytes: &mut Vec<u8>)
     put_pstr(bytes, end);
 }
 
-fn put_pstr(bytes: &mut Vec<u8>, value: &str) {
+pub(crate) fn put_pstr(bytes: &mut Vec<u8>, value: &str) {
     bytes.push(u8::try_from(value.len()).expect("SWIFT fixture string fits Pascal length"));
     bytes.extend_from_slice(value.as_bytes());
 }

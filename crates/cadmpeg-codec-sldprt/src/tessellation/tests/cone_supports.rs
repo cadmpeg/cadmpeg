@@ -36,22 +36,15 @@ fn cone_support_binds_display_list_face() {
         ],
     );
     set_shell_faces(&mut ir, std::slice::from_ref(&face));
-    ir.model.tessellations.push(
-        Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#cone-mesh")
-                .expect("valid identity"),
-            cadmpeg_ir::tessellation::TessellationMesh::List {
-                vertices: vec![
-                    Point3::new(local_radius, 0.0, v),
-                    Point3::new(0.0, local_radius * 0.5, v),
-                    Point3::new(-local_radius, 0.0, v),
-                ],
-                triangles: vec![[0, 1, 2]],
-            },
-            Vec::new(),
-        )
-        .expect("valid tessellation"),
-    );
+    ir.model.tessellations.push(super::mesh_from(
+        "synthetic:test:tessellation#cone-mesh",
+        vec![
+            Point3::new(local_radius, 0.0, v),
+            Point3::new(0.0, local_radius * 0.5, v),
+            Point3::new(-local_radius, 0.0, v),
+        ],
+        vec![[0, 1, 2]],
+    ));
 
     assert_eq!(
         assign_unique_surface_owners!(&mut ir).unwrap(),
@@ -154,17 +147,7 @@ fn conical_trim_uses_scaled_angular_coordinate() {
         angular_start: 0.0,
         angular_span: std::f64::consts::FRAC_PI_2,
     };
-    let mesh = |point: Point3, id: &str| {
-        Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint(id).expect("valid identity"),
-            cadmpeg_ir::tessellation::TessellationMesh::List {
-                vertices: vec![point],
-                triangles: Vec::new(),
-            },
-            Vec::new(),
-        )
-        .expect("valid tessellation")
-    };
+    let mesh = |point: Point3, id: &str| super::mesh_from(id, vec![point], Vec::new());
     let point_at = |angle: f64| {
         let local_radius = 4.0;
         Point3::new(

@@ -264,14 +264,15 @@ fn characters_xml_cannot_hold_are_replaced_and_tabs_and_returns_are_kept() {
     );
 }
 
+fn texts(values: &[&str]) -> Vec<HistoryElementContent> {
+    values
+        .iter()
+        .map(|value| HistoryElementContent::Text((*value).into()))
+        .collect()
+}
+
 #[test]
 fn adjacent_text_items_read_back_as_separate_items() {
-    let texts = |values: &[&str]| {
-        values
-            .iter()
-            .map(|value| HistoryElementContent::Text((*value).into()))
-            .collect::<Vec<_>>()
-    };
     let mut written = write_edited(KEYWORDS.as_bytes(), |native| {
         let history = &mut native.feature_histories[0];
         history.content.insert(1, HistoryContent::Text("a".into()));
@@ -433,12 +434,6 @@ fn a_history_the_decoder_reads_from_the_written_file_is_written_and_one_it_does_
 
 #[test]
 fn blank_and_edge_padded_text_items_are_trimmed_or_left_out_and_named() {
-    let texts = |values: &[&str]| {
-        values
-            .iter()
-            .map(|value| HistoryElementContent::Text((*value).into()))
-            .collect::<Vec<_>>()
-    };
     let mut written = write_edited(KEYWORDS.as_bytes(), |native| {
         let history = &mut native.feature_histories[0];
         history

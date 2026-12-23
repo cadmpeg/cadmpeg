@@ -3,6 +3,7 @@
 //! its `design` records, and written as SLDPRT: the output is the one the
 //! decoded part writes with the same edit.
 
+use crate::test_support::tessellation::sldprt_with_body_and_display_payload;
 use std::io::Cursor;
 use std::num::NonZeroI8;
 
@@ -293,9 +294,7 @@ fn undecodable() -> Vec<u8> {
         .expect("face tessellation class")
         + marker.len();
     payload[header..header + 4].copy_from_slice(&2_u32.to_le_bytes());
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x41, "Contents/DisplayLists", &payload));
-    source
+    sldprt_with_body_and_display_payload(&triangle_body(), &payload)
 }
 
 /// A retained source that does not decode restores no history: the edited

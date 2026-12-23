@@ -18,6 +18,7 @@ use crate::records::{
 use crate::records::{SketchInputKind, SketchInputLink, SketchRelationKind};
 use crate::resolved_features::stream_readings::SolidEdges;
 use crate::resolved_features::transforms::tests::marker;
+use crate::test_support::design::point_entity;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::ids::{PointId, VertexId};
@@ -49,13 +50,10 @@ fn fixture(coordinates_m: [f64; 2]) -> (Node, Vec<SketchEntity>, FeatureInputLan
         .into_iter()
         .enumerate()
         .map(|(index, (u, v))| {
-            SketchEntity::new(
-                SketchEntityId::mint(format!("synthetic:test:id#anchor-{index}")).unwrap(),
-                sketch.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                    position: Point2::new(u, v),
-                })
-                .unwrap(),
+            point_entity(
+                format!("synthetic:test:id#anchor-{index}"),
+                &sketch,
+                Point2::new(u, v),
             )
         })
         .collect::<Vec<_>>();
@@ -444,11 +442,10 @@ impl Readings {
             .into_iter()
             .enumerate()
             .map(|(index, position)| {
-                SketchEntity::new(
-                    SketchEntityId::mint(format!("synthetic:test:id#placed-anchor-{index}"))
-                        .unwrap(),
-                    sketch.clone(),
-                    SketchGeometry::try_from(SketchGeometryDefinition::Point { position }).unwrap(),
+                point_entity(
+                    format!("synthetic:test:id#placed-anchor-{index}"),
+                    &sketch,
+                    position,
                 )
             })
             .collect::<Vec<_>>();
@@ -458,17 +455,13 @@ impl Readings {
                 Drawn::Listed => "listed:",
             };
             entities.push(
-                SketchEntity::new(
-                    SketchEntityId::mint(format!(
+                point_entity(
+                    format!(
                         "sldprt:model:sketch-entity#relation-point:{class}other-lane:{}",
                         900 + index
-                    ))
-                    .unwrap(),
-                    sketch.clone(),
-                    SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                        position: *position,
-                    })
-                    .unwrap(),
+                    ),
+                    &sketch,
+                    *position,
                 )
                 .with_native_ref(Some(format!("other-lane-marker-{index}"))),
             );

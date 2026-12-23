@@ -1,5 +1,6 @@
 use super::pmi_id;
 use super::Entity;
+use super::FeatureIndex;
 use super::Reference;
 use super::RelatedObject;
 use super::ROOT_CLASS;
@@ -32,6 +33,15 @@ fn dimension_nominal(annotations: &[PmiAnnotation], id: &str) -> Option<PmiValue
         panic!("dimension definition");
     };
     relation.literal_nominal()
+}
+
+fn feature_index(features: &[(String, Entity)]) -> FeatureIndex<'_> {
+    FeatureIndex::new(
+        features
+            .iter()
+            .map(|(id, entity)| (id.as_str(), entity))
+            .collect(),
+    )
 }
 
 fn reference(id: &str, class: &str) -> Reference {

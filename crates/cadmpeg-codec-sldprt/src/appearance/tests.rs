@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Material and face-color decode tests.
 
+use crate::test_support::tessellation::sldprt_with_body_and_display_payload;
 use std::io::Cursor;
 
 use cadmpeg_core::convert::{f32_from_f64, f64_from_index, truncate_f64_to_u8};
@@ -147,8 +148,7 @@ fn display_fixture(
     display_class(&mut display, "uoBodyPropInfo_c");
     display.extend(inline_display_appearance("Body default", body));
 
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x41, "Contents/DisplayLists", &display));
+    let mut source = sldprt_with_body_and_display_payload(&triangle_body(), &display);
     if !features.is_empty() {
         let mut visual_states = Vec::new();
         display_class(&mut visual_states, "moCompFeature_c");

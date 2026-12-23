@@ -18,7 +18,6 @@ use crate::swift::RelatedObject;
 use crate::swift::RenderedDimension;
 use crate::swift::RenderedDimensionKind;
 use crate::swift::ROOT_CLASS;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::design::parameter::{Deviations, Tolerance as DimensionTolerance};
 use cadmpeg_ir::pmi::PmiAnnotation;
 use cadmpeg_ir::pmi::PmiDefinition;
@@ -45,140 +44,129 @@ fn approximate_measurement_refuses_nonfinite_values() {
     }
 }
 
-fn cylinder_with_radius(radius: f64) -> Entity {
-    let mut cylinder = entity("GdtCylinder");
+/// Adds to `feature` the related object `name`: a geometry entity of `class`
+/// that holds `doubles`.
+fn push_related<'a>(
+    feature: &mut Entity,
+    name: &str,
+    class: &str,
+    doubles: impl IntoIterator<Item = (&'a str, f64)>,
+) {
     let mut geometry = Entity {
-        class: "PrizMetrik.Geometry.GeoCylinder".into(),
+        class: class.into(),
         ..Entity::default()
     };
-    geometry.doubles.insert("R".into(), radius);
-    geometry.doubles.insert("I".into(), 0.0);
-    geometry.doubles.insert("J".into(), 0.0);
-    geometry.doubles.insert("K".into(), 1.0);
-    cylinder.related.push(RelatedObject {
-        name: "NomCylinder".into(),
-        class: geometry.class.clone(),
+    for (key, value) in doubles {
+        geometry.doubles.insert(key.into(), value);
+    }
+    feature.related.push(RelatedObject {
+        name: name.into(),
+        class: class.into(),
         entity: geometry,
     });
+}
+
+/// Points the diameter annotation of `root` at the pattern feature.
+fn measure_pattern(root: &mut Entity) {
+    root.annotations
+        .entities
+        .get_mut(2)
+        .expect("diameter")
+        .features
+        .references = vec![reference("FP", "GdtPattern")];
+}
+
+fn cylinder_with_radius(radius: f64) -> Entity {
+    let mut cylinder = entity("GdtCylinder");
+    push_related(
+        &mut cylinder,
+        "NomCylinder",
+        "PrizMetrik.Geometry.GeoCylinder",
+        [("R", radius), ("I", 0.0), ("J", 0.0), ("K", 1.0)],
+    );
     cylinder
 }
 
 fn cylinder_with_radius_and_depth(radius: f64, depth: f64) -> Entity {
     let mut cylinder = cylinder_with_radius(radius);
     for (name, z) in [("NomTop", depth), ("NomBottom", 0.0)] {
-        let mut plane = Entity {
-            class: "PrizMetrik.Geometry.GeoPlane".into(),
-            ..Entity::default()
-        };
-        plane.doubles.insert("X".into(), 0.0);
-        plane.doubles.insert("Y".into(), 0.0);
-        plane.doubles.insert("Z".into(), z);
-        cylinder.related.push(RelatedObject {
-            name: name.into(),
-            class: plane.class.clone(),
-            entity: plane,
-        });
+        push_related(
+            &mut cylinder,
+            name,
+            "PrizMetrik.Geometry.GeoPlane",
+            [("X", 0.0), ("Y", 0.0), ("Z", z)],
+        );
     }
     cylinder
 }
 
 fn cone_with_angle_and_top(angle: f64, top: f64) -> Entity {
     let mut cone = entity("GdtCone");
-    let mut geometry = Entity {
-        class: "PrizMetrik.Geometry.GeoCone".into(),
-        ..Entity::default()
-    };
-    for (name, value) in [
-        ("FullAngle", angle),
-        ("I", 0.0),
-        ("J", 0.0),
-        ("K", 1.0),
-        ("X", 0.0),
-        ("Y", 0.0),
-        ("Z", 0.0),
-    ] {
-        geometry.doubles.insert(name.into(), value);
-    }
-    cone.related.push(RelatedObject {
-        name: "NomCone".into(),
-        class: geometry.class.clone(),
-        entity: geometry,
-    });
-    let mut plane = Entity {
-        class: "PrizMetrik.Geometry.GeoPlane".into(),
-        ..Entity::default()
-    };
-    for (name, value) in [
-        ("I", 0.0),
-        ("J", 0.0),
-        ("K", -1.0),
-        ("X", 0.0),
-        ("Y", 0.0),
-        ("Z", top),
-    ] {
-        plane.doubles.insert(name.into(), value);
-    }
-    cone.related.push(RelatedObject {
-        name: "NomTop".into(),
-        class: plane.class.clone(),
-        entity: plane,
-    });
+    push_related(
+        &mut cone,
+        "NomCone",
+        "PrizMetrik.Geometry.GeoCone",
+        [
+            ("FullAngle", angle),
+            ("I", 0.0),
+            ("J", 0.0),
+            ("K", 1.0),
+            ("X", 0.0),
+            ("Y", 0.0),
+            ("Z", 0.0),
+        ],
+    );
+    push_related(
+        &mut cone,
+        "NomTop",
+        "PrizMetrik.Geometry.GeoPlane",
+        [
+            ("I", 0.0),
+            ("J", 0.0),
+            ("K", -1.0),
+            ("X", 0.0),
+            ("Y", 0.0),
+            ("Z", top),
+        ],
+    );
     cone
 }
 
 fn plane_with_origin(origin_z: f64) -> Entity {
     let mut feature = entity("GdtPlane");
-    let mut plane = Entity {
-        class: "PrizMetrik.Geometry.GeoPlane".into(),
-        ..Entity::default()
-    };
-    for (name, value) in [
-        ("I", 0.0),
-        ("J", 0.0),
-        ("K", 1.0),
-        ("X", 5.0),
-        ("Y", 0.0),
-        ("Z", 0.0),
-    ] {
-        plane.doubles.insert(name.into(), value);
-    }
-    feature.related.push(RelatedObject {
-        name: "NomPlane".into(),
-        class: plane.class.clone(),
-        entity: plane,
-    });
-    let mut origin = Entity {
-        class: "PrizMetrik.Geometry.GeoPoint".into(),
-        ..Entity::default()
-    };
-    for (name, value) in [("X", 0.0), ("Y", 0.0), ("Z", origin_z)] {
-        origin.doubles.insert(name.into(), value);
-    }
-    feature.related.push(RelatedObject {
-        name: "NomOrigin".into(),
-        class: origin.class.clone(),
-        entity: origin,
-    });
+    push_related(
+        &mut feature,
+        "NomPlane",
+        "PrizMetrik.Geometry.GeoPlane",
+        [
+            ("I", 0.0),
+            ("J", 0.0),
+            ("K", 1.0),
+            ("X", 5.0),
+            ("Y", 0.0),
+            ("Z", 0.0),
+        ],
+    );
+    push_related(
+        &mut feature,
+        "NomOrigin",
+        "PrizMetrik.Geometry.GeoPoint",
+        [("X", 0.0), ("Y", 0.0), ("Z", origin_z)],
+    );
     feature
 }
 
 fn plane_at(point: [f64; 3], normal: [f64; 3]) -> Entity {
     let mut feature = entity("GdtPlane");
-    let mut plane = Entity {
-        class: "PrizMetrik.Geometry.GeoPlane".into(),
-        ..Entity::default()
-    };
-    for (name, value) in ["X", "Y", "Z"].into_iter().zip(point) {
-        plane.doubles.insert(name.into(), value);
-    }
-    for (name, value) in ["I", "J", "K"].into_iter().zip(normal) {
-        plane.doubles.insert(name.into(), value);
-    }
-    feature.related.push(RelatedObject {
-        name: "NomPlane".into(),
-        class: plane.class.clone(),
-        entity: plane,
-    });
+    push_related(
+        &mut feature,
+        "NomPlane",
+        "PrizMetrik.Geometry.GeoPlane",
+        ["X", "Y", "Z"]
+            .into_iter()
+            .zip(point)
+            .chain(["I", "J", "K"].into_iter().zip(normal)),
+    );
     feature
 }
 
@@ -210,43 +198,31 @@ fn distance_annotation(first: Reference, second: Reference, direction: [f64; 3])
     annotation.integers.insert("Direction".into(), 4);
     annotation.integers.insert("NormalTo".into(), 1);
     annotation.features.references = vec![first, second];
-    let mut transform = Entity {
-        class: "PrizMetrik.Geometry.GeoTransform".into(),
-        ..Entity::default()
-    };
-    for (name, value) in [
-        ("R1C1", 1.0),
-        ("R1C2", 0.0),
-        ("R1C3", 0.0),
-        ("R2C1", 0.0),
-        ("R2C2", 1.0),
-        ("R2C3", 0.0),
-        ("R3C1", 0.0),
-        ("R3C2", 0.0),
-        ("R3C3", 1.0),
-        ("X", 0.0),
-        ("Y", 0.0),
-        ("Z", 0.0),
-    ] {
-        transform.doubles.insert(name.into(), value);
-    }
-    annotation.related.push(RelatedObject {
-        name: "NominalTransform".into(),
-        class: transform.class.clone(),
-        entity: transform,
-    });
-    let mut vector = Entity {
-        class: "PrizMetrik.Geometry.GeoUnitVector".into(),
-        ..Entity::default()
-    };
-    for (name, value) in ["I", "J", "K"].into_iter().zip(direction) {
-        vector.doubles.insert(name.into(), value);
-    }
-    annotation.related.push(RelatedObject {
-        name: "DirectionVector".into(),
-        class: vector.class.clone(),
-        entity: vector,
-    });
+    push_related(
+        &mut annotation,
+        "NominalTransform",
+        "PrizMetrik.Geometry.GeoTransform",
+        [
+            ("R1C1", 1.0),
+            ("R1C2", 0.0),
+            ("R1C3", 0.0),
+            ("R2C1", 0.0),
+            ("R2C2", 1.0),
+            ("R2C3", 0.0),
+            ("R3C1", 0.0),
+            ("R3C2", 0.0),
+            ("R3C3", 1.0),
+            ("X", 0.0),
+            ("Y", 0.0),
+            ("Z", 0.0),
+        ],
+    );
+    push_related(
+        &mut annotation,
+        "DirectionVector",
+        "PrizMetrik.Geometry.GeoUnitVector",
+        ["I", "J", "K"].into_iter().zip(direction),
+    );
     annotation
 }
 
@@ -310,12 +286,7 @@ fn rendered_diameter_resolves_rounded_applied_geometry() {
     assert!(approximately_equal(lower_deviation.get(), -0.162_4));
     assert!(approximately_equal(upper_deviation.get(), 0.137_6));
 
-    root.annotations
-        .entities
-        .get_mut(2)
-        .expect("diameter")
-        .features
-        .references = vec![reference("FP", "GdtPattern")];
+    measure_pattern(&mut root);
     let mut annotations = project(&root);
     enrich_implicit_nominals(&root, &displayed, &mut annotations);
     let diameter = annotations
@@ -358,12 +329,7 @@ fn numerically_equivalent_pattern_sizes_supply_diameter_without_rendered_text() 
     *root.features.entities.get_mut(1).expect("first cylinder") = cylinder_with_radius(2.5);
     *root.features.entities.get_mut(2).expect("second cylinder") =
         cylinder_with_radius(2.500_002_5);
-    root.annotations
-        .entities
-        .get_mut(2)
-        .expect("diameter")
-        .features
-        .references = vec![reference("FP", "GdtPattern")];
+    measure_pattern(&mut root);
     let mut annotations = project(&root);
     enrich_implicit_nominals(&root, &[], &mut annotations);
     let PmiDefinition::Dimension(relation) = &annotations
@@ -395,12 +361,7 @@ fn empty_pattern_does_not_bind_an_unrelated_rendered_diameter() {
         .entity
         .related
         .clear();
-    root.annotations
-        .entities
-        .get_mut(2)
-        .expect("diameter")
-        .features
-        .references = vec![reference("FP", "GdtPattern")];
+    measure_pattern(&mut root);
 
     let mut annotations = project(&root);
     enrich_implicit_nominals(
@@ -424,12 +385,7 @@ fn counterbore_pattern_supplies_distinct_hole_diameter() {
         .get_mut(1)
         .expect("counterbore cylinder") = cylinder_with_radius(5.0);
     *root.features.entities.get_mut(2).expect("hole cylinder") = cylinder_with_radius(3.0);
-    root.annotations
-        .entities
-        .get_mut(2)
-        .expect("diameter")
-        .features
-        .references = vec![reference("FP", "GdtPattern")];
+    measure_pattern(&mut root);
 
     let mut counterbore = entity("GdtCounterBore");
     counterbore.doubles.insert("Nominal".into(), 0.0);
@@ -461,12 +417,7 @@ fn unrelated_counterbore_size_does_not_select_a_pattern_diameter() {
     let mut root = semantic_root();
     *root.features.entities.get_mut(1).expect("first cylinder") = cylinder_with_radius(5.0);
     *root.features.entities.get_mut(2).expect("second cylinder") = cylinder_with_radius(3.0);
-    root.annotations
-        .entities
-        .get_mut(2)
-        .expect("diameter")
-        .features
-        .references = vec![reference("FP", "GdtPattern")];
+    measure_pattern(&mut root);
     root.features
         .references
         .push(reference("FCB", "GdtCylinder"));
@@ -551,12 +502,7 @@ fn direct_cylinder_and_sphere_supply_diameter_without_rendered_text() {
     enrich_implicit_nominals(&root, &[], &mut annotations);
     assert_dimension_kind(&annotations, "A30", &DimensionKind::Diameter);
 
-    root.annotations
-        .entities
-        .get_mut(2)
-        .expect("diameter annotation")
-        .features
-        .references = vec![reference("FP", "GdtPattern")];
+    measure_pattern(&mut root);
     let mut annotations = project(&root);
     enrich_implicit_nominals(&root, &[], &mut annotations);
     assert_dimension_kind(&annotations, "A30", &DimensionKind::Diameter);
@@ -582,9 +528,7 @@ fn unresolved_spherical_diameter_nominal_is_reported() {
         .push(reference("A30", "GdtDiameter"));
     root.annotations.entities.push(diameter);
 
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-        .expect("empty test root fits policy");
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let projection =
         project_with_topology(&ctx, &root, None, &[]).expect("spherical PMI projection");
     assert_dimension_kind(
@@ -744,30 +688,24 @@ fn closed_slot_end_feature_supplies_length_location_nominal() {
     slot.features
         .references
         .push(reference("FSC", "GdtCylinder"));
-    let mut geometry = Entity {
-        class: "PrizMetrik.Geometry.GeoClosedSlot".into(),
-        ..Entity::default()
-    };
-    for (name, value) in [
-        ("I", 0.0),
-        ("J", -1.0),
-        ("K", 0.0),
-        ("LongitudeI", -1.0),
-        ("LongitudeJ", 0.0),
-        ("LongitudeK", 0.0),
-        ("X", 47.625),
-        ("Y", 3.037_84),
-        ("Z", -95.25),
-        ("Length", 25.4),
-        ("Width", 6.35),
-    ] {
-        geometry.doubles.insert(name.into(), value);
-    }
-    slot.related.push(RelatedObject {
-        name: "NomClosedSlot".into(),
-        class: geometry.class.clone(),
-        entity: geometry,
-    });
+    push_related(
+        &mut slot,
+        "NomClosedSlot",
+        "PrizMetrik.Geometry.GeoClosedSlot",
+        [
+            ("I", 0.0),
+            ("J", -1.0),
+            ("K", 0.0),
+            ("LongitudeI", -1.0),
+            ("LongitudeJ", 0.0),
+            ("LongitudeK", 0.0),
+            ("X", 47.625),
+            ("Y", 3.037_84),
+            ("Z", -95.25),
+            ("Length", 25.4),
+            ("Width", 6.35),
+        ],
+    );
     root.features
         .references
         .push(reference("FS", "GdtCompoundClosedSlot3D"));

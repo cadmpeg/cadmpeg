@@ -278,7 +278,6 @@ fn an_unedited_lane_is_written_as_stored() {
     use crate::test_support::history::resolved_features_payload;
     use crate::test_support::native::sldprt_native;
     use crate::test_support::parasolid::triangle_body;
-
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,

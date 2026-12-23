@@ -13,6 +13,7 @@ use crate::records::{FeatureInputLane, FeatureInputOperand, FeatureInputOperandK
 use crate::records::{
     FeatureInputRelationFamily, SketchInputEntity, SketchInputKind, SketchRelationKind,
 };
+use crate::test_support::design::line_entity;
 use crate::test_support::sketch_records::marker_links;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
@@ -262,9 +263,7 @@ fn relation_point_projection_succeeds() {
 }
 
 fn project_owned_loci_with_policy(policy: &DecodePolicy) -> Result<(), CodecError> {
-    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
     use crate::records::{SketchInputEntity, SketchInputKind, SketchInputLink, SketchInputLinks};
-    use cadmpeg_ir::design::ids::SketchEntityId;
     use cadmpeg_ir::math::Point2;
     let sketch = SketchId::mint("synthetic:test:id#owned-sketch").unwrap();
     let mut entities = Vec::new();
@@ -278,13 +277,11 @@ fn project_owned_loci_with_policy(policy: &DecodePolicy) -> Result<(), CodecErro
             Point2::new(1.000_000_001, 0.0),
         ),
     ] {
-        let mut entity = SketchEntity::new(
-            SketchEntityId::mint(format!(
-                "synthetic:test:id#owned-line-{name}-with-retained-identity"
-            ))
-            .unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end }).unwrap(),
+        let mut entity = line_entity(
+            format!("synthetic:test:id#owned-line-{name}-with-retained-identity"),
+            &sketch,
+            start,
+            end,
         );
         entity.native_ref = Some(name.into());
         if name == "third" {

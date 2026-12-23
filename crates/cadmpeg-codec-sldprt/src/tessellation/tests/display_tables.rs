@@ -2,8 +2,7 @@
 //! Display-list descriptor probing: where a face header places its table,
 //! what ends a table sequence, and what a recognised table refuses.
 
-use super::persistent_identity;
-use crate::container::{Block, BlockName, PayloadFamily, Section};
+use super::{display_faces_of, persistent_identity};
 use crate::tessellation::admit_reused_face_tag;
 use crate::tessellation::class_intervals;
 use crate::tessellation::descriptor_table_offset;
@@ -11,23 +10,31 @@ use crate::tessellation::parse_table;
 use crate::tessellation::parse_table_sequence;
 use crate::tessellation::persistent_join_verdict;
 use crate::tessellation::scene_classes;
-use crate::tessellation::section_display_faces;
 use crate::tessellation::PersistentJoinVerdict;
 use crate::tessellation::PersistentJoinWithhold;
 use crate::tessellation::ReusedTagVerdict;
 use crate::tessellation::CLASS_MARKER;
-use crate::test_support::container::make_block;
-use crate::test_support::container::sldprt_with_body;
 use crate::test_support::cstring;
 use crate::test_support::parasolid::triangle_body;
 use crate::test_support::tessellation::class_with_sources;
 use crate::test_support::tessellation::descriptor;
+use crate::test_support::tessellation::sldprt_with_body_and_display_payload;
 use crate::test_support::tessellation::{face_table, UNIT_TRIANGLE};
 use crate::SldprtCodec;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::Codec;
 use std::io::Cursor;
+
+/// Appends a display-face class whose header states `counts`, over one
+/// display-list table of the unit triangle.
+fn push_display_face(payload: &mut Vec<u8>, counts: [u32; 2]) {
+    class_with_sources(payload, "uoTempFaceTessData_c", &[]);
+    for count in counts {
+        payload.extend(count.to_le_bytes());
+    }
+    payload.extend(face_table(UNIT_TRIANGLE));
+}
 
 #[test]
 fn scene_objects_carry_history_source_identity() {
@@ -104,10 +111,7 @@ fn extended_face_tessellation_header_places_table_at_plus_40() {
 #[test]
 fn body_property_class_does_not_end_face_table_sequence() {
     let mut payload = Vec::new();
-    class_with_sources(&mut payload, "uoTempFaceTessData_c", &[]);
-    payload.extend(1_u32.to_le_bytes());
-    payload.extend(1_u32.to_le_bytes());
-    payload.extend(face_table(UNIT_TRIANGLE));
+    push_display_face(&mut payload, [1, 1]);
 
     class_with_sources(&mut payload, "uoBodyPropInfo_c", &[]);
     payload.extend([0x37, 0x80]);
@@ -115,8 +119,7 @@ fn body_property_class_does_not_end_face_table_sequence() {
     payload.extend(1_u32.to_le_bytes());
     payload.extend(face_table(UNIT_TRIANGLE));
 
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x41, "Contents/DisplayLists", &payload));
+    let source = sldprt_with_body_and_display_payload(&triangle_body(), &payload);
     let result = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
@@ -128,14 +131,10 @@ fn body_property_class_does_not_end_face_table_sequence() {
 fn next_face_class_ends_face_table_sequence() {
     let mut payload = Vec::new();
     for _ in 0..2 {
-        class_with_sources(&mut payload, "uoTempFaceTessData_c", &[]);
-        payload.extend(1_u32.to_le_bytes());
-        payload.extend(1_u32.to_le_bytes());
-        payload.extend(face_table(UNIT_TRIANGLE));
+        push_display_face(&mut payload, [1, 1]);
     }
 
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x41, "Contents/DisplayLists", &payload));
+    let source = sldprt_with_body_and_display_payload(&triangle_body(), &payload);
     let result = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
@@ -304,29 +303,8 @@ fn display_table_sequence_collects_consecutive_tables() {
 #[test]
 fn one_face_header_over_one_table_yields_one_display_face() {
     let mut payload = Vec::new();
-    class_with_sources(&mut payload, "uoTempFaceTessData_c", &[]);
-    payload.extend(1_u32.to_le_bytes());
-    payload.extend(1_u32.to_le_bytes());
-    payload.extend(face_table(UNIT_TRIANGLE));
-    let block = Block {
-        offset: 0,
-        type_id: 0x41,
-        comp_sz: 0,
-        section: BlockName::Named(cadmpeg_ir::stream_name!("Contents/DisplayLists")),
-        family: PayloadFamily::Tessellation,
-        payload,
-        ps_streams: Vec::new(),
-        ps_probe_capped: false,
-    };
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&block.payload, &arena, &DecodePolicy::service())
-        .expect("root");
-    assert_eq!(
-        section_display_faces(&ctx, Section::Block(&block))
-            .expect("face admitted")
-            .len(),
-        1
-    );
+    push_display_face(&mut payload, [1, 1]);
+    assert_eq!(display_faces_of(&payload).len(), 1);
 }
 
 #[test]
@@ -336,13 +314,9 @@ fn a_zero_face_header_states_no_display_face_and_refuses_nothing() {
     // `body_display_list.sldprt` is one such document -- and the marker then
     // states no display face rather than contradicting the bytes below it.
     let mut payload = Vec::new();
-    class_with_sources(&mut payload, "uoTempFaceTessData_c", &[]);
-    payload.extend(0_u32.to_le_bytes());
-    payload.extend(0_u32.to_le_bytes());
-    payload.extend(face_table(UNIT_TRIANGLE));
+    push_display_face(&mut payload, [0, 0]);
 
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x41, "Contents/DisplayLists", &payload));
+    let source = sldprt_with_body_and_display_payload(&triangle_body(), &payload);
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .expect("a zero display-face header states no mesh and refuses nothing");
@@ -355,13 +329,9 @@ fn a_declared_face_count_disagreement_refuses_the_display_face() {
     // follows. A header stating two triangles over the same table contradicts
     // bytes that are present, so the table is refused, not skipped.
     let mut payload = Vec::new();
-    class_with_sources(&mut payload, "uoTempFaceTessData_c", &[]);
-    payload.extend(2_u32.to_le_bytes());
-    payload.extend(1_u32.to_le_bytes());
-    payload.extend(face_table(UNIT_TRIANGLE));
+    push_display_face(&mut payload, [2, 1]);
 
-    let mut source = sldprt_with_body(&triangle_body());
-    source.extend(make_block(0x41, "Contents/DisplayLists", &payload));
+    let source = sldprt_with_body_and_display_payload(&triangle_body(), &payload);
     let error = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .expect_err("a display-face count disagreement refuses the decode");
@@ -416,48 +386,38 @@ fn reused_tag_block(tag: u16, triangles: u32, strips: u32) -> Vec<u8> {
 /// declaration and `second_metadata` bytes after the second table.
 fn two_face_payload(gap: &[u8], second_metadata: &[u8]) -> Vec<u8> {
     let mut payload = Vec::new();
-    class_with_sources(&mut payload, "uoTempFaceTessData_c", &[]);
-    payload.extend(1_u32.to_le_bytes());
-    payload.extend(1_u32.to_le_bytes());
-    payload.extend(face_table(UNIT_TRIANGLE));
+    push_display_face(&mut payload, [1, 1]);
     payload.extend_from_slice(gap);
-    class_with_sources(&mut payload, "uoTempFaceTessData_c", &[]);
-    payload.extend(1_u32.to_le_bytes());
-    payload.extend(1_u32.to_le_bytes());
-    payload.extend(face_table(UNIT_TRIANGLE));
+    push_display_face(&mut payload, [1, 1]);
     payload.extend_from_slice(second_metadata);
     payload
 }
 
-fn display_faces_of(payload: &[u8]) -> Vec<crate::tessellation::DisplayFace> {
-    let block = Block {
-        offset: 0,
-        type_id: 0x41,
-        comp_sz: 0,
-        section: BlockName::Named(cadmpeg_ir::stream_name!("Contents/DisplayLists")),
-        family: PayloadFamily::Tessellation,
-        payload: payload.to_vec(),
-        ps_streams: Vec::new(),
-        ps_probe_capped: false,
-    };
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&block.payload, &arena, &DecodePolicy::service())
-        .expect("root");
-    section_display_faces(&ctx, Section::Block(&block)).expect("faces admit")
+/// The reused tag that the second of the two faces of `payload` admits.
+#[track_caller]
+fn reuse_of_second_face(payload: &[u8]) -> ReusedTagVerdict {
+    let faces = display_faces_of(payload);
+    assert_eq!(faces.len(), 2);
+    let classes = class_intervals(payload);
+    admit_reused_face_tag(payload, &faces[1], faces[0].table.end(), &classes)
+}
+
+/// The persistent join of the second face of `payload`.
+fn join_of_second_face(payload: &[u8]) -> PersistentJoinVerdict {
+    persistent_join_verdict(
+        payload,
+        &display_faces_of(payload),
+        1,
+        &class_intervals(payload),
+    )
 }
 
 #[test]
 fn no_tag_bytes_leave_no_reused_tag() {
     let payload = two_face_payload(&[0; 24], &[]);
-    let faces = display_faces_of(&payload);
-    assert_eq!(faces.len(), 2);
-    let classes = class_intervals(&payload);
+    assert_eq!(reuse_of_second_face(&payload), ReusedTagVerdict::Absent);
     assert_eq!(
-        admit_reused_face_tag(&payload, &faces[1], faces[0].table.end(), &classes),
-        ReusedTagVerdict::Absent
-    );
-    assert_eq!(
-        persistent_join_verdict(&payload, &faces, 1, &classes),
+        join_of_second_face(&payload),
         PersistentJoinVerdict::Withhold(PersistentJoinWithhold::InvalidTokens)
     );
 }
@@ -468,15 +428,12 @@ fn single_reused_tag_before_a_known_table_admits() {
         &reused_tag_block(0x8001, 1, 1),
         &cstring("moPlaneSurfIdRep_c,7,3,"),
     );
-    let faces = display_faces_of(&payload);
-    assert_eq!(faces.len(), 2);
-    let classes = class_intervals(&payload);
     assert_eq!(
-        admit_reused_face_tag(&payload, &faces[1], faces[0].table.end(), &classes),
+        reuse_of_second_face(&payload),
         ReusedTagVerdict::Admit(0x8001)
     );
     assert_eq!(
-        persistent_join_verdict(&payload, &faces, 1, &classes),
+        join_of_second_face(&payload),
         PersistentJoinVerdict::Admit(persistent_identity(7, 3, &[]))
     );
 }
@@ -486,15 +443,9 @@ fn conflicting_reused_tags_withhold_the_join() {
     let mut gap = reused_tag_block(0x8001, 1, 1);
     gap.extend(reused_tag_block(0x8002, 1, 1));
     let payload = two_face_payload(&gap, &cstring("moPlaneSurfIdRep_c,7,3,"));
-    let faces = display_faces_of(&payload);
-    assert_eq!(faces.len(), 2);
-    let classes = class_intervals(&payload);
+    assert_eq!(reuse_of_second_face(&payload), ReusedTagVerdict::Withhold);
     assert_eq!(
-        admit_reused_face_tag(&payload, &faces[1], faces[0].table.end(), &classes),
-        ReusedTagVerdict::Withhold
-    );
-    assert_eq!(
-        persistent_join_verdict(&payload, &faces, 1, &classes),
+        join_of_second_face(&payload),
         PersistentJoinVerdict::Withhold(PersistentJoinWithhold::AmbiguousReusedTag)
     );
 }
@@ -504,25 +455,13 @@ fn absent_tag_values_never_survive() {
     let mut gap = reused_tag_block(0xffff, 1, 1);
     gap.extend(reused_tag_block(0x8000, 1, 1));
     let payload = two_face_payload(&gap, &[]);
-    let faces = display_faces_of(&payload);
-    assert_eq!(faces.len(), 2);
-    let classes = class_intervals(&payload);
-    assert_eq!(
-        admit_reused_face_tag(&payload, &faces[1], faces[0].table.end(), &classes),
-        ReusedTagVerdict::Absent
-    );
+    assert_eq!(reuse_of_second_face(&payload), ReusedTagVerdict::Absent);
 }
 
 #[test]
 fn tag_with_disagreeing_counts_never_survives() {
     let payload = two_face_payload(&reused_tag_block(0x8001, 2, 1), &[]);
-    let faces = display_faces_of(&payload);
-    assert_eq!(faces.len(), 2);
-    let classes = class_intervals(&payload);
-    assert_eq!(
-        admit_reused_face_tag(&payload, &faces[1], faces[0].table.end(), &classes),
-        ReusedTagVerdict::Absent
-    );
+    assert_eq!(reuse_of_second_face(&payload), ReusedTagVerdict::Absent);
 }
 
 #[test]

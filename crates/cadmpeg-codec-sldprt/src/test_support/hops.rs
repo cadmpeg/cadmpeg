@@ -2,6 +2,7 @@
 //! Lanes whose edge-selection vectors hold identity hops, and a lane that holds
 //! an identity-reference object (`sldprt.md` §2.3).
 
+use super::history::bare_lane;
 use crate::layout::identity_reference_header::MARKER_VALUE;
 use crate::records::{FeatureInputClass, FeatureInputEdgeSelection, FeatureInputLane};
 
@@ -35,22 +36,7 @@ pub(crate) struct EdgeLane(FeatureInputLane);
 
 impl EdgeLane {
     pub(crate) fn new() -> Self {
-        Self(FeatureInputLane {
-            id: "lane".into(),
-            configuration: None,
-            native_payload: Vec::new().into(),
-            classes: Vec::new(),
-            names: Vec::new(),
-            scalars: Vec::new(),
-            relation_bindings: Vec::new(),
-            relation_instances: Vec::new(),
-            body_selections: Vec::new(),
-            edge_selections: Vec::new(),
-            surface_selections: Vec::new(),
-            generated_surface_identities: Vec::new(),
-            references: Vec::new(),
-            sketch_entities: Vec::new(),
-        })
+        Self(bare_lane("lane"))
     }
 
     /// Open the stream as a compound-file part's `ResolvedFeatures` stream
