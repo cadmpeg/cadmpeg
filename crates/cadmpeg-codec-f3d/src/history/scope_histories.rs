@@ -6,6 +6,7 @@ use crate::history_records::fast_map::FastMap;
 use crate::history_records::states::{insert_scope_history_binding, StateLookup};
 use crate::history_records::AsmHistory;
 use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
+use crate::records::feature::derived_base::derived_base_results;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(crate) fn bind_scope_histories(
@@ -84,6 +85,7 @@ pub(crate) fn bind_scope_histories(
         let occurrence = crate::ids::member_key(&scope.id);
         let group = bindings.get(&occurrence).map_or(&[][..], Vec::as_slice);
         if let Some(history_id) = stored_result_history(scope, group, candidates)
+            .or_else(|| derived_result_history(scope, group, candidates))
             .or_else(|| combine_body_node_history(scope, group, candidates))
         {
             insert_scope_history_binding(&mut resolved, &scope.id, history_id);
@@ -238,6 +240,23 @@ fn unique_suffix_history<'h>(
     matching.next().is_none().then_some(history.id.as_str())
 }
 
+/// The one candidate history whose BREP blob holds each of the body suffixes
+/// `suffixes`.
+fn suffixes_history<'h>(
+    suffixes: impl Iterator<Item = u64>,
+    body_bindings: &[&crate::records::bodies::DesignBodyBinding],
+    candidates: &[&'h AsmHistory],
+) -> Option<&'h str> {
+    let referenced_histories = suffixes
+        .map(|suffix| unique_suffix_history(body_bindings, suffix, candidates))
+        .collect::<Option<Vec<&str>>>()?;
+    let &history_id = referenced_histories.first()?;
+    referenced_histories
+        .iter()
+        .all(|&candidate| candidate == history_id)
+        .then_some(history_id)
+}
+
 /// The one candidate history whose BREP blob holds every stored result body
 /// of a Base Feature scope.
 fn stored_result_history<'h>(
@@ -246,15 +265,25 @@ fn stored_result_history<'h>(
     candidates: &[&'h AsmHistory],
 ) -> Option<&'h str> {
     let construction = scope.base_feature_construction()?;
-    let referenced_histories = construction
-        .body_entity_suffixes()
-        .map(|suffix| unique_suffix_history(body_bindings, suffix, candidates))
-        .collect::<Option<Vec<&str>>>()?;
-    let &history_id = referenced_histories.first()?;
-    referenced_histories
-        .iter()
-        .all(|&candidate| candidate == history_id)
-        .then_some(history_id)
+    suffixes_history(
+        construction.body_entity_suffixes(),
+        body_bindings,
+        candidates,
+    )
+}
+
+/// The one candidate history whose BREP blob holds every saved result body of
+/// a derived base scope.
+fn derived_result_history<'h>(
+    scope: &crate::records::feature::scope::DesignParameterScope,
+    body_bindings: &[&crate::records::bodies::DesignBodyBinding],
+    candidates: &[&'h AsmHistory],
+) -> Option<&'h str> {
+    suffixes_history(
+        derived_base_results(scope).into_iter(),
+        body_bindings,
+        candidates,
+    )
 }
 
 /// The one candidate history whose BREP blob holds every body node referenced
@@ -274,18 +303,6 @@ fn combine_body_node_history<'h>(
                 .iter()
                 .filter_map(|tool| tool.body_node.as_ref()),
         )
-        .map(|node| u64::from(node.body_entity_suffix))
-        .collect::<Vec<_>>();
-    if suffixes.is_empty() {
-        return None;
-    }
-    let referenced_histories = suffixes
-        .into_iter()
-        .map(|suffix| unique_suffix_history(body_bindings, suffix, candidates))
-        .collect::<Option<Vec<&str>>>()?;
-    let &history_id = referenced_histories.first()?;
-    referenced_histories
-        .iter()
-        .all(|&candidate| candidate == history_id)
-        .then_some(history_id)
+        .map(|node| u64::from(node.body_entity_suffix));
+    suffixes_history(suffixes, body_bindings, candidates)
 }

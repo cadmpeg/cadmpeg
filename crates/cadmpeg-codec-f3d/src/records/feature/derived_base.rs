@@ -155,6 +155,67 @@ impl DesignDerivedBaseOwner {
     }
 }
 
+/// The body run of a mirror-derived frame, where neither the owner nor the
+/// source pair of its scope names the result body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignDerivedBaseRun {
+    /// Record index of the timeline owner that follows the run.
+    pub(crate) owner: Located<u32>,
+    /// The saved result bodies, the second half of the run.
+    pub(crate) results: Vec<Located<u32>>,
+}
+
+/// The sizes of a body element: a plain or a typed local reference and four
+/// zero bytes.
+const BODY_ELEMENTS: [u64; 2] = [15, 55];
+
+impl DesignDerivedBaseRun {
+    /// Whether the references are at the positions of one element form in the
+    /// frame at `byte_offset`, before `end`.
+    pub(crate) fn frame_holds(&self, byte_offset: u64, end: u64) -> bool {
+        use crate::layout::derived_base_source_pair_prefix as prefix;
+
+        let count = u64_from_index(self.results.len());
+        let holds = |element: u64| {
+            let first = byte_offset.checked_add(u64_from_index(prefix::PARAMETER_BODY_RECORD))?;
+            let at = |index: u64| first.checked_add(index.checked_mul(element)?);
+            for (index, body) in (count..).zip(&self.results) {
+                if body.value == 0 || at(index)? != body.offset {
+                    return None;
+                }
+            }
+            // The byte one and a zero u32 stand between the run and the owner.
+            let owner = at(count.checked_mul(2)?)?.checked_add(5)?;
+            (self.owner.value != 0 && self.owner.offset == owner && owner < end).then_some(())
+        };
+        count != 0
+            && BODY_ELEMENTS
+                .into_iter()
+                .any(|element| holds(element).is_some())
+    }
+}
+
+rewrite_native_record!(DesignDerivedBaseRun, []; {owner, results});
+
+/// The saved result bodies that the frame of the derived base `scope` names.
+pub(crate) fn derived_base_results(scope: &super::scope::DesignParameterScope) -> Vec<u64> {
+    if let Some(run) = &scope.derived_base_run {
+        return run
+            .results
+            .iter()
+            .map(|body| u64::from(body.value))
+            .collect();
+    }
+    scope
+        .derived_base_owner
+        .and_then(|owner| owner.result_body)
+        .map(|body| u64::from(body.value))
+        .or_else(|| Some(scope.derived_base_source.as_ref()?.result_body.value))
+        .into_iter()
+        .collect()
+}
+
 /// Distance from the end of a derived base frame to the repeated owner
 /// reference.
 pub(crate) const REPEAT_FROM_END: usize = 12;

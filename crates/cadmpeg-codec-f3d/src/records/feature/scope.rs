@@ -172,6 +172,11 @@ cadmpeg_core::named_optional_field!(
     "derived_base_source"
 );
 cadmpeg_core::named_optional_field!(
+    deserialize_derived_base_run,
+    super::derived_base::DesignDerivedBaseRun,
+    "derived_base_run"
+);
+cadmpeg_core::named_optional_field!(
     deserialize_component_item,
     super::component_item::DesignComponentItem,
     "component_item"
@@ -1299,6 +1304,10 @@ pub(crate) struct DesignParameterScope {
     pub(crate) derived_base_owner: Option<super::derived_base::DesignDerivedBaseOwner>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) derived_base_source: Option<super::derived_base::DesignDerivedBaseSource>,
+    /// The body run of a mirror-derived frame whose result bodies no other
+    /// field names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) derived_base_run: Option<super::derived_base::DesignDerivedBaseRun>,
     /// The timeline item that creates the component of the scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) component_item: Option<super::component_item::DesignComponentItem>,
@@ -1928,6 +1937,13 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_derived_base_source"
     )]
     derived_base_source: Option<super::derived_base::DesignDerivedBaseSource>,
+    /// The body run of a mirror-derived frame.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_derived_base_run"
+    )]
+    derived_base_run: Option<super::derived_base::DesignDerivedBaseRun>,
     /// The timeline item that creates the component of the scope.
     #[serde(
         default,
@@ -3413,6 +3429,15 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             ));
         }
         admitted.derived_base_source = wire.derived_base_source;
+        if wire.derived_base_run.as_ref().is_some_and(|run| {
+            !super::derived_base::is_derived_base(&admitted)
+                || !run.frame_holds(admitted.byte_offset(), admitted.kind_offset)
+        }) {
+            return Err(DesignParameterScopePayloadError(
+                "derived_base_run disagrees with scope".into(),
+            ));
+        }
+        admitted.derived_base_run = wire.derived_base_run;
         if wire
             .component_item
             .is_some_and(|item| !item.frame_holds(admitted.paired_byte_offset()))
@@ -3535,6 +3560,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             deleted_members: scope.deleted_members,
             derived_base_owner: scope.derived_base_owner,
             derived_base_source: scope.derived_base_source,
+            derived_base_run: scope.derived_base_run,
             component_item: scope.component_item,
             hole_construction: None,
             hole_extent: None,
@@ -4116,6 +4142,7 @@ impl DesignParameterScope {
             deleted_members: draft.deleted_members,
             derived_base_owner: None,
             derived_base_source: None,
+            derived_base_run: None,
             component_item: None,
             paired_class_tag: draft.paired_class_tag,
             paired_byte_offset: draft.paired_byte_offset,

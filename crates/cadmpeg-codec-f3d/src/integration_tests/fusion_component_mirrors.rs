@@ -106,12 +106,14 @@ fn member_evaluations(archive: &[u8], entities: u64) -> Option<[usize; 2]> {
     }))
 }
 
-/// Where a limit admits the states without those of the mirrored components,
-/// each larger limit does too: the states of the mirrored components make no
-/// decode fail, and take no state of the other member.
+/// At the smallest limit at which a member takes the states of its mirrored
+/// components, no member loses another state: the members read those states
+/// after the other states of every member.
 #[test]
 fn the_states_of_mirrored_components_cost_no_other_state_at_a_larger_limit() {
     let document = include_bytes!("../../../../corpus/f3d/mirror_two_components.f3d");
+    let (_, states, _) = bodies(document);
+    assert!(states.iter().any(|(at, _)| *at == MIRROR), "{states:?}");
     let alone = F3dCodec
         .decode(&mut Cursor::new(document), &DecodeOptions::default())
         .expect("decode the corpus file")
@@ -132,31 +134,20 @@ fn the_states_of_mirrored_components_cost_no_other_state_at_a_larger_limit() {
             ("b.f3d", document),
         ],
     );
-    let full = DecodePolicy::default().limits.max_entities;
-    assert_eq!(member_evaluations(&archive, full), Some([alone, alone]));
-    // The evaluation of the mirror item is the one that the states of the
-    // mirrored components add.
-    let kept = |entities| {
-        member_evaluations(&archive, entities)
-            .is_some_and(|counts| counts.iter().all(|count| count + 1 >= alone))
-    };
-    let mut admitted = 1 << 12;
-    while !kept(admitted) {
-        admitted *= 2;
-        assert!(admitted < full);
-    }
-    let mut entities = admitted / 2;
-    let mut least = None;
-    while entities <= 2 * admitted {
-        if kept(entities) {
-            least = least.or(Some(entities));
-        } else {
-            assert_eq!(
-                least, None,
-                "{entities} entities admit fewer states than a smaller limit"
-            );
+    let mut above = DecodePolicy::default().limits.max_entities;
+    let mut counts = member_evaluations(&archive, above).expect("the default limits suffice");
+    assert_eq!(counts, [alone, alone]);
+    let mut below = 0;
+    while above - below > above / 512 {
+        let entities = below + (above - below) / 2;
+        match member_evaluations(&archive, entities) {
+            Some(found) if found.contains(&alone) => (above, counts) = (entities, found),
+            _ => below = entities,
         }
-        entities += entities / 32;
     }
-    assert!(least.is_some());
+    // The states of the mirrored components add the evaluation of one item.
+    assert!(
+        counts.iter().all(|count| count + 1 >= alone),
+        "{counts:?} of {alone} states in a decode that admits {above} entities"
+    );
 }

@@ -70,6 +70,9 @@ impl<'a> Items<'a> {
                 // A source pair names its owner also where the scope stores no
                 // state.
                 let named = || {
+                    if let Some(run) = &scope.derived_base_run {
+                        return Some(run.owner.value);
+                    }
                     let source = scope.derived_base_source.as_ref()?;
                     u32::try_from(source.owner_record.value).ok()
                 };

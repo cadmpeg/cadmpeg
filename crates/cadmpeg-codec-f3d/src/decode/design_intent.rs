@@ -2230,6 +2230,10 @@ fn extend_related_design_records(
         scan,
         &mut design.design_parameter_scopes,
     )?;
+    crate::design::decode::derived_base::mark_derived_base_runs(
+        scan,
+        &mut design.design_parameter_scopes,
+    )?;
     crate::design::decode::component_items::mark_component_items(
         scan,
         &mut design.design_parameter_scopes,

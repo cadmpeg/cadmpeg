@@ -11,9 +11,14 @@ use super::super::{
 use super::*;
 use crate::records::entity_header::{DesignFeatureTimeline, DesignTimelineFrame};
 use crate::records::feature::component_item::DesignComponentItem;
-use crate::records::feature::derived_base::{DesignDerivedBaseSnapshot, DesignDerivedBaseSource};
+use crate::records::feature::derived_base::{
+    DesignDerivedBaseRun, DesignDerivedBaseSnapshot, DesignDerivedBaseSource,
+};
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
+
+/// The Design stream of the scopes and the timeline of [`document`].
+const STREAM: &str = "f3d:Design/BulkStream.dat";
 
 const STORED: [Stored; 3] = [
     Stored {
@@ -439,7 +444,7 @@ fn an_owned_state_lies_in_the_history_that_its_scope_binds() {
         mirrored(tail(3, 2, None)),
         mirrored(tail(5, 2, X)),
         mirrored(Tail {
-            flags: rolled_back(1, 3)[&(STREAM, 1)].flags,
+            flags: rolled_back(1, 3)[&(super::STREAM, 1)].flags,
             ..tail(3, 2, X)
         }),
         created(tail(7, 6, Z)),
@@ -641,6 +646,35 @@ fn a_mirror_item_owns_the_changed_state_of_each_scope_that_names_it() {
     assert!(Items::new(&records, &bindings).is_empty());
     let records = document(scopes(), &[50, 72, 73]);
     assert!(Items::new(&records, &bindings).is_empty());
+}
+
+#[test]
+fn a_mirror_item_owns_the_state_of_a_scope_whose_body_run_names_it() {
+    let run = |record: u32, states: (i64, i64), owner: u32| {
+        let mut scope = mirror(record, states, 0, false);
+        scope.derived_base_source = None;
+        let located = |value| Located { value, offset: 0 };
+        scope.derived_base_run = Some(DesignDerivedBaseRun {
+            owner: located(owner),
+            results: vec![located(8), located(9)],
+        });
+        scope
+    };
+    let records = document(
+        vec![
+            run(72, (2, 155), 50),
+            mirror(73, (2, 60), 50, false),
+            run(74, (2, 61), 51),
+        ],
+        &[50],
+    );
+    let bindings = HashMap::new();
+    let items = Items::new(&records, &bindings);
+    assert_eq!(
+        states(&items, 50),
+        [(Some(155), Some(2), false), (Some(60), Some(2), false)]
+    );
+    assert!(states(&items, 51).is_empty());
 }
 
 #[test]

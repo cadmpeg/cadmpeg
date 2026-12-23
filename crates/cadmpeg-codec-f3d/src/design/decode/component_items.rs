@@ -19,7 +19,7 @@ use crate::records::identity::Located;
 const PCB: &str = "B0EEF272-DF39-419E-905C-38FDB5032817";
 const COMPONENT_RECORD: &str = "5D15E992-1E93-4D79-A553-10D2624148AE";
 
-fn registered(row: &SegmentTypeData, guid: &str, versions: &[u32]) -> bool {
+pub(super) fn registered(row: &SegmentTypeData, guid: &str, versions: &[u32]) -> bool {
     row.type_guid.as_str().eq_ignore_ascii_case(guid)
         && versions.contains(&row.version)
         && row.module == DESIGN_MODULE_FUSION
@@ -27,14 +27,14 @@ fn registered(row: &SegmentTypeData, guid: &str, versions: &[u32]) -> bool {
 
 /// The record index of the local reference at `at` in `bytes`, and where the
 /// reference ends.
-fn local(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
+pub(super) fn local(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
     let mut end = at;
     let (target, _) = take_reference(bytes, &mut end)?.into_local()?;
     let target = u32::try_from(target).ok().filter(|target| *target != 0)?;
     Some((target, end))
 }
 
-fn zeros(bytes: &[u8], at: usize, len: usize) -> bool {
+pub(super) fn zeros(bytes: &[u8], at: usize, len: usize) -> bool {
     at.checked_add(len)
         .and_then(|end| bytes.get(at..end))
         .is_some_and(|reserved| reserved.iter().all(|byte| *byte == 0))

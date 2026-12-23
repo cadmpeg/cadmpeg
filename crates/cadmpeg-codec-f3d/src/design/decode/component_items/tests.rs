@@ -13,9 +13,9 @@ const STREAM: &str = "f3d:Design/BulkStream.dat";
 const ITEM: u32 = 212;
 const COLLECTION: u32 = 242;
 
-fn header(bytes: &mut Vec<u8>, tag: &[u8; 3], record: u32) {
+fn header(bytes: &mut Vec<u8>, tag: [u8; 3], record: u32) {
     bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(tag);
+    bytes.extend_from_slice(&tag);
     bytes.extend_from_slice(&record.to_le_bytes());
 }
 
@@ -34,7 +34,7 @@ fn reference(bytes: &mut Vec<u8>, record: u32, guid: Option<&str>) {
 fn record(flags: &[u8], typed: bool) -> (Vec<u8>, usize) {
     let guid = |guid: &'static str| typed.then_some(guid);
     let mut bytes = Vec::new();
-    header(&mut bytes, b"300", 248);
+    header(&mut bytes, *b"300", 248);
     bytes.extend_from_slice(&[0; 10]);
     bytes.push(1);
     reference(
@@ -55,7 +55,7 @@ fn record(flags: &[u8], typed: bool) -> (Vec<u8>, usize) {
     );
     bytes.push(0);
     let paired = bytes.len();
-    header(&mut bytes, b"258", 248);
+    header(&mut bytes, *b"258", 248);
     bytes.extend_from_slice(&[0; 8]);
     reference(
         &mut bytes,
@@ -124,7 +124,7 @@ fn a_scope_takes_the_item_of_its_owner_collection() {
         .unwrap();
     let paired = usize::try_from(scope.paired_byte_offset()).unwrap();
     let mut bytes = vec![0; paired];
-    header(&mut bytes, b"258", 322);
+    header(&mut bytes, *b"258", 322);
     bytes.extend_from_slice(&[0; 8]);
     reference(&mut bytes, COLLECTION, None);
     let item = Located {
