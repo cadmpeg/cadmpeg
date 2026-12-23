@@ -1,8 +1,8 @@
 //! Byte-level tests of the contact rules.
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use crate::test_support::carchive::read_with;
 
-use crate::test_support::carchive::{put_f64s, put_u32, reader_over};
+use crate::test_support::carchive::{put_f64s, put_u32};
 
 #[test]
 fn a_face_selection_with_three_runs_can_hold_a_minus_one_before_its_box() {
@@ -22,16 +22,14 @@ fn a_face_selection_with_three_runs_can_hold_a_minus_one_before_its_box() {
     put_u32(&mut bytes, 0);
     put_u32(&mut bytes, 0x11d8);
     put_u32(&mut bytes, 0x31);
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = reader_over(&ctx, &bytes);
-    let tail = super::face_selection_tail(&mut reader).expect("selection tail");
-    assert_eq!(
-        tail.get("id"),
-        &super::super::super::reader::V::from(0x65_u32)
-    );
-    assert_eq!(reader.p, bytes.len());
+    read_with(&bytes, None, |reader| {
+        let tail = super::face_selection_tail(reader).expect("selection tail");
+        assert_eq!(
+            tail.get("id"),
+            &super::super::super::reader::V::from(0x65_u32)
+        );
+        assert_eq!(reader.p, bytes.len());
+    });
 }
 
 #[test]
@@ -45,11 +43,9 @@ fn a_curve_contact_value_block_ends_at_the_next_object() {
     put_f64s(&mut bytes, &[-1.0]);
     let end = bytes.len();
     bytes.extend_from_slice(&crate::test_support::carchive::inline_declaration("moX_c"));
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let reader = reader_over(&ctx, &bytes);
-    assert_eq!(super::curve_contact_block_end(&reader), Some(end));
+    read_with(&bytes, None, |reader| {
+        assert_eq!(super::curve_contact_block_end(reader), Some(end));
+    });
 }
 
 #[test]
@@ -66,12 +62,8 @@ fn a_long_face_selection_tail_is_found_by_its_zero_bytes_and_minus_12345_run() {
         bytes.extend_from_slice(&[0; 24]);
         bytes
     };
-    let follows = |bytes: &[u8]| {
-        let arena = DecodeArena::new();
-        let (ctx, _root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop())
-            .expect("context");
-        super::selection_tail_follows(&reader_over(&ctx, bytes))
-    };
+    let follows =
+        |bytes: &[u8]| read_with(bytes, None, |reader| super::selection_tail_follows(reader));
     assert!(follows(&tail(10)));
     assert!(!follows(&tail(8)));
     assert!(!follows(&[0; 64]));

@@ -5,15 +5,102 @@
 
 use cadmpeg_test_support::wire;
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
 use crate::formula::record::Value;
+use crate::test_support::decode_catpart;
 use crate::test_support::test_container::zero_entity_catpart;
 use crate::test_support::test_parameters::{name, stored, text};
-use crate::CatiaCodec;
+
+/// Appends the identity that opens legacy run `entity_id` with the `0x81` lead.
+fn open_run(bytes: &mut Vec<u8>, entity_id: u32) {
+    bytes.push(0xea);
+    bytes.extend(entity_id.to_le_bytes());
+    bytes.extend([0x81, 0xfd, 0x8c]);
+}
+
+/// Appends the catalog that ends the legacy runs.
+fn close_runs(bytes: &mut Vec<u8>) {
+    bytes.extend(b"\xde\x04\xfe\xfe\x12CATCatalogManager");
+}
+
+/// Appends a `name` record with name selector `selector`, the descriptor of
+/// value type `type_name`, and `value`.
+fn named_value(bytes: &mut Vec<u8>, selector: u8, name: &str, type_name: &str, value: &[u8]) {
+    bytes.extend([5, b'n', b'a', b'm', b'e', 0xd1, selector]);
+    bytes.extend(b"\xe8\x00\x12\x01");
+    bytes.push(u8::try_from(name.len() + 1).expect("short parameter name"));
+    bytes.extend(name.as_bytes());
+    bytes.push(0xfe);
+    bytes.extend(b"\xfe\x84\x92\x82");
+    bytes.push(u8::try_from(type_name.len() + 1).expect("short parameter type"));
+    bytes.extend(type_name.as_bytes());
+    bytes.push(0x83);
+    bytes.extend(value);
+}
+
+/// The value bytes of a stored real, or of an unset value.
+fn real_value(stored: Option<f64>) -> Vec<u8> {
+    let mut bytes = b"\xfe\x84\x88\x82\xfe".to_vec();
+    if let Some(stored) = stored {
+        bytes.push(0xe6);
+        bytes.extend(stored.to_bits().to_le_bytes());
+    } else {
+        bytes.push(0xe7);
+    }
+    bytes
+}
+
+/// The value bytes of a stored string.
+fn string_value(stored: &str) -> Vec<u8> {
+    let mut bytes = b"\xfe\x85\x93\x82\xfe".to_vec();
+    bytes.push(u8::try_from(stored.len() + 1).expect("short string value"));
+    bytes.extend(stored.as_bytes());
+    bytes
+}
+
+/// A zero-entity CATPart whose one legacy run holds one named value.
+fn named_value_catpart(name: &str, type_name: &str, value: &[u8]) -> Vec<u8> {
+    let mut bytes = zero_entity_catpart();
+    open_run(&mut bytes, 1);
+    named_value(&mut bytes, 8, name, type_name, value);
+    close_runs(&mut bytes);
+    bytes
+}
+
+fn relation_field(bytes: &mut Vec<u8>, role: &str, selector: &[u8], value: &str) {
+    bytes.push(u8::try_from(role.len() + 1).expect("short relation role"));
+    bytes.extend(role.as_bytes());
+    bytes.extend(selector);
+    bytes.extend(b"\xe8\x00\x12\x01");
+    bytes.push(u8::try_from(value.len() + 1).expect("short relation text"));
+    bytes.extend(value.as_bytes());
+    bytes.push(0xfe);
+}
+
+/// A zero-entity CATPart with the relation `expression` and `signature` in run
+/// 1, followed by the open run 4 for the relation's output.
+fn closed_relation_catpart(expression: &str, signature: &str) -> Vec<u8> {
+    let mut bytes = zero_entity_catpart();
+    open_run(&mut bytes, 1);
+    relation_field(&mut bytes, "body", &[0x80, 1, 0, 0, 0], expression);
+    relation_field(&mut bytes, "param", &[0x80, 4, 0, 0, 0], signature);
+    open_run(&mut bytes, 4);
+    bytes
+}
+
+/// A closed relation whose output is the real-valued parameter `Result`.
+fn real_relation_catpart(
+    expression: &str,
+    signature: &str,
+    parameter_type: &str,
+    stored: Option<f64>,
+) -> Vec<u8> {
+    let mut bytes = closed_relation_catpart(expression, signature);
+    named_value(&mut bytes, 8, "Result", parameter_type, &real_value(stored));
+    close_runs(&mut bytes);
+    bytes
+}
 
 #[test]
 fn decode_accounts_for_unresolved_legacy_entity_runs() {
@@ -23,11 +110,9 @@ fn decode_accounts_for_unresolved_legacy_entity_runs() {
         bytes.extend(entity_id.to_le_bytes());
         bytes.extend([lead, 0xfd, 0x8c]);
     }
-    bytes.extend(b"\xde\x04\xfe\xfe\x12CATCatalogManager");
+    close_runs(&mut bytes);
 
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode legacy identity run");
+    let decoded = decode_catpart(bytes);
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
@@ -125,11 +210,9 @@ fn decode_retains_compound_legacy_text_fields_and_relation_roles() {
         0xd3,
         0x9d,
     );
-    bytes.extend(b"\xde\x04\xfe\xfe\x12CATCatalogManager");
+    close_runs(&mut bytes);
 
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode compound legacy fields");
+    let decoded = decode_catpart(bytes);
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
@@ -180,14 +263,7 @@ fn decode_retains_compound_legacy_text_fields_and_relation_roles() {
         2
     );
 
-    let native = crate::native::CatiaNative::load(
-        decoded
-            .ir()
-            .native
-            .namespace_any("catia")
-            .expect("CATIA native namespace"),
-    )
-    .expect("load compound legacy fields");
+    let native = crate::test_support::load_native(&decoded);
     assert!(native.legacy_entity_runs[0]
         .text_fields
         .iter()
@@ -222,28 +298,18 @@ fn decode_retains_compound_legacy_text_fields_and_relation_roles() {
     invalid_relation_pair.legacy_entity_runs[0].relations[1].expression_offset =
         prelude.byte_offset;
     invalid_relation_pair.legacy_entity_runs[0].relations[1].expression = prelude.value;
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid_relation_pair
-        .store(&mut namespace)
-        .expect("store invalid selected relation pair");
-    assert!(crate::native::CatiaNative::load(&namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid_relation_pair);
 
     let mut invalid = native;
     invalid.legacy_entity_runs[0].role_selectors[3].name =
         crate::legacy_entity::LegacyRoleName::Selector(0);
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut namespace)
-        .expect("store invalid selected role");
-    assert!(crate::native::CatiaNative::load(&namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid);
 }
 
 #[test]
 fn decode_retains_legacy_relation_synchronous_states() {
     let mut bytes = zero_entity_catpart();
-    bytes.push(0xea);
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.extend([0x81, 0xfd, 0x8c]);
+    open_run(&mut bytes, 1);
     for (selector, state) in [(15108_u32, 0x81), (15109, 0x82)] {
         bytes.extend([
             10, b's', b'y', b'n', b'c', b'h', b'r', b'o', b'n', b'e', 0x80,
@@ -253,11 +319,9 @@ fn decode_retains_legacy_relation_synchronous_states() {
     }
     bytes.extend([0xa3, 0xe3, 0x3c, 0xe8, 0x00, 0x1c, 0x01, 0x82]);
     bytes.extend([0xa4, 0xe3, 0x3d, 0xe8, 0x34, 0x17, 0x01, 0xfe]);
-    bytes.extend(b"\xde\x04\xfe\xfe\x12CATCatalogManager");
+    close_runs(&mut bytes);
 
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode legacy relation update states");
+    let decoded = decode_catpart(bytes);
 
     assert_eq!(
         wire::coverage_count(
@@ -294,14 +358,7 @@ fn decode_retains_legacy_relation_synchronous_states() {
         ),
         4
     );
-    let native = crate::native::CatiaNative::load(
-        decoded
-            .ir()
-            .native
-            .namespace_any("catia")
-            .expect("CATIA native namespace"),
-    )
-    .expect("load retained update states");
+    let native = crate::test_support::load_native(&decoded);
     assert_eq!(
         native.legacy_entity_runs[0]
             .synchronous_states
@@ -327,56 +384,28 @@ fn decode_retains_legacy_relation_synchronous_states() {
     missing_selected_successor.legacy_entity_runs[0]
         .role_selectors
         .pop();
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    missing_selected_successor
-        .store(&mut namespace)
-        .expect("store selected state without successor role");
-    assert!(crate::native::CatiaNative::load(&namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&missing_selected_successor);
 
     let mut invalid_field_boundary = native.clone();
     invalid_field_boundary.legacy_entity_runs[0].schema_fields[0].boundary_role_byte_offset += 1;
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid_field_boundary
-        .store(&mut namespace)
-        .expect("store invalid schema-field boundary");
-    assert!(crate::native::CatiaNative::load(&namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid_field_boundary);
 
     let mut missing_bound_field_code = native.clone();
     missing_bound_field_code.legacy_entity_runs[0].role_selectors[0].field_code = None;
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    missing_bound_field_code
-        .store(&mut namespace)
-        .expect("store schema field without its role binding");
-    assert!(crate::native::CatiaNative::load(&namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&missing_bound_field_code);
 
     let mut invalid = native;
     invalid.legacy_entity_runs[0].synchronous_states[0].selector += 1;
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    invalid
-        .store(&mut namespace)
-        .expect("store invalid relation update state");
-    assert!(crate::native::CatiaNative::load(&namespace).is_err());
+    crate::test_support::assert_native_load_refuses(&invalid);
 }
 
 #[test]
 fn decode_transfers_a_uniquely_named_literal_typed_legacy_parameter() {
-    let mut bytes = zero_entity_catpart();
-    bytes.push(0xea);
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.push(0x81);
-    bytes.extend([0xfd, 0x8c]);
-    bytes.extend([5, b'n', b'a', b'm', b'e', 0xd1, 8]);
-    bytes.extend(b"\xe8\x00\x12\x01");
-    bytes.extend([6, b'W', b'i', b'd', b't', b'h', 0xfe]);
-    bytes.extend(b"\xfe\x84\x92\x82");
-    bytes.extend([7, b'L', b'E', b'N', b'G', b'T', b'H', 0x83]);
-    bytes.extend(b"\xfe\x84\x88\x82\xfe\xe6");
-    bytes.extend(12.5_f64.to_bits().to_le_bytes());
-    bytes.extend(b"\xde\x04\xfe\xfe\x12CATCatalogManager");
-
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode typed legacy parameter");
+    let decoded = decode_catpart(named_value_catpart(
+        "Width",
+        "LENGTH",
+        &real_value(Some(12.5)),
+    ));
 
     let [parameter] = decoded.ir().design.parameters.as_slice() else {
         panic!("one transferred legacy parameter")
@@ -407,27 +436,11 @@ fn decode_transfers_a_uniquely_named_literal_typed_legacy_parameter() {
 
 #[test]
 fn decode_transfers_a_uniquely_named_literal_typed_legacy_string() {
-    let mut bytes = zero_entity_catpart();
-    bytes.push(0xea);
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.push(0x81);
-    bytes.extend([0xfd, 0x8c]);
-    bytes.extend([5, b'n', b'a', b'm', b'e', 0xd1, 8]);
-    bytes.extend(b"\xe8\x00\x12\x01");
-    bytes.extend([
-        12, b'R', b'e', b's', b'p', b'o', b'n', b's', b'i', b'b', b'l', b'e', 0xfe,
-    ]);
-    bytes.extend(b"\xfe\x84\x92\x82");
-    bytes.extend([7, b'S', b't', b'r', b'i', b'n', b'g', 0x83]);
-    bytes.extend(b"\xfe\x85\x93\x82\xfe");
-    bytes.extend([
-        12, b'C', b'i', b'l', b'a', b's', b' ', b'E', b'v', b'a', b'n', b's',
-    ]);
-    bytes.extend(b"\xde\x04\xfe\xfe\x12CATCatalogManager");
-
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode typed legacy string");
+    let decoded = decode_catpart(named_value_catpart(
+        "Responsible",
+        "String",
+        &string_value("Cilas Evans"),
+    ));
 
     let [parameter] = decoded.ir().design.parameters.as_slice() else {
         panic!("one transferred legacy string")
@@ -457,36 +470,13 @@ fn decode_transfers_a_uniquely_named_literal_typed_legacy_string() {
 #[test]
 fn decode_transfers_an_input_bound_legacy_string_formula() {
     fn named_string(bytes: &mut Vec<u8>, entity_id: u32, name: &str, value: &str) {
-        bytes.push(0xea);
-        bytes.extend(entity_id.to_le_bytes());
-        bytes.extend([0x81, 0xfd, 0x8c]);
-        bytes.extend([5, b'n', b'a', b'm', b'e', 0xd1]);
-        bytes.push(u8::try_from(entity_id - 1).expect("small name selector"));
-        bytes.extend(b"\xe8\x00\x12\x01");
-        bytes.push(u8::try_from(name.len() + 1).expect("short parameter name"));
-        bytes.extend(name.as_bytes());
-        bytes.push(0xfe);
-        bytes.extend(b"\xfe\x84\x92\x82");
-        bytes.extend([7, b'S', b't', b'r', b'i', b'n', b'g', 0x83]);
-        bytes.extend(b"\xfe\x85\x93\x82\xfe");
-        bytes.push(u8::try_from(value.len() + 1).expect("short string value"));
-        bytes.extend(value.as_bytes());
-    }
-
-    fn relation_field(bytes: &mut Vec<u8>, role: &str, selector: &[u8], value: &str) {
-        bytes.push(u8::try_from(role.len() + 1).expect("short relation role"));
-        bytes.extend(role.as_bytes());
-        bytes.extend(selector);
-        bytes.extend(b"\xe8\x00\x12\x01");
-        bytes.push(u8::try_from(value.len() + 1).expect("short relation text"));
-        bytes.extend(value.as_bytes());
-        bytes.push(0xfe);
+        open_run(bytes, entity_id);
+        let selector = u8::try_from(entity_id - 1).expect("small name selector");
+        named_value(bytes, selector, name, "String", &string_value(value));
     }
 
     let mut bytes = zero_entity_catpart();
-    bytes.push(0xea);
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.extend([0x81, 0xfd, 0x8c]);
+    open_run(&mut bytes, 1);
     relation_field(
         &mut bytes,
         "body",
@@ -502,7 +492,7 @@ fn decode_transfers_an_input_bound_legacy_string_formula() {
     named_string(&mut bytes, 2, "#1_", "left");
     named_string(&mut bytes, 3, "#2_", "right");
     named_string(&mut bytes, 4, "Result", "left-right");
-    bytes.extend(b"\xde\x04\xfe\xfe\x12CATCatalogManager");
+    close_runs(&mut bytes);
 
     let native = crate::native::CatiaNative::decode(&bytes);
     let transfer = crate::test_support::with_service_context(|ctx| {
@@ -521,9 +511,7 @@ fn decode_transfers_an_input_bound_legacy_string_formula() {
     let [first, second] = stored_result.dependencies.as_slice() else {
         panic!("two dependencies");
     };
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode input-bound legacy string formula");
+    let decoded = decode_catpart(bytes);
     let result = decoded
         .ir()
         .design
@@ -590,22 +578,11 @@ fn decode_transfers_an_input_bound_legacy_string_formula() {
 
 #[test]
 fn decode_transfers_a_uniquely_named_literal_typed_legacy_integer() {
-    let mut bytes = zero_entity_catpart();
-    bytes.push(0xea);
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.push(0x81);
-    bytes.extend([0xfd, 0x8c]);
-    bytes.extend([5, b'n', b'a', b'm', b'e', 0xd1, 8]);
-    bytes.extend(b"\xe8\x00\x12\x01");
-    bytes.extend([6, b'C', b'o', b'u', b'n', b't', 0xfe]);
-    bytes.extend(b"\xfe\x84\x92\x82");
-    bytes.extend([8, b'I', b'n', b't', b'e', b'g', b'e', b'r', 0x83]);
-    bytes.extend(b"\xfe\x85\x9d\x82\xfe\x8c");
-    bytes.extend(b"\xde\x04\xfe\xfe\x12CATCatalogManager");
-
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode typed legacy integer");
+    let decoded = decode_catpart(named_value_catpart(
+        "Count",
+        "Integer",
+        b"\xfe\x85\x9d\x82\xfe\x8c",
+    ));
 
     let [parameter] = decoded.ir().design.parameters.as_slice() else {
         panic!("one transferred legacy integer")
@@ -631,22 +608,7 @@ fn decode_transfers_a_uniquely_named_literal_typed_legacy_integer() {
 
 #[test]
 fn decode_transfers_an_unset_typed_legacy_parameter() {
-    let mut bytes = zero_entity_catpart();
-    bytes.push(0xea);
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.push(0x81);
-    bytes.extend([0xfd, 0x8c]);
-    bytes.extend([5, b'n', b'a', b'm', b'e', 0xd1, 8]);
-    bytes.extend(b"\xe8\x00\x12\x01");
-    bytes.extend([6, b'W', b'i', b'd', b't', b'h', 0xfe]);
-    bytes.extend(b"\xfe\x84\x92\x82");
-    bytes.extend([7, b'L', b'E', b'N', b'G', b'T', b'H', 0x83]);
-    bytes.extend(b"\xfe\x84\x88\x82\xfe\xe7");
-    bytes.extend(b"\xde\x04\xfe\xfe\x12CATCatalogManager");
-
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode unset typed legacy parameter");
+    let decoded = decode_catpart(named_value_catpart("Width", "LENGTH", &real_value(None)));
 
     let [parameter] = decoded.ir().design.parameters.as_slice() else {
         panic!("one transferred legacy parameter")
@@ -670,24 +632,11 @@ fn decode_transfers_an_unset_typed_legacy_parameter() {
 #[test]
 fn decode_transfers_unset_non_numeric_legacy_parameters() {
     for (parameter_type, kind) in [("Boolean", ValueKind::Boolean), ("String", ValueKind::Text)] {
-        let mut bytes = zero_entity_catpart();
-        bytes.push(0xea);
-        bytes.extend(1_u32.to_le_bytes());
-        bytes.push(0x81);
-        bytes.extend([0xfd, 0x8c]);
-        bytes.extend([5, b'n', b'a', b'm', b'e', 0xd1, 8]);
-        bytes.extend(b"\xe8\x00\x12\x01");
-        bytes.extend([6, b'V', b'a', b'l', b'u', b'e', 0xfe]);
-        bytes.extend(b"\xfe\x84\x92\x82");
-        bytes.push(u8::try_from(parameter_type.len() + 1).expect("short parameter type"));
-        bytes.extend(parameter_type.as_bytes());
-        bytes.push(0x83);
-        bytes.extend(b"\xfe\x84\x88\x82\xfe\xe7");
-        bytes.extend(b"\xde\x04\xfe\xfe\x12CATCatalogManager");
-
-        let decoded = CatiaCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode unset non-numeric legacy parameter");
+        let decoded = decode_catpart(named_value_catpart(
+            "Value",
+            parameter_type,
+            &real_value(None),
+        ));
         let [parameter] = decoded.ir().design.parameters.as_slice() else {
             panic!("one transferred legacy parameter")
         };
@@ -705,30 +654,22 @@ fn decode_transfers_unset_non_numeric_legacy_parameters() {
 #[test]
 fn decode_transfers_intrinsically_typed_evaluated_string_and_integer_parameters() {
     let mut bytes = zero_entity_catpart();
-    bytes.push(0xea);
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.push(0x81);
-    bytes.extend([0xfd, 0x8c]);
+    open_run(&mut bytes, 1);
     bytes.extend([0x58, 0xd1, 8]);
     bytes.extend(b"\xe8\x00\x12\x01\x09Revision\xfe");
     bytes.extend([0x5f, 0xd1, 9]);
     bytes.extend(b"\xe8\xc4\x17\x01\xfe\xfe");
     bytes.extend(b"\xfe\x85\x93\x82\xfe\x0bRevision-1");
-    bytes.push(0xea);
-    bytes.extend(2_u32.to_le_bytes());
-    bytes.push(0x81);
-    bytes.extend([0xfd, 0x8c]);
+    open_run(&mut bytes, 2);
     bytes.extend([0x58, 0xd1, 10]);
     bytes.extend(b"\xe8\x00\x12\x01\x07Search\xfe");
     bytes.extend([6, b'V', b'a', b'l', b'b', b'y', 0xd1, 11]);
     bytes.extend(b"\xe8\xc4\x17\x01\xfe\xfe");
     bytes.extend(b"\xfe\x85\x9d\x82\xfe\x80");
     bytes.extend((-7_i32).to_le_bytes());
-    bytes.extend(b"\xde\x04\xfe\xfe\x12CATCatalogManager");
+    close_runs(&mut bytes);
 
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode intrinsically typed evaluated parameters");
+    let decoded = decode_catpart(bytes);
 
     let [string, integer] = decoded.ir().design.parameters.as_slice() else {
         panic!("two transferred evaluated parameters")
@@ -762,21 +703,16 @@ fn decode_does_not_override_a_string_value_type_descriptor() {
         b"\xfe\x84\x92\x82\x82\x83".as_slice(),
     ] {
         let mut bytes = zero_entity_catpart();
-        bytes.push(0xea);
-        bytes.extend(1_u32.to_le_bytes());
-        bytes.push(0x81);
-        bytes.extend([0xfd, 0x8c]);
+        open_run(&mut bytes, 1);
         bytes.extend([0x58, 0xd1, 8]);
         bytes.extend(b"\xe8\x00\x12\x01\x06Value\xfe");
         bytes.extend([0x5f, 0xd1, 9]);
         bytes.extend(b"\xe8\xc4\x17\x01\xfe\xfe");
         bytes.extend(descriptor);
         bytes.extend(b"\xfe\x85\x93\x82\xfe\x05Text");
-        bytes.extend(b"\xde\x04\xfe\xfe\x12CATCatalogManager");
+        close_runs(&mut bytes);
 
-        let decoded = CatiaCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode string with an incompatible or unresolved descriptor");
+        let decoded = decode_catpart(bytes);
 
         assert!(decoded.ir().design.parameters.is_empty());
         assert_eq!(
@@ -792,10 +728,7 @@ fn decode_does_not_override_a_string_value_type_descriptor() {
 #[test]
 fn decode_rejects_a_legacy_parameter_with_multiple_type_descriptors() {
     let mut bytes = zero_entity_catpart();
-    bytes.push(0xea);
-    bytes.extend(1_u32.to_le_bytes());
-    bytes.push(0x81);
-    bytes.extend([0xfd, 0x8c]);
+    open_run(&mut bytes, 1);
     bytes.extend([5, b'n', b'a', b'm', b'e', 0xd1, 8]);
     bytes.extend(b"\xe8\x00\x12\x01");
     bytes.extend([6, b'W', b'i', b'd', b't', b'h', 0xfe]);
@@ -807,11 +740,9 @@ fn decode_rejects_a_legacy_parameter_with_multiple_type_descriptors() {
     }
     bytes.extend(b"\xfe\x84\x88\x82\xfe\xe6");
     bytes.extend(12.5_f64.to_bits().to_le_bytes());
-    bytes.extend(b"\xde\x04\xfe\xfe\x12CATCatalogManager");
+    close_runs(&mut bytes);
 
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode ambiguous legacy parameter");
+    let decoded = decode_catpart(bytes);
 
     assert!(decoded.ir().design.parameters.is_empty());
     assert_eq!(
@@ -827,20 +758,14 @@ fn decode_rejects_a_legacy_parameter_with_multiple_type_descriptors() {
 fn decode_resolves_only_an_acyclic_unique_legacy_type_selector_chain() {
     fn selected_type(terminal: Option<&str>) -> Vec<u8> {
         let mut bytes = zero_entity_catpart();
-        bytes.push(0xea);
-        bytes.extend(1_u32.to_le_bytes());
-        bytes.push(0x81);
-        bytes.extend([0xfd, 0x8c]);
+        open_run(&mut bytes, 1);
         bytes.extend([5, b'n', b'a', b'm', b'e', 0xd1, 8]);
         bytes.extend(b"\xe8\x00\x12\x01");
         bytes.extend([6, b'W', b'i', b'd', b't', b'h', 0xfe]);
         bytes.extend(b"\xfe\x84\x92\x82\x84\x83");
         bytes.extend(b"\xfe\x84\x88\x82\xfe\xe6");
         bytes.extend(8.0_f64.to_bits().to_le_bytes());
-        bytes.push(0xea);
-        bytes.extend(4_u32.to_le_bytes());
-        bytes.push(0x81);
-        bytes.extend([0xfd, 0x8c]);
+        open_run(&mut bytes, 4);
         bytes.extend(b"\xfe\x84\x92\x82");
         if let Some(value_type) = terminal {
             bytes.push(u8::try_from(value_type.len() + 1).expect("short type"));
@@ -849,16 +774,11 @@ fn decode_resolves_only_an_acyclic_unique_legacy_type_selector_chain() {
         } else {
             bytes.extend([0x81, 0x83]);
         }
-        bytes.extend(b"\xde\x04\xfe\xfe\x12CATCatalogManager");
+        close_runs(&mut bytes);
         bytes
     }
 
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(selected_type(Some("LENGTH"))),
-            &DecodeOptions::default(),
-        )
-        .expect("decode selected legacy type");
+    let decoded = decode_catpart(selected_type(Some("LENGTH")));
     assert_eq!(
         stored(&decoded.ir().design.parameters[0]),
         Some(Value::Length(cadmpeg_ir::scalar::Length::new(8.0).unwrap()))
@@ -871,12 +791,7 @@ fn decode_resolves_only_an_acyclic_unique_legacy_type_selector_chain() {
         1
     );
 
-    let cyclic = CatiaCodec
-        .decode(
-            &mut Cursor::new(selected_type(None)),
-            &DecodeOptions::default(),
-        )
-        .expect("decode cyclic legacy type");
+    let cyclic = decode_catpart(selected_type(None));
     assert!(cyclic.ir().design.parameters.is_empty());
     assert_eq!(
         wire::coverage_count(
@@ -895,53 +810,11 @@ fn decode_transfers_only_an_agreeing_closed_legacy_formula() {
         parameter_type: &str,
         relation_type: &str,
     ) -> Vec<u8> {
-        let mut bytes = zero_entity_catpart();
-        bytes.push(0xea);
-        bytes.extend(1_u32.to_le_bytes());
-        bytes.push(0x81);
-        bytes.extend([0xfd, 0x8c]);
         let signature = format!("() : {relation_type}\n");
-        for (role, selector, value) in [
-            ("body", 1_u32, expression),
-            ("param", 4_u32, signature.as_str()),
-        ] {
-            bytes.push(u8::try_from(role.len() + 1).expect("short role"));
-            bytes.extend(role.as_bytes());
-            bytes.push(0x80);
-            bytes.extend(selector.to_le_bytes());
-            bytes.extend(b"\xe8\x00\x12\x01");
-            bytes.push(u8::try_from(value.len() + 1).expect("short text"));
-            bytes.extend(value.as_bytes());
-            bytes.push(0xfe);
-        }
-        bytes.push(0xea);
-        bytes.extend(4_u32.to_le_bytes());
-        bytes.push(0x81);
-        bytes.extend([0xfd, 0x8c]);
-        bytes.extend([5, b'n', b'a', b'm', b'e', 0xd1, 8]);
-        bytes.extend(b"\xe8\x00\x12\x01");
-        bytes.extend([7, b'R', b'e', b's', b'u', b'l', b't', 0xfe]);
-        bytes.extend(b"\xfe\x84\x92\x82");
-        bytes.push(u8::try_from(parameter_type.len() + 1).expect("short type"));
-        bytes.extend(parameter_type.as_bytes());
-        bytes.push(0x83);
-        bytes.extend(b"\xfe\x84\x88\x82\xfe");
-        if let Some(stored) = stored {
-            bytes.push(0xe6);
-            bytes.extend(stored.to_bits().to_le_bytes());
-        } else {
-            bytes.push(0xe7);
-        }
-        bytes.extend(b"\xde\x04\xfe\xfe\x12CATCatalogManager");
-        bytes
+        real_relation_catpart(expression, &signature, parameter_type, stored)
     }
 
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(legacy_constant("2+3", Some(5.0), "Real", "Real")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode closed legacy formula");
+    let decoded = decode_catpart(legacy_constant("2+3", Some(5.0), "Real", "Real"));
     let [parameter] = decoded.ir().design.parameters.as_slice() else {
         panic!("one legacy formula parameter")
     };
@@ -953,16 +826,9 @@ fn decode_transfers_only_an_agreeing_closed_legacy_formula() {
         ),
         1
     );
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(decoded.ir()).expect("validate the neutral model");
-    assert!(validation.is_ok(), "{:?}", validation.findings);
+    crate::test_support::assert_neutral_valid(decoded.ir());
 
-    let mismatched = CatiaCodec
-        .decode(
-            &mut Cursor::new(legacy_constant("2+3", Some(6.0), "Real", "Real")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode mismatched legacy formula");
+    let mismatched = decode_catpart(legacy_constant("2+3", Some(6.0), "Real", "Real"));
     assert_eq!(text(&mismatched.ir().design.parameters[0]), "6");
     assert_eq!(
         wire::coverage_count(
@@ -972,12 +838,7 @@ fn decode_transfers_only_an_agreeing_closed_legacy_formula() {
         0
     );
 
-    let unset = CatiaCodec
-        .decode(
-            &mut Cursor::new(legacy_constant("2+3", None, "Real", "Real")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode unset closed legacy formula");
+    let unset = decode_catpart(legacy_constant("2+3", None, "Real", "Real"));
     let [parameter] = unset.ir().design.parameters.as_slice() else {
         panic!("one unset legacy formula parameter")
     };
@@ -991,12 +852,7 @@ fn decode_transfers_only_an_agreeing_closed_legacy_formula() {
         1
     );
 
-    let mismatched_unset = CatiaCodec
-        .decode(
-            &mut Cursor::new(legacy_constant("2+3", None, "LENGTH", "Real")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode type-mismatched unset legacy formula");
+    let mismatched_unset = decode_catpart(legacy_constant("2+3", None, "LENGTH", "Real"));
     let [parameter] = mismatched_unset.ir().design.parameters.as_slice() else {
         panic!("one unset legacy parameter")
     };
@@ -1010,12 +866,7 @@ fn decode_transfers_only_an_agreeing_closed_legacy_formula() {
         0
     );
 
-    let boolean = CatiaCodec
-        .decode(
-            &mut Cursor::new(legacy_constant("not false", None, "Boolean", "Boolean")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode Boolean negation formula");
+    let boolean = decode_catpart(legacy_constant("not false", None, "Boolean", "Boolean"));
     let [parameter] = boolean.ir().design.parameters.as_slice() else {
         panic!("one Boolean formula parameter")
     };
@@ -1030,17 +881,12 @@ fn decode_transfers_only_an_agreeing_closed_legacy_formula() {
         1
     );
 
-    let conditional = CatiaCodec
-        .decode(
-            &mut Cursor::new(legacy_constant(
-                "true ? 5 ; 1 / 0",
-                Some(5.0),
-                "Real",
-                "Real",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode lazy conditional formula");
+    let conditional = decode_catpart(legacy_constant(
+        "true ? 5 ; 1 / 0",
+        Some(5.0),
+        "Real",
+        "Real",
+    ));
     let [parameter] = conditional.ir().design.parameters.as_slice() else {
         panic!("one conditional formula parameter")
     };
@@ -1068,58 +914,16 @@ fn decode_transfers_a_zero_input_legacy_output_assignment() {
         parameter_type: &str,
         output_type: &str,
     ) -> Vec<u8> {
-        let mut bytes = zero_entity_catpart();
-        bytes.push(0xea);
-        bytes.extend(1_u32.to_le_bytes());
-        bytes.push(0x81);
-        bytes.extend([0xfd, 0x8c]);
         let signature = format!("(#1_ : #Out {output_type}) : VoidType\n");
-        for (role, selector, value) in [
-            ("body", 1_u32, expression),
-            ("param", 4_u32, signature.as_str()),
-        ] {
-            bytes.push(u8::try_from(role.len() + 1).expect("short role"));
-            bytes.extend(role.as_bytes());
-            bytes.push(0x80);
-            bytes.extend(selector.to_le_bytes());
-            bytes.extend(b"\xe8\x00\x12\x01");
-            bytes.push(u8::try_from(value.len() + 1).expect("short text"));
-            bytes.extend(value.as_bytes());
-            bytes.push(0xfe);
-        }
-        bytes.push(0xea);
-        bytes.extend(4_u32.to_le_bytes());
-        bytes.push(0x81);
-        bytes.extend([0xfd, 0x8c]);
-        bytes.extend([5, b'n', b'a', b'm', b'e', 0xd1, 8]);
-        bytes.extend(b"\xe8\x00\x12\x01");
-        bytes.extend([7, b'R', b'e', b's', b'u', b'l', b't', 0xfe]);
-        bytes.extend(b"\xfe\x84\x92\x82");
-        bytes.push(u8::try_from(parameter_type.len() + 1).expect("short type"));
-        bytes.extend(parameter_type.as_bytes());
-        bytes.push(0x83);
-        bytes.extend(b"\xfe\x84\x88\x82\xfe");
-        if let Some(stored) = stored {
-            bytes.push(0xe6);
-            bytes.extend(stored.to_bits().to_le_bytes());
-        } else {
-            bytes.push(0xe7);
-        }
-        bytes.extend(b"\xde\x04\xfe\xfe\x12CATCatalogManager");
-        bytes
+        real_relation_catpart(expression, &signature, parameter_type, stored)
     }
 
-    let transferred = CatiaCodec
-        .decode(
-            &mut Cursor::new(legacy_output_assignment(
-                "#1_ = 2+3",
-                Some(5.0),
-                "Real",
-                "Real",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode output assignment");
+    let transferred = decode_catpart(legacy_output_assignment(
+        "#1_ = 2+3",
+        Some(5.0),
+        "Real",
+        "Real",
+    ));
     let [parameter] = transferred.ir().design.parameters.as_slice() else {
         panic!("one legacy output parameter")
     };
@@ -1132,26 +936,16 @@ fn decode_transfers_a_zero_input_legacy_output_assignment() {
         1
     );
 
-    let unset = CatiaCodec
-        .decode(
-            &mut Cursor::new(legacy_output_assignment("#1_ = 2+3", None, "Real", "Real")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode unset output assignment");
+    let unset = decode_catpart(legacy_output_assignment("#1_ = 2+3", None, "Real", "Real"));
     assert_eq!(text(&unset.ir().design.parameters[0]), "2 + 3");
     assert_eq!(stored(&unset.ir().design.parameters[0]), None);
 
-    let mismatched_value = CatiaCodec
-        .decode(
-            &mut Cursor::new(legacy_output_assignment(
-                "#1_ = 2+3",
-                Some(6.0),
-                "Real",
-                "Real",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode mismatched output assignment");
+    let mismatched_value = decode_catpart(legacy_output_assignment(
+        "#1_ = 2+3",
+        Some(6.0),
+        "Real",
+        "Real",
+    ));
     assert_eq!(text(&mismatched_value.ir().design.parameters[0]), "6");
     assert_eq!(
         wire::coverage_count(
@@ -1161,17 +955,12 @@ fn decode_transfers_a_zero_input_legacy_output_assignment() {
         0
     );
 
-    let mismatched_type = CatiaCodec
-        .decode(
-            &mut Cursor::new(legacy_output_assignment(
-                "#1_ = 2+3",
-                None,
-                "LENGTH",
-                "Real",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode type-mismatched output assignment");
+    let mismatched_type = decode_catpart(legacy_output_assignment(
+        "#1_ = 2+3",
+        None,
+        "LENGTH",
+        "Real",
+    ));
     assert!(text(&mismatched_type.ir().design.parameters[0]).is_empty());
     assert_eq!(
         wire::coverage_count(
@@ -1185,48 +974,20 @@ fn decode_transfers_a_zero_input_legacy_output_assignment() {
 #[test]
 fn decode_transfers_an_agreeing_closed_legacy_string_formula() {
     fn legacy_string_constant(expression: &str, stored: &str) -> Vec<u8> {
-        let mut bytes = zero_entity_catpart();
-        bytes.push(0xea);
-        bytes.extend(1_u32.to_le_bytes());
-        bytes.push(0x81);
-        bytes.extend([0xfd, 0x8c]);
-        for (role, selector, value) in [
-            ("body", 1_u32, expression),
-            ("param", 4_u32, "() : String\n"),
-        ] {
-            bytes.push(u8::try_from(role.len() + 1).expect("short role"));
-            bytes.extend(role.as_bytes());
-            bytes.push(0x80);
-            bytes.extend(selector.to_le_bytes());
-            bytes.extend(b"\xe8\x00\x12\x01");
-            bytes.push(u8::try_from(value.len() + 1).expect("short text"));
-            bytes.extend(value.as_bytes());
-            bytes.push(0xfe);
-        }
-        bytes.push(0xea);
-        bytes.extend(4_u32.to_le_bytes());
-        bytes.push(0x81);
-        bytes.extend([0xfd, 0x8c]);
+        let mut bytes = closed_relation_catpart(expression, "() : String\n");
         bytes.extend([0x58, 0xd1, 8]);
         bytes.extend(b"\xe8\x00\x12\x01\x0fNewResponsible\xfe");
         bytes.extend([0x5f, 0xd1, 9]);
         bytes.extend(b"\xe8\xc4\x17\x01\xfe\xfe");
-        bytes.extend(b"\xfe\x85\x93\x82\xfe");
-        bytes.push(u8::try_from(stored.len() + 1).expect("short stored string"));
-        bytes.extend(stored.as_bytes());
-        bytes.extend(b"\xde\x04\xfe\xfe\x12CATCatalogManager");
+        bytes.extend(string_value(stored));
+        close_runs(&mut bytes);
         bytes
     }
 
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(legacy_string_constant(
-                "ReplaceSubText(\"Cilas Evans\",\"Cilas\",\"Easy\")",
-                "Easy Evans",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode closed legacy string formula");
+    let decoded = decode_catpart(legacy_string_constant(
+        "ReplaceSubText(\"Cilas Evans\",\"Cilas\",\"Easy\")",
+        "Easy Evans",
+    ));
     let [parameter] = decoded.ir().design.parameters.as_slice() else {
         panic!("one legacy string formula parameter")
     };
@@ -1249,15 +1010,10 @@ fn decode_transfers_an_agreeing_closed_legacy_string_formula() {
         .expect("validate the neutral model")
         .is_ok());
 
-    let mismatched = CatiaCodec
-        .decode(
-            &mut Cursor::new(legacy_string_constant(
-                "ReplaceSubText(\"Cilas Evans\",\"Cilas\",\"Easy\")",
-                "Cilas Evans",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode mismatched legacy string formula");
+    let mismatched = decode_catpart(legacy_string_constant(
+        "ReplaceSubText(\"Cilas Evans\",\"Cilas\",\"Easy\")",
+        "Cilas Evans",
+    ));
     assert_eq!(
         text(&mismatched.ir().design.parameters[0]),
         "\"Cilas Evans\""
@@ -1270,15 +1026,10 @@ fn decode_transfers_an_agreeing_closed_legacy_string_formula() {
         0
     );
 
-    let methods = CatiaCodec
-        .decode(
-            &mut Cursor::new(legacy_string_constant(
-                "ToLower(\"MIXED\").Extract(1,4) - \"x\"",
-                "ied",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode closed legacy string-method formula");
+    let methods = decode_catpart(legacy_string_constant(
+        "ToLower(\"MIXED\").Extract(1,4) - \"x\"",
+        "ied",
+    ));
     let [parameter] = methods.ir().design.parameters.as_slice() else {
         panic!("one legacy string-method formula parameter")
     };

@@ -1,16 +1,16 @@
+use super::assert_sole_groups;
+use super::by_sequence;
+use super::directory_target_with_form;
+use super::integer_parameter_record;
 use super::token_parameter_record;
 use crate::loss::IgesLossCode;
 use crate::parameter::{
     analyze_trailing_pointer_groups_for_global_table, entity_primary_end,
     entity_primary_end_with_records, ParameterRecord, Token, TokenValue,
 };
-use crate::test_support::directory_target;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-use crate::IgesCodec;
-use cadmpeg_ir::codec::DecodeOptions;
-use cadmpeg_ir::Codec;
+use crate::test_support::{decode, directory_target};
 use std::collections::BTreeMap;
-use std::io::Cursor;
 #[test]
 fn fixed_envelope_entity_forms_have_registered_primary_boundaries() {
     const PROBE_TOKEN_COUNT: usize = 512;
@@ -44,9 +44,8 @@ fn fixed_envelope_entity_forms_have_registered_primary_boundaries() {
             if matches!(entity_type, 0 | 306 | 422) {
                 continue;
             }
-            let mut entry = directory_target(sequence, entity_type);
-            entry.form = form;
-            let directory = BTreeMap::from([(sequence, &entry)]);
+            let entry = directory_target_with_form(sequence, entity_type, form);
+            let directory = by_sequence([&entry]);
             let mut values = vec![TokenValue::Integer(0); PROBE_TOKEN_COUNT];
             values[0] = entity_type.into();
             let record = token_parameter_record(sequence, values);
@@ -61,7 +60,7 @@ fn fixed_envelope_entity_forms_have_registered_primary_boundaries() {
 
     for (entity_type, form) in [(0_i64, 0_i64), (306, 0)] {
         let entry = directory_target(sequence, entity_type);
-        let directory = BTreeMap::from([(sequence, &entry)]);
+        let directory = by_sequence([&entry]);
         let record = token_parameter_record(
             sequence,
             vec![entity_type.into(), form.into(), 0_i64.into()],
@@ -76,7 +75,7 @@ fn fixed_envelope_entity_forms_have_registered_primary_boundaries() {
 
     for entity_type in [600_i64, 699, 10_000, 99_999] {
         let entry = directory_target(sequence, entity_type);
-        let directory = BTreeMap::from([(sequence, &entry)]);
+        let directory = by_sequence([&entry]);
         let record = token_parameter_record(sequence, vec![entity_type.into(), 0_i64.into()]);
         assert_eq!(
             entity_primary_end(&record, &directory),
@@ -86,8 +85,7 @@ fn fixed_envelope_entity_forms_have_registered_primary_boundaries() {
         sequence += 2;
     }
 
-    let mut definition = directory_target(sequence, 322);
-    definition.form = 0;
+    let definition = directory_target(sequence, 322);
     let definition_record = token_parameter_record(
         sequence,
         vec![
@@ -117,7 +115,7 @@ fn fixed_envelope_entity_forms_have_registered_primary_boundaries() {
             5_i64.into(),
         ],
     );
-    let directory = BTreeMap::from([(definition_sequence, &definition), (sequence, &instance)]);
+    let directory = by_sequence([&definition, &instance]);
     let records = BTreeMap::from([
         (definition_sequence, &definition_record),
         (sequence, &instance_record),
@@ -130,34 +128,39 @@ fn fixed_envelope_entity_forms_have_registered_primary_boundaries() {
 
 #[test]
 fn blank_parameter_field_is_an_omitted_value() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&[OwnedTestEntity {
-                entity_type: 116,
-                form: 0,
-                label: "BLANK".into(),
-                status: "00010000",
-                parameters: "116,1,2,3,   ;".into(),
-            }])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file(&[OwnedTestEntity::new(
+        116,
+        0,
+        "BLANK",
+        "00010000",
+        "116,1,2,3,   ;",
+    )]));
 
     assert_eq!(result.ir().geometry.points.len(), 1);
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
+/// The one point of `bytes` decodes, and the only loss is the recovered card framing.
+#[track_caller]
+fn assert_card_framing_recovered(bytes: Vec<u8>, case: &dyn std::fmt::Display) {
+    let result = decode(bytes);
+    let losses = &result.report().losses;
+    assert_eq!(result.ir().geometry.points.len(), 1, "{case}");
+    assert_eq!(losses.len(), 1, "{case}: {losses:#?}");
+    assert_eq!(losses[0].code, IgesLossCode::CardFramingRecovered.kind());
+}
+
 #[test]
 fn a_back_pointer_naming_no_other_entry_defers_to_the_declared_range() {
     for pointer in ["       2", "       0", "      99", "     abc"] {
-        let mut bytes = owned_test_file(&[OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "POINT".into(),
-            status: "00010000",
-            parameters: "116,1,2,3,0;".into(),
-        }]);
+        let mut bytes = owned_test_file(&[OwnedTestEntity::new(
+            116,
+            0,
+            "POINT",
+            "00010000",
+            "116,1,2,3,0;",
+        )]);
         let marker = bytes
             .windows(8)
             .position(|window| window == b"P      1")
@@ -165,25 +168,19 @@ fn a_back_pointer_naming_no_other_entry_defers_to_the_declared_range() {
         let card_start = marker - 72;
         bytes[card_start + 64..card_start + 72].copy_from_slice(pointer.as_bytes());
 
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
-        let losses = &result.report().losses;
-        assert_eq!(result.ir().geometry.points.len(), 1, "{pointer}");
-        assert_eq!(losses.len(), 1, "{pointer}: {losses:#?}");
-        assert_eq!(losses[0].code, IgesLossCode::CardFramingRecovered.kind());
+        assert_card_framing_recovered(bytes, &pointer);
     }
 }
 
 #[test]
 fn a_parameter_card_count_disagreement_recovers_from_the_card_census() {
-    let entity = OwnedTestEntity {
-        entity_type: 116,
-        form: 0,
-        label: "POINT".into(),
-        status: "00010000",
-        parameters: format!("116,1,2,3,0;{}", "comment".repeat(12)),
-    };
+    let entity = OwnedTestEntity::new(
+        116,
+        0,
+        "POINT",
+        "00010000",
+        format!("116,1,2,3,0;{}", "comment".repeat(12)),
+    );
     let canonical = owned_test_file(&[entity]);
 
     for declared in [1, 3] {
@@ -196,33 +193,15 @@ fn a_parameter_card_count_disagreement_recovers_from_the_card_census() {
         bytes[card_start + 24..card_start + 32]
             .copy_from_slice(format!("{declared:>8}").as_bytes());
 
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
-        let losses = &result.report().losses;
-        assert_eq!(result.ir().geometry.points.len(), 1, "{declared}");
-        assert_eq!(losses.len(), 1, "{declared}: {losses:#?}");
-        assert_eq!(losses[0].code, IgesLossCode::CardFramingRecovered.kind());
+        assert_card_framing_recovered(bytes, &declared);
     }
 }
 
 #[test]
 fn a_back_pointer_naming_another_entry_quarantines_both_records() {
     let mut bytes = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "FIRST".into(),
-            status: "00010000",
-            parameters: "116,1,2,3,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "SECOND".into(),
-            status: "00010000",
-            parameters: "116,4,5,6,0;".into(),
-        },
+        OwnedTestEntity::new(116, 0, "FIRST", "00010000", "116,1,2,3,0;"),
+        OwnedTestEntity::new(116, 0, "SECOND", "00010000", "116,4,5,6,0;"),
     ]);
     let marker = bytes
         .windows(8)
@@ -231,9 +210,7 @@ fn a_back_pointer_naming_another_entry_quarantines_both_records() {
     let card_start = marker - 72;
     bytes[card_start + 64..card_start + 72].copy_from_slice(b"       1");
 
-    let result = IgesCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(bytes);
     let losses = &result.report().losses;
     for sequence in [1, 3] {
         assert_eq!(
@@ -260,18 +237,9 @@ fn a_back_pointer_naming_another_entry_quarantines_both_records() {
 fn parameter_card_count_includes_comment_card_payload() {
     let comment = "comment".repeat(12);
     let parameters = format!("116,1,2,3,0;{comment}");
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file(&[OwnedTestEntity {
-                entity_type: 116,
-                form: 0,
-                label: "POINT".into(),
-                status: "00010000",
-                parameters,
-            }])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file(&[OwnedTestEntity::new(
+        116, 0, "POINT", "00010000", parameters,
+    )]));
 
     let entity = &result.ir().native.namespace_any("iges").unwrap().arenas()["entities"][0];
     let fields = entity.fields().unwrap();
@@ -289,26 +257,14 @@ fn parameter_card_count_includes_comment_card_payload() {
 #[test]
 fn trailing_pointer_boundary_search_stays_linear_for_ambiguous_suffixes() {
     let token_count: usize = 4096;
-    let mut tokens = (0..token_count)
-        .map(|_| Token {
-            value: TokenValue::Integer(0),
-            span: 0..0,
-        })
-        .collect::<Vec<_>>();
+    let mut tokens = vec![TokenValue::Integer(0); token_count];
     for index in (1..token_count.saturating_sub(2)).step_by(2) {
-        tokens[index].value = TokenValue::Integer(0);
-        tokens[index + 1].value = TokenValue::Integer(
+        tokens[index] = TokenValue::Integer(0);
+        tokens[index + 1] = TokenValue::Integer(
             i64::try_from(token_count - index - 3).expect("test token count fits i64"),
         );
     }
-    let record = ParameterRecord {
-        directory_sequence: 1,
-        line_range: 1..2,
-        bytes: Vec::new(),
-        tokens,
-        parameter_end: token_count,
-        comment: Vec::new(),
-    };
+    let record = token_parameter_record(1, tokens);
 
     let analysis = analyze_trailing_pointer_groups_for_global_table(
         &record,
@@ -344,20 +300,7 @@ fn field_defaults_do_not_cross_the_selected_parameter_boundary() {
 
 #[test]
 fn unique_invalid_trailing_pointer_group_remains_visible() {
-    let record = ParameterRecord {
-        directory_sequence: 1,
-        line_range: 1..2,
-        bytes: Vec::new(),
-        tokens: [116, 1, 99, 0]
-            .into_iter()
-            .map(|value| Token {
-                value: TokenValue::Integer(value),
-                span: 0..0,
-            })
-            .collect(),
-        parameter_end: 4,
-        comment: Vec::new(),
-    };
+    let record = integer_parameter_record(1, &[116, 1, 99, 0]);
 
     let analysis = analyze_trailing_pointer_groups_for_global_table(
         &record,
@@ -382,38 +325,9 @@ fn unique_invalid_trailing_pointer_group_remains_visible() {
 fn unique_valid_trailing_pointer_group_boundary_wins() {
     let first_association = directory_target(1, 402);
     let second_association = directory_target(3, 402);
-    let directory = BTreeMap::from([(1, &first_association), (3, &second_association)]);
-    let record = ParameterRecord {
-        directory_sequence: 1,
-        line_range: 1..2,
-        bytes: Vec::new(),
-        tokens: [116, 0, 0, 2, 3, 1, 0]
-            .into_iter()
-            .map(|value| Token {
-                value: TokenValue::Integer(value),
-                span: 0..0,
-            })
-            .collect(),
-        parameter_end: 7,
-        comment: Vec::new(),
-    };
+    let directory = by_sequence([&first_association, &second_association]);
+    let record = integer_parameter_record(1, &[116, 0, 0, 2, 3, 1, 0]);
 
-    let analysis = analyze_trailing_pointer_groups_for_global_table(
-        &record,
-        &directory,
-        crate::global::GlobalTable::V5Later,
-    );
-    assert_eq!(
-        analysis.candidate_count(&record, entity_primary_end(&record, &directory)),
-        1
-    );
-    assert_eq!(analysis.valid_candidate_count(), 1);
-    let groups = analysis.groups().expect("unique valid group");
-    assert_eq!(groups.token_start, 3);
-    assert_eq!(
-        groups.associations().copied().collect::<Vec<_>>(),
-        vec![3, 1]
-    );
-    assert!(groups.properties().copied().collect::<Vec<_>>().is_empty());
+    let groups = assert_sole_groups(&record, &directory, 3, &[3, 1], &[]);
     assert_eq!(groups.association_pointers.len(), 2);
 }

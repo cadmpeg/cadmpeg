@@ -9,17 +9,15 @@ use cadmpeg_ir::unknown::part::{record_unreadable_kind, Cause};
 use crate::test_support::test_fixtures::{
     acis_sphere_kernel_stream, fixture_with_ufrx, paged_instance, primary_envelope_fixture,
     primary_envelope_fixture_with_design, primary_envelope_fixture_with_drawing_tables,
-    primary_envelope_fixture_with_kernel, push_lp, BaseEnvelopeRecords, EnvelopeDeclarations,
+    primary_envelope_fixture_with_kernel, rename_root_stream, BaseEnvelopeRecords,
+    EnvelopeDeclarations,
 };
 use crate::InventorCodec;
+use cadmpeg_test_support::bytes::push_lp;
 use cadmpeg_test_support::bytes::{put_u16, put_u32};
 
 fn charges(losses: &[LossNote]) -> Vec<&str> {
-    losses
-        .iter()
-        .filter(|loss| loss.code == record_unreadable_kind())
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged_kind(losses, &record_unreadable_kind())
 }
 
 /// A design envelope whose design metadata stream is renamed `Mde`, so that
@@ -176,20 +174,6 @@ fn named_property_set_headers_are_read_at_both_depths() {
     }
 }
 
-fn rename_root_stream(bytes: &mut [u8], name: &str) {
-    let entry = 512 + 3 * 128;
-    bytes[entry..entry + 64].fill(0);
-    for (index, unit) in name.encode_utf16().enumerate() {
-        put_u16(bytes, entry + index * 2, unit);
-    }
-    put_u16(
-        bytes,
-        entry + 64,
-        u16::try_from((name.encode_utf16().count() + 1) * 2)
-            .expect("fixture name fits a directory entry"),
-    );
-}
-
 fn inspect_losses(bytes: &[u8], options: &InspectOptions) -> Vec<LossNote> {
     InventorCodec
         .inspect(&mut std::io::Cursor::new(bytes), options)
@@ -212,6 +196,28 @@ fn assert_part_loss<'a>(
     };
     assert_eq!(loss.code, cause.kind(), "{loss:?}");
     loss
+}
+
+/// Asserts one `part` charge for `detail` when `bytes` is decoded at each depth
+/// and when it is inspected.
+#[track_caller]
+fn assert_part_loss_at_each_depth(bytes: &[u8], part: &str, detail: &str, cause: Cause) {
+    for depth in [DecodeDepth::Design, DecodeDepth::Container] {
+        let options = DecodeOptions {
+            demand: depth.into(),
+            ..DecodeOptions::default()
+        };
+        let decoded = InventorCodec
+            .decode(&mut std::io::Cursor::new(bytes), &options)
+            .expect("a refused part leaves the document readable");
+        assert_part_loss(&decoded.report().losses, part, detail, cause);
+    }
+    assert_part_loss(
+        &inspect_losses(bytes, &InspectOptions::default()),
+        part,
+        detail,
+        cause,
+    );
 }
 
 fn oversized_property_set(physical_tail: usize) -> Vec<u8> {
@@ -276,27 +282,7 @@ fn physical_extent_precedes_the_named_property_set_cap() {
         (4, Cause::Unreadable, "shorter than declared"),
     ] {
         let bytes = oversized_property_set(tail);
-        for depth in [DecodeDepth::Design, DecodeDepth::Container] {
-            let options = DecodeOptions {
-                demand: depth.into(),
-                ..DecodeOptions::default()
-            };
-            let decoded = InventorCodec
-                .decode(&mut std::io::Cursor::new(&bytes), &options)
-                .expect("a refused property set leaves the document readable");
-            assert_part_loss(
-                &decoded.report().losses,
-                "part property-set ",
-                detail,
-                cause,
-            );
-        }
-        assert_part_loss(
-            &inspect_losses(&bytes, &InspectOptions::default()),
-            "part property-set ",
-            detail,
-            cause,
-        );
+        assert_part_loss_at_each_depth(&bytes, "part property-set ", detail, cause);
     }
 }
 
@@ -500,12 +486,7 @@ fn individual_schema_and_instance_expansion_limits_keep_other_zip_members_at_bot
     let mut package = 4092_u32.to_le_bytes().to_vec();
     package.extend_from_slice(&zip);
     let mut bytes = fixture_with_ufrx(&package);
-    let entry = 512 + 3 * 128;
-    bytes[entry..entry + 64].fill(0);
-    for (index, unit) in "Protein".encode_utf16().enumerate() {
-        bytes[entry + index * 2..entry + index * 2 + 2].copy_from_slice(&unit.to_le_bytes());
-    }
-    bytes[entry + 64..entry + 66].copy_from_slice(&16_u16.to_le_bytes());
+    rename_root_stream(&mut bytes, "Protein");
 
     for depth in [DecodeDepth::Design, DecodeDepth::Container] {
         let mut options = DecodeOptions {
@@ -745,27 +726,7 @@ fn a_foreign_database_grammar_refusal_is_visible_at_each_depth_and_inspect() {
     let bytes =
         crate::test_support::test_fixtures::primary_envelope_fixture_with_unframed_foreign_database(
         );
-    for depth in [DecodeDepth::Design, DecodeDepth::Container] {
-        let options = DecodeOptions {
-            demand: depth.into(),
-            ..DecodeOptions::default()
-        };
-        let decoded = InventorCodec
-            .decode(&mut std::io::Cursor::new(&bytes), &options)
-            .expect("the remaining parts keep the document readable");
-        assert_part_loss(
-            &decoded.report().losses,
-            "part rse-database ",
-            "schema 12",
-            Cause::Undecoded,
-        );
-    }
-    assert_part_loss(
-        &inspect_losses(&bytes, &InspectOptions::default()),
-        "part rse-database ",
-        "schema 12",
-        Cause::Undecoded,
-    );
+    assert_part_loss_at_each_depth(&bytes, "part rse-database ", "schema 12", Cause::Undecoded);
 }
 
 #[test]

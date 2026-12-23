@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Thickness, WallSide};
 
 use crate::test_support::{kind_document, variable_table, Member2d, Operand, ProfileFrame, Slot};
-use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
@@ -30,17 +27,12 @@ fn decode_with(
     slots: &[(usize, Slot)],
     streams: &[(&str, Vec<u8>)],
 ) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(
-            &mut Cursor::new(kind_document(
-                "JMBaseContourFlangeFunction",
-                operand,
-                slots,
-                streams,
-            )),
-            &DecodeOptions::default(),
-        )
-        .unwrap()
+    crate::test_support::decode(kind_document(
+        "JMBaseContourFlangeFunction",
+        operand,
+        slots,
+        streams,
+    ))
 }
 
 fn decode(members: &[Member2d], slots: &[(usize, Slot)]) -> DecodeResult {
@@ -355,9 +347,7 @@ fn contour_flange_uses_a_listed_standalone_profile() {
         8,
         Some(("JMBaseContourFlangeFunction", 68)),
     );
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::decode(bytes);
     let feature = result
         .ir()
         .design

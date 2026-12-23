@@ -13,10 +13,8 @@ use cadmpeg_ir::CadIr;
 use crate::reason::{Category, UnavailableReason};
 use crate::report::{MeasureReport, RowPlacement};
 use crate::select::Selection;
-use crate::session::{MeasureError, MeasureInput, MeasureOptions, Measurer};
-use crate::test_support::builders::{
-    assert_measured, cuboid, service_context, TEST_ABSOLUTE_FLOOR,
-};
+use crate::session::MeasureError;
+use crate::test_support::builders::{assert_measured, cuboid, try_measure, TEST_ABSOLUTE_FLOOR};
 use crate::value::Quantity;
 
 fn occurrence_id(key: &str) -> OccurrenceId {
@@ -55,7 +53,7 @@ fn placing(prototype: ProductDefinitionId, key: &str, transform: [[f64; 4]; 3]) 
 }
 
 /// Adds `occurrence` after the occurrences the definition `owner` owns.
-fn place(ir: &mut CadIr, owner: &ProductDefinitionId, occurrence: Occurrence) {
+pub(super) fn place(ir: &mut CadIr, owner: &ProductDefinitionId, occurrence: Occurrence) {
     ir.model
         .product_definitions
         .iter_mut()
@@ -131,18 +129,8 @@ fn placed_block() -> CadIr {
     ir
 }
 
-fn measure_in(ir: &CadIr, selection: &Selection) -> Result<MeasureReport, MeasureError> {
-    let ctx = service_context();
-    let input = MeasureInput {
-        ir,
-        fidelity: None,
-        geometry_transferred: true,
-    };
-    Measurer::new(input, MeasureOptions::default()).measure(&ctx, selection)
-}
-
 fn in_occurrence(ir: &CadIr, key: &str) -> MeasureReport {
-    measure_in(
+    try_measure(
         ir,
         &Selection {
             occurrence: Some(occurrence_id(key)),
@@ -179,7 +167,7 @@ fn assert_point(quantity: &Quantity<crate::value::Point>, expected: [f64; 3]) {
 #[test]
 fn rows_are_placed_by_the_body_transform_then_the_occurrence_chain() {
     let ir = placed_block();
-    let model = measure_in(&ir, &Selection::default()).expect("measured");
+    let model = try_measure(&ir, &Selection::default()).expect("measured");
     assert!(model.occurrence().is_none());
     let [body] = model.bodies().as_slice() else {
         panic!("one body row");
@@ -436,7 +424,7 @@ fn selectors_outside_the_prototype_and_unknown_occurrences_are_refused() {
     let mut ir = cuboid([10.0; 3], [11.0; 3]);
     let other_body = ir.geometry.bodies[0].id.clone();
     let block = placed_block();
-    let unknown = measure_in(
+    let unknown = try_measure(
         &block,
         &Selection {
             occurrence: Some(occurrence_id("missing")),
@@ -459,7 +447,7 @@ fn selectors_outside_the_prototype_and_unknown_occurrences_are_refused() {
         .expect("block")
         .bodies =
         vec![cadmpeg_ir::ids::BodyId::mint("test:model:body#elsewhere").expect("identity")];
-    let outside = measure_in(
+    let outside = try_measure(
         &ir,
         &Selection {
             bodies: vec![other_body],
@@ -537,7 +525,7 @@ fn assembly_placed_twice() -> CadIr {
 }
 
 fn in_occurrence_through(ir: &CadIr, above: &[&str], key: &str) -> MeasureReport {
-    measure_in(
+    try_measure(
         ir,
         &Selection {
             occurrence: Some(occurrence_id(key)),

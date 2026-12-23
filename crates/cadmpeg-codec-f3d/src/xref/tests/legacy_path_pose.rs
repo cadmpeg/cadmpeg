@@ -11,39 +11,23 @@ pub(super) fn legacy_root_component_path_carrier(
     transform: [[f64; 4]; 4],
 ) -> Vec<u8> {
     use crate::test_support::local_reference;
+    use crate::test_support::path_carrier::{carrier_record, element, single_closing_reference};
 
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(b"257");
-    bytes.extend_from_slice(&11_u64.to_le_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&2_u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&3_u64.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&identity.to_le_bytes());
-    bytes.push(0);
-    bytes.extend_from_slice(&36_u32.to_le_bytes());
-    bytes.extend_from_slice(type_guid.as_bytes());
-    bytes.push(0);
-    bytes.extend_from_slice(&20_u32.to_le_bytes());
-    bytes.extend(local_reference(10));
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.push(0);
-    bytes.push(0);
-    for value in transform.into_iter().flatten() {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend(local_reference(10));
-    bytes.push(2);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend_from_slice(&42_u32.to_le_bytes());
-    bytes.extend(local_reference(8));
-    bytes.extend(local_reference(3));
-    bytes.extend(local_reference(6));
-    bytes
+    let mut target = vec![1];
+    target.extend_from_slice(&3_u64.to_le_bytes());
+    target.push(1);
+    target.extend_from_slice(&identity.to_le_bytes());
+    target.push(0);
+    target.extend_from_slice(&36_u32.to_le_bytes());
+    target.extend_from_slice(type_guid.as_bytes());
+    target.push(0);
+    carrier_record(
+        b"257",
+        11,
+        &[element(target, 20), element(local_reference(10), 0)],
+        Some(transform),
+        &single_closing_reference(10, true),
+    )
 }
 
 #[test]
@@ -146,31 +130,28 @@ pub(super) fn legacy_carrier_bytes(
     closing: &[LegacyTestElem<'_>],
     transform: [[f64; 4]; 4],
 ) -> Vec<u8> {
-    use crate::test_support::local_reference;
+    use crate::test_support::path_carrier::{carrier_record, element};
 
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(b"300");
-    bytes.extend_from_slice(&entity_id.to_le_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&u32::try_from(elements.len()).unwrap().to_le_bytes());
-    for (idx, &elem) in elements.iter().enumerate() {
-        push_legacy_elem(&mut bytes, elem);
-        bytes.extend_from_slice(&u32::try_from(idx).unwrap().to_le_bytes());
-    }
-    bytes.push(0);
-    bytes.push(0);
-    for value in transform.into_iter().flatten() {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&u32::try_from(closing.len()).unwrap().to_le_bytes());
+    let elements: Vec<_> = elements
+        .iter()
+        .zip(0..)
+        .map(|(&elem, discriminator)| {
+            let mut bytes = Vec::new();
+            push_legacy_elem(&mut bytes, elem);
+            element(bytes, discriminator)
+        })
+        .collect();
+    let mut closing_bytes = u32::try_from(closing.len()).unwrap().to_le_bytes().to_vec();
     for &elem in closing {
-        push_legacy_elem(&mut bytes, elem);
+        push_legacy_elem(&mut closing_bytes, elem);
     }
-    bytes.extend(local_reference(3));
-    bytes.extend(local_reference(6));
-    bytes
+    carrier_record(
+        b"300",
+        entity_id,
+        &elements,
+        Some(transform),
+        &closing_bytes,
+    )
 }
 
 fn ownerless_legacy_placement(

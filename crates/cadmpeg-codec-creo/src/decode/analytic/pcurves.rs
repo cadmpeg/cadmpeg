@@ -34,7 +34,7 @@ use super::edges::{
 };
 use super::equations::{CarrierEquation, PlaneEquation};
 use super::planes::point_on_carrier;
-use super::vertices::{finite_model_point, model_points_agree};
+use super::vertices::{finite_model_point, model_points_agree, model_points_agree_within};
 use crate::vecmath::dot;
 
 macro_rules! require_some {
@@ -66,14 +66,21 @@ const MODEL_SURFACE_PREFIXES: [&str; 3] = [
 ];
 
 fn unique_model_surface(surfaces: &[Surface], face_id: u32) -> Option<&Surface> {
+    surfaces.get(unique_model_surface_position(surfaces, face_id)?)
+}
+
+/// The position of the one surface that carries the face under the first
+/// model prefix that names it.
+fn unique_model_surface_position(surfaces: &[Surface], face_id: u32) -> Option<usize> {
     for prefix in MODEL_SURFACE_PREFIXES {
-        let mut matches = surfaces.iter().filter(|surface| {
+        let mut matches = surfaces.iter().enumerate().filter_map(|(index, surface)| {
             crate::identity::matches_numbered_identity(surface.id.as_str(), prefix, face_id)
+                .then_some(index)
         });
-        let Some(surface) = matches.next() else {
+        let Some(index) = matches.next() else {
             continue;
         };
-        return matches.next().is_none().then_some(surface);
+        return matches.next().is_none().then_some(index);
     }
     None
 }
@@ -147,14 +154,7 @@ impl ModelSurfacePositions {
             let Some(face_id) = crate::identity::numbered_identity(id, prefix) else {
                 continue;
             };
-            match self.positions.entry((face_id, namespace)) {
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    entry.insert(None);
-                }
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some(position));
-                }
-            }
+            crate::insert_unique(&mut self.positions, (face_id, namespace), position);
         }
     }
 
@@ -701,6 +701,26 @@ fn pcurve_plane_carrier_status(
     Ok(PcurveCarrierStatus::Validated)
 }
 
+/// The surface of one pcurve face, its carrier and the other face's carrier.
+fn pcurve_face_carriers<'a>(
+    model_surfaces: &ModelSurfaceIndex<'a>,
+    carriers: &BTreeMap<u32, CarrierEquation>,
+    faces: [Option<NonZeroU32>; 2],
+    face_index: usize,
+) -> Result<(&'a Surface, CarrierEquation, CarrierEquation), PcurveCarrierUnknownReason> {
+    let face_id = faces[face_index];
+    let other_id = faces[1 - face_index];
+    let surface = face_id
+        .and_then(|id| model_surfaces.unique(id.get()))
+        .ok_or(PcurveCarrierUnknownReason::MissingSurface)?;
+    let carrier = |id: Option<NonZeroU32>| {
+        id.and_then(|id| carriers.get(&id.get()))
+            .copied()
+            .ok_or(PcurveCarrierUnknownReason::MissingCarrier)
+    };
+    Ok((surface, carrier(face_id)?, carrier(other_id)?))
+}
+
 fn pcurve_path_carrier_status(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     model_surfaces: &ModelSurfaceIndex<'_>,
@@ -710,23 +730,11 @@ fn pcurve_path_carrier_status(
     endpoints: [[f64; 2]; 2],
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<PcurveCarrierStatus, cadmpeg_core::CodecError> {
-    let face_id = faces[face_index];
-    let other_id = faces[1 - face_index];
-    let Some(surface) = face_id.and_then(|id| model_surfaces.unique(id.get())) else {
-        return Ok(PcurveCarrierStatus::Unknown(
-            PcurveCarrierUnknownReason::MissingSurface,
-        ));
-    };
-    let Some(face_carrier) = face_id.and_then(|id| carriers.get(&id.get())).copied() else {
-        return Ok(PcurveCarrierStatus::Unknown(
-            PcurveCarrierUnknownReason::MissingCarrier,
-        ));
-    };
-    let Some(other_carrier) = other_id.and_then(|id| carriers.get(&id.get())).copied() else {
-        return Ok(PcurveCarrierStatus::Unknown(
-            PcurveCarrierUnknownReason::MissingCarrier,
-        ));
-    };
+    let (surface, face_carrier, other_carrier) =
+        match pcurve_face_carriers(model_surfaces, carriers, faces, face_index) {
+            Ok(resolved) => resolved,
+            Err(reason) => return Ok(PcurveCarrierStatus::Unknown(reason)),
+        };
     pcurve_plane_carrier_status(
         ctx,
         source_carriers.surface_geometry(surface),
@@ -745,23 +753,11 @@ fn pcurve_endpoint_carrier_status(
     endpoints: [[f64; 2]; 2],
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<PcurveCarrierStatus, cadmpeg_core::CodecError> {
-    let face_id = faces[face_index];
-    let other_id = faces[1 - face_index];
-    let Some(surface) = face_id.and_then(|id| model_surfaces.unique(id.get())) else {
-        return Ok(PcurveCarrierStatus::Unknown(
-            PcurveCarrierUnknownReason::MissingSurface,
-        ));
-    };
-    let Some(face_carrier) = face_id.and_then(|id| carriers.get(&id.get())).copied() else {
-        return Ok(PcurveCarrierStatus::Unknown(
-            PcurveCarrierUnknownReason::MissingCarrier,
-        ));
-    };
-    let Some(other_carrier) = other_id.and_then(|id| carriers.get(&id.get())).copied() else {
-        return Ok(PcurveCarrierStatus::Unknown(
-            PcurveCarrierUnknownReason::MissingCarrier,
-        ));
-    };
+    let (surface, face_carrier, other_carrier) =
+        match pcurve_face_carriers(model_surfaces, carriers, faces, face_index) {
+            Ok(resolved) => resolved,
+            Err(reason) => return Ok(PcurveCarrierStatus::Unknown(reason)),
+        };
     let mut valid = true;
     for uv in endpoints {
         if !valid {
@@ -876,20 +872,8 @@ fn collect_support_cone_plane_witness(
 }
 
 fn unique_model_surface_mut(surfaces: &mut [Surface], face_id: u32) -> Option<&mut Surface> {
-    for prefix in MODEL_SURFACE_PREFIXES {
-        let mut matches = surfaces.iter().enumerate().filter_map(|(index, surface)| {
-            crate::identity::matches_numbered_identity(surface.id.as_str(), prefix, face_id)
-                .then_some(index)
-        });
-        let Some(index) = matches.next() else {
-            continue;
-        };
-        if matches.next().is_some() {
-            return None;
-        }
-        return surfaces.get_mut(index);
-    }
-    None
+    let position = unique_model_surface_position(surfaces, face_id)?;
+    surfaces.get_mut(position)
 }
 
 /// Reconcile the signed frame of a radius-zero support cone from a pcurve
@@ -1041,23 +1025,6 @@ fn map_pcurve_paths(
         });
     }
     Ok(result)
-}
-
-fn model_points_agree_within(
-    first: cadmpeg_ir::units::FinitePoint3,
-    second: cadmpeg_ir::units::FinitePoint3,
-    tolerance: f64,
-) -> bool {
-    let [first, second] = [first, second].map(|point| <[f64; 3]>::from(point.get()));
-    let scale = first
-        .into_iter()
-        .chain(second)
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    first
-        .into_iter()
-        .zip(second)
-        .all(|(first, second)| (first - second).abs() <= tolerance * scale)
 }
 
 fn pcurve_endpoint_evidence_from_mapped_with_tolerance(

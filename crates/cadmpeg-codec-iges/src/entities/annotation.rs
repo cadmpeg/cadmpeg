@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Text annotation entities.
 
-use super::geometry::{curve_geometry_coplanar, resolve_transform, ProjectionOutcome};
+use super::geometry::{curve_geometry_coplanar, entry_transform, ProjectionOutcome};
 use super::presentation::{
     general_note_font_valid_for_global_table, new_general_note_charset_valid,
     new_general_note_font_valid,
 };
-use super::{mirror_flag_valid, vertical_text_flag_valid};
+use super::{existing_pointer, mirror_flag_valid, vertical_text_flag_valid};
 use crate::directory::{DirectoryEntry, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::parameter::{DefaultTailCount, ParameterRecord};
@@ -423,18 +423,6 @@ fn leader_valid_for_global_table(
         && (4..=6 + count * 2).all(|index| finite(record, index))
 }
 
-fn pointer(
-    record: &ParameterRecord,
-    index: usize,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-) -> Option<u32> {
-    record
-        .integer(index)
-        .and_then(|value| u32::try_from(value).ok())
-        .filter(|sequence| sequence % 2 == 1)
-        .filter(|sequence| entries.contains_key(sequence))
-}
-
 fn child_valid(
     sequence: u32,
     entity_type: i64,
@@ -470,15 +458,14 @@ fn general_note_child_valid(
     records: &BTreeMap<u32, &ParameterRecord>,
     global_table: GlobalTable,
 ) -> bool {
-    entries.get(&sequence).is_some_and(|entry| {
-        entry.entity_type == 212
-            && crate::profile::general_note_form_admitted(entry.form)
-            && entry.status.is_physically_dependent()
-            && entry.status.use_flag(global_table) == Some(UseFlag::Annotation)
-            && records.get(&sequence).is_some_and(|record| {
-                general_note_valid_for_global_table(record, entries, global_table, entry.form)
-            })
-    })
+    child_valid(
+        sequence,
+        212,
+        crate::profile::general_note_form_admitted,
+        entries,
+        records,
+        global_table,
+    )
 }
 
 fn general_symbol_note_valid(
@@ -490,7 +477,7 @@ fn general_symbol_note_valid(
 ) -> bool {
     match record.integer(1) {
         Some(0) => form == 0 && !matches!(global_table, GlobalTable::V4_0),
-        Some(_) => pointer(record, 1, entries).is_some_and(|sequence| {
+        Some(_) => existing_pointer(record, 1, entries).is_some_and(|sequence| {
             general_note_child_valid(sequence, entries, records, global_table)
         }),
         None => false,
@@ -553,16 +540,19 @@ fn dimension_valid(
     records: &BTreeMap<u32, &ParameterRecord>,
     global_table: GlobalTable,
 ) -> bool {
-    let note = pointer(record, 1, entries);
+    let note = existing_pointer(record, 1, entries);
     let note_valid = note
         .is_some_and(|sequence| general_note_child_valid(sequence, entries, records, global_table));
     let fields_valid = match (entry.entity_type, entry.form) {
         (202, 0) => {
             let witnesses = [record.integer(2), record.integer(3)];
-            let leaders = [pointer(record, 7, entries), pointer(record, 8, entries)];
+            let leaders = [
+                existing_pointer(record, 7, entries),
+                existing_pointer(record, 8, entries),
+            ];
             let witnesses_valid = witnesses.iter().enumerate().all(|(offset, raw)| match raw {
                 Some(0) => true,
-                Some(_) => pointer(record, 2 + offset, entries).is_some_and(|sequence| {
+                Some(_) => existing_pointer(record, 2 + offset, entries).is_some_and(|sequence| {
                     child_valid(
                         sequence,
                         106,
@@ -595,7 +585,10 @@ fn dimension_valid(
                 && leaders_valid
         }
         (204, 0) => {
-            let curves = [pointer(record, 2, entries), pointer(record, 3, entries)];
+            let curves = [
+                existing_pointer(record, 2, entries),
+                existing_pointer(record, 3, entries),
+            ];
             let curve_entries =
                 curves.map(|curve| curve.and_then(|sequence| entries.get(&sequence).copied()));
             let curves_valid = curve_entries[0].is_some_and(|curve| {
@@ -613,7 +606,10 @@ fn dimension_valid(
                 }),
                 None => false,
             };
-            let leaders = [pointer(record, 4, entries), pointer(record, 5, entries)];
+            let leaders = [
+                existing_pointer(record, 4, entries),
+                existing_pointer(record, 5, entries),
+            ];
             let leaders_valid = leaders.iter().all(|leader| {
                 leader.is_some_and(|sequence| {
                     child_valid(
@@ -628,7 +624,7 @@ fn dimension_valid(
             });
             let witnesses_valid = (6..=7).all(|index| match record.integer(index) {
                 Some(0) => true,
-                Some(_) => pointer(record, index, entries).is_some_and(|sequence| {
+                Some(_) => existing_pointer(record, index, entries).is_some_and(|sequence| {
                     child_valid(
                         sequence,
                         106,
@@ -643,8 +639,8 @@ fn dimension_valid(
             exact_parameter_count(record, 8) && curves_valid && leaders_valid && witnesses_valid
         }
         (206, 0) => {
-            let first = pointer(record, 2, entries);
-            let second = pointer(record, 3, entries);
+            let first = existing_pointer(record, 2, entries);
+            let second = existing_pointer(record, 3, entries);
             let leaders_valid = first.is_some_and(|sequence| {
                 child_valid(
                     sequence,
@@ -673,7 +669,10 @@ fn dimension_valid(
                 && (4..=5).all(|index| finite(record, index))
         }
         (216, 0..=2) => {
-            let leaders = [pointer(record, 2, entries), pointer(record, 3, entries)];
+            let leaders = [
+                existing_pointer(record, 2, entries),
+                existing_pointer(record, 3, entries),
+            ];
             let witnesses = [record.integer(4), record.integer(5)];
             let leaders_valid = leaders.iter().all(|sequence| {
                 sequence.is_some_and(|sequence| {
@@ -689,7 +688,7 @@ fn dimension_valid(
             });
             let witnesses_valid = witnesses.iter().enumerate().all(|(offset, raw)| match raw {
                 Some(0) => true,
-                Some(_) => pointer(record, 4 + offset, entries).is_some_and(|sequence| {
+                Some(_) => existing_pointer(record, 4 + offset, entries).is_some_and(|sequence| {
                     child_valid(
                         sequence,
                         106,
@@ -704,7 +703,7 @@ fn dimension_valid(
             exact_parameter_count(record, 6) && leaders_valid && witnesses_valid
         }
         (218, 0) => {
-            let ordinate = pointer(record, 2, entries);
+            let ordinate = existing_pointer(record, 2, entries);
             let valid = ordinate.is_some_and(|sequence| {
                 child_valid(
                     sequence,
@@ -725,8 +724,8 @@ fn dimension_valid(
             exact_parameter_count(record, 3) && valid
         }
         (218, 1) => {
-            let witness = pointer(record, 2, entries);
-            let leader = pointer(record, 3, entries);
+            let witness = existing_pointer(record, 2, entries);
+            let leader = existing_pointer(record, 3, entries);
             let valid = witness.is_some_and(|sequence| {
                 child_valid(
                     sequence,
@@ -749,9 +748,9 @@ fn dimension_valid(
             exact_parameter_count(record, 4) && valid
         }
         (220, 0) => {
-            let leader = pointer(record, 2, entries);
+            let leader = existing_pointer(record, 2, entries);
             let enclosure_raw = record.integer(3);
-            let enclosure = pointer(record, 3, entries);
+            let enclosure = existing_pointer(record, 3, entries);
             let leader_valid = leader.is_some_and(|sequence| {
                 child_valid(
                     sequence,
@@ -779,7 +778,7 @@ fn dimension_valid(
             exact_parameter_count(record, 4) && leader_valid && enclosure_valid
         }
         (222, 0..=1) => {
-            let first = pointer(record, 2, entries);
+            let first = existing_pointer(record, 2, entries);
             let first_valid = first.is_some_and(|sequence| {
                 child_valid(
                     sequence,
@@ -793,7 +792,7 @@ fn dimension_valid(
             let center_valid = finite(record, 3) && finite(record, 4);
             let second_raw = (entry.form == 1).then(|| record.integer(5)).flatten();
             let second = (entry.form == 1)
-                .then(|| pointer(record, 5, entries))
+                .then(|| existing_pointer(record, 5, entries))
                 .flatten();
             let second_valid = entry.form == 0
                 || match second_raw {
@@ -829,7 +828,7 @@ fn dimension_valid(
     let children = note.into_iter().chain(
         child_indexes
             .iter()
-            .filter_map(|index| pointer(record, *index, entries)),
+            .filter_map(|index| existing_pointer(record, *index, entries)),
     );
     note_valid && fields_valid && dimension_children_valid(entry, children, entries)
 }
@@ -846,13 +845,13 @@ fn flag_or_label_valid(
     } else {
         (1, 2, 3)
     };
-    let note = pointer(record, note_index, entries);
+    let note = existing_pointer(record, note_index, entries);
     let note_valid = note
         .is_some_and(|sequence| general_note_child_valid(sequence, entries, records, global_table));
     let count = record.count(count_index);
     let leaders_valid = count.is_some_and(|count| {
         (0..count).all(|offset| {
-            pointer(record, leader_start + offset, entries).is_some_and(|sequence| {
+            existing_pointer(record, leader_start + offset, entries).is_some_and(|sequence| {
                 child_valid(
                     sequence,
                     214,
@@ -896,7 +895,7 @@ fn general_symbol_valid(
         return false;
     };
     let geometry_valid = (0..geometry_count).all(|offset| {
-        pointer(record, 3 + offset, entries).is_some_and(|sequence| {
+        existing_pointer(record, 3 + offset, entries).is_some_and(|sequence| {
             entries.get(&sequence).is_some_and(|target| {
                 target.status.is_physically_dependent()
                     && target.status.use_flag(global_table) == Some(UseFlag::Annotation)
@@ -908,7 +907,7 @@ fn general_symbol_valid(
         return false;
     };
     let leaders_valid = (0..leader_count).all(|offset| {
-        pointer(record, leader_count_index + 1 + offset, entries).is_some_and(|sequence| {
+        existing_pointer(record, leader_count_index + 1 + offset, entries).is_some_and(|sequence| {
             child_valid(
                 sequence,
                 214,
@@ -987,7 +986,7 @@ fn sectioned_area_valid(
     }
     let boundary_sequence = match record.integer(1) {
         Some(0) if form == 1 => Some(None),
-        Some(_) => pointer(record, 1, entries).map(Some),
+        Some(_) => existing_pointer(record, 1, entries).map(Some),
         None => None,
     };
     let boundary_valid = boundary_sequence.is_some_and(|sequence| {
@@ -1005,16 +1004,15 @@ fn sectioned_area_valid(
         return Ok(false);
     }
     let islands_valid = (0..island_count).all(|offset| {
-        pointer(record, 9 + offset, entries).is_some_and(|sequence| {
+        existing_pointer(record, 9 + offset, entries).is_some_and(|sequence| {
             entries
                 .get(&sequence)
                 .is_some_and(|entry| section_boundary_type(entry))
         })
     });
-    let definition_sequences = boundary_sequence
-        .into_iter()
-        .flatten()
-        .chain((0..island_count).filter_map(|offset| pointer(record, 9 + offset, entries)));
+    let definition_sequences = boundary_sequence.into_iter().flatten().chain(
+        (0..island_count).filter_map(|offset| existing_pointer(record, 9 + offset, entries)),
+    );
     let coplanarity_valid = if matches!(global_table, GlobalTable::V4_0) {
         true
     } else if let Some(pattern_plane) =
@@ -1068,13 +1066,12 @@ pub(super) fn project(
         let valid = records
             .get(&entry.sequence)
             .map(|record| -> Result<bool, CodecError> {
-                let resolved_transform = match resolve_transform(
-                    entry.transform,
+                let resolved_transform = match entry_transform(
+                    entry,
                     &entries,
                     &records,
                     global.length_factor_mm(),
                     global.real_precision(),
-                    &mut BTreeSet::new(),
                     ctx,
                 ) {
                     Ok(transform) => Some(transform),

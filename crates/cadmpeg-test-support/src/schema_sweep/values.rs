@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 
-use super::generate::{value_at, value_at_mut, Known, Sample, Search};
+use super::generate::{Known, Sample, Search};
 use super::schema::{
     definition, enum_names, is_definition, is_name_enum, reference, types, Edge, Schema,
 };
@@ -20,6 +20,7 @@ use super::{Read, SchemaSweepReport, SEARCH_BUDGET};
 use crate::spelling::first_difference;
 use crate::spelling::write_repeating;
 use crate::unknown_keys::{normalise, Step};
+use crate::unknown_keys::{value_at, value_at_mut};
 
 /// The pairs of candidate members one array tries for a sample that holds
 /// two of them.

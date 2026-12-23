@@ -13,7 +13,7 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::SlopeAngle;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::body::{construction, expanded, input, Source};
+use super::body::{expanded, input, Source};
 use crate::loss::F3dLossCode;
 use crate::records::feature::direct_face::{
     DesignDraftOperation, DesignDraftParting, DesignDraftTwoSided,
@@ -172,7 +172,7 @@ fn plane(
 ) -> Construction<kinds::Plane> {
     let resolved = group.and_then(|group| plane_of(group, source));
     let selection = source.members(group, operand);
-    construction(
+    Construction::new(
         vec![input(
             selection,
             Some((Subject::Whole, Relation::Coincident)),
@@ -183,7 +183,7 @@ fn plane(
 
 /// The normal of `plane`.
 fn direction(plane: &Construction<kinds::Plane>) -> Construction<kinds::Direction> {
-    construction(
+    Construction::new(
         plane
             .inputs
             .iter()

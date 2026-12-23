@@ -1,5 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 
+fn base_node(
+    id: String,
+    element: &str,
+    object_id: u32,
+) -> crate::native::display_jt::DisplayJtBaseNodeData {
+    crate::native::display_jt::DisplayJtBaseNodeData {
+        id,
+        element: element.into(),
+        object_type_id: [0; 16].into(),
+        object_id,
+        version: 1,
+        flags: 0,
+        attribute_object_ids: Vec::new(),
+        family_data_byte_len: 0,
+        family_data_sha256: "00".repeat(32).try_into().expect("valid digest"),
+        source_offset: 0,
+    }
+}
+
+/// A scene graph that holds only `base`, as object 7.
+fn single_node_scene(
+    base: &crate::native::display_jt::DisplayJtBaseNodeData,
+) -> crate::native::display_jt::JtSceneGraph<'_> {
+    use std::collections::{BTreeMap, HashMap};
+
+    crate::native::display_jt::JtSceneGraph {
+        by_object: BTreeMap::from([(7, base)]),
+        parents: BTreeMap::new(),
+        instance_ids: BTreeMap::new(),
+        transforms: HashMap::new(),
+        materials: HashMap::new(),
+    }
+}
+
 #[test]
 fn scene_node_paths_resolve_a_root_shape_node() {
     let compressed = crate::native::display_jt::DisplayJtCompressedElement {
@@ -15,18 +49,7 @@ fn scene_node_paths_resolve_a_root_shape_node() {
         inflated_offset: 0,
         source_offset: 0,
     };
-    let base = crate::native::display_jt::DisplayJtBaseNodeData {
-        id: "base".into(),
-        element: compressed.id.clone(),
-        object_type_id: [0; 16].into(),
-        object_id: 7,
-        version: 1,
-        flags: 0,
-        attribute_object_ids: Vec::new(),
-        family_data_byte_len: 0,
-        family_data_sha256: "00".repeat(32).try_into().expect("valid digest"),
-        source_offset: 0,
-    };
+    let base = base_node("base".into(), &compressed.id, 7);
     let inputs = crate::native::display_jt::DisplayJtTessellationInputs {
         meshes: &[],
         coordinates: &[],
@@ -69,29 +92,12 @@ fn scene_node_paths_resolve_a_root_shape_node() {
 
 #[test]
 fn jt_node_path_refuses_nesting_without_erasing_resource_error() {
-    use std::collections::{BTreeMap, BTreeSet, HashMap};
+    use std::collections::BTreeSet;
 
-    let base = crate::native::display_jt::DisplayJtBaseNodeData {
-        id: "base".into(),
-        element: "scene".into(),
-        object_type_id: [0; 16].into(),
-        object_id: 7,
-        version: 1,
-        flags: 0,
-        attribute_object_ids: Vec::new(),
-        family_data_byte_len: 0,
-        family_data_sha256: "00".repeat(32).try_into().expect("valid digest"),
-        source_offset: 0,
-    };
-    let lookup = crate::native::display_jt::JtSceneGraph {
-        by_object: BTreeMap::from([(7, &base)]),
-        parents: BTreeMap::new(),
-        instance_ids: BTreeMap::new(),
-        transforms: HashMap::new(),
-        materials: HashMap::new(),
-    };
+    let base = base_node("base".into(), "scene", 7);
+    let lookup = single_node_scene(&base);
 
-    crate::test_support::with_decode_context_over(
+    cadmpeg_core::decode::test_support::with_decode_context_over(
         &[],
         |policy| {
             policy.limits.max_recursion_depth = 0;
@@ -120,27 +126,10 @@ fn jt_node_path_refuses_nesting_without_erasing_resource_error() {
 
 #[test]
 fn jt_node_path_skips_after_the_visit_bound() {
-    use std::collections::{BTreeMap, BTreeSet, HashMap};
+    use std::collections::BTreeSet;
 
-    let base = crate::native::display_jt::DisplayJtBaseNodeData {
-        id: "base".into(),
-        element: "scene".into(),
-        object_type_id: [0; 16].into(),
-        object_id: 7,
-        version: 1,
-        flags: 0,
-        attribute_object_ids: Vec::new(),
-        family_data_byte_len: 0,
-        family_data_sha256: "00".repeat(32).try_into().expect("valid digest"),
-        source_offset: 0,
-    };
-    let lookup = crate::native::display_jt::JtSceneGraph {
-        by_object: BTreeMap::from([(7, &base)]),
-        parents: BTreeMap::new(),
-        instance_ids: BTreeMap::new(),
-        transforms: HashMap::new(),
-        materials: HashMap::new(),
-    };
+    let base = base_node("base".into(), "scene", 7);
+    let lookup = single_node_scene(&base);
 
     crate::test_support::with_decode_context(|ctx| {
         assert!(crate::native::display_jt::resolve_display_jt_node_paths(
@@ -166,27 +155,12 @@ fn tessellate_scene(
     leading_mesh_header: Option<&str>,
 ) -> (usize, Vec<cadmpeg_ir::report::loss::LossNote>) {
     use super::super::{
-        DisplayJtBaseNodeData, DisplayJtCompressedElement, DisplayJtCompressedElementWire,
+        DisplayJtCompressedElement, DisplayJtCompressedElementWire,
         DisplayJtCompressedVertexRecordsHeader, DisplayJtGroupNodeData, DisplayJtPolygonMesh,
         DisplayJtPolygonMeshWire, DisplayJtShapeLodBinding, DisplayJtShapeLodElement,
         DisplayJtTriStripShapeNode, DisplayJtVertexCoordinateArrayHeader,
         DisplayJtVertexCoordinates, JtArea, JtBounds, JtVertexVersion, QuantizedRange,
     };
-
-    fn base(id: String, object_id: u32) -> DisplayJtBaseNodeData {
-        DisplayJtBaseNodeData {
-            id,
-            element: "scene-element".into(),
-            object_type_id: [0; 16].into(),
-            object_id,
-            version: 1,
-            flags: 0,
-            attribute_object_ids: Vec::new(),
-            family_data_byte_len: 0,
-            family_data_sha256: "00".repeat(32).try_into().expect("valid digest"),
-            source_offset: 0,
-        }
-    }
 
     let mesh = |id: &str, coordinate_header: &str| {
         DisplayJtPolygonMesh::try_from(DisplayJtPolygonMeshWire {
@@ -289,13 +263,17 @@ fn tessellate_scene(
     }
     .try_into()
     .expect("valid element");
-    let mut base_nodes = vec![base("base-9".into(), 9)];
+    let mut base_nodes = vec![base_node("base-9".into(), "scene-element", 9)];
     let mut group_nodes = Vec::new();
     let mut children = vec![9];
     for level in 0..levels {
         let pair = [100 + 2 * level, 101 + 2 * level];
         for object_id in pair {
-            base_nodes.push(base(format!("base-{object_id}"), object_id));
+            base_nodes.push(base_node(
+                format!("base-{object_id}"),
+                "scene-element",
+                object_id,
+            ));
             group_nodes.push(DisplayJtGroupNodeData {
                 id: format!("group-{object_id}"),
                 base_node: format!("base-{object_id}"),

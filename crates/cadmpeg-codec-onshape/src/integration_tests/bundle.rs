@@ -2,6 +2,7 @@
 //! Synthetic REST bundles only; fixture provenance and generator live in fixtures/.
 #![allow(clippy::indexing_slicing)]
 
+use crate::test_support::projection::rewritten;
 use cadmpeg_core::serde_erase::json;
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
@@ -24,25 +25,13 @@ pub(super) fn read(bytes: &[u8]) -> Result<(Model, Report), cadmpeg_core::CodecE
 }
 
 pub(super) fn changed(bytes: &[u8], mut edit: impl FnMut(&str, &mut Value)) -> Vec<u8> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    for i in 0..archive.len() {
-        let mut member = archive.by_index(i).unwrap();
-        let mut data = Vec::new();
-        member.read_to_end(&mut data).unwrap();
-        if member.name().unwrap().ends_with(".json") {
-            let mut value = json::from_slice(&data).unwrap();
-            edit(&member.name().unwrap(), &mut value);
-            data = json::to_vec(&value).unwrap();
+    rewritten(bytes, |name, data| {
+        if Path::new(name).extension().is_some_and(|ext| ext == "json") {
+            let mut value = json::from_slice(data).unwrap();
+            edit(name, &mut value);
+            *data = json::to_vec(&value).unwrap();
         }
-        zip.start_file(
-            member.name().unwrap().as_ref(),
-            zip::write::SimpleFileOptions::default(),
-        )
-        .unwrap();
-        zip.write_all(&data).unwrap();
-    }
-    zip.finish().unwrap().into_inner()
+    })
 }
 
 /// The design operation kind of each member of the root timeline, in order.

@@ -195,23 +195,7 @@ pub(crate) fn solid_regions_with_void_shell_partition() -> Vec<u8> {
 /// `second` owning shell 6, each shell with one face, then the exterior void
 /// region, which owns shell 11 without a face when `exterior_shell` is set.
 fn shell_regions_partition(second: u8, exterior_shell: bool) -> Vec<u8> {
-    let sphere = sphere_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&sphere)
-        .unwrap()
-        .unwrap();
-    let header_len = records.nodes().next().unwrap().range().start;
-    let mut bytes = sphere[..header_len].to_vec();
-    node(&mut bytes, 12, 2);
-    integer(&mut bytes, 0);
-    pointers(&mut bytes, &[1; 6]);
-    real(&mut bytes, 1.0e-8);
-    real(&mut bytes, 1.0e-8);
-    pointers(&mut bytes, &[1; 3]);
-    bytes.push(0);
-    pointer(&mut bytes, 1);
-    bytes.extend_from_slice(&[1, 0]);
-    pointer(&mut bytes, 3);
-    pointers(&mut bytes, &[1, 1, 1, 8, 1, 1]);
+    let mut bytes = body_partition(1, [1, 1, 1, 8, 1, 1]);
     for (shell, face, region) in [(3u16, 4u16, 8u16), (6, 7, 9)] {
         node(&mut bytes, 13, shell);
         integer(&mut bytes, 0);
@@ -250,6 +234,35 @@ fn shell_regions_partition(second: u8, exterior_shell: bool) -> Vec<u8> {
     bytes
 }
 
+/// `sphere_partition` up to its first node.
+pub(super) fn partition_header() -> Vec<u8> {
+    let mut sphere = sphere_partition();
+    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&sphere)
+        .unwrap()
+        .unwrap();
+    let header_len = records.nodes().next().unwrap().range().start;
+    sphere.truncate(header_len);
+    sphere
+}
+
+/// The partition header and a body node (12) of body kind `kind` with the
+/// trailing references `links`.
+fn body_partition(kind: u8, links: [u16; 6]) -> Vec<u8> {
+    let mut bytes = partition_header();
+    node(&mut bytes, 12, 2);
+    integer(&mut bytes, 0);
+    pointers(&mut bytes, &[1; 6]);
+    real(&mut bytes, 1.0e-8);
+    real(&mut bytes, 1.0e-8);
+    pointers(&mut bytes, &[1; 3]);
+    bytes.push(0);
+    pointer(&mut bytes, 1);
+    bytes.extend_from_slice(&[kind, 0]);
+    pointer(&mut bytes, 3);
+    pointers(&mut bytes, &links);
+    bytes
+}
+
 pub(super) fn node(bytes: &mut Vec<u8>, kind: u16, index: u16) {
     bytes.extend_from_slice(&kind.to_be_bytes());
     pointer(bytes, index);
@@ -265,12 +278,7 @@ pub(super) fn real(bytes: &mut Vec<u8>, value: f64) {
 }
 
 pub(crate) fn cube_partition() -> Vec<u8> {
-    let sphere = sphere_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&sphere)
-        .unwrap()
-        .unwrap();
-    let header_len = records.nodes().next().unwrap().range().start;
-    let mut bytes = sphere[..header_len].to_vec();
+    let mut bytes = partition_header();
     let coordinates = [
         [0.0, 0.0, 0.0],
         [0.002, 0.0, 0.0],
@@ -486,23 +494,7 @@ fn uncarried(mut bytes: Vec<u8>) -> Vec<u8> {
 }
 
 fn ring_face_partition(swept: Option<f64>) -> Vec<u8> {
-    let sphere = sphere_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&sphere)
-        .unwrap()
-        .unwrap();
-    let header_len = records.nodes().next().unwrap().range().start;
-    let mut bytes = sphere[..header_len].to_vec();
-    node(&mut bytes, 12, 2);
-    integer(&mut bytes, 0);
-    pointers(&mut bytes, &[1; 6]);
-    real(&mut bytes, 1.0e-8);
-    real(&mut bytes, 1.0e-8);
-    pointers(&mut bytes, &[1; 3]);
-    bytes.push(0);
-    pointer(&mut bytes, 1);
-    bytes.extend_from_slice(&[1, 0]);
-    pointer(&mut bytes, 3);
-    pointers(&mut bytes, &[1; 6]);
+    let mut bytes = body_partition(1, [1; 6]);
     node(&mut bytes, 13, 3);
     integer(&mut bytes, 0);
     pointers(&mut bytes, &[1, 2, 1, 4, 1, 1, 1, 1]);
@@ -625,22 +617,7 @@ fn intersection_ring_with(support: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
 }
 /// A wire shell with a line edge and a free vertex, in metres.
 pub(crate) fn wire_members_partition(broken_chain: bool) -> Vec<u8> {
-    let sphere = sphere_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&sphere)
-        .unwrap()
-        .unwrap();
-    let mut bytes = sphere[..records.nodes().next().unwrap().range().start].to_vec();
-    node(&mut bytes, 12, 2);
-    integer(&mut bytes, 0);
-    pointers(&mut bytes, &[1; 6]);
-    real(&mut bytes, 1.0e-8);
-    real(&mut bytes, 1.0e-8);
-    pointers(&mut bytes, &[1; 3]);
-    bytes.push(0);
-    pointer(&mut bytes, 1);
-    bytes.extend_from_slice(&[2, 0]);
-    pointer(&mut bytes, 3);
-    pointers(&mut bytes, &[1; 6]);
+    let mut bytes = body_partition(2, [1; 6]);
     node(&mut bytes, 13, 3);
     integer(&mut bytes, 0);
     pointers(&mut bytes, &[1, 2, 1, 1, 4, 10, 1, 1]);
@@ -721,11 +698,7 @@ pub(crate) fn edge_sp_partition(cylinder: bool, trimmed: bool) -> Vec<u8> {
 }
 
 pub(crate) fn spun_partition(arc: bool, profile: u16) -> Vec<u8> {
-    let sphere = sphere_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&sphere)
-        .unwrap()
-        .unwrap();
-    let mut bytes = sphere[..records.nodes().next().unwrap().range().start].to_vec();
+    let mut bytes = partition_header();
     node(&mut bytes, 68, 5);
     integer(&mut bytes, 0);
     pointers(&mut bytes, &[1, 2, 1, 1, 1]);

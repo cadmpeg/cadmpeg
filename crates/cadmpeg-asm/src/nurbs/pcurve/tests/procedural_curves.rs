@@ -2,9 +2,9 @@
 
 use crate::kernel_header::RefWidth;
 use crate::nurbs::pcurve::tests::curve_block;
+use crate::nurbs::pcurve::tests::f64_at;
 use crate::nurbs::pcurve::tests::push_f64;
 use crate::nurbs::pcurve::tests::push_ident;
-use crate::nurbs::pcurve::tests::push_int;
 use crate::nurbs::pcurve::tests::push_position;
 use crate::nurbs::pcurve::tests::push_string;
 use crate::nurbs::pcurve::tests::push_vector;
@@ -17,6 +17,7 @@ use crate::nurbs::proc_curve::vector_offset_patch_layout;
 use crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition;
 use crate::nurbs::toks::lex_test_span;
 use crate::nurbs::toks::SubtypeTable;
+use crate::test_support::carrier::put_int;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 
@@ -42,24 +43,10 @@ fn extrusion_layout_walks_modern_and_legacy_names_at_both_widths() {
                 .unwrap_or_else(|| panic!("extrusion layout {name} at width {int_width}"));
             let interval = layout
                 .parameter_interval
-                .map(|offset| f64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap()));
+                .map(|offset| f64_at(&bytes, offset));
             assert_eq!(interval, [-2.0, 3.0]);
-            assert_eq!(
-                f64::from_le_bytes(
-                    bytes[layout.direction..layout.direction + 8]
-                        .try_into()
-                        .unwrap()
-                ),
-                4.0
-            );
-            assert_eq!(
-                f64::from_le_bytes(
-                    bytes[layout.native_position..layout.native_position + 8]
-                        .try_into()
-                        .unwrap()
-                ),
-                7.0
-            );
+            assert_eq!(f64_at(&bytes, layout.direction), 4.0);
+            assert_eq!(f64_at(&bytes, layout.native_position), 7.0);
         }
     }
 }
@@ -105,7 +92,7 @@ fn revision_extrusion_bytes(
 ) -> Vec<u8> {
     let mut bytes = vec![0x0f];
     push_ident(&mut bytes, "cyl_spl_sur");
-    push_int(&mut bytes, 0x04, 21_601, int_width);
+    put_int(&mut bytes, int_width, 0x04, 21_601);
     push_ident(&mut bytes, "intcurve");
     bytes.push(if sense_reversed { 0x0a } else { 0x0b });
     bytes.push(0x0f);
@@ -133,11 +120,11 @@ fn revision_extrusion_bytes(
     }
     push_vector(&mut bytes, [0.0, 0.0, 1.0]);
     push_position(&mut bytes, [1.0, 2.0, 3.0]);
-    push_int(&mut bytes, 0x15, 0, int_width);
+    put_int(&mut bytes, int_width, 0x15, 0);
     bytes.extend_from_slice(&surface_block(int_width));
     push_f64(&mut bytes, 0.001);
     for _ in 0..6 {
-        push_int(&mut bytes, 0x04, 0, int_width);
+        put_int(&mut bytes, int_width, 0x04, 0);
     }
     bytes.push(0x0b);
     bytes.push(0x10);
@@ -224,7 +211,7 @@ fn helix_layout_walks_optional_range_flags_at_both_widths() {
         push_vector(&mut bytes, [93.0, 94.0, 95.0]);
         bytes.push(0x0f);
         push_ident(&mut bytes, "helix_int_cur");
-        push_int(&mut bytes, 0x04, 23_100, int_width);
+        put_int(&mut bytes, int_width, 0x04, 23_100);
         bytes.push(0x0b);
         push_f64(&mut bytes, -1.0);
         push_f64(&mut bytes, 2.0);
@@ -243,30 +230,11 @@ fn helix_layout_walks_optional_range_flags_at_both_widths() {
         .is_some());
         let layout = helix_patch_layout(&bytes, int_width)
             .unwrap_or_else(|| panic!("helix layout at width {int_width}"));
-        let range = layout
-            .angle_range
-            .map(|offset| f64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap()));
+        let range = layout.angle_range.map(|offset| f64_at(&bytes, offset));
         assert_eq!(range, [-1.0, 2.0]);
-        assert_eq!(
-            f64::from_le_bytes(
-                bytes[layout.frame_vectors[0]..layout.frame_vectors[0] + 8]
-                    .try_into()
-                    .unwrap()
-            ),
-            3.0
-        );
-        assert_eq!(
-            f64::from_le_bytes(
-                bytes[layout.apex_factor..layout.apex_factor + 8]
-                    .try_into()
-                    .unwrap()
-            ),
-            15.0
-        );
-        assert_eq!(
-            f64::from_le_bytes(bytes[layout.axis..layout.axis + 8].try_into().unwrap()),
-            16.0
-        );
+        assert_eq!(f64_at(&bytes, layout.frame_vectors[0]), 3.0);
+        assert_eq!(f64_at(&bytes, layout.apex_factor), 15.0);
+        assert_eq!(f64_at(&bytes, layout.axis), 16.0);
     }
 }
 
@@ -303,7 +271,7 @@ fn decodes_current_cacheless_helix_surface_at_both_widths() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         let mut bytes = vec![0x0f];
         push_ident(&mut bytes, "helix_spl_line");
-        push_int(&mut bytes, 0x04, 23_100, int_width);
+        put_int(&mut bytes, int_width, 0x04, 23_100);
         for value in [-0.5, 0.5, -2.0, 3.0, 0.0, std::f64::consts::TAU] {
             bytes.push(0x0a);
             push_f64(&mut bytes, value);
@@ -358,22 +326,17 @@ fn vector_offset_layout_ignores_outer_vectors_at_both_widths() {
         push_f64(&mut bytes, 5.0);
         push_vector(&mut bytes, [0.5, -1.0, 2.0]);
         push_string(&mut bytes, "source");
-        push_int(&mut bytes, 0x04, 7, int_width);
+        put_int(&mut bytes, int_width, 0x04, 7);
         push_string(&mut bytes, "offset");
-        push_int(&mut bytes, 0x04, 9, int_width);
+        put_int(&mut bytes, int_width, 0x04, 9);
         bytes.extend_from_slice(&curve_block(int_width));
         bytes.push(0x10);
 
         let layout = vector_offset_patch_layout(&bytes, int_width)
             .unwrap_or_else(|| panic!("vector-offset layout at width {int_width}"));
-        let range = layout
-            .parameter_range
-            .map(|offset| f64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap()));
+        let range = layout.parameter_range.map(|offset| f64_at(&bytes, offset));
         assert_eq!(range, [-2.0, 5.0]);
-        assert_eq!(
-            f64::from_le_bytes(bytes[layout.offset..layout.offset + 8].try_into().unwrap()),
-            0.5
-        );
+        assert_eq!(f64_at(&bytes, layout.offset), 0.5);
     }
 }
 
@@ -392,9 +355,7 @@ fn subset_layout_ignores_outer_curve_cache_at_both_widths() {
 
         let layout = subset_patch_layout(&bytes, int_width)
             .unwrap_or_else(|| panic!("subset layout at width {int_width}"));
-        let range = layout
-            .parameter_range
-            .map(|offset| f64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap()));
+        let range = layout.parameter_range.map(|offset| f64_at(&bytes, offset));
         assert_eq!(range, [-1.5, 3.5]);
     }
 }
@@ -404,15 +365,15 @@ fn compound_layout_requires_framed_subtype_at_both_widths() {
     for int_width in [RefWidth::Four, RefWidth::Eight] {
         let mut bytes = Vec::new();
         push_string(&mut bytes, "comp_int_cur");
-        push_int(&mut bytes, 0x04, 1, int_width);
+        put_int(&mut bytes, int_width, 0x04, 1);
         push_f64(&mut bytes, 99.0);
         bytes.push(0x0f);
         push_ident(&mut bytes, "comp_int_cur");
-        push_int(&mut bytes, 0x04, 3, int_width);
+        put_int(&mut bytes, int_width, 0x04, 3);
         for value in [0.0, 0.5, 1.0] {
             push_f64(&mut bytes, value);
         }
-        push_int(&mut bytes, 0x04, 2, int_width);
+        put_int(&mut bytes, int_width, 0x04, 2);
         for value in [-2.0, 4.0] {
             push_f64(&mut bytes, value);
         }
@@ -426,12 +387,12 @@ fn compound_layout_requires_framed_subtype_at_both_widths() {
         let parameters = layout
             .parameters
             .iter()
-            .map(|offset| f64::from_le_bytes(bytes[*offset..*offset + 8].try_into().unwrap()))
+            .map(|offset| f64_at(&bytes, *offset))
             .collect::<Vec<_>>();
         let component_parameters = layout
             .component_parameters
             .iter()
-            .map(|offset| f64::from_le_bytes(bytes[*offset..*offset + 8].try_into().unwrap()))
+            .map(|offset| f64_at(&bytes, *offset))
             .collect::<Vec<_>>();
         assert_eq!(parameters, [0.0, 0.5, 1.0]);
         assert_eq!(component_parameters, [-2.0, 4.0]);

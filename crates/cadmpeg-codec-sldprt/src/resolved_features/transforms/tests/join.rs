@@ -15,6 +15,7 @@ use crate::resolved_features::relation_loci::typed_relation_definition;
 use crate::resolved_features::relation_loci::unique_linked_endpoint_locus;
 use crate::resolved_features::transforms::{marker_entities, MarkerEntityFilter};
 use crate::resolved_features::typed_relations::typed_marker_relation_definition;
+use crate::test_support::design::point_entity;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
@@ -982,13 +983,10 @@ fn symmetry_invariant_marker_identifies_profile_entity() {
         .unwrap(),
     );
     let points = [-10.0, 10.0].map(|u| {
-        SketchEntity::new(
-            SketchEntityId::mint(format!("synthetic:test:id#point-{u}")).unwrap(),
-            sketch.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Point {
-                position: Point2::new(u, 0.0),
-            })
-            .unwrap(),
+        point_entity(
+            format!("synthetic:test:id#point-{u}"),
+            &sketch,
+            Point2::new(u, 0.0),
         )
         .with_construction(true)
     });

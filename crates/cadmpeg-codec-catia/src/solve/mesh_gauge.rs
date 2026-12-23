@@ -1,5 +1,6 @@
 //! Evidence-preserving gauge quotient for standard mesh candidates.
 
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::members::NonEmptyMembers;
 
 use cadmpeg_core::decode::u64_from_index;
@@ -201,28 +202,6 @@ fn mapped_normalized_endpoint_options(
     Some(normalized_endpoint_options(&mapped))
 }
 
-fn coordinate_find(parent: &mut [usize], node: usize) -> usize {
-    let mut root = node;
-    while parent[root] != root {
-        root = parent[root];
-    }
-    let mut current = node;
-    while parent[current] != root {
-        let next = parent[current];
-        parent[current] = root;
-        current = next;
-    }
-    root
-}
-
-fn coordinate_union(parent: &mut [usize], left: usize, right: usize) {
-    let left = coordinate_find(parent, left);
-    let right = coordinate_find(parent, right);
-    if left != right {
-        parent[right] = left;
-    }
-}
-
 /// List every order of `points`. The caller admits only classes whose
 /// factorial fits [`MAX_COORDINATE_GAUGE_PERMUTATIONS`], which bounds the depth.
 fn enumerate_coordinate_permutations(
@@ -353,7 +332,7 @@ pub(super) fn build_mesh_coordinate_gauge(
                 };
                 *active_point = true;
                 if let Some(anchor) = first {
-                    coordinate_union(&mut parent, anchor, point);
+                    disjoint_set::union(&mut parent, anchor, point);
                 } else {
                     first = Some(point);
                 }
@@ -364,7 +343,7 @@ pub(super) fn build_mesh_coordinate_gauge(
         let mut components = BTreeMap::<usize, Vec<usize>>::new();
         for point in 0..point_count {
             if active.get(point).copied().unwrap_or(false) {
-                let root = coordinate_find(&mut parent, point);
+                let root = disjoint_set::root(&mut parent, point);
                 components.entry(root).or_default().push(point);
             }
         }
@@ -1155,6 +1134,63 @@ pub(crate) fn mesh_candidates_equivalent(
     Ok(left == right)
 }
 
+/// Two one-handle lines, each a closed row.
+#[cfg(test)]
+fn paired_line_edge_rows() -> [EdgeRow; 2] {
+    [10, 11].map(|handle| {
+        assert!(EdgeRow::new(1, vec![handle], EdgeBoundaryLayout::CompleteBoundaryRun).is_none());
+        EdgeRow::new(
+            1,
+            vec![handle, handle],
+            EdgeBoundaryLayout::CompleteBoundaryRun,
+        )
+        .expect("admitted edge row")
+    })
+}
+
+/// The `(edge pairs, assigned pairs)` of a relation state over two lines.
+#[cfg(test)]
+type LinePairState = (Vec<(usize, [usize; 2])>, [Option<[usize; 2]>; 2]);
+
+/// Puts two parallel lines, each with `candidates`, under a coordinate gauge of
+/// the identity and `permutation`, and requires both relation `states` to
+/// canonicalize alike.
+#[cfg(test)]
+#[track_caller]
+fn assert_line_pair_states_collapse(
+    candidates: [[usize; 2]; 2],
+    permutation: Vec<usize>,
+    states: [LinePairState; 2],
+) {
+    catia_test_context!(ctx);
+    let edge_rows = paired_line_edge_rows();
+    let edge_candidates = vec![candidates.to_vec(); 2];
+    let coordinate_gauge = MeshCoordinateGauge {
+        components: vec![vec![vec![0, 1, 2, 3], permutation]],
+    };
+    let gauge = MeshCandidateGauge {
+        edge_rows: &edge_rows,
+        edge_faces: &[[0, 1], [0, 1]],
+        edge_geometry: &[MeshEdgeGeometry::Line, MeshEdgeGeometry::Line],
+        edge_candidates: &edge_candidates,
+        edge_identity_evidence: &[true, true],
+        coordinate_gauge: Some(&coordinate_gauge),
+    };
+    let [left, right] = states.map(|(edge_pairs, assigned)| {
+        let domains = vec![vec![MeshEndpointRelationChoice {
+            id: 0,
+            selection: MeshEndpointRelationSelection::Enumerated {
+                assignments: vec![0],
+                edge_pairs,
+            },
+        }]];
+        canonicalize_endpoint_relation_state(&ctx, &domains, &assigned, gauge)
+            .expect("canonicalize endpoint relation state")
+            .expect("coordinate gauge state")
+    });
+    assert_eq!(left, right);
+}
+
 #[test]
 fn endpoint_pair_gauge_canonicalization_snapshots_row_values() {
     let edge_rows = [
@@ -1195,18 +1231,7 @@ fn endpoint_pair_gauge_canonicalization_snapshots_row_values() {
 #[test]
 fn mesh_candidate_comparison_collapses_coordinate_row_gauge() {
     catia_test_context!(ctx);
-    let edge_rows = vec![
-        {
-            assert!(EdgeRow::new(1, vec![10], EdgeBoundaryLayout::CompleteBoundaryRun).is_none());
-            EdgeRow::new(1, vec![10, 10], EdgeBoundaryLayout::CompleteBoundaryRun)
-                .expect("admitted edge row")
-        },
-        {
-            assert!(EdgeRow::new(1, vec![11], EdgeBoundaryLayout::CompleteBoundaryRun).is_none());
-            EdgeRow::new(1, vec![11, 11], EdgeBoundaryLayout::CompleteBoundaryRun)
-                .expect("admitted edge row")
-        },
-    ];
+    let edge_rows = paired_line_edge_rows().to_vec();
     let edge_faces = vec![[0, 1], [0, 1]];
     let edge_geometry = vec![MeshEdgeGeometry::Line, MeshEdgeGeometry::Line];
     let edge_candidates = vec![vec![[0, 1], [2, 3]], vec![[0, 1], [2, 3]]];
@@ -1700,109 +1725,24 @@ fn relation_row_signature(
 
 #[test]
 fn relation_state_memo_collapses_coordinate_gauge() {
-    catia_test_context!(ctx);
-    let edge_rows = [
-        {
-            assert!(EdgeRow::new(1, vec![10], EdgeBoundaryLayout::CompleteBoundaryRun).is_none());
-            EdgeRow::new(1, vec![10, 10], EdgeBoundaryLayout::CompleteBoundaryRun)
-                .expect("admitted edge row")
-        },
-        {
-            assert!(EdgeRow::new(1, vec![11], EdgeBoundaryLayout::CompleteBoundaryRun).is_none());
-            EdgeRow::new(1, vec![11, 11], EdgeBoundaryLayout::CompleteBoundaryRun)
-                .expect("admitted edge row")
-        },
-    ];
-    let edge_faces = [[0, 1], [0, 1]];
-    let edge_geometry = [MeshEdgeGeometry::Line, MeshEdgeGeometry::Line];
-    let edge_candidates = vec![vec![[0, 1], [2, 3]], vec![[0, 1], [2, 3]]];
-    let edge_identity_evidence = [true, true];
-    let coordinate_gauge = MeshCoordinateGauge {
-        components: vec![vec![vec![0, 1, 2, 3], vec![2, 3, 0, 1]]],
-    };
-    let gauge = MeshCandidateGauge {
-        edge_rows: &edge_rows,
-        edge_faces: &edge_faces,
-        edge_geometry: &edge_geometry,
-        edge_candidates: &edge_candidates,
-        edge_identity_evidence: &edge_identity_evidence,
-        coordinate_gauge: Some(&coordinate_gauge),
-    };
-    let state = |swapped: bool| {
-        let pairs = if swapped {
-            [[2, 3], [0, 1]]
-        } else {
-            [[0, 1], [2, 3]]
-        };
-        let domains = vec![vec![MeshEndpointRelationChoice {
-            id: 0,
-            selection: MeshEndpointRelationSelection::Enumerated {
-                assignments: vec![0],
-                edge_pairs: pairs.into_iter().enumerate().collect(),
-            },
-        }]];
-        canonicalize_endpoint_relation_state(
-            &ctx,
-            &domains,
-            &pairs.into_iter().map(Some).collect::<Vec<_>>(),
-            gauge,
-        )
-        .expect("canonicalize endpoint relation state")
-        .expect("coordinate gauge state")
-    };
-
-    assert_eq!(state(false), state(true));
+    let state = |pairs: [[usize; 2]; 2]| (pairs.into_iter().enumerate().collect(), pairs.map(Some));
+    assert_line_pair_states_collapse(
+        [[0, 1], [2, 3]],
+        vec![2, 3, 0, 1],
+        [state([[0, 1], [2, 3]]), state([[2, 3], [0, 1]])],
+    );
 }
 
 #[test]
 fn relation_state_memo_uses_coordinate_gauge_domain_alternatives() {
-    catia_test_context!(ctx);
-    let edge_rows = [
-        {
-            assert!(EdgeRow::new(1, vec![10], EdgeBoundaryLayout::CompleteBoundaryRun).is_none());
-            EdgeRow::new(1, vec![10, 10], EdgeBoundaryLayout::CompleteBoundaryRun)
-                .expect("admitted edge row")
-        },
-        {
-            assert!(EdgeRow::new(1, vec![11], EdgeBoundaryLayout::CompleteBoundaryRun).is_none());
-            EdgeRow::new(1, vec![11, 11], EdgeBoundaryLayout::CompleteBoundaryRun)
-                .expect("admitted edge row")
-        },
-    ];
-    let edge_faces = [[0, 1], [0, 1]];
-    let edge_geometry = [MeshEdgeGeometry::Line, MeshEdgeGeometry::Line];
-    let edge_candidates = vec![vec![[0, 3], [1, 2]], vec![[0, 3], [1, 2]]];
-    let edge_identity_evidence = [true, true];
-    let coordinate_gauge = MeshCoordinateGauge {
-        components: vec![vec![vec![0, 1, 2, 3], vec![1, 0, 3, 2]]],
-    };
-    let gauge = MeshCandidateGauge {
-        edge_rows: &edge_rows,
-        edge_faces: &edge_faces,
-        edge_geometry: &edge_geometry,
-        edge_candidates: &edge_candidates,
-        edge_identity_evidence: &edge_identity_evidence,
-        coordinate_gauge: Some(&coordinate_gauge),
-    };
-    let state = |swapped: bool| {
-        let pairs = if swapped {
-            vec![(0, [1, 2]), (1, [0, 3])]
-        } else {
-            vec![(0, [0, 3]), (1, [1, 2])]
-        };
-        let domains = vec![vec![MeshEndpointRelationChoice {
-            id: 0,
-            selection: MeshEndpointRelationSelection::Enumerated {
-                assignments: vec![0],
-                edge_pairs: pairs,
-            },
-        }]];
-        canonicalize_endpoint_relation_state(&ctx, &domains, &[None, None], gauge)
-            .expect("canonicalize endpoint relation state")
-            .expect("coordinate gauge state")
-    };
-
-    assert_eq!(state(false), state(true));
+    assert_line_pair_states_collapse(
+        [[0, 3], [1, 2]],
+        vec![1, 0, 3, 2],
+        [
+            (vec![(0, [0, 3]), (1, [1, 2])], [None, None]),
+            (vec![(0, [1, 2]), (1, [0, 3])], [None, None]),
+        ],
+    );
 }
 
 #[test]

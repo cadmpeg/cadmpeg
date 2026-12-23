@@ -1,8 +1,6 @@
 use super::further_children;
-use crate::carchive::reader::Reader;
 use crate::test_support::carchive::declaration;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use std::collections::HashMap;
+use crate::test_support::carchive::read_with;
 
 /// A fold's feature transform (its declaration and eight zero bytes), then `next`.
 fn transform_then(next: &[u8]) -> Vec<u8> {
@@ -13,13 +11,11 @@ fn transform_then(next: &[u8]) -> Vec<u8> {
 }
 
 fn read(bytes: &[u8]) -> (bool, usize, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(19000));
-    let mut kids = Vec::new();
-    let ends = further_children(&mut reader, &mut kids).expect("the children read");
-    (ends, kids.len(), reader.p)
+    read_with(bytes, Some(19000), |reader| {
+        let mut kids = Vec::new();
+        let ends = further_children(reader, &mut kids).expect("the children read");
+        (ends, kids.len(), reader.p)
+    })
 }
 
 #[test]
