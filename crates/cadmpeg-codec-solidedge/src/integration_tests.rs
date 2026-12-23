@@ -6,6 +6,7 @@ mod reference_planes;
 mod standalone_profiles;
 
 mod edges;
+mod embedded_documents;
 
 mod body_targets;
 mod family_assemblies;

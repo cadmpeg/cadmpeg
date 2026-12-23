@@ -164,6 +164,8 @@ const ROLE_DEFINITION: &[u8] = b"MONIKER/BODY_ID_ATTRIB";
 const ROLE_DESIGN: u32 = 86;
 /// The role number of a construction body.
 const ROLE_CONSTRUCTION: u32 = 96;
+/// The role number of a copy of an occurrence body.
+const ROLE_OCCURRENCE_COPY: u32 = 94;
 
 /// The number of a role string, `SE <build> Type<number>`.
 fn role_number(text: &[u8]) -> Option<u32> {
@@ -757,10 +759,13 @@ pub(crate) fn project(
         if let Some(number) =
             role.filter(|number| *number != ROLE_DESIGN && *number != ROLE_CONSTRUCTION)
         {
-            losses.push(
-                SolidEdgeLossCode::BodyRoleAssumed
-                    .note(format!("body role {number} is read as design geometry")),
-            );
+            losses.push(SolidEdgeLossCode::BodyRoleAssumed.note(
+                if number == ROLE_OCCURRENCE_COPY {
+                    format!("body role {number} is read as a copy of an occurrence body")
+                } else {
+                    format!("body role {number} is read as design geometry")
+                },
+            ));
         }
         if role == Some(ROLE_CONSTRUCTION) {
             losses.push(SolidEdgeLossCode::BodyConstruction.note(format!(

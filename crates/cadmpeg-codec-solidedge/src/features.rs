@@ -1174,7 +1174,16 @@ pub(crate) fn state_current_bodies(ir: &mut CadIr) {
         return;
     };
     let bodies = root.bodies.clone();
+    let instance_bodies: Vec<_> = root
+        .instance_bodies
+        .iter()
+        .flat_map(|instance| instance.bodies.iter().cloned())
+        .collect();
     for scope in &mut ir.design.scopes {
+        // No listed feature of the assembly produces an instance body.
+        if scope.definition == root.id {
+            scope.unproduced.extend(instance_bodies.iter().cloned());
+        }
         for current in &mut scope.current {
             current.bodies.clone_from(&bodies);
         }
