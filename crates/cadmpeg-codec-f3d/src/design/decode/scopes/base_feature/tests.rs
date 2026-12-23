@@ -780,7 +780,7 @@ fn a_paste_owned_scope_keeps_its_bodies_when_its_guid_pairs_do_not_read() {
         cut_tail.extend(owner_paired_header());
         assert_eq!(
             owned_construction(PASTE_OBJECT, &cut_tail, &trailer, &source_nodes()).1,
-            [],
+            [F3dLossCode::FeaturePasteSourcesUnresolved.kind()],
             "{trailer:?}"
         );
     }

@@ -1274,6 +1274,18 @@ sha256 = "6920486095a467cc29763829efccc8f75962e83f1f0dbb42c2c5b242d8799637"
 notes = "CC0 Fusion API save. One Copy/Paste Bodies of three boxes of one component into a new component."
 
 [[file]]
+filename = "f3d/cut_paste_body_into_component.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "eac5ba3cb11c25530b46c7edfbc22b39df1d834578a38f2e300c7b80f6e6c41a"
+notes = "CC0 Fusion API save. One Cut/Paste Bodies moves a 20 x 20 x 10 mm box of the root into a component whose occurrence is at y = +40 mm."
+
+[[file]]
 filename = "f3d/reverse_normal_revolve.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

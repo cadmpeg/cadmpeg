@@ -18,6 +18,7 @@ use std::collections::HashMap;
 
 use super::shared_frames::marked_record_reference;
 
+mod moved_bodies;
 mod owned_body_runs;
 
 fn marked_u64_reference(bytes: &[u8], marker_offset: usize, marker_value: u8) -> Option<u64> {
@@ -872,6 +873,9 @@ pub(super) struct TimelineBodyOwner {
     /// For a paste object that keeps its sources, the offset of the byte
     /// after its null removal key and the end of its frame.
     after_key: Option<(usize, usize)>,
+    /// For a paired paste object that does not keep its sources, the offset
+    /// of the byte after its owned-scope reference and the end of its frame.
+    moves: Option<(usize, usize)>,
 }
 
 impl TimelineBodyOwner {
@@ -1024,6 +1028,9 @@ fn parse_timeline_body_owner(
             pastes,
             keeps_sources: after_key.is_some(),
             after_key,
+            moves: end
+                .filter(|_| pastes && after_key.is_none())
+                .map(|end| (cursor, end)),
         },
     ))
 }
@@ -1149,10 +1156,14 @@ pub(super) fn timeline_owned_base_feature(
                 .join(", "),
             owner.record
         )));
-        if let DesignBaseFeatureConstruction::TimelineOwnedBodies { copy_sources, .. } =
-            &mut construction
+        if let DesignBaseFeatureConstruction::TimelineOwnedBodies {
+            copy_sources,
+            moved_bodies,
+            ..
+        } = &mut construction
         {
             copy_sources.clear();
+            moved_bodies.clear();
         }
         if !owner.pastes {
             losses.extend(source_losses);
@@ -1227,6 +1238,18 @@ pub(super) fn exact_timeline_owned_base_feature(
     } else {
         Vec::new()
     };
+    let moved = match owner.moves {
+        None => Vec::new(),
+        Some(span) => {
+            moved_bodies::read(stream.window(), owner, span).unwrap_or_else(|| {
+                source_losses.push(F3dLossCode::FeaturePasteSourcesUnresolved.note(format!(
+                    "{} moves its bodies out of their component; the source bodies and the placement of timeline object {} are unreadable.",
+                    scope.id, owner.record
+                )));
+                Vec::new()
+            })
+        }
+    };
     Ok(Some((
         DesignBaseFeatureConstruction::TimelineOwnedBodies {
             parameter_bodies,
@@ -1237,6 +1260,7 @@ pub(super) fn exact_timeline_owned_base_feature(
             owner_timeline_name: owner.after_key.and_then(|(at, frame_end)| {
                 paste_owner_timeline_name(stream.window(), at, frame_end)
             }),
+            moved_bodies: moved,
         },
         source_losses,
     )))

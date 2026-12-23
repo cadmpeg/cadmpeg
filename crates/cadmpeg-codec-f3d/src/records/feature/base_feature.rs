@@ -5,6 +5,7 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 
 use crate::layout::base_feature_local_reference_field as local_field;
 use crate::records::serde_column::SliceColumn;
+use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::records::{identity::Located, mesh::DesignRelaxedGuidText};
 use serde::{Deserialize, Serialize};
 
@@ -177,6 +178,9 @@ pub(crate) enum DesignBaseFeatureConstruction {
         /// Kind and family-local ordinal that the owning paste object stores,
         /// which name its timeline item.
         owner_timeline_name: Option<DesignTimelineName>,
+        /// The bodies that the owning paste object takes out of their
+        /// component.
+        moved_bodies: Vec<DesignMovedBody>,
     },
     /// Counted body, repeated body-suffix, metadata, and result runs without a
     /// passive-reference run.
@@ -214,6 +218,28 @@ cadmpeg_core::named_optional_field!(
     deserialize_owner_timeline_name,
     DesignTimelineName,
     "owner_timeline_name"
+);
+
+/// A body that a paste object takes out of its component.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignMovedBody {
+    /// Design entity suffix of the source body.
+    pub(crate) source: Located<u64>,
+    /// The map from the frame of the source component to the frame of the
+    /// target component, in centimetres; `None` for the stored identity flag.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_moved_transform"
+    )]
+    pub(crate) transform: Option<Located<SketchPlacementMatrix>>,
+}
+
+cadmpeg_core::named_optional_field!(
+    deserialize_moved_transform,
+    Located<SketchPlacementMatrix>,
+    "transform"
 );
 
 /// Source body of one pasted copy, joined through its browser-node GUID.
@@ -308,6 +334,7 @@ impl Clone for DesignBaseFeatureConstruction {
                 owner_reference_offset,
                 copy_sources,
                 owner_timeline_name,
+                moved_bodies,
             } => Self::TimelineOwnedBodies {
                 parameter_bodies: parameter_bodies.clone(),
                 bodies: bodies.clone(),
@@ -315,6 +342,7 @@ impl Clone for DesignBaseFeatureConstruction {
                 owner_reference_offset: *owner_reference_offset,
                 copy_sources: copy_sources.clone(),
                 owner_timeline_name: owner_timeline_name.clone(),
+                moved_bodies: moved_bodies.clone(),
             },
             Self::SuffixResultBodies {
                 bodies,
@@ -455,6 +483,8 @@ impl Serialize for DesignBaseFeatureConstruction {
                 copy_source_node_guid_offsets: SliceColumn<'a, DesignPasteSource, u64>,
                 #[serde(skip_serializing_if = "Option::is_none")]
                 owner_timeline_name: Option<&'a DesignTimelineName>,
+                #[serde(skip_serializing_if = "<[DesignMovedBody]>::is_empty")]
+                moved_bodies: &'a [DesignMovedBody],
             },
             SuffixResultBodies {
                 body_entity_suffixes: SliceColumn<'a, DesignBaseFeatureEntry<u64>, u64>,
@@ -623,6 +653,7 @@ impl Serialize for DesignBaseFeatureConstruction {
                 owner_reference_offset,
                 copy_sources,
                 owner_timeline_name,
+                moved_bodies,
             } => BorrowedWire::TimelineOwnedBodies {
                 parameter_body_records: SliceColumn::new(parameter_bodies, |row| row.value),
                 parameter_body_record_offsets: SliceColumn::new(parameter_bodies, |row| row.offset),
@@ -639,6 +670,7 @@ impl Serialize for DesignBaseFeatureConstruction {
                     row.node_guid_offset
                 }),
                 owner_timeline_name: owner_timeline_name.as_ref(),
+                moved_bodies,
             },
             Self::SuffixResultBodies {
                 bodies,
@@ -885,6 +917,10 @@ enum DesignBaseFeatureConstructionWire {
             deserialize_with = "deserialize_owner_timeline_name"
         )]
         owner_timeline_name: Option<DesignTimelineName>,
+        /// The bodies that the owning paste object takes out of their
+        /// component.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        moved_bodies: Vec<DesignMovedBody>,
     },
     /// Counted body, repeated body-suffix, metadata, and result runs without a
     /// passive-reference run.
@@ -1229,7 +1265,17 @@ impl TryFrom<DesignBaseFeatureConstructionWire> for DesignBaseFeatureConstructio
                 copy_source_entity_suffixes,
                 copy_source_node_guid_offsets,
                 owner_timeline_name,
+                moved_bodies,
             } => {
+                if !(moved_bodies.is_empty()
+                    || copy_source_entity_suffixes.is_empty()
+                        && moved_bodies.len() == body_entity_suffixes.len())
+                {
+                    return Err(
+                        "moved_bodies must be empty or one for each body of a scope without copy sources"
+                            .into(),
+                    );
+                }
                 if parameter_body_records.len() != body_entity_suffixes.len() {
                     return Err(
                         "parameter_body_records and body_entity_suffixes must be parallel".into(),
@@ -1267,6 +1313,7 @@ impl TryFrom<DesignBaseFeatureConstructionWire> for DesignBaseFeatureConstructio
                     owner_reference_offset,
                     copy_sources,
                     owner_timeline_name,
+                    moved_bodies,
                 }
             }
             DesignBaseFeatureConstructionWire::SuffixResultBodies {
@@ -1515,6 +1562,7 @@ impl From<DesignBaseFeatureConstruction> for DesignBaseFeatureConstructionWire {
                 owner_reference_offset,
                 copy_sources,
                 owner_timeline_name,
+                moved_bodies,
             } => Self::TimelineOwnedBodies {
                 parameter_body_records: parameter_bodies.iter().map(|row| row.value).collect(),
                 parameter_body_record_offsets: parameter_bodies
@@ -1539,6 +1587,7 @@ impl From<DesignBaseFeatureConstruction> for DesignBaseFeatureConstructionWire {
                     .map(|row| row.node_guid_offset)
                     .collect(),
                 owner_timeline_name,
+                moved_bodies,
             },
             DesignBaseFeatureConstruction::SuffixResultBodies {
                 bodies,
@@ -1592,6 +1641,14 @@ impl DesignBaseFeatureConstruction {
             _ => &[],
         };
         sources.iter().map(|source| source.entity_suffix)
+    }
+
+    /// The bodies that the owning paste object takes out of their component.
+    pub(crate) fn moved_bodies(&self) -> &[DesignMovedBody] {
+        match self {
+            Self::TimelineOwnedBodies { moved_bodies, .. } => moved_bodies,
+            _ => &[],
+        }
     }
 
     /// Byte offset of a marked null reference flag that stores `1`.
