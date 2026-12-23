@@ -179,7 +179,8 @@ after the feature, this reading charges `history.symmetric-depth-assumed`
 once per feature (ONSHAPE-044). For `operationType` NEW, exactly two stored planes parallel
 to the sketch plane are the caps: a separation equal to `depth` removes the
 assumption loss and another separation causes a named refusal. Other
-operations keep the loss, because the planes can belong to the input body. Active
+operations keep the loss, because the planes can belong to the input body. A
+surface extrude has no caps and keeps the loss for each operation. Active
 `hasSecondDirection` and `hasOffset` cause named refusals. Direction flags
 are read and accounted for; they have no effect on the symmetric span.
 

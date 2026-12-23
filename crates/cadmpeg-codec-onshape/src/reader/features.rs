@@ -48,6 +48,39 @@ pub(super) fn check_symmetric_bound(feature: &Value) -> Reading<()> {
     Ok(())
 }
 
+fn symmetric_depth_assumed(feature: &Value, report: &mut Report) -> Reading<()> {
+    report.push_coded(
+        text(feature, "name")?,
+        crate::loss::OnshapeLossCode::SymmetricDepthAssumed,
+        "legacy SYMMETRIC depth is assumed to be the total distance between caps, half on each side of the sketch plane",
+    );
+    Ok(())
+}
+
+/// The profile of a solid or thin extrude, or none where it is a body face.
+fn extrude_profile(
+    feature: &Value,
+    thin: bool,
+    ordinal: usize,
+    inputs: &topology::Inputs<'_>,
+) -> Reading<Option<Profile>> {
+    if !thin && value(feature, "bodyType") != Some("SOLID") {
+        return Err("non-solid extrudes are not supported yet".into());
+    }
+    if !thin && body_face_profile(feature, "entities")? {
+        face_profile(feature, ordinal, inputs)?;
+        return Ok(None);
+    }
+    if !thin {
+        return profile(feature, "entities", inputs).map(Some);
+    }
+    let wall = profile(feature, "wallShape", inputs)?;
+    Ok(Some(Profile::Entities(super::thin::profile(
+        wall,
+        &inputs.sketches.borrow(),
+    )?)))
+}
+
 pub(super) fn symmetric_extrude(feature: &Value) -> Reading<bool> {
     let flag = enabled(feature, "symmetric")?;
     Ok(value(feature, "endBound") == Some("SYMMETRIC") || flag)
@@ -1308,29 +1341,13 @@ pub(super) fn map(
         }
         "extrude" => {
             let thin = value(feature, "bodyType") == Some("THIN");
-            if !matches!(value(feature, "bodyType"), Some("SOLID" | "THIN")) {
-                return Err("non-solid extrudes are not supported yet".into());
-            }
-            let face_profile = !thin && body_face_profile(feature, "entities")?;
-            let profile = if face_profile {
-                self::face_profile(feature, ordinal, inputs)?;
-                None
-            } else {
-                Some(profile(
-                    feature,
-                    if thin { "wallShape" } else { "entities" },
-                    inputs,
-                )?)
-            };
-            let profile = if thin {
-                Some(Profile::Entities(super::thin::profile(
-                    profile.ok_or("thin profile is missing")?,
-                    &inputs.sketches.borrow(),
-                )?))
-            } else {
-                profile
-            };
+            let profile = extrude_profile(feature, thin, ordinal, inputs);
             check_symmetric_bound(feature)?;
+            if profile.is_err() && value(feature, "endBound") == Some("SYMMETRIC") {
+                // The design layer can still state this extrude.
+                symmetric_depth_assumed(feature, report)?;
+            }
+            let profile = profile?;
             if value(feature, "endBound") == Some("SYMMETRIC") {
                 let normal = profile.as_ref().and_then(|profile| {
                     let id = match profile {
@@ -1347,8 +1364,7 @@ pub(super) fn map(
                         length(feature, "depth", history)?,
                     )?;
                 if !confirmed {
-                    report.push_coded(text(feature, "name")?, crate::loss::OnshapeLossCode::SymmetricDepthAssumed,
-                        "legacy SYMMETRIC depth is assumed to be the total distance between caps, half on each side of the sketch plane");
+                    symmetric_depth_assumed(feature, report)?;
                 }
             }
             if enabled(feature, "symmetric")?

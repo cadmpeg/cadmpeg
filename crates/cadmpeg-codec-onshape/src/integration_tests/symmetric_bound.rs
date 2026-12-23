@@ -51,6 +51,40 @@ fn symmetric_bound_assumes_total_depth_without_caps() {
 }
 
 #[test]
+fn a_symmetric_surface_extrude_states_the_assumed_depth_once() {
+    let bytes = changed(|response| {
+        let parameters = response["features"][1]["parameters"]
+            .as_array_mut()
+            .unwrap();
+        parameters.retain(|row| row["parameterId"] != "bodyType");
+        for row in parameters.iter_mut() {
+            if row["parameterId"] == "entities" {
+                row["parameterId"] = json!("surfaceEntities");
+            } else if row["parameterId"] == "endBound" {
+                row["value"] = json!("SYMMETRIC");
+            }
+        }
+        parameters.push(json!({"parameterId":"bodyType","value":"SURFACE"}));
+        parameters.push(json!({"parameterId":"surfaceOperationType","value":"NEW"}));
+    });
+    let result = review::decode(&bytes);
+    let operation = review::design_operation(result.ir(), "raised-plate");
+    assert_eq!(operation["kind"], "extrude");
+    assert_eq!(operation["value"]["span"]["kind"], "symmetric");
+    assert_eq!(operation["value"]["span"]["measure"], "total");
+    assert_eq!(
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.message.contains("legacy SYMMETRIC depth is assumed"))
+            .count(),
+        1
+    );
+    review::validate(result);
+}
+
+#[test]
 fn blind_symmetric_bound_keeps_the_total_length_measure() {
     let bytes = changed(|response| {
         response["features"][1]["parameters"]
