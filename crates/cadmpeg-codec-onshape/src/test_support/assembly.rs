@@ -2,6 +2,7 @@
 //! Synthetic evaluated assembly definitions.
 
 use super::step;
+use super::{read_bytes, Report};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::construction::{ConstructionInput, InputReference, PostStep};
@@ -12,6 +13,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use serde_json::Value;
 use std::io::{Cursor, Read, Write};
+use std::path::Path;
 
 /// The `Joint` features of `ir`, in timeline order.
 pub(crate) fn joint_features(ir: &CadIr) -> Vec<&Feature> {
@@ -180,4 +182,42 @@ pub(crate) fn nested() -> Value {
     ]);
     definition["subAssemblies"] = json!([{"documentId":"document","elementId":"nested","configuration":"default","instances":[part("first"),part("second")],"features":[mate("nestedMate","REVOLUTE")]}]);
     definition
+}
+
+/// Reads a bundle and asserts that neutral validation reports no error.
+pub(crate) fn decode(bytes: &[u8]) -> (crate::reader::Model, Report) {
+    let mut report = Report::default();
+    let model = read_bytes(Path::new("synthetic.onshape-bundle"), bytes, &mut report).unwrap();
+    let validation = cadmpeg_ir::validate::validate_neutral(&model.ir).unwrap();
+    assert!(
+        !validation
+            .findings
+            .iter()
+            .any(|finding| finding.severity == cadmpeg_ir::report::Severity::Error),
+        "{:?}",
+        validation.findings
+    );
+    (model, report)
+}
+
+/// [`decode`] of the [`bundle`] around `definition`.
+pub(crate) fn read(definition: Value) -> (crate::reader::Model, Report) {
+    decode(&bundle(definition))
+}
+
+/// A STEP backend that names the two decoded bodies `left` and `right`.
+pub(crate) fn names_from_step<'a>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'a>,
+    view: cadmpeg_core::decode::View<'a>,
+) -> Result<cadmpeg_ir::codec::Decoded, cadmpeg_core::CodecError> {
+    use cadmpeg_ir::codec::CodecBackend;
+    let mut decoded = cadmpeg_codec_step::StepCodec::default().decode_impl(
+        ctx,
+        cadmpeg_ir::codec::Codec::native_token(&cadmpeg_codec_step::StepCodec::default()),
+        view,
+    )?;
+    for (body, name) in decoded.ir.geometry.bodies.iter_mut().zip(["left", "right"]) {
+        body.name = Some(name.into());
+    }
+    Ok(decoded)
 }

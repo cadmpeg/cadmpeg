@@ -2,9 +2,10 @@
 //! Fixture builders shared by the CLI test groups.
 
 use std::fs;
-#[cfg(feature = "fcstd")]
 use std::io::Write;
 
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::examples::unit_cube;
 
 /// The path of a committed corpus file, from its path below `corpus/`.
@@ -20,6 +21,43 @@ pub(crate) fn corpus(relative: &str) -> std::path::PathBuf {
         .join(relative)
 }
 
+/// Writes the unit cube to `name` under `dir`.
+pub(crate) fn cube_fixture(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    fixture(
+        dir,
+        name,
+        &unit_cube().expect("unit cube fixture is admitted"),
+    )
+}
+
+/// A unit cube whose first face names a surface that the document lacks.
+pub(crate) fn invalid_cube() -> cadmpeg_ir::CadIr {
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    ir.geometry.faces[0].surface = cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#missing")
+        .expect("valid identity for an absent surface");
+    ir
+}
+
+/// A feature with a name and an operation and no other stated property.
+pub(crate) fn bare_feature(id: FeatureId, name: &str, operation: FeatureOperation) -> Feature {
+    Feature {
+        id,
+        name: Some(name.to_owned()),
+        suppressed: None,
+        definition: FeatureDefinition {
+            operation,
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        },
+        placement: None,
+        component: None,
+        driven_by: None,
+        unstated: None,
+        native_ref: None,
+    }
+}
+
 pub(crate) fn fixture(
     dir: &std::path::Path,
     name: &str,
@@ -30,7 +68,6 @@ pub(crate) fn fixture(
     path
 }
 
-#[cfg(feature = "fcstd")]
 pub(crate) fn minimal_fcstd(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
     let path = dir.join(name);
     let file = fs::File::create(&path).unwrap();

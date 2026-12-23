@@ -1265,7 +1265,6 @@ fn write_plan_pipelined(
 #[allow(clippy::default_trait_access)]
 mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
-    use cadmpeg_core::serde_erase::json;
     use cadmpeg_core::CodecError;
     use std::fs::File;
     #[cfg(feature = "nx")]
@@ -1282,7 +1281,7 @@ mod tests {
     use cadmpeg_ir::report::Severity;
     use cadmpeg_ir::source_fidelity::sidecar_stale_kind;
     use cadmpeg_ir::{decode_sidecar_path, DecodeSidecar};
-    use cadmpeg_ir::{report::decode::DecodeReport, CadIr, SourceFidelity};
+    use cadmpeg_ir::{CadIr, SourceFidelity};
     use cadmpeg_registry::DETECTION_PREFIX_LEN;
     #[cfg(feature = "nx")]
     use cadmpeg_registry::{
@@ -1629,25 +1628,7 @@ mod tests {
         let path = directory.path().join("part.cadir.json");
         let text = CadIr::empty().to_canonical_json().unwrap();
         std::fs::write(&path, &text).unwrap();
-        let report: DecodeReport = json::from_value(cadmpeg_core::json!({
-            "identity": {"kind": "unclassified", "format": "test"},
-            "transfer": {"kind": "design", "geometry_transferred": false},
-            "coverage": {},
-            "losses": [],
-            "notes": [],
-            "transfer_ledger": {"entries": []},
-        }))
-        .unwrap();
-        let sidecar = DecodeSidecar::bind_sha256(
-            cadmpeg_ir::hash::digest::Sha256Digest::digest(text.as_bytes()),
-            report,
-            SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(b"source")),
-        );
-        std::fs::write(
-            decode_sidecar_path(&path).unwrap(),
-            sidecar.to_canonical_json().unwrap(),
-        )
-        .unwrap();
+        crate::test_support::write_sidecar(&path, &text, crate::test_support::source_fidelity(&[]));
 
         let loaded = load_matching_sidecar(&path, text.as_bytes(), 1024 * 1024).unwrap();
         assert!(matches!(loaded, SidecarLoad::Matching(..)));

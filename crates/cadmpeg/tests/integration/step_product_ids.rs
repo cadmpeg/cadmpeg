@@ -4,8 +4,9 @@
 use std::collections::HashSet;
 use std::fs;
 
-use assert_cmd::Command;
 use tempfile::tempdir;
+
+use crate::binary_support::cadmpeg;
 
 #[test]
 fn convert_fusion_and_solidworks_to_step_uses_neutral_product_ids() {
@@ -38,8 +39,7 @@ fn convert_fusion_and_solidworks_to_step_uses_neutral_product_ids() {
         let input = dir.path().join(name);
         let output = dir.path().join(format!("{name}.step"));
         fs::write(&input, bytes).unwrap();
-        Command::cargo_bin("cadmpeg")
-            .unwrap()
+        cadmpeg()
             .args([
                 "convert",
                 input.to_str().unwrap(),

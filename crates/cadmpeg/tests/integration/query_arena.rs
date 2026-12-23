@@ -4,7 +4,7 @@
 use predicates::prelude::predicate;
 use tempfile::tempdir;
 
-use crate::binary_support::cadmpeg;
+use crate::binary_support::{assert_refused, cadmpeg};
 use crate::query_support::write;
 
 const ITEM_DOC: &str = r#"{
@@ -184,15 +184,9 @@ fn item_arena_flag_all_and_truncation_note() {
     );
 
     // Unknown bare arena suggests close matches from the document.
-    let suggest = cadmpeg()
-        .args(["query", "item", path, "curve_parameters"])
-        .output()
-        .unwrap();
-    assert_eq!(suggest.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&suggest.stderr);
-    assert!(
-        stderr.contains("did you mean: native.creo.curve_parameters?"),
-        "{stderr}"
+    assert_refused(
+        &["query", "item", path, "curve_parameters"],
+        &["did you mean: native.creo.curve_parameters?"],
     );
 }
 
@@ -216,8 +210,8 @@ fn group_and_schema_file_accept_arena_flag() {
         .success()
         .stdout(predicate::str::contains("point\tstring\t1"));
 
-    cadmpeg()
-        .args([
+    assert_refused(
+        &[
             "query",
             "group",
             path,
@@ -226,10 +220,9 @@ fn group_and_schema_file_accept_arena_flag() {
             "other",
             "--by",
             "kind",
-        ])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains("cannot be used with"));
+        ],
+        &["cannot be used with"],
+    );
 
     cadmpeg()
         .args([
@@ -245,11 +238,8 @@ fn group_and_schema_file_accept_arena_flag() {
         .stdout(predicate::str::contains("feature_id\t2/2\tnumber"));
 
     // Bare unknown arena on schema file suggests close matches from the document.
-    cadmpeg()
-        .args(["query", "schema", "file", path, "curve_parameters"])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains(
-            "did you mean: native.creo.curve_parameters?",
-        ));
+    assert_refused(
+        &["query", "schema", "file", path, "curve_parameters"],
+        &["did you mean: native.creo.curve_parameters?"],
+    );
 }

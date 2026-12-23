@@ -32,7 +32,8 @@ use predicates::prelude::{predicate, PredicateBooleanExt};
 use serde_json::Value;
 use tempfile::tempdir;
 
-use super::{assert_box, assert_measured, assert_point, cadmpeg, measure_json, only_body};
+use super::{assert_box, assert_measured, assert_point, measure_json, only_body};
+use crate::binary_support::{cadmpeg, read_json};
 
 fn assembly() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/measure/measure_assembly.p21")
@@ -160,7 +161,7 @@ fn edited(dir: &Path, edit: impl Fn(&mut Value)) -> PathBuf {
         .arg("--force")
         .assert()
         .success();
-    let mut document: Value = json::from_slice(&fs::read(&cadir).unwrap()).unwrap();
+    let mut document: Value = read_json(&cadir);
     edit(&mut document);
     let out = dir.join("edited.cadir.json");
     fs::write(&out, json::to_vec(&document).unwrap()).unwrap();

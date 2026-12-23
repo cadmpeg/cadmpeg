@@ -6,13 +6,7 @@ use cadmpeg_core::serde_erase::json;
 use serde_json::Value;
 
 fn bundle(kind: &str, rows: Vec<Value>) -> Vec<u8> {
-    let rows = Value::Array(rows);
-    review::edit(&fixture("plate-fillet"), |path, value| {
-        if path.ends_with("/features.json") {
-            value["features"][2]["featureType"] = json!(kind);
-            value["features"][2]["parameters"] = rows.clone();
-        }
-    })
+    review::plate_bundle(kind, &Value::Array(rows))
 }
 
 fn selection(key: &str) -> Value {

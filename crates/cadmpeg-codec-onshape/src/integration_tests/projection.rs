@@ -12,37 +12,8 @@ use crate::test_support::fixture;
 use crate::test_support::projection::{
     base_fixture, changed, changed_fixture, selected, variable, with_variables,
 };
+use crate::test_support::regions::compact;
 use crate::test_support::review::parameter;
-
-// A deliberately simple literal encoder, independent of the fixture generator's
-// dictionary/reference encoder. Only synthetic records pass through this helper.
-pub(super) fn compact(value: &Value) -> String {
-    match value {
-        Value::String(s) => format!("S{:x}${s}", s.len()),
-        Value::Number(n) => {
-            let n = n.as_i64().unwrap();
-            if n < 0 {
-                format!("D-{:x}", n.unsigned_abs())
-            } else {
-                format!("D{n:x}")
-            }
-        }
-        Value::Bool(b) => if *b { "T" } else { "F" }.to_owned(),
-        Value::Array(a) => format!(
-            "A{:x}{}",
-            a.len(),
-            a.iter().map(compact).collect::<String>()
-        ),
-        Value::Object(o) => format!(
-            "M{:x}{}",
-            o.len(),
-            o.iter()
-                .map(|(k, v)| compact(&json!(k)) + &compact(v))
-                .collect::<String>()
-        ),
-        Value::Null => panic!("unsupported synthetic compact value"),
-    }
-}
 
 pub(super) fn replace_query(query: &mut Value, value: &Value) {
     query["queryString"] = json!(format!(

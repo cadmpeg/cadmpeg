@@ -336,14 +336,7 @@ fn a_union_with_fewer_deterministic_ids_than_regions_refuses_the_selection() {
     });
     let result = review::decode(&bytes);
     assert!(
-        result
-            .report()
-            .losses
-            .iter()
-            .any(
-                |loss| loss.code.to_string() == "onshape/history.not-supported"
-                    && loss.message.contains("one boundary description")
-            ),
+        region_refused(&result, "one boundary description"),
         "{:?}",
         result.report().losses
     );
@@ -358,14 +351,7 @@ fn a_line_trim_vertex_that_misses_its_partner_segment_refuses_the_region() {
     });
     let result = review::decode(&bytes);
     assert!(
-        result
-            .report()
-            .losses
-            .iter()
-            .any(
-                |loss| loss.code.to_string() == "onshape/history.not-supported"
-                    && loss.message.contains("solved line crossing")
-            ),
+        region_refused(&result, "solved line crossing"),
         "{:?}",
         result.report().losses
     );
@@ -383,16 +369,7 @@ fn a_line_trim_vertex_that_does_not_name_its_boundary_line_refuses_the_region() 
     });
     let result = review::decode(&bytes);
     assert!(
-        result
-            .report()
-            .losses
-            .iter()
-            .any(
-                |loss| loss.code.to_string() == "onshape/history.not-supported"
-                    && loss
-                        .message
-                        .contains("intersection trimming is not supported")
-            ),
+        region_refused(&result, "intersection trimming is not supported"),
         "{:?}",
         result.report().losses
     );
@@ -602,12 +579,10 @@ fn plain_picks_that_share_an_id_agree_or_refuse() {
     });
     let result = review::decode(&conflicting);
     assert!(
-        result.report().losses.iter().any(|loss| {
-            loss.code.to_string() == "onshape/history.not-supported"
-                && loss
-                    .message
-                    .contains("repeats a deterministic id with conflicting boundaries")
-        }),
+        region_refused(
+            &result,
+            "repeats a deterministic id with conflicting boundaries"
+        ),
         "{:?}",
         result.report().losses
     );

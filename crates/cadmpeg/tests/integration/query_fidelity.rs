@@ -7,7 +7,7 @@ use std::fs;
 use predicates::prelude::{predicate, PredicateBooleanExt};
 use tempfile::tempdir;
 
-use crate::binary_support::cadmpeg;
+use crate::binary_support::{cadmpeg, forced_overwrite, success_stdout};
 use crate::query_support::write;
 
 const CADIR_DOC: &str = r#"{
@@ -91,19 +91,17 @@ fn fidelity_extracts_a_contiguous_stream_byte_exactly() {
         .stderr(predicate::str::contains("wrote 6 bytes from 2 record(s)"));
     assert_eq!(fs::read(&out).unwrap(), b"ABCDEF");
 
-    let stdout = cadmpeg()
-        .args([
+    assert_eq!(
+        success_stdout(cadmpeg().args([
             "query",
             "fidelity",
             sidecar.to_str().unwrap(),
             "--stream",
             "Contents/Config-0",
             "--binary-stdout",
-        ])
-        .output()
-        .unwrap();
-    assert!(stdout.status.success());
-    assert_eq!(stdout.stdout, b"ABCDEF");
+        ])),
+        b"ABCDEF"
+    );
 }
 
 #[test]
@@ -163,10 +161,8 @@ fn fidelity_refuses_to_overwrite_without_force() {
     let dir = tempdir().unwrap();
     let sidecar = write(dir.path(), "m.fidelity.json", FIDELITY_SIDECAR);
     let out = dir.path().join("existing.bin");
-    fs::write(&out, b"precious").unwrap();
-
-    cadmpeg()
-        .args([
+    let forced = forced_overwrite(
+        &[
             "query",
             "fidelity",
             sidecar.to_str().unwrap(),
@@ -174,28 +170,11 @@ fn fidelity_refuses_to_overwrite_without_force() {
             "Contents/Config-0",
             "-o",
             out.to_str().unwrap(),
-        ])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains(
-            "exists; pass --force to overwrite",
-        ));
-    assert_eq!(fs::read(&out).unwrap(), b"precious");
-
-    cadmpeg()
-        .args([
-            "query",
-            "fidelity",
-            sidecar.to_str().unwrap(),
-            "--stream",
-            "Contents/Config-0",
-            "-o",
-            out.to_str().unwrap(),
-            "--force",
-        ])
-        .assert()
-        .success();
-    assert_eq!(fs::read(&out).unwrap(), b"ABCDEF");
+        ],
+        &out,
+        "exists; pass --force to overwrite",
+    );
+    assert_eq!(forced, b"ABCDEF");
 }
 
 #[test]
