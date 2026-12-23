@@ -346,8 +346,10 @@ pub(in super::super) fn schema_operation(
             crate::feature::dimensions::shell_thickness(&scan.features.dimensions, feature_id)
                 .and_then(|value| PositiveLength::new(value.get()));
         let side = super::shell::wall_side(scan, feature_id, ir, source_carriers, thickness);
+        let (removed, removed_from_reference) = super::shell::removed_faces(scan, feature_id)?;
         return Ok(Operation::Shell {
-            removed: super::selections::feature_face_selection(scan, feature_id)?,
+            removed,
+            removed_from_reference,
             thickness,
             side,
         });

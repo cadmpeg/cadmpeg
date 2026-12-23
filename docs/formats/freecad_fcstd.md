@@ -204,6 +204,10 @@ record, the `objects` arena, and the `entries` records that a model asset names;
 states this. Its native validation checks object identity and dependencies and the digests of the
 kept entries.
 
+A `Design` decode whose caller reads no `fcstd` records keeps the same records, and each `properties`
+record that the model or the stub of a given-up part names. A decode that keeps no
+`physical_ledger` names the `document` record as the container of an archive entry that it gives up.
+
 Serialized Python and extension payloads are inert bytes. Reading, inspecting, validating,
 diffing, and exporting never executes or imports them.
 
@@ -1205,11 +1209,12 @@ and sketch frame axes (`H_Axis`, `V_Axis`, `N_Axis`) project as `Principal`,
 `Datum` part, and `SketchFrame` picks when dependency order permits. When no
 stored state holds a native edge or face pick, the selection keeps its anchor
 and carries fallback `Witness` geometry from the referenced shape payload when
-available. An unresolved selection keeps its
+available. The witness is in the coordinates of that shape: the locations of the
+edge or the face apply to its curve or surface. An unresolved selection keeps its
 source property. A free feature
 outside a body retains the GUI visibility of its own `Shape`.
 
-An axis link to an `App::Line` resolves to the local X axis of the line's placement, which is the line's base direction (1, 0, 0). The origin lines X_Axis, Y_Axis, and Z_Axis carry the identity placement and the 120-degree rotations about (1, 1, 1) and (1, -1, 1) that carry X onto Y and Z. A `PartDesign::Line` resolves to the local Z axis of its placement.
+An axis link to an `App::Line` resolves to the local X axis of the line's placement, which is the line's base direction (1, 0, 0). The origin lines X_Axis, Y_Axis, and Z_Axis carry the identity placement and the 120-degree rotations about (1, 1, 1) and (1, -1, 1) that carry X onto Y and Z. A `PartDesign::Line` resolves to the local Z axis of its placement. The name of the linked object is not significant: a document with several bodies numbers each origin's lines (`Z_Axis012`), and the link resolves through the placement of the object it names. A sketch link resolves `H_Axis`, `V_Axis`, and `N_Axis` to the X, Y, and Z axes of the sketch placement. The decoder does not yet resolve a construction-line selector (`Axis0`), an edge selector, or a link to an edge of a feature. A linear pattern with such a direction keeps the selection and charges `feature.operand-not-transferred` for the pattern direction.
 Revolution and groove operations retain their linked profile, explicit base point and axis,
 one-angle or two-angle extent, and additive or subtractive effect. Fillet operations retain a
 constant radius, and chamfers distinguish equal-distance, two-distance, and distance-angle laws.
@@ -1302,7 +1307,10 @@ values whose indices `0` and `1` mean Extent and Spacing. LinearPattern `Mode2` 
 indices for its second direction. Extent divides the total `Length` or `Angle` across the gaps;
 Spacing uses each explicit per-gap value, then a repeating multi-value `SpacingPattern`, then
 the `Offset` fallback. The suffixed properties provide the same rules for the second linear
-direction. An absent `Mode` means Extent. An absent `Mode2` means Extent when `Occurrences2` is
+direction. A PolarPattern in Extent mode whose `Angle` is 360 degrees divides the turn into
+`Occurrences` gaps, so no instance repeats the first; it projects as a fit of the count into
+the whole turn, and the native option `fcstd:Angle` holds the angle. Below 360 degrees the angle is the span from the first instance to the last,
+divided into `Occurrences` minus one gaps. An absent `Mode` means Extent. An absent `Mode2` means Extent when `Occurrences2` is
 greater than one; a persisted Mode2 has no effect when that occurrence count is one. Linear and
 polar `Occurrences` use an `App::PropertyIntegerConstraint` carrier with direct `Integer` values
 and absent defaults `2` and `3`, respectively. Their `Reversed` carrier is an

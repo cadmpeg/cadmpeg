@@ -104,8 +104,13 @@ fn a_feature_whose_output_the_owner_pass_drops_keeps_its_state_under_a_suppressi
                 ctx,
                 scan,
                 &mut native,
-                &crate::design::sketches::Sketches::default(),
-                &[],
+                &crate::history::owners::AttachInputs {
+                    sketches: &crate::design::sketches::Sketches::default(),
+                    parameters: &[],
+                    scope_histories: &std::collections::HashMap::new(),
+                    inactive_outputs: &std::collections::BTreeSet::new(),
+                    history_owners: &std::collections::HashMap::new(),
+                },
                 &mut ir,
                 &mut losses,
             )

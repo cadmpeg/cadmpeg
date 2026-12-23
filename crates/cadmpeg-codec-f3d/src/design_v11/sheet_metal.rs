@@ -704,6 +704,28 @@ fn bend_radius(
     Ok(radius)
 }
 
+/// The typed part of `radius`. A native option keeps a radius of 0, and marks
+/// an override of the rule's radius whose own value is unread.
+fn typed_bend_radius(
+    radius: Result<Option<Dimension<NonNegativeLength>>, ParameterId>,
+    overridden: bool,
+    native_options: &mut NativeOptions,
+) -> Option<Dimension<NonNegativeLength>> {
+    let (name, value) = match radius {
+        Ok(None) if overridden => (
+            cadmpeg_ir::codec_name!("f3d:bend_radius_overridden"),
+            NativeOption::Bool(Dimension::Literal(true)),
+        ),
+        Ok(radius) => return radius,
+        Err(radius) => (
+            cadmpeg_ir::codec_name!("f3d:bend_radius"),
+            NativeOption::Length(Dimension::Parameter(radius)),
+        ),
+    };
+    native_options.insert(name, value);
+    None
+}
+
 fn states(parameter: &DesignParameter, holds: impl Fn(f64) -> bool) -> bool {
     matches!(&parameter.value, Some(ParameterValue::Number(value)) if holds(value.get()))
 }
@@ -794,16 +816,8 @@ pub(super) fn edge_flange(
         (true, false) => (stored.radius, false),
         (false, false) => (stored.radius, ruled),
     };
-    let radius = match bend_radius(stored_radius, ruled, source) {
-        Ok(radius) => radius,
-        Err(radius) => {
-            native_options.insert(
-                cadmpeg_ir::codec_name!("f3d:bend_radius"),
-                NativeOption::Length(Dimension::Parameter(radius)),
-            );
-            None
-        }
-    };
+    let radius = bend_radius(stored_radius, ruled, source);
+    let radius = typed_bend_radius(radius, overridden, &mut native_options);
     let scalar_is_radius = matches!(radius, Some(Dimension::Literal(_))) && !resolved;
     if let Some(scalar) = other_scalar
         .filter(|_| !scalar_is_radius)
@@ -1481,16 +1495,12 @@ pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
             None
         }
     };
-    let radius = match bend_radius(None, false, source) {
-        Ok(radius) => radius,
-        Err(radius) => {
-            native_options.insert(
-                cadmpeg_ir::codec_name!("f3d:bend_radius"),
-                NativeOption::Length(Dimension::Parameter(radius)),
-            );
-            None
-        }
-    };
+    let overridden = source
+        .read
+        .settings(source.scope, None)
+        .is_some_and(DesignSheetMetalSettings::overrides_bend_radius);
+    let radius = bend_radius(None, false, source);
+    let radius = typed_bend_radius(radius, overridden, &mut native_options);
     let zone = bend_zone(&lines, source);
     if zone.is_none() {
         source.unstated("the position of the lines in the bend");

@@ -257,7 +257,7 @@ pub(crate) fn stated_parameters<'l>(
                     Some(TokenClass::Assumed(ArchiveParameterClass::Integer))
                         if scalar.value.is_none() =>
                     {
-                        return framed_nonzero_count(payload, scalar, compact_header)
+                        return framed_count(payload, scalar, compact_header)
                             .map(|count| (scalar.id.as_str(), Statement::Parameter(count)));
                     }
                     Some(TokenClass::Assumed(class)) => (class, true),
@@ -265,7 +265,7 @@ pub(crate) fn stated_parameters<'l>(
                         return Some((scalar.id.as_str(), Statement::Contested))
                     }
                     None => {
-                        return framed_nonzero_count(payload, scalar, compact_header)
+                        return framed_count(payload, scalar, compact_header)
                             .map(|count| (scalar.id.as_str(), Statement::Parameter(count)))
                     }
                 },
@@ -286,10 +286,11 @@ pub(crate) fn stated_parameters<'l>(
         .collect()
 }
 
-/// A nonzero count with a directly framed cell, or a compact-header cell
+/// A count with a directly framed cell, or a compact-header cell
 /// where another scalar establishes that header. A zero prefix alone can
-/// also be the low half of a real cell.
-fn framed_nonzero_count(
+/// also be the low half of a real cell, so a zero count needs the class that
+/// the walk of the lane gives its object.
+fn framed_count(
     payload: &[u8],
     scalar: &FeatureInputScalar,
     compact_header: bool,
@@ -307,7 +308,8 @@ fn framed_nonzero_count(
         return None;
     }
     let count = View::i32_le_at(payload, cell)?;
-    (count != 0).then_some(StatedParameter::Count(count))
+    let classed = scalar.archive_class == Some(ArchiveParameterClass::Integer);
+    (count != 0 || classed).then_some(StatedParameter::Count(count))
 }
 
 /// Recover real cells only when their class is proved by this lane alone.
