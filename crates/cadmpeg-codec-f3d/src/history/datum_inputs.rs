@@ -218,12 +218,13 @@ impl<'a> Surroundings<'a> {
     }
 
     /// The one entity that `recipe` names and that agrees with its locus, and
-    /// whether others agree.
+    /// whether others agree or cannot be compared with the locus.
     ///
     /// A face carries a name of the first prefix operand. Every face at an edge
     /// carries a name, and each operand that names a face of the state names a
     /// face at a vertex. Of several that agree, the one with the most operands
-    /// that name a face around it is selected.
+    /// that name a face around it is selected. The first operand of a face
+    /// recipe names the pieces of the face itself and does not count.
     fn select(
         &self,
         recipe: &DatumRecipe,
@@ -248,29 +249,41 @@ impl<'a> Surroundings<'a> {
                     .collect::<BTreeSet<_>>()
             })
             .collect::<Vec<_>>();
-        let (kind, named) = match recipe.kind {
+        let (kind, named, neighbors) = match recipe.kind {
             ConstructionRecipeKind::Face | ConstructionRecipeKind::BoundedFace => (
                 DesignDatumEntityKind::Face,
                 lanes.first().cloned().unwrap_or_default(),
+                lanes.get(1..).unwrap_or_default(),
             ),
-            ConstructionRecipeKind::Edge => (DesignDatumEntityKind::Edge, self.edges(&lanes)),
-            ConstructionRecipeKind::Vertex => {
-                (DesignDatumEntityKind::Vertex, self.vertices(&lanes))
-            }
+            ConstructionRecipeKind::Edge => (
+                DesignDatumEntityKind::Edge,
+                self.edges(&lanes),
+                lanes.as_slice(),
+            ),
+            ConstructionRecipeKind::Vertex => (
+                DesignDatumEntityKind::Vertex,
+                self.vertices(&lanes),
+                lanes.as_slice(),
+            ),
             ConstructionRecipeKind::Body => return Ok(None),
         };
         let agreeing = named
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|&slot| self.agrees(kind, slot, recipe.locus))
             .collect::<Vec<_>>();
         if let [slot] = agreeing.as_slice() {
-            return Ok(Some((kind, *slot, false)));
+            let unchecked = kind == DesignDatumEntityKind::Edge
+                && named
+                    .iter()
+                    .any(|&edge| self.edge_is_unchecked(edge, recipe.locus));
+            return Ok(Some((kind, *slot, unchecked)));
         }
         let ranks = agreeing
             .iter()
             .map(|&slot| {
                 let around = self.around(kind, slot);
-                lanes
+                neighbors
                     .iter()
                     .filter(|lane| !lane.is_disjoint(&around))
                     .count()
@@ -427,6 +440,14 @@ impl<'a> Surroundings<'a> {
             }
             DatumLocus::Normal(..) => false,
         }
+    }
+
+    /// Whether `edge` can hold the point of `locus` on a curve that
+    /// [`Self::edge_agrees`] does not evaluate.
+    fn edge_is_unchecked(&self, edge: i64, locus: DatumLocus) -> bool {
+        matches!(locus, DatumLocus::Point(_))
+            && self.straight_edge(edge).is_none()
+            && !self.edge_agrees(edge, locus)
     }
 
     /// The start of a straight edge and its direction.

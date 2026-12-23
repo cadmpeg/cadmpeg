@@ -4551,7 +4551,8 @@ impl FeatureWalker<'_, '_> {
 
     /// The entity that the datum input of `pick` names in agreement with the
     /// stored geometry of its datum, where every stored input state holds it
-    /// and `ranked` states whether other entities agree.
+    /// and `ranked` states whether other named entities agree or cannot be
+    /// compared with that geometry.
     fn resolve_datum_input(
         &self,
         stored: &[&LiveState],
@@ -4605,7 +4606,7 @@ impl FeatureWalker<'_, '_> {
             ),
             (
                 &self.ranked_datum_input,
-                "several entities of the input state carry the names of the topology recipe of a datum input and agree with the stored geometry of the datum; the input is assumed to select the one whose neighbours carry the most names of the recipe",
+                "several entities of the input state carry the names of the topology recipe of a datum input and agree with the stored geometry of the datum or cannot be compared with it; the input is assumed to select the one that agrees and whose neighbours carry the most names of the recipe",
             ),
         ] {
             if read.get() {

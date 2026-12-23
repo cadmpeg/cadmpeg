@@ -2,9 +2,10 @@
 
 use super::{bind, DatumInputName, DatumInputPick, DatumLocus, DatumRecipe};
 use crate::history_records::{
-    AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCurveAxis, AsmHistoricalEdgeSample,
-    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPersistentSubentityTag, AsmHistoricalPlane,
-    AsmHistoricalPoint, AsmHistoricalSurfaceAxis, AsmHistoricalTopology,
+    AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
+    AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding,
+    AsmHistoricalPersistentSubentityTag, AsmHistoricalPlane, AsmHistoricalPoint,
+    AsmHistoricalRelation, AsmHistoricalSurfaceAxis, AsmHistoricalTopology,
 };
 use crate::records::feature::datum_input::{
     DesignDatumEntity, DesignDatumEntityKind, DesignDatumInput,
@@ -55,7 +56,8 @@ fn tag(token: &str, face: i64) -> AsmHistoricalPersistentSubentityTag {
 /// The faces 10, 11 and 12 at vertex 40, with the names 6, 2 and 5. The faces
 /// 10 and 12 share the straight edge 2000 along x from vertex 40 to vertex 41.
 /// The faces 10 and 11 lie in z = 0, and 12 is a cylinder about the line of
-/// the edge. The edge 2001 is a circle about (0, 0, 7).
+/// the edge. The edge 2001 is a circle about (0, 0, 7), and the edge 2002 is
+/// straight along y from vertex 42 to vertex 40.
 fn state() -> AsmHistoricalTopology {
     let mut topology = three_faces_at_one_vertex();
     let mut coedges = topology.coedge_topology.to_vec();
@@ -83,21 +85,30 @@ fn state() -> AsmHistoricalTopology {
         direction: X,
     }]
     .into();
-    topology.vertex_points = [(40, 50), (41, 51)]
+    topology.vertex_points = [(40, 50), (41, 51), (42, 52)]
         .map(|(entity, carrier)| AsmHistoricalCarrierBinding { entity, carrier })
         .to_vec()
         .into();
-    topology.point_positions = [(50, CORNER), (51, Point3::new(60.0, 30.0, 0.0))]
-        .map(|(point, position)| AsmHistoricalPoint { point, position })
-        .to_vec()
-        .into();
-    topology.edge_samples = vec![AsmHistoricalEdgeSample {
-        edge: 2000,
-        interior: Point3::new(50.0, 30.0, 0.0),
+    topology.point_positions = [
+        (50, CORNER),
+        (51, Point3::new(60.0, 30.0, 0.0)),
+        (52, Point3::new(40.0, 10.0, 0.0)),
+    ]
+    .map(|(point, position)| AsmHistoricalPoint { point, position })
+    .to_vec()
+    .into();
+    topology.edge_samples = [
+        (2000, Point3::new(50.0, 30.0, 0.0)),
+        (2002, Point3::new(40.0, 20.0, 0.0)),
+    ]
+    .map(|(edge, interior)| AsmHistoricalEdgeSample {
+        edge,
+        interior,
         tangent: None,
         bounds: None,
         carrier: None,
-    }]
+    })
+    .to_vec()
     .into();
     topology.edge_curves = vec![AsmHistoricalOptionalCarrierBinding {
         entity: 2001,
@@ -231,6 +242,19 @@ fn a_circular_edge_agrees_with_its_centre() {
 }
 
 #[test]
+fn a_sole_edge_at_a_point_is_ranked_beside_a_curve_that_is_not_checked() {
+    assert_eq!(
+        axis(
+            ConstructionRecipeKind::Edge,
+            &["6"],
+            DatumLocus::Point(CORNER)
+        ),
+        entity(DesignDatumEntityKind::Edge, 2002, true),
+        "the circular edge 2001 can hold the point"
+    );
+}
+
+#[test]
 fn a_face_recipe_selects_the_face_that_its_first_operand_names() {
     use ConstructionRecipeKind::{BoundedFace, Face};
     let plane = entity(DesignDatumEntityKind::Face, 11, false);
@@ -279,6 +303,60 @@ fn of_faces_with_one_name_the_one_among_more_named_faces_is_selected() {
         faces(topology, &["6"]).is_empty(),
         "no name tells the two faces apart"
     );
+}
+
+/// The faces 10, 11 and 12 are pieces of one plane face with the name 6. The
+/// pieces 10 and 12 share an edge, and the piece 11 shares one with the face
+/// 13, which has the name 5.
+#[test]
+fn the_own_name_of_a_split_face_does_not_count_for_a_piece_beside_another() {
+    let mut topology = state();
+    let plane = |surface| AsmHistoricalPlane {
+        surface,
+        origin: Point3::new(0.0, 0.0, 0.0),
+        normal: Z,
+    };
+    let relation = |owner_ref, member| AsmHistoricalRelation {
+        owner_ref,
+        member_refs: vec![member],
+    };
+    topology.faces.push(13);
+    topology.loops.push(113);
+    topology.coedges.push(1009);
+    let mut face_loops = topology.face_loops.to_vec();
+    face_loops.push(relation(13, 113));
+    topology.face_loops = face_loops.into();
+    let mut loop_coedges = topology.loop_coedges.to_vec();
+    loop_coedges.push(relation(113, 1009));
+    topology.loop_coedges = loop_coedges.into();
+    let mut coedges = topology.coedge_topology.to_vec();
+    coedges.push(AsmHistoricalCoedge {
+        coedge: 1009,
+        owner_loop: 113,
+        edge: 2003,
+        next: 1009,
+        previous: 1009,
+        radial_next: 1009,
+    });
+    topology.coedge_topology = coedges.into();
+    topology.surface_planes = vec![plane(110), plane(111), plane(112)].into();
+    topology.surface_axes = Vec::new().into();
+    topology.persistent_subentity_tags =
+        vec![tag("6", 10), tag("6", 11), tag("6", 12), tag("5", 13)].into();
+    let select = |names: &[&str]| {
+        read(
+            DesignFeatureKind::WorkAxis,
+            topology.clone(),
+            ConstructionRecipeKind::Face,
+            names,
+            DatumLocus::Normal(CORNER, Z),
+        )
+    };
+    assert_eq!(
+        select(&["6", "5"]),
+        entity(DesignDatumEntityKind::Face, 11, true)
+    );
+    assert!(select(&["6"]).is_empty());
 }
 
 #[test]

@@ -27,8 +27,9 @@ pub(crate) struct DesignDatumEntity {
         deserialize_with = "deserialize_brep_source"
     )]
     pub(crate) brep_source: Option<String>,
-    /// Whether several entities agree, and the one whose neighbours carry the
-    /// most names of the recipe is stated.
+    /// Whether other named entities agree or cannot be compared with the
+    /// stored geometry. Of several that agree, the one whose neighbours carry
+    /// the most names of the recipe is stated.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) ranked: bool,
 }
