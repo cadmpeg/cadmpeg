@@ -216,6 +216,26 @@ fn a_sketch_nurbs_in_neither_carrier_layout_reports_the_assumption() {
 }
 
 #[test]
+fn a_sketch_nurbs_with_an_unusable_member_in_a_carrier_layout_reports_the_assumption() {
+    // The record fits the version 4 layout, but its fit tolerance is negative,
+    // and the first Boolean byte gives the form without the sequence.
+    let mut payload = legacy_sketch_nurbs_payload();
+    payload[133 + 88] = 1;
+    payload[133 + 42..133 + 50].copy_from_slice(&(-1.0f64).to_le_bytes());
+    for class_tag in [b"257", b"258"] {
+        payload[133 + 12..133 + 15].copy_from_slice(class_tag);
+        let (curve, reported) = identity(&payload, 4);
+        assert!(curve.geometry.is_some());
+        assert!(reported);
+    }
+    // A spline that no form reads reports no assumed form.
+    payload[133 + 88] = 0;
+    let (curve, reported) = identity(&payload, 4);
+    assert!(curve.geometry.is_none());
+    assert!(!reported);
+}
+
+#[test]
 fn a_sketch_nurbs_reads_references_in_both_spellings() {
     const POINT: &str = "C2CEDAE7-1716-47C1-B7B1-07B70081D0FB";
     let plain = legacy_sketch_nurbs_payload();
@@ -233,7 +253,8 @@ fn a_sketch_nurbs_reads_references_in_both_spellings() {
         assert!(read(&wide, Some(4)).is_none(), "{at}");
         // A reference that names another segment is no local reference.
         let mut other = payload.clone();
-        other[at + 49] = 1;
+        other[at + 50] = 1;
+        other.splice(at + 51..at + 51, 7u32.to_le_bytes());
         assert!(read(&other, Some(4)).is_none(), "{at}");
     }
 }

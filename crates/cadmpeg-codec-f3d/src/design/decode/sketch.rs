@@ -4659,7 +4659,7 @@ fn decode_sketch_curve_identities_with_frames(
     }
     if assumed_spline_layout != 0 {
         losses.push(F3dLossCode::SketchSplineLayoutAssumed.note(format!(
-            "{assumed_spline_layout} sketch spline(s) in {stream} are not in the layout that f3d.md §3.1 gives for the version of their carrier type, or name no version `3` or `4` of it; each is read in the spline form that its bytes fit."
+            "{assumed_spline_layout} sketch spline(s) in {stream} are not read in the layout that f3d.md §3.1 gives for the version of their carrier type, or name no version `3` or `4` of it; each is read in the spline form that its stored values fit."
         )));
     }
     if open_construction != 0 {
@@ -5436,14 +5436,15 @@ fn decode_sketch_curve_geometry(
                     decode_carried_sketch_nurbs(geometry_payload, members, record_at)
                 })
                 .transpose()?;
-            let state_word = members
-                .filter(|_| carried.is_some())
-                .map(|members| members.state_word);
+            assumed_layout = sketch_nurbs_layout_is_assumed(
+                carrier_version,
+                members.as_ref(),
+                carried.is_some(),
+            );
             let geometry = match carried {
                 Some(geometry) => Some(geometry),
                 None => decode_sketch_nurbs(geometry_payload, record_at).transpose()?,
             };
-            assumed_layout = sketch_nurbs_layout_is_assumed(carrier_version, state_word);
             geometry.map(|(geometry, end)| {
                 payload_len = end - 133 + NURBS_CURVE_TRAILER_LEN;
                 (geometry, 133)
@@ -5881,15 +5882,22 @@ fn sketch_nurbs_carrier_version(
 }
 
 /// Whether a sketch spline is read in another form than the version of its
-/// carrier type gives. `state_word` tells the layout of the carrier sequence
-/// that was read, and is `None` for the form without that sequence.
-fn sketch_nurbs_layout_is_assumed(carrier_version: Option<u32>, state_word: Option<bool>) -> bool {
-    match (carrier_version, state_word) {
-        (Some(3), Some(state_word)) => state_word,
-        (Some(4), Some(state_word)) => !state_word,
-        (None, None) => false,
-        _ => true,
-    }
+/// carrier type gives. `members` are those of the carrier layout that the
+/// record fits, and `carried` tells whether the spline is read from them.
+fn sketch_nurbs_layout_is_assumed(
+    carrier_version: Option<u32>,
+    members: Option<&SketchNurbsMembers>,
+    carried: bool,
+) -> bool {
+    let Some(members) = members else {
+        return carrier_version.is_some();
+    };
+    !carried
+        || match carrier_version {
+            Some(3) => members.state_word,
+            Some(4) => !members.state_word,
+            _ => true,
+        }
 }
 
 /// Decode the sketch spline in the carrier sequence at offset 133.
@@ -5898,12 +5906,15 @@ fn decode_carried_sketch_nurbs(
     members: &SketchNurbsMembers,
     record_at: usize,
 ) -> Option<Result<(SketchCurveGeometry, usize), CodecError>> {
+    use crate::layout::sketch_spline_carrier_head as head;
+
     let base = 133usize;
     let carrier = View::u64_le_at(payload, base)?;
     let carrier_reference = (carrier != u64::MAX).then_some(carrier);
-    let subtype_class_tag = std::str::from_utf8(payload.get(base + 12..base + 15)?)
-        .ok()?
-        .to_string();
+    let subtype_class_tag =
+        std::str::from_utf8(payload.get(base + head::CLASS_TAG..base + head::RECORD_INDEX)?)
+            .ok()?
+            .to_string();
     let subtype_class_tag =
         crate::records::references::DesignClassTag::try_from(subtype_class_tag).ok()?;
     let degree = View::u32_le_at(payload, members.degree)?;
@@ -5959,7 +5970,7 @@ fn decode_carried_sketch_nurbs(
         SketchCurveGeometry::nurbs_from_parts(
             carrier_reference,
             subtype_class_tag,
-            View::u32_le_at(payload, base + 15)?,
+            View::u32_le_at(payload, base + head::RECORD_INDEX)?,
             geometry,
         ),
         points_at + 12 + point_count * 24,
