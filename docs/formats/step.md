@@ -1608,7 +1608,9 @@ the forward branch increases the second endpoint by one period when it is
 below the first; the reversed branch increases the first endpoint by one
 period when it is below the second. A trimmed or offset surface whose
 construction is not valid, such as a trim with a zero parameter range, stays
-in the document as one unknown carrier that keeps its source record. A
+in the document as one unknown carrier that keeps its source record. The
+reader stores the opaque record that an unknown curve or surface carrier
+names, also when it reads the same instance for another use. A
 `SURFACE_REPLICA` retains the complete parent relation,
 including a rectangular or curve-bounded surface; its transformation changes
 model-space location and dimensions while preserving the parent parameter
