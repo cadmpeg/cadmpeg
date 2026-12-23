@@ -3936,6 +3936,16 @@ sequence, and through the hops a consuming feature's face reference stores
 | 46 | `moSweepSideSurfIdRep_c` | two integers | role `Other("sldprt:46")` |
 | 77 | `moSimpleSurfIdRep_c` | one integer | role `Other("sldprt:77")` |
 | 78 | `moThinOffsetSurfIdRep_c` | one integer | role `Other("sldprt:78")` |
+| 39 | `moBendEndSurfIdRep_c` | two integers | role `Other("sldprt:39")` |
+| 44 | `moRadiateSurfIdRep_c` | two integers | role `Other("sldprt:44")` |
+| 47 | `moThinClosingSurfIdRep_c` | two integers | role `Other("sldprt:47")` |
+| 48 | `moUnBendSurfIdRep_c` | two integers | role `Other("sldprt:48")` |
+| 70 | `moDraftSurfIdRep_c` | one integer | role `Other("sldprt:70")` |
+| 71 | `moFaceBlendSurfIdRep_c` | one integer | role `Other("sldprt:71")` |
+| 82 | `moSideFace3IntSurfIdRep_c` | three integers | role `Other("sldprt:82")` |
+| 86 | `moMoldPartingGeomSurfIdRep_c` | two integers | role `Other("sldprt:86")` |
+| 100 | `moNetSideSurfIdRep_c` | two integers | role `Other("sldprt:100")` |
+| 101 | `moPenetratedFace3IntSurfIdRep_c` | three integers | role `Other("sldprt:101")` |
 
 A list of a wrapping class holds its hop, its own words, and then the whole list
 of the face that the hop copies or offsets. A reference in a lane writes the
