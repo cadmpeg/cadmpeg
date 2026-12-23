@@ -4,6 +4,7 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::ids::{Identity, IdentityComponent};
 
 use crate::operation::{Operation, PrincipalPlane, Record as OperationRecord};
 use crate::sketch::record::{ConstraintRecord, SketchRecord};
@@ -13,11 +14,13 @@ use crate::chain_walk::{ChainStep, ChainStops};
 
 use crate::design_v11;
 use crate::ids::neutral_history_id;
+use crate::native::entity_record::CatiaEntityRecord;
+use crate::native::feature_tree::compact_entries;
+use crate::native::named_records::NamedRecords;
 use crate::native::paired_records::PairedRecords;
 use crate::native::{
     CatiaDesignObject, CatiaDesignObjectRelationSource, CatiaNative, CatiaObjectRecord,
 };
-use crate::object_graph::{PayloadField, PayloadSubtype};
 
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct DesignFeatureTransfer {
@@ -179,6 +182,7 @@ impl<'a, F: FnMut(&'a str) -> ChainStep<&'a str>> NearestFeatures<'a, F> {
 pub(crate) fn transfer_design_features(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     native: &CatiaNative,
+    named: &NamedRecords<'_>,
     graph_scope: &crate::decode::ModelingGraphScope,
 ) -> Result<DesignFeatureTransfer, cadmpeg_core::CodecError> {
     let objects = native
@@ -191,6 +195,14 @@ pub(crate) fn transfer_design_features(
         .map(|record| (record.id.as_str(), *record))
         .collect::<HashMap<_, _>>();
     let pairs = PairedRecords::new(&native.entity_records, &objects);
+    let design_objects = design_objects_by_id(native);
+    let class_of = |object: &CatiaDesignObject| {
+        pairs
+            .pair(&object.parent, object.owner_entity_id)
+            .filter(|(_, record)| Some(record.id.as_str()) == object.owner_record.as_deref())
+            .and_then(|(entity, _)| entity.compact_class.as_ref())
+            .and_then(|class| design_v11::classes::read(&class.name))
+    };
     let mut transfer = DesignFeatureTransfer::default();
 
     for object in native
@@ -198,36 +210,22 @@ pub(crate) fn transfer_design_features(
         .iter()
         .filter(|object| graph_scope.contains(object.parent.as_str()))
     {
-        let class = pairs
-            .pair(&object.parent, object.owner_entity_id)
-            .filter(|(_, record)| Some(record.id.as_str()) == object.owner_record.as_deref())
-            .and_then(|(entity, _)| entity.compact_class.as_ref())
-            .and_then(|class| design_v11::classes::read(&class.name));
-        let admits = |classes: &[&str]| class.is_none_or(|class| classes.contains(&class));
-        let plane_candidate = principal_plane_candidate(object, &records)
-            .filter(|_| admits(&[design_v11::classes::PLANE]));
-        let sketch_owner =
-            sketch_candidate(object, &records).filter(|_| admits(&[design_v11::classes::SKETCH]));
-        let reference_plane = reference_plane_candidate(object, &records)
-            .filter(|_| admits(&design_v11::classes::PLANES));
-        match (plane_candidate, sketch_owner, reference_plane) {
-            (Some(candidate), None, None) => {
-                transfer_principal_plane(ctx, &mut transfer, &candidate)?;
-            }
-            (None, Some(owner_record), None) => {
-                transfer_sketch(ctx, &mut transfer, object, owner_record)?;
-            }
-            (None, None, Some(candidate)) => {
-                transfer_reference_plane(ctx, &mut transfer, &candidate)?;
-            }
-            _ => {
-                // One object cannot safely occupy two neutral feature identities.
-                // Leave all declarations unresolved so the feature-id map cannot
-                // overwrite one transfer with another.
-            }
+        let is_plane =
+            class_of(object).is_none_or(|class| design_v11::classes::PLANES.contains(&class));
+        let definition = reference_plane_record(object, &records).filter(|_| is_plane);
+        if let Some(definition) = definition {
+            // A definition record that a plane owns is not a second plane.
+            let plane = object
+                .owner_design_object
+                .as_deref()
+                .and_then(|owner| design_objects.get(owner).copied())
+                .filter(|owner| class_of(owner) == Some(design_v11::classes::PLANE))
+                .unwrap_or(object);
+            transfer_reference_plane(ctx, &mut transfer, plane, definition)?;
         }
     }
 
+    admit_compact_features(ctx, native, named, graph_scope, &pairs, &mut transfer)?;
     transfer.assign_dependencies(native);
     Ok(transfer)
 }
@@ -253,75 +251,26 @@ fn record(
     })
 }
 
-fn transfer_principal_plane(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    transfer: &mut DesignFeatureTransfer,
-    candidate: &PrincipalPlaneCandidate<'_>,
-) -> Result<(), CodecError> {
-    let plane = candidate.plane;
-    transfer
-        .operations
-        .push(record(ctx, candidate.object, |_| Operation::Origin {
-            plane,
-        })?);
-    transfer.principal_plane_records.extend(
-        candidate
-            .declarations
-            .iter()
-            .map(|record| record.id.clone()),
-    );
-    Ok(())
-}
-
 fn transfer_reference_plane(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     transfer: &mut DesignFeatureTransfer,
-    candidate: &ReferencePlaneCandidate<'_>,
+    plane: &CatiaDesignObject,
+    definition: &CatiaObjectRecord,
 ) -> Result<(), CodecError> {
     transfer
         .operations
-        .push(record(ctx, candidate.object, |_| Operation::Plane)?);
+        .push(record(ctx, plane, |_| Operation::Plane)?);
     transfer
         .reference_plane_records
-        .insert(candidate.owner_record.id.clone());
+        .insert(definition.id.clone());
     Ok(())
 }
 
-fn transfer_sketch(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    transfer: &mut DesignFeatureTransfer,
+/// The record that declares `object` as a plane of an admitted class.
+fn reference_plane_record<'a>(
     object: &CatiaDesignObject,
-    owner_record: &CatiaObjectRecord,
-) -> Result<(), CodecError> {
-    let id = match neutral_history_id(&object.id, &cadmpeg_ir::identity_component!("sketch")) {
-        Ok(id) => SketchId::from(id),
-        Err(CodecError::Malformed(_)) => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    ctx.charge_entities(1, "admit CATIA design sketch")?;
-    transfer.operations.push(record(ctx, object, |feature| {
-        Operation::Sketch(Box::new(SketchRecord {
-            id,
-            feature: feature.clone(),
-            native_ref: object.id.clone(),
-            frame: None,
-        }))
-    })?);
-    transfer
-        .sketch_owner_records
-        .insert(owner_record.id.clone());
-    Ok(())
-}
-
-struct ReferencePlaneCandidate<'a> {
-    object: &'a CatiaDesignObject,
-    owner_record: &'a CatiaObjectRecord,
-}
-
-fn reference_plane_candidate<'a>(
-    object: &'a CatiaDesignObject,
     records: &HashMap<&str, &'a CatiaObjectRecord>,
-) -> Option<ReferencePlaneCandidate<'a>> {
+) -> Option<&'a CatiaObjectRecord> {
     let owner_class = object.owner_class.as_ref()?;
     is_admitted_native_reference_plane_class(&owner_class.name).then_some(())?;
     let owner_record_id = object.owner_record.as_deref()?;
@@ -330,94 +279,146 @@ fn reference_plane_candidate<'a>(
         && owner_record.class_entry() == Some(owner_class.entry.as_str())
         && owner_record.entity_id() == Some(object.owner_entity_id)
         && owner_record.design_object.as_deref() == object.owner_design_object.as_deref())
-    .then_some(ReferencePlaneCandidate {
-        object,
-        owner_record,
-    })
+    .then_some(owner_record)
 }
 
 fn is_admitted_native_reference_plane_class(name: &str) -> bool {
     matches!(name, "GSMPlaneAngle" | "GSMPlaneOffset")
 }
 
-struct PrincipalPlaneCandidate<'a> {
-    object: &'a CatiaDesignObject,
-    declarations: Vec<&'a CatiaObjectRecord>,
-    plane: PrincipalPlane,
-}
-fn principal_plane_candidate<'a>(
-    object: &'a CatiaDesignObject,
-    records: &HashMap<&str, &'a CatiaObjectRecord>,
-) -> Option<PrincipalPlaneCandidate<'a>> {
-    object.owner_record.as_ref()?;
-    let declarations = object
-        .fields
-        .iter()
-        .map(|field| records.get(field.as_str()).copied())
-        .collect::<Option<Vec<_>>>()?;
-    let first = declarations.first()?;
-    let class_name = first.class_name()?;
-    let class_entry = first.class_entry()?;
-    (class_name == "GSMPlane").then_some(())?;
-    let plane = principal_plane(first.declared_name.as_deref()?)?;
-    declarations
-        .iter()
-        .all(|record| {
-            record.class_name() == Some(class_name)
-                && record.class_entry() == Some(class_entry)
-                && record.declared_name == first.declared_name
-                && complete_empty_declaration(record, &object.id, object.owner_entity_id)
-        })
-        .then_some(PrincipalPlaneCandidate {
-            object,
-            declarations,
-            plane,
-        })
+/// The principal plane that a compact definition states: `GSMPlane` and then
+/// the plane name, or the plane name as the class.
+pub(crate) fn principal_plane(class: &str, second: Option<&str>) -> Option<PrincipalPlane> {
+    if class == design_v11::classes::PLANE {
+        return PrincipalPlane::from_class(second?);
+    }
+    PrincipalPlane::from_class(class)
 }
 
-fn sketch_candidate<'a>(
-    object: &CatiaDesignObject,
-    records: &HashMap<&str, &'a CatiaObjectRecord>,
-) -> Option<&'a CatiaObjectRecord> {
-    let owner_class = object.owner_class.as_ref()?;
-    (owner_class.name == "PRTSketch").then_some(())?;
-    let owner_record_id = object.owner_record.as_deref()?;
-    let owner_record = records.get(owner_record_id).copied()?;
-    (owner_record.class_name() == Some("PRTSketch")
-        && owner_record.class_entry() == Some(owner_class.entry.as_str())
-        && owner_record.design_object.as_deref() == object.owner_design_object.as_deref())
-    .then_some(owner_record)
-}
-
-fn principal_plane(class_name: &str) -> Option<PrincipalPlane> {
-    match class_name {
-        "xy-plane" => Some(PrincipalPlane::Xy),
-        "yz-plane" => Some(PrincipalPlane::Yz),
-        "zx-plane" => Some(PrincipalPlane::Zx),
-        _ => None,
+/// A neutral identity, or `None` where the native identity has no such form.
+fn history_id(native_id: &str, kind: &IdentityComponent) -> Result<Option<Identity>, CodecError> {
+    match neutral_history_id(native_id, kind) {
+        Ok(id) => Ok(Some(id)),
+        Err(CodecError::Malformed(_)) => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
-fn bound_declaration(
-    record: &CatiaObjectRecord,
-    design_object: &str,
-    owner_entity_id: u32,
+/// Whether an entity is a sketch: its definition selects `PRTSketch` and then
+/// `Sketch`, or it has the class `Sketch` and selects a sketch support.
+fn is_sketch(
+    named: &NamedRecords<'_>,
+    entity: &CatiaEntityRecord,
+    class: &str,
+    second: Option<&str>,
 ) -> bool {
-    record.design_object.as_deref() == Some(design_object)
-        && record.owner_entity_id() == Some(owner_entity_id)
+    use design_v11::classes::{EARLY_SKETCH, SKETCH, SKETCH_SUPPORTS};
+    (class == SKETCH && second == Some("Sketch"))
+        || (class == EARLY_SKETCH
+            && named
+                .record(&entity.object_graph, entity.entity_id)
+                .and_then(|record| named.target(record, "AbsoluteAxis"))
+                .is_some_and(|support| SKETCH_SUPPORTS.contains(&support.class())))
 }
 
-fn complete_empty_declaration(
-    record: &CatiaObjectRecord,
-    design_object: &str,
-    owner_entity_id: u32,
-) -> bool {
-    bound_declaration(record, design_object, owner_entity_id)
-        && record.storage_ref().is_none()
-        && record.references.is_empty()
-        && record.subtype() == PayloadSubtype::Empty
-        && record.payload.size == 1
-        && record.payload.fields == [PayloadField::Terminator]
+/// Admit the entities whose definition states a principal plane, or that are
+/// sketches. The feature identity is the design-object
+/// identity of the entity, the same identity a listed tree member uses. The
+/// native record is the paired object record. A feature already admitted under
+/// that identity is left as it is.
+fn admit_compact_features(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    native: &CatiaNative,
+    named: &NamedRecords<'_>,
+    graph_scope: &crate::decode::ModelingGraphScope,
+    pairs: &PairedRecords<'_, '_>,
+    transfer: &mut DesignFeatureTransfer,
+) -> Result<(), CodecError> {
+    let catalogs = native
+        .catalogs
+        .iter()
+        .map(|catalog| (catalog.id.as_str(), catalog))
+        .collect::<HashMap<_, _>>();
+    let graphs = native
+        .object_graphs
+        .iter()
+        .filter(|graph| graph_scope.contains(graph.id.as_str()))
+        .filter_map(|graph| {
+            let catalog = catalogs.get(graph.catalog.as_deref()?)?;
+            Some((graph.id.as_str(), (graph, *catalog)))
+        })
+        .collect::<HashMap<_, _>>();
+    let design_objects = design_objects_by_id(native);
+    let mut admitted = transfer
+        .operations
+        .iter()
+        .map(|record| record.id.clone())
+        .collect::<HashSet<_>>();
+    for entity in &native.entity_records {
+        let Some((graph, catalog)) = graphs.get(entity.object_graph.as_str()) else {
+            continue;
+        };
+        let Some(class) = entity.compact_class.as_ref() else {
+            continue;
+        };
+        let second = compact_entries(entity.definition_prefix(), catalog)
+            .map(|(_, second)| second.value.as_str());
+        let plane = principal_plane(&class.name, second);
+        if plane.is_none() && !is_sketch(named, entity, &class.name, second) {
+            continue;
+        }
+        let Some((_, object)) = pairs.pair(graph.id.as_str(), entity.entity_id) else {
+            continue;
+        };
+        let native_id = crate::native::design_object_id(graph.byte_offset, entity.entity_id);
+        let Some(feature) = history_id(&native_id, &cadmpeg_ir::identity_component!("feature"))?
+            .map(FeatureId::from)
+        else {
+            continue;
+        };
+        if !admitted.insert(feature.clone()) {
+            continue;
+        }
+        // The design object keys history and constraints like every other
+        // feature; the paired object record stands in only when the graph
+        // holds no design object for the entity.
+        let (record, ordinal) = match design_objects.get(native_id.as_str()) {
+            Some(design_object) => (native_id.clone(), design_object.first_field_byte_offset),
+            None => (object.id.clone(), entity.byte_offset),
+        };
+        let operation = if let Some(plane) = plane {
+            transfer.principal_plane_records.insert(object.id.clone());
+            Operation::Origin { plane }
+        } else {
+            let Some(id) = history_id(&native_id, &cadmpeg_ir::identity_component!("sketch"))?
+            else {
+                continue;
+            };
+            ctx.charge_entities(1, "admit CATIA design sketch")?;
+            transfer.sketch_owner_records.insert(object.id.clone());
+            Operation::Sketch(Box::new(SketchRecord {
+                id: SketchId::from(id),
+                feature: feature.clone(),
+                native_ref: record.clone(),
+                compact: true,
+                frame: None,
+                curves: Vec::new(),
+                splines: Vec::new(),
+                projections: Vec::new(),
+                unstated_constraints: false,
+                unread_entities: true,
+            }))
+        };
+        ctx.charge_entities(1, "admit CATIA design feature")?;
+        transfer.operations.push(OperationRecord {
+            id: feature,
+            native_ref: record,
+            ordinal,
+            operation,
+            parents: Vec::new(),
+        });
+    }
+    Ok(())
 }
 
 #[cfg(test)]

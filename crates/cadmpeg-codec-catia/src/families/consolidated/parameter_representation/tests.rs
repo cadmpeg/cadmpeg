@@ -94,8 +94,8 @@ fn class25_reference_forms_and_target_classes_remain_distinct() {
     let records = consolidated_records(&data);
     let journal = AllocationJournal::new(&records);
     let mut relation = parse(&payload).expect("complete relation");
-    relation.source_operand = Class25Operand {
-        value: 1,
+    relation.target_operand = Class25Operand {
+        value: 3,
         encoding: AllocationReferenceEncoding::BackwardDistance,
     };
     let representations = class25_representations(&journal, 1, &relation);
@@ -106,12 +106,12 @@ fn class25_reference_forms_and_target_classes_remain_distinct() {
         AllocationReferenceEncoding::TaggedU8,
         AllocationReferenceEncoding::TaggedU16,
     ] {
-        relation.source_operand.encoding = encoding;
+        relation.target_operand.encoding = encoding;
         assert!(class25_representations(&journal, 1, &relation)
             .target
             .is_none());
     }
-    relation.source_operand = Class25Operand {
+    relation.target_operand = Class25Operand {
         value: 0,
         encoding: AllocationReferenceEncoding::WidthCoded,
     };

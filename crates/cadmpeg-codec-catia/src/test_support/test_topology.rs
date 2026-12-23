@@ -98,34 +98,6 @@ pub(crate) fn fbb_only_quad_topology_stream() -> Vec<u8> {
     bytes
 }
 
-pub(crate) fn fbb_mixed_boundary_topology_stream() -> Vec<u8> {
-    let complete = fbb_only_quad_topology_stream();
-    let table_start = complete
-        .windows(5)
-        .position(|window| window == [0x01, 0x01, 0x02, 0x02, 0x03])
-        .expect("first FBB edge table");
-    let vertex_start = complete
-        .windows(3)
-        .position(|marker| marker == [0x01, 0x06, 0x04])
-        .expect("FBB vertex table");
-    let mut bytes = complete[..table_start].to_vec();
-    let delimiter = [0x10, 0xf4, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00];
-    bytes.extend_from_slice(&[0x01, 0x01, 0x01, 0x02, 0x05]);
-    for handle in [99u16, 11, 12, 13, 98] {
-        bytes.extend_from_slice(&[handle.to_be_bytes()[0], handle.to_be_bytes()[1]]);
-    }
-    bytes.extend_from_slice(&delimiter);
-    bytes.extend_from_slice(&[0x01, 0x02, 0x04]);
-    for [start, end] in [[14u16, 15], [15, 16], [16, 17], [17, 10]] {
-        bytes.extend_from_slice(&[0x02, 0x02]);
-        bytes.extend_from_slice(&start.to_be_bytes());
-        bytes.extend_from_slice(&end.to_be_bytes());
-    }
-    bytes.extend_from_slice(&delimiter);
-    bytes.extend_from_slice(&complete[vertex_start..]);
-    bytes
-}
-
 pub(crate) fn fbb_only_quad_unmatched_edge_topology_stream() -> Vec<u8> {
     let mut bytes = fbb_only_quad_topology_stream();
     let row_header = bytes
@@ -138,7 +110,45 @@ pub(crate) fn fbb_only_quad_unmatched_edge_topology_stream() -> Vec<u8> {
     bytes
 }
 
-pub(super) fn fbb_only_quad_surface_stream() -> Vec<u8> {
+/// An indexed visualization-point table with one row per entry.
+pub(crate) fn visualization_point_table(entries: &[[f32; 3]]) -> Vec<u8> {
+    let count = u32::try_from(entries.len())
+        .expect("fixture value fits u32")
+        .to_le_bytes();
+    let mut table = vec![0xff, 0xff, 0x02, 0x00, 0x01, 0xff];
+    table.extend_from_slice(&count);
+    table.push(0xff);
+    table.extend_from_slice(&count);
+    table.extend_from_slice(&[0, 0, 0, 1]);
+    for value in entries.iter().flatten() {
+        table.extend_from_slice(&le_f32(*value));
+    }
+    table
+}
+
+/// The point table entries of the FBB-only quad: its trim pivot 1, its trim boundary
+/// 10 to 17, and the separate handles 20 to 22 of the unmatched edge row.
+pub(crate) fn fbb_only_quad_point_entries() -> [[f32; 3]; 23] {
+    let mut entries = [[9.0f32; 3]; 23];
+    entries[1] = [0.5, 0.5, 0.0];
+    for (handles, point) in [
+        (&[10usize, 20][..], [0.0, 0.0, 0.0]),
+        (&[11, 21], [0.5, -0.5, 0.0]),
+        (&[12, 22], [1.0, 0.0, 0.0]),
+        (&[13], [1.5, 0.5, 0.0]),
+        (&[14], [1.0, 1.0, 0.0]),
+        (&[15], [0.5, 1.5, 0.0]),
+        (&[16], [0.0, 1.0, 0.0]),
+        (&[17], [-0.5, 0.5, 0.0]),
+    ] {
+        for handle in handles {
+            entries[*handle] = point;
+        }
+    }
+    entries
+}
+
+pub(crate) fn fbb_only_quad_surface_stream() -> Vec<u8> {
     let mut bytes = vec![0x11, 0x22, 0x33, 0x00, 0x02, 0x00, 0x33, 0x32];
     for value in [0.5f32, 0.5, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 2.0] {
         bytes.extend_from_slice(&le_f32(value));

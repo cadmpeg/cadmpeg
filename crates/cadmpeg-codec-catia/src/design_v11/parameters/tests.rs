@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Part parameters and formulas in the v11 design layer.
 
-use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -82,11 +81,7 @@ fn a_literal_parameter_holds_its_stored_value() {
     let [stored] = native
         .entity_records
         .iter()
-        .filter(|entity| {
-            entity
-                .parameter_value()
-                .is_some_and(|value| value.name.value == "Thickness")
-        })
+        .filter(|entity| entity.entity_id == 3)
         .collect::<Vec<_>>()[..]
     else {
         panic!("one record of the parameter");
@@ -98,6 +93,17 @@ fn a_literal_parameter_holds_its_stored_value() {
             .map(cadmpeg_ir::ids::Identity::as_str),
         Some(stored.id.as_str())
     );
+}
+
+fn source(
+    tokens: Vec<ExpressionToken<ParameterRef>>,
+    unplaced: Vec<ParameterRef>,
+) -> ParameterDefinition {
+    ParameterDefinition::Expression(Expression::Source {
+        dialect: ExpressionDialect::Catia,
+        tokens,
+        unplaced,
+    })
 }
 
 /// A user parameter takes its rank in the stored order of the user
@@ -148,38 +154,45 @@ fn a_constant_formula_keeps_its_formula() {
 }
 
 #[test]
-fn a_predicate_keeps_its_source_text_with_resolved_bindings() {
+fn a_predicate_is_neutral() {
     let result = decode(standard_catpart_with_typed_formula_inputs(
         5,
         false,
-        &[
-            ("#1_", "Real", "X", "#1_ /2", 5.0),
-            ("#2_", "Real", "Y", "#2_ /2", 3.0),
-        ],
+        &[("#1_", "Real", "X", 5.0), ("#2_", "Real", "Y", 3.0)],
         "Boolean",
         None,
-        "(#1_ /2>#2_ /2) and (#1_ /2>=0)",
+        "(#1_>#2_) and (#1_>=0)",
     ));
     let x = reference(&parameter(&result, "X").id);
     let y = reference(&parameter(&result, "Y").id);
     let output = parameter(&result, "Result");
     assert_eq!(output.kind, Some(ValueKind::Boolean));
     assert_eq!(output.value, None);
+    assert_eq!(output.definition, neutral("$0 > $1 and $0 >= 0", &[x, y]));
+}
+
+#[test]
+fn a_function_without_a_neutral_form_keeps_its_source_text() {
+    let result = decode(standard_catpart_with_typed_formula_relation(
+        4,
+        false,
+        "Real",
+        "Real",
+        2.5,
+        2.0,
+        "round(#1_)",
+    ));
+    let input = reference(&parameter(&result, "Thickness").id);
     assert_eq!(
-        output.definition,
-        ParameterDefinition::Expression(Expression::Source {
-            dialect: ExpressionDialect::Catia,
-            tokens: vec![
-                ExpressionToken::Text("(".into()),
-                ExpressionToken::Reference(x.clone()),
-                ExpressionToken::Text(">".into()),
-                ExpressionToken::Reference(y),
-                ExpressionToken::Text(") and (".into()),
-                ExpressionToken::Reference(x),
-                ExpressionToken::Text(">=0)".into()),
+        parameter(&result, "Result").definition,
+        source(
+            vec![
+                ExpressionToken::Text("round(".into()),
+                ExpressionToken::Reference(input),
+                ExpressionToken::Text(")".into()),
             ],
-            unplaced: Vec::new(),
-        })
+            Vec::new(),
+        )
     );
 }
 
@@ -191,8 +204,8 @@ fn a_formula_of_an_integer_and_an_angle_is_neutral() {
         "Integer",
         "ANGLE",
         2.0,
-        0.5,
-        "#1_ /2*0.25rad",
+        30.0,
+        "#1_*15deg",
     ));
     let input = parameter(&result, "Thickness");
     assert_eq!(input.kind, Some(ValueKind::Integer));
@@ -202,40 +215,21 @@ fn a_formula_of_an_integer_and_an_angle_is_neutral() {
     assert_eq!(output.kind, Some(ValueKind::Quantity(Quantity::ANGLE)));
     assert_eq!(
         output.definition,
-        neutral("$0 * 0.25[rad]", &[reference(&input.id)])
+        neutral("$0 * 15[deg]", &[reference(&input.id)])
     );
 }
 
 #[test]
-fn a_formula_whose_tree_disagrees_with_its_stored_value_keeps_its_source_text() {
-    let result = decode(
-        standard_catpart_with_typed_formula_inputs_and_object_payload(
-            4,
-            false,
-            &[("#1_", "LENGTH", "Width", "#1_ /2", 12.0)],
-            "LENGTH",
-            None,
-            "#1_ /2+1mm",
-            (&[0xfe], Some(0)),
-        ),
-    );
-    let width = reference(&parameter(&result, "Width").id);
+fn an_output_that_its_formula_does_not_reproduce_is_its_stored_value() {
+    let result = decode(standard_catpart_with_typed_formula_relation(
+        4, false, "LENGTH", "LENGTH", 1.0, 1.0, "#1_+1mm",
+    ));
     let output = parameter(&result, "Result");
     assert_eq!(
         output.value,
         Some(ParameterValue::Number(FiniteReal::new(1.0).unwrap()))
     );
-    assert_eq!(
-        output.definition,
-        ParameterDefinition::Expression(Expression::Source {
-            dialect: ExpressionDialect::Catia,
-            tokens: vec![
-                ExpressionToken::Reference(width),
-                ExpressionToken::Text("+1mm".into()),
-            ],
-            unplaced: Vec::new(),
-        })
-    );
+    assert_eq!(output.definition, neutral("1[mm]", &[]));
 }
 
 #[test]
@@ -243,14 +237,14 @@ fn a_formula_that_is_one_text_or_integer_input_is_its_reference() {
     let text = standard_catpart_with_typed_formula_inputs_and_object_payload(
         4,
         false,
-        &[("#1_", "String", "Value", "#1_", 1.0)],
+        &[("#1_", "String", "Value", 1.0)],
         "String",
         None,
         "#1_",
         (&[0xfe], Some(0)),
     );
     let integer = standard_catpart_with_typed_formula_relation(
-        4, false, "Integer", "Integer", 2.0, 2.0, "#1_ /2",
+        4, false, "Integer", "Integer", 2.0, 2.0, "#1_",
     );
     for (bytes, kind) in [(text, ValueKind::Text), (integer, ValueKind::Integer)] {
         let result = decode(bytes);
@@ -264,227 +258,19 @@ fn a_formula_that_is_one_text_or_integer_input_is_its_reference() {
                 reference(&input.id)
             ))))
         );
-        assert!(dropped_input_notes(&result).is_empty(), "{kind:?}");
     }
 }
 
+/// The conversion of a real to an integer has no neutral form, and a `Source`
+/// expression holds a text token.
 #[test]
-fn a_formula_that_is_one_input_of_another_kind_keeps_its_text() {
-    let result = decode(
-        standard_catpart_with_typed_formula_inputs_and_object_payload(
-            4,
-            false,
-            &[("#1_", "String", "Value", "#1_", 1.0)],
-            "String",
-            None,
-            "#1_",
-            (&[0xfe], Some(0)),
-        ),
-    );
-    let input = crate::formula::record::Parameter {
-        id: parameter(&result, "Value").id.clone(),
-        ordinal: 0,
-        name: "Value".to_owned(),
-        expression: String::new(),
-        value: None,
-        dependencies: Vec::new(),
-        properties: BTreeMap::from([(
-            cadmpeg_core::nonblank_literal!("value_type"),
-            "String".to_owned(),
-        )]),
-        native_ref: None,
-    };
-    let parameters = BTreeMap::from([(&input.id, &input)]);
-    for kind in [ValueKind::Boolean, ValueKind::Quantity(Quantity::LENGTH)] {
-        assert_eq!(
-            super::whole_reference(&reference(&input.id), "#1_", Some(&kind), &parameters),
-            Expression::Source {
-                dialect: ExpressionDialect::Catia,
-                tokens: vec![ExpressionToken::Text("#1_".into())],
-                unplaced: Vec::new(),
-            }
-        );
-    }
-}
-
-fn dropped_input_notes(result: &EditableDecodeResult) -> Vec<&cadmpeg_ir::report::loss::LossNote> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| {
-            loss.code == crate::loss::CatiaLossCode::DesignParameterReferenceAsText.kind()
-        })
-        .collect()
-}
-
-#[test]
-fn a_formula_that_is_one_input_with_no_neutral_reading_is_named_as_dropping_it() {
+fn a_text_that_is_one_symbol_states_its_input_unplaced() {
     let result = decode(standard_catpart_with_typed_formula_relation(
-        4, false, "Real", "Integer", 2.0, 2.0, "#1_ /2",
+        4, false, "Real", "Integer", 2.0, 2.0, "#1_",
     ));
-    let output = parameter(&result, "Result");
+    let input = reference(&parameter(&result, "Thickness").id);
     assert_eq!(
-        output.definition,
-        ParameterDefinition::Expression(Expression::Source {
-            dialect: ExpressionDialect::Catia,
-            tokens: vec![ExpressionToken::Text("#1_ /2".into())],
-            unplaced: Vec::new(),
-        })
+        parameter(&result, "Result").definition,
+        source(vec![ExpressionToken::Text("#1_".into())], vec![input])
     );
-    let input = &parameter(&result, "Thickness").id;
-    let notes = dropped_input_notes(&result);
-    let [note] = notes.as_slice() else {
-        panic!("one note: {:?}", result.report().losses);
-    };
-    assert_eq!(
-        note.message,
-        format!(
-            "1 parameters hold an input parameter the decoder resolved as text, or omit it, and \
-             state no dependency on that parameter (each with the inputs it loses): \
-             {} ({input})",
-            output.id
-        )
-    );
-}
-
-#[test]
-fn an_expression_drops_an_input_where_it_holds_no_reference_to_it() {
-    let result = decode(
-        standard_catpart_with_typed_formula_inputs_and_object_payload(
-            4,
-            false,
-            &[("#1_", "LENGTH", "Width", "#1_ /2", 12.0)],
-            "LENGTH",
-            None,
-            "#1_ /2+1mm",
-            (&[0xfe], Some(0)),
-        ),
-    );
-    assert!(dropped_input_notes(&result).is_empty());
-    let width_id = &parameter(&result, "Width").id;
-    let formula = crate::formula::record::Parameter {
-        id: parameter(&result, "Result").id.clone(),
-        ordinal: 1,
-        name: "Result".to_owned(),
-        expression: "#1_ /2+1mm".to_owned(),
-        value: None,
-        dependencies: vec![width_id.clone()],
-        properties: BTreeMap::new(),
-        native_ref: None,
-    };
-    let width = reference(width_id);
-    let source = |tokens| Expression::Source {
-        dialect: ExpressionDialect::Catia,
-        tokens,
-        unplaced: Vec::new(),
-    };
-    let tree = |text: &str, refs: &[ParameterRef]| {
-        Expression::Neutral(Neutral(expr::parse(text, refs, &[]).unwrap()))
-    };
-    let held = [
-        source(vec![
-            ExpressionToken::Reference(width.clone()),
-            ExpressionToken::Text("+1mm".into()),
-        ]),
-        tree("$0 + 1[mm]", &[width]),
-    ];
-    for expression in &held {
-        assert!(
-            super::dropped_inputs(&formula, expression).is_empty(),
-            "{expression:?}"
-        );
-    }
-    let dropped = [
-        source(vec![ExpressionToken::Text("#1_ /2+1mm".into())]),
-        tree("13[mm]", &[]),
-    ];
-    for expression in &dropped {
-        assert_eq!(
-            super::dropped_inputs(&formula, expression),
-            [width_id],
-            "{expression:?}"
-        );
-    }
-}
-
-/// A signature that does not declare `value_type` has the kind of its value.
-#[test]
-fn a_parameter_whose_signature_declares_no_value_type_has_its_values_kind() {
-    let value = crate::formula::record::Value::Real(FiniteReal::new(1.5).unwrap());
-    let expression = crate::formula::parameter_expression(&value);
-    let admit = |name: &str, ordinal: u32, value_type: Option<&str>| {
-        let mut properties = BTreeMap::new();
-        if let Some(value_type) = value_type {
-            properties.insert(
-                cadmpeg_core::nonblank_literal!("value_type"),
-                value_type.to_owned(),
-            );
-        }
-        crate::formula::record::Parameter {
-            id: ParameterId::mint(format!("catia:model:parameter#{name}")).unwrap(),
-            ordinal,
-            name: name.to_owned(),
-            expression: expression.clone(),
-            value: Some(value.clone()),
-            dependencies: Vec::new(),
-            properties,
-            native_ref: None,
-        }
-    };
-    let records = [admit("bare", 0, None), admit("declared", 1, Some("Real"))];
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    let mut losses = Vec::new();
-    crate::test_support::with_service_context(|ctx| {
-        crate::design_v11::project(
-            ctx,
-            &mut ir,
-            &crate::native::CatiaNative::default(),
-            &crate::decode::ModelingGraphScope::Unscoped,
-            &crate::design_v11::Records {
-                parameters: &records,
-                constraints: &[],
-                operations: &[],
-            },
-            &mut losses,
-        )
-    })
-    .unwrap();
-    let mut stated = cadmpeg_ir::AnnotationBuilder::new();
-    crate::design_v11::mark_parameter_exactness(&ir, &mut stated).unwrap();
-    let annotations = stated.build();
-    let stated = |name: &str| {
-        let parameter = ir
-            .design
-            .parameters
-            .iter()
-            .find(|parameter| {
-                parameter
-                    .name
-                    .as_ref()
-                    .map(cadmpeg_core::text::NonBlankString::as_str)
-                    == Some(name)
-            })
-            .unwrap();
-        assert_eq!(parameter.kind, Some(ValueKind::Quantity(Quantity::REAL)));
-        let fields = annotations.exactness()[parameter.id.as_str()].fields();
-        (
-            parameter.value.clone(),
-            fields["kind"],
-            fields["definition"],
-            fields["value"],
-        )
-    };
-    let (bare_value, bare_kind, bare_definition, bare_stored) = stated("bare");
-    assert_eq!(
-        bare_value,
-        Some(ParameterValue::Number(FiniteReal::new(1.5).unwrap()))
-    );
-    assert_eq!(bare_kind, cadmpeg_ir::Exactness::Derived);
-    assert_eq!(bare_definition, cadmpeg_ir::Exactness::Derived);
-    assert_eq!(bare_stored, cadmpeg_ir::Exactness::Derived);
-    let (_, declared_kind, declared_definition, declared_stored) = stated("declared");
-    assert_eq!(declared_kind, cadmpeg_ir::Exactness::Derived);
-    assert_eq!(declared_definition, cadmpeg_ir::Exactness::Derived);
-    assert_eq!(declared_stored, cadmpeg_ir::Exactness::Derived);
 }

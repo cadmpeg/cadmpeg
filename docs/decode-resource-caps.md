@@ -90,8 +90,6 @@ Sites forwarding a `MAX_*` parameter (CATIA mesh-quotient face slice, zero-entit
 | `cadmpeg-codec-sldprt` | `src/pmi.rs`, `src/pmi/patch_slots.rs` | `PMI_PARSE_WORK_PER_PAYLOAD_BYTE` | `16 * payload_len` | MessagePack PMI parse (`pmi.semantic-parse-capped`). |
 | `cadmpeg-codec-sldprt` | `src/swift.rs` | `SWIFT_FEATURE_WALK_WORK` | `max(1 << 24, 1024 * rows)` | SWIFT feature walks (`pmi.swift-feature-walk-capped`). |
 | `cadmpeg-codec-sldprt` | `src/history/configuration.rs` | `CONFIGURATION_PROJECTION_WORK` | `max(1 << 26, 64 * rows)` | Per-configuration history copy (`config.projection-work-capped`). |
-| `cadmpeg-codec-catia` | `src/solve/mesh_quotient/coordinate_assignment.rs` (3 sites) | `budget.remaining()` | parent remainder | Charging slices that skip scans without exhausting caller. |
-| `cadmpeg-codec-catia` | `src/solve/mesh_quotient/coordinate_assignment.rs` | `component_limit` | derived from `MAX_COORDINATE_CLOSURE_STATES` | Per-component closure budget. |
 | `cadmpeg-ir` | `src/eval.rs` (2 sites) | `DEFAULT_NURBS_SURFACE_INVERSION_WORK` | `1_000_000` | Unbudgeted surface inversion entry points. |
 | `cadmpeg-ir` | `src/eval/admission.rs` | `parent.remaining()` | parent remainder | `within_work_slice` child (`consume_child` charges parent). |
 

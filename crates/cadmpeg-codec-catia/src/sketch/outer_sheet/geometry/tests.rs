@@ -22,12 +22,10 @@ fn entity(payload: Vec<u8>) -> CatiaEntityRecord {
         compact_class: None,
         entity_id: 1,
         value_schema_selections: Vec::new(),
-        object_production: None,
-        value_production: None,
-        range_interval: None,
+        formula_relation: None,
+        relation_expression: None,
         reference_signature: None,
-        suffix: None,
-        suffix_schema_selection: None,
+        suffix_framing: None,
         cached_value_views: crate::native::entity_record::CachedValueViews::default(),
     }
 }

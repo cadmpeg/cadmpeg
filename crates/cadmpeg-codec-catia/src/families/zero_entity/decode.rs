@@ -1132,6 +1132,7 @@ body
         unknowns,
         given_up: Vec::new(),
         admitted_model_entities: admission.admitted(),
+        face_families: crate::face_family::FaceFamilies::default(),
     }))
     })()
     .transpose()

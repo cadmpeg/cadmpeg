@@ -11,6 +11,7 @@ use crate::boundary_roles::{
 use crate::decode::ModelingGraphScope;
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
 use crate::native::{CatiaCatalog, CatiaNative, CatiaObjectGraph};
+use crate::wire::tokens::read_catalog_entry;
 
 use super::{geometry, SheetLine, SheetPlan};
 
@@ -58,14 +59,6 @@ fn identity(view: &mut View<'_>) -> Option<u32> {
     }
 }
 
-fn schema(view: &mut View<'_>) -> Option<u32> {
-    match view.u8()? {
-        0x32 => view.u32_le()?.checked_sub(1),
-        code @ 0x34..=0xff => Some(u32::from(code - 0x34)),
-        _ => None,
-    }
-}
-
 fn nested(entity: &CatiaEntityRecord) -> Option<(&[u8], &[u8])> {
     let CatiaEntityRecordBody::Nested {
         definition_prefix,
@@ -83,7 +76,7 @@ fn names<'a>(entity: &CatiaEntityRecord, catalog: &'a CatiaCatalog) -> Option<[&
     prefix.skip(2)?;
     let mut result = [""; 2];
     for name in &mut result {
-        let ordinal = schema(&mut prefix)?;
+        let ordinal = read_catalog_entry(&mut prefix)?;
         let entry = catalog.entries.get(index_from_u32(ordinal))?;
         if entry.ordinal != ordinal {
             return None;
@@ -338,7 +331,7 @@ impl<'a, 's> Graph<'a, 's> {
         if payload.u8() != Some(0x81) {
             return Ok(None);
         }
-        let Some(mut field) = schema(&mut payload) else {
+        let Some(mut field) = read_catalog_entry(&mut payload) else {
             return Ok(None);
         };
         if Some(field) == self.schema_index("CurrentCenterLine") {
@@ -357,7 +350,7 @@ impl<'a, 's> Graph<'a, 's> {
             {
                 return Ok(None);
             }
-            let Some(next) = schema(&mut payload) else {
+            let Some(next) = read_catalog_entry(&mut payload) else {
                 return Ok(None);
             };
             field = next;
@@ -370,7 +363,7 @@ impl<'a, 's> Graph<'a, 's> {
         };
         if !members.contains(&solver.entity.entity_id)
             || names(solver.entity, self.catalog) != Some(["SolveManager", "SolveManager"])
-            || schema(&mut payload) != self.schema_index("AbsoluteAxis")
+            || read_catalog_entry(&mut payload) != self.schema_index("AbsoluteAxis")
         {
             return Ok(None);
         }
@@ -399,11 +392,11 @@ impl<'a, 's> Graph<'a, 's> {
             _ => return None,
         };
         let mut payload = record.payload;
-        if schema(&mut payload)? != self.schema_index("StartPoint")? {
+        if read_catalog_entry(&mut payload)? != self.schema_index("StartPoint")? {
             return None;
         }
         let start_id = identity(&mut payload)?;
-        if schema(&mut payload)? != self.schema_index("EndPoint")? {
+        if read_catalog_entry(&mut payload)? != self.schema_index("EndPoint")? {
             return None;
         }
         let end_id = identity(&mut payload)?;
@@ -456,7 +449,7 @@ impl<'a, 's> Graph<'a, 's> {
             return Ok(None);
         };
         let mut payload = fill.payload;
-        if schema(&mut payload) != Some(boundary) {
+        if read_catalog_entry(&mut payload) != Some(boundary) {
             return Ok(None);
         }
         let Some(boundaries) = self.persistent_members(ctx, &mut payload)? else {
@@ -551,13 +544,13 @@ impl<'a, 's> Graph<'a, 's> {
         let Some(component) = self.schema_index("Component") else {
             return false;
         };
-        if schema(&mut payload) != Some(deviation) {
+        if read_catalog_entry(&mut payload) != Some(deviation) {
             return false;
         }
         let Some(parameter) = identity(&mut payload) else {
             return false;
         };
-        if schema(&mut payload) != Some(component)
+        if read_catalog_entry(&mut payload) != Some(component)
             || compact(&mut payload) != Some(2)
             || payload.u8() != Some(0x81)
             || identity(&mut payload) != Some(parameter)

@@ -9,7 +9,9 @@ use super::{
     DECLARED_SERVICE_PACK, DECLARED_VERSION,
 };
 use crate::container;
-use crate::test_support::test_container::{outer_body_catpart, summary_preview_segment};
+use crate::test_support::test_container::{
+    outer_body_catpart, outer_container_catpart, summary_preview_segment,
+};
 use crate::variant::Variant;
 use cadmpeg_core::dialect::Admission;
 use std::collections::BTreeSet;
@@ -21,10 +23,11 @@ fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std
     Ok(())
 }
 
-/// One registry row: the witness fixture it cites and the id it must classify
+/// One registry row: the fixture that has its form and the id it must classify
 /// into.
 struct Witness {
-    /// Fixture basename under `tests/golden/fixtures`.
+    /// Fixture basename under `tests/golden/fixtures`, or the name of the
+    /// synthetic container of a row that cites the specification.
     fixture: &'static str,
     /// The `id` of the row this fixture witnesses.
     id: &'static str,
@@ -32,7 +35,7 @@ struct Witness {
     admitted: bool,
 }
 
-/// The `witness = "corpus:…"` fixture of every `catia:` row, in registry order.
+/// The witness of every `catia:` row, in registry order.
 const WITNESSES: &[Witness] = &[
     Witness {
         fixture: "standard_part.catpart",
@@ -65,14 +68,25 @@ const WITNESSES: &[Witness] = &[
         admitted: true,
     },
     Witness {
+        fixture: DECLARED_CONTAINERS,
+        id: "catia:no-geometry-store",
+        admitted: true,
+    },
+    Witness {
         fixture: "outer_directory_only.catpart",
         id: "catia:unknown",
         admitted: false,
     },
 ];
 
-/// Reads one golden fixture by basename.
+/// The synthetic container that declares a part and stores no geometry.
+const DECLARED_CONTAINERS: &str = "declared containers";
+
+/// The bytes of one witness.
 fn fixture_bytes(name: &str) -> Vec<u8> {
+    if name == DECLARED_CONTAINERS {
+        return outer_container_catpart(b"design records").0;
+    }
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden/fixtures")
         .join(name);
@@ -151,6 +165,7 @@ fn the_totality_row_is_residual_without_a_substituted_grammar() {
         Variant::FloatPackedInnerNoFbb,
         Variant::E5Stream,
         Variant::InnerNoDirectory,
+        Variant::NoGeometryStore,
         Variant::Unknown,
     ] {
         if variant != Variant::Unknown {

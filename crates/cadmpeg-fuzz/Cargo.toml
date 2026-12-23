@@ -821,6 +821,27 @@ doc = false
 bench = false
 
 [[bin]]
+name = "catia_naming_report"
+path = "fuzz_targets/catia_naming_report.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "catia_legacy_run"
+path = "fuzz_targets/catia_legacy_run.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "catia_display_tables"
+path = "fuzz_targets/catia_display_tables.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "creo_datum"
 path = "fuzz_targets/creo_datum.rs"
 test = false

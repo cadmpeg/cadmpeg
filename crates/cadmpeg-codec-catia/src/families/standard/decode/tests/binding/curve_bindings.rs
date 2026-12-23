@@ -3,55 +3,14 @@
 
 use super::{
     build_standard_edge_curve, circle_parameter_range_from_surface_branch,
-    standard_analytic_curve_parameter_range, standard_endpoint_pair_supports_topology,
-    standard_oriented_analytic_curve_parameter_range, standard_pcurve_geometry, witness_arc_end,
-    AnnotationBuilder, CadIr, Curve, CurveGeometry, FinitePoint3, HashMap, PcurveGeometry, Point,
-    Point2, Point3, PointId, SolvedCurveGeometry, SolvedSurfaceGeometry, StandardCurveGeometry,
-    StandardCurveSupport, Surface, SurfaceGeometry, SurfaceId, Vector3,
+    standard_analytic_curve_parameter_range, standard_oriented_analytic_curve_parameter_range,
+    standard_pcurve_geometry, witness_arc_end, AnnotationBuilder, CadIr, Curve, CurveGeometry,
+    FinitePoint3, HashMap, PcurveGeometry, Point, Point2, Point3, PointId, SolvedCurveGeometry,
+    SolvedSurfaceGeometry, StandardCurveGeometry, StandardCurveSupport, Surface, SurfaceGeometry,
+    SurfaceId, Vector3,
 };
 use crate::families::standard::decode::edge_geometry::ensure_native_edge_support_surface;
 use crate::families::standard::decode::tests::binding::unit_square_surface;
-
-#[test]
-fn spherical_section_endpoint_pair_survives_topology_admission_without_pcurve() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            5.0,
-        )
-        .expect("valid SphereSurface fixture"),
-    ));
-    let section_radius = 21.0_f64.sqrt();
-    let support = StandardCurveSupport {
-        pos: 0,
-        tag: 1,
-        faces: [0, 1],
-        geometry: super::super::checked_circle(Point3::new(0.0, 2.0, 0.0), section_radius),
-    };
-    let start = Point3::new(section_radius, 2.0, 0.0);
-    let end = Point3::new(0.0, 2.0, section_radius);
-
-    assert!(standard_pcurve_geometry(
-        &surface,
-        &support,
-        start,
-        end,
-        None,
-        None,
-        &mut crate::nurbs::LaneRefusals::new()
-    )
-    .is_none());
-    assert!(standard_endpoint_pair_supports_topology(
-        &surface,
-        &support,
-        start,
-        end,
-        None,
-        &mut crate::nurbs::LaneRefusals::new()
-    ));
-}
 
 #[test]
 fn tilted_spherical_circle_rejects_chord_outside_circle_plane() {

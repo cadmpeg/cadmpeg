@@ -5,7 +5,7 @@
 //! operand the record does not read marks the feature `unstated`.
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::body::{
     Combine, DeleteFaces, Extract, Graft, Heal, Split, SplitMode, SplitTool,
@@ -25,8 +25,7 @@ use cadmpeg_ir::design::ops::swept::{
     Extrude, Helix, HelixShape, Revolve, Rib, SpineLimits, Sweep, SweepControls, SweepSection,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOptions, ProfileRef, SheetOutput, SolidOutput, Solidify,
-    Targets,
+    BodyForm, Boolean, BooleanOp, NativeOptions, SheetOutput, SolidOutput, Solidify, Targets,
 };
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Selection};
@@ -74,19 +73,13 @@ fn feature_operation(
             datums::datum(DatumElement::Frame(unread_construction(at())), options)
         }
         Operation::Curve(kind) => curve(*kind, place),
-        Operation::Extrude { effect, profile } => {
-            let profile = match profile {
-                Some(sketch) => selections::sketch_profile(sketch, place)?,
-                None => unread(place),
-            };
-            extrude(profile, solid(*effect, place))
-        }
+        Operation::Extrude { effect } => extrude(solid(*effect, place), place),
         Operation::SurfaceExtrude => extrude(
-            unread(place),
             SolidOutput {
                 body: Some(BodyForm::Sheet),
                 boolean: Some(Boolean::NewBody),
             },
+            place,
         ),
         Operation::Revolve { effect } => FeatureOperation::Revolve(Box::new(Revolve {
             profile: unread(place),
@@ -148,6 +141,7 @@ fn feature_operation(
             center: unread(place),
             second: RoundSide::Faces(unread(place)),
         }),
+        Operation::FaceFillet => FeatureOperation::unresolved(OperationFamily::Fillet),
         Operation::Chamfer => FeatureOperation::Chamfer(Box::new(Chamfer {
             sets: vec![ChamferSet {
                 edges: unread(place),
@@ -277,6 +271,14 @@ fn feature_operation(
             source_settings: NativeOptions::new(),
         })),
         Operation::Transform => FeatureOperation::unresolved(OperationFamily::TransformBodies),
+        Operation::Shape(family) => FeatureOperation::unresolved(*family),
+        Operation::Stored | Operation::StoredSolid => FeatureOperation::Stored {
+            bodies: None,
+            tessellations: Vec::new(),
+            origin: StoredOrigin::Base {},
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        },
         Operation::Wall => FeatureOperation::SheetMetal(Box::new(SheetMetal {
             kind: SheetMetalKind::Wall {
                 profile: unread(place),
@@ -312,7 +314,7 @@ const fn unread<O: MemberOrder>(place: Place<'_>) -> Selection<O> {
 
 /// A solid feature of a body combines with that body, and the first of a
 /// body with no material makes the body.
-const fn boolean(effect: Effect, place: Place<'_>) -> Boolean {
+pub(super) const fn boolean(effect: Effect, place: Place<'_>) -> Boolean {
     match (effect, place) {
         (Effect::Add, Place::Body { first: true, .. }) => Boolean::NewBody,
         (Effect::Add, _) => apply(BooleanOp::Join, place),
@@ -328,12 +330,14 @@ pub(super) fn inferred_boolean(operation: &FeatureOperation) -> Option<&'static 
     const RIB: &str = "definition.operation.value.boolean";
 
     let solid = |output: &SolidOutput| {
-        (output.body.is_none() && output.boolean == Some(Boolean::NewBody)).then_some(OUTPUT)
+        let sheet = matches!(output.body, Some(BodyForm::Sheet));
+        (!sheet && output.boolean == Some(Boolean::NewBody)).then_some(OUTPUT)
     };
     match operation {
         FeatureOperation::Extrude(extrude) => solid(&extrude.output),
         FeatureOperation::Revolve(revolve) => solid(&revolve.output),
         FeatureOperation::Sweep(sweep) => solid(&sweep.output),
+        FeatureOperation::Loft(loft) => solid(&loft.output),
         FeatureOperation::Rib(rib) => (rib.boolean == Some(Boolean::NewBody)).then_some(RIB),
         _ => None,
     }
@@ -349,7 +353,7 @@ const fn apply(op: BooleanOp, place: Place<'_>) -> Boolean {
 const fn targets(place: Place<'_>) -> Option<Targets> {
     match place {
         Place::Body { .. } => None,
-        Place::Unordered => Some(Targets::unread(Anchor::Current)),
+        Place::Unordered { .. } => Some(Targets::unread(Anchor::Current)),
     }
 }
 
@@ -360,9 +364,9 @@ const fn solid(effect: Effect, place: Place<'_>) -> SolidOutput {
     }
 }
 
-fn extrude(profile: ProfileRef, output: SolidOutput) -> FeatureOperation {
+fn extrude(output: SolidOutput, place: Place<'_>) -> FeatureOperation {
     FeatureOperation::Extrude(Box::new(Extrude {
-        profile,
+        profile: unread(place),
         loops: None,
         direction: None,
         origin: None,
@@ -427,7 +431,7 @@ fn fillet(set: FilletSet) -> FeatureOperation {
     }))
 }
 
-const fn blend_controls() -> BlendControls {
+pub(super) const fn blend_controls() -> BlendControls {
     BlendControls {
         corner_style: None,
         corners: Vec::new(),

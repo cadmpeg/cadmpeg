@@ -96,6 +96,7 @@ fn decode_strip_with_notes(
         records: &records,
         tensors: &BTreeMap::new(),
         physical: Some,
+        rolling: RollingSupports::default(),
         resolve: |index: usize, reference: AllocationReference| {
             let value = usize::try_from(reference.value).ok()?;
             match reference.encoding {
@@ -292,6 +293,7 @@ fn scalar_plane_and_cylinder_trims_report_only_inferred_intervals() {
                 records: &records,
                 tensors: &BTreeMap::new(),
                 physical: Some,
+                rolling: RollingSupports::default(),
                 resolve: |index: usize, reference: AllocationReference| {
                     let value = usize::try_from(reference.value).ok()?;
                     match reference.encoding {
@@ -345,6 +347,7 @@ fn with_side_trim(bytes: &[u8], run: impl FnOnce(Trim)) {
         records: &records,
         tensors: &BTreeMap::new(),
         physical: Some,
+        rolling: RollingSupports::default(),
         resolve: |index: usize, reference: AllocationReference| {
             let value = usize::try_from(reference.value).ok()?;
             match reference.encoding {

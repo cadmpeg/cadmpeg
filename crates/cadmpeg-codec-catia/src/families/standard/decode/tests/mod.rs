@@ -1,6 +1,7 @@
 mod binding;
 mod circle;
 mod evidence;
+mod point_table;
 mod population_merge;
 mod topology_bounds;
 mod transfer;
@@ -14,5 +15,3 @@ fn checked_circle(
         radius: cadmpeg_ir::scalar::PositiveLength::new(radius).expect("positive circle radius"),
     }
 }
-
-mod numeric_conversions;

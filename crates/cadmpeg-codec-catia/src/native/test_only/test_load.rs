@@ -2,7 +2,6 @@
 
 use crate::native::chamfer::{CatiaConsolidatedChamfer, CatiaObjectChamfer};
 use crate::native::class61::CatiaConsolidatedClass61Record;
-use crate::native::{resolved_range_interval, EntityIncidenceIndex, RelationDependencies};
 use cadmpeg_core::decode::u64_from_index;
 
 use super::test_consolidated::{
@@ -30,26 +29,21 @@ use crate::native::projection::{external_reference_views, preview_views};
 use crate::native::projection::{
     validate_alias_surface_tags, validate_owner_chart_support_aliases,
 };
-use crate::native::schema_configuration_chain::{
-    derive_schema_configuration_row_chains, CatiaSchemaConfigurationRowChain,
-};
 use crate::native::{
-    definition_schema_selections, derive_reference_signature_cohorts, design_object_id,
-    design_objects, entity_class_index, entity_suffix_framing, entity_suffix_schema_selection,
-    entity_suffix_value, entity_value_schema_selections, object_production, payload_references,
-    reference_signature, semantic_entity_indices, store_projection, terminal_null_entity_id,
-    value_production, CatiaAliasRow, CatiaArenaProjection, CatiaCatalog, CatiaCatalogEntry,
-    CatiaCatalogWire, CatiaConsolidatedCircle, CatiaConsolidatedCone, CatiaConsolidatedCylinder,
-    CatiaConsolidatedEdgeRun, CatiaConsolidatedLineProfile, CatiaConsolidatedOwnerPacket,
-    CatiaConsolidatedParameterPoint, CatiaConsolidatedPcurve, CatiaConsolidatedPlaneCarrier,
-    CatiaConsolidatedReferenceList, CatiaConsolidatedRevolution,
+    definition_schema_selections, design_object_id, design_objects, entity_class_index,
+    entity_suffix_framing, entity_value_schema_selections, payload_references, relation_expression,
+    semantic_entity_indices, store_projection, CatiaAliasRow, CatiaArenaProjection, CatiaCatalog,
+    CatiaCatalogEntry, CatiaCatalogWire, CatiaConsolidatedCircle, CatiaConsolidatedCone,
+    CatiaConsolidatedCylinder, CatiaConsolidatedEdgeRun, CatiaConsolidatedLineProfile,
+    CatiaConsolidatedOwnerPacket, CatiaConsolidatedParameterPoint, CatiaConsolidatedPcurve,
+    CatiaConsolidatedPlaneCarrier, CatiaConsolidatedReferenceList, CatiaConsolidatedRevolution,
     CatiaConsolidatedRollingBallConstruction, CatiaConsolidatedSphere, CatiaConsolidatedTorus,
     CatiaConsolidatedVertexIdentity, CatiaDesignObject, CatiaEntityReferenceIndex,
     CatiaExternalReference, CatiaFinjplSegment, CatiaLegacyEntityRun, CatiaNative,
-    CatiaObjectGraph, CatiaObjectOwner, CatiaObjectRecord, CatiaPreviewImage,
-    CatiaReferenceSignatureCohort, CatiaValueBlock, CatiaValueSchemaSelection,
-    CatiaZeroEntityEdgeStride, CatiaZeroEntityOrientedUsePair, CatiaZeroEntityOwnershipRoot,
-    CatiaZeroEntityRecord, CatiaZeroEntitySupportRun, CatiaZeroEntityVertexIncidence,
+    CatiaObjectGraph, CatiaObjectOwner, CatiaObjectRecord, CatiaPreviewImage, CatiaValueBlock,
+    CatiaValueSchemaSelection, CatiaZeroEntityEdgeStride, CatiaZeroEntityOrientedUsePair,
+    CatiaZeroEntityOwnershipRoot, CatiaZeroEntityRecord, CatiaZeroEntitySupportRun,
+    CatiaZeroEntityVertexIncidence,
 };
 use crate::object_graph;
 use std::collections::{HashMap, HashSet};
@@ -105,10 +99,15 @@ impl CatiaNative {
         )
         .expect("test source fits the service profile");
         let sources = [vec![crate::wire::records::SourceExtent::whole(bytes)]];
+        let streams = crate::legacy_entity::RunStreams::of(bytes);
+        let runs = streams.runs();
         Self::decode_with_record_sources(
             &ctx,
             bytes,
+            &crate::legacy_entity::restatement::DesignSource::new(&ctx, bytes, &runs, None)
+                .expect("restate the legacy runs"),
             &sources,
+            &runs,
             &crate::families::consolidated::records::EdgeBlockCache::default(),
             &mut crate::nurbs::LaneRefusals::new(),
         )
@@ -174,10 +173,6 @@ impl CatiaNative {
                     .map_err(cadmpeg_ir::NativeConvertError::InvalidOwner)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let schema_configuration_row_chains: Vec<CatiaSchemaConfigurationRowChain> =
-            namespace.arena_as("schema_configuration_row_chains")?;
-        let reference_signature_cohorts: Vec<CatiaReferenceSignatureCohort> =
-            namespace.arena_as("reference_signature_cohorts")?;
         let graph_ids = graphs
             .iter()
             .map(|graph| graph.id.as_str())
@@ -219,42 +214,11 @@ impl CatiaNative {
             )));
         }
         let entity_classes_by_graph_identity = entity_class_index(&records);
-        let (
-            relation_expressions,
-            relation_expression_entities,
-            entities_by_graph_identity,
-            terminal_nulls_by_graph,
-            parameter_bindings,
-        ) = semantic_entity_indices(&entity_records, &entity_classes_by_graph_identity)
-            .map_err(|error| cadmpeg_ir::NativeConvertError::InvalidOwner(error.to_string()))?;
-        let expected_reference_signature_cohorts =
-            derive_reference_signature_cohorts(&entity_records);
-        if reference_signature_cohorts != expected_reference_signature_cohorts {
-            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
-                "CATIA reference-signature cohorts are not canonical".to_string(),
-            ));
-        }
+        let (_, entities_by_graph_identity) = semantic_entity_indices(&entity_records);
         let entity_references = CatiaEntityReferenceIndex {
             entities: &entities_by_graph_identity,
             classes: &entity_classes_by_graph_identity,
-            terminal_nulls: &terminal_nulls_by_graph,
         };
-        let expected_schema_configuration_row_chains =
-            crate::test_support::with_service_context(|ctx| {
-                derive_schema_configuration_row_chains(
-                    ctx,
-                    &entity_records,
-                    &entity_references,
-                    records.iter(),
-                )
-                .map(|derived| derived.chains)
-            })
-            .map_err(|error| cadmpeg_ir::NativeConvertError::InvalidOwner(error.to_string()))?;
-        if schema_configuration_row_chains != expected_schema_configuration_row_chains {
-            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
-                "schema-configuration-row chains do not match their successor links".to_string(),
-            ));
-        }
         for graph in &mut graphs {
             graph.records = records
                 .iter()
@@ -271,7 +235,6 @@ impl CatiaNative {
                 .catalog
                 .as_ref()
                 .and_then(|catalog_id| catalogs.iter().find(|catalog| catalog.id == *catalog_id));
-            let incidences = EntityIncidenceIndex::new(&graph.records, &graph.id);
             if !graph_entities.is_empty()
                 && (graph_entities.len() != graph.records.len()
                     || graph_entities
@@ -284,21 +247,6 @@ impl CatiaNative {
                     || graph_entities
                         .iter()
                         .any(|entity| !valid_entity_record_shape(entity))
-                    || graph_entities.iter().any(|entity| {
-                        entity.reference_signature
-                            != entity_table::parse_reference_signature(entity.value_payload())
-                                .and_then(|production| {
-                                    crate::test_support::with_service_context(|ctx| {
-                                        reference_signature(
-                                            ctx,
-                                            production,
-                                            &graph.id,
-                                            &entity_references,
-                                        )
-                                    })
-                                    .ok()
-                                })
-                    })
                     || graph_entities.iter().any(|entity| {
                         let selectors = entity_table::parse_definition_schema_selectors(
                             entity.definition_prefix(),
@@ -321,69 +269,36 @@ impl CatiaNative {
                             != Some(&entity.value_schema_selections)
                     })
                     || graph_entities.iter().any(|entity| {
-                        let fields = entity.value_fields();
                         crate::test_support::with_service_context(|ctx| {
-                            value_production(ctx, entity, &incidences, &fields)
+                            relation_expression(ctx, entity, catalog)
                         })
                         .ok()
                         .as_ref()
-                            != Some(&entity.value_production)
+                            != Some(&entity.relation_expression)
                     })
                     || graph_entities.iter().any(|entity| {
-                        entity.suffix_value()
-                            != entity_suffix_value(entity.record_suffix()).as_ref()
+                        entity.suffix_framing != entity_suffix_framing(entity.record_suffix())
                     })
                     || graph_entities.iter().any(|entity| {
-                        entity.suffix_framing()
-                            != entity_suffix_framing(entity.record_suffix()).as_ref()
-                    })
-                    || graph_entities.iter().any(|entity| {
-                        crate::test_support::with_service_context(|ctx| {
-                            entity_suffix_schema_selection(ctx, entity.suffix_value(), catalog)
-                        })
-                        .ok()
-                        .as_ref()
-                            != Some(&entity.suffix_schema_selection)
-                    })
-                    || graph_entities.iter().any(|entity| {
-                        crate::test_support::with_service_context(|ctx| {
-                            resolved_range_interval(
-                                ctx,
-                                entity.value_payload(),
-                                &entity.value_schema_selections,
-                                entity.suffix_value(),
-                                &incidences,
-                                entity.entity_id,
-                            )
-                        })
-                        .ok()
-                        .as_ref()
-                            != Some(&entity.range_interval)
-                    })
-                    || graph_entities.iter().any(|entity| {
-                        let object = graph
-                            .records
-                            .iter()
-                            .find(|record| record.id == entity.object_record);
-                        entity.object_production
-                            != object.and_then(|object| {
-                                crate::test_support::with_service_context(|ctx| {
-                                    object_production(
-                                        ctx,
-                                        entity,
-                                        object,
-                                        &entity_references,
-                                        &relation_expressions,
-                                        &relation_expression_entities,
-                                        &mut RelationDependencies::new(
-                                            &parameter_bindings,
-                                            usize::MAX,
-                                        ),
-                                    )
+                        entity.formula_relation.iter().any(|relation| {
+                            relation
+                                .inputs
+                                .iter()
+                                .chain([&relation.expression_entity, &relation.output_entity])
+                                .chain(&relation.active)
+                                .any(|actual| {
+                                    crate::test_support::with_service_context(|ctx| {
+                                        entity_references.reference(
+                                            ctx,
+                                            &graph.id,
+                                            actual.reference.entity_id(),
+                                        )
+                                    })
+                                    .ok()
+                                    .as_ref()
+                                        != Some(&actual.reference)
                                 })
-                                .ok()
-                                .flatten()
-                            })
+                        })
                     })
                     || graph_entities.windows(2).any(|pair| {
                         pair[0].byte_offset.checked_add(pair[0].byte_len())
@@ -407,7 +322,6 @@ impl CatiaNative {
                 .enumerate()
                 .filter_map(|(index, record)| Some((record.entity_id()?, index)))
                 .collect::<HashMap<_, _>>();
-            let terminal_null_entity_id = terminal_null_entity_id(&record_indices);
             if record_indices.len()
                 != graph
                     .records
@@ -421,31 +335,22 @@ impl CatiaNative {
                 )));
             }
             for (ordinal, record) in graph.records.iter().enumerate() {
-                let expected_head_roles = object_graph::head_roles(record.lead, &record.head);
-                let expected_owner = expected_head_roles.owner.map(CatiaObjectOwner::from);
+                let expected_head_roles = object_graph::head_roles(&record.head);
+                let expected_owner = expected_head_roles.owner.map(CatiaObjectOwner::Entity);
                 let expected_design_object = record
                     .owner_entity_id()
                     .map(|owner| design_object_id(graph.byte_offset, owner));
                 let paired_entity = graph_entities.get(ordinal).copied();
-                let expected_class_ref =
-                    if object_graph::separator_kind_code(&record.head).is_some() {
-                        paired_entity
-                            .and_then(|entity| entity.compact_class.as_ref())
-                            .map(|class| class.ordinal)
-                    } else {
-                        expected_head_roles.class_ref
-                    };
                 let expected_storage = record
                     .storage_ref()
                     .and_then(|identity| record_indices.get(&identity))
                     .and_then(|index| graph.records.get(*index));
-                let fields = record.stated_fields();
-                let expected_reference_count = payload_references(&fields).count();
+                let expected_reference_count = payload_references(&record.payload).count();
                 let references_match = expected_reference_count == record.references.len()
                     && record
                         .references
                         .iter()
-                        .zip(payload_references(&fields))
+                        .zip(payload_references(&record.payload))
                         .all(|(actual, (entity_id, payload_offset, source))| {
                             let target = record_indices
                                 .get(&entity_id)
@@ -453,7 +358,7 @@ impl CatiaNative {
                             actual.entity_id() == entity_id
                                 && actual.payload_offset() == u64_from_index(payload_offset)
                                 && actual.source() == &source
-                                && actual.is_null() == (Some(entity_id) == terminal_null_entity_id)
+                                && actual.is_null() == (entity_id == crate::native::NULL_ENTITY_ID)
                                 && actual.target() == target.map(|target| target.id.as_str())
                                 && actual.design_object()
                                     == target.and_then(|target| target.design_object.as_deref())
@@ -461,7 +366,10 @@ impl CatiaNative {
                 if usize::try_from(record.ordinal).ok() != Some(ordinal)
                     || record.owner != expected_owner
                     || (record.class_ref(), record.storage_ref())
-                        != (expected_class_ref, expected_head_roles.storage_ref)
+                        != (
+                            expected_head_roles.class_ref,
+                            expected_head_roles.storage_ref,
+                        )
                     || record.design_object != expected_design_object
                     || record.entity_record() != paired_entity.map(|entity| entity.id.as_str())
                     || record.entity_id() != paired_entity.map(|entity| entity.entity_id)
@@ -522,14 +430,14 @@ impl CatiaNative {
                 .schema_selections
                 .sort_by_key(|selection| selection.offset);
         }
-        let design_objects = crate::test_support::with_service_context(|ctx| {
-            design_objects(ctx, &graphs, &entity_records)
-        })
-        .map_err(|error| {
-            cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                "CATIA design objects do not rederive: {error}"
-            ))
-        })?;
+        let design_objects =
+            crate::test_support::with_service_context(|ctx| design_objects(ctx, &graphs)).map_err(
+                |error| {
+                    cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+                        "CATIA design objects do not rederive: {error}"
+                    ))
+                },
+            )?;
         let stored: Vec<CatiaDesignObject> = namespace.arena_as("design_objects")?;
         let stored_by_id = stored
             .iter()
@@ -734,6 +642,7 @@ impl CatiaNative {
             &alias_rows,
             &catalogs,
             &graphs,
+            &entity_records,
             &finjpl_segments,
             &value_blocks,
         )?;
@@ -742,6 +651,7 @@ impl CatiaNative {
         let e5_curve_supports = namespace.arena_as("e5_curve_supports")?;
         let e5_edges = namespace.arena_as("e5_edges")?;
         let e5_nurbs_limit_programs = namespace.arena_as("e5_nurbs_limit_programs")?;
+        let e5_surface_wrappers = namespace.arena_as("e5_surface_wrappers")?;
         let mut consolidated_a5_charts: Vec<crate::native::a5_chart::CatiaConsolidatedA5Chart> =
             namespace.arena_as("consolidated_a5_charts")?;
         consolidated_a5_charts.sort_by_key(|chart| (chart.source_index, chart.source_offset));
@@ -822,6 +732,7 @@ impl CatiaNative {
             e5_curve_supports,
             e5_edges,
             e5_nurbs_limit_programs,
+            e5_surface_wrappers,
             entity_records,
             external_references,
             feature_containers,
@@ -829,8 +740,6 @@ impl CatiaNative {
             legacy_entity_runs,
             object_graphs: graphs,
             preview_images,
-            reference_signature_cohorts,
-            schema_configuration_row_chains,
             value_blocks,
             zero_entity_allocation_edges,
             zero_entity_edge_strides,

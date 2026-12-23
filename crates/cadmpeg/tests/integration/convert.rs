@@ -117,7 +117,7 @@ fn convert_native_owned_sheet_preserves_shared_edge_in_step() {
     let dir = tempdir().unwrap();
     let input = dir.path().join("joined.CATPart");
     let output = dir.path().join("joined.step");
-    fs::write(&input, joined_planar_sheet(0x33, 0x01)).unwrap();
+    fs::write(&input, joined_planar_sheet(0x03, 0x01)).unwrap();
     Command::cargo_bin("cadmpeg")
         .unwrap()
         .arg("convert")

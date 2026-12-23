@@ -15,14 +15,6 @@ pub(super) fn identity(view: &mut View<'_>) -> Option<u32> {
     }
 }
 
-pub(super) fn schema(view: &mut View<'_>) -> Option<u32> {
-    match view.u8()? {
-        0x32 => view.u32_le()?.checked_sub(1),
-        code @ 0x34..=0xff => Some(u32::from(code - 0x34)),
-        _ => None,
-    }
-}
-
 pub(super) fn entry(catalog: &CatiaCatalog, index: u32) -> Option<&str> {
     let entry = catalog.entries.get(index_from_u32(index))?;
     (entry.ordinal == index).then_some(entry.value.as_str())

@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface};
 use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsSurface};
@@ -34,7 +34,7 @@ use super::{near, surface_fit, SheetSurfaceFit};
 // resource-cap: MAX_ROLLING_EXTENSION_MM = N
 const MAX_ROLLING_EXTENSION_MM: f64 = 0.005;
 
-pub(super) const SPHERE_BRIDGE_RADIUS_TOLERANCE_MM: f64 = 1.0e-6;
+pub(super) const SPHERE_BRIDGE_RADIUS_RELATIVE_TOLERANCE: f64 = 1.0e-5;
 
 pub(super) enum Carrier<'a> {
     RollingBall(&'a ProceduralSurfaceDefinition, f64),
@@ -162,11 +162,11 @@ impl Carrier<'_> {
                 sphere
                     .azimuth_range
                     .endpoints()
-                    .map(|u| u * sphere.radius.get()),
+                    .map(|u| u * sphere.construction_radius.get()),
                 sphere
                     .latitude_range
                     .endpoints()
-                    .map(|v| v * sphere.radius.get()),
+                    .map(|v| v * sphere.construction_radius.get()),
             ]),
             Self::RevolvedSphere(sphere) => Some(sphere.bounds),
             Self::OffsetTensor(_, bounds, _) => Some(*bounds),
@@ -202,7 +202,7 @@ impl Carrier<'_> {
                 torus.major_scale.get().recip(),
                 torus.minor_scale.get().recip(),
             ],
-            Self::Sphere(sphere) => [sphere.radius.get().recip(); 2],
+            Self::Sphere(sphere) => [sphere.construction_radius.get().recip(); 2],
             Self::RevolvedSphere(sphere) => [sphere.radius.recip(), sphere.angular_scale.recip()],
             Self::Plane(_)
             | Self::Tensor(_)
@@ -368,6 +368,7 @@ impl Carrier<'_> {
                 let adaptive = || {
                     surface_fit::rolling(
                         definition,
+                        false,
                         [limits[0], limits[1].map(|v| v.clamp(0.0, 1.0))],
                     )
                 };
@@ -432,7 +433,11 @@ pub(super) fn offset_bridge(bytes: &[u8]) -> Option<OffsetBridge> {
     let support = allocation_reference(bytes, &mut at)?;
     let mut view = View::over_retained(bytes.get(at..)?);
     let distance = view.f64_le()?;
-    let kind = view.u8()?;
+    let kind = if view.remaining() == 34 {
+        u8::try_from(view.u16_le()?.checked_mul(4)?.checked_add(1)?).ok()?
+    } else {
+        view.u8()?
+    };
     let mut range = || IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?]);
     let bounds = [range()?.endpoints(), range()?.endpoints()];
     (distance.is_finite() && view.is_empty()).then_some(OffsetBridge {
@@ -667,11 +672,11 @@ pub(super) struct SpatialCylinder {
 }
 
 pub(super) struct RevolutionChart {
-    origin: Point3,
-    axis: UnitVector3,
-    ang_bounds: [f64; 2],
-    prof_bounds: [f64; 2],
-    angular_scale: f64,
+    pub(super) origin: Point3,
+    pub(super) axis: UnitVector3,
+    pub(super) ang_bounds: [f64; 2],
+    pub(super) prof_bounds: [f64; 2],
+    pub(super) angular_scale: f64,
 }
 
 pub(super) struct RevolvedSphere {
@@ -729,7 +734,9 @@ impl RevolvedSphere {
             }
             (scale, view.f64_le()?)
         } else if view.remaining() == 52 {
-            if view.u32_le()? != 1 || view.u32_le()? != 1 {
+            let first_arc = view.u32_le()?;
+            let last_arc = view.u32_le()?;
+            if first_arc != 1 || last_arc == 0 {
                 return None;
             }
             let scale = view.f64_le()?;
@@ -909,11 +916,14 @@ pub(super) fn analytic_bridge(bytes: &[u8]) -> Option<(AllocationReference, u8, 
         let radius = PositiveLength::new(view.f64_le()?)?;
         let s1 = view.i16_le()?;
         let s2 = view.i16_le()?;
+        let zero = view.take(8)?;
+        let order = view.u16_le()?;
+        let closure = view.u16_le()?;
         if !matches!(s1, -1 | 1)
             || !matches!(s2, -1 | 1)
-            || view.take(8)? != [0; 8]
-            || !matches!(view.u16_le()?, 0 | 1)
-            || view.u16_le()? != 1
+            || zero != [0; 8]
+            || !matches!(order, 0 | 1)
+            || !(closure == 1 || (class == 0x2a && closure == 4))
             || !view.is_empty()
         {
             return None;
@@ -965,6 +975,7 @@ pub(super) fn uncompressed_nurbs_surface(bytes: &[u8]) -> Option<NurbsSurface> {
             }
             _ => return None,
         }
+        view.counted(u64_from_index(count), 8)?;
         let distinct = (0..count)
             .map(|_| view.f64_le())
             .collect::<Option<Vec<_>>>()?;
@@ -985,6 +996,7 @@ pub(super) fn uncompressed_nurbs_surface(bytes: &[u8]) -> Option<NurbsSurface> {
                     .collect()
             }
             0x00 => {
+                view.counted(u64_from_index(count), 4)?;
                 let mults = (0..count)
                     .map(|_| view.u32_le())
                     .collect::<Option<Vec<_>>>()?;
@@ -1017,6 +1029,11 @@ pub(super) fn uncompressed_nurbs_surface(bytes: &[u8]) -> Option<NurbsSurface> {
         1 => true,
         _ => return None,
     };
+    if u_count <= usize::try_from(u_degree).ok()? || v_count <= usize::try_from(v_degree).ok()? {
+        return None;
+    }
+    let pole_count = u_count.checked_mul(v_count)?;
+    view.counted(u64_from_index(pole_count), if rational { 32 } else { 24 })?;
     let mut rows = Vec::with_capacity(u_count);
     for _ in 0..u_count {
         let mut row = Vec::with_capacity(v_count);
@@ -1533,5 +1550,69 @@ mod tests {
                 assert!(pt.distance(expected) < 1e-12);
             }
         }
+    }
+
+    #[test]
+    fn offset_bridge_accepts_compact_and_wide_kind_tails() {
+        let mut wide = vec![0x05, 0x05];
+        wide.extend(4.0_f64.to_le_bytes());
+        wide.extend(2_u16.to_le_bytes());
+        for value in [-1.0_f64, 1.0, -2.0, 2.0] {
+            wide.extend(value.to_le_bytes());
+        }
+        let parsed = offset_bridge(&wide).expect("wide kind offset bridge");
+        assert_eq!(parsed.kind, 0x09);
+        assert_eq!(parsed.distance, 4.0);
+        assert_eq!(parsed.bounds, [[-1.0, 1.0], [-2.0, 2.0]]);
+
+        let mut compact = vec![0x05, 0x05];
+        compact.extend(4.0_f64.to_le_bytes());
+        compact.push(0x15);
+        for value in [-1.0_f64, 1.0, -2.0, 2.0] {
+            compact.extend(value.to_le_bytes());
+        }
+        let parsed = offset_bridge(&compact).expect("compact kind offset bridge");
+        assert_eq!(parsed.kind, 0x15);
+    }
+
+    #[test]
+    fn analytic_bridge_accepts_sphere_closure_four_and_revolution_range() {
+        let mut bytes = vec![0x85, 0x15, 0x11, 0x0d, 0x09, 0x05];
+        bytes.extend(3_u16.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(5.0_f64.to_le_bytes());
+        bytes.extend(1_i16.to_le_bytes());
+        bytes.extend((-1_i16).to_le_bytes());
+        bytes.extend([0; 8]);
+        bytes.extend(0_u16.to_le_bytes());
+        bytes.extend(4_u16.to_le_bytes());
+        assert_eq!(
+            analytic_bridge(&bytes).map(|(_, c, r)| (c, r)),
+            Some((0x2a, 5.0))
+        );
+
+        let mut rev = vec![0x05];
+        for v in [
+            0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0,
+        ] {
+            rev.extend(v.to_le_bytes());
+        }
+        rev.extend(1_u32.to_le_bytes());
+        rev.extend(17_u32.to_le_bytes());
+        for v in [1.0_f64, 1.0, 1.0, 0.0] {
+            rev.extend(v.to_le_bytes());
+        }
+        rev.extend(0_u32.to_le_bytes());
+        rev.extend(0.5_f64.to_le_bytes());
+        assert!(RevolvedSphere::read_revolution(&rev).is_some());
+    }
+
+    #[test]
+    fn uncompressed_nurbs_surface_rejects_hostile_axis_counts() {
+        let mut bytes = Vec::new();
+        bytes.extend(3_u32.to_le_bytes());
+        bytes.extend(0x4000_0000_u32.to_le_bytes());
+        bytes.push(0x04);
+        assert!(uncompressed_nurbs_surface(&bytes).is_none());
     }
 }

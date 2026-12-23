@@ -13,14 +13,11 @@ fn owned_surface_suffix_reads_independent_axis_continuations() {
         tail.truncate(crate::layout::surface_terminal_span_tail::SUFFIX);
         tail.extend(&suffix);
         assert_eq!(
-            super::super::parse_surface_tail(&tail, 0, tail.len(), true),
+            super::parse_surface_tail(&tail, 0, tail.len(), true),
             Some(tail.len())
         );
         tail.pop();
-        assert_eq!(
-            super::super::parse_surface_tail(&tail, 0, tail.len(), true),
-            None
-        );
+        assert_eq!(super::parse_surface_tail(&tail, 0, tail.len(), true), None);
     }
     for suffix in [
         vec![0x05, 0x02, 0x09, 0x05, 0x01, 0x05, 0x07, 0x07],
@@ -260,4 +257,48 @@ fn owned_surface_reports_nonzero_extrapolation_descriptors_and_flags() {
         );
         assert!(notes[0].message.contains(expected), "{}", notes[0].message);
     }
+}
+
+/// The surface of an object stream with `tail` after its poles, and the number
+/// of charges for local limits.
+fn a8_surface_with_tail(tail: &[u8]) -> (usize, usize) {
+    let mut bytes = a8_surface_stream();
+    bytes.extend_from_slice(tail);
+    let payload_len = u32::try_from(bytes.len() - 11).expect("payload length");
+    bytes[3..7].copy_from_slice(&payload_len.to_le_bytes());
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let surfaces = crate::families::a5a8::records::a8_surfaces(&bytes, &mut refusal)
+        .expect("decode the A8 surfaces");
+    let charges = refusal
+        .take_notes()
+        .iter()
+        .filter(|note| {
+            note.code == crate::loss::CatiaLossCode::GeometrySurfaceParametersNotTransferred.kind()
+        })
+        .count();
+    (surfaces.len(), charges)
+}
+
+#[test]
+fn a8_surface_tail_length_follows_its_identifiers_and_descriptors() {
+    let mut counted = a8_surface_tail();
+    counted.truncate(135);
+    counted.extend([0x09, 0x01, 0x09, 0x0d, 0x01, 0x0d, 0x07, 0x07]);
+    assert_eq!(counted.len(), 143);
+    assert_eq!(a8_surface_with_tail(&counted), (1, 0));
+    counted.splice(1..2, [0x04, 0x40]);
+    assert_eq!(a8_surface_with_tail(&counted), (1, 0));
+    counted.pop();
+    assert_eq!(a8_surface_with_tail(&counted), (0, 0));
+}
+
+#[test]
+fn a8_surface_tail_counts_its_limits_from_their_patches() {
+    let mut tail = a8_surface_tail();
+    tail[..4].copy_from_slice(&[0x09, 0x0d, 0x05, 0x05]);
+    tail[4..12].copy_from_slice(&le_f64(0.75));
+    tail[12..20].copy_from_slice(&le_f64(0.25));
+    assert_eq!(a8_surface_with_tail(&tail), (1, 1));
+    tail[1] = 0x09;
+    assert_eq!(a8_surface_with_tail(&tail), (0, 0));
 }

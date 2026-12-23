@@ -1,0 +1,532 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Compact sketch constraint transfer (`catia.md` §7.3).
+
+use cadmpeg_ir::codec::DecodeOptions;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ops::sketch::{
+    AngleOperands, DistanceAxis, EntityDefinition, Operand, Planar, PlanarCurve, SketchRelation,
+};
+use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_test_support::EditableDecodeResult;
+
+use super::{
+    design_findings, entity, field_packet, has_loss, point_packet, roster_field, solver,
+    with_data_bloc,
+};
+use crate::loss::CatiaLossCode;
+use crate::test_support::test_container::outer_container_catpart;
+use crate::test_support::test_feature_tree::{
+    compact, escaped, part, stream_with_catalog_values, ValuedEntity, CATALOG, FTR_LIST, SKETCH,
+};
+use crate::test_support::test_product::linked_identity;
+
+const CLASSES: [&str; 14] = [
+    "2DPoint",
+    "2DLine",
+    "2DCircle",
+    "ConstraintDYS",
+    "SketchSupport",
+    "2DAxis_Origin",
+    "2DAxis_HDirection",
+    "2DAxis_VDirection",
+    "LENGTH",
+    "ftype",
+    "elts",
+    "values",
+    "father",
+    "SolveManager",
+];
+const POINT: u8 = 0x45;
+const LINE: u8 = 0x46;
+const CIRCLE: u8 = 0x47;
+const CONSTRAINT: u8 = 0x48;
+const SUPPORT: u8 = 0x49;
+const AXIS_ORIGIN: u8 = 0x4a;
+const AXIS_H: u8 = 0x4b;
+const AXIS_V: u8 = 0x4c;
+const VALUE: u8 = 0x4d;
+const FTYPE: u8 = 0x4e;
+const ELTS: u8 = 0x4f;
+const VALUES: u8 = 0x50;
+const FATHER: u8 = 0x51;
+const SOLVE_MANAGER: u8 = 0x52;
+
+/// Entity identities of the fixture sketch's support, its axes, and its first
+/// curve.
+const SUPPORT_ID: u8 = 8;
+const ORIGIN: u8 = 9;
+const H: u8 = 10;
+const V: u8 = 11;
+const A: u8 = 12;
+const B: u8 = 13;
+const C: u8 = 14;
+
+type Curve = (u8, Vec<u8>);
+
+/// A field whose list pairs each entity with the null persistent identity.
+fn list_field(tag: u8, entities: &[u8]) -> Vec<u8> {
+    let count = u8::try_from(entities.len()).expect("fixture count");
+    let mut field = vec![tag, 0x81 + count, 0x81];
+    for entity in entities {
+        field.extend([0x81 + entity, 0x81]);
+    }
+    field
+}
+
+fn constraint_payload(kind: u32, operands: &[u8], value: Option<u8>) -> Vec<u8> {
+    let mut payload = vec![FTYPE];
+    payload.extend(linked_identity([7; 16], kind, 0));
+    payload.extend(list_field(ELTS, operands));
+    if let Some(value) = value {
+        payload.extend([VALUES, 0x82, 0x81, 0x81 + value]);
+        payload.extend(escaped(0x3000));
+    }
+    payload.extend([FATHER, 0x86, 0xfe]);
+    payload
+}
+
+fn point(u: f64, v: f64) -> Curve {
+    (POINT, point_packet(u, v))
+}
+
+fn real(bytes: &mut Vec<u8>, value: f64) {
+    bytes.push(0xe6);
+    bytes.extend(value.to_le_bytes());
+}
+
+fn line(origin: [f64; 2], direction: [f64; 2], length: f64) -> Curve {
+    let mut bytes = vec![0xe8, 0xe4, 0x07, 0x37, 0x88, 0x81];
+    for value in [
+        origin[0],
+        origin[1],
+        direction[0],
+        direction[1],
+        0.0,
+        length,
+    ] {
+        real(&mut bytes, value);
+    }
+    bytes.extend([0xe7, 0xfe]);
+    (LINE, bytes)
+}
+
+fn circle(u: f64, v: f64, radius: f64) -> Curve {
+    let mut bytes = vec![0xe8, 0xe4, 0x07, 0x37, 0x88, 0x81];
+    for value in [u, v, 0.0, radius, 0.0, std::f64::consts::TAU] {
+        real(&mut bytes, value);
+    }
+    bytes.extend([0xe7, 0xfe]);
+    (CIRCLE, bytes)
+}
+
+fn record(entity_id: u8, tag: u8, payload: Vec<u8>) -> ValuedEntity {
+    ValuedEntity {
+        entity_id: u32::from(entity_id),
+        prefix: compact(0x08, tag),
+        payload,
+        value: Vec::new(),
+        suffix: Vec::new(),
+    }
+}
+
+/// Decode a part whose entity 5 is a compact sketch with `curves` from
+/// identity 12, and one constraint. The sketch support lists `axes`.
+fn decode_with_axes(
+    axes: &[u8],
+    curves: Vec<Curve>,
+    kind: u32,
+    operands: &[u8],
+    value: Option<f64>,
+) -> EditableDecodeResult {
+    let mut catalog = CATALOG.to_vec();
+    catalog.extend(["PRTSketch", "Sketch"]);
+    catalog.extend(CLASSES);
+    let catalog = with_data_bloc(catalog);
+    let mut records = part()
+        .into_iter()
+        .map(|(entity_id, prefix, payload)| ValuedEntity {
+            entity_id,
+            prefix,
+            payload,
+            value: Vec::new(),
+            suffix: Vec::new(),
+        })
+        .collect::<Vec<_>>();
+    records[4] = solver(SOLVE_MANAGER);
+    let mut support = list_field(FTR_LIST, axes);
+    support.push(0xfe);
+    records.push(record(SUPPORT_ID, SUPPORT, support));
+    records.push(record(ORIGIN, AXIS_ORIGIN, vec![0xfe]));
+    records.push(record(H, AXIS_H, vec![0xfe]));
+    records.push(record(V, AXIS_V, vec![0xfe]));
+    let mut roster = vec![SUPPORT_ID];
+    let mut next = A;
+    for (tag, packet) in curves {
+        records.push(ValuedEntity {
+            value: field_packet(packet),
+            ..record(next, tag, vec![0xfe])
+        });
+        roster.push(next);
+        next += 1;
+    }
+    let value = value.map(|value| {
+        let mut suffix = vec![0x84, 0x96, 0x82, VALUE];
+        real(&mut suffix, value);
+        records.push(ValuedEntity {
+            suffix,
+            ..record(next, VALUE, vec![0xfe])
+        });
+        next += 1;
+        next - 1
+    });
+    records.push(record(
+        next,
+        CONSTRAINT,
+        constraint_payload(kind, operands, value),
+    ));
+    roster.push(next);
+    records[3].prefix = vec![0x00, 0x08, SKETCH, SKETCH + 1];
+    records[3].payload = roster_field(&roster);
+    super::decode(
+        outer_container_catpart(&stream_with_catalog_values(&records, &catalog)).0,
+        &DecodeOptions::default(),
+    )
+}
+
+fn decode_constraint(
+    curves: Vec<Curve>,
+    kind: u32,
+    operands: &[u8],
+    value: Option<f64>,
+) -> EditableDecodeResult {
+    decode_with_axes(&[ORIGIN, H, V], curves, kind, operands, value)
+}
+
+fn unstated(result: &EditableDecodeResult) -> bool {
+    let sketch = result
+        .ir()
+        .design
+        .sketches
+        .iter()
+        .find(|sketch| entity(sketch.id.as_str()) == 5)
+        .expect("the compact sketch");
+    has_loss(
+        result,
+        CatiaLossCode::DesignSketchConstraintsUnstated,
+        sketch.id.as_str(),
+    )
+}
+
+/// The one relation of the sketch. The stored curves satisfy it, and no
+/// constraint is unstated.
+fn stated(result: &EditableDecodeResult) -> &SketchRelation<Planar> {
+    let [constraint] = result.ir().design.sketch_constraints.as_slice() else {
+        panic!("one design constraint");
+    };
+    assert!(!unstated(result));
+    assert_eq!(design_findings(result), Vec::<String>::new());
+    &constraint.relation
+}
+
+fn native(result: &EditableDecodeResult) {
+    assert!(result.ir().design.sketch_constraints.is_empty());
+    assert!(unstated(result));
+    assert_eq!(design_findings(result), Vec::<String>::new());
+}
+
+fn curve<'r>(result: &'r EditableDecodeResult, operand: &Operand<Planar>) -> &'r PlanarCurve {
+    let Operand::Entity(id) = operand else {
+        panic!("a sketch entity");
+    };
+    result
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .find_map(|entity| match &entity.definition {
+            EntityDefinition::Free(curve) if entity.id == *id => Some(curve),
+            _ => None,
+        })
+        .expect("the transferred operand")
+}
+
+/// Type 49 is a line parallel to the horizontal axis. The entity after each
+/// operand is a line of the other direction and the other axis, so the
+/// operand selection decides both the kind and the line.
+#[test]
+fn a_type_49_constraint_is_horizontal() {
+    let result = decode_constraint(
+        vec![
+            line([0.0, 0.0], [1.0, 0.0], 3.0),
+            line([0.0, 0.0], [0.0, 1.0], 3.0),
+        ],
+        49,
+        &[A, H],
+        None,
+    );
+    let SketchRelation::Horizontal { a, b: None } = stated(&result) else {
+        panic!("a horizontal line");
+    };
+    let PlanarCurve::Line { end, .. } = curve(&result, a) else {
+        panic!("a line");
+    };
+    assert_eq!([end.get().u, end.get().v], [3.0, 0.0]);
+}
+
+/// Type 50 is a line parallel to the vertical axis.
+#[test]
+fn a_type_50_constraint_is_vertical() {
+    let result = decode_constraint(
+        vec![
+            line([0.0, 0.0], [0.0, 1.0], 3.0),
+            line([0.0, 0.0], [1.0, 0.0], 3.0),
+        ],
+        50,
+        &[A, V],
+        None,
+    );
+    let SketchRelation::Vertical { a, b: None } = stated(&result) else {
+        panic!("a vertical line");
+    };
+    let PlanarCurve::Line { end, .. } = curve(&result, a) else {
+        panic!("a line");
+    };
+    assert_eq!([end.get().u, end.get().v], [0.0, 3.0]);
+}
+
+/// An axis operand is an axis of the sketch only when the sketch's support
+/// lists it.
+#[test]
+fn an_axis_that_the_support_does_not_list_is_no_operand() {
+    native(&decode_with_axes(
+        &[ORIGIN, V],
+        vec![line([0.0, 0.0], [1.0, 0.0], 3.0)],
+        49,
+        &[A, H],
+        None,
+    ));
+}
+
+#[test]
+fn a_type_34_constraint_puts_a_point_on_an_operand_or_a_line_on_a_line() {
+    let on_line = decode_constraint(
+        vec![point(2.0, 1.0), line([0.0, 1.0], [1.0, 0.0], 3.0)],
+        34,
+        &[A, B],
+        None,
+    );
+    assert!(matches!(
+        stated(&on_line),
+        SketchRelation::Coincident { .. }
+    ));
+    let on_circle = decode_constraint(
+        vec![circle(0.0, 0.0, 2.0), point(0.0, 2.0)],
+        34,
+        &[A, B],
+        None,
+    );
+    assert!(matches!(
+        stated(&on_circle),
+        SketchRelation::Coincident { .. }
+    ));
+    let at_origin = decode_constraint(vec![point(0.0, 0.0)], 34, &[A, ORIGIN], None);
+    assert!(matches!(
+        stated(&at_origin),
+        SketchRelation::Coincident {
+            b: Operand::Frame(PrincipalEntity::Origin),
+            ..
+        }
+    ));
+    let on_axis = decode_constraint(vec![line([1.0, 0.0], [1.0, 0.0], 3.0)], 34, &[A, H], None);
+    assert!(matches!(
+        stated(&on_axis),
+        SketchRelation::Collinear {
+            b: Operand::Frame(PrincipalEntity::XAxis),
+            ..
+        }
+    ));
+    native(&decode_constraint(
+        vec![circle(0.0, 0.0, 2.0), circle(0.0, 0.0, 2.0)],
+        34,
+        &[A, B],
+        None,
+    ));
+}
+
+#[test]
+fn circle_and_line_pairs_state_their_relation() {
+    let concentric = decode_constraint(
+        vec![circle(1.0, 1.0, 2.0), circle(1.0, 1.0, 3.0)],
+        35,
+        &[A, B],
+        None,
+    );
+    assert!(matches!(
+        stated(&concentric),
+        SketchRelation::Concentric { .. }
+    ));
+    for curves in [
+        vec![circle(0.0, 0.0, 2.0), line([2.0, 0.0], [0.0, 1.0], 3.0)],
+        vec![line([2.0, 0.0], [0.0, 1.0], 3.0), circle(0.0, 0.0, 2.0)],
+        vec![circle(0.0, 0.0, 2.0), circle(5.0, 0.0, 3.0)],
+    ] {
+        let tangent = decode_constraint(curves, 36, &[A, B], None);
+        assert!(matches!(
+            stated(&tangent),
+            SketchRelation::Tangent { contact: None, .. }
+        ));
+    }
+    let parallel = decode_constraint(
+        vec![
+            line([0.0, 0.0], [1.0, 0.0], 3.0),
+            line([0.0, 2.0], [1.0, 0.0], 1.0),
+        ],
+        40,
+        &[A, B],
+        None,
+    );
+    assert!(matches!(stated(&parallel), SketchRelation::Parallel { .. }));
+    let perpendicular = decode_constraint(
+        vec![
+            line([0.0, 0.0], [1.0, 0.0], 3.0),
+            line([0.0, 2.0], [0.0, 1.0], 1.0),
+        ],
+        42,
+        &[A, B],
+        None,
+    );
+    assert!(matches!(
+        stated(&perpendicular),
+        SketchRelation::Perpendicular { .. }
+    ));
+}
+
+/// The last operand of type 45 is the mirror line, and the last operand of
+/// type 46 is the equidistant point.
+#[test]
+fn the_last_of_three_operands_is_the_mirror_line_or_the_equidistant_point() {
+    let symmetric = decode_constraint(
+        vec![point(-2.0, 1.0), point(2.0, 1.0)],
+        45,
+        &[A, B, V],
+        None,
+    );
+    assert!(matches!(
+        stated(&symmetric),
+        SketchRelation::Symmetric {
+            about: Operand::Frame(PrincipalEntity::YAxis),
+            ..
+        }
+    ));
+    let equidistant = decode_constraint(
+        vec![
+            line([-2.0, 0.0], [0.0, 1.0], 3.0),
+            line([2.0, 0.0], [0.0, 1.0], 3.0),
+            point(0.0, 1.0),
+        ],
+        46,
+        &[A, B, C],
+        None,
+    );
+    let SketchRelation::EqualDistance { first, second } = stated(&equidistant) else {
+        panic!("an equal distance");
+    };
+    for [_, from] in [first, second] {
+        assert!(matches!(curve(&equidistant, from), PlanarCurve::Point(_)));
+    }
+}
+
+#[test]
+fn a_type_51_constraint_is_the_midpoint_of_its_line() {
+    for (curves, operands) in [
+        (
+            vec![point(2.0, 0.0), line([0.0, 0.0], [1.0, 0.0], 4.0)],
+            [A, B],
+        ),
+        (
+            vec![line([0.0, 0.0], [1.0, 0.0], 4.0), point(2.0, 0.0)],
+            [A, B],
+        ),
+    ] {
+        let result = decode_constraint(curves, 51, &operands, None);
+        let SketchRelation::Midpoint { of, .. } = stated(&result) else {
+            panic!("a midpoint");
+        };
+        assert!(matches!(curve(&result, of), PlanarCurve::Line { .. }));
+    }
+}
+
+#[test]
+fn a_dimension_transfers_with_its_stored_value() {
+    let literal = |value: &Dimension<cadmpeg_ir::scalar::Length>, expected: f64| {
+        assert!(matches!(value, Dimension::Literal(value) if value.get() == expected));
+    };
+    let distance = decode_constraint(
+        vec![point(1.0, 5.0), line([0.0, 1.0], [1.0, 0.0], 3.0)],
+        33,
+        &[A, B],
+        Some(4.0),
+    );
+    let SketchRelation::Distance {
+        along: None, value, ..
+    } = stated(&distance)
+    else {
+        panic!("a distance");
+    };
+    literal(value, 4.0);
+    let directed = decode_constraint(
+        vec![point(1.0, 5.0), point(4.0, 9.0)],
+        33,
+        &[A, B, H],
+        Some(3.0),
+    );
+    let SketchRelation::Distance {
+        along: Some(DistanceAxis::Along(Operand::Frame(PrincipalEntity::XAxis))),
+        value,
+        ..
+    } = stated(&directed)
+    else {
+        panic!("a distance along the horizontal axis");
+    };
+    literal(value, 3.0);
+    let length = decode_constraint(vec![line([0.0, 0.0], [1.0, 0.0], 7.0)], 37, &[A], Some(7.0));
+    let SketchRelation::Length { value, .. } = stated(&length) else {
+        panic!("a length");
+    };
+    literal(value, 7.0);
+    let radius = decode_constraint(vec![circle(0.0, 0.0, 2.5)], 44, &[A], Some(2.5));
+    let SketchRelation::Radial { value, .. } = stated(&radius) else {
+        panic!("a radius");
+    };
+    literal(value, 2.5);
+    let angle = decode_constraint(
+        vec![line([0.0, 0.0], [0.0, 1.0], 3.0)],
+        38,
+        &[A, H],
+        Some(90.0),
+    );
+    let SketchRelation::Angle {
+        between: AngleOperands::Between(_),
+        value: Dimension::Literal(value),
+        ..
+    } = stated(&angle)
+    else {
+        panic!("an angle");
+    };
+    assert!((value.get() - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+    native(&decode_constraint(
+        vec![circle(0.0, 0.0, 2.5)],
+        44,
+        &[A],
+        None,
+    ));
+}
+
+/// A type without a stated relation and an operand that is no transferred
+/// curve leave the constraint native (DI-22).
+#[test]
+fn a_constraint_without_a_stated_production_stays_unstated() {
+    let lines = || vec![line([0.0, 0.0], [1.0, 0.0], 3.0)];
+    native(&decode_constraint(lines(), 32, &[A], None));
+    native(&decode_constraint(lines(), 34, &[A, SUPPORT_ID], None));
+}

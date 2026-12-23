@@ -48,6 +48,7 @@ fn padded_terminal_reading_keeps_the_stored_spline_and_active_interval() {
             resolve: |_, _| None,
             physical: Some,
             tensors: &BTreeMap::new(),
+            rolling: RollingSupports::default(),
         };
         let mut notes = LaneRefusals::new();
         let (curve, range) = source

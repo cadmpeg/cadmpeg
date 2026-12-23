@@ -14,15 +14,25 @@ pub(crate) mod test_b2;
 pub(crate) mod test_b5;
 pub(crate) mod test_bytes;
 pub(crate) mod test_class25;
+pub(crate) mod test_constraint;
 pub(crate) mod test_container;
 pub(crate) mod test_e5;
 pub(crate) mod test_feature_tree;
 pub(crate) mod test_formula;
+pub(crate) mod test_legacy_product;
+pub(crate) mod test_legacy_run;
+pub(crate) mod test_naming_report;
 pub(crate) mod test_object_graph;
 pub(crate) mod test_parameter_map;
 pub(crate) mod test_parameters;
+pub(crate) mod test_point_run;
+pub(crate) mod test_product;
+pub(crate) mod test_rolling_ball;
 pub(crate) mod test_rolling_ball_continuation;
+pub(crate) mod test_scene_tree;
+pub(crate) mod test_sheet;
 pub(crate) mod test_sketch_bindings;
+pub(crate) mod test_swept;
 pub(crate) mod test_topology;
 pub(crate) mod test_zero_entity;
 
@@ -37,34 +47,6 @@ pub(crate) fn with_service_context<T>(
     )
     .expect("build the decode context");
     run(&ctx)
-}
-
-/// A fresh standard topology search budget, as the standard route creates one
-/// per population.
-pub(crate) fn topology_budget() -> cadmpeg_core::decode::WorkBudget {
-    cadmpeg_core::decode::WorkBudget::new(crate::solve::mesh_quotient::MAX_MESH_TOPOLOGY_OPERATIONS)
-}
-
-thread_local! {
-    static STANDARD_TOPOLOGY_LIMIT: std::cell::Cell<Option<usize>> =
-        const { std::cell::Cell::new(None) };
-}
-
-/// The work limit of each standard population's topology search: the
-/// production limit, or the one set by [`with_standard_topology_limit`].
-pub(crate) fn standard_topology_limit() -> usize {
-    STANDARD_TOPOLOGY_LIMIT
-        .get()
-        .unwrap_or(crate::solve::mesh_quotient::MAX_MESH_TOPOLOGY_OPERATIONS)
-}
-
-/// Runs `run` with every standard topology search on this thread limited to
-/// `limit` work units.
-pub(crate) fn with_standard_topology_limit<T>(limit: usize, run: impl FnOnce() -> T) -> T {
-    let outer = STANDARD_TOPOLOGY_LIMIT.replace(Some(limit));
-    let result = run();
-    STANDARD_TOPOLOGY_LIMIT.set(outer);
-    result
 }
 
 pub(crate) fn with_entity_limit<T>(

@@ -1345,15 +1345,15 @@ fn declaration_fixture_with_decoy(
     let selected_pair = field_pair(names, Options::default());
     let mut selected = View::over_retained(&selected_pair);
     let schema = [
-        super::schema(&mut selected).expect("field schema"),
-        super::schema(&mut selected).expect("field storage"),
+        super::read_catalog_entry(&mut selected).expect("field schema"),
+        super::read_catalog_entry(&mut selected).expect("field storage"),
     ];
     let next_pair = field_pair(["TolWiDRF", "CATTPSToleranceWiDRFData"], Options::default());
     let mut next = View::over_retained(&next_pair);
     schemas[0] = schema;
     schemas[1] = [
-        super::schema(&mut next).expect("next schema"),
-        super::schema(&mut next).expect("next storage"),
+        super::read_catalog_entry(&mut next).expect("next schema"),
+        super::read_catalog_entry(&mut next).expect("next storage"),
     ];
     let empty = super::Group {
         view: View::over_retained(&[]),

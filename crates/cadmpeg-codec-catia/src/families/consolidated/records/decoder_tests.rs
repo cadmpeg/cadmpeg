@@ -42,7 +42,8 @@ fn parsed_owner_boundary_cycles(
     bytes: &[u8],
     records: &[crate::wire::records::ConsolidatedRecord],
 ) -> Vec<crate::families::consolidated::records::ConsolidatedOwnerBoundaryCycle> {
-    super::consolidated_owner_boundary_cycles_from_records(bytes, records)
+    let endpoints = parsed_compact_edge_endpoints(bytes, records);
+    super::consolidated_owner_boundary_cycles_from_records(bytes, records, &endpoints)
 }
 
 #[test]

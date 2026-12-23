@@ -14,16 +14,6 @@ use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGe
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use crate::coverage::{
-    STANDARD_TOPOLOGY_MESH_REJECTION_ENDPOINT_INCIDENCE_BOUNDARY_RECONSTRUCTION_COUNT,
-    STANDARD_TOPOLOGY_MESH_REJECTION_ENDPOINT_INCIDENCE_COUNT,
-    STANDARD_TOPOLOGY_MESH_REJECTION_ENDPOINT_INCIDENCE_NO_ASSIGNMENT_COUNT,
-    STANDARD_TOPOLOGY_MESH_REJECTION_INCIDENCE_CHOICE_PRUNING_COUNT,
-    STANDARD_TOPOLOGY_MESH_REJECTION_INCIDENCE_COMPONENT_COMPOSITION_COUNT,
-    STANDARD_TOPOLOGY_MESH_REJECTION_INCIDENCE_COMPONENT_DOMAIN_COUNT,
-    STANDARD_TOPOLOGY_MESH_REJECTION_INCIDENCE_FIXED_ASSIGNMENT_COUNT,
-    STANDARD_TOPOLOGY_MESH_REJECTION_INCIDENCE_INPUT_SHAPE_COUNT,
-};
 use crate::test_support::test_a5_bound::{a5_native_edge_run_stream, a5_nurbs_bound_edge_stream};
 use crate::test_support::test_a5a8::{
     a5_freeform_curve_stream, a5_guide_curve_stream, a5_native_edge_identity_stream,
@@ -45,7 +35,7 @@ const EPS_TRANSFER_PLANE_FRAME: f64 = 1.0e-6;
 
 #[test]
 fn standard_population_scope_preserves_a_body_name_that_spells_its_identity() {
-    use super::super::StandardPopulationScope;
+    use super::super::StandardPopulationMergeScope;
     use cadmpeg_ir::document::EntityRewrite;
     use cadmpeg_ir::ids::BodyId;
     use cadmpeg_ir::topology::{Body, BodyKind};
@@ -60,8 +50,9 @@ fn standard_population_scope_preserves_a_body_name_that_spells_its_identity() {
         unstated: None,
     };
     let scoped = crate::test_support::with_service_context(|ctx| {
-        StandardPopulationScope {
+        StandardPopulationMergeScope {
             scope: "population-1",
+            remap: &std::collections::HashMap::new(),
             ctx,
         }
         .rewrite(body)
@@ -267,110 +258,6 @@ fn decode_standard_transfers_vertices_and_cylinder() {
             .sum::<usize>(),
         1
     );
-    assert_eq!(
-        [
-            "standard_topology_mesh_ambiguity_coordinate_root_closure_count",
-            "standard_topology_mesh_ambiguity_endpoint_resolution_count",
-            "standard_topology_mesh_ambiguity_distinct_topology_solutions_count",
-        ]
-        .into_iter()
-        .map(|key| wire::coverage(result.report())
-            .get(key)
-            .copied()
-            .unwrap_or(0))
-        .sum::<usize>(),
-        wire::coverage_count(
-            result.report(),
-            crate::coverage::STANDARD_TOPOLOGY_FAILURE_AMBIGUOUS_SOLUTION_COUNT.as_str()
-        )
-    );
-    assert_eq!(
-        wire::coverage(result.report())
-            .get("standard_topology_mesh_exhaustion_quotient_preparation_count"),
-        Some(&0)
-    );
-    assert_eq!(
-        [
-            "standard_topology_mesh_exhaustion_quotient_preparation_count",
-            "standard_topology_mesh_exhaustion_incidence_enumeration_count",
-            "standard_topology_mesh_exhaustion_endpoint_resolution_count",
-        ]
-        .into_iter()
-        .map(|key| wire::coverage(result.report())
-            .get(key)
-            .copied()
-            .unwrap_or(0))
-        .sum::<usize>(),
-        wire::coverage_count(
-            result.report(),
-            crate::coverage::STANDARD_TOPOLOGY_FAILURE_SEARCH_EXHAUSTED_COUNT.as_str()
-        )
-    );
-    assert_eq!(
-        wire::coverage_count(
-            result.report(),
-            crate::coverage::STANDARD_TOPOLOGY_EMPTY_ENDPOINT_DOMAIN_COUNT.as_str()
-        ) + wire::coverage_count(
-            result.report(),
-            crate::coverage::STANDARD_TOPOLOGY_SINGLETON_ENDPOINT_DOMAIN_COUNT.as_str()
-        ) + wire::coverage_count(
-            result.report(),
-            crate::coverage::STANDARD_TOPOLOGY_MULTIPLE_ENDPOINT_DOMAIN_COUNT.as_str()
-        ),
-        wire::coverage_count(
-            result.report(),
-            crate::coverage::STANDARD_TOPOLOGY_CURVE_SUPPORT_COUNT.as_str()
-        )
-    );
-    assert!(
-        wire::coverage(result.report())
-            .iter()
-            .filter(|(key, _)| {
-                key.starts_with("standard_topology_mesh_rejection_")
-                    && !key.starts_with("standard_topology_mesh_rejection_incidence_")
-                    && (!key.contains("endpoint_incidence_")
-                        || key.ends_with("endpoint_incidence_count"))
-            })
-            .map(|(_, count)| count)
-            .sum::<usize>()
-            <= 1
-    );
-    assert_eq!(
-        wire::coverage_count(
-            result.report(),
-            STANDARD_TOPOLOGY_MESH_REJECTION_ENDPOINT_INCIDENCE_COUNT.as_str()
-        ),
-        wire::coverage_count(
-            result.report(),
-            STANDARD_TOPOLOGY_MESH_REJECTION_ENDPOINT_INCIDENCE_NO_ASSIGNMENT_COUNT.as_str()
-        ) + wire::coverage_count(
-            result.report(),
-            STANDARD_TOPOLOGY_MESH_REJECTION_ENDPOINT_INCIDENCE_BOUNDARY_RECONSTRUCTION_COUNT
-                .as_str()
-        )
-    );
-    assert_eq!(
-        wire::coverage_count(
-            result.report(),
-            STANDARD_TOPOLOGY_MESH_REJECTION_ENDPOINT_INCIDENCE_NO_ASSIGNMENT_COUNT.as_str()
-        ),
-        wire::coverage_count(
-            result.report(),
-            STANDARD_TOPOLOGY_MESH_REJECTION_INCIDENCE_INPUT_SHAPE_COUNT.as_str()
-        ) + wire::coverage_count(
-            result.report(),
-            STANDARD_TOPOLOGY_MESH_REJECTION_INCIDENCE_CHOICE_PRUNING_COUNT.as_str()
-        ) + wire::coverage_count(
-            result.report(),
-            STANDARD_TOPOLOGY_MESH_REJECTION_INCIDENCE_FIXED_ASSIGNMENT_COUNT.as_str()
-        ) + wire::coverage_count(
-            result.report(),
-            STANDARD_TOPOLOGY_MESH_REJECTION_INCIDENCE_COMPONENT_DOMAIN_COUNT.as_str()
-        ) + wire::coverage_count(
-            result.report(),
-            STANDARD_TOPOLOGY_MESH_REJECTION_INCIDENCE_COMPONENT_COMPOSITION_COUNT.as_str()
-        )
-    );
 
     // The produced IR validates (free carriers, no dangling references).
     let report =
@@ -488,110 +375,6 @@ fn decode_standard_builds_surface_bound_topology_graph() {
             .map(|(_, count)| count)
             .sum::<usize>(),
         0
-    );
-    assert_eq!(
-        [
-            "standard_topology_mesh_ambiguity_coordinate_root_closure_count",
-            "standard_topology_mesh_ambiguity_endpoint_resolution_count",
-            "standard_topology_mesh_ambiguity_distinct_topology_solutions_count",
-        ]
-        .into_iter()
-        .map(|key| wire::coverage(decoded.report())
-            .get(key)
-            .copied()
-            .unwrap_or(0))
-        .sum::<usize>(),
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::STANDARD_TOPOLOGY_FAILURE_AMBIGUOUS_SOLUTION_COUNT.as_str()
-        )
-    );
-    assert_eq!(
-        wire::coverage(decoded.report())
-            .get("standard_topology_mesh_exhaustion_quotient_preparation_count"),
-        Some(&0)
-    );
-    assert_eq!(
-        [
-            "standard_topology_mesh_exhaustion_quotient_preparation_count",
-            "standard_topology_mesh_exhaustion_incidence_enumeration_count",
-            "standard_topology_mesh_exhaustion_endpoint_resolution_count",
-        ]
-        .into_iter()
-        .map(|key| wire::coverage(decoded.report())
-            .get(key)
-            .copied()
-            .unwrap_or(0))
-        .sum::<usize>(),
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::STANDARD_TOPOLOGY_FAILURE_SEARCH_EXHAUSTED_COUNT.as_str()
-        )
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::STANDARD_TOPOLOGY_EMPTY_ENDPOINT_DOMAIN_COUNT.as_str()
-        ) + wire::coverage_count(
-            decoded.report(),
-            crate::coverage::STANDARD_TOPOLOGY_SINGLETON_ENDPOINT_DOMAIN_COUNT.as_str()
-        ) + wire::coverage_count(
-            decoded.report(),
-            crate::coverage::STANDARD_TOPOLOGY_MULTIPLE_ENDPOINT_DOMAIN_COUNT.as_str()
-        ),
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::STANDARD_TOPOLOGY_CURVE_SUPPORT_COUNT.as_str()
-        )
-    );
-    assert_eq!(
-        wire::coverage(decoded.report())
-            .iter()
-            .filter(|(key, _)| {
-                key.starts_with("standard_topology_mesh_rejection_")
-                    && !key.starts_with("standard_topology_mesh_rejection_incidence_")
-                    && (!key.contains("endpoint_incidence_")
-                        || key.ends_with("endpoint_incidence_count"))
-            })
-            .map(|(_, count)| count)
-            .sum::<usize>(),
-        0
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            STANDARD_TOPOLOGY_MESH_REJECTION_ENDPOINT_INCIDENCE_COUNT.as_str()
-        ),
-        wire::coverage_count(
-            decoded.report(),
-            STANDARD_TOPOLOGY_MESH_REJECTION_ENDPOINT_INCIDENCE_NO_ASSIGNMENT_COUNT.as_str()
-        ) + wire::coverage_count(
-            decoded.report(),
-            STANDARD_TOPOLOGY_MESH_REJECTION_ENDPOINT_INCIDENCE_BOUNDARY_RECONSTRUCTION_COUNT
-                .as_str()
-        )
-    );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            STANDARD_TOPOLOGY_MESH_REJECTION_ENDPOINT_INCIDENCE_NO_ASSIGNMENT_COUNT.as_str()
-        ),
-        wire::coverage_count(
-            decoded.report(),
-            STANDARD_TOPOLOGY_MESH_REJECTION_INCIDENCE_INPUT_SHAPE_COUNT.as_str()
-        ) + wire::coverage_count(
-            decoded.report(),
-            STANDARD_TOPOLOGY_MESH_REJECTION_INCIDENCE_CHOICE_PRUNING_COUNT.as_str()
-        ) + wire::coverage_count(
-            decoded.report(),
-            STANDARD_TOPOLOGY_MESH_REJECTION_INCIDENCE_FIXED_ASSIGNMENT_COUNT.as_str()
-        ) + wire::coverage_count(
-            decoded.report(),
-            STANDARD_TOPOLOGY_MESH_REJECTION_INCIDENCE_COMPONENT_DOMAIN_COUNT.as_str()
-        ) + wire::coverage_count(
-            decoded.report(),
-            STANDARD_TOPOLOGY_MESH_REJECTION_INCIDENCE_COMPONENT_COMPOSITION_COUNT.as_str()
-        )
     );
 }
 
@@ -1071,7 +854,7 @@ fn standard_decode_transfers_consolidated_guide_curve() {
 
 #[test]
 fn population_scope_prefixes_rewritten_body_ids() {
-    use super::super::StandardPopulationScope;
+    use super::super::StandardPopulationMergeScope;
     use cadmpeg_ir::document::EntityRewrite;
     use cadmpeg_ir::ids::BodyId;
     use cadmpeg_ir::topology::{Body, BodyKind};
@@ -1085,8 +868,9 @@ fn population_scope_prefixes_rewritten_body_ids() {
         unstated: None,
     };
     let admitted = crate::test_support::with_service_context(|ctx| {
-        StandardPopulationScope {
+        StandardPopulationMergeScope {
             scope: "population-1",
+            remap: &std::collections::HashMap::new(),
             ctx,
         }
         .rewrite(body)
@@ -1106,10 +890,12 @@ fn standard_catpart_decodes_as_a_standard_population() {
         let sources = crate::container::consolidated_record_sources(&scan);
         let consolidated_records =
             crate::wire::records::consolidated_records_in_sources(&scan.data, &sources)?;
+        let logical_streams = std::cell::OnceCell::new();
         let shared = super::super::StandardSharedConsolidated::new(
             &scan.data,
             &sources,
             &consolidated_records,
+            &logical_streams,
         );
         super::super::try_decode_standard_population(
             ctx,

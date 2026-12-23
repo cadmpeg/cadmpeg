@@ -10,6 +10,14 @@ use super::{ANALYTIC_CURVE_ENDPOINT_TOLERANCE, STANDARD_FACE_BOUNDS_TOLERANCE};
 
 const ARC_BOUND_SOURCE_ROUNDOFF_FACTOR: f64 = 3.0;
 
+/// The binary32 error of a stored bound computed from `values`.
+pub(super) fn source_roundoff(values: [f64; 3]) -> f64 {
+    let scale = values
+        .into_iter()
+        .fold(1.0, |scale: f64, value| scale.max(value.abs()));
+    ARC_BOUND_SOURCE_ROUNDOFF_FACTOR * f64::from(f32::EPSILON) * scale
+}
+
 pub(in crate::families::standard::decode) fn support_bounds(
     face_bounds: &[Option<StandardFaceBounds>],
     support: &StandardCurveSupport,
