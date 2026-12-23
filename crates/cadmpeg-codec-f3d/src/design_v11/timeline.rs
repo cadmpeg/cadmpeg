@@ -37,7 +37,9 @@ use crate::design::features::Feature as Stored;
 use crate::ids::{document_prefix, native_stream};
 use crate::loss::F3dLossCode;
 use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
-use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags,
+};
 use crate::records::feature::timeline_group::DesignTimelineGroup;
 
 /// The containers and features of one document's timelines.
@@ -195,7 +197,8 @@ pub(super) fn project(
                     Entry::Follower(record) => order.features.get(&record).copied(),
                     Entry::Item(record) => order.feature(record),
                 };
-                let feature = match entry {
+                let tail = timeline.item_tail(record);
+                let mut feature = match entry {
                     Entry::Follower(record) => match order.features.get(&record) {
                         Some(stored) => resolved_item(stored),
                         None => continue,
@@ -207,9 +210,18 @@ pub(super) fn project(
                         }
                     },
                 };
+                if let Some(tail) = tail {
+                    losses.extend(tail.assumption_notes(&format!("feature {}", feature.id)));
+                    if let Some(suppressed) =
+                        tail_suppression(tail, scope, stored.map(|stored| stored.scope).or(scope))
+                    {
+                        feature.suppressed = Some(Dimension::Literal(suppressed));
+                    }
+                }
                 rolled_back.push(
                     scope
                         .and_then(|scope| scope.tail_flags)
+                        .or_else(|| tail.copied())
                         .map(|flags| flags.rolled_back),
                 );
                 if let Entry::Item(record) = entry {
@@ -249,41 +261,45 @@ pub(super) fn project(
 
 /// The rollback marker of the timeline `id` from the rolled-back flag of each
 /// of its `members` (`None` where the flags are unread): before the first
-/// rolled-back item, else after the last item. The marker is one position, so
-/// an unread item that a read built item follows stands before it, and an
-/// unread item after the first rolled-back item stands after it. A loss names
-/// a marker the flags leave open: an unread item after the last read built
-/// item of a timeline with no rolled-back item, a built item after a
-/// rolled-back item, or an unread item directly before the first rolled-back
-/// item.
+/// rolled-back item after the last built item, else after the last item. The
+/// marker is one position, so an unread item that a read built item follows
+/// stands before it, and an unread item after that first rolled-back item
+/// stands after it. A loss names a marker the flags leave open: a built item
+/// after a rolled-back item, an unread item after the last read built item of
+/// a timeline that no rolled-back item ends, or an unread item directly before
+/// the first rolled-back item.
 fn rollback(
     id: &ContainerId,
     members: &[Member],
     rolled_back: &[Option<bool>],
     losses: &mut Vec<LossNote>,
 ) -> Rollback {
-    let Some(first) = rolled_back.iter().position(|flag| *flag == Some(true)) else {
-        let built_through = rolled_back
-            .iter()
-            .rposition(|flag| *flag == Some(false))
-            .map_or(0, |last| last + 1);
-        if built_through < rolled_back.len() {
+    let built_through = rolled_back
+        .iter()
+        .rposition(|flag| *flag == Some(false))
+        .map_or(0, |last| last + 1);
+    let contradicted = rolled_back
+        .iter()
+        .take(built_through)
+        .any(|flag| *flag == Some(true));
+    if contradicted {
+        losses.push(F3dLossCode::HistoryRollbackUnread.note(format!(
+            "timeline {id}: a built item follows a rolled-back item; the last built item and the unread items directly after it are stated before the marker (open item DR-523)"
+        )));
+    }
+    let Some(first) = rolled_back
+        .iter()
+        .skip(built_through)
+        .position(|flag| *flag == Some(true))
+        .map(|after| built_through + after)
+    else {
+        if built_through < rolled_back.len() && !contradicted {
             losses.push(F3dLossCode::HistoryRollbackUnread.note(format!(
                 "timeline {id}: rollback marker not read; stated built through its last item"
             )));
         }
         return Rollback::End;
     };
-    if rolled_back
-        .iter()
-        .skip(first)
-        .any(|flag| *flag == Some(false))
-    {
-        losses.push(F3dLossCode::HistoryRollbackUnread.note(format!(
-            "timeline {id}: a built item follows a rolled-back item; stated built through its last item"
-        )));
-        return Rollback::End;
-    }
     if first
         .checked_sub(1)
         .and_then(|previous| rolled_back.get(previous))
@@ -487,6 +503,28 @@ fn beside_thread_companions(
         .map(|(record, _)| record)
         .zip((0..).filter(|position| !companions.contains(position)))
         .collect()
+}
+
+/// The suppression that the item tail `tail` gives the feature of an item
+/// whose own scope is `item` and whose feature has the scope `feature`. A
+/// suppression that the item's scope stores, or that the active configuration
+/// gives either scope, stands. Clear state bytes state none beside a feature
+/// scope that stores its own, or for an `Assemble` feature, whose joint can
+/// store another suppression.
+fn tail_suppression(
+    tail: &DesignScopeTailFlags,
+    item: Option<&DesignParameterScope>,
+    feature: Option<&DesignParameterScope>,
+) -> Option<bool> {
+    let stored = |scope: &DesignParameterScope| scope.stored_suppression().is_some();
+    let configured = |scope: &DesignParameterScope| scope.configured_suppression.is_some();
+    if item.is_some_and(stored) || item.into_iter().chain(feature).any(configured) {
+        return None;
+    }
+    let suppressed = tail.suppressed();
+    let joint = |scope: &DesignParameterScope| scope.kind() == DesignFeatureKind::Assemble;
+    let kept = feature.is_some_and(|scope| stored(scope) || joint(scope));
+    (suppressed || !kept).then_some(suppressed)
 }
 
 fn resolved_item(stored: &Stored<'_>) -> Feature {
