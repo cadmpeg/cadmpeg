@@ -75,6 +75,11 @@ pub(super) struct ProductPrereqs {
     /// Scopes after history-bound variant admission, before design-intent
     /// binding.
     pub(super) design_parameter_scopes: Vec<DesignParameterScope>,
+    /// The scope record of each persistent identity, by Design stream.
+    pub(super) design_persistent_identities: std::collections::HashMap<
+        String,
+        crate::design::decode::scope_tables::PersistentIdentities,
+    >,
     pub(super) design_parameter_scope_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     /// Sheet-metal settings records, decoded before the scopes that link them.
     pub(super) design_sheet_metal_settings:
@@ -164,6 +169,7 @@ impl ProductPrereqs {
             design_ambiguous_current_poses: _,
             design_component_occurrence_losses: _,
             design_parameter_scopes,
+            design_persistent_identities: _,
             design_parameter_scope_losses: _,
             design_sheet_metal_settings: _,
             design_sheet_metal_settings_given_up: _,
@@ -484,6 +490,11 @@ fn read(
         } else {
             crate::design::decode::scopes::parameter_scope::SupersededScopeEnvelopes::default()
         };
+    let design_persistent_identities = if full_design {
+        crate::design::decode::scope_tables::attach(ctx, scan, &mut design_parameter_scopes)?
+    } else {
+        std::collections::HashMap::new()
+    };
     let mut design_record_losses = Vec::new();
     given_up.extend(crate::design::decode::record::give_up_frames(
         ctx,
@@ -577,6 +588,7 @@ fn read(
         design_ambiguous_current_poses,
         design_component_occurrence_losses,
         design_parameter_scopes,
+        design_persistent_identities,
         design_parameter_scope_losses,
         design_sheet_metal_settings,
         design_sheet_metal_settings_given_up,

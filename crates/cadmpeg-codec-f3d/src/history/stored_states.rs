@@ -34,6 +34,7 @@ use cadmpeg_asm::brep::AsmBrep;
 use crate::brep::Brep;
 use crate::geometry_admission::{self, Note};
 use crate::history_records::fast_map::{FastMap, FastSet};
+use crate::history_records::tail::same_content;
 use cadmpeg_asm::history::{DeltaStateView, EntityChange, EntityVersionWalker, SlotVersions};
 
 pub(crate) mod patch;
@@ -108,6 +109,68 @@ fn wants_at(wanted: &BTreeSet<Want>, state: i64) -> impl Iterator<Item = &Want> 
             }..,
         )
         .take_while(move |want| want.state == state)
+}
+
+/// Whether the head of the history of `blob` holds the geometry of its state
+/// `state`: each entity slot that a later state changes holds a record of
+/// equal content in both, where the pointer to the attribute chain is no
+/// content, or holds an attribute record or no record in each. `false` where
+/// the history or its record archive does not decode, or where one of the
+/// later states changes a slot twice.
+pub(crate) fn same_geometry_since(
+    ctx: &DecodeContext<'_>,
+    blob: &Blob<'_>,
+    state: i64,
+) -> Result<bool, CodecError> {
+    let unbound = task(ctx, "the history and its record archive", |ctx| {
+        Ok(super::decode_unbound(
+            ctx,
+            blob.bytes,
+            blob.stream,
+            blob.width,
+            blob.history_boundary,
+            cadmpeg_core::parallelism(),
+        )?
+        .ok_or_else(|| "the history or its record archive does not decode".to_owned()))
+    })?;
+    let Ok((states, cached)) = unbound else {
+        return Ok(false);
+    };
+    let archive = &cached.archive;
+    let mut walker = EntityVersionWalker::<cadmpeg_ir::index::FastBuildHasher>::new(
+        &states,
+        cached.active_count,
+        &cached.archived_ids,
+    );
+    let mut head = FastMap::<i64, Option<i64>>::default();
+    while let Some(index) = walker.next_step() {
+        let versions = walker.versions();
+        if states[index].state_id == state {
+            let record = |revision: Option<i64>| revision.and_then(|found| archive.get(found));
+            return Ok(head.iter().all(|(slot, head)| {
+                let (before, after) = (versions.get(*slot), *head);
+                match (record(before), record(after)) {
+                    (Some(before), Some(after)) if same_content(before, after) => true,
+                    (left, right) => {
+                        left.is_some() == before.is_some()
+                            && right.is_some() == after.is_some()
+                            && left.is_none_or(super::binding::transition_geometry::attribute)
+                            && right.is_none_or(super::binding::transition_geometry::attribute)
+                    }
+                }
+            }));
+        }
+        let mut changed = FastSet::default();
+        for change in &states[index].changes {
+            if let Some(slot) = change.new_ref().or_else(|| change.old_ref()) {
+                if !changed.insert(slot) {
+                    return Ok(false);
+                }
+                head.entry(slot).or_insert_with(|| versions.get(slot));
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// The records of one stored state.
