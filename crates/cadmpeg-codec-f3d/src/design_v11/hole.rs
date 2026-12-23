@@ -303,42 +303,72 @@ fn edge_places(
             inputs.push(input(picks, Some((Subject::Whole, Relation::Coincident))));
             continue;
         };
-        if !fraction_is_length(fraction.get(), ends, entry.resolved, source) {
+        let place = edge_place(fraction.get(), ends, entry.resolved, source);
+        let assumed = match place {
+            EdgePlace::FromStart => None,
+            EdgePlace::FromEnd => Some(
+                "measured from the end of the edge, because its position lies there and not at that place from the start",
+            ),
+            EdgePlace::Open => Some("a fraction of the length of the edge from its start"),
+        };
+        if let Some(reading) = assumed {
             source.assume(
                 F3dLossCode::HoleEdgeFractionAssumed,
                 format_args!(
-                    "the stored place {} of its position on an edge is read as a fraction of the length of the edge (DR-220)",
+                    "the stored place {} of its position on an edge is read as {reading} (DR-220)",
                     fraction.get()
                 ),
             );
         }
         inputs.push(ConstructionInput {
             value: Some(ScalarDimension::Ratio(Dimension::Literal(fraction))),
+            reversed: (place == EdgePlace::FromEnd).then_some(true),
             ..input(picks, Some((Subject::Whole, Relation::AtParameter)))
         });
     }
     inputs
 }
 
-/// Whether `fraction` of the length of an edge gives `entry` for every edge
-/// curve, or for the segment between the `ends` of the edge.
-fn fraction_is_length(
+/// Where the ends of an edge show that a stored place on it lies.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EdgePlace {
+    /// At the fraction of the length from the start of the edge.
+    FromStart,
+    /// At the fraction of the length from the end of the edge.
+    FromEnd,
+    /// The ends do not show the place.
+    Open,
+}
+
+/// Where `entry` lies on an edge with these `ends` and the stored place
+/// `fraction`. The segment between the ends shows every place on a straight
+/// edge, and the places `0` and `1` on a curved one.
+fn edge_place(
     fraction: f64,
     ends: Option<[FinitePoint3; 2]>,
     entry: Option<FinitePoint3>,
     source: &Source<'_>,
-) -> bool {
-    if fraction == 0.0 || fraction == 1.0 {
-        return true;
-    }
+) -> EdgePlace {
     let (Some([start, end]), Some(entry)) = (ends, entry) else {
-        return false;
+        return if fraction == 0.0 || fraction == 1.0 {
+            EdgePlace::FromStart
+        } else {
+            EdgePlace::Open
+        };
     };
     let (start, end, entry) = (start.get(), end.get(), entry.get());
-    start
-        .translated(end.vector_from(start), fraction)
-        .distance(entry)
-        <= source.read.tolerances.linear.get()
+    let lies_from = |from: Point3, to: Point3| {
+        from.translated(to.vector_from(from), fraction)
+            .distance(entry)
+            <= source.read.tolerances.linear.get()
+    };
+    if lies_from(start, end) {
+        EdgePlace::FromStart
+    } else if lies_from(end, start) {
+        EdgePlace::FromEnd
+    } else {
+        EdgePlace::Open
+    }
 }
 
 /// The edges that a hole lies at a stored distance from. `RefDimN` is the

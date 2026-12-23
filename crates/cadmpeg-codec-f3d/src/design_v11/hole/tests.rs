@@ -660,9 +660,11 @@ fn a_point_record_on_an_edge_states_the_edge_and_the_place_on_it() {
     }
 }
 
-#[test]
-fn a_fraction_of_a_straight_edge_is_a_fraction_of_its_length() {
-    let mut document = edge_document(11, Some(0.5));
+/// What a hole at x = 10 states for the stored place `fraction` on an edge
+/// along x between `ends`: its value, whether it is measured from the end of
+/// the edge, and whether it is assumed.
+fn place_between(fraction: f64, ends: [f64; 2]) -> (Option<ScalarDimension>, Option<bool>, bool) {
+    let mut document = edge_document(11, Some(fraction));
     document.records.design_parameter_scopes[0]
         .try_edit(|draft| {
             draft.previous_history_state_id = Some(4);
@@ -670,16 +672,49 @@ fn a_fraction_of_a_straight_edge_is_a_fraction_of_its_length() {
         })
         .unwrap();
     document.records.design_entity_selection_operands = vec![entity(90, 900, Some(7))];
-    let mut assumed = |end: f64| {
-        let point = |x: f64| FinitePoint3::new(Point3::new(x, 20.0, 30.0)).unwrap();
-        let mut side = edge_at(7, point(10.0));
-        side.witness.endpoints = Some([point(0.0), point(end)]);
-        document.records.design_parameter_scopes[0].input_states = vec![state(4, vec![side])];
-        let stated = document.stated();
-        stated.noted(F3dLossCode::HoleEdgeFractionAssumed)
+    let point = |x: f64| FinitePoint3::new(Point3::new(x, 20.0, 30.0)).unwrap();
+    let mut side = edge_at(7, point(0.5 * (ends[0] + ends[1])));
+    side.witness.endpoints = Some(ends.map(point));
+    document.records.design_parameter_scopes[0].input_states = vec![state(4, vec![side])];
+    let stated = document.stated();
+    let HolePositions::Placed(points) = &hole(&stated).positions else {
+        panic!("expected a placed point")
     };
-    assert!(!assumed(20.0));
-    assert!(assumed(24.0));
+    let [input] = points[0].inputs.as_slice() else {
+        panic!("expected one input")
+    };
+    (
+        input.value.clone(),
+        input.reversed,
+        stated.noted(F3dLossCode::HoleEdgeFractionAssumed),
+    )
+}
+
+/// f3d.md: the place is `0` at the start of the edge and `1` at its end, and
+/// between them a fraction of the length of a straight edge.
+#[test]
+fn a_place_on_an_edge_is_compared_with_the_ends_of_the_edge() {
+    for (fraction, ends, reversed, assumed) in [
+        (0.5, [0.0, 20.0], None, false),
+        (0.5, [0.0, 24.0], None, true),
+        (0.0, [10.0, 50.0], None, false),
+        (1.0, [-30.0, 10.0], None, false),
+        (0.0, [10.0, 10.0], None, false),
+        // The edge runs from the other end.
+        (0.0, [50.0, 10.0], Some(true), true),
+        (1.0, [10.0, -30.0], Some(true), true),
+        (0.25, [40.0, 0.0], Some(true), true),
+        // The point lies at neither end.
+        (0.0, [0.0, 50.0], None, true),
+        (1.0, [0.0, 50.0], None, true),
+    ] {
+        let ratio = Dimension::Literal(FiniteReal::new(fraction).unwrap());
+        assert_eq!(
+            place_between(fraction, ends),
+            (Some(ScalarDimension::Ratio(ratio)), reversed, assumed),
+            "{fraction} {ends:?}"
+        );
+    }
 }
 
 /// A whole-body recipe operand of the hole at `record`, named by the scope
