@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Project planar and spatial sketch geometry.
 
-use crate::design::dimensions::{planar_point, sketch_normal_sign};
+use crate::design::dimensions::sketch_normal_sign;
 use crate::design::face_resolve::{
     placement_origin, placement_point, placement_vector, sketch_curve_is_spatial,
 };
@@ -27,7 +27,6 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 use std::collections::{HashMap, HashSet};
 
-const EPS_SPATIAL_OWNER_DEPTH: f64 = 1.0e-9;
 const EPS_SKETCH_PROJECT_PROJECT_SKETCH_DESIGN_E9: f64 = 1.0e-9;
 const EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_DESIGN_E9: f64 = 1.0e-9;
 const EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E9: f64 = 1.0e-9;
@@ -41,8 +40,10 @@ fn planar_ellipse(
     [major, minor]: [Vector3; 2],
     radii: [PositiveLength; 2],
     [start, end]: [f64; 2],
+    linear_tolerance: f64,
 ) -> Option<SketchGeometry> {
-    if !planar_point(&center)
+    if !center.is_finite()
+        || center.z.abs() > linear_tolerance
         || major.z.abs() > EPS_SKETCH_PROJECT_PROJECT_SKETCH_DESIGN_E9
         || minor.z.abs() > EPS_SKETCH_PROJECT_PROJECT_SKETCH_DESIGN_E9
     {
@@ -137,9 +138,13 @@ fn shared_curve_identities(curves: &[SketchCurveIdentity]) -> HashSet<(&str, u32
 fn spatial_geometry_owners<'a>(
     points: &'a [SketchPoint],
     curves: &'a [SketchCurveIdentity],
+    linear_tolerance: f64,
 ) -> HashSet<(&'a str, u32)> {
     let mut owners = HashSet::new();
-    for curve in curves.iter().filter(|curve| sketch_curve_is_spatial(curve)) {
+    for curve in curves
+        .iter()
+        .filter(|curve| sketch_curve_is_spatial(curve, linear_tolerance))
+    {
         let (Some(scope), Some(owner)) = (native_stream(&curve.id), curve.owner_reference) else {
             continue;
         };
@@ -149,7 +154,7 @@ fn spatial_geometry_owners<'a>(
     }
     for point in points
         .iter()
-        .filter(|point| point.depth().abs() > EPS_SPATIAL_OWNER_DEPTH)
+        .filter(|point| point.depth().abs() > linear_tolerance)
     {
         let (Some(scope), Some(owner)) = (native_stream(&point.id), point.owner_reference) else {
             continue;
@@ -276,6 +281,7 @@ impl<'a> SketchProjectInputs<'a> {
 /// Project placed Design sketches and their exact planar point/curve records.
 pub(crate) fn project_planar_sketches(
     inputs: &SketchProjectInputs<'_>,
+    linear_tolerance: f64,
 ) -> Result<(Vec<Sketch>, Vec<SketchEntity>), cadmpeg_core::CodecError> {
     use cadmpeg_ir::scalar::{Angle, Length};
 
@@ -297,7 +303,7 @@ pub(crate) fn project_planar_sketches(
         };
         placements_by_suffix.insert((scope, owner), placement);
     }
-    let spatial_owners = spatial_geometry_owners(points, curves);
+    let spatial_owners = spatial_geometry_owners(points, curves, linear_tolerance);
     let mut sketches = Vec::new();
     for placement in placements {
         if u32::try_from(placement.entity_id.suffix()).is_ok_and(|owner| {
@@ -404,7 +410,7 @@ pub(crate) fn project_planar_sketches(
         };
         let geometry = match source {
             SketchCurveGeometry::Line { start, end, .. }
-                if planar_point(start.as_raw()) && planar_point(end.as_raw()) =>
+                if !sketch_curve_is_spatial(curve, linear_tolerance) =>
             {
                 let start = start.as_raw();
                 let end = end.as_raw();
@@ -422,10 +428,7 @@ pub(crate) fn project_planar_sketches(
                 radius,
                 start_angle,
                 end_angle,
-            } if planar_point(center.as_raw())
-                && reference_direction.as_raw().z.abs()
-                    <= EPS_SKETCH_PROJECT_PROJECT_SKETCH_DESIGN_E9 =>
-            {
+            } if !sketch_curve_is_spatial(curve, linear_tolerance) => {
                 let Some(orientation) = sketch_normal_sign(normal.as_raw()) else {
                     continue;
                 };
@@ -468,6 +471,7 @@ pub(crate) fn project_planar_sketches(
                     [*major_direction.as_raw(), *minor_direction.as_raw()],
                     [*major_radius, *minor_radius],
                     [start_parameter.get(), end_parameter.get()],
+                    linear_tolerance,
                 ) else {
                     continue;
                 };
@@ -476,7 +480,7 @@ pub(crate) fn project_planar_sketches(
             SketchCurveGeometry::Nurbs { geometry, .. }
                 if geometry.degree() != 0
                     && geometry.poles().point_count() > index_from_u32(geometry.degree())
-                    && geometry.poles().points().all(planar_point) =>
+                    && !sketch_curve_is_spatial(curve, linear_tolerance) =>
             {
                 let poles = geometry.poles();
                 let planar_poles = poles
@@ -499,7 +503,7 @@ pub(crate) fn project_planar_sketches(
                 ))
             }
             SketchCurveGeometry::Conic { geometry, .. }
-                if geometry.poles().points().all(planar_point) =>
+                if !sketch_curve_is_spatial(curve, linear_tolerance) =>
             {
                 let poles = geometry.poles();
                 SketchGeometry::Curve(PlanarCurve::Nurbs(
@@ -641,7 +645,7 @@ pub(crate) fn project_spatial_sketch_design(
         };
         placements_by_suffix.insert((scope, owner), placement);
     }
-    let mut spatial_owners = spatial_geometry_owners(points, curves);
+    let mut spatial_owners = spatial_geometry_owners(points, curves, search.linear_tolerance);
     for surface in surfaces {
         let (Some(scope), Some(owner)) = (native_stream(&surface.id), surface.owner_reference)
         else {

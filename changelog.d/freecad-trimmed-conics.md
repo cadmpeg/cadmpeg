@@ -1,0 +1,1 @@
+A FreeCAD edge on a trimmed parabola or hyperbola has its exact curve and range. A placed one no longer makes the whole document fail with `carrier has no solved geometry`; a placed curve that still has no solved geometry is a replica of its base.

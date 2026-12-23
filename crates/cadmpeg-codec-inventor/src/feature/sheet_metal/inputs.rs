@@ -70,6 +70,7 @@ pub(in crate::feature) fn project(
                     .historical
                     .get(&key)
                     .map(|edge| &edge.geometry)
+                    .or_else(|| inventory.edge_inputs.geometry.get(&key))
             } else {
                 inventory.edge_inputs.geometry.get(&key)
             }

@@ -54,7 +54,7 @@ fn generated_part_object_streams_walk_to_their_end() {
     let resolved = payload("Contents/Config-0-ResolvedFeatures");
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let version =
-        crate::carchive::walk_version(crate::container::declared_sw_version(&scan), config);
+        crate::carchive::walk_version(crate::container::declared_sw_version(&scan), config, None);
     let count = crate::archive::resolved_count(resolved).expect("map count");
     let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")

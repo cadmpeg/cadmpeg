@@ -11,7 +11,10 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::units::FinitePoint2;
 
-use crate::test_support::{profile_body, profile_group, sketch_document, Member2d, ProfileFrame};
+use crate::test_support::{
+    profile_body, profile_group, sketch_document, sketch_document_with_classes, Member2d,
+    ProfileFrame, SKETCH_CLASSES,
+};
 use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre coordinate with the hand-computed one.
@@ -567,4 +570,195 @@ fn spline_builder_uses_the_record_layout() {
         View::f64_le_at(body, bsp_curve_2d::FIRST_POLE_X - object_frame::LEN),
         Some(0.0)
     );
+}
+
+#[test]
+fn legacy_profile_and_curve_classes_keep_the_documented_frame() {
+    use crate::test_support::{Slot, Slots};
+    let members = [
+        Member2d::Line([0.0, 0.0, 0.01, 0.0]),
+        Member2d::Circle([0.0, 0.0, 0.005]),
+        Member2d::Arc([0.0, 0.0, 0.004, 0.0, FRAC_PI_2]),
+    ];
+    let result = decode(crate::test_support::legacy::extent_document(
+        EXTRUDE,
+        &XY,
+        &members,
+        Slots {
+            kind: Slot::Double(13.0),
+            side: Slot::Double(2.0),
+            third: Slot::Double(0.003),
+            angle: Slot::Empty,
+        },
+    ));
+    assert_eq!(result.ir().design.sketches.len(), 1);
+    let frame = frame_of(&result);
+    let curves = curves(&result);
+    assert_eq!(curves.len(), 3);
+    let ends = line_ends(&frame, &curves[0]);
+    assert_near(ends[0], [0.0, 0.0, 0.0]);
+    assert_near(ends[1], [10.0, 0.0, 0.0]);
+    assert!(matches!(curves[1], PlanarCurve::Circle { .. }));
+    assert!(matches!(curves[2], PlanarCurve::Arc { .. }));
+    assert!(!codes(&result).contains(&"sketch.unread".to_owned()));
+    assert!(codes(&result).contains(&"feature.legacy-operands-assumed".to_owned()));
+}
+
+fn extended_profile(current_reference: bool) -> DecodeResult {
+    use crate::test_support::{Slot, Slots};
+    decode(crate::test_support::legacy::extended_extent_document(
+        EXTRUDE,
+        &XY,
+        &[Member2d::Circle([0.0, 0.0, 0.005])],
+        Slots {
+            kind: Slot::Double(13.0),
+            side: Slot::Double(2.0),
+            third: Slot::Double(0.003),
+            angle: Slot::Empty,
+        },
+        current_reference,
+    ))
+}
+
+#[test]
+fn extended_profile_reads_its_members_and_retains_its_plane_reference() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::options::NativeOption;
+    let result = extended_profile(false);
+    assert_eq!(curves(&result).len(), 1);
+    assert!(matches!(curves(&result)[0], PlanarCurve::Circle { .. }));
+    let key = cadmpeg_ir::design::names::CodecName::new(
+        &cadmpeg_ir::codec_id!("solidedge"),
+        "profile-plane-object",
+    )
+    .unwrap();
+    assert_eq!(
+        result.ir().design.sketches[0].native_options.get(&key),
+        Some(&NativeOption::Integer(Dimension::Literal(1)))
+    );
+    assert!(messages(&result, "feature.legacy-operands-assumed")
+        .iter()
+        .any(|message| message.contains("extended profile fields")));
+    assert!(!codes(&result).contains(&"sketch.unread".to_owned()));
+}
+
+#[test]
+fn current_profile_members_take_precedence_over_an_extended_reference() {
+    let result = extended_profile(true);
+    assert_eq!(curves(&result).len(), 1);
+    assert!(result.ir().design.sketches[0].native_options.is_empty());
+    assert!(!messages(&result, "feature.legacy-operands-assumed")
+        .iter()
+        .any(|message| message.contains("extended profile fields")));
+}
+
+#[test]
+fn extended_profile_requires_its_plane_markers() {
+    use crate::test_support::{Slot, Slots};
+    let result = decode(
+        crate::test_support::legacy::invalid_extended_extent_document(
+            EXTRUDE,
+            &XY,
+            &[Member2d::Circle([0.0, 0.0, 0.005])],
+            Slots {
+                kind: Slot::Double(13.0),
+                side: Slot::Double(2.0),
+                third: Slot::Double(0.003),
+                angle: Slot::Empty,
+            },
+        ),
+    );
+    assert!(result.ir().design.sketches.is_empty());
+    assert!(codes(&result).contains(&"sketch.unread".to_owned()));
+}
+
+#[test]
+fn extended_profile_preserves_a_translated_frame() {
+    use crate::test_support::{Slot, Slots};
+    let frame = ProfileFrame {
+        origin: [0.001, 0.002, 0.003],
+        normal: [0.0, -1.0, 0.0],
+        x_axis: [1.0, 0.0, 0.0],
+    };
+    let result = decode(crate::test_support::legacy::extended_extent_document(
+        EXTRUDE,
+        &frame,
+        &[Member2d::Line([0.0, 0.0, 0.01, 0.02])],
+        Slots {
+            kind: Slot::Double(13.0),
+            side: Slot::Double(2.0),
+            third: Slot::Double(0.003),
+            angle: Slot::Empty,
+        },
+        false,
+    ));
+    let curves = curves(&result);
+    let ends = line_ends(&frame_of(&result), &curves[0]);
+    assert_near(ends[0], [1.0, 2.0, 3.0]);
+    assert_near(ends[1], [11.0, 2.0, 23.0]);
+}
+
+#[test]
+fn each_older_operand_class_reports_its_assumed_layout_without_older_parts() {
+    let line = [Member2d::Line([0.0, 0.0, 0.01, 0.0])];
+    let read = |classes: &[&str]| {
+        decode(sketch_document_with_classes(
+            EXTRUDE,
+            72,
+            SET + 1,
+            vec![profile_group(SET, &XY, 1, 200, &line)],
+            classes,
+        ))
+    };
+    let assumed = "feature.legacy-operands-assumed".to_owned();
+    let current = read(&SKETCH_CLASSES);
+    assert!(!codes(&current).contains(&assumed));
+    for (name, older) in [
+        ("CLSID_JProfile", "Profile Object"),
+        ("CLSID_JProfile2d", "Profile2d Object"),
+        ("CLSID_JLine2d", "Line Object"),
+    ] {
+        let classes = SKETCH_CLASSES.map(|class| if class == name { older } else { class });
+        let result = read(&classes);
+        assert_eq!(result.ir().design.sketches.len(), 1, "{older}");
+        assert_eq!(curves(&result).len(), 1, "{older}");
+        assert_eq!(
+            codes(&result)
+                .iter()
+                .filter(|code| **code == assumed)
+                .count(),
+            1,
+            "{older}"
+        );
+    }
+    // A declaration that no object uses assumes no layout.
+    let classes = SKETCH_CLASSES.map(|class| {
+        if class == "CLSID_JCircle2d" {
+            "Circle Object"
+        } else {
+            class
+        }
+    });
+    assert!(!codes(&read(&classes)).contains(&assumed));
+}
+
+#[test]
+fn an_arc_runs_in_its_stored_direction() {
+    const VALUES: [f64; 5] = [0.034, 0.024, 0.006, 0.25, 2.0];
+    for (direction, ends, assumed) in [
+        (1, [0.25, 2.0], 0),
+        (0, [2.0, 0.25], 0),
+        (2, [0.25, 2.0], 1),
+    ] {
+        let result = with_members(&XY, &[Member2d::DirectedArc(VALUES, direction)]);
+        let [PlanarCurve::Arc { start, end, .. }] = curves(&result)[..] else {
+            panic!("expected one arc");
+        };
+        assert!((start.get() - ends[0]).abs() <= EPS_MM);
+        assert!((end.get() - ends[1]).abs() <= EPS_MM);
+        assert_eq!(
+            messages(&result, "sketch.arc-direction-assumed").len(),
+            assumed
+        );
+    }
 }

@@ -9,7 +9,7 @@ fn an_assemble_feature_takes_the_suppression_of_its_motion_record() {
     let flag = |value| Located { value, offset: 0 };
     let stated = |ordinal, suppressed| DesignJointMotion {
         activation: Some(DesignJointActivation {
-            locked: flag(false),
+            locked: Some(flag(false)),
             suppressed: flag(suppressed),
             light_bulb: flag(true),
         }),
@@ -97,7 +97,7 @@ fn an_assemble_feature_takes_the_suppression_of_its_motion_record() {
             .collect::<Vec<_>>(),
         [true, false, false, false, true, false, false, true, true, true, true, true, false]
     );
-    let conflicts = [51, 71, 91, 111, 121];
+    let conflicts = [71];
     assert_eq!(
         crate::test_support::loss_codes(&losses),
         conflicts.map(|_| crate::loss::F3dLossCode::AssemblyJointSuppressionConflict.kind())

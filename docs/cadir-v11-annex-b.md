@@ -8,17 +8,21 @@ Each type below is given by the JSON Schema of its wire form in the decode sidec
 
 ```json
 {
+  "description": "The source location of an annotated record.",
   "type": "object",
   "properties": {
     "stream": {
+      "description": "Container stream that holds the record.",
       "$ref": "#/$defs/StreamName"
     },
     "offset": {
+      "description": "Byte offset of the record within its source stream, when known.",
       "type": "integer",
       "format": "uint64",
       "minimum": 0
     },
     "tag": {
+      "description": "Source record or class name, when the decoder can attribute one.",
       "type": "string"
     }
   },
@@ -202,6 +206,7 @@ Each type below is given by the JSON Schema of its wire form in the decode sidec
 
 ```json
 {
+  "description": "Field exactness overrides, at least one.",
   "type": "object",
   "additionalProperties": false,
   "patternProperties": {
@@ -383,6 +388,7 @@ Each type below is given by the JSON Schema of its wire form in the decode sidec
 
 ```json
 {
+  "description": "Name of a container stream inside a source format.",
   "type": "string",
   "minLength": 1
 }

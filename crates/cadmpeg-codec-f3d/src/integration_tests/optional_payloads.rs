@@ -61,6 +61,7 @@ fn damaged_first_optional_frame_keeps_detection_and_required_brep_admission() {
     assert!(!decoded.report().losses.is_empty());
     assert!(<F3dCodec as CodecBackend>::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         decoded.ir(),
         None,
     )
@@ -146,6 +147,7 @@ fn unreadable_assets_preserve_the_complete_model_and_exact_archive() {
             super::assert_valid(&decoded);
             assert!(<F3dCodec as CodecBackend>::validate_native(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
                 decoded.ir(),
                 None,
             )

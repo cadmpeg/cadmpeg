@@ -14,7 +14,7 @@ use crate::surface::{LocalSystemClassification, PlaneLocalSystem};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::units::FiniteVector;
 
@@ -246,6 +246,74 @@ fn positional_plane_missing_slots_remain_unplaced() {
         .expect("a missing support slot does not define a frame");
         assert!(ir.geometry.surfaces.is_empty());
     });
+}
+
+#[test]
+fn nonvisible_plane_envelope_transfers_in_novisgeom_namespace() {
+    let mut scan = scan_bytes_ok(crate::test_support::build_prt("plane", &[]));
+    scan.surfaces
+        .nonvisible_rows
+        .push(crate::surface::SurfaceRow {
+            id: 17,
+            kind: crate::surface::SurfaceKind::Plane,
+            feature_id: 1,
+            reversed: false,
+            boundary_type: crate::surface::BoundaryType::CodeF6,
+            next_surface: 0,
+            offset: 0,
+        });
+    scan.planes
+        .nonvisible_envelopes
+        .push(crate::surface::PlaneEnvelopeRecord {
+            surface_id: 17,
+            body: Vec::new(),
+            envelope: crate::surface::PlaneEnvelope::Standard {
+                bounds_2d: [[Some(0.0), Some(0.0)], [Some(1.0), Some(1.0)]],
+                corners_3d: [
+                    [Some(5.5), Some(14.7), Some(-13.0)],
+                    [Some(5.5), Some(18.0), Some(30.0)],
+                ],
+            },
+            corner_coordinate_equal: [Some(true), Some(false), Some(false)],
+            scalar_tokens: Vec::new(),
+            row_offset: 0,
+            offset: 0,
+        });
+    let mut ir = CadIr::empty();
+    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
+    crate::decode::with_service_context(|ctx| {
+        transfer_placed_plane_surfaces_into_ir(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut annotations,
+            &mut SourceUnitCarriers::default(),
+        )
+        .expect("nonvisible plane transfer");
+    });
+    let Some(cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+        cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(plane),
+    )) = ir
+        .geometry
+        .surfaces
+        .first()
+        .map(|surface| &surface.geometry)
+    else {
+        panic!("nonvisible plane was not admitted");
+    };
+    assert_eq!(
+        ir.geometry.surfaces[0].id.as_str(),
+        "creo:novisgeom:surface#17"
+    );
+    assert_eq!(
+        ir.geometry.surfaces[0]
+            .source_object
+            .as_ref()
+            .map(|source| source.object_id.as_str()),
+        Some("NovisGeom:17")
+    );
+    assert_eq!(plane.origin().get(), Point3::new(5.5, 14.7, -13.0));
+    assert_eq!(*plane.frame().axis().as_raw(), Vector3::new(1.0, 0.0, 0.0));
 }
 
 #[test]

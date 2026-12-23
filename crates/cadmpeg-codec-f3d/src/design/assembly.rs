@@ -529,6 +529,59 @@ pub(crate) fn rigid_as_built_scope(scope: &DesignParameterScope) -> bool {
     RigidGroupLayout::for_scope(scope).is_some()
 }
 
+/// The kind code of an `As-built` joint without freedoms.
+const RIGID_JOINT_CODE: u32 = 0;
+/// The kind code of a rigid group.
+const RIGID_GROUP_CODE: u32 = 11;
+
+/// What an `As-built` scope in the rigid-group layout is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RigidAsBuilt {
+    Joint,
+    Group,
+    /// Two members and no known kind code, read as a group.
+    PairAssumed,
+    /// More than two members with a kind code other than the code of a group.
+    GroupAgainstCode,
+}
+
+impl RigidAsBuilt {
+    pub(crate) fn is_group(self) -> bool {
+        self != Self::Joint
+    }
+}
+
+/// The kind of `scope`, by its member count and the kind code of its joint
+/// record. `None` in another layout.
+pub(crate) fn rigid_as_built_kind(scope: &DesignParameterScope) -> Option<RigidAsBuilt> {
+    if !rigid_as_built_scope(scope) {
+        return None;
+    }
+    let alignment = scope.assembly_alignment();
+    let code = alignment
+        .and_then(|alignment| alignment.joint_code)
+        .map(|code| code.value);
+    if alignment.is_some_and(|alignment| !alignment.additional_members.is_empty()) {
+        return Some(match code {
+            None | Some(RIGID_GROUP_CODE) => RigidAsBuilt::Group,
+            Some(_) => RigidAsBuilt::GroupAgainstCode,
+        });
+    }
+    Some(match code {
+        Some(RIGID_JOINT_CODE) => RigidAsBuilt::Joint,
+        Some(RIGID_GROUP_CODE) => RigidAsBuilt::Group,
+        _ => RigidAsBuilt::PairAssumed,
+    })
+}
+
+/// Whether the kind code of `scope` stands in the rigid-group layout.
+pub(crate) fn joint_code_holds(scope: &DesignParameterScope) -> bool {
+    scope
+        .assembly_alignment()
+        .is_none_or(|alignment| alignment.joint_code.is_none())
+        || rigid_as_built_scope(scope)
+}
+
 /// The placement-ordered `As-built` form, whose first four owners are
 /// `OffsetX`, `OffsetY`, `OffsetZ`, and `AngleZ` in local order.
 pub(crate) fn placement_ordered_as_built_scope(scope: &DesignParameterScope) -> bool {
@@ -907,7 +960,6 @@ pub(crate) fn project_assembly_joints_with_paths(
     let mut undecoded_motions = std::collections::BTreeSet::new();
     let mut undecoded_motion_count = 0_usize;
     let mut unread_motion_count = 0_usize;
-    let mut slide_axis_assumed = Vec::new();
     let mut paired_joints = 0_usize;
     let mut root_contexts = 0_usize;
     let mut unprojected_members = 0_usize;
@@ -987,7 +1039,7 @@ pub(crate) fn project_assembly_joints_with_paths(
                     assumed_path_words += 1;
                 }
                 joint.sense = projected_frame_sense(scope);
-                if motion.is_some_and(zero_lane_rotation_limits) && undecoded.is_none() {
+                if motion.is_some_and(conflicting_rotation_limits) && undecoded.is_none() {
                     native_angular_limits += 1;
                 }
                 // A scope with an additional-owner run (versions 4 and 5) whose
@@ -1001,33 +1053,19 @@ pub(crate) fn project_assembly_joints_with_paths(
                 {
                     unread_motion_count += 1;
                 }
-                if undecoded.is_none()
-                    && matches!(joint.form, JointForm::Slider { .. })
-                    && motion.is_some_and(|motion| {
-                        matches!(motion.freedoms.as_slice(), [freedom] if freedom.value == 6)
-                    })
-                    && !joints.contains_key(joint.id.as_str())
-                {
-                    slide_axis_assumed.push(F3dLossCode::AssemblyJointSlideAxisAssumed.note(format!(
-                        "joint {}: freedom code 6 is read as a translation along the joint's local x axis, chosen over y (DR-82)",
-                        joint.id
-                    )));
-                }
                 if let Some(reason) = undecoded {
                     undecoded_motion_count += 1;
                     undecoded_motions.insert(reason);
                 }
-                if motion
-                    .and_then(|motion| motion.limits.as_ref())
-                    .is_some_and(|lanes| lanes.rest_malformed)
-                {
+                let lanes = || {
+                    motion.into_iter().flat_map(|motion| {
+                        motion.limits.iter().chain(motion.lanes.iter().flatten())
+                    })
+                };
+                if lanes().any(|lanes| lanes.rest_malformed) {
                     malformed_rest_joints += 1;
                 }
-                if motion
-                    .and_then(|motion| motion.limits.as_ref())
-                    .and_then(|lanes| lanes.rest)
-                    .is_some_and(|rest| rest.flag == 1)
-                {
+                if lanes().any(|lanes| lanes.rest.is_some_and(|rest| rest.flag == 1)) {
                     resting_joints += 1;
                 }
                 joints.entry(joint.id.as_str().to_owned()).or_insert(joint);
@@ -1041,7 +1079,7 @@ pub(crate) fn project_assembly_joints_with_paths(
                 }
                 if activation.is_some_and(|activation| {
                     activation.suppressed.value
-                        || activation.locked.value
+                        || activation.locked.is_some_and(|lock| lock.value)
                         || !activation.light_bulb.value
                 }) {
                     native_states += 1;
@@ -1103,10 +1141,9 @@ pub(crate) fn project_assembly_joints_with_paths(
             "{unread_motion_count} Design assembly joint(s) were projected as fixed: the joint record's motion is not decoded."
         )));
     }
-    losses.append(&mut slide_axis_assumed);
     if native_angular_limits != 0 {
         losses.push(F3dLossCode::AssemblyJointAngularLimitsNative.note(format!(
-            "{native_angular_limits} projected Design assembly joint(s) retain stored angular limits natively because the zero-lane freedom value is unsettled."
+            "{native_angular_limits} projected Design assembly joint(s) retain stored angular limits natively because the freedom entry and the joint record store different maxima."
         )));
     }
     if malformed_rest_joints != 0 {
@@ -1240,6 +1277,8 @@ pub(crate) fn scope_joint_motions<'a>(
 /// The kind a motion's freedoms and limit lanes select, or the reason they
 /// select none.
 enum JointMotionKind {
+    /// No freedom.
+    Rigid,
     /// Rotation about the connector z axis; `turn_y_to_z` when the freedom is
     /// about the joint's local y axis.
     Revolute { turn_y_to_z: bool },
@@ -1252,26 +1291,48 @@ enum JointMotionKind {
     Ball,
 }
 
-pub(crate) fn zero_lane_rotation_limits(
+/// Whether the one rotation of a motion stores limits and a maximum in its
+/// freedom entry that the joint record's maximum does not equal.
+pub(crate) fn conflicting_rotation_limits(
     motion: &crate::records::feature::joint_motion::DesignJointMotion,
 ) -> bool {
-    matches!(motion.freedoms.as_slice(), [freedom] if matches!(freedom.value, 1 | 2))
-        && motion
-            .entry_words
-            .iter()
-            .any(|entry| entry.zero_second_value)
-        && motion
-            .limits
-            .as_ref()
-            .is_some_and(|lanes| lanes.first_flag == 1 && lanes.second_flag == 1)
+    match motion.freedoms.as_slice() {
+        [freedom] => conflicting_rotation_lane(
+            freedom.value,
+            motion.entry_words.first(),
+            motion.limits.as_ref(),
+        ),
+        _ => false,
+    }
 }
 
-/// Whether a motion comes from joint-record lanes none of which sets a limit
-/// or rest flag. A motion record has no lanes.
+/// Whether a rotation stores limits in its lane of the joint record and, in its
+/// freedom entry, a maximum that the maximum of the lane does not equal.
+pub(crate) fn conflicting_rotation_lane(
+    code: u32,
+    entry: Option<&crate::records::feature::joint_motion::DesignJointFreedomWord>,
+    lanes: Option<&crate::records::feature::joint_motion::DesignJointLimitLanes>,
+) -> bool {
+    matches!(code, 0..=2)
+        && lanes.is_some_and(|lanes| {
+            lanes.first_flag == 1
+                && lanes.second_flag == 1
+                && entry
+                    .and_then(|entry| entry.maximum)
+                    .is_some_and(|maximum| maximum.to_bits() != lanes.maximum.to_bits())
+        })
+}
+
+/// Whether the joint record stores a lane for each freedom of a motion and
+/// none of them sets a limit or rest flag.
 pub(crate) fn unlimited_lanes(
     motion: &crate::records::feature::joint_motion::DesignJointMotion,
 ) -> bool {
-    !motion.lane_limits.is_empty() && motion.lane_limits.iter().all(|limited| !limited)
+    !motion.lanes.is_empty()
+        && motion
+            .lanes
+            .iter()
+            .all(|lane| lane.as_ref().is_some_and(|lane| !lane.is_set()))
 }
 
 /// The joint kind a decoded motion selects.
@@ -1303,6 +1364,7 @@ fn joint_motion_kind(
         None => Ok(()),
     };
     match codes.as_slice() {
+        [] => Ok(JointMotionKind::Rigid),
         [code @ (1 | 2)] => {
             ordered(1.0, "rotation")?;
             Ok(JointMotionKind::Revolute {
@@ -1315,13 +1377,11 @@ fn joint_motion_kind(
                 turn_x_to_z: *code == 6,
             })
         }
-        // Joint-record lanes: rotation about z, then translation along it.
+        // Rotation about z, then translation along it.
         // Limits are read for single-lane joints only: a cylindrical joint
         // with a limited lane is not confirmed.
         [2, 8] if unlimited_lanes(motion) => Ok(JointMotionKind::Cylindrical),
-        // Joint-record lanes: the three rotations of a ball.
-        // Only joint-record lanes confirm the ball's codes; a motion record
-        // has no lanes.
+        // The three rotations of a ball.
         [3, 4, 5] if unlimited_lanes(motion) => Ok(JointMotionKind::Ball),
         codes => Err(format!("freedom codes {codes:?}")),
     }
@@ -1508,7 +1568,7 @@ fn project_assembly_joint(
         limits,
     };
     let (form, turn, undecoded) = match motion.map(joint_motion_kind) {
-        None => (fixed, FrameTurn::None, None),
+        None | Some(Ok(JointMotionKind::Rigid)) => (fixed, FrameTurn::None, None),
         Some(Err(reason)) => (fixed, FrameTurn::None, Some(reason)),
         Some(Ok(_)) if limits.is_some() => (
             fixed,
@@ -2734,6 +2794,51 @@ mod tests {
             })
             .unwrap();
         assert!(super::rigid_as_built_scope(&null_group[0]));
+        // The kind code of a joint record tells a pair, and a larger scope is a
+        // group.
+        for (code, group, pair) in [
+            (
+                None,
+                super::RigidAsBuilt::Group,
+                super::RigidAsBuilt::PairAssumed,
+            ),
+            (
+                Some(0),
+                super::RigidAsBuilt::GroupAgainstCode,
+                super::RigidAsBuilt::Joint,
+            ),
+            (
+                Some(11),
+                super::RigidAsBuilt::Group,
+                super::RigidAsBuilt::Group,
+            ),
+            (
+                Some(5),
+                super::RigidAsBuilt::GroupAgainstCode,
+                super::RigidAsBuilt::PairAssumed,
+            ),
+        ] {
+            let mut scope = null_group[0].clone();
+            let alignment = scope.assembly_alignment_mut().unwrap();
+            alignment.joint_code =
+                code.map(|value| crate::records::identity::Located { value, offset: 90 });
+            assert!(super::joint_code_holds(&scope), "{code:?}");
+            assert_eq!(super::rigid_as_built_kind(&scope), Some(group), "{code:?}");
+            let alignment = scope.assembly_alignment_mut().unwrap();
+            alignment.additional_members.clear();
+            assert!(super::joint_code_holds(&scope), "{code:?}");
+            assert_eq!(super::rigid_as_built_kind(&scope), Some(pair), "{code:?}");
+        }
+        // The kind code belongs to the rigid-group layout.
+        let mut assemble = group[0].clone();
+        assert!(super::joint_code_holds(&assemble));
+        assemble.assembly_alignment_mut().unwrap().joint_code =
+            Some(crate::records::identity::Located {
+                value: 0,
+                offset: 90,
+            });
+        assert!(!super::joint_code_holds(&assemble));
+        assert_eq!(super::rigid_as_built_kind(&assemble), None);
         let projection = super::project_assembly_joints(&null_group, &[], &inserts, &[]);
         assert_eq!(projection.joints.len(), 1);
         let [loss] = projection.losses.as_slice() else {
@@ -3005,8 +3110,9 @@ mod tests {
                 })
                 .collect(),
             entry_words: Vec::new(),
-            lane_limits: Vec::new(),
+            lanes: Vec::new(),
             lanes_malformed: false,
+            instances: Vec::new(),
             limits: Some(DesignJointLimitLanes {
                 flags_offset: 811,
                 first_flag: flags[0],
@@ -3056,19 +3162,18 @@ mod tests {
             zero_lane.entry_words.push(
                 crate::records::feature::joint_motion::DesignJointFreedomWord {
                     word: 1,
-                    zero_second_value: true,
+                    maximum: Some(0.0),
                     value: Some(0.0),
+                    expression: None,
                 },
             );
             let projected = project(&[zero_lane]);
             if matches!(code, 6 | 8) {
                 assert_eq!(kind(&projected), "slider");
-                let mut expected = Vec::new();
-                if code == 6 {
-                    expected.push(crate::loss::F3dLossCode::AssemblyJointSlideAxisAssumed.kind());
-                }
-                expected.push(crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind());
-                assert_eq!(crate::test_support::loss_codes(&projected.losses), expected);
+                assert_eq!(
+                    crate::test_support::loss_codes(&projected.losses),
+                    [crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind()]
+                );
             } else {
                 assert_eq!(kind(&projected), "revolute");
                 assert_eq!(
@@ -3098,21 +3203,6 @@ mod tests {
         let frame = slid.joints[0].connectors[0].frame.rows();
         assert_eq!([frame[0][2], frame[1][0], frame[2][1]], [1.0, 1.0, 1.0]);
 
-        let slide_axis = crate::loss::F3dLossCode::AssemblyJointSlideAxisAssumed.kind();
-        assert_eq!(
-            slid.losses
-                .iter()
-                .filter(|loss| loss.code == slide_axis)
-                .count(),
-            1
-        );
-        for code in [1, 2, 8] {
-            assert!(project(&[motion(&[code], [0, 0])])
-                .losses
-                .iter()
-                .all(|loss| loss.code != slide_axis));
-        }
-
         assert_eq!(kind(&project(&[motion(&[8], [0, 0])])), "slider");
         let limited = project(&[motion(&[8], [1, 1])]);
         assert_eq!(kind(&limited), "slider");
@@ -3126,7 +3216,7 @@ mod tests {
             let mut stated = motion(&[2], [1, 1]);
             stated.activation = Some(
                 crate::records::feature::joint_motion::DesignJointActivation {
-                    locked: flag(locked, 933),
+                    locked: Some(flag(locked, 933)),
                     suppressed: flag(suppressed, 974),
                     light_bulb: flag(light_bulb, 979),
                 },
@@ -3250,6 +3340,7 @@ mod tests {
             // alone would be revolute.
             DesignJointMotion {
                 lanes_malformed: true,
+                instances: Vec::new(),
                 ..motion(&[2], [0, 0])
             },
         ] {

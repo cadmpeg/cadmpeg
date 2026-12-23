@@ -47,8 +47,6 @@ pub(crate) struct State {
     pub(crate) part: PartState,
     /// The configuration part's reference state.
     pub(crate) reference: ReferenceState,
-    /// The id-rep rule's state.
-    pub(crate) idrep: idrep::IdRepState,
 }
 
 /// The state of a configuration object stream's part (`moPart_c`).

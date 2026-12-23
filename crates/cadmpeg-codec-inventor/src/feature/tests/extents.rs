@@ -1915,6 +1915,7 @@ fn parses_work_point_across_header_and_value_count_forms() {
     }
 }
 
+mod closed_spline;
 mod face_item;
 mod face_targets;
 mod from_plane_distance;
@@ -1922,6 +1923,7 @@ mod parametric_face;
 mod plane_controls;
 mod plane_side;
 mod surface;
+mod target_bodies;
 mod terminator;
 mod work_point;
 
@@ -1996,5 +1998,3 @@ fn extrusion_direction_tracks_profile_normal_only_when_resolved() {
     };
     assert_eq!(profile_normal, None);
 }
-
-mod closed_spline;

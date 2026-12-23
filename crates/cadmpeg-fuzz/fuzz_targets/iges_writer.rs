@@ -112,7 +112,7 @@ fuzz_target!(|data: &[u8]| {
         assert!(!decoded
             .ir()
             .native
-            .namespace("iges")
+            .namespace_any("iges")
             .is_some_and(|namespace| namespace.arenas().contains_key("unknowns")));
     }
     let (mut decoded_ir, _decode_report, source_fidelity) = decoded.into_parts();

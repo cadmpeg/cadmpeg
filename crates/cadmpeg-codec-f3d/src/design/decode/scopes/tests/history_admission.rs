@@ -386,7 +386,8 @@ fn labeled_variants(kind: &DesignFeatureKind, labels: [&str; 2]) -> Vec<DesignPa
                     stationary_group: located(10, 36),
                     rule_record_index: None,
                     rule_reference_assumed: false,
-                    rule_material_scalar: Some(Located {
+                    rule_values_assumed: false,
+                    rule_k_factor: Some(Located {
                         value: real(0.5),
                         offset: at + 44,
                     }),

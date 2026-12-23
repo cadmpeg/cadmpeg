@@ -363,7 +363,7 @@ fn a_class_proven_ambiguous_scalar_keeps_a_valid_native_index() {
     let decoded = crate::SldprtCodec
         .decode(&mut std::io::Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let namespace = decoded.ir().native.namespace("sldprt").unwrap();
+    let namespace = decoded.ir().native.namespace_any("sldprt").unwrap();
     let native = crate::test_support::native::load_under(
         namespace,
         cadmpeg_core::decode::ResourceLimits::default(),

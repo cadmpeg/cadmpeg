@@ -242,9 +242,10 @@ fn operation(
             Some(DesignContourRule {
                 record_index,
                 reference_assumed,
-                first_value: values.first_value,
-                thickness: values.thickness,
-                material_scalar: values.material_scalar,
+                values_assumed: values.assumed,
+                bend_radius: values.bend_radius,
+                thickness: values.thickness?,
+                k_factor: values.k_factor,
             })
         });
     Some(DesignContourFlangeOperation {

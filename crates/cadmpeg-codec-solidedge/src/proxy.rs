@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Topology proxies (`docs/formats/solidedge.md` §7.6): the geometry record of
 //! a `CLSID_JMTopologyProxy` object, read from the byte after its geometry
-//! class identifier. A straight edge is stated as a pick whose witness holds
-//! the edge end points.
+//! class identifier. Edge and face picks carry their stored analytic geometry.
 //!
 //! Stored lengths are metres; the design states millimetres.
 
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection, Witness,
 };
+use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, PlaneSurface};
+use cadmpeg_ir::geometry::{InlineCurve, InlineSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::extents::MM_PER_M;
+use crate::layout::bend_arc;
 use crate::psm::Object;
 
 /// Bytes of one `f64`.
@@ -50,13 +53,26 @@ impl EdgeLine {
     }
 }
 
-/// The offset of the geometry record of a proxy: the byte after the geometry
-/// class identifier (§7.6).
-fn geometry_at(bytes: &[u8]) -> Option<usize> {
+/// The offsets of the geometry records of a proxy, in stored order: the byte
+/// after each geometry class identifier (§7.6).
+fn geometry_records(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
     bytes
         .windows(GEOMETRY_TAIL.len())
-        .position(|window| window == GEOMETRY_TAIL)
-        .map(|at| at + GEOMETRY_TAIL.len())
+        .enumerate()
+        .filter(|(_, window)| *window == GEOMETRY_TAIL)
+        .map(|(at, _)| at + GEOMETRY_TAIL.len())
+}
+
+/// The offset of the first geometry record of a proxy.
+fn geometry_at(bytes: &[u8]) -> Option<usize> {
+    geometry_records(bytes).next()
+}
+
+/// Whether an edge proxy selects more than one edge. A repeated record selects
+/// its edge once.
+pub(crate) fn selects_several_edges(proxy: &Object<'_>) -> bool {
+    let (picks, unread) = edge_picks(proxy);
+    picks.iter().chain(&unread).nth(1).is_some()
 }
 
 /// Three consecutive finite `f64` at `at`, in metres.
@@ -71,11 +87,15 @@ fn vector(bytes: &[u8], at: usize) -> Option<Vector3> {
     Some(Vector3::new(real(0)?, real(1)?, real(2)?))
 }
 
-/// The edge line of the bytes of a topology proxy. `None` where the proxy
+/// The first edge line of the bytes of a topology proxy.
+pub(crate) fn edge_line(bytes: &[u8]) -> Option<EdgeLine> {
+    edge_line_at(bytes, geometry_at(bytes)?)
+}
+
+/// The edge line of the geometry record at `at`. `None` where the record
 /// holds no straight edge, a value is not finite, the direction is not a unit
 /// vector, or the length is not positive.
-pub(crate) fn edge_line(bytes: &[u8]) -> Option<EdgeLine> {
-    let at = geometry_at(bytes)?;
+fn edge_line_at(bytes: &[u8], at: usize) -> Option<EdgeLine> {
     if bytes.get(at) != Some(&GEOMETRY_LINE) {
         return None;
     }
@@ -117,31 +137,203 @@ fn point(at: Vector3) -> Option<FinitePoint3> {
     FinitePoint3::new(Point3::new(at.x, at.y, at.z))
 }
 
-/// The selection of the edge a proxy object stores: one
-/// native pick whose witness holds the edge end points and direction.
-/// `Picks::Unread` where the object does not store a straight edge.
+fn add(a: Vector3, b: Vector3) -> Vector3 {
+    Vector3::new(a.x + b.x, a.y + b.y, a.z + b.z)
+}
+
+fn empty_witness() -> Witness {
+    Witness {
+        point: None,
+        direction: None,
+        endpoints: None,
+        frame: None,
+        curves: Vec::new(),
+        surface: None,
+        body: None,
+    }
+}
+
+fn geometry_class(bytes: &[u8], at: usize, class: [u8; 6]) -> Option<()> {
+    (bytes.get(at.checked_sub(16)?..at.checked_sub(10)?)? == class).then_some(())
+}
+
+fn edge_witness(bytes: &[u8], at: usize) -> Option<Witness> {
+    if let Some(line) = edge_line_at(bytes, at) {
+        return Some(Witness {
+            direction: UnitVector3::normalized(line.direction),
+            endpoints: Some([point(line.start)?, point(line.end())?]),
+            ..empty_witness()
+        });
+    }
+    let kind = *bytes.get(at)?;
+    if kind != 15 && kind != 16 {
+        return None;
+    }
+    geometry_class(
+        bytes,
+        at,
+        if kind == 15 {
+            [0x92, 0xda, 0x66, 0x66, 0x16, 0x3a]
+        } else {
+            [0x16, 0x66, 0x43, 0x6b, 0x16, 0x3a]
+        },
+    )?;
+    if View::f64_le_at(bytes, at.checked_add(bend_arc::ONE)?)? != 1.0
+        || View::f64_le_at(bytes, at.checked_add(bend_arc::START_ANGLE)?)? != 0.0
+    {
+        return None;
+    }
+    let center = vector(bytes, at.checked_add(bend_arc::CENTER)?)?.scale(MM_PER_M);
+    let axis = vector(bytes, at.checked_add(bend_arc::NORMAL)?)?;
+    let radial = vector(bytes, at.checked_add(bend_arc::RADIUS_VECTOR)?)?.scale(MM_PER_M);
+    let radius = radial.norm();
+    let curve = CircleCurve::try_new(
+        Point3::new(center.x, center.y, center.z),
+        axis,
+        radial.scale(1.0 / radius),
+        radius,
+    )
+    .ok()?;
+    let endpoints = if kind == 16 {
+        let angle = View::f64_le_at(bytes, at.checked_add(bend_arc::END_ANGLE)?)?;
+        if !angle.is_finite() {
+            return None;
+        }
+        let end = add(
+            add(center, radial.scale(angle.cos())),
+            axis.cross(radial).scale(angle.sin()),
+        );
+        Some([point(add(center, radial))?, point(end)?])
+    } else {
+        None
+    };
+    Some(Witness {
+        curves: vec![InlineCurve::Circle(curve)],
+        endpoints,
+        ..empty_witness()
+    })
+}
+
+pub(crate) fn face_witness(bytes: &[u8]) -> Option<Witness> {
+    let at = geometry_at(bytes)?;
+    let kind = *bytes.get(at)?;
+    if kind != 14 && kind != 23 {
+        return None;
+    }
+    geometry_class(
+        bytes,
+        at,
+        if kind == 14 {
+            [0x76, 0xe3, 0xfe, 0x7c, 0x16, 0x3a]
+        } else {
+            [0xbe, 0xda, 0xbe, 0x91, 0x16, 0x3a]
+        },
+    )?;
+    let origin = vector(bytes, at.checked_add(bend_arc::CENTER)?)?.scale(MM_PER_M);
+    let axis = vector(bytes, at.checked_add(bend_arc::NORMAL)?)?;
+    let reference = vector(bytes, at.checked_add(bend_arc::RADIUS_VECTOR)?)?;
+    let origin = Point3::new(origin.x, origin.y, origin.z);
+    let surface = if kind == 14 {
+        InlineSurface::Plane(PlaneSurface::try_new(origin, axis, reference).ok()?)
+    } else {
+        let radius = reference.norm();
+        InlineSurface::Cylinder(
+            CylinderSurface::try_new(
+                origin,
+                axis,
+                reference.scale(1.0 / radius),
+                radius * MM_PER_M,
+            )
+            .ok()?,
+        )
+    };
+    Some(Witness {
+        surface: Some(surface),
+        ..empty_witness()
+    })
+}
+
+pub(crate) fn face_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Selection<O>, bool) {
+    selection(
+        face_witness(proxy.bytes)
+            .map(|witness| native_pick(None, Some(witness)))
+            .into_iter()
+            .collect(),
+        true,
+    )
+}
+
+/// The edges a proxy selects, and whether each of them reads. A selection is
+/// unread when none reads. When only some read, each other record is a pick
+/// named by its object and its index in the proxy.
 pub(crate) fn edge_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Selection<O>, bool) {
-    let read = edge_line(proxy.bytes).and_then(|line| {
-        let pick = Picked {
-            target: PickTarget::Native { within: None },
-            context: None,
-            native: None,
-            domain: None,
-            witness: Some(Witness {
-                point: None,
-                direction: UnitVector3::normalized(line.direction),
-                endpoints: Some([point(line.start)?, point(line.end())?]),
-                frame: None,
-                curves: Vec::new(),
-                surface: None,
-                body: None,
-            }),
-            resolved: None,
-            resolution: None,
-        };
-        Members::new(vec![pick]).ok()
-    });
-    let stated = read.is_some();
+    let (mut picks, mut unread) = edge_picks(proxy);
+    let complete = unread.is_empty();
+    if !picks.is_empty() {
+        picks.append(&mut unread);
+    }
+    selection(picks, complete)
+}
+
+/// The edge selection of a flange or hem, and whether each record reads. A
+/// proxy without a readable record is an error.
+pub(crate) fn sheet_edges<O: MemberOrder>(
+    proxy: &Object<'_>,
+) -> Result<(Selection<O>, bool), String> {
+    let (selection, stated) = edge_selection(proxy);
+    if matches!(selection.picks, Picks::Named(_)) {
+        Ok((selection, stated))
+    } else {
+        Err("the edge object does not store a straight edge".to_owned())
+    }
+}
+
+/// The reason that a flange or hem states for [`sheet_edges`] with an unread
+/// record.
+pub(crate) const UNREAD_EDGE_RECORD: &str = "a record of the edge object does not read";
+
+/// The distinct edges of the records that read, and one named pick for each
+/// other record.
+fn edge_picks(proxy: &Object<'_>) -> (Vec<Picked>, Vec<Picked>) {
+    let mut picks: Vec<Picked> = Vec::new();
+    let mut unread: Vec<Picked> = Vec::new();
+    for (index, at) in (0_i64..).zip(geometry_records(proxy.bytes)) {
+        match edge_witness(proxy.bytes, at) {
+            Some(witness) => {
+                let pick = native_pick(None, Some(witness));
+                if !picks.contains(&pick) {
+                    picks.push(pick);
+                }
+            }
+            None => unread.push(native_pick(
+                Some(NativeName {
+                    codec: cadmpeg_ir::codec_id!("solidedge"),
+                    value: NativeNameValue::Integers(vec![i64::from(proxy.id), index]),
+                }),
+                None,
+            )),
+        }
+    }
+    (picks, unread)
+}
+
+fn native_pick(native: Option<NativeName>, witness: Option<Witness>) -> Picked {
+    Picked {
+        target: PickTarget::Native { within: None },
+        context: None,
+        native,
+        domain: None,
+        witness,
+        resolved: None,
+        resolution: None,
+    }
+}
+
+fn selection<O: MemberOrder>(picks: Vec<Picked>, complete: bool) -> (Selection<O>, bool) {
+    let read = (!picks.is_empty())
+        .then(|| Members::new(picks).ok())
+        .flatten();
+    let stated = complete && read.is_some();
     let picks = read.map_or(Picks::Unread, Picks::Named);
     (
         Selection {
