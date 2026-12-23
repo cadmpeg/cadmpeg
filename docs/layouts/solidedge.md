@@ -2801,6 +2801,36 @@ Unstated regions:
 
 - `0..40` (40 B): Offsets start after the counted function name.
 
+## `result_group`
+
+Spec §8.3 · layout: byte offsets · size: 110 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features/unlisted.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 106 | 4 | `identifier` | `u32` | little | spec | its result group at object offset 106 + 4·`c`. |
+
+Unstated regions:
+
+- `0..106` (106 B): §8.2 states the seed count and the seed list; each seed moves the identifier by four bytes.
+
+## `part_owner_bodies`
+
+Spec §12.3 · layout: byte offsets · size: 37 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 33 | 4 | `entry_count` | `u32` | little | spec | A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `N` at |
+
+Unstated regions:
+
+- `0..33` (33 B): §12.3 states no field before the entry count.
+
 ## `part_owner_rollback`
 
 Spec §4.3 · layout: byte offsets · size: 72 B
@@ -2860,4 +2890,4 @@ Unstated regions:
 
 | Area | Spec | Reason |
 | ---- | ---- | ------ |
-| Navigator entry grammar | §4.1 | Counted identifier lists and the counted name set the positions of the constant blocks and words. Their lengths are fixed (147 bytes before the name, 68 after it, and 24 before the entry count); their object offsets are variable. The first three entries are base planes, a fixed count in this variable grammar. After the final state word the tail is absent, one word, or an opaque 32-byte block. |
+| Navigator entry grammar | §4.1 | Counted identifier lists and the counted name set the positions of the constant blocks and words. Their lengths are fixed (147 bytes before the name, 68 after it, 115 before the optional solver name, and 8 before the section count); their object offsets are variable. Each counted section has four words and its pairs. The first three entries in build order are base planes, a fixed count in this variable grammar. After the final state word the tail is absent, one word, or an opaque 32-byte block. |
