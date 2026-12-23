@@ -715,6 +715,7 @@ fn a_superseded_own_path_admits_only_the_table_of_the_present_chain() {
         (&[12], false, None, None, true, &[10], false),
         // No path is selected among these, and the placement matrix stays.
         (&[12], true, None, None, false, &[10], true),
+        (&[12], true, None, None, true, &[10], true),
         (&[12, 13], false, None, Some(51), false, &[10], true),
     ] {
         let case = format!("{chains:?} {alone} {holder:?} {stated:?} {posed} {path:?}");

@@ -270,16 +270,73 @@ fn a_chain_places_no_instance_whose_owners_are_not_all_known() {
 }
 
 #[test]
+fn a_chain_places_the_instance_whose_owners_are_all_known_alone() {
+    // Both instances list the owner 9222. Owner 9300 of the first one has no
+    // record.
+    const SECOND: &str = "f3d:model:occurrence#second:xref-0-0";
+    let reference = with_owned(Vec::new(), vec![chained(11, &[9222], 20.0)]);
+    let mut ir = placed_reference_edit(with_owned(Vec::new(), Vec::new()), 10.0, |ir, parents| {
+        ir.model.occurrences.extend([
+            occurrence("f3d:model:occurrence#second", Some(OWNER), 50.0),
+            occurrence(SECOND, Some(reference.id.as_str()), 10.0),
+        ]);
+        parents.extend(super::parented(&[
+            (
+                "f3d:model:occurrence#second",
+                Some("f3d:model:occurrence#root"),
+            ),
+            (SECOND, Some("f3d:model:occurrence#second")),
+        ]));
+    })
+    .0;
+    crate::test_support::native_fixture::update_f3d_native(&mut ir, |native| {
+        native.xref_references = vec![reference.clone()];
+        native
+            .design_component_occurrences
+            .retain(|carrier| carrier.record_index != 9300);
+    });
+    super::super::super::place_contained_poses_with_protected(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &mut ir,
+        &crate::xref::XrefTable {
+            references: vec![reference],
+            ..Default::default()
+        },
+        &mut Vec::new(),
+        &mut BTreeSet::new(),
+        super::super::super::ContainedPass::Ordered,
+        None,
+    )
+    .unwrap();
+    let x = |id: &str| {
+        let mut rows = ir.model.occurrences.iter();
+        x_of(
+            rows.find(|row| row.id.as_str() == id)
+                .unwrap()
+                .transform
+                .unwrap(),
+        )
+    };
+    assert!((x("f3d:model:occurrence#owner:xref-0-0") - 10.0).abs() < 1e-9);
+    assert!((x(SECOND) - 150.0).abs() < 1e-9);
+}
+
+#[test]
 fn a_chain_that_places_its_occurrence_at_the_document_root_is_not_native() {
     // The chain's pose is x = 200 mm. An occurrence at another pose does not
-    // take it.
+    // take it, and neither does one that the chain is known not to name.
     for merged in [false, true] {
-        for (stored, native) in [(200.0, false), (10.0, true)] {
-            let reference = with_owned(Vec::new(), vec![chained(11, &[9222], 20.0)]);
+        for (stored, superseded, native) in [
+            (200.0, false, false),
+            (10.0, false, true),
+            (200.0, true, true),
+        ] {
+            let mut reference = with_owned(Vec::new(), vec![chained(11, &[9222], 20.0)]);
+            reference.owned_poses[0].superseded = superseded;
             let mut ir =
                 placed_reference_edit(with_owned(Vec::new(), Vec::new()), stored, |ir, parents| {
                     parents[3].1 = None;
-                    if !native {
+                    if stored > 100.0 {
                         ir.model.occurrences[3].transform = Some(
                             crate::design::components::neutral_transform(translation(
                                 20.0, 4.0, 0.0,
@@ -315,7 +372,7 @@ fn a_chain_that_places_its_occurrence_at_the_document_root_is_not_native() {
             let found = losses
                 .iter()
                 .any(|loss| loss.code == F3dLossCode::XrefOwnedPoseNative.kind());
-            assert_eq!(found, native, "merged {merged}");
+            assert_eq!(found, native, "merged {merged} superseded {superseded}");
         }
     }
 }

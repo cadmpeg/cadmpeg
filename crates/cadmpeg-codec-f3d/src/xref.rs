@@ -3596,14 +3596,15 @@ pub(crate) fn owned_path_states_chain(body: &[u8]) -> bool {
 }
 
 /// Whether an own component-path pose is a pose of the instance below
-/// `owners`, innermost first. A closing chain names every owner; an element
-/// list can omit outer owners.
+/// `owners`, innermost first; `complete` states that they are all its owners.
+/// A closing chain names every owner; an element list can omit outer owners.
 pub(crate) fn owned_pose_reaches(
     pose: &crate::records::xref::XrefOwnedPose,
     owners: &[u64],
+    complete: bool,
 ) -> bool {
     if owned_path_states_chain(&pose.frame_bytes) {
-        owners == pose.owner_record_indices
+        complete && owners == pose.owner_record_indices
     } else {
         owners.starts_with(&pose.owner_record_indices)
     }

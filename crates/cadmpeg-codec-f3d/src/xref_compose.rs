@@ -284,14 +284,16 @@ fn selected_root_pose(
         .chain(chain_poses(reference).map(|pose| pose.carrier_record_index))
         .collect::<Vec<_>>();
     losses.push(F3dLossCode::XrefCurrentPoseAmbiguous.note(format!(
-        "external occurrence {} is named by component-path carriers {carriers:?} and its owner has no unique instance; it keeps its occurrence-placement matrix",
+        "external occurrence {} is named by component-path carriers {carriers:?} and no unique instance of its owner is known; none of them is selected",
         reference.id
     )));
     None
 }
 
 /// Whether an occurrence at the document root with `transform` stands at the
-/// pose of its only own component path whose chain names owners.
+/// pose of its only own component path whose chain names owners. Beside a chain
+/// of the placement alone, that path is selected only when the placement states
+/// its owner. A superseded path is not selected.
 pub(crate) fn stands_at_chain_pose(
     reference: &XrefReference,
     transform: Option<Transform>,
@@ -300,6 +302,13 @@ pub(crate) fn stands_at_chain_pose(
     let (Some(pose), None) = (chains.next(), chains.next()) else {
         return false;
     };
+    let owner_stated = reference
+        .placement_source
+        .as_ref()
+        .is_some_and(|source| source.owner.is_some());
+    if pose.superseded || (reference.current_pose.is_some() && !owner_stated) {
+        return false;
+    }
     neutral_transform(pose_rows(pose.transform))
         .is_ok_and(|pose| pose.rows() == transform.unwrap_or_default().rows())
 }
@@ -415,7 +424,7 @@ pub(crate) mod operation_pose {
                 reference
                     .owned_poses
                     .iter()
-                    .any(|pose| crate::xref::owned_pose_reaches(pose, &owners))
+                    .any(|pose| crate::xref::owned_pose_reaches(pose, &owners, true))
             })
         }
 
