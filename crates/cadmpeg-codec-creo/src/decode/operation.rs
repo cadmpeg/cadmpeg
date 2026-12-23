@@ -367,6 +367,9 @@ pub(super) enum Operation {
     Thicken(Thicken),
     Shell {
         removed: Faces,
+        /// Whether `removed` is the face that the shell's entity table
+        /// references, not the affected-geometry roster (DE-45).
+        removed_from_reference: bool,
         thickness: Option<PositiveLength>,
         side: Option<cadmpeg_ir::design::options::WallSide>,
     },

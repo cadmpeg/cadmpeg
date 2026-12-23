@@ -2,11 +2,10 @@
 //! Construction surface operations.
 
 use crate::extents::{measure_slot, named, slot, MM_PER_M};
-use crate::features::{feature_id, Kind, Listed};
+use crate::features::{counted_name_end, feature_id, Kind, Listed};
 use crate::layout::construction_offset_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
-use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet};
@@ -18,21 +17,7 @@ use cadmpeg_ir::scalar::Length;
 use std::collections::BTreeMap;
 
 fn function_end(bytes: &[u8]) -> Option<usize> {
-    let name = b"JMOffsetSurfaceAssocFunc\0";
-    let mut ends = bytes
-        .windows(name.len())
-        .enumerate()
-        .filter_map(|(at, value)| {
-            (value == name
-                && at
-                    .checked_sub(4)
-                    .and_then(|start| View::u32_le_at(bytes, start))
-                    .and_then(|count| usize::try_from(count).ok())
-                    == Some(name.len()))
-            .then_some(at + name.len())
-        });
-    let end = ends.next()?;
-    ends.next().is_none().then_some(end)
+    counted_name_end(bytes, b"JMOffsetSurfaceAssocFunc\0")
 }
 
 fn read_offset(
@@ -40,7 +25,7 @@ fn read_offset(
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
-) -> Result<FeatureOperation, String> {
+) -> Result<(FeatureOperation, bool), String> {
     let distance = measure_slot(
         cluster,
         types,
@@ -68,9 +53,9 @@ fn read_offset(
         )])
         .map_err(|_| "the offset selection is invalid")?,
     );
-    let (mut faces, _) = crate::proxy::face_selection(&proxy_object);
+    let (mut faces, complete) = crate::proxy::face_selection(&proxy_object);
     faces.native = native;
-    Ok(FeatureOperation::Offset(Box::new(Offset {
+    let operation = FeatureOperation::Offset(Box::new(Offset {
         sets: vec![OffsetSet { faces, distance }],
         result: OffsetResult::Copy(SheetOutput {
             solid: None,
@@ -80,7 +65,8 @@ fn read_offset(
         face_meeting: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
-    })))
+    }));
+    Ok((operation, complete))
 }
 
 pub(crate) fn project(
@@ -108,8 +94,11 @@ pub(crate) fn project(
             continue;
         };
         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-        match read_offset(cluster, types, &object, end) {
-            Ok(operation) => feature.definition.operation = operation,
+        let complete = match read_offset(cluster, types, &object, end) {
+            Ok((operation, complete)) => {
+                feature.definition.operation = operation;
+                complete
+            }
             Err(reason) => {
                 losses.push(
                     SolidEdgeLossCode::FeatureConstructionOffsetUnread
@@ -117,8 +106,18 @@ pub(crate) fn project(
                 );
                 continue;
             }
-        }
-        losses.push(SolidEdgeLossCode::FeatureConstructionOffsetAssumed.note(format!("feature object {:#x}: the counted offset-surface function is read as a copy offset; the dimension is read along the selected surface normals; face membership and output closure are not resolved", entry.object)));
+        };
+        let unresolved = if complete {
+            feature.unstated = None;
+            "the output closure is"
+        } else {
+            losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
+                "feature object {:#x}: the faces that the offset selects are not all read: a record states no plane, cylinder or spline surface, or the record count differs from the stored count",
+                entry.object
+            )));
+            "face membership and output closure are"
+        };
+        losses.push(SolidEdgeLossCode::FeatureConstructionOffsetAssumed.note(format!("feature object {:#x}: the counted offset-surface function is read as a copy offset; the dimension is read along the selected surface normals; {unresolved} not resolved", entry.object)));
     }
 }
 
@@ -181,6 +180,7 @@ mod tests {
         ))
         .unwrap();
         read_offset(&cluster, &types, &cluster.object(1).unwrap(), 8)
+            .map(|(operation, _)| operation)
     }
     #[test]
     fn offset_accepts_part_and_construction_sources() {

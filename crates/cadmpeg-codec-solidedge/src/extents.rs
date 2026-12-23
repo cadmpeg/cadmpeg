@@ -26,10 +26,12 @@ use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin, R
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, SolidOutput, SymmetricMeasure, Targets,
 };
+use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, Selection, Witness,
 };
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -67,12 +69,14 @@ const ANGLE_AFTER_NAME: usize = revolve_slots::ANGLE;
 pub(crate) const KIND_FINITE: f64 = 13.0;
 pub(crate) const KIND_THROUGH_NEXT: f64 = 14.0;
 const KIND_FROM_TO: f64 = 15.0;
+/// A full turn of a revolved feature.
+const KIND_FULL_TURN: f64 = 17.0;
 const KIND_KEY_POINT: f64 = 72.0;
 pub(crate) const KIND_THROUGH_ALL: f64 = 16.0;
 /// The side values (§6.2).
 pub(crate) const SIDE_AGAINST: f64 = 1.0;
 pub(crate) const SIDE_ALONG: f64 = 2.0;
-const SIDE_BOTH: f64 = 3.0;
+pub(crate) const SIDE_BOTH: f64 = 3.0;
 /// Both sides of an extent that ends at faces or runs through all material.
 const SIDE_BOTH_THROUGH: f64 = 6.0;
 
@@ -106,7 +110,7 @@ enum Shape {
 fn shape(function: &str) -> Option<Shape> {
     Some(match function {
         "JMProtrusionFunction" => Shape::Extrude { cut: false },
-        "JMCutoutFunction" => Shape::Extrude { cut: true },
+        "JMCutoutFunction" | crate::features::SHEET_CUTOUT_FUNCTION => Shape::Extrude { cut: true },
         "JMRevolvedProtrusionFunction" => Shape::Revolve { cut: false },
         "JMRevolvedCutoutFunction" => Shape::Revolve { cut: true },
         _ => return None,
@@ -120,6 +124,8 @@ pub(crate) struct Profile {
     frame: FrameValue,
     points: Vec<Vector3>,
     arcs: Vec<ModelArc>,
+    /// The poles of the splines. A spline lies in the convex hull of its poles.
+    poles: Vec<Vector3>,
 }
 
 impl Profile {
@@ -367,17 +373,104 @@ fn key_point_limit(
     }))
 }
 
-/// The span of extent kind `15` from its start plane to its end plane or end
-/// face (§6.2).
+/// The order of two limiting planes along the profile normal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlaneOrder {
+    /// The start plane is the lower one.
+    Stored,
+    /// The end plane is the lower one.
+    Reversed,
+    /// The planes cross in the profile, or no curve of the profile reads.
+    Unproved,
+}
+
+/// The order of two planes whose height difference over the profile runs from
+/// `low` to `high`, in millimetres. `None` where the planes coincide.
+fn plane_order(low: f64, high: f64) -> Option<PlaneOrder> {
+    let above = high > EPS_LIMIT_DISTANCE;
+    let below = low < -EPS_LIMIT_DISTANCE;
+    if !low.is_finite() || !high.is_finite() {
+        return Some(PlaneOrder::Unproved);
+    }
+    match (above, below) {
+        (true, false) => Some(PlaneOrder::Stored),
+        (false, true) => Some(PlaneOrder::Reversed),
+        (true, true) => Some(PlaneOrder::Unproved),
+        (false, false) => None,
+    }
+}
+
+/// The pick of the end operand of extent kind `15`, and the loss of its
+/// reading. A whole-body pick is named by its body identifier and resolves
+/// through `keys` (§7.6).
+fn end_pick(
+    object: &Object<'_>,
+    end_operand: &Object<'_>,
+    keys: &BTreeMap<u32, BodyId>,
+) -> (Picked, Option<LossNote>) {
+    let (name, witness, resolved, note) = if let Some(key) =
+        crate::proxy::picked_body(end_operand.bytes)
+    {
+        let body = keys.get(&key);
+        let note = if body.is_some() {
+            SolidEdgeLossCode::FeatureLimitBodyAssumed.note(format!(
+                    "feature object {:#x}: the end operand picks a whole body; the extent is assumed to end where the profile sweep meets that body",
+                    object.id
+                ))
+        } else {
+            SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
+                    "feature object {:#x}: the end operand picks a whole body whose identifier names no stored body",
+                    object.id
+                ))
+        };
+        (
+            key,
+            None,
+            body.map(|body| vec![EntityRef::Body(body.clone())]),
+            Some(note),
+        )
+    } else {
+        let witness = crate::proxy::face_witness(end_operand.bytes);
+        let reason = if witness.is_none() {
+            Some("the end face does not state a plane, a cylinder or a spline surface")
+        } else if crate::proxy::has_several_records(end_operand.bytes) {
+            Some("the end operand selects several faces and the limit states the first one")
+        } else {
+            None
+        };
+        let note = reason.map(|reason| {
+            SolidEdgeLossCode::FeatureSelectionUnread
+                .note(format!("feature object {:#x}: {reason}", object.id))
+        });
+        (end_operand.id, witness, None, note)
+    };
+    let pick = Picked {
+        target: PickTarget::Native { within: None },
+        context: None,
+        native: Some(cadmpeg_ir::design::names::NativeName {
+            codec: cadmpeg_ir::codec_id!("solidedge"),
+            value: cadmpeg_ir::design::names::NativeNameValue::Integers(vec![i64::from(name)]),
+        }),
+        domain: None,
+        witness,
+        resolved,
+        resolution: None,
+    };
+    (pick, note)
+}
+
+/// The span of extent kind `15` from its start plane to its end plane, end
+/// face or end body, and the loss of its reading (§6.2). `against` is the
+/// stored side, or `None` where the side slot names no object.
 fn between_planes(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
     frame: &FrameValue,
-    profiles: &[Profile],
-    against: bool,
-) -> Result<Span<Length>, String> {
+    run: &ProfileRun<'_>,
+    against: Option<bool>,
+) -> Result<(Span<Length>, Option<LossNote>), String> {
     let plane_id = slot(object, end, between_planes_slots::END_PLANE)?;
     let face_id = slot(object, end, between_planes_slots::END_FACE)?;
     if (plane_id == 0) == (face_id == 0) {
@@ -411,7 +504,7 @@ fn between_planes(
     };
     let first = height(&start)?;
     let mut start = Limit::ToPlane(start);
-    let (mut stop, swap) = if plane_id != 0 {
+    let (mut stop, swap, note) = if plane_id != 0 {
         let plane = read_plane(plane_id)?;
         let second = height(&plane)?;
         let gradient = Vector3::new(
@@ -426,8 +519,11 @@ fn between_planes(
             low = low.min(value);
             high = high.max(value);
         };
-        for profile in profiles {
-            for point in &profile.points {
+        if gradient.norm() <= EPS_LIMIT_PARALLEL {
+            include(constant);
+        }
+        for profile in run.geometry {
+            for point in profile.points.iter().chain(&profile.poles) {
                 include(constant + gradient.dot(*point));
             }
             for arc in &profile.arcs {
@@ -444,34 +540,20 @@ fn between_planes(
                 }
             }
         }
-        if !low.is_finite()
-            || !high.is_finite()
-            || (low <= EPS_LIMIT_DISTANCE && high >= -EPS_LIMIT_DISTANCE)
-        {
-            return Err(
-                "the limiting planes meet in the profile or have no established order".to_owned(),
-            );
-        }
-        (Limit::ToPlane(plane), high < 0.0)
+        let order = plane_order(low, high).ok_or("the limiting planes coincide in the profile")?;
+        let note = (order == PlaneOrder::Unproved).then(|| {
+            SolidEdgeLossCode::FeatureLimitOrderAssumed.note(format!(
+                "feature object {:#x}: the profile curves do not establish the order of the limiting planes; the extent is assumed to run from the stored start plane to the stored end plane",
+                object.id
+            ))
+        });
+        (Limit::ToPlane(plane), order == PlaneOrder::Reversed, note)
     } else {
         let (face, class) = named(cluster, types, face_id, "end face")?;
         if class != "CLSID_JMTopologyProxy" {
             return Err(format!("the end face object is of class {class}"));
         }
-        let pick = Picked {
-            target: PickTarget::Native { within: None },
-            context: None,
-            native: Some(cadmpeg_ir::design::names::NativeName {
-                codec: cadmpeg_ir::codec_id!("solidedge"),
-                value: cadmpeg_ir::design::names::NativeNameValue::Integers(vec![i64::from(
-                    face_id,
-                )]),
-            }),
-            domain: None,
-            witness: crate::proxy::face_witness(face.bytes),
-            resolved: None,
-            resolution: None,
-        };
+        let (pick, note) = end_pick(object, &face, run.keys);
         (
             Limit::ToGeometry {
                 target: Selection {
@@ -486,16 +568,20 @@ fn between_planes(
                 extend: None,
                 far: None,
             },
-            against,
+            against.ok_or("the side slot of an extent to an end face names no object")?,
+            note,
         )
     };
     if swap {
         std::mem::swap(&mut start, &mut stop);
     }
-    Ok(Span::Between {
-        start: Box::new(start),
-        end: Box::new(stop),
-    })
+    Ok((
+        Span::Between {
+            start: Box::new(start),
+            end: Box::new(stop),
+        },
+        note,
+    ))
 }
 
 /// The frame of the placed sketch `id`.
@@ -508,12 +594,22 @@ fn sketch_frame(ir: &CadIr, id: &SketchId) -> Option<FrameValue> {
 }
 
 /// The profiles of a protrusion or cutout: the sketches and the geometry of
-/// the profiles that read, and the count of the stored run.
+/// the profiles that read, and the count of the stored run. `keys` maps
+/// the body identifiers to the stored bodies.
 #[derive(Clone, Copy)]
 struct ProfileRun<'a> {
     sketches: &'a [SketchId],
     geometry: &'a [Profile],
     stored: usize,
+    keys: &'a BTreeMap<u32, BodyId>,
+}
+
+/// The operation of a protrusion or cutout, whether its profile side is
+/// unread, and the loss of its limits.
+struct ReadExtrude {
+    operation: FeatureOperation,
+    profile_side_unread: bool,
+    limit_note: Option<LossNote>,
 }
 
 fn extrude(
@@ -523,11 +619,12 @@ fn extrude(
     end: usize,
     cut: bool,
     run: &ProfileRun<'_>,
-) -> Result<(FeatureOperation, bool), String> {
+) -> Result<ReadExtrude, String> {
     let ProfileRun {
         sketches: profiles,
         geometry: profile_geometry,
         stored,
+        ..
     } = *run;
     let shift = stored
         .checked_sub(1)
@@ -552,11 +649,11 @@ fn extrude(
     .is_err();
     let kind = double_slot(cluster, types, object, end, KIND_AFTER_NAME, "extent kind")?;
     if is(kind, KIND_FROM_TO) {
-        let side = double_slot(cluster, types, object, end, SIDE_AFTER_NAME, "side")?;
-        if !is(side, SIDE_ALONG) && !is(side, SIDE_AGAINST) {
+        let side = optional_double_slot(cluster, types, object, end, SIDE_AFTER_NAME, "side")?;
+        if side.is_some_and(|side| !is(side, SIDE_ALONG) && !is(side, SIDE_AGAINST)) {
             return Err("the side of extent kind 15 is not 1 or 2".to_owned());
         }
-        let span = profile_geometry
+        let (span, limit_note) = profile_geometry
             .first()
             .filter(|_| profile_geometry.len() == profiles.len())
             .map(|profile| &profile.frame)
@@ -568,14 +665,18 @@ fn extrude(
                     object,
                     end,
                     frame,
-                    profile_geometry,
-                    is(side, SIDE_AGAINST),
+                    run,
+                    side.map(|side| is(side, SIDE_AGAINST)),
                 )
             })
             .map_err(|reason| {
                 format!("the limiting planes of extent kind 15 do not read: {reason}")
             })?;
-        return Ok((extrusion(profiles, span, false, cut)?, profile_side_unread));
+        return Ok(ReadExtrude {
+            operation: extrusion(profiles, span, false, cut)?,
+            profile_side_unread,
+            limit_note,
+        });
     }
     let side = double_slot(cluster, types, object, end, SIDE_AFTER_NAME, "side")?;
     let through = is(kind, KIND_THROUGH_ALL) || is(kind, KIND_THROUGH_NEXT);
@@ -632,10 +733,11 @@ fn extrude(
     } else {
         return Err(format!("the extent kind {kind} is not 13, 14, 16 or 72"));
     };
-    Ok((
-        extrusion(profiles, span, against, cut)?,
+    Ok(ReadExtrude {
+        operation: extrusion(profiles, span, against, cut)?,
         profile_side_unread,
-    ))
+        limit_note: None,
+    })
 }
 
 fn extrusion(
@@ -780,8 +882,10 @@ fn revolve(
     losses: &mut Vec<LossNote>,
 ) -> Result<FeatureOperation, String> {
     let kind = double_slot(cluster, types, object, end, KIND_AFTER_NAME, "extent kind")?;
-    if !is(kind, KIND_FINITE) {
-        return Err(format!("the extent kind {kind} of a revolve is not 13"));
+    if !is(kind, KIND_FINITE) && !is(kind, KIND_FULL_TURN) {
+        return Err(format!(
+            "the extent kind {kind} of a revolve is not 13 or 17"
+        ));
     }
     let side = double_slot(cluster, types, object, end, SIDE_AFTER_NAME, "side")?;
     let axis = axis(cluster, types, object, end)?;
@@ -821,7 +925,7 @@ fn revolve(
             object.id
         )));
     }
-    Ok(FeatureOperation::Revolve(Box::new(Revolve {
+    let operation = FeatureOperation::Revolve(Box::new(Revolve {
         profile: profile_selection(&profile.id)?,
         loops: None,
         axis: Some(Construction::<kinds::Axis> {
@@ -833,7 +937,14 @@ fn revolve(
         output: output(false),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
-    })))
+    }));
+    if is(kind, KIND_FULL_TURN) && !is(angle, std::f64::consts::TAU) {
+        losses.push(SolidEdgeLossCode::FeatureRevolveAngleAssumed.note(format!(
+            "feature object {:#x}: extent kind 17 is a full turn, but the stored sweep angle is smaller; the stored angle is assumed to be the extent",
+            object.id
+        )));
+    }
+    Ok(operation)
 }
 
 /// The model-space point of profile coordinates (`u`, `v`), in millimetres.
@@ -858,6 +969,7 @@ pub(crate) fn profile_of(ir: &CadIr, id: &SketchId) -> Option<Profile> {
 fn profile_geometry(ir: &CadIr, id: &SketchId, frame: FrameValue) -> Profile {
     let mut points = Vec::new();
     let mut arcs = Vec::new();
+    let mut poles = Vec::new();
     let (x, y) = (Vector3::from(frame.x_axis), Vector3::from(frame.y_axis));
     let scaled = |axis: Vector3, r: f64| Vector3::new(axis.x * r, axis.y * r, axis.z * r);
     for entity in ir
@@ -900,6 +1012,12 @@ fn profile_geometry(ir: &CadIr, id: &SketchId, frame: FrameValue) -> Profile {
                     sweep: (end.get() - start.get()).rem_euclid(std::f64::consts::TAU),
                 });
             }
+            PlanarCurve::Nurbs(spline) => poles.extend(
+                spline
+                    .control_points()
+                    .iter()
+                    .map(|pole| model_point(&frame, pole.get().u, pole.get().v)),
+            ),
             _ => {}
         }
     }
@@ -908,6 +1026,7 @@ fn profile_geometry(ir: &CadIr, id: &SketchId, frame: FrameValue) -> Profile {
         frame,
         points,
         arcs,
+        poles,
     }
 }
 
@@ -959,6 +1078,7 @@ pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     listed: &[Listed],
+    keys: &BTreeMap<u32, BodyId>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
@@ -1008,9 +1128,14 @@ pub(crate) fn project(
                     sketches: &sketches,
                     geometry: &geometry,
                     stored: profiles.len(),
+                    keys,
                 };
-                let (mut operation, profile_side_unread) =
-                    extrude(cluster, types, &object, end, cut, &run)?;
+                let ReadExtrude {
+                    mut operation,
+                    profile_side_unread,
+                    limit_note,
+                } = extrude(cluster, types, &object, end, cut, &run)?;
+                losses.extend(limit_note);
                 combined = combined::read(ir, &id, &profiles, &sketches);
                 let open_side = if combined.is_some() {
                     Ok((BTreeMap::new(), false))
@@ -1075,7 +1200,7 @@ pub(crate) fn project(
                         if matches!(start.as_ref(), Limit::ToPlane(_)) || matches!(end.as_ref(), Limit::ToPlane(_))))
                 {
                     losses.push(SolidEdgeLossCode::FeatureLimitPlanesAssumed.note(format!(
-                        "feature object {:#x}: the start reference plane and end reference plane or topology proxy are assumed to limit the extent; an end face uses the proxy identifier as a native face pick",
+                        "feature object {:#x}: the start reference plane and end reference plane or topology proxy are assumed to limit the extent; an end face uses the proxy identifier and an end body its body identifier as a native pick",
                         entry.object
                     )));
                 }

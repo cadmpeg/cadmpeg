@@ -3,13 +3,15 @@
 
 use cadmpeg_core::body_count::{single_body_before, BodyEffect};
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::options::Targets;
+use cadmpeg_ir::design::options::{Boolean, Targets};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::body_records::DesignBody;
 use crate::features::{feature_id, Kind, Listed};
 use crate::loss::SolidEdgeLossCode;
+
+pub(crate) mod unrecorded;
 
 /// State the target of each Boolean feature and hole of a document that has one
 /// design body in its final state. `record` is the body record of that body.
@@ -37,22 +39,7 @@ pub(crate) fn project(
         else {
             continue;
         };
-        let output = match &mut feature.definition.operation {
-            FeatureOperation::Extrude(op) => &mut op.output,
-            FeatureOperation::Revolve(op) => &mut op.output,
-            FeatureOperation::Sweep(op) => &mut op.output,
-            FeatureOperation::HelicalSweep(op) => &mut op.output,
-            FeatureOperation::Loft(op) => &mut op.output,
-            FeatureOperation::Hole(op) => {
-                op.targets = Some(Targets::All);
-                assumed += usize::from(recorded);
-                continue;
-            }
-            _ => continue,
-        };
-        if let Some(cadmpeg_ir::design::options::Boolean::Apply { targets, .. }) =
-            &mut output.boolean
-        {
+        if let Some(targets) = targets_of(&mut feature.definition.operation) {
             *targets = Some(Targets::All);
             assumed += usize::from(recorded);
         }
@@ -62,6 +49,23 @@ pub(crate) fn project(
             "{assumed} feature(s) take the one design body whose record lists them; the reader \
              assumes that no earlier pattern or protrusion made a second body at their position"
         )));
+    }
+}
+
+/// The target slot of a hole or of an operation that combines with bodies.
+fn targets_of(operation: &mut FeatureOperation) -> Option<&mut Option<Targets>> {
+    let output = match operation {
+        FeatureOperation::Extrude(op) => &mut op.output,
+        FeatureOperation::Revolve(op) => &mut op.output,
+        FeatureOperation::Sweep(op) => &mut op.output,
+        FeatureOperation::HelicalSweep(op) => &mut op.output,
+        FeatureOperation::Loft(op) => &mut op.output,
+        FeatureOperation::Hole(op) => return Some(&mut op.targets),
+        _ => return None,
+    };
+    match &mut output.boolean {
+        Some(Boolean::Apply { targets, .. }) => Some(targets),
+        _ => None,
     }
 }
 
@@ -110,6 +114,11 @@ fn creates_body(entry: &Listed) -> bool {
         ))
 }
 
+/// Whether an active listed feature can change a body.
+pub(crate) fn can_change_body(listed: &[Listed]) -> bool {
+    listed.iter().any(|entry| effect(entry) != BodyEffect::None)
+}
+
 fn effect(entry: &Listed) -> BodyEffect {
     if entry.suppressed == Some(true) {
         return BodyEffect::None;
@@ -134,6 +143,7 @@ fn effect(entry: &Listed) -> BodyEffect {
             // A design body can have separate regions, so a cut adds no design body.
             "JMCutoutFunction"
             | "JMRevolvedCutoutFunction"
+            | crate::features::SHEET_CUTOUT_FUNCTION
             | "JMHoleFunction"
             | "JMThinwallAssocFunctionNew"
             | "JMRoundFunction"

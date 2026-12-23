@@ -11,8 +11,8 @@ use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendAllowance, BendPosition, BendSet, BendSpec, BendZone, Flange, FlangeHeight, FlangeWidth,
-    HeightDatum, Hem, HemForm, HemSide, NormalSide, RadiusSide, SheetMetal, SheetMetalKind,
-    SheetMetalRule,
+    HeightDatum, Hem, HemForm, HemLengthBasis, HemSide, NormalSide, RadiusSide, SheetMetal,
+    SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
@@ -43,16 +43,14 @@ use crate::records::feature::sheet_metal::fold::{
 };
 use crate::records::feature::sheet_metal::{
     DesignBendPosition, DesignEdgeFlangeHeightExtent, DesignEdgeFlangeOperation,
-    DesignEdgeFlangeShape, DesignEdgeFlangeWidthParameterSource, DesignFlangeSide,
-    DesignHemGapForm, DesignHemOperation, DesignHemParameterOwners, DesignSheetMetalHeightDatum,
+    DesignEdgeFlangeShape, DesignEdgeFlangeWidthParameterSource, DesignFlangeSide, DesignHemForm,
+    DesignHemFrame, DesignHemGapForm, DesignHemOperation, DesignSheetMetalHeightDatum,
+    SheetMetalHemBendPosition,
 };
 use crate::records::identity::Located;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
-
-/// The slot of a settings record that names the bend radius of the feature's own.
-const BEND_RADIUS_OVERRIDE_SLOT: usize = 1;
 
 /// The rules that the settings records name.
 pub(super) fn rules(
@@ -706,6 +704,28 @@ fn bend_radius(
     Ok(radius)
 }
 
+/// The typed part of `radius`. A native option keeps a radius of 0, and marks
+/// an override of the rule's radius whose own value is unread.
+fn typed_bend_radius(
+    radius: Result<Option<Dimension<NonNegativeLength>>, ParameterId>,
+    overridden: bool,
+    native_options: &mut NativeOptions,
+) -> Option<Dimension<NonNegativeLength>> {
+    let (name, value) = match radius {
+        Ok(None) if overridden => (
+            cadmpeg_ir::codec_name!("f3d:bend_radius_overridden"),
+            NativeOption::Bool(Dimension::Literal(true)),
+        ),
+        Ok(radius) => return radius,
+        Err(radius) => (
+            cadmpeg_ir::codec_name!("f3d:bend_radius"),
+            NativeOption::Length(Dimension::Parameter(radius)),
+        ),
+    };
+    native_options.insert(name, value);
+    None
+}
+
 fn states(parameter: &DesignParameter, holds: impl Fn(f64) -> bool) -> bool {
     matches!(&parameter.value, Some(ParameterValue::Number(value)) if holds(value.get()))
 }
@@ -780,29 +800,24 @@ pub(super) fn edge_flange(
             None
         }
     };
-    let ruled = source
-        .read
-        .settings(source.scope, stored.settings)
-        .is_some_and(|settings| {
-            rule_bend_radius(settings).is_some()
-                && source.read.rule(source.scope, settings).is_some()
-        });
+    let settings = source.read.settings(source.scope, stored.settings);
+    let ruled = settings.is_some_and(|settings| {
+        rule_bend_radius(settings).is_some() && source.read.rule(source.scope, settings).is_some()
+    });
+    let overridden = settings.is_some_and(DesignSheetMetalSettings::overrides_bend_radius);
     let other_scalar = stored
         .thickness_copy
         .filter(|copy| !is_rule_thickness(*copy, stored.settings, source));
     let resolved = matches!(stored.frame,
         Frame::Classed(stored) if stored.resolved_bend_radius.is_some());
     let rule = rule(stored.settings, source);
-    let radius = match bend_radius(stored.radius, ruled && !resolved, source) {
-        Ok(radius) => radius,
-        Err(radius) => {
-            native_options.insert(
-                cadmpeg_ir::codec_name!("f3d:bend_radius"),
-                NativeOption::Length(Dimension::Parameter(radius)),
-            );
-            None
-        }
+    let (stored_radius, ruled) = match (resolved, overridden) {
+        (_, true) => (None, false),
+        (true, false) => (stored.radius, false),
+        (false, false) => (stored.radius, ruled),
     };
+    let radius = bend_radius(stored_radius, ruled, source);
+    let radius = typed_bend_radius(radius, overridden, &mut native_options);
     let scalar_is_radius = matches!(radius, Some(Dimension::Literal(_))) && !resolved;
     if let Some(scalar) = other_scalar
         .filter(|_| !scalar_is_radius)
@@ -860,73 +875,122 @@ pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> Featu
             );
         }
     }
-    let mut value = |record: u32, operand: &'static str| {
-        let length = length(record, source);
+    let owners = &stored.parameter_owners;
+    let mut value = |record: Option<u32>, operand: &'static str| {
+        let length = length(record?, source);
         if length.is_none() {
             source.unstated(operand);
         }
         length
     };
-    let form = match stored.parameter_owners {
-        DesignHemParameterOwners::GapLength {
-            gap_owner_record_index,
-            length_owner_record_index,
-        } => {
-            let gap = value(gap_owner_record_index, "the gap");
-            let length = value(length_owner_record_index, "the length");
-            match stored.gap_form {
-                Some(DesignHemGapForm::Flat) => HemForm::Flat {
-                    length,
-                    length_basis: None,
-                    gap: gap.map(|gap| match gap {
-                        Dimension::Literal(gap) => Dimension::Literal(gap.into()),
-                        Dimension::Parameter(gap) => Dimension::Parameter(gap),
-                        Dimension::Negated(gap) => Dimension::Negated(gap),
-                    }),
-                },
-                Some(DesignHemGapForm::Open) => HemForm::Open {
-                    length,
-                    length_basis: None,
-                    gap,
-                },
-                None => {
-                    for (name, value) in [
-                        (cadmpeg_ir::codec_name!("f3d:hem_gap"), gap),
-                        (cadmpeg_ir::codec_name!("f3d:hem_length"), length),
-                    ] {
-                        if let Some(value) = value {
-                            native_options.insert(name, length_option(value));
-                        }
-                    }
+    let gap = value(owners.gap, "the gap");
+    let length = value(owners.length, "the length");
+    let radius = value(owners.radius, "the radius");
+    let setback = value(owners.setback, "the setback");
+    let angle = owners.angle.and_then(|record| {
+        let angle = source.scalar(record, Quantity::ANGLE, Angle::new);
+        if angle.is_none() {
+            source.unstated("the angle");
+        }
+        angle
+    });
+    let shown = stored.gap_form.filter(|_| stored.takes_gap_form());
+    let form = if !stored.form_is_derived() {
+        stored.form
+    } else if owners.angle.is_some() {
+        DesignHemForm::Rolled
+    } else if owners.radius.is_some() {
+        DesignHemForm::Teardrop
+    } else {
+        match shown {
+            Some(DesignHemGapForm::Flat) => DesignHemForm::Flat,
+            Some(DesignHemGapForm::Open) => DesignHemForm::Open,
+            None => stored.form,
+        }
+    };
+    let frame = match stored.frame {
+        DesignHemFrame::VersionSeven => None,
+        DesignHemFrame::Earlier => Some("the scope is no version-7 record, and the operation after its form word is read in the layout of an edge flange before version 7 (DR-09A)"),
+        DesignHemFrame::Fixed => Some("the frame does not close in the grammar of its version, and its values are read at the places of an edge flange with one result before version 7 (DR-09A)"),
+    };
+    if let Some(assumed) = frame {
+        source.assume(F3dLossCode::HemEarlierFrameAssumed, assumed);
+    }
+    if form != stored.form {
+        if let DesignHemForm::Unknown(code) = stored.form {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("f3d:hem_form"),
+                NativeOption::Integer(Dimension::Literal(i64::from(code))),
+            );
+        }
+        source.assume(
+            F3dLossCode::HemFormAssumed,
+            "the form word is 0, or it names no form of these parameters in a frame that is assumed, and the form is taken from the parameters and the bends of the hem (DR-09A)",
+        );
+    }
+    if shown.is_some() {
+        source.mark("value.kind.value.form", Exactness::Derived);
+    }
+    // A flat or open hem runs from the outer apex of its fold to its free end.
+    let length_basis = Some(HemLengthBasis::OuterApex);
+    let form = match form {
+        DesignHemForm::Flat => HemForm::Flat {
+            length,
+            length_basis,
+            gap: gap.map(|gap| match gap {
+                Dimension::Literal(gap) => Dimension::Literal(gap.into()),
+                Dimension::Parameter(gap) => Dimension::Parameter(gap),
+                Dimension::Negated(gap) => Dimension::Negated(gap),
+            }),
+        },
+        DesignHemForm::Open => HemForm::Open {
+            length,
+            length_basis,
+            gap,
+        },
+        DesignHemForm::Rolled => HemForm::Rolled { radius, angle },
+        DesignHemForm::Teardrop => HemForm::Teardrop {
+            radius,
+            length,
+            gap,
+        },
+        form @ (DesignHemForm::Unstated | DesignHemForm::Double | DesignHemForm::Unknown(_)) => {
+            for (name, value) in [
+                (cadmpeg_ir::codec_name!("f3d:hem_gap"), gap),
+                (cadmpeg_ir::codec_name!("f3d:hem_length"), length),
+                (cadmpeg_ir::codec_name!("f3d:hem_radius"), radius),
+                (cadmpeg_ir::codec_name!("f3d:hem_setback"), setback),
+            ] {
+                if let Some(value) = value {
+                    native_options.insert(name, length_option(value));
+                }
+            }
+            if let Some(angle) = angle {
+                native_options.insert(
+                    cadmpeg_ir::codec_name!("f3d:hem_angle"),
+                    NativeOption::Angle(angle),
+                );
+            }
+            match form {
+                DesignHemForm::Double => {
+                    source.unstated("the profile of a double hem");
+                    HemForm::Native(cadmpeg_core::nonblank_literal!("f3d:double"))
+                }
+                DesignHemForm::Unknown(code) => {
+                    native_options.insert(
+                        cadmpeg_ir::codec_name!("f3d:hem_form"),
+                        NativeOption::Integer(Dimension::Literal(i64::from(code))),
+                    );
+                    source.unstated("the form of the hem");
+                    HemForm::Native(cadmpeg_core::nonblank_literal!("f3d:hem_form"))
+                }
+                _ => {
                     source.unstated("the choice of a flat or an open hem");
                     HemForm::Native(cadmpeg_core::nonblank_literal!("f3d:gap_length"))
                 }
             }
         }
-        DesignHemParameterOwners::RadiusAngle {
-            radius_owner_record_index,
-            angle_owner_record_index,
-        } => {
-            let radius = value(radius_owner_record_index, "the radius");
-            let angle = source.scalar(angle_owner_record_index, Quantity::ANGLE, Angle::new);
-            if angle.is_none() {
-                source.unstated("the angle");
-            }
-            HemForm::Rolled { radius, angle }
-        }
-        DesignHemParameterOwners::GapLengthRadius {
-            gap_owner_record_index,
-            length_owner_record_index,
-            radius_owner_record_index,
-        } => HemForm::Teardrop {
-            radius: value(radius_owner_record_index, "the radius"),
-            length: value(length_owner_record_index, "the length"),
-            gap: value(gap_owner_record_index, "the gap"),
-        },
     };
-    if matches!(form, HemForm::Flat { .. } | HemForm::Open { .. }) {
-        source.mark("value.kind.value.form", Exactness::Derived);
-    }
     sheet_metal(
         SheetMetalKind::Hem(Hem {
             edges,
@@ -936,7 +1000,10 @@ pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> Featu
             } else {
                 HemSide::SelectedEdgeFace
             }),
-            position: Some(BendPosition::AtEdge),
+            position: Some(match stored.bend_position {
+                SheetMetalHemBendPosition::Adjacent => BendPosition::AtEdge,
+                SheetMetalHemBendPosition::Tangent => BendPosition::TangentToSide,
+            }),
             rule: rule(Some(stored.settings_record_index), source),
         }),
         native_options,
@@ -1011,8 +1078,7 @@ pub(super) fn contour_flange(
         || source
             .read
             .settings(source.scope, settings.map(|settings| settings.value))
-            .and_then(|settings| settings.inputs.slots().get(BEND_RADIUS_OVERRIDE_SLOT))
-            .is_some_and(Option::is_some);
+            .is_some_and(DesignSheetMetalSettings::overrides_bend_radius);
     let rule_radius = ruled
         .filter(|_| !own_radius)
         .and_then(|rule| literal(rule.bend_radius.as_ref()?.value.get()));
@@ -1429,16 +1495,12 @@ pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
             None
         }
     };
-    let radius = match bend_radius(None, false, source) {
-        Ok(radius) => radius,
-        Err(radius) => {
-            native_options.insert(
-                cadmpeg_ir::codec_name!("f3d:bend_radius"),
-                NativeOption::Length(Dimension::Parameter(radius)),
-            );
-            None
-        }
-    };
+    let overridden = source
+        .read
+        .settings(source.scope, None)
+        .is_some_and(DesignSheetMetalSettings::overrides_bend_radius);
+    let radius = bend_radius(None, false, source);
+    let radius = typed_bend_radius(radius, overridden, &mut native_options);
     let zone = bend_zone(&lines, source);
     if zone.is_none() {
         source.unstated("the position of the lines in the bend");
