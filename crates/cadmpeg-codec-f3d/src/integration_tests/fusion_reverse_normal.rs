@@ -7,14 +7,7 @@ use serde_json::Value;
 
 use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{history_graph, operation, pick_records, rows, wire};
-
-/// A decode whose neutral model validates.
-fn decoded(bytes: &[u8]) -> DecodeResult {
-    let result = crate::test_support::native_fixture::decode_full(bytes);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
-    assert!(validation.is_ok(), "{validation:#?}");
-    result
-}
+use crate::test_support::native_fixture::decode_full_valid;
 
 /// Checks that the one Reverse Normal selects the output bodies of the
 /// Revolves, in Revolve order, and depends on every Revolve.
@@ -115,7 +108,7 @@ fn a_reverse_normal_of_one_revolved_body_selects_that_body() {
     // Fusion: Revolve1 of a closed rectangle as a surface body, then Reverse
     // Normal1 of Body1. One surface body of four faces.
     let bytes = include_bytes!("../../../../corpus/f3d/reverse_normal_revolve.f3d");
-    let decoded = decoded(bytes);
+    let decoded = decode_full_valid(bytes);
     assert_reverse_selects_revolve_bodies(&decoded, bytes, 1);
 }
 
@@ -124,7 +117,7 @@ fn a_reverse_normal_of_two_revolved_bodies_selects_both_bodies() {
     // Fusion: Revolve1 and Revolve2 each make one surface body, then Reverse
     // Normal1 of Body1 and Body2. Two surface bodies of eight faces.
     let bytes = include_bytes!("../../../../corpus/f3d/reverse_normal_two_revolves.f3d");
-    let decoded = decoded(bytes);
+    let decoded = decode_full_valid(bytes);
     assert_reverse_selects_revolve_bodies(&decoded, bytes, 2);
 }
 
@@ -207,7 +200,9 @@ fn each_linked_scope_of_a_two_component_reverse_normal_reverses_its_own_body() {
     let (ir, inferred) = decoded_with_inferred_history(include_bytes!(
         "../../../../corpus/f3d/reverse_normal_two_components.f3d"
     ));
-    assert!(inferred);
+    // Both histories store the state pair of the two scopes. The body link of
+    // each recipe names a body of the history of its candidate faces.
+    assert!(!inferred);
     let linked = ir["native"]["f3d"]["design_parameter_scopes"]
         .as_array()
         .expect("scopes")
@@ -305,11 +300,11 @@ fn each_component_of_a_linked_reverse_normal_reverses_its_own_bodies() {
 }
 
 #[test]
-fn the_linked_scopes_of_a_two_plus_one_reverse_normal_charge_the_inferred_history() {
+fn the_body_links_of_a_two_plus_one_reverse_normal_prove_the_history_of_each_scope() {
     let (_, inferred) = decoded_with_inferred_history(include_bytes!(
         "../../../../corpus/f3d/reverse_normal_two_plus_one.f3d"
     ));
-    assert!(inferred);
+    assert!(!inferred);
 }
 
 #[test]

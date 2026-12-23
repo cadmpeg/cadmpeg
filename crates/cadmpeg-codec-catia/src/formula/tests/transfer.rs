@@ -5,12 +5,10 @@
 
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
 use crate::formula::record::Value;
+use crate::test_support::decode_catpart;
 use crate::test_support::test_formula::{
     standard_catpart_with_formula_chain, standard_catpart_with_formula_relation,
     standard_catpart_with_typed_formula_inputs,
@@ -18,18 +16,12 @@ use crate::test_support::test_formula::{
     standard_catpart_with_typed_formula_relation, FormulaChainCase,
 };
 use crate::test_support::test_parameters::{inputs, name, stored, text};
-use crate::CatiaCodec;
 
 #[test]
 fn decode_transfers_a_complete_typed_input_when_the_formula_output_is_unresolved() {
     use cadmpeg_ir::scalar::Length;
 
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_formula_relation(0x63, false)),
-            &DecodeOptions::default(),
-        )
-        .expect("decode formula with unresolved output");
+    let decoded = decode_catpart(standard_catpart_with_formula_relation(0x63, false));
     let [input] = decoded.ir().design.parameters.as_slice() else {
         panic!("independently typed formula input")
     };
@@ -71,22 +63,17 @@ fn decode_transfers_a_complete_typed_input_when_the_formula_output_is_unresolved
 
 #[test]
 fn formula_input_with_additional_object_payload_remains_unresolved() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(
-                standard_catpart_with_typed_formula_inputs_and_object_payload(
-                    0x63,
-                    false,
-                    &[("#1_", "LENGTH", "Thickness", "#1_ /2", 35.0)],
-                    "LENGTH",
-                    Some(33.0),
-                    "#1_ /2-2mm",
-                    (&[0x81, 0xfe], None),
-                ),
-            ),
-            &DecodeOptions::default(),
-        )
-        .expect("decode formula input with additional object payload");
+    let decoded = decode_catpart(
+        standard_catpart_with_typed_formula_inputs_and_object_payload(
+            0x63,
+            false,
+            &[("#1_", "LENGTH", "Thickness", "#1_ /2", 35.0)],
+            "LENGTH",
+            Some(33.0),
+            "#1_ /2-2mm",
+            (&[0x81, 0xfe], None),
+        ),
+    );
 
     assert_eq!(decoded.ir().design.parameters.len(), 1);
     assert_eq!(
@@ -128,11 +115,7 @@ fn decode_transfers_a_closed_length_formula_and_its_input() {
             .and_then(|record| record.class_name().map(str::to_owned))
     );
 
-    let decoded = EditableDecodeResult::from(
-        CatiaCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .expect("decode closed length formula"),
-    );
+    let decoded = EditableDecodeResult::from(decode_catpart(bytes));
     let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("closed formula parameters")
     };
@@ -303,19 +286,14 @@ fn decode_transfers_a_closed_length_formula_and_its_input() {
 
 #[test]
 fn decode_keeps_a_mismatched_formula_result_unresolved() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
-                4,
-                false,
-                &[("#1_", "LENGTH", "Width", "#1_ /2", 35.0)],
-                "LENGTH",
-                Some(34.0),
-                "#1_ /2-2mm",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode formula with mismatched stored result");
+    let decoded = decode_catpart(standard_catpart_with_typed_formula_inputs(
+        4,
+        false,
+        &[("#1_", "LENGTH", "Width", "#1_ /2", 35.0)],
+        "LENGTH",
+        Some(34.0),
+        "#1_ /2-2mm",
+    ));
 
     let [input] = decoded.ir().design.parameters.as_slice() else {
         panic!("only the independently typed input")
@@ -340,21 +318,9 @@ fn decode_keeps_a_mismatched_formula_result_unresolved() {
 
 #[test]
 fn decode_transfers_a_closed_constant_formula() {
-    let decoded = EditableDecodeResult::from(
-        CatiaCodec
-            .decode(
-                &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
-                    3,
-                    false,
-                    &[],
-                    "LENGTH",
-                    Some(12.0),
-                    "10mm+2mm",
-                )),
-                &DecodeOptions::default(),
-            )
-            .expect("decode constant formula"),
-    );
+    let decoded = EditableDecodeResult::from(decode_catpart(
+        standard_catpart_with_typed_formula_inputs(3, false, &[], "LENGTH", Some(12.0), "10mm+2mm"),
+    ));
 
     let [output] = decoded.ir().design.parameters.as_slice() else {
         panic!("constant formula output")
@@ -376,131 +342,70 @@ fn decode_transfers_a_closed_constant_formula() {
         .is_none_or(|annotation| !annotation.fields().contains_key("expression")));
 }
 
-#[test]
-fn decode_transfers_linear_interpolation_formula() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
-                6,
-                false,
-                &[
-                    ("#1_", "Real", "Start", "#1_ /2", 2.0),
-                    ("#2_", "Real", "End", "#2_ /3", 10.0),
-                    ("#3_", "Real", "Fraction", "#3_ /4", 0.25),
-                ],
-                "Real",
-                Some(4.0),
-                "LinearInterpolation(#1_ /2,#2_ /3,#3_ /4)",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode linear interpolation formula");
-
+/// Checks that `function` of the reals 2 and 10 at 0.25 transfers with its
+/// three inputs and the stored result `expected`.
+#[track_caller]
+fn assert_real_interpolation(function: &str, expected: f64) {
+    let decoded = decode_catpart(standard_catpart_with_typed_formula_inputs(
+        6,
+        false,
+        &[
+            ("#1_", "Real", "Start", "#1_ /2", 2.0),
+            ("#2_", "Real", "End", "#2_ /3", 10.0),
+            ("#3_", "Real", "Fraction", "#3_ /4", 0.25),
+        ],
+        "Real",
+        Some(expected),
+        &format!("{function}(#1_ /2,#2_ /3,#3_ /4)"),
+    ));
     let [start, end, fraction, output] = decoded.ir().design.parameters.as_slice() else {
-        panic!("linear interpolation parameters")
+        panic!("{function}: interpolation parameters")
     };
-    assert_eq!(
-        stored(start),
-        Some(Value::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(2.0).unwrap()
-        ))
-    );
-    assert_eq!(
-        stored(end),
-        Some(Value::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(10.0).unwrap()
-        ))
-    );
-    assert_eq!(
-        stored(fraction),
-        Some(Value::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(0.25).unwrap()
-        ))
-    );
-    assert_eq!(
-        stored(output),
-        Some(Value::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(4.0).unwrap()
-        ))
-    );
+    for (parameter, value) in [
+        (start, 2.0),
+        (end, 10.0),
+        (fraction, 0.25),
+        (output, expected),
+    ] {
+        assert_eq!(
+            stored(parameter),
+            Some(Value::Real(
+                cadmpeg_ir::scalar::FiniteReal::new(value).unwrap()
+            )),
+            "{function}"
+        );
+    }
     assert_eq!(
         inputs(output).as_slice(),
-        vec![start.id.clone(), end.id.clone(), fraction.id.clone()]
+        vec![start.id.clone(), end.id.clone(), fraction.id.clone()],
+        "{function}"
     );
+}
+
+#[test]
+fn decode_transfers_linear_interpolation_formula() {
+    assert_real_interpolation("LinearInterpolation", 4.0);
 }
 
 #[test]
 fn decode_transfers_cubic_interpolation_formula() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
-                6,
-                false,
-                &[
-                    ("#1_", "Real", "Start", "#1_ /2", 2.0),
-                    ("#2_", "Real", "End", "#2_ /3", 10.0),
-                    ("#3_", "Real", "Fraction", "#3_ /4", 0.25),
-                ],
-                "Real",
-                Some(3.25),
-                "CubicInterpolation(#1_ /2,#2_ /3,#3_ /4)",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode cubic interpolation formula");
-
-    let [start, end, fraction, output] = decoded.ir().design.parameters.as_slice() else {
-        panic!("cubic interpolation parameters")
-    };
-    assert_eq!(
-        stored(start),
-        Some(Value::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(2.0).unwrap()
-        ))
-    );
-    assert_eq!(
-        stored(end),
-        Some(Value::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(10.0).unwrap()
-        ))
-    );
-    assert_eq!(
-        stored(fraction),
-        Some(Value::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(0.25).unwrap()
-        ))
-    );
-    assert_eq!(
-        stored(output),
-        Some(Value::Real(
-            cadmpeg_ir::scalar::FiniteReal::new(3.25).unwrap()
-        ))
-    );
-    assert_eq!(
-        inputs(output).as_slice(),
-        vec![start.id.clone(), end.id.clone(), fraction.id.clone()]
-    );
+    assert_real_interpolation("CubicInterpolation", 3.25);
 }
 
 #[test]
 fn decode_transfers_dimensioned_linear_interpolation_formula() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
-                6,
-                false,
-                &[
-                    ("#1_", "LENGTH", "Start", "#1_ /2", 2.0),
-                    ("#2_", "LENGTH", "End", "#2_ /3", 10.0),
-                    ("#3_", "Real", "Fraction", "#3_ /4", 0.25),
-                ],
-                "LENGTH",
-                Some(4.0),
-                "LinearInterpolation(#1_ /2,#2_ /3,#3_ /4)",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode dimensioned linear interpolation formula");
+    let decoded = decode_catpart(standard_catpart_with_typed_formula_inputs(
+        6,
+        false,
+        &[
+            ("#1_", "LENGTH", "Start", "#1_ /2", 2.0),
+            ("#2_", "LENGTH", "End", "#2_ /3", 10.0),
+            ("#3_", "Real", "Fraction", "#3_ /4", 0.25),
+        ],
+        "LENGTH",
+        Some(4.0),
+        "LinearInterpolation(#1_ /2,#2_ /3,#3_ /4)",
+    ));
 
     let [start, end, fraction, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("dimensioned linear interpolation parameters")
@@ -535,20 +440,15 @@ fn decode_transfers_dimensioned_linear_interpolation_formula() {
 fn decode_transfers_typed_integer_to_angle_formula() {
     use cadmpeg_ir::scalar::Angle;
 
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_typed_formula_relation(
-                4,
-                false,
-                "Integer",
-                "ANGLE",
-                2.0,
-                0.5,
-                "#1_ /2*0.25rad",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode typed formula");
+    let decoded = decode_catpart(standard_catpart_with_typed_formula_relation(
+        4,
+        false,
+        "Integer",
+        "ANGLE",
+        2.0,
+        0.5,
+        "#1_ /2*0.25rad",
+    ));
     let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("typed formula parameters")
     };
@@ -565,16 +465,9 @@ fn decode_transfers_typed_integer_to_angle_formula() {
 
 #[test]
 fn decode_transfers_dimensionless_real_formula() {
-    let decoded = EditableDecodeResult::from(
-        CatiaCodec
-            .decode(
-                &mut Cursor::new(standard_catpart_with_typed_formula_relation(
-                    4, false, "Real", "R", 2.5, 1.25, "#1_ /2/2",
-                )),
-                &DecodeOptions::default(),
-            )
-            .expect("decode real formula"),
-    );
+    let decoded = EditableDecodeResult::from(decode_catpart(
+        standard_catpart_with_typed_formula_relation(4, false, "Real", "R", 2.5, 1.25, "#1_ /2/2"),
+    ));
     let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("real formula parameters")
     };
@@ -606,19 +499,14 @@ fn decode_transfers_dimensionless_real_formula() {
 
 #[test]
 fn decode_transfers_an_unset_typed_formula_result() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
-                4,
-                false,
-                &[("#1_", "LENGTH", "Width", "#1_ /2", 12.0)],
-                "LENGTH",
-                None,
-                "#1_ /2+1mm",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode unset formula result");
+    let decoded = decode_catpart(standard_catpart_with_typed_formula_inputs(
+        4,
+        false,
+        &[("#1_", "LENGTH", "Width", "#1_ /2", 12.0)],
+        "LENGTH",
+        None,
+        "#1_ /2+1mm",
+    ));
     let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("unset formula parameters")
     };
@@ -631,22 +519,17 @@ fn decode_transfers_an_unset_typed_formula_result() {
 
 #[test]
 fn decode_transfers_a_typed_boolean_predicate_formula() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
-                5,
-                false,
-                &[
-                    ("#1_", "Real", "X", "#1_ /2", 5.0),
-                    ("#2_", "Real", "Y", "#2_ /2", 3.0),
-                ],
-                "Boolean",
-                None,
-                "(#1_ /2>#2_ /2) and (#1_ /2>=0)",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode Boolean predicate formula");
+    let decoded = decode_catpart(standard_catpart_with_typed_formula_inputs(
+        5,
+        false,
+        &[
+            ("#1_", "Real", "X", "#1_ /2", 5.0),
+            ("#2_", "Real", "Y", "#2_ /2", 3.0),
+        ],
+        "Boolean",
+        None,
+        "(#1_ /2>#2_ /2) and (#1_ /2>=0)",
+    ));
     let [x, y, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("predicate formula parameters")
     };
@@ -669,22 +552,17 @@ fn decode_transfers_a_typed_boolean_predicate_formula() {
 
 #[test]
 fn decode_transfers_a_unit_literal_formula_input_and_keeps_the_output_driven() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(
-                standard_catpart_with_typed_formula_inputs_and_object_payload(
-                    4,
-                    false,
-                    &[("#1_", "LENGTH", "Width", "#1_ /2", 12.0)],
-                    "LENGTH",
-                    None,
-                    "#1_ /2+1mm",
-                    (&[0xfe], Some(0)),
-                ),
-            ),
-            &DecodeOptions::default(),
-        )
-        .expect("decode unset formula input");
+    let decoded = decode_catpart(
+        standard_catpart_with_typed_formula_inputs_and_object_payload(
+            4,
+            false,
+            &[("#1_", "LENGTH", "Width", "#1_ /2", 12.0)],
+            "LENGTH",
+            None,
+            "#1_ /2+1mm",
+            (&[0xfe], Some(0)),
+        ),
+    );
     let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("unset formula parameters")
     };
@@ -711,22 +589,17 @@ fn decode_transfers_a_unit_literal_formula_input_and_keeps_the_output_driven() {
 
 #[test]
 fn a_literal_input_keeps_an_unevaluable_formula_output_driven() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(
-                standard_catpart_with_typed_formula_inputs_and_object_payload(
-                    4,
-                    false,
-                    &[("#1_", "LENGTH", "Width", "#1_ /2", 12.0)],
-                    "LENGTH",
-                    None,
-                    "1mm*1mm/(#1_ /2-1mm)",
-                    (&[0xfe], Some(0)),
-                ),
-            ),
-            &DecodeOptions::default(),
-        )
-        .expect("decode literal formula input");
+    let decoded = decode_catpart(
+        standard_catpart_with_typed_formula_inputs_and_object_payload(
+            4,
+            false,
+            &[("#1_", "LENGTH", "Width", "#1_ /2", 12.0)],
+            "LENGTH",
+            None,
+            "1mm*1mm/(#1_ /2-1mm)",
+            (&[0xfe], Some(0)),
+        ),
+    );
     let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!(
             "literal formula parameters: {:?}",
@@ -746,22 +619,17 @@ fn a_literal_input_keeps_an_unevaluable_formula_output_driven() {
 #[test]
 fn decode_transfers_unset_non_numeric_formula_inputs_without_deriving_the_output() {
     for (parameter_type, kind) in [("Boolean", ValueKind::Boolean), ("String", ValueKind::Text)] {
-        let decoded = CatiaCodec
-            .decode(
-                &mut Cursor::new(
-                    standard_catpart_with_typed_formula_inputs_and_object_payload(
-                        4,
-                        false,
-                        &[("#1_", parameter_type, "Value", "#1_ /2", 1.0)],
-                        "Real",
-                        Some(1.0),
-                        "#1_ /2",
-                        (&[0xfe], Some(0)),
-                    ),
-                ),
-                &DecodeOptions::default(),
-            )
-            .expect("decode unset non-numeric formula input");
+        let decoded = decode_catpart(
+            standard_catpart_with_typed_formula_inputs_and_object_payload(
+                4,
+                false,
+                &[("#1_", parameter_type, "Value", "#1_ /2", 1.0)],
+                "Real",
+                Some(1.0),
+                "#1_ /2",
+                (&[0xfe], Some(0)),
+            ),
+        );
         let [input] = decoded.ir().design.parameters.as_slice() else {
             panic!("only the independently typed unset input")
         };
@@ -779,22 +647,17 @@ fn decode_transfers_unset_non_numeric_formula_inputs_without_deriving_the_output
 
 #[test]
 fn decode_transfers_an_unset_string_formula_result_without_evaluation() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(
-                standard_catpart_with_typed_formula_inputs_and_object_payload(
-                    4,
-                    false,
-                    &[("#1_", "String", "Value", "#1_", 1.0)],
-                    "String",
-                    None,
-                    "#1_",
-                    (&[0xfe], Some(0)),
-                ),
-            ),
-            &DecodeOptions::default(),
-        )
-        .expect("decode unset String formula result");
+    let decoded = decode_catpart(
+        standard_catpart_with_typed_formula_inputs_and_object_payload(
+            4,
+            false,
+            &[("#1_", "String", "Value", "#1_", 1.0)],
+            "String",
+            None,
+            "#1_",
+            (&[0xfe], Some(0)),
+        ),
+    );
     let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("unset String formula parameters")
     };
@@ -813,19 +676,14 @@ fn decode_transfers_an_unset_string_formula_result_without_evaluation() {
 #[test]
 fn decode_does_not_treat_numeric_packets_as_non_numeric_formula_values() {
     for parameter_type in ["Boolean", "String"] {
-        let decoded = CatiaCodec
-            .decode(
-                &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
-                    4,
-                    false,
-                    &[("#1_", parameter_type, "Value", "#1_ /2", 1.0)],
-                    "Real",
-                    Some(1.0),
-                    "#1_ /2",
-                )),
-                &DecodeOptions::default(),
-            )
-            .expect("decode non-numeric formula input with numeric packet");
+        let decoded = decode_catpart(standard_catpart_with_typed_formula_inputs(
+            4,
+            false,
+            &[("#1_", parameter_type, "Value", "#1_ /2", 1.0)],
+            "Real",
+            Some(1.0),
+            "#1_ /2",
+        ));
 
         assert!(decoded.ir().design.parameters.is_empty());
     }
@@ -833,40 +691,30 @@ fn decode_does_not_treat_numeric_packets_as_non_numeric_formula_values() {
 
 #[test]
 fn decode_rejects_nonintegral_integer_formula_input() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_typed_formula_relation(
-                4,
-                false,
-                "Integer",
-                "I",
-                3.5,
-                4.0,
-                "#1_ /2-2mm",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode invalid integer formula");
+    let decoded = decode_catpart(standard_catpart_with_typed_formula_relation(
+        4,
+        false,
+        "Integer",
+        "I",
+        3.5,
+        4.0,
+        "#1_ /2-2mm",
+    ));
 
     assert!(decoded.ir().design.parameters.is_empty());
 }
 
 #[test]
 fn decode_deduplicates_repeated_single_input_formula_symbols() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_typed_formula_relation(
-                4,
-                false,
-                "ANGLE",
-                "ANGLE",
-                0.25,
-                0.5,
-                "#1_ /2+#1_ /2",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode repeated formula input");
+    let decoded = decode_catpart(standard_catpart_with_typed_formula_relation(
+        4,
+        false,
+        "ANGLE",
+        "ANGLE",
+        0.25,
+        0.5,
+        "#1_ /2+#1_ /2",
+    ));
     let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("repeated formula input parameters")
     };
@@ -877,22 +725,17 @@ fn decode_deduplicates_repeated_single_input_formula_symbols() {
 
 #[test]
 fn decode_transfers_ordered_multi_input_formula_dependencies() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
-                5,
-                false,
-                &[
-                    ("#1_", "Real", "Width", "#1_ /2", 12.0),
-                    ("#2_", "Integer", "Count", "#2_ /3", 3.0),
-                ],
-                "Real",
-                Some(15.0),
-                "#1_ /2+#2_ /3",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode multi-input formula");
+    let decoded = decode_catpart(standard_catpart_with_typed_formula_inputs(
+        5,
+        false,
+        &[
+            ("#1_", "Real", "Width", "#1_ /2", 12.0),
+            ("#2_", "Integer", "Count", "#2_ /3", 3.0),
+        ],
+        "Real",
+        Some(15.0),
+        "#1_ /2+#2_ /3",
+    ));
     let [width, count, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("multi-input formula parameters")
     };
@@ -936,9 +779,7 @@ fn decode_transfers_a_closed_formula_with_bare_symbols() {
         Some(33.0),
         "#1_-2mm",
     );
-    let decoded = CatiaCodec
-        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
-        .expect("decode bare-symbol formula");
+    let decoded = decode_catpart(bytes.clone());
     let [input, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("closed bare-symbol formula parameters")
     };
@@ -967,8 +808,10 @@ fn decode_transfers_a_closed_formula_with_bare_symbols() {
     assert!(excluded.consumed_object_records.is_empty());
 }
 
-#[test]
-fn formula_parameter_entity_limit_refuses_before_model_extend() {
+/// Transfers a two-parameter length formula under `max_entities` and returns
+/// the refusal.
+#[track_caller]
+fn formula_transfer_refusal(max_entities: u64) -> cadmpeg_core::CodecError {
     let bytes = standard_catpart_with_typed_formula_inputs(
         4,
         false,
@@ -980,7 +823,7 @@ fn formula_parameter_entity_limit_refuses_before_model_extend() {
     let native = crate::native::CatiaNative::decode(&bytes);
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    policy.limits.max_entities = 1;
+    policy.limits.max_entities = max_entities;
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy)
         .expect("formula input fits service input limit");
     let Err(error) = crate::formula::transfer_parameters(
@@ -988,8 +831,14 @@ fn formula_parameter_entity_limit_refuses_before_model_extend() {
         &native,
         &crate::decode::ModelingGraphScope::Unscoped,
     ) else {
-        panic!("two parameters exceed one entity");
+        panic!("formula transfer must exceed {max_entities} entities");
     };
+    error
+}
+
+#[test]
+fn formula_parameter_entity_limit_refuses_before_model_extend() {
+    let error = formula_transfer_refusal(1);
     assert!(
         matches!(error, cadmpeg_core::CodecError::ResourceLimit(limit)
         if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities
@@ -999,25 +848,7 @@ fn formula_parameter_entity_limit_refuses_before_model_extend() {
 
 #[test]
 fn formula_candidate_entity_limit_refuses_before_first_candidate() {
-    let bytes = standard_catpart_with_typed_formula_inputs(
-        4,
-        false,
-        &[("#1_", "LENGTH", "Thickness", "#1_", 35.0)],
-        "LENGTH",
-        Some(33.0),
-        "#1_-2mm",
-    );
-    let native = crate::native::CatiaNative::decode(&bytes);
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
-    policy.limits.max_entities = 0;
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy)
-        .expect("formula input fits service input limit");
-    let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) = crate::formula::transfer_parameters(
-        &ctx,
-        &native,
-        &crate::decode::ModelingGraphScope::Unscoped,
-    ) else {
+    let cadmpeg_core::CodecError::ResourceLimit(limit) = formula_transfer_refusal(0) else {
         panic!("first candidate must exceed the zero entity limit");
     };
     assert_eq!(
@@ -1109,23 +940,18 @@ fn formula_relation_program_output_limit_refuses_before_candidate_creation() {
 
 #[test]
 fn decode_transfers_each_supported_formula_input_independently() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_typed_formula_inputs(
-                6,
-                false,
-                &[
-                    ("#1_", "LENGTH", "Width", "#1_ /2", 12.0),
-                    ("#2_", "String", "Label", "#2_ /3", 0.25),
-                    ("#3_", "Real", "Depth", "#3_ /4", 6.5),
-                ],
-                "Real",
-                Some(3.0),
-                "#1_ /2+#2_ /3+#3_ /4",
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode incomplete multi-input formula");
+    let decoded = decode_catpart(standard_catpart_with_typed_formula_inputs(
+        6,
+        false,
+        &[
+            ("#1_", "LENGTH", "Width", "#1_ /2", 12.0),
+            ("#2_", "String", "Label", "#2_ /3", 0.25),
+            ("#3_", "Real", "Depth", "#3_ /4", 6.5),
+        ],
+        "Real",
+        Some(3.0),
+        "#1_ /2+#2_ /3+#3_ /4",
+    ));
 
     let [width, depth] = decoded.ir().design.parameters.as_slice() else {
         panic!("independently bound formula inputs")
@@ -1169,14 +995,9 @@ fn decode_transfers_each_supported_formula_input_independently() {
 
 #[test]
 fn decode_transfers_a_chained_formula_definition_once() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_formula_chain(
-                FormulaChainCase::Linear,
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode formula chain");
+    let decoded = decode_catpart(standard_catpart_with_formula_chain(
+        FormulaChainCase::Linear,
+    ));
     let [input, intermediate, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("formula chain parameters")
     };
@@ -1199,14 +1020,9 @@ fn decode_transfers_a_chained_formula_definition_once() {
 
 #[test]
 fn a_contradicted_literal_output_keeps_its_downstream_formula() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_formula_chain(
-                FormulaChainCase::LiteralOutputs,
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode literal formula chain");
+    let decoded = decode_catpart(standard_catpart_with_formula_chain(
+        FormulaChainCase::LiteralOutputs,
+    ));
     let [input, intermediate, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("literal formula chain parameters")
     };
@@ -1230,14 +1046,9 @@ fn a_contradicted_literal_output_keeps_its_downstream_formula() {
 
 #[test]
 fn decode_rejects_multiple_formula_definitions_for_one_output() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_formula_chain(
-                FormulaChainCase::DuplicateTerminal,
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode duplicate formula output");
+    let decoded = decode_catpart(standard_catpart_with_formula_chain(
+        FormulaChainCase::DuplicateTerminal,
+    ));
 
     let [input] = decoded.ir().design.parameters.as_slice() else {
         panic!("only the independently typed formula input")
@@ -1248,14 +1059,9 @@ fn decode_rejects_multiple_formula_definitions_for_one_output() {
 
 #[test]
 fn decode_retains_a_typed_input_with_ambiguous_formula_definitions() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_formula_chain(
-                FormulaChainCase::DuplicateIntermediate,
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode ambiguous intermediate formula output");
+    let decoded = decode_catpart(standard_catpart_with_formula_chain(
+        FormulaChainCase::DuplicateIntermediate,
+    ));
     let [input, intermediate, output] = decoded.ir().design.parameters.as_slice() else {
         panic!("scalar fallback and downstream formula parameters")
     };
@@ -1281,14 +1087,9 @@ fn decode_retains_a_typed_input_with_ambiguous_formula_definitions() {
 
 #[test]
 fn decode_rejects_an_incompatible_downstream_formula_without_erasing_its_input() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_formula_chain(
-                FormulaChainCase::IncompatibleDownstream,
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode incompatible downstream formula");
+    let decoded = decode_catpart(standard_catpart_with_formula_chain(
+        FormulaChainCase::IncompatibleDownstream,
+    ));
     let [input, intermediate] = decoded.ir().design.parameters.as_slice() else {
         panic!("upstream formula parameters")
     };
@@ -1308,14 +1109,9 @@ fn decode_rejects_an_incompatible_downstream_formula_without_erasing_its_input()
 
 #[test]
 fn decode_does_not_infer_a_fallback_from_conflicting_formula_input_types() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_formula_chain(
-                FormulaChainCase::AmbiguousIntermediateWithIncompatibleDownstream,
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode conflicting formula input types");
+    let decoded = decode_catpart(standard_catpart_with_formula_chain(
+        FormulaChainCase::AmbiguousIntermediateWithIncompatibleDownstream,
+    ));
     let [input] = decoded.ir().design.parameters.as_slice() else {
         panic!("only the unambiguous scalar root")
     };
@@ -1330,14 +1126,9 @@ fn decode_does_not_infer_a_fallback_from_conflicting_formula_input_types() {
 
 #[test]
 fn decode_rejects_a_cyclic_formula_component() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_formula_chain(
-                FormulaChainCase::Cyclic,
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode cyclic formula component");
+    let decoded = decode_catpart(standard_catpart_with_formula_chain(
+        FormulaChainCase::Cyclic,
+    ));
 
     assert!(decoded.ir().design.parameters.is_empty());
 }
@@ -1345,37 +1136,27 @@ fn decode_rejects_a_cyclic_formula_component() {
 #[test]
 fn decode_rejects_a_formula_exceeding_the_expression_depth_limit() {
     let boundary_expression = format!("{}#1_ /2", "+".repeat(128));
-    let boundary = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_typed_formula_relation(
-                4,
-                false,
-                "LENGTH",
-                "LENGTH",
-                12.0,
-                12.0,
-                &boundary_expression,
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode formula at depth limit");
+    let boundary = decode_catpart(standard_catpart_with_typed_formula_relation(
+        4,
+        false,
+        "LENGTH",
+        "LENGTH",
+        12.0,
+        12.0,
+        &boundary_expression,
+    ));
     assert_eq!(boundary.ir().design.parameters.len(), 2);
 
     let expression = format!("{}#1_ /2", "+".repeat(129));
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_typed_formula_relation(
-                4,
-                false,
-                "LENGTH",
-                "LENGTH",
-                12.0,
-                12.0,
-                &expression,
-            )),
-            &DecodeOptions::default(),
-        )
-        .expect("decode depth-limited formula");
+    let decoded = decode_catpart(standard_catpart_with_typed_formula_relation(
+        4,
+        false,
+        "LENGTH",
+        "LENGTH",
+        12.0,
+        12.0,
+        &expression,
+    ));
 
     let [input] = decoded.ir().design.parameters.as_slice() else {
         panic!("only the independently typed input")
@@ -1386,12 +1167,7 @@ fn decode_rejects_a_formula_exceeding_the_expression_depth_limit() {
 
 #[test]
 fn decode_rejects_a_formula_with_ambiguous_input_binding() {
-    let decoded = CatiaCodec
-        .decode(
-            &mut Cursor::new(standard_catpart_with_formula_relation(5, true)),
-            &DecodeOptions::default(),
-        )
-        .expect("decode ambiguous formula");
+    let decoded = decode_catpart(standard_catpart_with_formula_relation(5, true));
 
     assert!(decoded.ir().design.parameters.is_empty());
     assert_eq!(

@@ -25,7 +25,6 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use crate::design::PmDcUnitDimension;
@@ -365,30 +364,12 @@ pub(crate) fn quantity(dimension: PmDcUnitDimension) -> Quantity {
     }
 }
 
-/// The frame of the stored origin and unit axes. `None` when either axis
-/// does not normalize; the sketch placement can still be admitted.
-pub(crate) fn frame_value(
-    origin: FinitePoint3,
-    normal: FiniteVector3,
-    u_axis: FiniteVector3,
-) -> Option<FrameValue> {
-    let z_axis = UnitVector3::normalized_nonzero(normal)?;
-    let x_axis = UnitVector3::normalized_nonzero(u_axis)?;
-    let y_axis = UnitVector3::normalized(z_axis.as_raw().cross(*x_axis.as_raw()))?;
-    Some(FrameValue {
-        origin,
-        x_axis,
-        y_axis,
-        z_axis,
-    })
-}
-
 pub(crate) fn frame_from_vectors(
     origin: Point3,
     normal: Vector3,
     u_axis: Vector3,
 ) -> Option<FrameValue> {
-    frame_value(
+    FrameValue::from_normal_and_u_axis(
         FinitePoint3::new(origin)?,
         FiniteVector3::new(normal)?,
         FiniteVector3::new(u_axis)?,
@@ -671,15 +652,7 @@ fn design_relation(
 fn relation_kind(
     native_kind: &cadmpeg_core::text::NonBlankString,
 ) -> cadmpeg_core::text::NonBlankString {
-    let codec = cadmpeg_core::nonblank_literal!("inventor");
-    match native_kind
-        .as_str()
-        .strip_prefix(codec.as_str())
-        .filter(|tail| tail.starts_with(':'))
-    {
-        Some(tail) => codec.with_suffix(tail),
-        None => codec.with_suffix(&format!(":{}", native_kind.as_str())),
-    }
+    cadmpeg_core::nonblank_literal!("inventor").qualify(native_kind.as_str())
 }
 
 /// The entity of this sketch whose record `operand` names, when exactly one

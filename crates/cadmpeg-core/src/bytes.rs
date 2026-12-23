@@ -105,6 +105,21 @@ pub fn rfind_in(haystack: &[u8], needle: &[u8], start: usize, end: usize) -> Opt
     rfind(window, needle).map(|relative| start + relative)
 }
 
+/// Slice equality in a `const` context.
+pub const fn bytes_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < left.len() {
+        if left[index] != right[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 /// First offset of `needle` at or after `from`, or `None` when `needle` is empty.
 pub fn find_from(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     let tail = haystack.get(from..)?;

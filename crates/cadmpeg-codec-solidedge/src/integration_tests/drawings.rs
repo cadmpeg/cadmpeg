@@ -87,9 +87,7 @@ fn drawing_decode_binds_model_document_and_states_root_and_projection() {
         ("PSMcluster0", cluster),
         ("JSite7/\x01Ole", link),
     ]);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = crate::test_support::decode(bytes);
     let ir = result.ir();
     assert_eq!(
         ir.model

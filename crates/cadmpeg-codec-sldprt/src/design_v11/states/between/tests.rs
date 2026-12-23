@@ -237,6 +237,7 @@ fn try_replayed_on(
             features,
             solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default(),
             caps: None,
+            corner_breaks: &BTreeMap::new(),
         };
         let at = after(&features[2]);
         let latest = named("fillet");
@@ -491,30 +492,40 @@ fn mark_order_overrides_projected_order_and_bounds_the_producer_prefix() {
     assert_eq!(result.unread, Unread::default());
 }
 
-#[test]
-fn a_cosmetic_thread_sharing_a_mark_follows_its_holder() {
+/// The timeline with a revolve first and a thread second.
+fn threaded_features() -> Vec<Feature> {
     let mut features = timeline_features();
     features[0].definition.operation = FeatureOperation::unresolved(OperationFamily::Revolve);
     features[1].definition.operation = FeatureOperation::unresolved(OperationFamily::Thread);
-    let result = FeatureIndex::new(&features, &[history(None)]).join_objects(
+    features
+}
+
+/// Joins `features` to the main line `main` of the current mark C, with mark records of `marks` at
+/// 25 and 35.
+fn join_threaded(
+    features: &[Feature],
+    main: Vec<u32>,
+    marks: [Mark; 2],
+    names: [(u64, u32); 3],
+) -> Joined {
+    FeatureIndex::new(features, &[history(None)]).join_objects(
         &MarkChain {
             current: C.identifier,
-            main: vec![C.identifier, A.identifier],
+            main,
         },
-        &[
-            MarkRecord {
-                at: 25,
-                mark: A.identifier,
-                valid: true,
-            },
-            MarkRecord {
-                at: 35,
-                mark: C.identifier,
-                valid: true,
-            },
-        ],
-        NAMES,
-    );
+        &[(25, marks[0]), (35, marks[1])].map(|(at, mark)| MarkRecord {
+            at,
+            mark: mark.identifier,
+            valid: true,
+        }),
+        names,
+    )
+}
+
+#[test]
+fn a_cosmetic_thread_sharing_a_mark_follows_its_holder() {
+    let features = threaded_features();
+    let result = join_threaded(&features, vec![C.identifier, A.identifier], [A, C], NAMES);
     assert_eq!(
         result.order,
         features
@@ -532,28 +543,8 @@ fn a_cosmetic_thread_sharing_a_mark_follows_its_holder() {
 
 #[test]
 fn a_thread_stays_with_its_holder_when_two_holders_share_a_mark() {
-    let mut features = timeline_features();
-    features[0].definition.operation = FeatureOperation::unresolved(OperationFamily::Revolve);
-    features[1].definition.operation = FeatureOperation::unresolved(OperationFamily::Thread);
-    let result = FeatureIndex::new(&features, &[history(None)]).join_objects(
-        &MarkChain {
-            current: C.identifier,
-            main: vec![C.identifier],
-        },
-        &[
-            MarkRecord {
-                at: 25,
-                mark: C.identifier,
-                valid: true,
-            },
-            MarkRecord {
-                at: 35,
-                mark: C.identifier,
-                valid: true,
-            },
-        ],
-        NAMES,
-    );
+    let features = threaded_features();
+    let result = join_threaded(&features, vec![C.identifier], [C, C], NAMES);
     assert_eq!(
         result.order,
         features
@@ -566,26 +557,11 @@ fn a_thread_stays_with_its_holder_when_two_holders_share_a_mark() {
 
 #[test]
 fn a_thread_remains_ordered_when_its_holder_has_ambiguous_marks() {
-    let mut features = timeline_features();
-    features[0].definition.operation = FeatureOperation::unresolved(OperationFamily::Revolve);
-    features[1].definition.operation = FeatureOperation::unresolved(OperationFamily::Thread);
-    let result = FeatureIndex::new(&features, &[history(None)]).join_objects(
-        &MarkChain {
-            current: C.identifier,
-            main: vec![C.identifier, B.identifier, A.identifier],
-        },
-        &[
-            MarkRecord {
-                at: 25,
-                mark: A.identifier,
-                valid: true,
-            },
-            MarkRecord {
-                at: 35,
-                mark: B.identifier,
-                valid: true,
-            },
-        ],
+    let features = threaded_features();
+    let result = join_threaded(
+        &features,
+        vec![C.identifier, B.identifier, A.identifier],
+        [A, B],
         [(10, 100), (20, 101), (30, 100)],
     );
     assert!(result.order.contains(&features[1].id));
@@ -967,6 +943,7 @@ fn a_state_resolves_through_the_lists_of_the_state_it_rests_on() {
             features: &features,
             solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default(),
             caps: None,
+            corner_breaks: &BTreeMap::new(),
         };
         let at = after(&features[2]);
         let latest = BTreeMap::new();
@@ -1028,13 +1005,22 @@ fn a_state_resolves_through_the_lists_of_the_state_it_rests_on() {
     });
 }
 
-#[test]
-fn ahead_decoupled_in_flight_does_not_stall_on_slow_head_state() {
+/// Replays `count + 1` marks with four workers while the head mark waits for the
+/// mark at `downstream`, and checks the result against the serial replay.
+/// `stalled` names the failure when that mark never completes.
+#[track_caller]
+fn check_replay_with_held_head(
+    prefix: &str,
+    count: usize,
+    source_base: u32,
+    mark_base: u32,
+    downstream: usize,
+    stalled: &str,
+) {
     use std::sync::{Condvar, Mutex};
     use std::time::Duration;
 
-    const COUNT: usize = 20;
-    let names_vec: Vec<String> = (0..=COUNT).map(|i| format!("F{i}")).collect();
+    let names_vec: Vec<String> = (0..=count).map(|i| format!("{prefix}{i}")).collect();
     let features: Vec<Feature> = names_vec
         .iter()
         .map(|name| Feature {
@@ -1070,7 +1056,7 @@ fn ahead_decoupled_in_flight_does_not_stall_on_slow_head_state() {
                 parent: "history".into(),
                 xml_tag: "Extrusion".into(),
                 tree_parent: None,
-                source_id: FeatureSource::from_value(1000 + u32::try_from(index).unwrap()),
+                source_id: FeatureSource::from_value(source_base + u32::try_from(index).unwrap()),
                 ordinal: u32::try_from(index).unwrap(),
                 name: name.clone(),
                 kind: "Extrusion".into(),
@@ -1084,11 +1070,11 @@ fn ahead_decoupled_in_flight_does_not_stall_on_slow_head_state() {
             })
             .collect(),
     };
-    let marks: Vec<Mark> = (0..=COUNT)
+    let marks: Vec<Mark> = (0..=count)
         .map(|i| {
-            let xmt = 100 + u32::try_from(i).unwrap();
-            let preceding = if i == COUNT { 1 } else { xmt + 1 };
-            let identifier = 100 - u32::try_from(i).unwrap();
+            let xmt = mark_base + u32::try_from(i).unwrap();
+            let preceding = if i == count { 1 } else { xmt + 1 };
+            let identifier = mark_base - u32::try_from(i).unwrap();
             Mark {
                 xmt,
                 preceding,
@@ -1104,18 +1090,18 @@ fn ahead_decoupled_in_flight_does_not_stall_on_slow_head_state() {
             .marks(&[*mark]);
     }
     let stream = stream_builder.terminator().finish();
-    let name_records: Vec<(u64, u32)> = (0..=COUNT)
+    let name_records: Vec<(u64, u32)> = (0..=count)
         .map(|i| {
             (
                 u64::try_from((i + 1) * 10).unwrap(),
-                1000 + u32::try_from(i).unwrap(),
+                source_base + u32::try_from(i).unwrap(),
             )
         })
         .collect();
-    let mark_records: Vec<MarkRecord> = (0..=COUNT)
+    let mark_records: Vec<MarkRecord> = (0..=count)
         .map(|i| MarkRecord {
             at: (i + 1) * 10 + 5,
-            mark: marks[COUNT - i].identifier,
+            mark: marks[count - i].identifier,
             valid: true,
         })
         .collect();
@@ -1128,10 +1114,8 @@ fn ahead_decoupled_in_flight_does_not_stall_on_slow_head_state() {
     let (serial_between, _, serial_losses) =
         try_replayed_on(&stream, &features, &mut serial_joined, 64, 1).unwrap();
 
-    // With workers=4, capacity=8 while done_cap=24. Holding head mark (marks[1]) until
-    // marks[10] (index 9 >= capacity 8) completes proves WaitStep::Refill unblocks HoL stalls.
     let head_mark = marks[1].identifier;
-    let downstream_mark = marks[10].identifier;
+    let downstream_mark = marks[downstream].identifier;
     let downstream_ready = (Mutex::new(false), Condvar::new());
     let mut parallel_joined = FeatureIndex::new(&features, std::slice::from_ref(&history))
         .join_objects(&chain, &mark_records, name_records);
@@ -1155,6 +1139,7 @@ fn ahead_decoupled_in_flight_does_not_stall_on_slow_head_state() {
             features: &features,
             solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default(),
             caps: None,
+            corner_breaks: &BTreeMap::new(),
         };
         let at = after(&features[2]);
         let latest = named("fillet");
@@ -1186,10 +1171,7 @@ fn ahead_decoupled_in_flight_does_not_stall_on_slow_head_state() {
                     let (guard, timeout) =
                         cvar.wait_timeout(ready, Duration::from_secs(5)).unwrap();
                     ready = guard;
-                    assert!(
-                        !timeout.timed_out(),
-                        "HoL stall prevented downstream state refill"
-                    );
+                    assert!(!timeout.timed_out(), "{stalled}");
                 }
             } else if mark == downstream_mark {
                 let (lock, cvar) = &downstream_ready;
@@ -1236,206 +1218,27 @@ fn ahead_decoupled_in_flight_does_not_stall_on_slow_head_state() {
 }
 
 #[test]
+fn ahead_decoupled_in_flight_does_not_stall_on_slow_head_state() {
+    // With workers=4, capacity=8 while done_cap=24. Holding head mark (marks[1]) until
+    // marks[10] (index 9 >= capacity 8) completes proves WaitStep::Refill unblocks HoL stalls.
+    check_replay_with_held_head(
+        "F",
+        20,
+        1000,
+        100,
+        10,
+        "HoL stall prevented downstream state refill",
+    );
+}
+
+#[test]
 fn ahead_refills_past_old_done_cap_and_matches_serial() {
-    use std::sync::{Condvar, Mutex};
-    use std::time::Duration;
-
-    const COUNT: usize = 26;
-    let names_vec: Vec<String> = (0..=COUNT).map(|i| format!("G{i}")).collect();
-    let features: Vec<Feature> = names_vec
-        .iter()
-        .map(|name| Feature {
-            unstated: None,
-            id: FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap(),
-            name: Some(name.clone()),
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: FeatureOperation::unresolved(OperationFamily::Extrude),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            native_ref: cadmpeg_ir::native::native_record_id(format!(
-                "sldprt:history:feature#{name}"
-            )),
-        })
-        .collect();
-    let history = FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::default(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: names_vec
-            .iter()
-            .enumerate()
-            .map(|(index, name)| crate::records::Feature {
-                id: format!("sldprt:history:feature#{name}"),
-                parent: "history".into(),
-                xml_tag: "Extrusion".into(),
-                tree_parent: None,
-                source_id: FeatureSource::from_value(2000 + u32::try_from(index).unwrap()),
-                ordinal: u32::try_from(index).unwrap(),
-                name: name.clone(),
-                kind: "Extrusion".into(),
-                input_class: None,
-                suppressed: false,
-                parameters: BTreeMap::default(),
-                dimension_properties: BTreeMap::default(),
-                properties: BTreeMap::default(),
-                text: None,
-                content: Vec::new(),
-            })
-            .collect(),
-    };
-    let marks: Vec<Mark> = (0..=COUNT)
-        .map(|i| {
-            let xmt = 200 + u32::try_from(i).unwrap();
-            let preceding = if i == COUNT { 1 } else { xmt + 1 };
-            let identifier = 200 - u32::try_from(i).unwrap();
-            Mark {
-                xmt,
-                preceding,
-                identifier,
-            }
-        })
-        .collect();
-    let mut stream_builder = DeltasStream::new(marks[0]);
-    for (step, mark) in marks.iter().enumerate().skip(1) {
-        let new_val = u8::try_from(step).unwrap();
-        stream_builder = stream_builder
-            .delta(&[], &[], &[TestNode::point(10, 11, new_val)])
-            .marks(&[*mark]);
-    }
-    let stream = stream_builder.terminator().finish();
-    let name_records: Vec<(u64, u32)> = (0..=COUNT)
-        .map(|i| {
-            (
-                u64::try_from((i + 1) * 10).unwrap(),
-                2000 + u32::try_from(i).unwrap(),
-            )
-        })
-        .collect();
-    let mark_records: Vec<MarkRecord> = (0..=COUNT)
-        .map(|i| MarkRecord {
-            at: (i + 1) * 10 + 5,
-            mark: marks[COUNT - i].identifier,
-            valid: true,
-        })
-        .collect();
-    let chain = MarkChain {
-        current: marks[0].identifier,
-        main: marks.iter().map(|m| m.identifier).collect(),
-    };
-    let mut serial_joined = FeatureIndex::new(&features, std::slice::from_ref(&history))
-        .join_objects(&chain, &mark_records, name_records.clone());
-    let (serial_between, _, serial_losses) =
-        try_replayed_on(&stream, &features, &mut serial_joined, 64, 1).unwrap();
-
-    let head_mark = marks[1].identifier;
-    let downstream_mark = marks[22].identifier;
-    let downstream_ready = (Mutex::new(false), Condvar::new());
-    let mut parallel_joined = FeatureIndex::new(&features, std::slice::from_ref(&history))
-        .join_objects(&chain, &mark_records, name_records);
-    let (parallel_between, parallel_losses) = with_context(64, |ctx| {
-        let by_record = HashMap::new();
-        let names = Names::new(
-            Persistent {
-                faces: &[],
-                wrapped: &[],
-                bodies: &[],
-            },
-            &[],
-            &by_record,
-        );
-        let definition = definition();
-        let reader = Reader {
-            ctx,
-            workers: 4,
-            names: &names,
-            definition: &definition,
-            features: &features,
-            solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default(),
-            caps: None,
-        };
-        let at = after(&features[2]);
-        let latest = named("fillet");
-        let geometry = Topology::default();
-        let end = End {
-            configuration: None,
-            base: StateBase::Current(at),
-            status: EvaluationStatus::Current,
-            held: Held::Current {
-                geometry: &geometry,
-                names: &latest,
-                bodies: &[],
-            },
-        };
-        let records = DeltasRecords::read(&stream).unwrap();
-        let line = MainLine::read(&records).unwrap();
-        let primary_bytes = partition(&current());
-        let primary = PrimaryRecords::read(&primary_bytes).unwrap().unwrap();
-        let read = |_: &DecodeContext<'_>,
-                    transmit: PrimaryRecords<'_>,
-                    mark: u32,
-                    _: &super::Prefix|
-         -> Result<Result<Read, String>, CodecError> {
-            assert!(transmit.is_terminated());
-            if mark == head_mark {
-                let (lock, cvar) = &downstream_ready;
-                let mut ready = lock.lock().unwrap();
-                while !*ready {
-                    let (guard, timeout) =
-                        cvar.wait_timeout(ready, Duration::from_secs(5)).unwrap();
-                    ready = guard;
-                    assert!(
-                        !timeout.timed_out(),
-                        "done_cap stalled before downstream mark completed"
-                    );
-                }
-            } else if mark == downstream_mark {
-                let (lock, cvar) = &downstream_ready;
-                *lock.lock().unwrap() = true;
-                cvar.notify_all();
-            }
-            Ok(Ok(Read {
-                faces: Vec::new(),
-                held: HeldState {
-                    records: Topology::default(),
-                    names: named(&mark.to_string()),
-                },
-                annotations: Annotations::default(),
-                losses: vec![cadmpeg_ir::unknown::part::GivenUpRecord::new(
-                    Identity::new("sldprt:brep:edge#4").unwrap(),
-                    cadmpeg_ir::unknown::part::Cause::Undecoded,
-                    "unread edge use",
-                )
-                .loss()],
-            }))
-        };
-        let mut between = Between::default();
-        let mut losses = Vec::new();
-        let mut output = super::Output {
-            between: &mut between,
-            losses: &mut losses,
-        };
-        reader
-            .replay(
-                &end,
-                &line,
-                &primary,
-                &mut parallel_joined,
-                read,
-                &mut output,
-            )
-            .unwrap();
-        (between, losses)
-    });
-    assert_eq!(parallel_between.evaluations, serial_between.evaluations);
-    assert_eq!(parallel_between.records, serial_between.records);
-    assert_eq!(parallel_losses, serial_losses);
-    assert_eq!(parallel_joined.unread, serial_joined.unread);
+    check_replay_with_held_head(
+        "G",
+        26,
+        2000,
+        200,
+        22,
+        "done_cap stalled before downstream mark completed",
+    );
 }

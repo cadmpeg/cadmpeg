@@ -11,7 +11,7 @@ use cadmpeg_ir::design::selection::{PickContext, Picks, StepRef};
 use cadmpeg_ir::physics::PhysicsTarget;
 use cadmpeg_ir::scalar::{Angle, Length};
 
-use crate::test_support::{decode, encode};
+use crate::test_support::{decode, encode, solver_value};
 
 /// Relative agreement of a binary32 attribute with its scaled value.
 const FLOAT_TOLERANCE: f64 = 1e-6;
@@ -675,19 +675,6 @@ fn physx_fixture() -> String {
     .expect("fixture")
 }
 
-/// The value of property `name` of the settings of schema `schema`.
-fn solver_value(
-    ir: &cadmpeg_ir::CadIr,
-    schema: &str,
-    name: &str,
-) -> Option<cadmpeg_ir::physics::solver::SolverValue> {
-    ir.model
-        .solver_settings
-        .iter()
-        .filter(|settings| settings.schema == schema)
-        .find_map(|settings| settings.values.get(name).cloned())
-}
-
 fn real(value: Option<cadmpeg_ir::physics::solver::SolverValue>) -> f64 {
     match value {
         Some(cadmpeg_ir::physics::solver::SolverValue::Real { value, .. }) => value.get(),
@@ -880,13 +867,7 @@ fn decode_at(
 
 /// The `decode/depth.not-delivered` losses of `result`.
 fn depth_losses(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<&str> {
-    result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == "decode/depth.not-delivered")
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged(&result.report().losses, "decode/depth.not-delivered")
 }
 
 /// A decode at geometry depth leaves out the joints, which are design
@@ -1689,12 +1670,7 @@ const MESH_RIG: &str = "#usda 1.0\ndef Xform \"Rig\"\n{\n    def Mesh \"Base\" (
 
 /// The `export:value.unwritable` notes of `report`.
 fn unwritable(report: &cadmpeg_ir::report::export::ExportReport) -> Vec<&str> {
-    report
-        .losses
-        .iter()
-        .filter(|loss| loss.code.to_string() == "export/value.unwritable")
-        .map(|loss| loss.message.as_str())
-        .collect()
+    cadmpeg_test_support::losses::charged(&report.losses, "export/value.unwritable")
 }
 
 /// A joint whose body prim is left out for a point past the binary32 range

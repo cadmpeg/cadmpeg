@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::collections::BTreeMap;
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::global::GlobalTable;
+use crate::test_support::decode;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-use crate::IgesCodec;
 
 fn matrix_admits(forms: &(Vec<i64>, bool), form: i64) -> bool {
     forms.0.contains(&form) || (forms.1 && matches!(form, 5001..=9999))
@@ -292,34 +289,30 @@ fn macro_instance_ranges_are_admitted_in_all_fixed_ascii_dialects() {
     }
 }
 
-#[test]
-fn type230_form1_is_admitted_from_iges_5_0_onward() {
+/// Asserts that envelope A admits the Type and Form from 5.0 and not in 4.0.
+#[track_caller]
+fn assert_admitted_from_v5_0(entity_type: i64, form: i64) {
     assert!(!crate::profile::envelope_a_admits(
-        230,
-        1,
+        entity_type,
+        form,
         GlobalTable::V4_0
     ));
     for global_table in [GlobalTable::V5_0, GlobalTable::V5Later] {
         assert!(
-            crate::profile::envelope_a_admits(230, 1, global_table),
+            crate::profile::envelope_a_admits(entity_type, form, global_table),
             "{global_table:?}"
         );
     }
 }
 
 #[test]
+fn type230_form1_is_admitted_from_iges_5_0_onward() {
+    assert_admitted_from_v5_0(230, 1);
+}
+
+#[test]
 fn type228_implementor_forms_are_admitted_from_iges_5_0_onward() {
-    assert!(!crate::profile::envelope_a_admits(
-        228,
-        5001,
-        GlobalTable::V4_0
-    ));
-    for global_table in [GlobalTable::V5_0, GlobalTable::V5Later] {
-        assert!(
-            crate::profile::envelope_a_admits(228, 5001, global_table),
-            "{global_table:?}"
-        );
-    }
+    assert_admitted_from_v5_0(228, 5001);
 }
 
 #[test]
@@ -395,19 +388,10 @@ fn implementor_defined_property_forms_are_admitted_in_each_fixed_ascii_dialect()
 
 #[test]
 fn decode_names_forms_outside_the_closed_envelope() {
-    let bytes = owned_test_file(&[OwnedTestEntity {
-        entity_type: 430,
-        form: 2,
-        label: "BADFORM".into(),
-        status: "00000000",
-        parameters: "430,0;".into(),
-    }]);
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes.as_slice()),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let bytes = owned_test_file(&[OwnedTestEntity::new(
+        430, 2, "BADFORM", "00000000", "430,0;",
+    )]);
+    let result = decode(bytes);
     assert!(result.report().losses.iter().any(|loss| {
         loss.message
             == "IGES entity type 430 form 2 is outside the Fixed ASCII mechanical/document envelope"

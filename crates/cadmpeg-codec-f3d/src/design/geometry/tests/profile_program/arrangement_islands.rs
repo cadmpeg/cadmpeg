@@ -534,7 +534,7 @@ fn an_outside_curve_across_a_face_of_every_curve_reaches_each_path_as_an_assumpt
     let square = rectangle(&id, "square", (0.0, 0.0), (10.0, 10.0));
     let mut entities = square.clone();
     entities.push(large_curve(&id, (10.0, 5.0)));
-    let sketch = plain_sketch(id);
+    let sketch = empty_sketch(id);
     let found = crate::test_support::with_decode_context(|ctx| {
         super::super::super::arrangement_region_containing_points(
             &sketch,

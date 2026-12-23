@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{read_base_feature_entry_at, TimelineBodyOwner};
-use crate::bytes::{take_reference, TYPED_LOCAL_REFERENCE_LEN};
+use super::{read_base_feature_entry_at, typed_body_run_entry, TimelineBodyOwner};
 use crate::layout::base_feature_result_body_entry as fixed_row;
 use crate::layout::base_feature_result_body_prefix as prefix;
 use crate::layout::timeline_owned_base_feature_typed_body_entry as typed_row;
-use crate::records::feature::base_feature::{local_reference_field, DesignBaseFeatureEntry};
+use crate::records::feature::base_feature::DesignBaseFeatureEntry;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use crate::records::presentation::BODY_PRESENTATION_TYPE_GUID;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
@@ -27,7 +25,8 @@ pub(super) fn decode(
     let Some(rows) = frame(stream, scope, owner.body_count) else {
         return Ok(None);
     };
-    let typed = owner.paired && !owner.pastes && read_typed_entry(rows.window(), &mut 0).is_some();
+    let typed =
+        owner.paired && !owner.pastes && typed_body_run_entry(rows.window(), &mut 0).is_some();
     let width = if typed {
         typed_row::LEN
     } else {
@@ -49,7 +48,7 @@ pub(super) fn decode(
         )?;
         for entry in &mut entries {
             let decoded = if typed {
-                read_typed_entry(rows.window(), &mut cursor)
+                typed_body_run_entry(rows.window(), &mut cursor)
             } else {
                 read_base_feature_entry_at(rows.window(), &mut cursor)
             };
@@ -95,24 +94,4 @@ fn frame<'a>(
         return None;
     }
     frame.child(frame.position(), references)
-}
-
-fn read_typed_entry(bytes: &[u8], cursor: &mut usize) -> Option<DesignBaseFeatureEntry<u64>> {
-    let at = *cursor;
-    let mut next = at;
-    let (target, guid) = take_reference(bytes, &mut next)?.into_local()?;
-    if next.checked_sub(at)? != TYPED_LOCAL_REFERENCE_LEN
-        || !guid?.eq_ignore_ascii_case(BODY_PRESENTATION_TYPE_GUID)
-    {
-        return None;
-    }
-    let end = at.checked_add(typed_row::LEN)?;
-    let field =
-        local_reference_field(bytes.get(at.checked_add(typed_row::REFERENCE_FIELD)?..end)?)?;
-    *cursor = end;
-    Some(DesignBaseFeatureEntry {
-        value: target,
-        offset: u64_from_index(at + typed_row::REFERENCE_VALUE),
-        field,
-    })
 }

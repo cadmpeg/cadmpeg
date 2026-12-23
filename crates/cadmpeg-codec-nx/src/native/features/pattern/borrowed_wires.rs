@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::super::borrowed_wires::serialize_scalar_lane;
 use super::{
     FeatureIdenticalInstanceOutputLane, FeaturePatternConstructionBinary64Lane,
     FeaturePatternCountedReferenceLane,
@@ -64,27 +65,12 @@ impl Serialize for FeaturePatternConstructionBinary64Lane {
         wire.serialize_entry("operation_label", &self.operation_label)?;
         wire.serialize_entry("construction_payload", &self.construction_payload)?;
         wire.serialize_entry("ordinal", &self.ordinal)?;
-        wire.serialize_entry(
-            "values",
-            &IterWire(self.lane.iter().map(|(_, atom, _)| atom.value().get())),
-        )?;
-        wire.serialize_entry(
-            "raw_values",
-            &IterWire(
-                self.lane
-                    .iter()
-                    .map(|(_, atom, _)| cadmpeg_ir::native::bytes::NativeBytes::from(atom.raw())),
-            ),
-        )?;
-        wire.serialize_entry("payload_offset", &self.lane.offset())?;
-        wire.serialize_entry(
-            "value_payload_offsets",
-            &IterWire(self.lane.iter().map(|(offset, _, _)| offset)),
-        )?;
-        wire.serialize_entry("source_offset", &self.source_offset)?;
-        wire.serialize_entry(
-            "value_source_offsets",
-            &IterWire(self.lane.iter().map(|(_, _, source)| *source)),
+        serialize_scalar_lane(
+            &mut wire,
+            &self.lane,
+            self.source_offset,
+            |atom| atom.value().get(),
+            |atom| NativeBytes::from(atom.raw()),
         )?;
         wire.end()
     }
@@ -135,8 +121,7 @@ impl Serialize for FeatureIdenticalInstanceOutputLane {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_core::serde_erase::json;
-    use cadmpeg_test_support::native_serialization::assert_native_limit;
+    use crate::test_support::test_wire::assert_borrowed_wire_and_limit;
     use serde::de::DeserializeOwned;
 
     fn bytes_and_limit<T, W>(json: &str)
@@ -145,15 +130,7 @@ mod tests {
         W: Serialize + From<T>,
     {
         let json = json.replace("\"id\":\"lane\"", "\"id\":\"nx:feature:pattern#0\"");
-        let value: T = serde_json::from_str(&json).unwrap();
-        let borrowed = json::to_vec(&value).unwrap();
-        let owned = json::to_vec(&W::from(value.clone())).unwrap();
-        assert_eq!(borrowed, owned);
-        assert_eq!(borrowed, json.as_bytes());
-        assert_native_limit(
-            &value,
-            serde_json::from_str::<serde_json::Value>(&json).unwrap(),
-        );
+        assert_borrowed_wire_and_limit::<T, W>(&json);
     }
 
     #[test]

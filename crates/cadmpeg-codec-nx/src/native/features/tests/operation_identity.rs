@@ -32,6 +32,7 @@ use crate::test_support::test_om::composed_feature_history_payload;
 use crate::test_support::test_om::composed_feature_history_payload_over_sort_scratch;
 use crate::test_support::test_om::composed_feature_history_section;
 use crate::test_support::test_prt::prt_with_named_payloads;
+use crate::test_support::test_prt::ug_part_container;
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 
@@ -235,13 +236,7 @@ fn unlabeled_history_fixture() -> crate::container::Container<'static> {
     let payload_len = u32::try_from(section.len() - 16).expect("fixture value fits u32");
     section[8..12].copy_from_slice(&payload_len.to_be_bytes());
     let payload = crate::test_support::test_om::feature_history_section_over_sort_scratch(&section);
-    {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            payload,
-        )]))
-    }
-    .expect("feature-history fixture")
+    ug_part_container(payload)
 }
 
 #[test]
@@ -359,20 +354,8 @@ fn operation_header_identity_survives_offset_store_insertion() {
             b"beta".as_slice(),
         ],
     );
-    let first = {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            first_payload,
-        )]))
-    }
-    .expect("first synthetic container");
-    let second = {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            second_payload,
-        )]))
-    }
-    .expect("second synthetic container");
+    let first = ug_part_container(first_payload);
+    let second = ug_part_container(second_payload);
 
     let first_labels = feature_operation_labels(&first).unwrap();
     let second_labels = feature_operation_labels(&second).unwrap();
@@ -436,13 +419,7 @@ fn operation_body_write_retains_identity_group_and_image() {
         0x12, 0x80, 0xa9, 0x97, 0x75, 0x01, 0x02, 0x10, 0x86, 0x94, 0xff,
     ];
     let payload = composed_feature_history_payload(&[(&[0xff; 4], "EXTRUDE", body_writes)], &[]);
-    let container = {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            payload,
-        )]))
-    }
-    .expect("synthetic body-write container");
+    let container = ug_part_container(payload);
     let writes = feature_operation_body_writes(&container).unwrap();
     let [first, second] = writes.as_slice() else {
         panic!("two body-write frames");
@@ -473,13 +450,7 @@ fn assert_operation_object_reference_admits(kind: crate::om::direct_reference::R
         &[(&[0xff; 4], "EXTRUDE", field.to_vec())],
         &[],
     );
-    let container = {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            payload,
-        )]))
-    }
-    .expect("synthetic direct-reference container");
+    let container = ug_part_container(payload);
     let route = || feature_operation_object_references(&container, kind);
     let admitted = route().expect("admitted operation object reference");
     assert_eq!(admitted.len(), 1);
@@ -504,13 +475,7 @@ fn assert_operation_common_frame_admits(terminal: bool) {
         &[(&[0xff; 4], "FSET", frame.to_vec())],
         &[],
     );
-    let container = {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            payload,
-        )]))
-    }
-    .expect("synthetic common-frame container");
+    let container = ug_part_container(payload);
     let common =
         feature_operation_common_frames(&container).expect("admitted operation common frames");
     let route = || {
@@ -541,13 +506,7 @@ fn assert_feature_payload_reference_admits(route_kind: FeaturePayloadReferenceRo
         &[(&[0xff; 4], "EXTRUDE", payload_bytes.to_vec())],
         &[],
     );
-    let container = {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            payload,
-        )]))
-    }
-    .expect("synthetic feature payload container");
+    let container = ug_part_container(payload);
     let route = || match route_kind {
         FeaturePayloadReferenceRoute::Text => {
             feature_payload_strings(&container).map(|values| values.len())
@@ -574,13 +533,7 @@ fn input_block_admits_fixture() {
         )],
         &store,
     );
-    let container = {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            payload,
-        )]))
-    }
-    .expect("synthetic input-block container");
+    let container = ug_part_container(payload);
     let route = || feature_input_blocks(&container);
     let admitted = route().expect("admitted input block");
     assert_eq!(admitted.len(), 1);
@@ -649,13 +602,7 @@ fn operation_body_write_admits_fixture() {
         &[(&[0xff; 4], "EXTRUDE", body_write.to_vec())],
         &store,
     );
-    let container = {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            payload,
-        )]))
-    }
-    .expect("synthetic body-write container");
+    let container = ug_part_container(payload);
     let admitted =
         feature_operation_body_writes(&container).expect("admitted operation body writes");
     assert_eq!(admitted.len(), 1);
@@ -670,13 +617,7 @@ fn operation_body_write_resolves_one_unique_image_block() {
     let store_records = (0..65).map(|_| b"\0".as_slice()).collect::<Vec<_>>();
     let payload =
         composed_feature_history_payload(&[(&[0xff; 4], "EXTRUDE", body_write)], &store_records);
-    let container = {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            payload,
-        )]))
-    }
-    .expect("synthetic body-image store");
+    let container = ug_part_container(payload);
 
     let writes = feature_operation_body_writes(&container).unwrap();
 
@@ -696,13 +637,7 @@ fn body_image_segment_use_requires_one_plain_alias() {
     let store_records = (0..65).map(|_| b"\0".as_slice()).collect::<Vec<_>>();
     let payload =
         composed_feature_history_payload(&[(&[0xff; 4], "EXTRUDE", body_write)], &store_records);
-    let container = {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            payload,
-        )]))
-    }
-    .expect("synthetic body-image store");
+    let container = ug_part_container(payload);
     let writes = feature_operation_body_writes(&container).unwrap();
     let binding = |id: &str, stream_kind: crate::parasolid::StreamKind| SegmentBodyBinding {
         id: id.to_string(),
@@ -799,13 +734,7 @@ fn body_partition_use_requires_a_complete_terminal_plain_run() {
     let store_records = (0..65).map(|_| b"\0".as_slice()).collect::<Vec<_>>();
     let payload =
         composed_feature_history_payload(&[(&[0xff; 4], "EXTRUDE", body_write)], &store_records);
-    let container = {
-        crate::container::scan_bytes(prt_with_named_payloads(&[(
-            "/Root/UG_PART/UG_PART",
-            payload,
-        )]))
-    }
-    .expect("synthetic body-image store");
+    let container = ug_part_container(payload);
     let writes = feature_operation_body_writes(&container).unwrap();
     let binding =
         |id: &str, stream_ordinal, body_alias_object_index, stream_role| SegmentBodyBinding {

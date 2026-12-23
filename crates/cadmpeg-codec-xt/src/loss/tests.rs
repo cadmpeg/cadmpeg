@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for the transmit-file loss vocabulary.
 
-use std::collections::BTreeSet;
-
 use super::XtLossCode;
 
 #[test]
@@ -21,6 +19,7 @@ fn code_strings_are_pinned() {
             "geometry.completion-budget-exhausted",
             "geometry.pcurve-completion-unresolved",
             "topology.not-transferred",
+            "topology.faces-not-emitted",
             "topology.fin-pcurve-incidence-assumed",
             "topology.fin-pcurve-rejected",
             "topology.edge-interval-reanchored",
@@ -71,18 +70,10 @@ fn code_strings_are_pinned() {
 
 #[test]
 fn codes_are_unique_and_well_formed() {
-    let mut seen = BTreeSet::new();
-    for code in XtLossCode::ALL {
-        let text = code.code();
-        assert!(seen.insert(text), "duplicate code {text}");
-        let (family, detail) = text.split_once('.').expect("family.detail shape");
-        assert!(!family.is_empty() && !detail.is_empty());
-        assert!(
-            text.bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte == b'.' || byte == b'-'),
-            "code {text} is not lowercase kebab"
-        );
-    }
+    cadmpeg_test_support::losses::assert_codes_well_formed(
+        XtLossCode::ALL.iter().map(|code| code.code()),
+        u8::is_ascii_lowercase,
+    );
 }
 
 #[test]

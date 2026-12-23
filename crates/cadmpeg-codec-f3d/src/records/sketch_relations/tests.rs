@@ -3,6 +3,7 @@
 mod constraint_state;
 
 use crate::records::sketch_relations::SketchRelation;
+use crate::test_support::assert_wire_preserved;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -48,8 +49,7 @@ fn sketch_relation_native_retained_limit_refuses_before_clone() {
     crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
         &relation,
         "sketch_relations",
-        || super::SKETCH_RELATION_CLONE_COUNT.with(|count| count.set(0)),
-        || super::SKETCH_RELATION_CLONE_COUNT.with(std::cell::Cell::get),
+        &super::SKETCH_RELATION_CLONE_COUNT,
     );
 }
 
@@ -66,8 +66,7 @@ fn sketch_relation_runs_preserve_wire_and_reject_conflicting_resolved_indices() 
     }
     for ordinals in ["[]", "[0,0]"] {
         let wire = base.replace("[3,5]", ordinals);
-        let relation: SketchRelation = serde_json::from_str(&wire).unwrap();
-        assert_eq!(json::to_string(&relation).unwrap(), wire);
+        assert_wire_preserved::<SketchRelation>(&wire);
     }
     let relation: SketchRelation = serde_json::from_str(base).unwrap();
     let mut partial_ordinals = relation.members().to_vec();

@@ -3,8 +3,9 @@
 use super::super::construction_groups::{
     parse_construction_operand_group_in_stream, ConstructionOperandGroupParse, RecordFrame,
 };
+use crate::design::test_support::design_type;
 use crate::metastream::{MetaStream, RecordIndexEntry};
-use crate::records::entity_header::{BaseTypeGuid, SegmentTypeData};
+use crate::records::entity_header::SegmentTypeData;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::ReferenceRun;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -20,10 +21,7 @@ fn scope(kind: DesignFeatureKind, references: Vec<u32>) -> DesignParameterScope 
     let mut draft =
         DesignParameterScope::empty("f3d:Design/BulkStream.dat:scope#17", kind, SCOPE).into_draft();
     draft.reference_members = ReferenceRun::unlocated(references);
-    draft.layout_fixture_references();
-    draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-    draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-    draft.layout_fixture_tail();
+    draft.layout_fixture_frame();
     DesignParameterScope::try_new(draft).unwrap()
 }
 
@@ -61,19 +59,7 @@ fn append_group(
 }
 
 fn fusion_type(guid: &str, base: &str, version: u32, entities: Vec<u64>) -> SegmentTypeData {
-    SegmentTypeData {
-        byte_offset: 0,
-        type_guid: guid.to_owned().try_into().unwrap(),
-        type_guid_offset: 0,
-        base_type_guid: BaseTypeGuid::Guid {
-            value: base.to_owned().try_into().unwrap(),
-            offset: 0,
-        },
-        version,
-        version_offset: 0,
-        module: "Fusion".into(),
-        entities: ReferenceRun::unlocated(entities),
-    }
+    design_type(guid, Some(base), version, "Fusion", entities)
 }
 
 fn fixture(flags: [u8; 2]) -> (Vec<u8>, MetaStream, [RecordFrame; 2]) {

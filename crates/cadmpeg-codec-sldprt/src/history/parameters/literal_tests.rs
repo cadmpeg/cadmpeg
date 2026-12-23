@@ -17,6 +17,18 @@ fn real(value: f64) -> cadmpeg_ir::scalar::FiniteReal {
     cadmpeg_ir::scalar::FiniteReal::new(value).expect("a finite test value")
 }
 
+/// The value of `expression`, which reads no other parameter.
+fn evaluated(expression: &str) -> Option<ParameterValue> {
+    ParameterExpressionParser::new_flat(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        expression,
+        &std::collections::HashMap::new(),
+        &std::collections::HashMap::new(),
+    )
+    .parse()
+    .unwrap()
+}
+
 #[test]
 fn native_scalar_literals_are_compact_and_bit_exact() {
     for value in [
@@ -65,43 +77,20 @@ fn solidworks_length_units_convert_to_millimeters() {
 
 #[test]
 fn diameter_display_literals_participate_in_expressions() {
-    let aliases = std::collections::HashMap::new();
-    let values = std::collections::HashMap::new();
     assert_eq!(
-        ParameterExpressionParser::new_flat(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "<MOD-DIAM>4mm / 2",
-            &aliases,
-            &values
-        )
-        .parse()
-        .unwrap(),
+        evaluated("<MOD-DIAM>4mm / 2"),
         Some(ParameterValue::Length(
             cadmpeg_ir::scalar::Length::new(2.0).unwrap()
         ))
     );
     assert_eq!(
-        ParameterExpressionParser::new_flat(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "<MOD-DIAM>4 + 1mm",
-            &aliases,
-            &values
-        )
-        .parse()
-        .unwrap(),
+        evaluated("<MOD-DIAM>4 + 1mm"),
         Some(ParameterValue::Length(
             cadmpeg_ir::scalar::Length::new(5.0).unwrap()
         ))
     );
     assert_eq!(
-        ParameterExpressionParser::new_flat(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "&lt;MOD-DIAM&gt;4mm / 2",
-            &aliases,
-            &values,
-        )
-        .parse()
-        .unwrap(),
+        evaluated("&lt;MOD-DIAM&gt;4mm / 2"),
         Some(ParameterValue::Length(
             cadmpeg_ir::scalar::Length::new(2.0).unwrap()
         ))
@@ -116,30 +105,14 @@ fn diameter_display_literals_participate_in_expressions() {
 
 #[test]
 fn radius_display_literals_participate_in_expressions() {
-    let aliases = std::collections::HashMap::new();
-    let values = std::collections::HashMap::new();
     assert_eq!(
-        ParameterExpressionParser::new_flat(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "<MOD-RHO>4mm / 2",
-            &aliases,
-            &values
-        )
-        .parse()
-        .unwrap(),
+        evaluated("<MOD-RHO>4mm / 2"),
         Some(ParameterValue::Length(
             cadmpeg_ir::scalar::Length::new(2.0).unwrap()
         ))
     );
     assert_eq!(
-        ParameterExpressionParser::new_flat(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "&lt;MOD-RHO&gt;4 + 1mm",
-            &aliases,
-            &values,
-        )
-        .parse()
-        .unwrap(),
+        evaluated("&lt;MOD-RHO&gt;4 + 1mm"),
         Some(ParameterValue::Length(
             cadmpeg_ir::scalar::Length::new(5.0).unwrap()
         ))

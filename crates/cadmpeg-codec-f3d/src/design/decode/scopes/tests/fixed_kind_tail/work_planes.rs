@@ -6,38 +6,15 @@ use crate::design::decode::scopes::work_geometry::exact_work_plane_frame;
 use crate::layout::work_plane_legacy_321_opaque_matrix_frame as work_plane_321_opaque;
 use crate::layout::work_plane_legacy_class_256_matrix_frame as work_plane_class_256;
 use crate::layout::work_plane_legacy_class_337_325_matrix_frame as work_plane_class_337_325;
-use crate::records::feature::scope::DesignParameterScope;
+use crate::test_support::work_plane::{paired_record, scope_named, write_matrix};
 
 #[test]
 fn legacy_work_plane_class_380_frame_decodes_its_matrix() {
-    let mut bytes = vec![0; 325];
-    bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
-    bytes[4..7].copy_from_slice(b"380");
-    bytes[7..11].copy_from_slice(&71u32.to_le_bytes());
+    let mut bytes = paired_record(325, b"380", b"262", 71);
     let transform = crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY.rows();
-    for (ordinal, value) in transform.into_iter().flatten().enumerate() {
-        let at = 49 + ordinal * 8;
-        bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    bytes.extend_from_slice(&3u32.to_le_bytes());
-    bytes.extend_from_slice(b"262");
-    bytes.extend_from_slice(&71u32.to_le_bytes());
+    write_matrix(&mut bytes, 49, transform);
 
-    let scope = DesignParameterScope::empty(
-        "f3d:test:scope#1",
-        crate::records::feature::scope::DesignFeatureKind::WorkPlane,
-        1,
-    );
-    let mut scope = scope;
-    scope
-        .try_edit(|draft| {
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![71]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    let scope = scope_named("f3d:test:scope#1", 1, vec![71]);
     let (decoded, _) = exact_work_plane_frame(
         &bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
@@ -58,36 +35,13 @@ fn legacy_work_plane_class_256_frame_decodes_its_opaque_prefix_lane() {
         [0.0, 0.0, 0.0, 1.0],
     ];
     for opaque_u16 in [[0, 0], [0x9b, 0xdc]] {
-        let mut bytes = vec![0; work_plane_class_256::LEN];
-        bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
-        bytes[4..7].copy_from_slice(b"256");
-        bytes[7..11].copy_from_slice(&71u32.to_le_bytes());
+        let mut bytes = paired_record(work_plane_class_256::LEN, b"256", b"262", 71);
         bytes
             [work_plane_class_256::OPAQUE_U16..work_plane_class_256::OPAQUE_U16 + opaque_u16.len()]
             .copy_from_slice(&opaque_u16);
-        for (ordinal, value) in transform.into_iter().flatten().enumerate() {
-            let at = work_plane_class_256::MATRIX + ordinal * 8;
-            bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
-        }
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(b"262");
-        bytes.extend_from_slice(&71u32.to_le_bytes());
+        write_matrix(&mut bytes, work_plane_class_256::MATRIX, transform);
 
-        let mut scope = DesignParameterScope::empty(
-            "f3d:test:scope#1",
-            crate::records::feature::scope::DesignFeatureKind::WorkPlane,
-            1,
-        );
-        scope
-            .try_edit(|draft| {
-                draft.reference_members =
-                    crate::records::identity::ReferenceRun::unlocated(vec![71]);
-                draft.layout_fixture_references();
-                draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
+        let scope = scope_named("f3d:test:scope#1", 1, vec![71]);
         let (decoded, inferred_axes) = exact_work_plane_frame(
             &bytes,
             &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
@@ -103,28 +57,9 @@ fn legacy_work_plane_class_256_frame_decodes_its_opaque_prefix_lane() {
         assert_eq!(decoded.reference, None);
     }
 
-    let mut invalid = vec![0; work_plane_class_256::LEN];
-    invalid[0..4].copy_from_slice(&3u32.to_le_bytes());
-    invalid[4..7].copy_from_slice(b"256");
-    invalid[7..11].copy_from_slice(&71u32.to_le_bytes());
+    let mut invalid = paired_record(work_plane_class_256::LEN, b"256", b"262", 71);
     invalid[work_plane_class_256::ZERO_PAIR] = 1;
-    invalid.extend_from_slice(&3u32.to_le_bytes());
-    invalid.extend_from_slice(b"262");
-    invalid.extend_from_slice(&71u32.to_le_bytes());
-    let mut scope = DesignParameterScope::empty(
-        "f3d:test:scope#2",
-        crate::records::feature::scope::DesignFeatureKind::WorkPlane,
-        2,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![71]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    let scope = scope_named("f3d:test:scope#2", 2, vec![71]);
     assert_eq!(
         exact_work_plane_frame(
             &invalid,
@@ -173,35 +108,12 @@ fn legacy_work_plane_opaque_prefix_frames_use_class_pair_admission() {
         } else {
             work_plane_class_337_325::ZERO_PAIR
         };
-        let mut bytes = vec![0; frame_length];
-        bytes[0..4].copy_from_slice(&3u32.to_le_bytes());
-        bytes[4..7].copy_from_slice(class_tag);
-        bytes[7..11].copy_from_slice(&record_index.to_le_bytes());
+        let mut bytes = paired_record(frame_length, class_tag, paired_class_tag, record_index);
         bytes[opaque..opaque + opaque_u16.len()].copy_from_slice(&opaque_u16);
         assert_eq!(&bytes[zero_pair..zero_pair + 2], &[0, 0]);
-        for (ordinal, value) in transform.into_iter().flatten().enumerate() {
-            let at = matrix + ordinal * 8;
-            bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
-        }
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        bytes.extend_from_slice(paired_class_tag);
-        bytes.extend_from_slice(&record_index.to_le_bytes());
+        write_matrix(&mut bytes, matrix, transform);
 
-        let mut scope = DesignParameterScope::empty(
-            "f3d:test:scope#opaque",
-            crate::records::feature::scope::DesignFeatureKind::WorkPlane,
-            1,
-        );
-        scope
-            .try_edit(|draft| {
-                draft.reference_members =
-                    crate::records::identity::ReferenceRun::unlocated(vec![record_index]);
-                draft.layout_fixture_references();
-                draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-                draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-                draft.layout_fixture_tail();
-            })
-            .unwrap();
+        let scope = scope_named("f3d:test:scope#opaque", 1, vec![record_index]);
         let (decoded, inferred_axes) = exact_work_plane_frame(
             &bytes,
             &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
@@ -214,30 +126,11 @@ fn legacy_work_plane_opaque_prefix_frames_use_class_pair_admission() {
         assert_eq!(decoded.reference, None);
     }
 
-    let mut invalid = vec![0; work_plane_321_opaque::LEN];
-    invalid[0..4].copy_from_slice(&3u32.to_le_bytes());
-    invalid[4..7].copy_from_slice(b"341");
-    invalid[7..11].copy_from_slice(&84u32.to_le_bytes());
+    let mut invalid = paired_record(work_plane_321_opaque::LEN, b"341", b"262", 84);
     invalid[work_plane_321_opaque::OPAQUE_U16..work_plane_321_opaque::OPAQUE_U16 + 2]
         .copy_from_slice(&[0xea, 0x20]);
     invalid[work_plane_321_opaque::ZERO_PAIR] = 1;
-    invalid.extend_from_slice(&3u32.to_le_bytes());
-    invalid.extend_from_slice(b"262");
-    invalid.extend_from_slice(&84u32.to_le_bytes());
-    let mut scope = DesignParameterScope::empty(
-        "f3d:test:scope#invalid",
-        crate::records::feature::scope::DesignFeatureKind::WorkPlane,
-        2,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![84]);
-            draft.layout_fixture_references();
-            draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
-            draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    let scope = scope_named("f3d:test:scope#invalid", 2, vec![84]);
     assert_eq!(
         exact_work_plane_frame(
             &invalid,

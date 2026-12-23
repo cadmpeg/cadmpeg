@@ -7,18 +7,89 @@ use crate::solve::incidence::prune_incidence_choices_with_deferred_support;
 use crate::solve::incidence::prune_ordered_face_endpoint_support;
 use crate::solve::incidence::reconstruct_incidence_candidates;
 use crate::solve::incidence::DeadIncidenceStates;
+use crate::solve::incidence::IncidenceComponentSearch;
 use crate::solve::incidence::IncidenceEndpointDomains;
 use crate::solve::incidence::IncidenceSearchState;
+use crate::solve::mesh_quotient::quotient::MeshQuotient;
 use crate::solve::mesh_quotient::AssignmentOrder;
 use crate::solve::mesh_quotient::MeshPartialEndpointConstraint;
 use crate::solve::mesh_quotient::MAX_MESH_CONSTRAINT_OPERATIONS;
 use crate::solve::missing_edge::MeshBoundaryEdgeCandidate;
 use crate::solve::missing_edge::MeshFaceBoundaryAssignment;
 use crate::solve::missing_edge::MeshFaceBoundaryDomain;
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::decode::WorkBudget;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
+use std::collections::HashSet;
+use std::sync::Arc;
+
+/// A search over `edges` with every edge active and unassigned, and with no
+/// point supports, constraints, filters or coordinate domains.
+/// Six port domains in which the first two edges share points and the third
+/// shares none.
+fn partly_shared_point_quotient() -> MeshQuotient {
+    MeshQuotient::new(
+        [[0, 1], [0, 2], [1, 3], [3, 4], [6, 7], [6, 8]]
+            .map(|points| Arc::new(HashSet::from(points)))
+            .to_vec(),
+    )
+}
+
+fn component_search<'a, 'v>(
+    ctx: &'a DecodeContext<'a>,
+    choices: &'a [Vec<[usize; 2]>],
+    edge_faces: &'a [[usize; 2]],
+    face_edges: &'a [Vec<usize>],
+    edges: &'a [usize],
+    budget: &'a WorkBudget,
+    propagation_budget: &'a WorkBudget,
+) -> IncidenceComponentSearch<'a, 'v> {
+    IncidenceComponentSearch {
+        ctx,
+        choices,
+        explicit_point_supports: Vec::new(),
+        point_support_edges: Vec::new(),
+        degree_support_witnesses: RefCell::new(HashMap::new()),
+        edge_faces,
+        face_edges,
+        mesh_assignments: None,
+        face_configuration_domains: None,
+        coordinate_domains: None,
+        active: vec![true; choices.len()],
+        edges,
+        constraints: Vec::new(),
+        assignment: vec![None; choices.len()],
+        degrees: vec![BTreeMap::new(); face_edges.len()],
+        solutions: Vec::new(),
+        solution_filter: None,
+        solution_visitor: None,
+        partial_solution_filter: None,
+        dead_states: DeadIncidenceStates::default(),
+        budget,
+        degree_support_budget: propagation_budget,
+        coordinate_propagation_budget: propagation_budget,
+        boundary_propagation_budget: propagation_budget,
+        state: IncidenceSearchState::Open,
+    }
+}
+
+/// One ordered face boundary over `edges`, each used forward between vertex 0
+/// and vertex 0.
+fn ordered_face(edges: &[usize]) -> MeshFaceBoundaryDomain {
+    MeshFaceBoundaryDomain::Ordered(vec![MeshFaceBoundaryAssignment {
+        boundaries: vec![edges
+            .iter()
+            .map(|&edge| MeshBoundaryEdgeCandidate {
+                edge,
+                start: 0,
+                end: 0,
+                reversed: Some(false),
+            })
+            .collect()],
+    }])
+}
 
 fn sparse_degrees(faces: &[&[u8]]) -> Vec<BTreeMap<usize, u8>> {
     faces
@@ -301,32 +372,17 @@ fn incidence_component_rejects_a_choice_that_strands_a_degree_one_vertex() {
     let face_edges = vec![vec![0, 1]];
     let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
     let propagation_budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-    let search = crate::solve::incidence::IncidenceComponentSearch {
-        ctx: &ctx,
-        choices: &choices,
-        explicit_point_supports: Vec::new(),
-        point_support_edges: Vec::new(),
-        degree_support_witnesses: RefCell::new(HashMap::new()),
-        edge_faces: &edge_faces,
-        face_edges: &face_edges,
-        mesh_assignments: None,
-        face_configuration_domains: None,
-        coordinate_domains: None,
-        active: vec![true; 2],
-        edges: &[0, 1],
+    let search = IncidenceComponentSearch {
         constraints: vec![(0, 0), (0, 1), (0, 2)],
-        assignment: vec![None; 2],
-        degrees: vec![BTreeMap::new()],
-        solutions: Vec::new(),
-        solution_filter: None,
-        solution_visitor: None,
-        partial_solution_filter: None,
-        dead_states: DeadIncidenceStates::default(),
-        budget: &budget,
-        degree_support_budget: &propagation_budget,
-        coordinate_propagation_budget: &propagation_budget,
-        boundary_propagation_budget: &propagation_budget,
-        state: IncidenceSearchState::Open,
+        ..component_search(
+            &ctx,
+            &choices,
+            &edge_faces,
+            &face_edges,
+            &[0, 1],
+            &budget,
+            &propagation_budget,
+        )
     };
 
     assert!(!search
@@ -353,32 +409,19 @@ fn incidence_component_indexes_and_revalidates_frontier_support() {
     let point_support_edges = vec![HashMap::from([(0, vec![0, 1]), (1, vec![0, 1])])];
     let budget = WorkBudget::new(16);
     let propagation_budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-    let mut search = crate::solve::incidence::IncidenceComponentSearch {
-        ctx: &ctx,
-        choices: &choices,
+    let mut search = IncidenceComponentSearch {
         explicit_point_supports,
         point_support_edges,
-        degree_support_witnesses: RefCell::new(HashMap::new()),
-        edge_faces: &edge_faces,
-        face_edges: &face_edges,
-        mesh_assignments: None,
-        face_configuration_domains: None,
-        coordinate_domains: None,
-        active: vec![true; choices.len()],
-        edges: &[0, 1],
         constraints: vec![(0, 0), (0, 1)],
-        assignment: vec![None; choices.len()],
-        degrees: vec![BTreeMap::new()],
-        solutions: Vec::new(),
-        solution_filter: None,
-        solution_visitor: None,
-        partial_solution_filter: None,
-        dead_states: DeadIncidenceStates::default(),
-        budget: &budget,
-        degree_support_budget: &propagation_budget,
-        coordinate_propagation_budget: &propagation_budget,
-        boundary_propagation_budget: &propagation_budget,
-        state: IncidenceSearchState::Open,
+        ..component_search(
+            &ctx,
+            &choices,
+            &edge_faces,
+            &face_edges,
+            &[0, 1],
+            &budget,
+            &propagation_budget,
+        )
     };
 
     assert!(search
@@ -410,32 +453,18 @@ fn incidence_component_caches_implicit_frontier_support() {
         .expect("implicit coordinate domains");
     let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
     let propagation_budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-    let search = crate::solve::incidence::IncidenceComponentSearch {
-        ctx: &ctx,
-        choices: &choices,
-        explicit_point_supports: Vec::new(),
-        point_support_edges: Vec::new(),
-        degree_support_witnesses: RefCell::new(HashMap::new()),
-        edge_faces: &edge_faces,
-        face_edges: &face_edges,
-        mesh_assignments: None,
-        face_configuration_domains: None,
+    let search = IncidenceComponentSearch {
         coordinate_domains: Some(&coordinate_domains),
-        active: vec![true; 2],
-        edges: &[0, 1],
         constraints: vec![(0, 0), (0, 1)],
-        assignment: vec![None; 2],
-        degrees: vec![BTreeMap::new()],
-        solutions: Vec::new(),
-        solution_filter: None,
-        solution_visitor: None,
-        partial_solution_filter: None,
-        dead_states: DeadIncidenceStates::default(),
-        budget: &budget,
-        degree_support_budget: &propagation_budget,
-        coordinate_propagation_budget: &propagation_budget,
-        boundary_propagation_budget: &propagation_budget,
-        state: IncidenceSearchState::Open,
+        ..component_search(
+            &ctx,
+            &choices,
+            &edge_faces,
+            &face_edges,
+            &[0, 1],
+            &budget,
+            &propagation_budget,
+        )
     };
 
     assert!(search
@@ -456,32 +485,18 @@ fn incidence_degree_support_budget_exhaustion_keeps_candidate_unknown() {
     let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
     let degree_budget = WorkBudget::new(1);
     let propagation_budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-    let mut search = crate::solve::incidence::IncidenceComponentSearch {
-        ctx: &ctx,
-        choices: &choices,
-        explicit_point_supports: Vec::new(),
-        point_support_edges: Vec::new(),
-        degree_support_witnesses: RefCell::new(HashMap::new()),
-        edge_faces: &edge_faces,
-        face_edges: &face_edges,
-        mesh_assignments: None,
-        face_configuration_domains: None,
-        coordinate_domains: None,
-        active: vec![true; 2],
-        edges: &[0, 1],
+    let mut search = IncidenceComponentSearch {
         constraints: vec![(0, 0), (0, 1)],
-        assignment: vec![None; 2],
-        degrees: vec![BTreeMap::new()],
-        solutions: Vec::new(),
-        solution_filter: None,
-        solution_visitor: None,
-        partial_solution_filter: None,
-        dead_states: DeadIncidenceStates::default(),
-        budget: &budget,
         degree_support_budget: &degree_budget,
-        coordinate_propagation_budget: &propagation_budget,
-        boundary_propagation_budget: &propagation_budget,
-        state: IncidenceSearchState::Open,
+        ..component_search(
+            &ctx,
+            &choices,
+            &edge_faces,
+            &face_edges,
+            &[0, 1],
+            &budget,
+            &propagation_budget,
+        )
     };
 
     assert!(search
@@ -501,32 +516,18 @@ fn incidence_component_requires_degree_support_to_fit_every_incident_face() {
     let face_edges = vec![vec![0, 1], vec![1]];
     let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
     let propagation_budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-    let search = crate::solve::incidence::IncidenceComponentSearch {
-        ctx: &ctx,
-        choices: &choices,
-        explicit_point_supports: Vec::new(),
-        point_support_edges: Vec::new(),
-        degree_support_witnesses: RefCell::new(HashMap::new()),
-        edge_faces: &edge_faces,
-        face_edges: &face_edges,
-        mesh_assignments: None,
-        face_configuration_domains: None,
-        coordinate_domains: None,
-        active: vec![true; 2],
-        edges: &[0, 1],
+    let search = IncidenceComponentSearch {
         constraints: vec![(0, 0), (0, 1), (0, 2), (1, 1), (1, 2)],
-        assignment: vec![None; 2],
         degrees: sparse_degrees(&[&[0, 0, 0], &[0, 0, 2]]),
-        solutions: Vec::new(),
-        solution_filter: None,
-        solution_visitor: None,
-        partial_solution_filter: None,
-        dead_states: DeadIncidenceStates::default(),
-        budget: &budget,
-        degree_support_budget: &propagation_budget,
-        coordinate_propagation_budget: &propagation_budget,
-        boundary_propagation_budget: &propagation_budget,
-        state: IncidenceSearchState::Open,
+        ..component_search(
+            &ctx,
+            &choices,
+            &edge_faces,
+            &face_edges,
+            &[0, 1],
+            &budget,
+            &propagation_budget,
+        )
     };
 
     assert!(!search
@@ -551,45 +552,21 @@ fn incidence_candidate_checks_ordered_faces_with_implicit_edge_domains() {
         .prepare_coordinate_root_domains(&ctx, 2, &choices, None)
         .expect("prepare the coordinate root domains")
         .expect("implicit coordinate domains");
-    let use_ = |edge| MeshBoundaryEdgeCandidate {
-        edge,
-        start: 0,
-        end: 0,
-        reversed: Some(false),
-    };
-    let assignments = vec![MeshFaceBoundaryDomain::Ordered(vec![
-        MeshFaceBoundaryAssignment {
-            boundaries: vec![vec![use_(0), use_(1)]],
-        },
-    ])];
+    let assignments = vec![ordered_face(&[0, 1])];
     let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
     let propagation_budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-    let search = crate::solve::incidence::IncidenceComponentSearch {
-        ctx: &ctx,
-        choices: &choices,
-        explicit_point_supports: Vec::new(),
-        point_support_edges: Vec::new(),
-        degree_support_witnesses: RefCell::new(HashMap::new()),
-        edge_faces: &edge_faces,
-        face_edges: &face_edges,
+    let search = IncidenceComponentSearch {
         mesh_assignments: Some(&assignments),
-        face_configuration_domains: None,
         coordinate_domains: Some(&coordinate_domains),
-        active: vec![true; 2],
-        edges: &[0, 1],
-        constraints: Vec::new(),
-        assignment: vec![None; 2],
-        degrees: vec![BTreeMap::new()],
-        solutions: Vec::new(),
-        solution_filter: None,
-        solution_visitor: None,
-        partial_solution_filter: None,
-        dead_states: DeadIncidenceStates::default(),
-        budget: &budget,
-        degree_support_budget: &propagation_budget,
-        coordinate_propagation_budget: &propagation_budget,
-        boundary_propagation_budget: &propagation_budget,
-        state: IncidenceSearchState::Open,
+        ..component_search(
+            &ctx,
+            &choices,
+            &edge_faces,
+            &face_edges,
+            &[0, 1],
+            &budget,
+            &propagation_budget,
+        )
     };
 
     assert!(!search
@@ -606,32 +583,18 @@ fn incidence_branch_reuses_candidate_viability_across_incident_face_frontiers() 
     let face_edges = vec![vec![0, 1], vec![0, 1]];
     let budget = WorkBudget::new(4);
     let propagation_budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-    let search = crate::solve::incidence::IncidenceComponentSearch {
-        ctx: &ctx,
-        choices: &choices,
-        explicit_point_supports: Vec::new(),
-        point_support_edges: Vec::new(),
-        degree_support_witnesses: RefCell::new(HashMap::new()),
-        edge_faces: &edge_faces,
-        face_edges: &face_edges,
-        mesh_assignments: None,
-        face_configuration_domains: None,
-        coordinate_domains: None,
-        active: vec![true, true],
-        edges: &[0, 1],
+    let search = IncidenceComponentSearch {
         constraints: vec![(0, 0), (1, 0)],
-        assignment: vec![None, None],
         degrees: sparse_degrees(&[&[1, 0], &[1, 0]]),
-        solutions: Vec::new(),
-        solution_filter: None,
-        solution_visitor: None,
-        partial_solution_filter: None,
-        dead_states: DeadIncidenceStates::default(),
-        budget: &budget,
-        degree_support_budget: &propagation_budget,
-        coordinate_propagation_budget: &propagation_budget,
-        boundary_propagation_budget: &propagation_budget,
-        state: IncidenceSearchState::Open,
+        ..component_search(
+            &ctx,
+            &choices,
+            &edge_faces,
+            &face_edges,
+            &[0, 1],
+            &budget,
+            &propagation_budget,
+        )
     };
 
     assert_eq!(
@@ -652,32 +615,18 @@ fn incidence_branch_stops_ranking_at_a_singleton_domain() {
     let face_edges = vec![vec![0, 1], Vec::new()];
     let budget = WorkBudget::new(4);
     let propagation_budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-    let search = crate::solve::incidence::IncidenceComponentSearch {
-        ctx: &ctx,
-        choices: &choices,
-        explicit_point_supports: Vec::new(),
-        point_support_edges: Vec::new(),
-        degree_support_witnesses: RefCell::new(HashMap::new()),
-        edge_faces: &edge_faces,
-        face_edges: &face_edges,
-        mesh_assignments: None,
-        face_configuration_domains: None,
-        coordinate_domains: None,
-        active: vec![true, true],
-        edges: &[0, 1],
+    let search = IncidenceComponentSearch {
         constraints: vec![(0, 0), (1, 9)],
-        assignment: vec![None, None],
         degrees: sparse_degrees(&[&[1, 0], &[1, 9]]),
-        solutions: Vec::new(),
-        solution_filter: None,
-        solution_visitor: None,
-        partial_solution_filter: None,
-        dead_states: DeadIncidenceStates::default(),
-        budget: &budget,
-        degree_support_budget: &propagation_budget,
-        coordinate_propagation_budget: &propagation_budget,
-        boundary_propagation_budget: &propagation_budget,
-        state: IncidenceSearchState::Open,
+        ..component_search(
+            &ctx,
+            &choices,
+            &edge_faces,
+            &face_edges,
+            &[0, 1],
+            &budget,
+            &propagation_budget,
+        )
     };
 
     assert_eq!(
@@ -707,32 +656,18 @@ fn incidence_component_uses_operation_budget_for_a_wide_rejected_frontier() {
         |solution: &[(usize, [usize; 2])]| Ok(solution.iter().all(|(_, pair)| pair[0] % 2 == 0));
     let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
     let propagation_budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-    let mut search = crate::solve::incidence::IncidenceComponentSearch {
-        ctx: &ctx,
-        choices: &choices,
-        explicit_point_supports: Vec::new(),
-        point_support_edges: Vec::new(),
-        degree_support_witnesses: RefCell::new(HashMap::new()),
-        edge_faces: &edge_faces,
-        face_edges: &face_edges,
-        mesh_assignments: None,
-        face_configuration_domains: None,
-        coordinate_domains: None,
-        active: vec![true; EDGE_COUNT],
-        edges: &edges,
+    let mut search = IncidenceComponentSearch {
         constraints,
-        assignment: vec![None; EDGE_COUNT],
-        degrees: vec![BTreeMap::new(); EDGE_COUNT],
-        solutions: Vec::new(),
         solution_filter: Some(&solution_filter),
-        solution_visitor: None,
-        partial_solution_filter: None,
-        dead_states: DeadIncidenceStates::default(),
-        budget: &budget,
-        degree_support_budget: &propagation_budget,
-        coordinate_propagation_budget: &propagation_budget,
-        boundary_propagation_budget: &propagation_budget,
-        state: IncidenceSearchState::Open,
+        ..component_search(
+            &ctx,
+            &choices,
+            &edge_faces,
+            &face_edges,
+            &edges,
+            &budget,
+            &propagation_budget,
+        )
     };
 
     search.search().expect("search the incidence choices");
@@ -753,37 +688,22 @@ fn incidence_component_schedules_partial_constraint_variables_first() {
     let valid = |_: &[Option<[usize; 2]>]| true;
     let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
     let propagation_budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-    let search = crate::solve::incidence::IncidenceComponentSearch {
-        ctx: &ctx,
-        choices: &choices,
-        explicit_point_supports: Vec::new(),
-        point_support_edges: Vec::new(),
-        degree_support_witnesses: RefCell::new(HashMap::new()),
-        edge_faces: &edge_faces,
-        face_edges: &face_edges,
-        mesh_assignments: None,
-        face_configuration_domains: None,
-        coordinate_domains: None,
-        active: vec![true; 2],
-        edges: &edges,
-        constraints: Vec::new(),
-        assignment: vec![None; 2],
-        degrees: vec![BTreeMap::new()],
-        solutions: Vec::new(),
-        solution_filter: None,
-        solution_visitor: None,
+    let search = IncidenceComponentSearch {
         partial_solution_filter: Some(MeshPartialEndpointConstraint {
             active_edges: &active_edges,
             coupled_edges: &active_edges,
             assignment_order: AssignmentOrder::new(None, Some(&assignment_dependencies)),
             valid: &valid,
         }),
-        dead_states: DeadIncidenceStates::default(),
-        budget: &budget,
-        degree_support_budget: &propagation_budget,
-        coordinate_propagation_budget: &propagation_budget,
-        boundary_propagation_budget: &propagation_budget,
-        state: IncidenceSearchState::Open,
+        ..component_search(
+            &ctx,
+            &choices,
+            &edge_faces,
+            &face_edges,
+            &edges,
+            &budget,
+            &propagation_budget,
+        )
     };
 
     assert_eq!(
@@ -810,37 +730,23 @@ fn incidence_component_assigns_canonical_class_members_in_order() {
     let valid = |_: &[Option<[usize; 2]>]| true;
     let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
     let propagation_budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-    let search = crate::solve::incidence::IncidenceComponentSearch {
-        ctx: &ctx,
-        choices: &choices,
-        explicit_point_supports: Vec::new(),
-        point_support_edges: Vec::new(),
-        degree_support_witnesses: RefCell::new(HashMap::new()),
-        edge_faces: &edge_faces,
-        face_edges: &face_edges,
-        mesh_assignments: None,
-        face_configuration_domains: None,
-        coordinate_domains: None,
+    let search = IncidenceComponentSearch {
         active: vec![true, true, false],
-        edges: &[0, 1],
-        constraints: Vec::new(),
-        assignment: vec![None; 3],
-        degrees: vec![BTreeMap::new()],
-        solutions: Vec::new(),
-        solution_filter: None,
-        solution_visitor: None,
         partial_solution_filter: Some(MeshPartialEndpointConstraint {
             active_edges: &active_edges,
             coupled_edges: &active_edges,
             assignment_order: AssignmentOrder::new(Some(&assignment_predecessors), None),
             valid: &valid,
         }),
-        dead_states: DeadIncidenceStates::default(),
-        budget: &budget,
-        degree_support_budget: &propagation_budget,
-        coordinate_propagation_budget: &propagation_budget,
-        boundary_propagation_budget: &propagation_budget,
-        state: IncidenceSearchState::Open,
+        ..component_search(
+            &ctx,
+            &choices,
+            &edge_faces,
+            &face_edges,
+            &[0, 1],
+            &budget,
+            &propagation_budget,
+        )
     };
 
     assert_eq!(
@@ -875,32 +781,17 @@ fn incidence_component_declines_when_its_work_budget_is_exhausted() {
     let edges = [0];
     let budget = WorkBudget::new(0);
     let propagation_budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-    let mut search = crate::solve::incidence::IncidenceComponentSearch {
-        ctx: &ctx,
-        choices: &choices,
-        explicit_point_supports: Vec::new(),
-        point_support_edges: Vec::new(),
-        degree_support_witnesses: RefCell::new(HashMap::new()),
-        edge_faces: &edge_faces,
-        face_edges: &face_edges,
-        mesh_assignments: None,
-        face_configuration_domains: None,
-        coordinate_domains: None,
-        active: vec![true],
-        edges: &edges,
+    let mut search = IncidenceComponentSearch {
         constraints: vec![(0, 0)],
-        assignment: vec![None],
-        degrees: vec![BTreeMap::new()],
-        solutions: Vec::new(),
-        solution_filter: None,
-        solution_visitor: None,
-        partial_solution_filter: None,
-        dead_states: DeadIncidenceStates::default(),
-        budget: &budget,
-        degree_support_budget: &propagation_budget,
-        coordinate_propagation_budget: &propagation_budget,
-        boundary_propagation_budget: &propagation_budget,
-        state: IncidenceSearchState::Open,
+        ..component_search(
+            &ctx,
+            &choices,
+            &edge_faces,
+            &face_edges,
+            &edges,
+            &budget,
+            &propagation_budget,
+        )
     };
 
     search.search().expect("search the incidence choices");
@@ -915,44 +806,23 @@ fn incidence_face_configuration_scan_does_not_charge_irrelevant_faces() {
     let choices = vec![vec![[0, 0]]];
     let edge_faces = [[0, 0]];
     let face_edges = vec![vec![0]];
-    let assignments = vec![MeshFaceBoundaryDomain::Ordered(vec![
-        MeshFaceBoundaryAssignment {
-            boundaries: vec![vec![MeshBoundaryEdgeCandidate {
-                edge: 0,
-                start: 0,
-                end: 0,
-                reversed: Some(false),
-            }]],
-        },
-    ])];
+    let assignments = vec![ordered_face(&[0])];
     let budget = WorkBudget::new(0);
     let propagation_budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-    let search = crate::solve::incidence::IncidenceComponentSearch {
-        ctx: &ctx,
-        choices: &choices,
-        explicit_point_supports: Vec::new(),
-        point_support_edges: Vec::new(),
-        degree_support_witnesses: RefCell::new(HashMap::new()),
-        edge_faces: &edge_faces,
-        face_edges: &face_edges,
+    let search = IncidenceComponentSearch {
         mesh_assignments: Some(&assignments),
-        face_configuration_domains: None,
-        coordinate_domains: None,
         active: vec![false],
-        edges: &[],
-        constraints: Vec::new(),
         assignment: vec![Some([0, 0])],
         degrees: sparse_degrees(&[&[2]]),
-        solutions: Vec::new(),
-        solution_filter: None,
-        solution_visitor: None,
-        partial_solution_filter: None,
-        dead_states: DeadIncidenceStates::default(),
-        budget: &budget,
-        degree_support_budget: &propagation_budget,
-        coordinate_propagation_budget: &propagation_budget,
-        boundary_propagation_budget: &propagation_budget,
-        state: IncidenceSearchState::Open,
+        ..component_search(
+            &ctx,
+            &choices,
+            &edge_faces,
+            &face_edges,
+            &[],
+            &budget,
+            &propagation_budget,
+        )
     };
 
     assert_eq!(
@@ -970,44 +840,21 @@ fn exhausted_boundary_lookahead_does_not_exhaust_exact_incidence_search() {
     let choices = vec![vec![[0, 0]]];
     let edge_faces = [[0, 0]];
     let face_edges = vec![vec![0]];
-    let assignments = vec![MeshFaceBoundaryDomain::Ordered(vec![
-        MeshFaceBoundaryAssignment {
-            boundaries: vec![vec![MeshBoundaryEdgeCandidate {
-                edge: 0,
-                start: 0,
-                end: 0,
-                reversed: Some(false),
-            }]],
-        },
-    ])];
+    let assignments = vec![ordered_face(&[0])];
     let search_budget = WorkBudget::new(16);
     let propagation_budget = WorkBudget::new(0);
-    let mut search = crate::solve::incidence::IncidenceComponentSearch {
-        ctx: &ctx,
-        choices: &choices,
-        explicit_point_supports: Vec::new(),
-        point_support_edges: Vec::new(),
-        degree_support_witnesses: RefCell::new(HashMap::new()),
-        edge_faces: &edge_faces,
-        face_edges: &face_edges,
+    let mut search = IncidenceComponentSearch {
         mesh_assignments: Some(&assignments),
-        face_configuration_domains: None,
-        coordinate_domains: None,
-        active: vec![true],
-        edges: &[0],
         constraints: vec![(0, 0)],
-        assignment: vec![None],
-        degrees: vec![BTreeMap::new()],
-        solutions: Vec::new(),
-        solution_filter: None,
-        solution_visitor: None,
-        partial_solution_filter: None,
-        dead_states: DeadIncidenceStates::default(),
-        budget: &search_budget,
-        degree_support_budget: &propagation_budget,
-        coordinate_propagation_budget: &propagation_budget,
-        boundary_propagation_budget: &propagation_budget,
-        state: IncidenceSearchState::Open,
+        ..component_search(
+            &ctx,
+            &choices,
+            &edge_faces,
+            &face_edges,
+            &[0],
+            &search_budget,
+            &propagation_budget,
+        )
     };
 
     search.search().expect("search the incidence choices");
@@ -1020,54 +867,26 @@ fn exhausted_boundary_lookahead_does_not_exhaust_exact_incidence_search() {
 #[test]
 fn incidence_face_configuration_branches_on_the_narrowest_estimated_face() {
     catia_test_context!(ctx);
-    let use_ = |edge| MeshBoundaryEdgeCandidate {
-        edge,
-        start: 0,
-        end: 0,
-        reversed: Some(false),
-    };
     let choices = vec![
         vec![[0, 0]],
         (1..=300).map(|point| [point, point]).collect::<Vec<_>>(),
     ];
     let edge_faces = [[0, 0], [1, 1]];
     let face_edges = vec![vec![0], vec![1]];
-    let assignments = vec![
-        MeshFaceBoundaryDomain::Ordered(vec![MeshFaceBoundaryAssignment {
-            boundaries: vec![vec![use_(0)]],
-        }]),
-        MeshFaceBoundaryDomain::Ordered(vec![MeshFaceBoundaryAssignment {
-            boundaries: vec![vec![use_(1)]],
-        }]),
-    ];
+    let assignments = vec![ordered_face(&[0]), ordered_face(&[1])];
     let budget = WorkBudget::new(4);
     let propagation_budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-    let search = crate::solve::incidence::IncidenceComponentSearch {
-        ctx: &ctx,
-        choices: &choices,
-        explicit_point_supports: Vec::new(),
-        point_support_edges: Vec::new(),
-        degree_support_witnesses: RefCell::new(HashMap::new()),
-        edge_faces: &edge_faces,
-        face_edges: &face_edges,
+    let search = IncidenceComponentSearch {
         mesh_assignments: Some(&assignments),
-        face_configuration_domains: None,
-        coordinate_domains: None,
-        active: vec![true, true],
-        edges: &[0, 1],
-        constraints: Vec::new(),
-        assignment: vec![None, None],
-        degrees: vec![BTreeMap::new(), BTreeMap::new()],
-        solutions: Vec::new(),
-        solution_filter: None,
-        solution_visitor: None,
-        partial_solution_filter: None,
-        dead_states: DeadIncidenceStates::default(),
-        budget: &budget,
-        degree_support_budget: &propagation_budget,
-        coordinate_propagation_budget: &propagation_budget,
-        boundary_propagation_budget: &propagation_budget,
-        state: IncidenceSearchState::Open,
+        ..component_search(
+            &ctx,
+            &choices,
+            &edge_faces,
+            &face_edges,
+            &[0, 1],
+            &budget,
+            &propagation_budget,
+        )
     };
 
     assert_eq!(
@@ -1082,12 +901,6 @@ fn incidence_face_configuration_branches_on_the_narrowest_estimated_face() {
 #[test]
 fn incidence_face_configuration_branches_on_the_narrowest_projected_face() {
     catia_test_context!(ctx);
-    let use_ = |edge| MeshBoundaryEdgeCandidate {
-        edge,
-        start: 0,
-        end: 0,
-        reversed: Some(false),
-    };
     let choices = vec![
         vec![[0, 0], [1, 1]],
         vec![[10, 11]],
@@ -1095,42 +908,20 @@ fn incidence_face_configuration_branches_on_the_narrowest_projected_face() {
     ];
     let edge_faces = [[0, 0], [1, 1], [1, 1]];
     let face_edges = vec![vec![0], vec![1, 2]];
-    let assignments = vec![
-        MeshFaceBoundaryDomain::Ordered(vec![MeshFaceBoundaryAssignment {
-            boundaries: vec![vec![use_(0)]],
-        }]),
-        MeshFaceBoundaryDomain::Ordered(vec![MeshFaceBoundaryAssignment {
-            boundaries: vec![vec![use_(1), use_(2)]],
-        }]),
-    ];
+    let assignments = vec![ordered_face(&[0]), ordered_face(&[1, 2])];
     let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
     let propagation_budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
-    let search = crate::solve::incidence::IncidenceComponentSearch {
-        ctx: &ctx,
-        choices: &choices,
-        explicit_point_supports: Vec::new(),
-        point_support_edges: Vec::new(),
-        degree_support_witnesses: RefCell::new(HashMap::new()),
-        edge_faces: &edge_faces,
-        face_edges: &face_edges,
+    let search = IncidenceComponentSearch {
         mesh_assignments: Some(&assignments),
-        face_configuration_domains: None,
-        coordinate_domains: None,
-        active: vec![true; 3],
-        edges: &[0, 1, 2],
-        constraints: Vec::new(),
-        assignment: vec![None; 3],
-        degrees: vec![BTreeMap::new(), BTreeMap::new()],
-        solutions: Vec::new(),
-        solution_filter: None,
-        solution_visitor: None,
-        partial_solution_filter: None,
-        dead_states: DeadIncidenceStates::default(),
-        budget: &budget,
-        degree_support_budget: &propagation_budget,
-        coordinate_propagation_budget: &propagation_budget,
-        boundary_propagation_budget: &propagation_budget,
-        state: IncidenceSearchState::Open,
+        ..component_search(
+            &ctx,
+            &choices,
+            &edge_faces,
+            &face_edges,
+            &[0, 1, 2],
+            &budget,
+            &propagation_budget,
+        )
     };
 
     assert_eq!(
@@ -1144,20 +935,10 @@ fn incidence_face_configuration_branches_on_the_narrowest_projected_face() {
 #[test]
 fn incidence_face_configuration_reuses_persistent_domains_across_assignments() {
     catia_test_context!(ctx);
-    let use_ = |edge| MeshBoundaryEdgeCandidate {
-        edge,
-        start: 0,
-        end: 0,
-        reversed: Some(false),
-    };
     let choices = vec![vec![[0, 0], [1, 1]], vec![[0, 0], [1, 1]]];
     let edge_faces = [[0, 0]; 2];
     let face_edges = vec![vec![0, 1]];
-    let assignments = vec![MeshFaceBoundaryDomain::Ordered(vec![
-        MeshFaceBoundaryAssignment {
-            boundaries: vec![vec![use_(0), use_(1)]],
-        },
-    ])];
+    let assignments = vec![ordered_face(&[0, 1])];
     let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);
     let propagation_budget = WorkBudget::new(2);
     let prepared = prepare_face_configuration_domains(
@@ -1170,32 +951,18 @@ fn incidence_face_configuration_reuses_persistent_domains_across_assignments() {
     )
     .expect("prepare face configuration domains")
     .expect("compiled face factors");
-    let mut search = crate::solve::incidence::IncidenceComponentSearch {
-        ctx: &ctx,
-        choices: &choices,
-        explicit_point_supports: Vec::new(),
-        point_support_edges: Vec::new(),
-        degree_support_witnesses: RefCell::new(HashMap::new()),
-        edge_faces: &edge_faces,
-        face_edges: &face_edges,
+    let mut search = IncidenceComponentSearch {
         mesh_assignments: Some(&assignments),
         face_configuration_domains: Some(prepared),
-        coordinate_domains: None,
-        active: vec![true; 2],
-        edges: &[0, 1],
-        constraints: Vec::new(),
-        assignment: vec![None; 2],
-        degrees: vec![BTreeMap::new()],
-        solutions: Vec::new(),
-        solution_filter: None,
-        solution_visitor: None,
-        partial_solution_filter: None,
-        dead_states: DeadIncidenceStates::default(),
-        budget: &budget,
-        degree_support_budget: &propagation_budget,
-        coordinate_propagation_budget: &propagation_budget,
-        boundary_propagation_budget: &propagation_budget,
-        state: IncidenceSearchState::Open,
+        ..component_search(
+            &ctx,
+            &choices,
+            &edge_faces,
+            &face_edges,
+            &[0, 1],
+            &budget,
+            &propagation_budget,
+        )
     };
 
     assert_eq!(
@@ -1220,18 +987,8 @@ fn incidence_face_configuration_reuses_persistent_domains_across_assignments() {
 #[test]
 fn incidence_face_factor_masks_roll_back_between_configuration_branches() {
     catia_test_context!(ctx);
-    let use_ = |edge| MeshBoundaryEdgeCandidate {
-        edge,
-        start: 0,
-        end: 0,
-        reversed: Some(false),
-    };
     let choices = vec![vec![[0, 1], [2, 3]], vec![[0, 1], [2, 3]]];
-    let assignments = vec![MeshFaceBoundaryDomain::Ordered(vec![
-        MeshFaceBoundaryAssignment {
-            boundaries: vec![vec![use_(0), use_(1)]],
-        },
-    ])];
+    let assignments = vec![ordered_face(&[0, 1])];
 
     let edge_faces = [[0, 0]; 2];
     let face_edges = vec![vec![0, 1]];
@@ -1247,32 +1004,18 @@ fn incidence_face_factor_masks_roll_back_between_configuration_branches() {
     )
     .expect("prepare face configuration domains")
     .expect("compiled face factors");
-    let mut search = crate::solve::incidence::IncidenceComponentSearch {
-        ctx: &ctx,
-        choices: &choices,
-        explicit_point_supports: Vec::new(),
-        point_support_edges: Vec::new(),
-        degree_support_witnesses: RefCell::new(HashMap::new()),
-        edge_faces: &edge_faces,
-        face_edges: &face_edges,
+    let mut search = IncidenceComponentSearch {
         mesh_assignments: Some(&assignments),
         face_configuration_domains: Some(prepared),
-        coordinate_domains: None,
-        active: vec![true; 2],
-        edges: &[0, 1],
-        constraints: Vec::new(),
-        assignment: vec![None; 2],
-        degrees: vec![BTreeMap::new()],
-        solutions: Vec::new(),
-        solution_filter: None,
-        solution_visitor: None,
-        partial_solution_filter: None,
-        dead_states: DeadIncidenceStates::default(),
-        budget: &budget,
-        degree_support_budget: &propagation_budget,
-        coordinate_propagation_budget: &propagation_budget,
-        boundary_propagation_budget: &propagation_budget,
-        state: IncidenceSearchState::Open,
+        ..component_search(
+            &ctx,
+            &choices,
+            &edge_faces,
+            &face_edges,
+            &[0, 1],
+            &budget,
+            &propagation_budget,
+        )
     };
 
     search.search().expect("search the incidence choices");
@@ -1289,20 +1032,7 @@ fn incidence_face_factor_masks_roll_back_between_configuration_branches() {
 #[test]
 fn persistent_face_configuration_preparation_retains_global_contradictions() {
     catia_test_context!(ctx);
-    let use_ = |edge| MeshBoundaryEdgeCandidate {
-        edge,
-        start: 0,
-        end: 0,
-        reversed: Some(false),
-    };
-    let assignments = vec![
-        MeshFaceBoundaryDomain::Ordered(vec![MeshFaceBoundaryAssignment {
-            boundaries: vec![vec![use_(0), use_(1)]],
-        }]),
-        MeshFaceBoundaryDomain::Ordered(vec![MeshFaceBoundaryAssignment {
-            boundaries: vec![vec![use_(1), use_(2)]],
-        }]),
-    ];
+    let assignments = vec![ordered_face(&[0, 1]), ordered_face(&[1, 2])];
     let choices = vec![vec![[0, 1]], vec![[0, 1], [0, 2]], vec![[0, 2]]];
     let selected = vec![Some([0, 1]), None, Some([0, 2])];
     let prepared = prepare_face_configuration_domains(

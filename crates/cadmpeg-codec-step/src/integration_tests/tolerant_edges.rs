@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::exchange::decode_source;
 use crate::StepCodec;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::eval::{admission::EvaluationAdmission, decode, model_surface_point_by_id};
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
@@ -13,7 +13,6 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{EdgeCarrier, PcurveUse};
-use std::io::Cursor;
 
 #[test]
 fn tolerant_pcurves_recover_and_parse_on_plane_cylinder_and_nurbs() {
@@ -260,9 +259,7 @@ fn tolerant_pcurves_recover_and_parse_on_plane_cylinder_and_nurbs() {
             let text = std::str::from_utf8(&bytes).unwrap();
             assert!(text.contains("PCURVE("));
             assert!(text.contains("SURFACE_CURVE("));
-            StepCodec::default()
-                .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-                .unwrap();
+            decode_source(bytes);
         }
     }
 }

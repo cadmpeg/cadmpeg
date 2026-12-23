@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The prefix of a `Rib` or `Web` scope (f3d.md §3.1).
 
+use super::shared_frames::located_flag;
 use super::shared_frames::marked_record_reference;
+use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::{
     rib_curve_entry as curve_entry, rib_scope_head as rib_head,
@@ -19,7 +21,6 @@ pub(super) const RIB_TYPE_GUID: &str = "3ADC8F37-EE17-4A94-AFC6-36188081F201";
 pub(super) const WEB_TYPE_GUID: &str = "0D9CECE3-B155-4796-8422-2F1F29C072AC";
 const RIB_TYPE_VERSION: u32 = 5;
 const WEB_TYPE_VERSION: u32 = 2;
-const MARKED_REFERENCE_LEN: usize = 11;
 const GROUP_COUNT_LEN: usize = 4;
 const NULL_REFERENCE: u8 = 0;
 const NULL_LINK_GUID: &str = "00000000-0000-0000-0000-000000000000";
@@ -121,7 +122,7 @@ pub(super) fn decode(
         return None;
     }
     let extended = match head.extended {
-        Some(offset) => Some(flag(bytes, at(offset)?)?),
+        Some(offset) => Some(located_flag(bytes, at(offset)?)?),
         None => None,
     };
     let mut cursor = at(head.len)?;
@@ -137,7 +138,7 @@ pub(super) fn decode(
                 value: View::u64_le_at(bytes, curve)?,
                 offset: u64_from_index(curve),
             },
-            flag: flag(bytes, cursor.checked_add(curve_entry::FLAG)?)?,
+            flag: located_flag(bytes, cursor.checked_add(curve_entry::FLAG)?)?,
         });
         cursor = cursor.checked_add(curve_entry::LEN)?;
     }
@@ -152,7 +153,7 @@ pub(super) fn decode(
         cursor = cursor.checked_add(MARKED_REFERENCE_LEN)?;
     }
 
-    let control = |offset: usize| flag(bytes, cursor.checked_add(offset)?);
+    let control = |offset: usize| located_flag(bytes, cursor.checked_add(offset)?);
     let flipped = control(wall::FLIPPED)?;
     let symmetric = control(wall::SYMMETRIC)?;
     let wall_controls = [
@@ -212,19 +213,6 @@ pub(super) fn decode(
         fillet_owner,
         thickness_owner,
         body_group,
-    })
-}
-
-/// The byte at `at` read as `0` or `1`.
-fn flag(bytes: &[u8], at: usize) -> Option<Located<bool>> {
-    let value = match *bytes.get(at)? {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
-    Some(Located {
-        value,
-        offset: u64_from_index(at),
     })
 }
 

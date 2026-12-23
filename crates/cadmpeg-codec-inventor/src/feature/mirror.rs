@@ -52,6 +52,28 @@ pub(crate) enum Property {
     },
 }
 
+/// Decodes a mirror operand whose body after the content header is a tail of
+/// `len` bytes. A record with another length is not this operand.
+fn parse_tail(
+    source: cadmpeg_core::decode::View<'_>,
+    version: u8,
+    len: usize,
+    definition: impl FnOnce(crate::pmdc::Cursor<'_>) -> Result<Property, CodecError>,
+) -> Result<Option<super::PmDcFeaturePropertyPayload>, CodecError> {
+    let mut cursor = crate::pmdc::Cursor::new(source);
+    let header = crate::pmdc::content_header(&mut cursor, version)?;
+    if cursor.remaining() != len {
+        return Ok(None);
+    }
+    Ok(Some(super::property(
+        version,
+        header,
+        PmDcFeaturePropertyKind::Mirror {
+            definition: definition(cursor)?,
+        },
+    )))
+}
+
 pub(super) fn parse_selection(
     _: &DecodeContext<'_>,
     source: cadmpeg_core::decode::View<'_>,
@@ -59,21 +81,12 @@ pub(super) fn parse_selection(
 ) -> Result<Option<super::PmDcFeaturePropertyPayload>, CodecError> {
     use crate::layout::pm_dc_mirror_selection_tail as layout;
 
-    let mut cursor = crate::pmdc::Cursor::new(source);
-    let header = crate::pmdc::content_header(&mut cursor, version)?;
-    if cursor.remaining() != layout::LEN {
-        return Ok(None);
-    }
-    let mut tail = cursor.into_view();
-    let control = tail.req_u32_le()?;
-    let value = tail.req_u32_le()?;
-    Ok(Some(super::property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::Mirror {
-            definition: Property::Selection { control, value },
-        },
-    )))
+    parse_tail(source, version, layout::LEN, |cursor| {
+        let mut tail = cursor.into_view();
+        let control = tail.req_u32_le()?;
+        let value = tail.req_u32_le()?;
+        Ok(Property::Selection { control, value })
+    })
 }
 
 pub(super) fn parse_options(
@@ -83,21 +96,12 @@ pub(super) fn parse_options(
 ) -> Result<Option<super::PmDcFeaturePropertyPayload>, CodecError> {
     use crate::layout::pm_dc_mirror_options_tail as layout;
 
-    let mut cursor = crate::pmdc::Cursor::new(source);
-    let header = crate::pmdc::content_header(&mut cursor, version)?;
-    if cursor.remaining() != layout::LEN {
-        return Ok(None);
-    }
-    let bytes = cursor.take_array::<{ layout::LEN }>("mirror option bytes")?;
-    Ok(Some(super::property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::Mirror {
-            definition: Property::Options {
-                bytes: bytes.into(),
-            },
-        },
-    )))
+    parse_tail(source, version, layout::LEN, |mut cursor| {
+        let bytes = cursor.take_array::<{ layout::LEN }>("mirror option bytes")?;
+        Ok(Property::Options {
+            bytes: bytes.into(),
+        })
+    })
 }
 
 const EPS_MIRROR_FRAME: f64 = 1.0e-10;
@@ -665,19 +669,29 @@ pub(crate) fn is_mirror_record(source: &PmDcPatternFeature) -> bool {
         == crate::record_identity::RecordTypeId::from_bytes(super::MIRROR_FEATURE_TYPE)
 }
 
-fn operand_references(patterns: &[PmDcPatternFeature]) -> HashSet<(&str, u32)> {
+/// Records the mirrors name through `references`, by segment token and ordinal.
+fn mirror_records<'a, I: IntoIterator<Item = PmDcReference>>(
+    patterns: &'a [PmDcPatternFeature],
+    references: impl Fn(&'a PmDcPatternFeature) -> I,
+) -> HashSet<(&'a str, u32)> {
     patterns
         .iter()
         .filter(|source| is_mirror_record(source))
         .flat_map(|source| {
-            [1, 4, 8].into_iter().filter_map(move |slot| {
-                Some((
-                    source.identity.segment_token.as_str(),
-                    source.property_slots.get(slot)?.record_ordinal()?,
-                ))
-            })
+            let token = source.identity.segment_token.as_str();
+            references(source)
+                .into_iter()
+                .filter_map(move |reference| Some((token, reference.record_ordinal()?)))
         })
         .collect()
+}
+
+fn operand_references(patterns: &[PmDcPatternFeature]) -> HashSet<(&str, u32)> {
+    mirror_records(patterns, |source| {
+        [1, 4, 8]
+            .into_iter()
+            .filter_map(move |slot| source.property_slots.get(slot).copied())
+    })
 }
 
 pub(super) fn admit_operands(
@@ -788,34 +802,12 @@ pub(super) fn admit_operands(
 
 /// Participant records of the mirrors, by segment token and ordinal.
 fn participant_references(patterns: &[PmDcPatternFeature]) -> HashSet<(&str, u32)> {
-    patterns
-        .iter()
-        .filter(|source| is_mirror_record(source))
-        .flat_map(|source| {
-            source
-                .participants
-                .references()
-                .iter()
-                .filter_map(move |reference| {
-                    Some((
-                        source.identity.segment_token.as_str(),
-                        reference.record_ordinal()?,
-                    ))
-                })
-        })
-        .collect()
+    mirror_records(patterns, |source| {
+        source.participants.references().iter().copied()
+    })
 }
 
 /// Slot-12 plane records of the mirrors, by segment token and ordinal.
 fn plane_operands(patterns: &[PmDcPatternFeature]) -> HashSet<(&str, u32)> {
-    patterns
-        .iter()
-        .filter(|source| is_mirror_record(source))
-        .filter_map(|source| {
-            Some((
-                source.identity.segment_token.as_str(),
-                source.property_slots.get(12)?.record_ordinal()?,
-            ))
-        })
-        .collect()
+    mirror_records(patterns, |source| source.property_slots.get(12).copied())
 }

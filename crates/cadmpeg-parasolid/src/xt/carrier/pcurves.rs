@@ -10,8 +10,8 @@ use super::blend::{
     blend_surface_parameters_for_fit_with_grid_and_budget,
     blend_surface_point_inner_with_index_and_budget, closest_spine_parameter_with_index_and_budget,
     decoded_surface_point_inner_with_budget, decoded_surface_point_with_geometry_and_budget,
-    spine_contact_pcurve_with_index, BlendContactSeedCache, BlendParameterGrid,
-    BoundaryInverseTarget, CircularBlendDefinition,
+    direct_or_model_surface_point, spine_contact_pcurve_with_index, BlendContactSeedCache,
+    BlendParameterGrid, BoundaryInverseTarget, CircularBlendDefinition,
 };
 use super::geometry_work::projections::Projections;
 #[cfg(any(test, feature = "test-support"))]
@@ -39,13 +39,11 @@ use cadmpeg_ir::eval::analytic_surface_parameters;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::eval::model_surface_partials_by_id;
-use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::eval::nurbs_curve_speed_bound;
 use cadmpeg_ir::eval::nurbs_surface_isocurve;
 use cadmpeg_ir::eval::nurbs_surface_parameter_within_nonnegative_tolerance_with_budget;
 use cadmpeg_ir::eval::pcurve_tangent;
 use cadmpeg_ir::eval::surface_second_partials;
-use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::{
     intersection_curves::TolerantIntersectionParameterization,
     nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis},
@@ -4414,36 +4412,9 @@ fn decoded_solved_surface_point_with_budget(
     depth: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
-    if depth >= 32 {
-        return Ok(None);
-    }
-    let evaluated =
-        match cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-            .within_work_slice(geometry_budget, |admission| {
-                cadmpeg_ir::eval::decode::surface_point_solved(admission, geometry, u, v)
-            }) {
-            Err(EvaluationFailure::NoValue) => {
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
-                    .within_work_slice(geometry_budget, |admission| {
-                        model_surface_point_by_id(admission, index, surface, u, v)
-                    })
-            }
-            direct => direct,
-        };
-    match evaluated {
-        Ok(point) => Ok(Some(point.get())),
-        Err(EvaluationFailure::NonFinite(point)) => Ok(Some(point)),
-        Err(EvaluationFailure::WorkExhausted) => Ok(None),
-        Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit),
-        Err(EvaluationFailure::NoValue) => blend_surface_point_inner_with_index_and_budget(
-            index,
-            surface,
-            u,
-            v,
-            depth + 1,
-            geometry_budget,
-        ),
-    }
+    direct_or_model_surface_point(index, surface, u, v, depth, geometry_budget, |admission| {
+        cadmpeg_ir::eval::decode::surface_point_solved(admission, geometry, u, v)
+    })
 }
 
 struct TransferredPcurveFit<'inputs, 'a> {
