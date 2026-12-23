@@ -76,6 +76,10 @@ struct Shared {
     idle_exit: Duration,
 }
 
+/// The number of the next call that spawns helpers.
+#[cfg(not(target_arch = "wasm32"))]
+static NEXT_CALL: AtomicU64 = AtomicU64::new(0);
+
 #[cfg(not(target_arch = "wasm32"))]
 thread_local! {
     /// The calls whose work has a frame on this thread's stack, with the
@@ -275,7 +279,6 @@ impl WorkerPool {
             return caller();
         };
         let active = ActiveGuard(&self.shared);
-        static NEXT_CALL: AtomicU64 = AtomicU64::new(0);
         let call = NEXT_CALL.fetch_add(1, Ordering::Relaxed);
         let mut calls = ACTIVE_CALLS.with_borrow(Clone::clone);
         calls.push(call);
