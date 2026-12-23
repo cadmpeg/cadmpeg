@@ -632,6 +632,8 @@ fn a_removed_carrier_without_an_occurrence_is_reported() {
         codes(&losses),
         [F3dLossCode::RemovedOccurrenceNative.kind()]
     );
+    assert!(losses[0].message.starts_with("0 Remove record(s)"));
+    assert!(losses[0].message.contains("and 1 Remove record(s) name"));
     assert_eq!(suppressed(&occurrences), vec![None]);
 }
 
@@ -644,6 +646,8 @@ fn an_unread_remove_is_reported_and_removes_nothing() {
         codes(&losses),
         [F3dLossCode::RemovedOccurrenceNative.kind()]
     );
+    assert!(losses[0].message.starts_with("1 Remove record(s)"));
+    assert!(losses[0].message.contains("and 0 Remove record(s) name"));
     assert_eq!(suppressed(&occurrences), vec![None]);
     let losses = apply(
         &mut occurrences,

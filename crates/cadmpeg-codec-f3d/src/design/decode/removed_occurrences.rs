@@ -319,10 +319,11 @@ pub(crate) fn apply_removals(
             removed.len()
         )));
     }
-    let native = removals.unread + (applied.len() - bound.len());
-    if native != 0 {
+    let unread = removals.unread;
+    let unplaced = applied.len() - bound.len();
+    if unread + unplaced != 0 {
         losses.push(F3dLossCode::RemovedOccurrenceNative.note(format!(
-            "{native} Remove record(s) do not have the specified form or name no neutral occurrence; an occurrence that such a Remove takes out of the design is stated as present."
+            "{unread} Remove record(s) do not have the specified form, and {unplaced} Remove record(s) name an occurrence that the decoder does not place; the content that such a Remove takes out of the design is not stated as suppressed."
         )));
     }
     losses
