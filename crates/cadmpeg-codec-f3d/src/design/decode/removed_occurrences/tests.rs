@@ -958,6 +958,35 @@ fn a_removed_carrier_leaves_every_placement_of_its_containing_component() {
 }
 
 #[test]
+fn a_remove_counts_only_the_occurrences_that_no_other_operation_suppresses() {
+    let carriers = [carrier(10), carrier(20), carrier(21)];
+    let mut occurrences = vec![
+        occurrence("first", &carriers[1]),
+        occurrence("inside_first", &carriers[0]),
+        occurrence("second", &carriers[2]),
+        occurrence("inside_second", &carriers[0]),
+    ];
+    let parents = parents(&[("inside_first", "first"), ("inside_second", "second")]);
+    occurrences[1].suppressed = Some(true);
+    occurrences[2].suppressed = Some(true);
+    let losses = apply(&mut occurrences, &parents, &carriers, removes(&[10]));
+    assert_eq!(
+        codes(&losses),
+        [F3dLossCode::RemovedOccurrenceSuppressed.kind()]
+    );
+    for text in [
+        " 1 occurrence record(s) of it are stated",
+        " Another operation states 1 further occurrence record(s) of it as suppressed.",
+    ] {
+        assert!(losses[0].message.contains(text), "{}", losses[0].message);
+    }
+    assert_eq!(
+        suppressed(&occurrences),
+        vec![None, Some(true), Some(true), Some(true)]
+    );
+}
+
+#[test]
 fn an_occurrence_inside_a_removed_one_keeps_its_own_state() {
     let carriers = [carrier(10), carrier(20)];
     let mut occurrences = vec![

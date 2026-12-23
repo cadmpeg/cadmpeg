@@ -90,6 +90,43 @@ fn a_remove_suppresses_the_decoded_occurrence_of_its_carrier() {
 }
 
 #[test]
+fn a_remove_and_an_unplaced_mirror_copy_each_suppress_their_own_occurrence() {
+    const REMOVED: &str = "bf54234d-95ec-4b76-8f86-be89bc2e0567";
+    const UNPLACED_COPY: &str = "601f1223-9b43-49dc-88d8-05099dbf5b20";
+    let decoded = super::decode(
+        include_bytes!("../../../../corpus/f3d/mirror_component_with_removed_child.f3d").to_vec(),
+    );
+    let occurrences = &decoded.ir().model.occurrences;
+    let mut out = occurrences
+        .iter()
+        .filter(|occurrence| occurrence.suppressed == Some(true))
+        .filter_map(|occurrence| occurrence.id.as_str().rsplit('#').next())
+        .collect::<Vec<_>>();
+    out.sort_unstable();
+    assert_eq!(out, [UNPLACED_COPY, REMOVED]);
+    assert_eq!(occurrences.len() - out.len(), 5);
+    let messages = |code: F3dLossCode| {
+        decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == code.kind())
+            .map(|loss| loss.message.as_str())
+            .collect::<Vec<_>>()
+    };
+    let removes = messages(F3dLossCode::RemovedOccurrenceSuppressed);
+    let [remove] = removes[..] else {
+        panic!("one Remove: {removes:?}")
+    };
+    assert!(remove.contains(" 1 occurrence record(s) of it are stated"));
+    assert!(!remove.contains("Another operation"));
+    assert_eq!(
+        messages(F3dLossCode::FeatureDerivedInstanceUnplacedSuppressed).len(),
+        1
+    );
+}
+
+#[test]
 fn a_suppressed_remove_leaves_every_occurrence() {
     let decoded = super::decode(archive(MODULE, SUPPRESSED, MODERN, &[], &[]));
     assert!(suppressed(decoded.ir()).is_empty());

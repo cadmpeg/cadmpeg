@@ -120,6 +120,7 @@ enum Reason {
     Suppressed {
         path_assumed: bool,
         timeline_assumed: bool,
+        stated_before: bool,
     },
     Unread,
     Moved,
@@ -655,12 +656,16 @@ pub(crate) fn apply_removals(
             );
             continue;
         }
-        let path_assumed = positions
+        let own = positions
+            .iter()
+            .filter(|position| occurrences[**position].suppressed != Some(true))
+            .collect::<Vec<_>>();
+        let path_assumed = own
             .iter()
             .filter(|position| {
                 remove.path_unread
                     && parents_of
-                        .get(&occurrences[**position].id)
+                        .get(&occurrences[***position].id)
                         .is_some_and(|parent| !roots.contains_key(parent))
             })
             .count();
@@ -671,6 +676,12 @@ pub(crate) fn apply_removals(
                 " {path_assumed} of them stand in a component of a stream that can store an occurrence path for the Remove; the Remove is read as acting on every placement of that component (open item DR-4344)."
             )
         };
+        let stated_before = positions.len() - own.len();
+        if stated_before != 0 {
+            assumption.push_str(&format!(
+                " Another operation states {stated_before} further occurrence record(s) of it as suppressed."
+            ));
+        }
         if remove.timeline_unread {
             assumption.push_str(" A timeline of the stream is not decoded; the Remove is read as an item that it lists.");
         }
@@ -678,11 +689,12 @@ pub(crate) fn apply_removals(
             F3dLossCode::RemovedOccurrenceSuppressed,
             format_args!(
                 "the Remove takes the occurrence of the placement carrier {target} out of the design; {} occurrence record(s) of it are stated as suppressed, and no neutral operation states the Remove.{assumption}",
-                positions.len()
+                own.len()
             ),
         ), Reason::Suppressed {
             path_assumed: path_assumed != 0,
             timeline_assumed: remove.timeline_unread,
+            stated_before: stated_before != 0,
         });
     }
     for position in placed.iter().flat_map(|(_, positions)| positions) {
