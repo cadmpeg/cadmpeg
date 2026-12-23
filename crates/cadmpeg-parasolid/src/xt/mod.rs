@@ -169,6 +169,10 @@ pub struct XtDecode {
         cadmpeg_ir::ids::EdgeId,
         Option<cadmpeg_ir::scalar::PositiveLength>,
     >,
+    /// The curves that copy an intersection chart onto a trim that leaves its
+    /// knot domain.
+    pub bounded_charts:
+        std::collections::BTreeMap<cadmpeg_ir::ids::CurveId, emitted::project::BoundedChart>,
     /// The rail orders in which pcurve completion stated its lanes on
     /// blends, which the host passes to
     /// [`carrier::blend::state_blend_supports_in_rail_order`].
