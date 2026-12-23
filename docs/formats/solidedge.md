@@ -2020,12 +2020,16 @@ other cases the target stays unread.
 ### 12.3 Body records of CLSID_JMPartOwner
 
 A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `N` at
-offset 33 and, from offset `E`, `N` entries of 16 bytes. For `N` greater than
-0, `E` is `60 + floor((N - 1) / 8)`. Each entry holds a feature object
-identifier, the bytes `2c 04 02 01`, the owner object identifier, and the
-feature object identifier again. The `u32` body record count `c` is at offset
-`E + 16N + 399`, and the first body record starts at offset `E + 16N + 403`.
-The records follow one another; the `u32` value 15 follows the last record.
+offset 33. For `N` greater than 0, `E` is `60 + floor((N - 1) / 8)`.
+
+From offset `E`, `N` blocks of 16 bytes follow. Each of the first `N - 1`
+blocks is an entry: a feature object identifier, four bytes, the owner object
+identifier, and the feature object identifier again. The four bytes
+are `2c 04 04 01` for a `CLSID_JMGroup` object and `2c 04 02 01` for another
+object. The last block is the GUID `{92DD9660-37B4-11CE-AB4F-08003601C6EB}`. The
+`u32` body record count `c` is at offset `E + 16N + 399`, and the first body
+record starts at offset `E + 16N + 403`. The records follow one another; the
+`u32` value 15 follows the last record.
 
 A record whose byte 3 is `0x84` starts with this header. All integers are
 little-endian.

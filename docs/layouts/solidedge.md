@@ -2863,9 +2863,9 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `feature_object` | `u32` | little | spec | Each entry holds a feature object |
-| 4 | 4 | `marker` | `bytes[4]` | little | spec | the bytes `2c 04 02 01` |
-| 8 | 4 | `owner_object` | `u32` | little | spec | the owner object identifier |
+| 0 | 4 | `feature_object` | `u32` | little | spec | is an entry: a feature object identifier |
+| 4 | 4 | `marker` | `bytes[4]` | little | spec | are `2c 04 04 01` for a `CLSID_JMGroup` object |
+| 8 | 4 | `owner_object` | `u32` | little | spec | four bytes, the owner object |
 | 12 | 4 | `feature_object_repeat` | `u32` | little | spec | feature object identifier again |
 
 ## `part_owner_body_count`

@@ -6878,7 +6878,7 @@ name = "part_owner_body_entry"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/body_records.rs"
 section = "12.3"
-anchor = "from offset `E`, `N` entries of 16 bytes"
+anchor = "From offset `E`, `N` blocks of 16 bytes follow"
 size = 16
 
 [[record.field]]
@@ -6886,21 +6886,21 @@ name = "feature_object"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "Each entry holds a feature object"
+anchor = "is an entry: a feature object identifier"
 
 [[record.field]]
 name = "marker"
 offset = 4
 type = "bytes[4]"
 source = "spec"
-anchor = "the bytes `2c 04 02 01`"
+anchor = "are `2c 04 04 01` for a `CLSID_JMGroup` object"
 
 [[record.field]]
 name = "owner_object"
 offset = 8
 type = "u32"
 source = "spec"
-anchor = "the owner object identifier"
+anchor = "four bytes, the owner object"
 
 [[record.field]]
 name = "feature_object_repeat"
