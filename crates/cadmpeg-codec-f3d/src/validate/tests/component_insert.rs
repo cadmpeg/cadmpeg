@@ -334,3 +334,98 @@ fn partial_insert_validation_checks_its_matrix_location_and_relation_carrier() {
         );
     }
 }
+
+#[test]
+fn validation_reads_the_typed_insert_transform_at_its_fixed_offset() {
+    use crate::records::{
+        decal::DesignRecordHeader,
+        feature::{
+            assembly_features::{DesignComponentInsertConstruction, DesignComponentInsertMatrix},
+            scope::DesignParameterScope,
+        },
+        identity::Located,
+        sketch_placement::SketchPlacementMatrix,
+    };
+
+    let stream = "f3d:Design/BulkStream.dat";
+    let scope_id = format!("{stream}:design-parameter-scope#100");
+    let transform = crate::layout::component_insert_typed_matrix_scope_584_prefix::TRANSFORM;
+    // The 584-byte typed frame stores its transform at offset 86, whether
+    // the reference count stands at +293, after the 290-byte typed prefix, or
+    // at +297.
+    for reference_count_at in [393_u64, 397] {
+        let mut scope = DesignParameterScope::empty(
+            &scope_id,
+            crate::records::feature::scope::DesignFeatureKind::ComponentInsert,
+            169,
+        );
+        scope
+            .try_edit(|draft| {
+                draft.byte_offset = 100;
+                draft.class_tag = "451".to_owned().try_into().unwrap();
+                draft.frame_length = 584;
+                draft.reference_count_offset = reference_count_at;
+                draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
+                    vec![167],
+                    vec![reference_count_at + 5],
+                    "reference_members",
+                )
+                .unwrap();
+                draft.kind_offset = reference_count_at + 23;
+                draft.paired_class_tag = "260".to_owned().try_into().unwrap();
+                draft.paired_byte_offset = 684;
+                draft.feature_ordinal = std::num::NonZeroU32::MIN;
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        if let crate::records::feature::scope::DesignScopePayloadMut::ComponentInsert(slot) =
+            scope.payload_mut()
+        {
+            slot.construction = Some(DesignComponentInsertConstruction {
+                relation_record_index: 167,
+                carrier_record_index: 166,
+                occurrence_identity: Some(17),
+                neutron_role: "cccccccc-dddd-eeee-ffff-000000000000".into(),
+                neutron_role_offset: 10,
+                occurrence_key: None,
+                placement: Some(DesignComponentInsertMatrix {
+                    scope: Located {
+                        value: SketchPlacementMatrix::IDENTITY,
+                        offset: 100 + cadmpeg_core::decode::u64_from_index(transform),
+                    },
+                    carrier_offset: None,
+                }),
+            });
+        }
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        {
+            let mut native = f3d_native_mut(&mut ir);
+            native.design_record_headers.extend([
+                DesignRecordHeader {
+                    id: format!("{stream}:design-record-header#167"),
+                    record_index: 167,
+                    class_tag: "310".to_owned().try_into().unwrap(),
+                    byte_offset: 80,
+                },
+                DesignRecordHeader {
+                    id: format!("{stream}:design-record-header#169"),
+                    record_index: 169,
+                    class_tag: "451".to_owned().try_into().unwrap(),
+                    byte_offset: 100,
+                },
+            ]);
+            native.design_parameter_scopes.push(scope);
+        }
+        let findings = crate::test_support::with_decode_context(|ctx| {
+            crate::validate::validate_native(ctx, &ir).unwrap()
+        });
+        assert!(
+            !findings.iter().any(|finding| {
+                finding.entity.as_deref() == Some(scope_id.as_str())
+                    && finding.message
+                        == "Fusion Design parameter scope has an invalid paired frame"
+            }),
+            "reference count at {reference_count_at}"
+        );
+    }
+}

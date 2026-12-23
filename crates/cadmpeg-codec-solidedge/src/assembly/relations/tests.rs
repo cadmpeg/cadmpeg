@@ -454,8 +454,8 @@ fn decode_document(bytes: Vec<u8>) -> DecodeResult {
 }
 
 #[test]
-fn a_state_word_other_than_2_or_4_states_no_ground_check() {
-    // §9.6: only the state words 2 and 4 say whether a ground relation exists.
+fn an_unknown_state_word_states_no_ground_check() {
+    // §9.6: only the state words 1, 2 and 4 say whether a ground relation exists.
     let mut odd = occurrences();
     odd[0].state = 6;
     odd[1].state = 0;

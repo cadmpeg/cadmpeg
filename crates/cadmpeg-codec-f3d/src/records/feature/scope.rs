@@ -2567,13 +2567,13 @@ pub(crate) struct DesignWorkPlaneReference {
     pub(crate) work_plane_reference_offset: u64,
 }
 
-/// Explicit 16-f64 frame carried by a `JointOrigin` or
-/// `CoordinateSystem` scope.
+/// Solved frame of a `JointOrigin` or `CoordinateSystem` scope.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct DesignJointOriginTransform {
     /// Exact row-major local-to-model frame.
     pub(crate) joint_origin_transform: SketchPlacementMatrix,
-    /// Byte offset of the explicit 16-f64 matrix.
+    /// Byte offset of the explicit 16-f64 matrix, or of the identity marker of
+    /// a carrier without a matrix.
     pub(crate) joint_origin_transform_offset: u64,
     /// Construction record referenced by the frame, when present.
     #[serde(flatten)]

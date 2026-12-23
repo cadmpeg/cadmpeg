@@ -21,6 +21,7 @@ fn code_strings_are_pinned() {
             "geometry.completion-budget-exhausted",
             "geometry.pcurve-completion-unresolved",
             "topology.not-transferred",
+            "topology.faces-not-emitted",
             "topology.fin-pcurve-incidence-assumed",
             "topology.fin-pcurve-rejected",
             "topology.edge-interval-reanchored",

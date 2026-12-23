@@ -4,6 +4,7 @@
 //! and no operands.
 
 pub(crate) mod part_copy;
+pub(crate) mod part_groups;
 mod unlisted;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,8 +23,10 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::loss::LossNote;
 
+use crate::construction_features::{EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
 use crate::layout::{
     folder_object, function_object, group_feature_object, navigator_prefix, part_owner_bodies,
 };
@@ -138,7 +141,8 @@ struct Entries {
 pub(crate) struct SectionList {
     last: u32,
     objects: Vec<u32>,
-    /// The section objects that are not items of the feature list.
+    /// The section objects that are not items of the feature list. In a
+    /// predecessor chain, the objects that a listed mirror group stands for.
     apart: Vec<u32>,
     /// The number of entries of the flat-pattern section.
     flat: usize,
@@ -155,6 +159,9 @@ pub(crate) enum Kind {
     /// A part function and its function name; `None` where the stored block
     /// does not read.
     Function(Option<String>),
+    /// A construction object and its function name; `None` where the object
+    /// does not hold exactly one.
+    Construction(Option<String>),
     /// A mirror copy or pattern.
     Group,
     /// A feature-tree folder and its member object identifiers; `None` where
@@ -201,16 +208,20 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
         return Navigator::Unread;
     }
     if let Ok(order) = chain_order(cluster, types) {
-        if let Some(listed) = listed(cluster, types, &order) {
+        let groups = part_groups::placed(cluster, types, &order);
+        if let Some(listed) = listed_chain(cluster, types, &order, &groups) {
             let last = match owner_last_feature(cluster, types) {
-                Some(0) => order.last().copied().unwrap_or(0),
-                Some(last) => last,
+                Some(0) => groups.last_feature(order.last().copied().unwrap_or(0)),
+                Some(last) => groups.last_feature(last),
                 None => 0,
             };
             return Navigator::Features {
                 last,
                 listed,
-                sections: SectionList::default(),
+                sections: SectionList {
+                    apart: groups.replaced(cluster, types),
+                    ..SectionList::default()
+                },
                 opaque_tail: false,
             };
         }
@@ -247,6 +258,34 @@ fn owner_last_feature(cluster: &Cluster<'_>, types: &TypeTable) -> Option<u32> {
         });
     let last = stated.next()?;
     stated.next().is_none().then_some(last)
+}
+
+/// The features of a predecessor chain: a folder entry for each pattern group
+/// of `groups` immediately before its first member, and each mirror group in
+/// place of the parts that it created (§4.2).
+fn listed_chain(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    order: &[u32],
+    groups: &part_groups::Placed,
+) -> Option<Vec<Listed>> {
+    let heads: BTreeMap<u32, (u32, &Vec<u32>)> = groups
+        .folders
+        .iter()
+        .filter_map(|(&group, members)| Some((*members.first()?, (group, members))))
+        .collect();
+    let mut chain = Vec::new();
+    for entry in listed(cluster, types, &groups.replace_copies(order))? {
+        if let Some(&(group, members)) = heads.get(&entry.object) {
+            chain.push(Listed {
+                object: group,
+                kind: Kind::Folder(Some(members.clone())),
+                suppressed: None,
+            });
+        }
+        chain.push(entry);
+    }
+    Some(chain)
 }
 
 fn chain_order(cluster: &Cluster<'_>, types: &TypeTable) -> Result<Vec<u32>, &'static str> {
@@ -313,10 +352,10 @@ fn follow_constructions(
     }
 }
 
-/// The predecessor of a construction object: the slot after its only counted
-/// `JM` function name (§4.2).
-fn construction_predecessor(bytes: &[u8]) -> Option<u32> {
-    let mut ends = bytes
+/// The counted `JM` function names of `bytes`, each without its zero byte and
+/// with the offset after it (§4.2).
+fn counted_names(bytes: &[u8]) -> impl Iterator<Item = (&[u8], usize)> {
+    bytes
         .windows(2)
         .enumerate()
         .filter(|(_, window)| *window == b"JM")
@@ -324,12 +363,25 @@ fn construction_predecessor(bytes: &[u8]) -> Option<u32> {
             let count = View::u32_le_at(bytes, start.checked_sub(4)?)?;
             let end = start.checked_add(usize::try_from(count).ok()?)?;
             let (terminator, name) = bytes.get(start..end)?.split_last()?;
-            (*terminator == 0 && name.iter().all(u8::is_ascii_alphanumeric)).then_some(end)
-        });
-    let end = ends.next()?;
-    if ends.next().is_some() {
+            (*terminator == 0 && name.iter().all(u8::is_ascii_alphanumeric)).then_some((name, end))
+        })
+}
+
+/// The function name of a construction object and the offset after it,
+/// including the zero byte: its only counted `JM` name (§4.2).
+pub(crate) fn construction_function(bytes: &[u8]) -> Option<(String, usize)> {
+    let mut names = counted_names(bytes);
+    let (name, end) = names.next()?;
+    if names.next().is_some() {
         return None;
     }
+    Some((String::from_utf8(name.to_vec()).ok()?, end))
+}
+
+/// The predecessor of a construction object: the slot after its function name
+/// (§4.2).
+fn construction_predecessor(bytes: &[u8]) -> Option<u32> {
+    let (_, end) = construction_function(bytes)?;
     View::u32_le_at(
         bytes,
         end.checked_add(crate::layout::feature_predecessor::PREVIOUS)?,
@@ -342,14 +394,46 @@ fn chain_assumption(cluster: &Cluster<'_>, types: &TypeTable, listed: &[Listed])
         "feature order uses the predecessor chain and unique mirror or pattern carriers".to_owned();
     if listed
         .iter()
-        .any(|entry| matches!(&entry.kind, Kind::Other(class) if class == CONSTRUCTION_CLASS))
+        .any(|entry| matches!(entry.kind, Kind::Construction(_)))
     {
         text.push_str(
             "; the chain passes through construction objects, whose predecessor is read after \
              their function name; one with no readable predecessor starts the chain",
         );
     }
-    let placed: BTreeSet<u32> = listed.iter().map(|entry| entry.object).collect();
+    let grouped = listed
+        .iter()
+        .filter(|entry| matches!(entry.kind, Kind::Folder(_)))
+        .count();
+    if grouped > 0 {
+        let note = format!(
+            "; {grouped} pattern group(s) with no carrier list parts of the chain and are stated \
+             as folders over those parts, which keep their own operands"
+        );
+        text.push_str(&note);
+    }
+    let mut placed: BTreeSet<u32> = listed.iter().map(|entry| entry.object).collect();
+    let mirrors: Vec<Object<'_>> = listed
+        .iter()
+        .filter(|entry| entry.kind == Kind::Group)
+        .filter_map(|entry| cluster.object(entry.object))
+        .filter(|group| {
+            group_carrier(cluster, types, group).is_none()
+                && part_groups::mirror_group(group.bytes).is_some()
+        })
+        .collect();
+    if !mirrors.is_empty() {
+        let note = format!(
+            "; {} mirror group(s) with no carrier stand in place of the parts that they created",
+            mirrors.len()
+        );
+        text.push_str(&note);
+    }
+    placed.extend(
+        mirrors
+            .iter()
+            .filter_map(|group| part_groups::result_group(cluster, types, group)),
+    );
     let unplaced = cluster
         .objects()
         .filter(|object| {
@@ -723,6 +807,9 @@ fn listed(cluster: &Cluster<'_>, types: &TypeTable, entries: &[u32]) -> Option<V
         };
         let kind = match class {
             PART_CLASS => Kind::Function(function_name(&object)),
+            CONSTRUCTION_CLASS => {
+                Kind::Construction(construction_function(object.bytes).map(|(name, _)| name))
+            }
             GROUP_CLASS => Kind::Group,
             FOLDER_CLASS => Kind::Folder(folder_members(&object)),
             other => Kind::Other(other.to_owned()),
@@ -845,7 +932,13 @@ fn operation(kind: &Kind) -> Option<(FeatureOperation, Option<String>)> {
         Kind::Other(class) if class == "CLSID_JProfile" => Some(OperationFamily::Sketch),
         Kind::Function(Some(function)) => function_family(function),
         Kind::Other(class) if class == "ReferencePlaneObject" => Some(OperationFamily::Datum),
-        Kind::Function(None) | Kind::Other(_) => None,
+        Kind::Construction(Some(function)) if function == EXTRUDE_FUNCTION => {
+            Some(OperationFamily::Extrude)
+        }
+        Kind::Construction(Some(function)) if function == INTERSECTION_FUNCTION => {
+            Some(OperationFamily::Curve)
+        }
+        Kind::Function(None) | Kind::Construction(_) | Kind::Other(_) => None,
         Kind::Folder(_) | Kind::Unreadable => return None,
     };
     if let Some(family) = family {
@@ -854,6 +947,7 @@ fn operation(kind: &Kind) -> Option<(FeatureOperation, Option<String>)> {
     let name = match kind {
         Kind::Function(Some(function)) => function.as_str(),
         Kind::Function(None) => PART_CLASS,
+        Kind::Construction(_) => CONSTRUCTION_CLASS,
         Kind::Other(class) => class.as_str(),
         Kind::Group | Kind::Folder(_) | Kind::Unreadable => return None,
     };
@@ -1174,7 +1268,25 @@ pub(crate) fn state_current_bodies(ir: &mut CadIr) {
         return;
     };
     let bodies = root.bodies.clone();
+    let embedded = ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|definition| matches!(definition.storage, Storage::Embedded))
+        .flat_map(|definition| &definition.bodies);
+    let unproduced: Vec<_> = root
+        .instance_bodies
+        .iter()
+        .flat_map(|instance| &instance.bodies)
+        .chain(embedded)
+        .cloned()
+        .collect();
     for scope in &mut ir.design.scopes {
+        // No listed feature of the assembly produces the body of an embedded
+        // document.
+        if scope.definition == root.id {
+            scope.unproduced.extend(unproduced.iter().cloned());
+        }
         for current in &mut scope.current {
             current.bodies.clone_from(&bodies);
         }

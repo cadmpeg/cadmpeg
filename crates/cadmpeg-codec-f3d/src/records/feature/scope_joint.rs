@@ -12,6 +12,8 @@ use cadmpeg_ir::transform::Transform;
 
 use super::assembly::{DesignAssemblyLimitKind, DesignJointFrameSense};
 
+const CONSTRUCTION_RECORD_PREFIX: &str = "construction-record#";
+
 /// One joint of an assembly scope.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ScopeJoint {
@@ -25,6 +27,15 @@ pub(crate) struct ScopeJoint {
     /// Whether no joint feature binds the scope, because the first joint of
     /// the scope was omitted.
     pub(crate) refused: bool,
+}
+
+impl ScopeJoint {
+    /// Whether a connector keeps its native operand.
+    pub(crate) fn has_native_connector(&self) -> bool {
+        self.connectors
+            .iter()
+            .any(|connector| connector.operand.is_native_connector())
+    }
 }
 
 /// The motion of a joint: its angle in radians and its offset in
@@ -120,6 +131,29 @@ impl Operand {
             object,
             subelements,
         }
+    }
+
+    /// The operand of a connector that names no occurrence: its scope and its
+    /// construction record.
+    pub(crate) fn native_connector(scope: String, construction_record_index: u32) -> Self {
+        Self::external(
+            None,
+            scope,
+            vec![format!(
+                "{CONSTRUCTION_RECORD_PREFIX}{construction_record_index}"
+            )],
+        )
+    }
+
+    /// Whether [`Self::native_connector`] made this operand.
+    pub(crate) fn is_native_connector(&self) -> bool {
+        matches!(
+            self.container,
+            OperandContainer::External { document: None }
+        ) && matches!(
+            self.subelements.as_slice(),
+            [record] if record.starts_with(CONSTRUCTION_RECORD_PREFIX)
+        )
     }
 
     pub(crate) fn external(

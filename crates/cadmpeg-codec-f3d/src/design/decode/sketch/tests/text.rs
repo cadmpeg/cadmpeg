@@ -336,6 +336,17 @@ fn indexed_sketch_fixture() -> (
         ] {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
+        bytes.extend_from_slice(&[0, 0]);
+        bytes.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0]);
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.push(1);
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        bytes.push(1);
+        bytes.extend_from_slice(&[0; 12]);
+        bytes.extend_from_slice(&1.0f32.to_le_bytes());
+        bytes.extend_from_slice(&1.0f32.to_le_bytes());
+        bytes.push(0);
+        bytes.extend_from_slice(&0u32.to_le_bytes());
         owner_reference(&mut bytes);
         bytes
     };
@@ -438,6 +449,12 @@ fn indexed_sketch_fixture() -> (
                 crate::design::decode::sketch::SKETCH_POINT_COMPANION_TYPE.1,
                 crate::design::decode::sketch::SKETCH_POINT_COMPANION_TYPE.2,
                 vec![COMPANION],
+            ),
+            design_type(
+                crate::design::decode::sketch::SKETCH_CURVE_BASE_TYPE.0,
+                9,
+                crate::design::decode::sketch::SKETCH_CURVE_BASE_TYPE.1,
+                Vec::new(),
             ),
         ],
         records: vec![
@@ -582,62 +599,88 @@ fn sketch_records_use_the_primary_index_live_copy() {
 }
 
 #[test]
-fn every_two_opaque_byte_planar_tail_charges_its_marker_reading() {
+fn base_members_read_construction_across_versions_and_charge_value_two() {
     use crate::loss::F3dLossCode;
 
-    let (bytes, meta, _, live_curve_at, _, _) = indexed_sketch_fixture();
-    let mut losses = Vec::new();
-    decode_sketch_curve_identities_from_stream(
-        &bytes,
-        &meta,
-        "Design/BulkStream.dat",
-        &mut losses,
-        &mut Vec::new(),
-    )
-    .expect("indexed sketch curves");
-    assert!(losses.is_empty());
-
+    let (base_bytes, base_meta, _, live_curve_at, _, _) = indexed_sketch_fixture();
     let tail_at = live_curve_at + 133 + 96;
-    for marker in [0, 1] {
-        let mut tail = Vec::new();
-        for reference in [10u32, 11] {
+    let tail_end = tail_at + 2 + 12 + 4 + 22 + 4;
+    let base_row = base_meta
+        .types
+        .iter()
+        .position(|row| {
+            row.type_guid.as_str() == crate::design::decode::sketch::SKETCH_CURVE_BASE_TYPE.0
+        })
+        .expect("base type row");
+
+    for version in [7u32, 8, 9] {
+        for (value, expected, charged) in [(0u32, false, false), (1, true, false), (2, false, true)]
+        {
+            let mut tail = vec![1, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            tail.extend_from_slice(&[1, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            match version {
+                7 => tail.extend_from_slice(&[u8::try_from(value).unwrap(), 1, 0, 0, 1, 1, 0, 1]),
+                8 => {
+                    tail.extend_from_slice(&[1, 0, 0, 1, 1, 0]);
+                    tail.extend_from_slice(&value.to_le_bytes());
+                    tail.push(1);
+                }
+                9 => {
+                    tail.extend_from_slice(&[1, 0, 0, 1, 1, 0, 0]);
+                    tail.extend_from_slice(&value.to_le_bytes());
+                    tail.push(1);
+                }
+                other => panic!("unexpected base version {other}"),
+            }
+            tail.extend_from_slice(&0u32.to_le_bytes());
             tail.push(1);
-            tail.extend_from_slice(&reference.to_le_bytes());
-            tail.extend_from_slice(&[0; 6]);
-        }
-        tail.extend_from_slice(&[0, 0, 0, 7, 8, marker]);
-        tail.extend_from_slice(&1u32.to_le_bytes());
-        tail.push(1);
-        let mut short = bytes.clone();
-        short.splice(tail_at..tail_at, tail.iter().copied());
-        let mut short_meta = meta.clone();
-        for record in &mut short_meta.records {
-            if record.bulk_offset > u64_from_index(tail_at) {
-                record.bulk_offset += u64_from_index(tail.len());
+            tail.extend_from_slice(&[0; 12]);
+            tail.extend_from_slice(&1.0f32.to_le_bytes());
+            tail.extend_from_slice(&1.0f32.to_le_bytes());
+            tail.push(0);
+            tail.extend_from_slice(&0u32.to_le_bytes());
+
+            let old_len = u64_from_index(tail_end - tail_at);
+            let new_len = u64_from_index(tail.len());
+            let mut bytes = base_bytes.clone();
+            bytes.splice(tail_at..tail_end, tail);
+            let mut meta = base_meta.clone();
+            meta.types[base_row].version = version;
+            for record in &mut meta.records {
+                if record.bulk_offset > u64_from_index(tail_at) {
+                    record.bulk_offset = record.bulk_offset + new_len - old_len;
+                }
+            }
+            let mut losses = Vec::new();
+            let curves = decode_sketch_curve_identities_from_stream(
+                &bytes,
+                &meta,
+                "Design/BulkStream.dat",
+                &mut losses,
+                &mut Vec::new(),
+            )
+            .expect("indexed sketch curves with base members");
+            assert_eq!(curves[0].tail_marker, None, "v{version} value {value}");
+            assert_eq!(
+                curves[0].construction,
+                Some(expected),
+                "v{version} value {value}"
+            );
+            let codes = losses
+                .iter()
+                .map(|loss| loss.code.clone())
+                .collect::<Vec<_>>();
+            if charged {
+                assert_eq!(
+                    codes,
+                    [F3dLossCode::SketchCurveTailConstructionAssumed.kind()],
+                    "v{version} value {value}"
+                );
+                assert!(losses[0].message.contains("construction value 2"));
+            } else {
+                assert!(codes.is_empty(), "v{version} value {value}: {losses:?}");
             }
         }
-        let mut losses = Vec::new();
-        let curves = decode_sketch_curve_identities_from_stream(
-            &short,
-            &short_meta,
-            "Design/BulkStream.dat",
-            &mut losses,
-            &mut Vec::new(),
-        )
-        .expect("indexed sketch curves with a short tail");
-        assert_eq!(curves[0].tail_marker, Some(marker));
-        let codes = losses
-            .iter()
-            .map(|loss| loss.code.clone())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            codes,
-            [F3dLossCode::SketchCurveTailMarkerAssumed.kind()],
-            "marker {marker}"
-        );
-        assert!(losses.iter().all(|loss| loss
-            .message
-            .starts_with("1 planar sketch curve(s) in Design/BulkStream.dat")));
     }
 }
 
@@ -645,6 +688,7 @@ fn every_two_opaque_byte_planar_tail_charges_its_marker_reading() {
 fn a_planar_tail_that_marks_a_fixed_line_reads_the_fixed_state() {
     let (bytes, meta, _, live_curve_at, _, _) = indexed_sketch_fixture();
     let tail_at = live_curve_at + 133 + 96;
+    let tail_end = tail_at + 2 + 12 + 4 + 22 + 4;
     for fixed in [0, 1] {
         let mut tail = Vec::new();
         for reference in [10u32, 11] {
@@ -652,15 +696,23 @@ fn a_planar_tail_that_marks_a_fixed_line_reads_the_fixed_state() {
             tail.extend_from_slice(&reference.to_le_bytes());
             tail.extend_from_slice(&[0; 6]);
         }
-        tail.extend_from_slice(&[0, 0, fixed, 7, 8, 9, 0]);
-        tail.extend_from_slice(&1u32.to_le_bytes());
+        tail.extend_from_slice(&[0, 0, fixed, 1, 0, 0, 0]);
+        tail.extend_from_slice(&0u32.to_le_bytes());
+        tail.push(1);
+        tail.extend_from_slice(&0u32.to_le_bytes());
+        tail.push(1);
+        tail.extend_from_slice(&[0; 12]);
+        tail.extend_from_slice(&1.0f32.to_le_bytes());
+        tail.extend_from_slice(&1.0f32.to_le_bytes());
         tail.push(0);
+        tail.extend_from_slice(&0u32.to_le_bytes());
+        let delta = tail.len() - (tail_end - tail_at);
         let mut line = bytes.clone();
-        line.splice(tail_at..tail_at, tail.iter().copied());
+        line.splice(tail_at..tail_end, tail);
         let mut line_meta = meta.clone();
         for record in &mut line_meta.records {
             if record.bulk_offset > u64_from_index(tail_at) {
-                record.bulk_offset += u64_from_index(tail.len());
+                record.bulk_offset += u64_from_index(delta);
             }
         }
         let mut losses = Vec::new();
@@ -672,7 +724,7 @@ fn a_planar_tail_that_marks_a_fixed_line_reads_the_fixed_state() {
             &mut Vec::new(),
         )
         .expect("indexed sketch curves with a two-reference tail");
-        assert_eq!(curves[0].tail_marker, Some(0), "fixed byte {fixed}");
+        assert_eq!(curves[0].tail_marker, None, "fixed byte {fixed}");
         assert_eq!(curves[0].construction, Some(false), "fixed byte {fixed}");
         assert_eq!(curves[0].fixed, Some(fixed == 1), "fixed byte {fixed}");
         assert!(losses.is_empty(), "fixed byte {fixed}: {losses:?}");

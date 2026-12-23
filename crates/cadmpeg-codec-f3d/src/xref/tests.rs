@@ -17,6 +17,9 @@ use crate::test_support::assembly_fixture::{
 use crate::test_support::legacy_occurrence_record;
 use crate::test_support::manifest_fixture::write_synthetic_manifests;
 use crate::test_support::native_fixture::f3d_native;
+use crate::test_support::repeated_target_placement::{
+    repeated_target_occurrence_record, repeated_target_occurrence_record_with_path_role,
+};
 use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::{cross_document_reference, local_reference, lp_utf16};
 use crate::F3dCodec;
@@ -452,62 +455,6 @@ fn document_with_streams(role: &str, meta: &[u8], bulk: &[u8]) -> Vec<u8> {
         .unwrap();
     zip.write_all(bulk).unwrap();
     zip.finish().unwrap().into_inner()
-}
-
-fn repeated_target_occurrence_record(
-    role: &str,
-    entity_id: u64,
-    envelope_discriminator: u32,
-    transform: Option<[[f64; 4]; 4]>,
-) -> Vec<u8> {
-    repeated_target_occurrence_record_with_path_role(
-        role,
-        role,
-        entity_id,
-        envelope_discriminator,
-        transform,
-    )
-}
-
-fn repeated_target_occurrence_record_with_path_role(
-    path_role: &str,
-    role: &str,
-    entity_id: u64,
-    envelope_discriminator: u32,
-    transform: Option<[[f64; 4]; 4]>,
-) -> Vec<u8> {
-    let metadata_guid_a = "66666666-7777-8888-9999-aaaaaaaaaaaa";
-    let metadata_guid_b = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff";
-    let mut bytes = occurrence_record(path_role, entity_id, &[1], None);
-    let path_end = super::occurrence_path(&bytes).unwrap().1;
-    bytes.truncate(path_end);
-    bytes.extend_from_slice(&envelope_discriminator.to_le_bytes());
-    bytes.extend(
-        crate::bytes::lp_utf16_bytes(metadata_guid_a)
-            .expect("fixture UTF-16 code-unit count fits u32"),
-    );
-    bytes.extend(
-        crate::bytes::lp_utf16_bytes(metadata_guid_b)
-            .expect("fixture UTF-16 code-unit count fits u32"),
-    );
-    bytes.push(0);
-    bytes.extend(cross_document_reference(100, path_role));
-    match transform {
-        Some(transform) => {
-            bytes.push(0);
-            for value in transform.into_iter().flatten() {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-        }
-        None => bytes.push(1),
-    }
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend(
-        crate::bytes::lp_utf16_bytes(role).expect("fixture UTF-16 code-unit count fits u32"),
-    );
-    bytes.push(0);
-    bytes.extend(local_reference(3));
-    bytes
 }
 
 #[test]
@@ -1961,6 +1908,7 @@ mod compact_generation;
 mod compact_legacy_placement;
 mod local_path_closure;
 mod partial_tables;
+mod prefixed_generation;
 
 mod component_insert_selection;
 mod legacy_moved_carrier;

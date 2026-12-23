@@ -611,6 +611,9 @@ pub(super) fn validate_parameter_scopes(
                     .any(|carrier| {
                         evidence.frame_length == u64_from_index(carrier.length)
                             && carrier.matches_offsets(origin)
+                            && (!carrier.is_identity
+                                || origin.joint_origin_transform
+                                    == crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY)
                             && carrier.has_registered_types(target, stream_types)
                             && carrier
                                 .construction_index(
@@ -842,14 +845,11 @@ pub(super) fn validate_parameter_scopes(
                                     );
                                 let envelope_ends = paths.each_ref().map(|path| {
                                     let link = path.link();
-                                    let skipped_index = (rigid_as_built || compact_as_built)
-                                        && design::assembly::typed_as_built_path_wrapper_gap(
-                                            link.locator_record_index,
-                                            path.record_index,
-                                            link.wrapper_record_index,
-                                            stream_types,
-                                        )
-                                        && path.two_keys_in_one_typed_record();
+                                    let skipped_index = design::assembly::path_has_wrapper_gap(
+                                        scope,
+                                        path,
+                                        stream_types,
+                                    );
                                     let continuation_count = if counted_wrapper && !skipped_index {
                                         link.wrapper_record_index
                                             .checked_sub(link.locator_record_index)?
@@ -1147,6 +1147,7 @@ pub(super) fn validate_parameter_scopes(
                     rigid_group_members_link(scope, alignment, rigid_as_built, stream_types);
                 operand_frames_link
                     && alignment.additional_tail_reference.is_none()
+                    && alignment.joint_reference.is_none()
                     && (alignment.additional_owner_run.is_none()
                         || design::assembly::placement_ordered_as_built_scope(scope)
                         || design::assembly::ownerless_as_built_scope(scope))
@@ -1287,6 +1288,13 @@ pub(super) fn validate_parameter_scopes(
                     }
                     _ => false,
                 };
+                let frame_matches_transform =
+                    match crate::records::feature::assembly_features::component_insert_tail_form(
+                        scope,
+                    ) {
+                        Some(form) => form.admits(scope, construction),
+                        None => frame_matches_transform,
+                    };
                 let role_valid = valid_component_insert_role(&construction.neutron_role);
                 scope
                     .reference_members()

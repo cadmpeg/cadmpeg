@@ -334,10 +334,13 @@ pub(super) fn compact_edge_selections(
         class_name_end.and_then(|offset| View::u16_le_at(&lane.native_payload, offset));
     for (object_index, &(name, feature, _)) in objects.iter().enumerate() {
         let kind = native_object_class(feature.input_class.as_deref().unwrap_or_default());
-        if !matches!(
-            kind,
-            NativeClassKind::Fillet | NativeClassKind::Chamfer | NativeClassKind::LinearPattern
-        ) {
+        let break_corner = feature.input_class.as_deref() == Some("moBreakCornerFeat_c");
+        if !break_corner
+            && !matches!(
+                kind,
+                NativeClassKind::Fillet | NativeClassKind::Chamfer | NativeClassKind::LinearPattern
+            )
+        {
             continue;
         }
         let Some(start) = usize::try_from(name.offset).ok() else {
@@ -433,7 +436,12 @@ pub(super) fn compact_edge_selections(
                 mark_reference: false,
             });
         }
-        for mut selection in input_owned_edge_selections(feature_selections) {
+        let feature_selections = if break_corner {
+            feature_selections
+        } else {
+            input_owned_edge_selections(feature_selections)
+        };
+        for mut selection in feature_selections {
             selection.ordinal = u32::try_from(result.len())
                 .map_err(|_| CodecError::malformed(SELECTION_ORDINAL_OVERFLOW))?;
             result.push(selection);

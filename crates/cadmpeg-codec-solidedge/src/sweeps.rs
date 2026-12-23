@@ -2,21 +2,25 @@
 //! Swept protrusions (`docs/formats/solidedge.md` §5.3): a
 //! `JMMultiSweepProtrusionFunction` feature names the trace curves and the
 //! section profile, stated as a sweep of the section along the first trace
-//! curve. Each further trace curve is a guide of the sweep.
+//! curve. Each further trace curve is a guide of the sweep. A trace curve is a
+//! sketch profile, or edges of an earlier intersection curve.
 //!
-//! A feature whose profiles are not stated sketches stays unresolved and adds
-//! `feature.extent-unread`.
+//! A feature whose traces or first section do not read stays unresolved and
+//! adds `feature.extent-unread`.
 
 use std::collections::BTreeMap;
 
+use crate::construction_features::INTERSECTION_FUNCTION;
 use crate::extents::double_slot;
-use crate::layout::sweep_scale;
+use crate::layout::{smooth_edge_proxy, sweep_scale};
+use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::Law;
 use cadmpeg_ir::design::ops::swept::ScalingLaw;
 use cadmpeg_ir::design::ops::swept::{SpineLimits, Sweep, SweepControls, SweepGuide, SweepSection};
+use cadmpeg_ir::design::selection::OrderedSelection;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -24,6 +28,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use crate::extents::{output, profile_selection, PART_CLASS};
 use crate::features::{feature_id, function_span, Kind, Listed};
 use crate::loss::SolidEdgeLossCode;
+use crate::proxy::{counted_name_end, curve_path, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{stated_sketch, sweep_profiles, SWEEP_FUNCTION};
 
@@ -60,22 +65,105 @@ fn scale(
     })))
 }
 
+/// The counted name of a proxy that selects a run of smoothly joined edges.
+const SMOOTH_EDGES_NAME: &[u8] = b"JMGetSmoothEdgeSeq\0";
+
+/// A read sweep.
+struct Swept {
+    operation: FeatureOperation,
+    losses: Vec<LossNote>,
+    /// Whether a stored operand is not in the operation.
+    incomplete: bool,
+}
+
+/// A read trace curve.
+struct Trace {
+    selection: OrderedSelection,
+    losses: Vec<LossNote>,
+    /// Whether each stored edge of the curve is read.
+    stated: bool,
+}
+
+/// The trace curve `id` of the sweep `owner`: a stated sketch, or edges of an
+/// earlier intersection curve (§5.3).
+fn trace(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    ir: &CadIr,
+    owner: &FeatureId,
+    id: u32,
+    what: &str,
+) -> Result<Trace, String> {
+    let proxy = cluster
+        .object(id)
+        .filter(|object| types.class_name(object.form, object.flags) == Some(PROXY_CLASS));
+    let Some(proxy) = proxy else {
+        let sketch = stated_sketch(ir, owner, id, what)?;
+        return Ok(Trace {
+            selection: profile_selection(&sketch)?,
+            losses: Vec::new(),
+            stated: true,
+        });
+    };
+    let curve = counted_name_end(proxy.bytes, SMOOTH_EDGES_NAME)
+        .and_then(|end| end.checked_add(smooth_edge_proxy::FEATURE))
+        .and_then(|at| View::u32_le_at(proxy.bytes, at))
+        .ok_or_else(|| format!("the {what} proxy does not name the feature of its edges"))?;
+    let made = listed
+        .iter()
+        .take_while(|entry| feature_id(entry.object) != *owner)
+        .any(|entry| {
+            entry.object == curve
+                && matches!(
+                    &entry.kind,
+                    Kind::Construction(Some(name)) if name == INTERSECTION_FUNCTION
+                )
+        });
+    if !made {
+        return Err(format!(
+            "the {what} proxy names feature object {curve:#x}, which is not an earlier \
+             intersection curve"
+        ));
+    }
+    let (selection, stated) = curve_path(&proxy, &feature_id(curve))?;
+    let mut losses = vec![
+        SolidEdgeLossCode::FeatureSweepCurvePathAssumed.note(format!(
+            "the {what} of {owner} is read as the stored edges of the curve of feature object \
+         {curve:#x}"
+        )),
+    ];
+    if !stated {
+        losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
+            "the {what} of {owner}: a record of the edge object does not read"
+        )));
+    }
+    Ok(Trace {
+        selection,
+        losses,
+        stated,
+    })
+}
+
 /// The sweep of the feature, and the losses of the operands it does not hold.
 fn sweep(
     cluster: &Cluster<'_>,
     types: &TypeTable,
+    listed: &[Listed],
     ir: &CadIr,
     owner: &FeatureId,
     object: &Object<'_>,
     end: usize,
-) -> Result<(FeatureOperation, Vec<LossNote>), String> {
+) -> Result<Swept, String> {
     let lists = sweep_profiles(object, end)
         .ok_or_else(|| "the feature block has no profile lists".to_owned())?;
     let (path, guides) = lists
         .traces
         .split_first()
         .ok_or_else(|| "the sweep stores no path profile".to_owned())?;
-    let path = stated_sketch(ir, owner, *path, "path")?;
+    let path = trace(cluster, types, listed, ir, owner, *path, "path")?;
+    let mut incomplete = !path.stated;
+    let mut dropped = path.losses;
     let (section, further) = lists
         .sections
         .split_first()
@@ -83,14 +171,16 @@ fn sweep(
     let section = stated_sketch(ir, owner, *section, "section")?;
     let mut guide_curves = Vec::new();
     for guide in guides {
-        let guide = stated_sketch(ir, owner, *guide, "guide")?;
+        let guide = trace(cluster, types, listed, ir, owner, *guide, "guide")?;
+        incomplete |= !guide.stated;
+        dropped.extend(guide.losses);
         guide_curves.push(SweepGuide {
-            path: profile_selection(&guide)?,
+            path: guide.selection,
             extent: None,
         });
     }
-    let mut dropped = Vec::new();
     if !further.is_empty() {
+        incomplete = true;
         dropped.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
             "the sweep states its first section; {} further section profile(s) stay sketches",
             further.len()
@@ -99,13 +189,14 @@ fn sweep(
     let scaling = match scale(cluster, types, object, lists.end) {
         Ok(value) => value,
         Err(reason) => {
+            incomplete = true;
             dropped.push(SolidEdgeLossCode::FeatureSweepScaleUnread.note(reason));
             None
         }
     };
     let operation = FeatureOperation::Sweep(Box::new(Sweep {
         section: SweepSection::Profile(profile_selection(&section)?),
-        path: profile_selection(&path)?,
+        path: path.selection,
         controls: SweepControls {
             orientation: None,
             twist: None,
@@ -123,11 +214,15 @@ fn sweep(
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     }));
-    Ok((operation, dropped))
+    Ok(Swept {
+        operation,
+        losses: dropped,
+        incomplete,
+    })
 }
 
 /// State the sweep of each swept protrusion whose path, guides and section
-/// are stated sketches. A feature that does not read keeps its unresolved
+/// read. A feature that does not read keeps its unresolved
 /// operation and adds `feature.extent-unread`. A sweep that does
 /// not hold each stored section and the scale is marked as incomplete.
 pub(crate) fn project(
@@ -154,15 +249,15 @@ pub(crate) fn project(
             continue;
         };
         let id = feature_id(entry.object);
-        match sweep(cluster, types, ir, &id, &object, end) {
-            Ok((operation, dropped)) => {
+        match sweep(cluster, types, listed, ir, &id, &object, end) {
+            Ok(swept) => {
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
-                    feature.definition.operation = operation;
-                    if !dropped.is_empty() {
+                    feature.definition.operation = swept.operation;
+                    if swept.incomplete {
                         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                     }
                 }
-                losses.extend(dropped);
+                losses.extend(swept.losses);
             }
             Err(reason) => losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
                 "the sweep of feature object {:#x} ({function}) does not read: {reason}; the \
