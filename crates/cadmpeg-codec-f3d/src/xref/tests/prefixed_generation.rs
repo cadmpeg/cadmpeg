@@ -336,7 +336,27 @@ fn placement_below_a_repeated_component() -> Vec<u8> {
             payload: frame[11..].to_vec(),
         }],
     );
-    super::document_with_streams(ROLE, &meta, &bulk)
+    let properties = br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
+    let mut framed = u32::try_from(properties.len())
+        .unwrap()
+        .to_le_bytes()
+        .to_vec();
+    framed.extend_from_slice(properties);
+    let redirections =
+        crate::test_support::assembly_fixture::redirections_json("root.f3d", &[("part.f3d", ROLE)]);
+    // The body map of the design names this body.
+    crate::test_support::body_map_fixture::f3d_with_breps_design_and_assets(
+        &[(
+            "BREP.module.smbh",
+            &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
+        )],
+        &bulk,
+        &meta,
+        &[
+            ("Properties.dat", &framed),
+            ("RedirectionsStream.dat", redirections.as_bytes()),
+        ],
+    )
 }
 
 #[test]
