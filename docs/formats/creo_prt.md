@@ -5064,6 +5064,12 @@ When both identifiers materialize as plane surfaces owned by the feature,
 complete, distinct, parallel equations make the class-204 plane the
 section-plane equation; the class-203 plane is the opposite sweep cap.
 
+A blind extent read from this cap pair is measured from the section plane when
+the section normal and the travel follow one model axis, the class-204 cap's
+stored envelope is constant along that axis, and its station equals the station
+of the `gsec3d` section origin. Otherwise the pair states direction and extent
+and leaves the start unstated.
+
 A material creation recipe and its stored feature class must agree: `prot`
 requires class 917, and `cut` requires class 916. A present current modeling
 row must agree with that material class. An incompatible creation recipe does
