@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 
-use super::{complete_assignment, fan_matches, FaceRecipeIndex};
+use super::{complete_assignment, fan_matches, ClauseDirection, FaceRecipeIndex};
 use crate::design::decode::operands::recipe_structure::{edge_recipe_entries, recipe_delimiter};
 use crate::design::decode::operands::{face_recipe_program_kind, FaceRecipeProgramKind};
 use crate::records::topology::edge_recipe::DesignTopologyRecipeSide;
@@ -470,7 +470,7 @@ fn vertex_matches_mixed_side(
         }));
     }
     if let Some(fan) = index.fan(edge, vertex, first_face) {
-        return Ok(fan_matches(&side.face_ordinals, &fan, &lanes.faces));
+        return Ok(fan_matches(&side.face_ordinals, &fan.faces, &lanes.faces));
     }
     if let Some(fan) = open_fan(index, vertex) {
         return Ok(open_fan_matches(&side.face_ordinals, &fan, &lanes.faces));
@@ -493,7 +493,7 @@ fn pair_node_matches(
     budget: &WorkBudget,
 ) -> Result<bool, BudgetExhausted> {
     if side_edges.iter().all(Vec::is_empty) {
-        return Ok(index.node_matches(structure, edge, &lanes.faces));
+        return Ok(index.node_matches(structure, edge, &lanes.faces, ClauseDirection::Either));
     }
     let Some(faces) = index.edge_faces.get(&edge) else {
         return Ok(false);
@@ -568,7 +568,7 @@ fn pair_node_matches(
         }
         let ordinals = ordinals(side);
         Ok(match (&fans[endpoint], &open_fans[endpoint]) {
-            (Some(fan), _) => fan_matches(&ordinals, fan, &lanes.faces),
+            (Some(fan), _) => fan_matches(&ordinals, &fan.faces, &lanes.faces),
             (None, Some(fan)) => open_fan_matches(&ordinals, fan, &lanes.faces),
             (None, None) => index.branching_fan_matches(
                 edge,
