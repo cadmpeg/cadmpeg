@@ -1216,16 +1216,20 @@ struct ScaleRecord {
     center: u32,
     owners: ScaleOwners,
     groups: Vec<u32>,
+    /// Whether the record has a typed reference, another GUID than the null
+    /// GUID, or several body groups (DR-273).
+    assumed_layout: bool,
 }
 
 /// Take one null or same-segment reference of `scope`, advancing `at` past it.
 /// An inline type GUID must be `type_guid`, and the reference table of the
-/// scope must list the target.
+/// scope must list the target. A typed reference sets `typed`.
 fn take_scale_reference(
     record: &[u8],
     at: &mut usize,
     type_guid: &str,
     scope: &DesignParameterScope,
+    typed: &mut bool,
 ) -> Option<Option<u32>> {
     match take_reference(record, at)? {
         Reference::Null => Some(None),
@@ -1233,6 +1237,7 @@ fn take_scale_reference(
             target,
             inline_type_guid,
         } if inline_type_guid.is_none_or(|guid| guid.eq_ignore_ascii_case(type_guid)) => {
+            *typed |= inline_type_guid.is_some();
             let target = u32::try_from(target).ok()?;
             scope
                 .reference_members()
@@ -1258,15 +1263,21 @@ fn scale_record(bytes: &[u8], scope: &DesignParameterScope) -> Option<ScaleRecor
     };
     let factor = View::f64_le_at(record, factor_at)?;
     let mut at = factor_at + 8;
-    let center = take_scale_reference(record, &mut at, POINT_DATA_TYPE_GUID, scope)??;
-    let mut owner = |at: &mut usize| take_scale_reference(record, at, SCALE_OWNER_TYPE_GUID, scope);
-    let uniform_owner = owner(&mut at)?;
+    let mut typed = false;
+    let mut take =
+        |at: &mut usize, type_guid| take_scale_reference(record, at, type_guid, scope, &mut typed);
+    let center = take(&mut at, POINT_DATA_TYPE_GUID)??;
+    let uniform_owner = take(&mut at, SCALE_OWNER_TYPE_GUID)?;
     if View::u32_le_at(record, at)? != 1 || record.get(at + 4) != Some(&0) {
         return None;
     }
     let uniform = *record.get(at + 5)?;
     at += 6;
-    let axis_owners = [owner(&mut at)?, owner(&mut at)?, owner(&mut at)?];
+    let axis_owners = [
+        take(&mut at, SCALE_OWNER_TYPE_GUID)?,
+        take(&mut at, SCALE_OWNER_TYPE_GUID)?,
+        take(&mut at, SCALE_OWNER_TYPE_GUID)?,
+    ];
     let owners = match (uniform, uniform_owner, axis_owners) {
         (1, Some(owner), [None, None, None]) => ScaleOwners::Uniform(owner),
         (0, None, [Some(x), Some(y), Some(z)]) => ScaleOwners::PerAxis([x, y, z]),
@@ -1278,11 +1289,10 @@ fn scale_record(bytes: &[u8], scope: &DesignParameterScope) -> Option<ScaleRecor
         return None;
     }
     let groups = (0..group_count)
-        .map(|_| {
-            take_scale_reference(record, &mut at, CONSTRUCTION_OPERAND_GROUP_TYPE_GUID, scope)?
-        })
+        .map(|_| take(&mut at, CONSTRUCTION_OPERAND_GROUP_TYPE_GUID)?)
         .collect::<Option<Vec<_>>>()?;
     let (guid, end) = crate::bytes::lp_utf16_bounded(record, at, 36..=36)?;
+    let assumed_layout = typed || group_count > 1 || guid != "00000000-0000-0000-0000-000000000000";
     (crate::records::mesh::DesignRelaxedGuidText::try_from(guid).is_ok()
         && record.get(end..)? == [0; 3])
         .then_some(ScaleRecord {
@@ -1290,6 +1300,7 @@ fn scale_record(bytes: &[u8], scope: &DesignParameterScope) -> Option<ScaleRecor
             center,
             owners,
             groups,
+            assumed_layout,
         })
 }
 
@@ -1300,6 +1311,7 @@ fn owner_scale(
     stream_types: &HashMap<u64, (&str, u32)>,
     parameters: &[DesignParameter],
     parameter_owners: &[DesignParameterOwner],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<DesignScaleOperation> {
     let record = scale_record(bytes, scope)?;
     let factors = match record.owners {
@@ -1313,8 +1325,15 @@ fn owner_scale(
     };
     let center = exact_point_data_construction(bytes, records, [&record.center], stream_types);
     let mut groups = record.groups.into_iter();
+    let body_group_record_index = groups.next()?;
+    if record.assumed_layout {
+        losses.push(crate::loss::F3dLossCode::FeatureScaleLayoutAssumed.note(format!(
+            "{} stores a typed reference, a GUID other than the null GUID, or several body groups; its members are read with the assumption that they have the order of a record with marked references, the null GUID, and one body group (DR-273).",
+            scope.id
+        )));
+    }
     Some(DesignScaleOperation {
-        body_group_record_index: groups.next()?,
+        body_group_record_index,
         further_body_group_record_indices: groups.collect(),
         center_record_index: record.center,
         center_position: center.map(|point| Located {
@@ -1391,6 +1410,7 @@ pub(super) fn exact_scale_operation(
         stream_types,
         parameters,
         parameter_owners,
+        losses,
     )
         .or_else(|| counted_group_scale(bytes, records, scope, stream_types))
         .or_else(|| {

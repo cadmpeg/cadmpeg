@@ -415,6 +415,18 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Conflict.** None.
 
+### DR-273. Member order of a Scale record with typed references
+
+**Question.** Does a `Scale` scope record store the members of `f3d.md` §3.1 "A Scale scope of type `D45FD6C4-161B-4240-BFAC-83A7C2C97A0C`" in the same order when it has typed references, another GUID than the null GUID, or several body groups? What does the GUID name?
+
+**Known.** Each uniform and owner-backed record with marked references, the null GUID, and one body group has this order after either head. The payload length and the frame length change with the reference table, the kind spelling, and the scope tail, and select no order.
+
+**Need.** One uniform and one per-axis `Scale` scope with typed references, one with another GUID, and one with two body groups, each with its factor and center checked against the result volume.
+
+**Conflict.** None.
+
+**Note.** The decoder reads such a record in this order. Each typed reference must have the inline type of its role, and the reference table must list its target. The decoder charges `feature.scale-layout-assumed`.
+
 ### DR-25. Base Feature six-byte fields
 
 **Question.** What do the six-byte fields after the Base Feature body suffixes and after the Base Feature record references hold?

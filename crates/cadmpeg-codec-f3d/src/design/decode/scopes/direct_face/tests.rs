@@ -91,9 +91,11 @@ fn legacy_scale_with_extended_tail_requires_a_guid_and_a_zero_separator() {
     assert!(decode_scale(&spaced, 0, &HashMap::new()).is_none());
     let mut linked = bytes.clone();
     linked[79] = b'a';
+    let (null, no_losses) = decode_scale_with_losses(&bytes, 0, &HashMap::new());
+    assert!(no_losses.is_empty());
     assert_eq!(
-        decode_scale(&linked, 0, &HashMap::new()),
-        decode_scale(&bytes, 0, &HashMap::new())
+        decode_scale_with_losses(&linked, 0, &HashMap::new()),
+        (null, vec!["feature.scale-layout-assumed".to_owned()])
     );
 }
 
@@ -265,8 +267,16 @@ fn a_scale_reads_marked_and_typed_references_after_either_head() {
                     ..ScaleMembers::uniform()
                 };
                 let bytes = members.fixture(&[101, 102, 103, 104, 105]);
-                let operation =
-                    decode_scale(&bytes, 0, &HashMap::new()).expect("uniform Scale record");
+                let (operation, losses) = decode_scale_with_losses(&bytes, 0, &HashMap::new());
+                let operation = operation.expect("uniform Scale record");
+                let assumed = typed || groups.len() > 1;
+                assert_eq!(
+                    losses,
+                    assumed
+                        .then_some("feature.scale-layout-assumed")
+                        .into_iter()
+                        .collect::<Vec<_>>()
+                );
                 assert_eq!(operation.body_group_record_index, groups[0]);
                 assert_eq!(operation.further_body_group_record_indices, groups[1..]);
                 assert_eq!(operation.center_record_index, 105);
@@ -538,17 +548,32 @@ fn decode_scale(
     start: usize,
     stream_types: &HashMap<u64, (&str, u32)>,
 ) -> Option<DesignScaleOperation> {
+    decode_scale_with_losses(bytes, start, stream_types).0
+}
+
+fn decode_scale_with_losses(
+    bytes: &[u8],
+    start: usize,
+    stream_types: &HashMap<u64, (&str, u32)>,
+) -> (Option<DesignScaleOperation>, Vec<String>) {
+    let mut losses = Vec::new();
+    let operation = decode_scale_into(bytes, start, stream_types, &mut losses);
+    let codes = losses
+        .iter()
+        .map(|loss| loss.code.local_code().to_owned())
+        .collect();
+    (operation, codes)
+}
+
+fn decode_scale_into(
+    bytes: &[u8],
+    start: usize,
+    stream_types: &HashMap<u64, (&str, u32)>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Option<DesignScaleOperation> {
     let scope = parse_scope(bytes, start)?;
     let records = indexed_record_offsets_for_test(bytes);
-    exact_scale_operation(
-        bytes,
-        &records,
-        &scope,
-        stream_types,
-        &[],
-        &[],
-        &mut Vec::new(),
-    )
+    exact_scale_operation(bytes, &records, &scope, stream_types, &[], &[], losses)
 }
 
 fn scale_fixture(reference_count: usize, tail_length: usize, start: usize) -> (Vec<u8>, usize) {

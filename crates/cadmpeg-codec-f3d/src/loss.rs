@@ -1149,6 +1149,9 @@ pub(crate) enum F3dLossCode {
     FeatureFormTrackingFixedSlotsAssumed,
     FeatureFormSerializerReferenceUnresolved,
     FeatureFormMembershipConflict,
+    /// A Scale record has a typed reference, another GUID than the null GUID, or
+    /// several body groups; its members are read in the order of the other records.
+    FeatureScaleLayoutAssumed,
     FeatureScaleMatrixWordAssumed,
     FeatureScaleUnlistedGroupsAssumed,
     FeatureWorkAxisInputRolesUnchecked,
@@ -2378,6 +2381,7 @@ impl F3dLossCode {
                 "feature.form-serializer-reference-unresolved"
             }
             Self::FeatureFormMembershipConflict => "feature.form-membership-conflict",
+            Self::FeatureScaleLayoutAssumed => "feature.scale-layout-assumed",
             Self::FeatureScaleMatrixWordAssumed => "feature.scale-matrix-word-assumed",
             Self::FeatureScaleUnlistedGroupsAssumed => "feature.scale-unlisted-groups-assumed",
             Self::FeatureWorkAxisInputRolesUnchecked => "feature.work-axis-input-roles-unchecked",
@@ -3289,6 +3293,7 @@ impl F3dLossCode {
             | Self::FeatureFormTrackingFixedSlotsAssumed
             | Self::FeatureFormSerializerReferenceUnresolved
             | Self::FeatureFormMembershipConflict
+            | Self::FeatureScaleLayoutAssumed
             | Self::FeatureScaleMatrixWordAssumed
             | Self::FeatureScaleUnlistedGroupsAssumed
             | Self::FeatureWorkAxisInputRolesUnchecked
@@ -3977,6 +3982,7 @@ impl F3dLossCode {
             | Self::FeatureFormTrackingFixedSlotsAssumed
             | Self::FeatureFormSerializerReferenceUnresolved
             | Self::FeatureFormMembershipConflict
+            | Self::FeatureScaleLayoutAssumed
             | Self::FeatureScaleMatrixWordAssumed
             | Self::FeatureScaleUnlistedGroupsAssumed
             | Self::FeatureWorkAxisInputRolesUnchecked
@@ -4874,6 +4880,7 @@ mod tests {
                 "feature.form-tracking-fixed-slots-assumed",
                 "feature.form-serializer-reference-unresolved",
                 "feature.form-membership-conflict",
+                "feature.scale-layout-assumed",
                 "feature.scale-matrix-word-assumed",
                 "feature.scale-unlisted-groups-assumed",
                 "feature.work-axis-input-roles-unchecked",
