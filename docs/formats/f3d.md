@@ -2736,8 +2736,8 @@ Four zero bytes precede four nonnull alignment-owner references in angle,
 Z-offset, X-offset, Y-offset order. Two zero bytes and a u32 additional-owner
 count `K` follow. A positive count supplies `K` nonnull owner references and
 selects the extended tail below. A zero count does not exclude it. These
-owners follow the four alignment owners in local-ordinal order and occur in
-the scope reference table.
+owners follow the four alignment owners in local-ordinal order, except in the
+732-byte form below, and occur in the scope reference table.
 The zero-count form occupies six zero bytes. U32 locator count `2`, two
 nonnull locator references, and a nonnull joint reference follow. The joint
 reference selects a version-3, version-4, or version-5 record of type GUID
@@ -2795,7 +2795,8 @@ directly follows the path record. This form has locator version 2 or 3. A
 scope with such a path is read with this grammar also when it has one of the
 fixed spans below or one of the class pairs 283/264 and 347/260. A joint with
 such a path names its operands only when the keys of each connector select a
-projected occurrence or the root completely. In each other case the operand containers are open (DR-490): the joint keeps
+projected occurrence or the root completely. In each other case the operand
+containers are open (DR-490): the joint keeps
 native operands, and `assembly.connector-operands-assumed` and
 `assembly.motion-binding-assumed` are reported. The ordered
 occurrence GUIDs traverse child occurrences within the selected insertion,
@@ -2819,15 +2820,26 @@ class pair. A fixed `Assemble` layout of this section also reads a version-3
 scope when it admits its span or class pair, its owner count, and the position
 of its alignment owners in the reference table. The facing byte, owner
 references, joint reference and tail of such a scope are those of the version-3
-grammar. Two forms of such a scope keep the occurrence paths of the fixed
-layout by assumption. In the first, the joint reference names a record at
-another index than the one before the scope; the motion binding is open
+grammar. When the additional owners of a 732-byte scope are its placement owners
+at ordinals zero through three, their references precede the alignment owners in
+local-ordinal order; their role is open (DR-506), and the decoder reports
+`assembly.additional-owner-motion-assumed`.
+
+The operands of the fixed layout also apply where the version-3 grammar gives
+none. In the class-283/264 and class-347/260 generations, these are the class-363
+carriers and the class-307 JointOrigin scopes that the connector references
+name. In two further forms the operands are assumed. In the first, the joint
+reference names a record at another index than the one before the scope, and the
+conditions under which that record binds do not hold; the motion binding is open
 (DR-250), and the decoder reports `assembly.motion-binding-assumed`. In the
 second, a flag byte is `1`, except for the flags `01 00` of a suppressed scope;
 the state is open (DR-249), and the decoder reports
-`assembly.no-result-paths-assumed`. When a fixed layout alone reads a version-3
-scope, the decoder keeps that reading, leaves the facing unstated, and reports
-`assembly.scope-grammar-unread`.
+`assembly.no-result-paths-assumed`. The operands of a path that skips its
+wrapper index come from the version-3 grammar alone. When the version-3 grammar
+gives no alignment for a scope that a fixed layout reads, the decoder keeps the
+values of the fixed layout and reports `assembly.scope-grammar-unread`. The
+joint then states no facing, except in the fixed layouts whose field table has a
+facing byte.
 
 Version 5 uses the same type GUID and field order with these extensions.
 Its joint reference selects type version 6.
@@ -3339,6 +3351,17 @@ An assembly joint has a joint record and, when the joint has relative motion, a 
 One rotation is a revolute joint and one translation a slider. A rotation with a translation is a cylindrical joint when both have one axis, and a pin-slot joint when their axes differ. A rotation with the translations along the two other axes is a planar joint. Codes `3`, `4`, and `5` together are a ball joint; its pitch and yaw directions are settings of the joint.
 
 A joint record stores, in order: the parent run, the property block, the version fields, and the six slots. The parent run is the presence byte `1`, a u32 count, and that many references, each followed by a u32. Version `3` stores the u32 joint ordinal as its version field, version `4` the ordinal and one byte, and versions `5` and `6` none. A motion record stores, in order: the parent run, the property block, the u32 joint ordinal in version `2`, a u32 count and that many references to child records, one for each filled slot, six bytes in version `2` or four in version `3`, and the six slots. A property of type `StrongRefMetaType` has a reference as its value, and a property of another type eight bytes. A reference in these runs can carry a context token: `u8 1`, the u64 target, `u8 1`, the u64 token, `u8 0`, the LP-ASCII 36 type GUID, and `u8 0`.
+
+After the six slots, a version-5 joint record stores the u32 kind code, one u32, one zero byte, the u32 connector count `2`, and the two connectors. A connector stores an identity flag byte, `0` or `1`, a row-major 4×4 f64 frame when that byte is `0`, a u32 occurrence count, that many references to local occurrence records, and one more reference. The occurrence records of a connector hold the keys of its operand path, one for each key in path order. The list of a root path is empty.
+
+A version-3 `Assemble` scope can reference a joint record at another index than the one before the scope. The scope takes its operand paths, and the motion and limits of that joint record, when all of these conditions hold:
+
+- The joint record has type version 5 and no property, and the occurrence lists of its two connectors are those of the two operand paths of the scope, in connector order. At least one list is not empty.
+- No other `Assemble` or `As-built` scope references the joint record, and the record at the index after it is not such a scope.
+- The two flag bytes of the scope tail are `00 00`, or `01 00` in a suppressed scope.
+- Each path that is not a root path leads through all its keys to a projected occurrence.
+
+Another scope with a joint record at another index is open (DR-250), and the decoder reports `assembly.motion-binding-assumed`. Its connectors keep their frames. A scope that a fixed `Assemble` layout also reads keeps the operands of that layout; the connectors of each other scope have no occurrence, and the decoder reports `assembly.connector-operands-assumed`.
 
 A freedom entry stores, in order: the lock byte, an LP-UTF16 expression, an f64, a u32 word, the u32 freedom code, and an f64 value. The first f64 is the maximum of a rotation whose limits are enabled, in radians, and π in every other entry. The word is `3` in an entry whose freedom is not driven; the expression is then empty and the value `0`. The word is `2` in an entry whose freedom is driven by the expression, and the value is the driven coordinate in radians or centimetres. The word can also be `1`, with an empty expression and a value (DR-94).
 

@@ -5,14 +5,14 @@ use super::assembly::{
     as_built_locator_layout, as_built_operand_frame_link, operand_list_combine_offsets_hold,
     rigid_alignment_scalars_hold, rigid_group_members_link, valid_assembly_operand_path_link,
     valid_axial_assembly_targets, valid_class_307_joint_origin_qualifier,
-    valid_class_363_operand_path_link, valid_component_insert_role,
-    valid_component_pattern_occurrences,
+    valid_component_insert_role, valid_component_pattern_occurrences,
 };
 use super::work_geometry::{valid_work_plane_construction, valid_work_point_construction};
 use super::{
     design_stream, push_constant_finding, Ctx, EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E10,
     EPS_VALIDATE_VALIDATE_PARAMETER_SCOPES_E8,
 };
+use crate::design::decode::scopes::assembly_carrier_paths::valid_class_363_operand_path_link;
 use crate::design::decode::scopes::extrude::{
     is_class_296_legacy_one_sided_distance_layout, is_class_296_legacy_one_sided_to_face_layout,
     is_class_296_one_sided_to_face_layout, is_class_296_symmetric_distance_layout,
@@ -639,7 +639,23 @@ pub(super) fn validate_parameter_scopes(
                     alignment,
                     stream_types,
                     &native.design_parameter_owners,
-                )
+                ) && match &alignment.form {
+                    Some(records::feature::assembly::DesignAssemblyAlignmentForm::Qualified(
+                        operands,
+                    )) => operands.iter().all(|operand| {
+                        !matches!(
+                            operand.qualifier,
+                            records::feature::assembly::DesignAssemblyOperandQualifier::JointOrigin { .. }
+                        ) || valid_class_307_joint_origin_qualifier(
+                            native,
+                            records_by_index,
+                            native_stream,
+                            &operand.frame,
+                            &operand.qualifier,
+                        )
+                    }),
+                    _ => true,
+                }
             }
             Some(alignment) => {
                 let values = if alignment.owners.len() == 2 {
@@ -1144,6 +1160,8 @@ pub(super) fn validate_parameter_scopes(
                     rigid_group_members_link(scope, alignment, rigid_as_built, stream_types);
                 operand_frames_link
                     && alignment.additional_tail_reference.is_none()
+                    && alignment.joint_reference.is_none()
+                    && !alignment.paths_place_occurrences
                     && (alignment.additional_owner_run.is_none()
                         || design::assembly::placement_ordered_as_built_scope(scope)
                         || design::assembly::ownerless_as_built_scope(scope))

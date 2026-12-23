@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Assemble field grammar for registered scope versions.
 
+pub(super) mod separate_joint;
+
+use super::assembly_carrier_paths::{states_carrier, valid_carrier_operands};
 use super::assembly_operand_paths::{exact_assembly_operand_paths, StreamTypes};
 use super::shared_frames::{exact_indexed_header_at, rigid_transform_at};
 use crate::bytes::{local_reference_target, lp_ascii_filtered_view};
+use crate::design::assembly::AssemblyScopeGeneration;
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::ids::native_stream;
 use crate::layout::assembly_version_five_scope as five;
@@ -142,7 +146,7 @@ pub(super) fn assumed_operand_paths(
             grammar.joint
         ))
     });
-    let paths = (!grammar.states_current_result(version_five(scope, types))).then(|| {
+    let paths = (!grammar.paths_name_operands(3)).then(|| {
         F3dLossCode::AssemblyNoResultPathsAssumed.note(format!(
             "{subject} stores the no-result and rolled-back flags {:?}; its occurrence paths are assumed to name the operands of its connectors.",
             grammar.tail_state
@@ -151,13 +155,14 @@ pub(super) fn assumed_operand_paths(
     motion.into_iter().chain(paths).collect()
 }
 
-/// The loss for a version-3 scope whose connectors come from the fixed layout
-/// of its span because the version-three grammar gives no alignment.
+/// The loss for a version-3 scope that keeps the reading of the fixed layout
+/// of its span or class pair, because the version-three grammar gives no
+/// alignment that holds with the operands of that layout.
 pub(super) fn unread_scope_grammar(
     scope: &DesignParameterScope,
 ) -> cadmpeg_ir::report::loss::LossNote {
     crate::loss::F3dLossCode::AssemblyScopeGrammarUnread.note(format!(
-        "Design Assemble scope {} at {} has type version 3, and the version-three grammar gives it no alignment; it keeps what the fixed layout of its span gives, without the facing byte, the joint reference and the tail flags.",
+        "Design Assemble scope {} at {} has type version 3, and the version-three grammar gives no alignment that holds with its operands; it keeps the values of the fixed layout of its span or class pair, and the joint reference and the tail flags are not read.",
         scope.record_index,
         scope.byte_offset()
     ))
@@ -174,6 +179,64 @@ pub(super) fn has_wrapper_gap(
             .into_iter()
             .any(|path| crate::design::assembly::path_has_wrapper_gap(scope, path, types))
     })
+}
+
+/// Whether `paths_place_occurrences` can hold for `alignment`: a fixed layout
+/// of the version-3 `scope` states operand frames, and no path skips the index
+/// of its wrapper.
+fn fixed_layout_states_operands(
+    scope: &DesignParameterScope,
+    alignment: &DesignAssemblyAlignment,
+    types: &StreamTypes<'_>,
+) -> bool {
+    version(scope, types) == Some(3)
+        && matches!(
+            alignment.form,
+            Some(DesignAssemblyAlignmentForm::Qualified(_))
+        )
+        && AssemblyScopeGeneration::for_scope(scope)
+            .operand_frame_variant()
+            .is_some()
+        && !has_wrapper_gap(scope, alignment, types)
+}
+
+/// The number of additional owners before the alignment owners in local
+/// order. It is not zero where the fixed layout of a version-3 scope puts its
+/// placement owners first and the alignment owners are at the ordinals of that
+/// layout.
+fn leading_additional_owners(
+    scope: &DesignParameterScope,
+    alignment: &DesignAssemblyAlignment,
+    types: &StreamTypes<'_>,
+    owners: &[DesignParameterOwner],
+    additional: usize,
+) -> usize {
+    if version(scope, types) != Some(3) {
+        return 0;
+    }
+    let bounds = additional
+        .checked_add(4)
+        .and_then(|count| AssemblyScopeGeneration::for_scope(scope).alignment_lane_bounds(count));
+    let Some((start, end)) = bounds else {
+        return 0;
+    };
+    let at_layout_ordinals = alignment
+        .owners
+        .iter()
+        .zip(start..end)
+        .all(|(lane, ordinal)| {
+            owners.iter().any(|owner| {
+                native_stream(owner.id()) == native_stream(&scope.id)
+                    && owner.scope_record_index() == scope.record_index
+                    && owner.record_index() == lane.value
+                    && usize::try_from(owner.local_ordinal()) == Ok(ordinal)
+            })
+        });
+    if at_layout_ordinals {
+        start
+    } else {
+        0
+    }
 }
 
 pub(crate) fn relation_only(
@@ -287,10 +350,14 @@ impl VersionLayout {
     }
 }
 
-fn version_five(scope: &DesignParameterScope, types: &StreamTypes<'_>) -> bool {
+fn version(scope: &DesignParameterScope, types: &StreamTypes<'_>) -> Option<u32> {
     types
         .get(&u64::from(scope.record_index))
-        .is_some_and(|(_, version)| *version == 5)
+        .map(|(_, version)| *version)
+}
+
+fn version_five(scope: &DesignParameterScope, types: &StreamTypes<'_>) -> bool {
+    version(scope, types) == Some(5)
 }
 
 /// Whether a scope's joint binds its feature only after archive merge, which
@@ -339,11 +406,11 @@ impl ScopeGrammar {
         self.joint.checked_add(1) == Some(scope.record_index)
     }
 
-    /// Whether the flags state a current result, or the scope is that of a
-    /// suppressed feature, which has none.
-    fn states_current_result(&self, version_five: bool) -> bool {
+    /// Whether the occurrence paths of a scope of `version` name the operands
+    /// of its connectors. A suppressed feature has no current result.
+    fn paths_name_operands(&self, version: u32) -> bool {
         self.tail_state == [0, 0]
-            || self.tail_state == [1, 0] && (self.suppressed() || version_five)
+            || self.tail_state == [1, 0] && (self.suppressed() || version == 5)
     }
 
     /// Whether the state bytes and the no-result flag are a stored form of
@@ -780,7 +847,8 @@ pub(super) fn alignment(
         lanes.push(owner);
     }
     let paths = exact_assembly_operand_paths(bytes, records, scope, types)?;
-    let plain_state = grammar.states_current_result(version_five(scope, types));
+    let plain_state =
+        version(scope, types).is_some_and(|version| grammar.paths_name_operands(version));
     let form = match paths {
         Some(paths) if grammar.names_adjacent_joint(scope) && plain_state => {
             DesignAssemblyAlignmentForm::qualified(
@@ -1076,6 +1144,10 @@ pub(crate) fn valid_alignment(
     {
         return false;
     }
+    if alignment.paths_place_occurrences && !fixed_layout_states_operands(scope, alignment, types) {
+        return false;
+    }
+    let leading = leading_additional_owners(scope, alignment, types, owners, additional);
     if alignment.additional_owner_run.as_ref().is_some_and(|run| {
         !run.references
             .iter()
@@ -1095,16 +1167,34 @@ pub(crate) fn valid_alignment(
                         .values()
                         .any(|index| *index == reference.value)
                     && matches.next().is_some_and(|owner| {
-                        usize::try_from(owner.local_ordinal()) == Ok(4 + ordinal)
+                        let expected = ordinal + if ordinal < leading { 0 } else { 4 };
+                        usize::try_from(owner.local_ordinal()) == Ok(expected)
                     })
                     && matches.next().is_none()
             })
     }) {
         return false;
     }
-    let Some((locators, _)) = alignment_layout(scope, alignment, types) else {
+    let Some((locators, stride)) = alignment_layout(scope, alignment, types) else {
         return false;
     };
+    if alignment.joint_reference.as_ref().is_some_and(|joint| {
+        version(scope, types) != Some(3)
+            || alignment.operand_path_refs().is_none()
+            || joint.value.checked_add(1) == Some(scope.record_index)
+            || Some(joint.offset)
+                != scope
+                    .byte_offset()
+                    .checked_add(u64_from_index(locators[1] + stride))
+            || !types
+                .get(&u64::from(joint.value))
+                .is_some_and(|(guid, version)| {
+                    guid.eq_ignore_ascii_case(JOINT_TYPE_GUID)
+                        && *version == separate_joint::JOINT_VERSION
+                })
+    }) {
+        return false;
+    }
     let scalars = [
         alignment.angle(),
         alignment.offset()[0],
@@ -1131,6 +1221,11 @@ pub(crate) fn valid_alignment(
         })
     {
         return false;
+    }
+    if let Some(DesignAssemblyAlignmentForm::Qualified(operands)) = &alignment.form {
+        if operands.iter().any(states_carrier) {
+            return alignment.paths_place_occurrences && valid_carrier_operands(scope, operands);
+        }
     }
     if let Some(paths) = alignment.operand_path_refs() {
         for (path, relative) in paths.into_iter().zip(locators) {

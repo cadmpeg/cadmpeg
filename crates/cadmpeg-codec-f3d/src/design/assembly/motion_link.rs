@@ -41,7 +41,7 @@ pub(super) fn project(
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
-        let Some(joint_index) = scope.record_index.checked_sub(1) else {
+        let Some(joint_index) = super::separate_joint::joint_record(scope) else {
             continue;
         };
         if rotates_about_z.get(&(stream, joint_index)) == Some(&true) {
