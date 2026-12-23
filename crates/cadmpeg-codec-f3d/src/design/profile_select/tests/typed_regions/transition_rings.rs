@@ -583,6 +583,35 @@ fn a_whole_loop_without_a_stored_curve_stays_native_with_a_loss() {
     assert!(bound.holds(F3dLossCode::FeatureProfileRegionUnresolved));
 }
 
+/// The stored ring holds each side in the direction of its line. In a loop
+/// that runs clockwise the picked area is then outside the loop.
+#[test]
+fn a_whole_loop_on_the_other_side_of_the_stored_curves_stays_native() {
+    let clockwise = [
+        (LEFT, (0.0, 0.0), (0.0, 10.0)),
+        (TOP, (0.0, 10.0), (20.0, 10.0)),
+        (RIGHT, (20.0, 10.0), (20.0, 0.0)),
+        (BOTTOM, (20.0, 0.0), (0.0, 0.0)),
+    ];
+    for form in [Form::Counted, Form::Group] {
+        for (segments, assumed) in [(&RECTANGLE, true), (&clockwise, false)] {
+            let bound = bind_form(form, segments, &[segments], &[(0, false, &LEFT_PART)], &[]);
+            assert_eq!(
+                bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed),
+                assumed,
+                "{:?}",
+                bound.losses
+            );
+            assert_eq!(
+                bound.holds(F3dLossCode::FeatureProfileRegionUnresolved),
+                !assumed,
+                "{:?}",
+                bound.losses
+            );
+        }
+    }
+}
+
 /// A stored curve that is construction geometry now, or that was moved away
 /// from its ring, bounds no profile. The whole loop holds every other one.
 #[test]

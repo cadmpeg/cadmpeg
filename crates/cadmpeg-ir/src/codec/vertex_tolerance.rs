@@ -13,8 +13,8 @@
 //! convention the decoder converted on a record it read, and leaves the
 //! record measured. A vertex is left as stored where a
 //! missing position lies more than twice as far from it as the carrier
-//! itself does, or where that carrier distance cannot be measured: there a
-//! range is off, not the vertex.
+//! itself does, or where that carrier distance can be neither measured nor
+//! bounded: there a range is off, not the vertex.
 //!
 //! The pass measures each geometry again, at the tolerances it has widened,
 //! until a measure widens no tolerance: a widened vertex raises the allowance
@@ -79,6 +79,9 @@ const CARRIER_REFINEMENTS: usize = 48;
 
 /// The work one NURBS surface projection may spend.
 const SURFACE_PROJECTION_WORK: usize = 1_000_000;
+
+/// The work that bounding a NURBS surface's distance from below may spend.
+const SURFACE_CLEARANCE_WORK: usize = 100_000;
 
 /// Widens the tolerance of each vertex of the current geometry of `ir`, and
 /// of each resolved state of its evaluations and process states, that a
@@ -1062,7 +1065,7 @@ fn measure<'ir>(
                 let mut known = cached.clone();
                 let mut near = true;
                 for &(distance, carrier) in missed {
-                    let carrier = match known.iter().find(|(seen, _)| seen.names(carrier)) {
+                    let measured = match known.iter().find(|(seen, _)| seen.names(carrier)) {
                         Some(&(_, measure)) => measure,
                         None => {
                             let measure = match carrier {
@@ -1077,8 +1080,11 @@ fn measure<'ir>(
                             measure
                         }
                     };
-                    if carrier.is_none_or(|carrier| distance > CARRIER_DISTANCE_FACTOR * carrier) {
-                        near = false;
+                    near = match measured {
+                        Some(measured) => distance <= CARRIER_DISTANCE_FACTOR * measured,
+                        None => clears(carrier, position, distance / CARRIER_DISTANCE_FACTOR),
+                    };
+                    if !near {
                         break;
                     }
                 }
@@ -1193,6 +1199,23 @@ fn surface_distance(
     ))?
     .map(|at| Point3::distance(at.get(), point))
     .filter(|distance| distance.is_finite()))
+}
+
+/// Whether a carrier whose distance from `point` was not measured is known to
+/// lie at least `radius` from it. Only a NURBS surface is bounded.
+fn clears(carrier: ComparedCarrier<'_>, point: Point3, radius: f64) -> bool {
+    let ComparedCarrier::Surface(_, surface) = carrier else {
+        return false;
+    };
+    let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = surface.solved() else {
+        return false;
+    };
+    crate::eval::surface_clearance::nurbs_surface_clears_point_with_budget(
+        nurbs,
+        point,
+        radius,
+        &WorkBudget::new(SURFACE_CLEARANCE_WORK),
+    ) == Some(true)
 }
 
 /// The distance of `point` from `curve` over the curve's own domain, or

@@ -674,6 +674,7 @@ mod tests {
                         entity_suffix: 101,
                         browser_node_entity: 102,
                         visible: false,
+                        display: None,
                     },
                 )
                 .unwrap(),
@@ -688,6 +689,7 @@ mod tests {
                         entity_suffix: 202,
                         browser_node_entity: 203,
                         visible: true,
+                        display: None,
                     },
                 )
                 .unwrap(),

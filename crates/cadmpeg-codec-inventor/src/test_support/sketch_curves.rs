@@ -277,3 +277,94 @@ pub(crate) fn line_midpoint_entities() -> Vec<PmDcSketchEntity> {
     entities.push(start);
     entities
 }
+
+pub(crate) fn closed_stored_spline_entities() -> Vec<PmDcSketchEntity> {
+    let mut entities = stored_spline_entities();
+    edit_entity(&mut entities[2], |payload| {
+        let crate::sketch::PmDcSketchEntityKind::Spline { data } = &mut payload.kind else {
+            panic!("spline");
+        };
+        let mut value = json::to_value(&**data).expect("spline data");
+        value["primary"]["poles"][3] = value["primary"]["poles"][0].clone();
+        value["secondary"] = value["primary"].clone();
+        value["point_values"]["values"] = cadmpeg_core::json!([0, 1, 0]);
+        **data = json::from_value(value).expect("closed spline data");
+    });
+    entities
+}
+
+pub(crate) fn closed_spline_profile(
+    raw_sketch: &crate::sketch::PmDcSketch,
+    transform: &crate::sketch::PmDcTransform,
+    directions: &[crate::sketch::PmDcDirection],
+    neutral_sketch: &mut crate::sketch::read::ReadSketch,
+) -> (
+    crate::sketch::SketchInventory,
+    crate::sketch::SketchProjection,
+    [crate::feature::PmDcEntityStyleLink; 1],
+) {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    let mut spline_entities = crate::test_support::sketch_curves::closed_stored_spline_entities();
+    for entity in &mut spline_entities {
+        crate::test_support::sketch_curves::edit_entity(entity, |payload| {
+            payload.sketch = PmDcReference::from_packed(51);
+        });
+    }
+    let spline_sketch = Located::new(
+        crate::sketch::PmDcSketchPayload {
+            entities: crate::pmdc::PmDcReferenceList::new(
+                8,
+                Some(crate::pmdc::PmDcListMetadata::U16([2, 0])),
+                vec![4, 5, 8]
+                    .into_iter()
+                    .map(PmDcReference::from_packed)
+                    .collect(),
+            )
+            .expect("sketch members"),
+            ..crate::sketch::PmDcSketchPayload::clone(raw_sketch)
+        },
+        raw_sketch.identity.type_id.clone(),
+        raw_sketch.identity.segment_token.clone(),
+        50,
+    );
+    let spline_inventory = crate::sketch::SketchInventory {
+        sketches: vec![spline_sketch],
+        entities: spline_entities,
+        transforms: vec![transform.clone()],
+        directions: directions.to_vec(),
+        constraints: Vec::new(),
+        projection_links: Vec::new(),
+        edge_items: Vec::new(),
+        selector_sources: Vec::new(),
+        text_members: Vec::new(),
+        issues: Vec::new(),
+    };
+    let spline_arena = DecodeArena::new();
+    let (spline_ctx, _) =
+        DecodeContext::from_root_bytes(&[], &spline_arena, &DecodePolicy::service())
+            .expect("spline context");
+    let spline_projection =
+        crate::sketch::project(&spline_ctx, &spline_inventory, &[]).expect("closed spline sketch");
+    let spline_links = [Located::new(
+        json::from_value(cadmpeg_core::json!({
+            "save_version_major": 29,
+            "header": {
+                "header_value": 0, "header_id": 0, "values": [0, 0],
+                "owner": PmDcReference::from_packed(8),
+                "parent": PmDcReference::from_packed(0),
+                "next": PmDcReference::from_packed(0)
+            },
+            "value": 0, "associative_id": 1, "entity_type": 2
+        }))
+        .expect("curve entity link"),
+        crate::record_identity::RecordTypeId::from_bytes(crate::pmdc::inventor_id(0x9087_4d15)),
+        raw_sketch.identity.segment_token.clone(),
+        51,
+    )];
+    let [sketch] = spline_projection.reads.sketches.as_slice() else {
+        panic!("one sketch");
+    };
+    assert!(matches!(sketch.profiles.as_slice(), [profile] if profile.len() == 1));
+    *neutral_sketch = sketch.clone();
+    (spline_inventory, spline_projection, spline_links)
+}
