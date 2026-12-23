@@ -240,7 +240,10 @@ pub(super) fn exact_position_operand_path(
             target.value,
             target.offset,
             at,
-            |retained| ctx.retain_bytes(retained, "retain F3D Position locator path"),
+            |retained| {
+                ctx.admit_optional(retained, 0, "retain F3D Position locator path")
+                    .map_err(CodecError::from)
+            },
         ) {
             Ok(path) => path,
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),

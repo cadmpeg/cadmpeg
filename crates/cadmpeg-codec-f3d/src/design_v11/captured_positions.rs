@@ -64,15 +64,11 @@ fn options(
         .rows
         .iter()
         .map(|row| {
-            let values = 3 + row.matrix.as_ref().map_or(0, |matrix| matrix.value.len());
-            values * std::mem::size_of::<NativeOption>()
+            let values = 8 + row.matrix.as_ref().map_or(0, |matrix| matrix.value.len());
+            u64_from_index(values) * u64_from_index(std::mem::size_of::<NativeOption>())
         })
-        .sum::<usize>();
-    ctx.admit_optional(
-        u64_from_index(bytes),
-        0,
-        "state F3D captured-position options",
-    )?;
+        .sum::<u64>();
+    ctx.admit_optional(bytes, 0, "state F3D captured-position options")?;
     let codec = cadmpeg_ir::codec_id!("f3d");
     let mut options = NativeOptions::new();
     for (ordinal, row) in positions.rows.iter().enumerate() {

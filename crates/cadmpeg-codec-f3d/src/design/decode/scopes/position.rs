@@ -114,39 +114,60 @@ pub(in crate::design) fn decode(
     else {
         return Ok(None);
     };
-    let general = match read_prefix(ctx, bounded, scope, version) {
-        Some((prefix, view, count)) => {
-            read_rows(ctx, bounded, view, count)?.map(|rows| (Some(prefix), rows))
+    let read = |prefix: Option<DesignCapturedPrefix>, view, count| {
+        let Some(rows) = read_rows(ctx, bounded, view, count)? else {
+            return Ok(None);
+        };
+        let positions = DesignCapturedPositions {
+            class_version: version,
+            operation_base_version: operation_base,
+            prefix,
+            rows,
+            paths: Vec::new(),
+        };
+        with_paths(ctx, bytes, records, scope, types, positions)
+    };
+    if let Some((prefix, view, count)) = read_prefix(ctx, bounded, scope, version) {
+        if let Some(positions) = read(Some(prefix), view, count)? {
+            return Ok(Some(positions));
         }
-        None => None,
-    };
-    let (prefix, mut rows) = match general {
-        Some(read) => read,
-        None => match single_row(bounded, end, scope, version) {
-            Some((view, count)) => match read_rows(ctx, bounded, view, count)? {
-                Some(rows) => (None, rows),
-                None => return Ok(None),
-            },
-            None => return Ok(None),
-        },
-    };
-    let mut paths = Vec::new();
+    }
+    match single_row(bounded, end, scope, version) {
+        Some((view, count)) => read(None, view, count),
+        None => Ok(None),
+    }
+}
+
+/// `positions` with the operand path of each row target; `None` when a budget
+/// refuses a path or the record does not fill its scope.
+fn with_paths(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+    types: &StreamTypes<'_>,
+    mut positions: DesignCapturedPositions,
+) -> Result<Option<DesignCapturedPositions>, CodecError> {
     let mut by_target = std::collections::BTreeMap::new();
-    for position in &mut rows {
+    for position in &mut positions.rows {
         position.path_index = match by_target.entry(position.target.value) {
             std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
             std::collections::btree_map::Entry::Vacant(entry) => {
-                let path = exact_position_operand_path(
+                let path = match exact_position_operand_path(
                     ctx,
                     bytes,
                     records,
                     scope,
                     types,
                     &position.target,
-                )?;
+                ) {
+                    Ok(path) => path,
+                    Err(CodecError::ResourceLimit(_)) => return Ok(None),
+                    Err(error) => return Err(error),
+                };
                 let index = path.map(|path| {
-                    let index = paths.len();
-                    paths.push(path);
+                    let index = positions.paths.len();
+                    positions.paths.push(path);
                     index
                 });
                 entry.insert(index);
@@ -154,17 +175,10 @@ pub(in crate::design) fn decode(
             }
         };
     }
-    let positions = DesignCapturedPositions {
-        class_version: version,
-        operation_base_version: operation_base,
-        prefix,
-        rows,
-        paths,
-    };
     Ok(positions.valid_for_scope(scope).then_some(positions))
 }
 
-/// The `count` rows that fill `view`.
+/// The `count` rows that fill `view`; `None` also when a budget refuses them.
 fn read_rows(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -186,7 +200,12 @@ fn read_rows(
     let retained = u64_from_index(count)
         .checked_mul(u64_from_index(retained_per_row))
         .ok_or_else(|| CodecError::malformed("F3D captured-position storage size overflows"))?;
-    ctx.retain_bytes(retained, "retain F3D captured positions")?;
+    if ctx
+        .admit_optional(retained, 0, "retain F3D captured positions")
+        .is_err()
+    {
+        return Ok(None);
+    }
     let mut rows = ctx.alloc_filled(count, empty, "decode F3D captured positions")?;
     for position in &mut rows {
         let Some(parsed) = read_row(bytes, &mut view) else {

@@ -292,11 +292,10 @@ fn position_shares_large_repeated_paths_on_wire_and_enforces_aggregate_budget() 
     }
     policy.limits.max_retained_bytes = 512 * 1024;
     crate::test_support::with_decode_policy(&policy, |ctx| {
-        assert!(matches!(
-            decode(ctx, &bytes, &records, &scope, &types, None),
-            Err(CodecError::ResourceLimit(_))
-        ));
-        assert!(ctx.resource_refusal().is_some());
+        assert!(decode(ctx, &bytes, &records, &scope, &types, None)
+            .unwrap()
+            .is_none());
+        assert!(ctx.resource_refusal().is_none());
     });
     scope.captured_positions = Some(Box::new(positions));
     let wire = json::to_value(&scope).unwrap();
@@ -790,6 +789,68 @@ fn a_budget_that_refuses_the_joints_leaves_the_position_unread_and_the_decode_ru
             .is_none());
         assert!(ctx.resource_refusal().is_none());
     });
+}
+
+#[test]
+fn a_budget_that_refuses_the_rows_leaves_the_position_unread_and_the_decode_running() {
+    let rows = vec![(0, 700, None); 4096];
+    for version in [4, 5, 6] {
+        let record = Record {
+            version,
+            flag: false,
+            typed: false,
+            joints: &[],
+            rows: &rows,
+        };
+        let (bytes, _) = record.bytes();
+        let types = std::collections::HashMap::from([(500, (TYPE_GUID, version))]);
+        let scope = admit(&bytes).unwrap();
+        assert_eq!(read(&bytes, &scope, &types).unwrap().rows.len(), 4096);
+        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+        let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+        policy.limits.max_retained_bytes = 64 * 1024;
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            assert!(decode(ctx, &bytes, &records, &scope, &types, None)
+                .unwrap()
+                .is_none());
+            assert!(ctx.resource_refusal().is_none());
+        });
+    }
+}
+
+#[test]
+fn a_version_four_position_keeps_its_fixed_row_when_a_budget_refuses_its_joint_list() {
+    let local = reference(801, false);
+    let freedoms = [(Some(810), 2, 6, 0.5)];
+    let joints = [(local.as_slice(), 802, 2, &freedoms[..])];
+    let record = Record {
+        version: 4,
+        flag: false,
+        typed: false,
+        joints: &joints,
+        rows: &[(0, 700, Some(MOVED))],
+    };
+    let (bytes, _) = record.bytes();
+    let types = std::collections::HashMap::from([(500, (TYPE_GUID, 4))]);
+    let scope = admit(&bytes).unwrap();
+    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+    let mut prefixes = std::collections::BTreeSet::new();
+    for limit in (0..8192).step_by(8) {
+        let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+        policy.limits.max_retained_bytes = limit;
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            let read = decode(ctx, &bytes, &records, &scope, &types, None).unwrap();
+            assert!(ctx.resource_refusal().is_none());
+            prefixes.insert(read.map(|positions| {
+                assert_eq!(positions.rows[0].target.value, 700);
+                positions.prefix.is_some()
+            }));
+        });
+    }
+    assert_eq!(
+        prefixes.into_iter().collect::<Vec<_>>(),
+        [None, Some(false), Some(true)]
+    );
 }
 
 #[test]

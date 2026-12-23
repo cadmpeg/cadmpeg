@@ -745,7 +745,7 @@ fn decode_header_chunk(
             losses.extend(match &scope.captured_positions {
                 Some(positions) => super::position::assumed_joints(&scope, positions),
                 None => Some(crate::loss::F3dLossCode::PositionEnvelopeUnparsed.note(format!(
-                    "Position scope {} has no admitted captured-position envelope, or its joints exceed the retained budget; the decoder retains its native scope.", scope.id
+                    "Position scope {} has no admitted captured-position envelope, or its rows, joints and paths exceed the retained budget; the decoder retains its native scope.", scope.id
                 ))),
             });
         }
