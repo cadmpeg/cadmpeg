@@ -4431,6 +4431,7 @@ mod tests {
                 "sketch.fixed-point-assumed",
                 "sketch.curve-tail-construction-assumed",
                 "sketch.fixed-line-assumed",
+                "sketch.fixed-arc-assumed",
                 "sketch.origin-assumed",
                 "sketch.offset-one-operand-assumed",
                 "feature.chamfer-edge-role-assumed",
