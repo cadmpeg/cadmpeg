@@ -50542,6 +50542,109 @@ source = "spec"
 anchor = "A `ContourFlange` scope uses type GUID"
 
 [[record]]
+name = "sheet_metal_contour_v7_prefix"
+kind = "byte"
+section = "3.1"
+anchor = "A version-7 `ContourFlange` scope stores"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/contour/current.rs"
+note = "Offsets are relative to the scope's primary indexed header. The nullable `AgainstDistance` owner reference follows the vector."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "zero_run"
+offset = 11
+type = "bytes[9]"
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "extension"
+offset = 20
+type = "u8"
+value = 1
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "extension_word"
+offset = 21
+type = "u32"
+value = 0
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "present"
+offset = 25
+type = "u8"
+value = 1
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "operation"
+offset = 26
+type = "u32"
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "control"
+offset = 30
+type = "u32"
+value = 1
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "control_zero_run"
+offset = 34
+type = "bytes[9]"
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "symmetric"
+offset = 43
+type = "u8"
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "two_sides"
+offset = 44
+type = "u8"
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "second_side"
+offset = 45
+type = "u8"
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "centered"
+offset = 46
+type = "u8"
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record.field]]
+name = "direction"
+offset = 47
+type = "f64[3]"
+source = "spec"
+anchor = "A version-7 `ContourFlange` scope stores"
+
+[[record]]
 name = "sheet_metal_contour_vector_owner"
 kind = "byte"
 section = "3.1"
