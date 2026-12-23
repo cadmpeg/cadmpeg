@@ -495,3 +495,13 @@ fn active_calls_during_idle_window_keep_pool_alive_without_waking_waiter() {
         pool.live_workers()
     );
 }
+
+#[test]
+fn a_pool_first_used_by_serial_work_keeps_the_process_workers() {
+    let threads = super::super::serially(|| WorkerPool::global().threads);
+    let expected = match super::super::process_parallelism() {
+        1 => 0,
+        threads => threads,
+    };
+    assert_eq!(threads, expected);
+}

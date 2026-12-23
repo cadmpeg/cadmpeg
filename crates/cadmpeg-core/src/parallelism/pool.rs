@@ -30,7 +30,7 @@ use std::time::Instant;
 #[cfg(not(target_arch = "wasm32"))]
 use rayon_core::{ThreadPool, ThreadPoolBuilder};
 
-use super::parallelism;
+use super::process_parallelism;
 #[cfg(not(target_arch = "wasm32"))]
 use super::WORKER_STACK_BYTES;
 
@@ -146,12 +146,12 @@ fn reserve_helpers(free: &AtomicUsize, want: usize) -> usize {
 }
 
 impl WorkerPool {
-    /// The process's pool: up to [`parallelism`] workers, and none where
-    /// [`parallelism`] is 1 or the target has no threads.
+    /// The process's pool: up to [`process_parallelism`] workers, and none
+    /// where that is 1 or the target has no threads.
     pub(crate) fn global() -> &'static WorkerPool {
         static POOL: OnceLock<WorkerPool> = OnceLock::new();
         POOL.get_or_init(|| {
-            let threads = match parallelism() {
+            let threads = match process_parallelism() {
                 _ if cfg!(target_arch = "wasm32") => 0,
                 1 => 0,
                 threads => threads,

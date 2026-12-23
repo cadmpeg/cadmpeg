@@ -3,6 +3,7 @@
 //! and a schedule that runs independent items on them in item order. The
 //! worker threads stay between calls while calls keep coming.
 
+use std::cell::Cell;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
@@ -16,11 +17,45 @@ use pool::WorkerPool;
 /// A test runner that already runs a test per core sets it to 1.
 pub const THREADS_ENV: &str = "CADMPEG_THREADS";
 
-/// Returns the worker threads one call may use: `CADMPEG_THREADS` when it
-/// holds a positive integer, else the available parallelism. Every value
-/// gives the same output; 1 takes each site's serial path.
+thread_local! {
+    /// Whether the calls of this thread run inside [`serially`].
+    static SERIAL: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Restores [`SERIAL`] when [`serially`] ends, also by a panic.
+struct RestoreSerial(bool);
+
+impl Drop for RestoreSerial {
+    fn drop(&mut self) {
+        SERIAL.set(self.0);
+    }
+}
+
+/// Runs `work` on the calling thread with a [`parallelism`] of 1, so that
+/// the calls it makes start no worker thread. The output is the same as
+/// without the limit. A caller that makes many short calls, such as one
+/// measurement for each stored state of a design, saves the memory that
+/// worker threads keep between calls.
+pub fn serially<R>(work: impl FnOnce() -> R) -> R {
+    let _restore = RestoreSerial(SERIAL.replace(true));
+    work()
+}
+
+/// Returns the worker threads one call may use: 1 inside [`serially`], else
+/// `CADMPEG_THREADS` when it holds a positive integer, else the available
+/// parallelism. Every value gives the same output; 1 takes each site's
+/// serial path.
 #[must_use]
 pub fn parallelism() -> usize {
+    if SERIAL.get() {
+        1
+    } else {
+        process_parallelism()
+    }
+}
+
+/// The worker threads of the process, whatever the calling thread limits.
+fn process_parallelism() -> usize {
     static THREADS: OnceLock<usize> = OnceLock::new();
     *THREADS.get_or_init(|| {
         std::env::var(THREADS_ENV)
@@ -34,15 +69,22 @@ pub fn parallelism() -> usize {
 /// Runs `caller` on the calling thread while up to `helpers` workers of the
 /// process's pool each run `task` once, returning what `caller` returned once
 /// every started run of `task` has returned.
+///
+/// Inside [`serially`], `caller` runs without workers.
 pub fn join_pool<F: Fn() + Sync, R>(helpers: usize, task: &F, caller: impl FnOnce() -> R) -> R {
+    let helpers = if SERIAL.get() { 0 } else { helpers };
     WorkerPool::global().join(helpers, task, caller)
 }
 
 /// Returns the number of idle helper permits currently available in the
-/// process's worker pool.
+/// process's worker pool, and 0 inside [`serially`].
 #[must_use]
 pub fn available_helpers() -> usize {
-    WorkerPool::global().free_workers()
+    if SERIAL.get() {
+        0
+    } else {
+        WorkerPool::global().free_workers()
+    }
 }
 
 type IdleCleanups = Mutex<Vec<fn()>>;
@@ -358,6 +400,30 @@ pub fn stream<T: Send>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn serial_work_starts_no_worker_and_ends_with_its_call() {
+        let outside = parallelism();
+        let runs = AtomicUsize::new(0);
+        let task = || {
+            runs.fetch_add(1, Ordering::Relaxed);
+        };
+        serially(|| {
+            assert_eq!(parallelism(), 1);
+            assert_eq!(available_helpers(), 0);
+            assert!(Schedule::default().runs_serially());
+            serially(|| assert_eq!(parallelism(), 1));
+            assert_eq!(parallelism(), 1);
+            join_pool(4, &task, || std::thread::sleep(Duration::from_millis(20)));
+            let elsewhere = std::thread::scope(|scope| scope.spawn(parallelism).join());
+            assert_eq!(elsewhere.expect("the thread ends"), outside);
+        });
+        assert_eq!(runs.load(Ordering::Relaxed), 0);
+        assert_eq!(parallelism(), outside);
+        let panicked = std::panic::catch_unwind(|| serially(|| panic!("ends the serial work")));
+        assert!(panicked.is_err());
+        assert_eq!(parallelism(), outside);
+    }
 
     #[test]
     fn the_items_after_the_serial_span_run_in_parallel_in_order() {
