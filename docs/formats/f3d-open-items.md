@@ -118,6 +118,14 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** A save of a body with an appearance of a user library, a save of a body with a material of a user library, and a save of a body that takes its appearance from such a material, each with the appearance and its source as Fusion shows them.
 
+### DR-4237C. Body-presentation owners without a body-map pair
+
+**Question.** Which record states the BREP blob and the body selector of a body-presentation owner whose entity suffix no body-map pair stores, or does such an owner have no stored body?
+
+**Known.** `f3d.md` §3.1 "The named-owner form uses" gives the record. The record joins to a body only through a body-map pair with its entity suffix. Such an owner stores a complete material envelope. The browser node that names its entity suffix stores hidden flag `1`, and the `BodiesRoot` list names the owner. No Body container lists the owner, also not the container that the owner references. The snapshot body map (`f3d.md` §3.1 "The sibling snapshot body-map family") can name a `BREP.<uuid>.smb` blob and store no pair for the owner. The decoder binds no appearance, physical material, or display name, and charges `design.body-presentation-owner-unresolved`.
+
+**Need.** A save of a design with two bodies, and a save after a later `Extrude` joins the second body to the first one, with the body-map pairs, the `BodiesRoot` list, and the browser node of the second body in each save.
+
 ### DR-4320. Face entries with an inline type GUID, a shader family with an unexpected colour, or another library
 
 **Question.** Which appearance and which colour does Fusion show on a face whose entry has one of these forms?
@@ -1464,11 +1472,11 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 **Question.** Which body does a recipe selection of a sketch derivation name when its record has type version `1`, when its body-node run does not name one node, or when the history of the named body holds no single match of the recipe? What does the flag byte before the nested reference of a recipe selection state, and does it change which body the body-node run names? Which relation joins a derivation result entry that names no decoded sketch point or curve record?
 
-**Known.** A derivation record of type `F1451EC8-11A4-4952-84ED-5AB7C13E2E83` references a result map (`CA72DD8E-2861-4DDD-9721-03039B5FB113`), a `Sketch` scope (`8DA771B7-52ED-42FC-94E2-2353FE141373`), and a source selection (`2CA5A1CD-C99B-4C9B-91AF-57989148E841`). The result map closes with `[1, 0, 0, 0, 0, 0, 0, 0]`. Some derivation records do not close the grammar, and some result entries name no decoded sketch point or curve record. `f3d.md` §3.1 "A recipe selection of type" gives the body-node run of type versions `2` and `3`, and the history and the state in which the recipe is matched.
+**Known.** A derivation record of type `F1451EC8-11A4-4952-84ED-5AB7C13E2E83` references a result map (`CA72DD8E-2861-4DDD-9721-03039B5FB113`), a `Sketch` scope (`8DA771B7-52ED-42FC-94E2-2353FE141373`), and a source selection (`2CA5A1CD-C99B-4C9B-91AF-57989148E841`). The result map closes with `[1, 0, 0, 0, 0, 0, 0, 0]`. Some derivation records do not close the grammar, and some result entries name no decoded sketch point or curve record. `f3d.md` §3.1 "A recipe selection of type" gives the body-node run of type versions `2` and `3`, and the history and the state in which the recipe is matched. With the flag byte `1`, the stored result can be the exact projection of the matched edge, and it can also be a curve that no projection of that edge gives, such as a spline for a straight edge.
 
 **Need.** A recipe selection of type version `1` with its body named by Fusion, a selection whose body-node run names several nodes or none, a selection whose recipe has no match in the history of its body, and two selections that differ in the flag byte. The derivation and result-map frames of the records that do not close.
 
-**Note.** A source that is matched outside the history and state of the named body, or without a named body, reports `design.sketch-derivation-history-assumed` in a design with several histories. A source whose selection stores the flag byte `1` reports it also, unless the stored results are the exact projection of the matched edge (`f3d.md` §3.1 "A recipe selection of type"). Unresolved source selections report `design.sketch-derivation-source-native`. Undecoded derivation records and result entries without a decoded sketch entity report `sketch.derivation-undecoded` and keep the sketch records as free entities.
+**Note.** A source that is matched outside the history and state of the named body, or without a named body, reports `design.sketch-derivation-history-assumed` in a design with several histories. A source whose selection stores the flag byte `1` reports it also, unless the stored results are the exact projection of the matched edge (`f3d.md` §3.1 "A recipe selection of type"). The decoder does not test a result that is not in a Sketch plane, as in a spatial Sketch, or an edge that is not straight or circular, and keeps the loss for them. Unresolved source selections report `design.sketch-derivation-source-native`. Undecoded derivation records and result entries without a decoded sketch entity report `sketch.derivation-undecoded` and keep the sketch records as free entities.
 
 ### DR-4065A. One-clause edge recipe whose selected edge is open or has a face outside its references
 
