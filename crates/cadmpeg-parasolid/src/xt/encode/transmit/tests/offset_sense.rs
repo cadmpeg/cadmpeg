@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The `OFFSET_SURF` header sense over a `B_SURFACE` support.
 
+use crate::test_support::mesh::profile;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::Sense;
 
-use super::{
-    derived_model, example_cube, framed, offset, read_back, transmit_profile,
-    METRE_ROUND_TRIP_TOLERANCE,
-};
+use super::{example_cube, framed, offset, read_back, METRE_ROUND_TRIP_TOLERANCE};
 use crate::records::node_type::{B_SURFACE, FACE, OFFSET_SURF};
+use crate::test_support::derived::derived_model;
 use crate::xt::encode::write_transmit_stream;
 use crate::xt::node_kind::NodeKind;
 
@@ -65,7 +64,7 @@ fn header_sense(stream: &[u8], kind: u16) -> u8 {
 fn an_offset_of_a_reversed_b_surface_repeats_its_minus_sense() {
     for (normal_reversed, stated) in [(false, b'+'), (true, b'-')] {
         let ir = offset_of_nurbs(normal_reversed, Sense::Forward);
-        let stream = write_transmit_stream(&ir, &transmit_profile()).expect("the offset writes");
+        let stream = write_transmit_stream(&ir, &profile()).expect("the offset writes");
         assert_eq!(header_sense(&stream, B_SURFACE), stated);
         assert_eq!(
             header_sense(&stream, OFFSET_SURF),
@@ -79,7 +78,7 @@ fn an_offset_of_a_reversed_b_surface_repeats_its_minus_sense() {
 fn the_distance_over_a_b_surface_follows_its_sense_oriented_normal() {
     for normal_reversed in [false, true] {
         let ir = offset_of_nurbs(normal_reversed, Sense::Forward);
-        let stream = write_transmit_stream(&ir, &transmit_profile()).expect("the offset writes");
+        let stream = write_transmit_stream(&ir, &profile()).expect("the offset writes");
         let read = read_back(&stream).offset_surfaces();
         let [offset] = read.as_slice() else {
             panic!("one offset surface reads back");
@@ -97,8 +96,7 @@ fn a_face_on_an_offset_of_a_reversed_b_surface_composes_the_minus_header() {
     for face_sense in [Sense::Forward, Sense::Reversed] {
         for (normal_reversed, flipped) in [(false, false), (true, true)] {
             let ir = offset_of_nurbs(normal_reversed, face_sense);
-            let stream =
-                write_transmit_stream(&ir, &transmit_profile()).expect("the offset writes");
+            let stream = write_transmit_stream(&ir, &profile()).expect("the offset writes");
             let records = framed(&stream);
             let stated = records
                 .nodes()
@@ -130,7 +128,7 @@ fn a_face_on_an_offset_of_a_reversed_b_surface_composes_the_minus_header() {
 fn a_valid_and_an_unchecked_offset_of_a_reversed_b_surface_read_the_same() {
     for face_sense in [Sense::Forward, Sense::Reversed] {
         let ir = offset_of_nurbs(true, face_sense);
-        let unchecked = write_transmit_stream(&ir, &transmit_profile()).expect("the offset writes");
+        let unchecked = write_transmit_stream(&ir, &profile()).expect("the offset writes");
         let at = framed(&unchecked)
             .nodes()
             .find(|node| node.kind() == OFFSET_SURF)

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use crate::test_support::decode;
 
 use super::super::{tokenize, ParameterDefect, Token, TokenValue, TokenizeFailure};
 use crate::global::{GlobalTable, NumericLimits};
@@ -11,7 +9,6 @@ use crate::test_support::test_curves_and_surfaces::point_file_with_global;
 use crate::test_support::test_owned::{
     owned_test_file, owned_test_file_with_raw_parameters, OwnedTestEntity,
 };
-use crate::IgesCodec;
 
 #[test]
 fn numeric_parameter_and_delimiter_must_share_a_card() {
@@ -158,9 +155,7 @@ fn parameter_numeric_capability_checks_are_proven_for_v4_and_v5_0() {
             .expect("point Parameter Data");
         bytes[offset..offset + old.len()].copy_from_slice(new);
 
-        let result = IgesCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-            .unwrap();
+        let result = decode(bytes);
         assert!(result.ir().geometry.points.is_empty(), "version {version}");
         assert!(result.report().losses.iter().any(|loss| {
             loss.code == IgesLossCode::ParameterLiteralUnusable.kind()
@@ -244,18 +239,9 @@ fn a_split_numeric_parameter_is_quarantined_in_the_decode() {
     let mut x = String::with_capacity(60);
     x.extend(std::iter::repeat_n('0', 59));
     x.push('1');
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(owned_test_file_with_raw_parameters(&[OwnedTestEntity {
-                entity_type: 116,
-                form: 0,
-                label: "SPLIT".into(),
-                status: "00010000",
-                parameters: format!("116,{x},2,3,0;"),
-            }])),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(owned_test_file_with_raw_parameters(&[
+        OwnedTestEntity::new(116, 0, "SPLIT", "00010000", format!("116,{x},2,3,0;")),
+    ]));
 
     assert!(result.ir().geometry.points.is_empty());
     assert_eq!(result.report().losses.len(), 1, "{:#?}", result.report());
@@ -380,21 +366,21 @@ fn numeric_with_limits_zero_alloc_matches_legacy() {
 #[test]
 fn parallel_back_pointer_and_trailing_analysis_match_serial() {
     let mut entities = Vec::with_capacity(4300);
-    entities.push(OwnedTestEntity {
-        entity_type: 406,
-        form: 15,
-        label: "NAME".into(),
-        status: "00010000",
-        parameters: "406,1,4HTEST;".into(),
-    });
+    entities.push(OwnedTestEntity::new(
+        406,
+        15,
+        "NAME",
+        "00010000",
+        "406,1,4HTEST;",
+    ));
     for i in 1..4300 {
-        entities.push(OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: format!("P{i}"),
-            status: "00010000",
-            parameters: "116,1,2,3,0,0,1,1;".into(),
-        });
+        entities.push(OwnedTestEntity::new(
+            116,
+            0,
+            format!("P{i}"),
+            "00010000",
+            "116,1,2,3,0,0,1,1;",
+        ));
     }
     let bytes = owned_test_file(&entities);
     let scan = crate::card::scan(&bytes).unwrap();

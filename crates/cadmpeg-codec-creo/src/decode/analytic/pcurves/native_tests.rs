@@ -1,3 +1,10 @@
+use crate::test_support::circle_geometry;
+use crate::test_support::cylinder_geometry;
+use crate::test_support::model_surface;
+use crate::test_support::plane_geometry;
+use crate::test_support::sphere_geometry;
+use crate::test_support::torus_geometry;
+use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_test_support::edit;
 
 use super::{solve_pcurve_vertex_domains, solve_pcurve_vertex_domains_with_authoritative_points};
@@ -14,13 +21,20 @@ use crate::lane_refusal::LaneRefusals;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     nurbs::NurbsCurve, pcurve::PcurveGeometry, CurveGeometry, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use std::collections::BTreeMap;
 
 const EPS_LATITUDE_RADIUS: f64 = 1.0e-12;
+
+#[track_caller]
+fn line_pcurve_frame(pcurve: &PcurveGeometry) -> (Point2, Point2) {
+    let PcurveGeometry::Line(line) = pcurve else {
+        panic!("line pcurve: {pcurve:#?}");
+    };
+    (*line.origin().as_raw(), *line.direction().as_raw())
+}
 
 fn path_activity() -> super::PcurvePathActivity {
     let mut scan = crate::test_support::empty_container_scan();
@@ -73,18 +87,17 @@ fn reconciles_pcurve_endpoints_across_evaluable_face_charts() {
         (1, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
         (2, [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]),
     ] {
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ir.geometry.surfaces.push(model_surface(
+            id,
+            SolvedSurfaceGeometry::Plane(
                 cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::from(normal),
                     Vector3::from(u_axis),
                 )
                 .expect("valid PlaneSurface fixture"),
-            )),
-            source_object: None,
-        });
+            ),
+        ));
     }
     assert_eq!(
         mapped_pcurve_endpoints(
@@ -106,22 +119,16 @@ fn reconciles_pcurve_endpoints_across_evaluable_face_charts() {
 
 #[test]
 fn maps_linear_pcurves_to_exact_analytic_carriers() {
-    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
+    let plane = SurfaceGeometry::Solved(plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ));
-    let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-        )
-        .expect("valid CylinderSurface fixture"),
+    let cylinder = SurfaceGeometry::Solved(cylinder_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        2.0,
     ));
     let cone = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
         cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
@@ -134,14 +141,11 @@ fn maps_linear_pcurves_to_exact_analytic_carriers() {
         )
         .expect("valid ConeSurface fixture"),
     ));
-    let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-        )
-        .expect("valid SphereSurface fixture"),
+    let sphere = SurfaceGeometry::Solved(sphere_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        2.0,
     ));
 
     assert!(matches!(
@@ -285,15 +289,12 @@ fn maps_linear_pcurves_to_exact_analytic_carriers() {
         (radius - 2.0 * 0.25_f64.cos()).abs() <= EPS_LATITUDE_RADIUS
     }));
 
-    let torus = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-        cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            3.0,
-            1.0,
-        )
-        .expect("valid TorusSurface fixture"),
+    let torus = SurfaceGeometry::Solved(torus_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        3.0,
+        1.0,
     ));
     assert!(matches!(
         (
@@ -531,13 +532,10 @@ fn pcurve_direction_flags_assign_endpoint_order() {
 }
 
 fn plane() -> SurfaceGeometry {
-    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 0.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
+    SurfaceGeometry::Solved(plane_geometry(
+        [0.0, 0.0, 3.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
     ))
 }
 
@@ -575,14 +573,7 @@ fn assert_pcurve_matches_curve(
 
 #[test]
 fn orients_uv_endpoints_by_the_coedge_traversal() {
-    let evaluation_arena = cadmpeg_core::decode::DecodeArena::new();
-    let evaluation_policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (evaluation_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &evaluation_arena,
-        &evaluation_policy,
-    )
-    .expect("evaluation root");
+    let evaluation_ctx = service_decode_context();
 
     let endpoints = [[2.0, 4.0], [5.0, 7.0]];
     assert_eq!(
@@ -599,14 +590,7 @@ fn orients_uv_endpoints_by_the_coedge_traversal() {
 
 #[test]
 fn withholds_uv_endpoints_that_do_not_map_to_the_edge() {
-    let evaluation_arena = cadmpeg_core::decode::DecodeArena::new();
-    let evaluation_policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (evaluation_ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &evaluation_arena,
-        &evaluation_policy,
-    )
-    .expect("evaluation root");
+    let evaluation_ctx = service_decode_context();
 
     assert_eq!(
         oriented_native_pcurve_endpoints(
@@ -660,14 +644,11 @@ fn reconciles_agreeing_source_forms_and_rejects_competing_paths() {
         })
     );
 
-    let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .expect("valid CylinderSurface fixture"),
+    let cylinder = SurfaceGeometry::Solved(cylinder_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        1.0,
     ));
     assert_eq!(
         unique_oriented_native_pcurve(
@@ -692,14 +673,11 @@ fn reconciles_agreeing_source_forms_and_rejects_competing_paths() {
 
 #[test]
 fn projects_exact_planar_carriers_without_changing_parameters() {
-    let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(2.0, 4.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            2.0,
-        )
-        .expect("valid CircleCurve fixture"),
+    let circle = CurveGeometry::Solved(circle_geometry(
+        [2.0, 4.0, 3.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 1.0, 0.0],
+        2.0,
     ));
     assert!(
         matches!(planar_curve_pcurve(&plane(), &circle, &"circle fixture", &mut LaneRefusals::new()), Some(PcurveGeometry::Circle(circle_pcurve))
@@ -754,43 +732,30 @@ fn projects_exact_planar_carriers_without_changing_parameters() {
 
 #[test]
 fn projects_a_coaxial_cylinder_circle_with_its_native_angle() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-        )
-        .expect("valid CylinderSurface fixture"),
+    let surface = SurfaceGeometry::Solved(cylinder_geometry(
+        [1.0, 2.0, 3.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        2.0,
     ));
-    let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(1.0, 2.0, 8.0),
-            Vector3::new(0.0, 0.0, -1.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            2.0,
-        )
-        .expect("valid CircleCurve fixture"),
+    let circle = CurveGeometry::Solved(circle_geometry(
+        [1.0, 2.0, 8.0],
+        [0.0, 0.0, -1.0],
+        [0.0, 1.0, 0.0],
+        2.0,
     ));
     let pcurve = surface_of_revolution_parallel_pcurve(&surface, &circle).expect("cylinder pcurve");
-    let PcurveGeometry::Line(line_pcurve) = &pcurve else {
-        panic!("cylinder-circle pcurve: {pcurve:#?}");
-    };
-    let origin = line_pcurve.origin().as_raw();
-    let direction = line_pcurve.direction().as_raw();
+    let (origin, direction) = line_pcurve_frame(&pcurve);
     assert!((origin.u - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
     assert!((origin.v - 5.0).abs() <= 1.0e-12);
-    assert_eq!(*direction, Point2::new(-1.0, 0.0));
+    assert_eq!(direction, Point2::new(-1.0, 0.0));
     assert_pcurve_matches_curve(&surface, &circle, &pcurve, &[-2.0, 0.0, 1.25, 4.0]);
 
-    let off_axis = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(1.1, 2.0, 8.0),
-            Vector3::new(0.0, 0.0, -1.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            2.0,
-        )
-        .expect("valid CircleCurve fixture"),
+    let off_axis = CurveGeometry::Solved(circle_geometry(
+        [1.1, 2.0, 8.0],
+        [0.0, 0.0, -1.0],
+        [0.0, 1.0, 0.0],
+        2.0,
     ));
     assert!(surface_of_revolution_parallel_pcurve(&surface, &off_axis).is_none());
 }
@@ -809,26 +774,19 @@ fn projects_cone_parallel_conics_on_either_side_of_the_apex() {
         .expect("valid ConeSurface fixture"),
     ));
     for (height, radius, expected_phase) in [(3.0, 5.0, 0.0), (-3.0, 1.0, std::f64::consts::PI)] {
-        let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::new(0.0, 0.0, height),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                radius,
-            )
-            .expect("valid CircleCurve fixture"),
+        let circle = CurveGeometry::Solved(circle_geometry(
+            [0.0, 0.0, height],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            radius,
         ));
         let pcurve =
             surface_of_revolution_parallel_pcurve(&surface, &circle).expect("cone section pcurve");
-        let PcurveGeometry::Line(line_pcurve) = &pcurve else {
-            panic!("cone-circle pcurve: {pcurve:#?}");
-        };
-        let origin = line_pcurve.origin().as_raw();
-        let direction = line_pcurve.direction().as_raw();
+        let (origin, direction) = line_pcurve_frame(&pcurve);
         assert!((origin.u - expected_phase).sin().abs() <= 1.0e-12);
         assert!(((origin.u - expected_phase).cos() - 1.0).abs() <= 1.0e-12);
         assert!((origin.v - height).abs() <= 1.0e-12);
-        assert_eq!(*direction, Point2::new(1.0, 0.0));
+        assert_eq!(direction, Point2::new(1.0, 0.0));
         assert_pcurve_matches_curve(&surface, &circle, &pcurve, &[-1.0, 0.0, 2.0]);
     }
 
@@ -843,14 +801,11 @@ fn projects_cone_parallel_conics_on_either_side_of_the_apex() {
         )
         .expect("valid ConeSurface fixture"),
     ));
-    let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            5.0,
-        )
-        .expect("valid CircleCurve fixture"),
+    let circle = CurveGeometry::Solved(circle_geometry(
+        [0.0, 0.0, 3.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        5.0,
     ));
     assert!(surface_of_revolution_parallel_pcurve(&elliptical, &circle).is_none());
     for (height, major_radius, minor_radius, expected_phase) in
@@ -868,61 +823,44 @@ fn projects_cone_parallel_conics_on_either_side_of_the_apex() {
         ));
         let pcurve = surface_of_revolution_parallel_pcurve(&elliptical, &ellipse)
             .expect("elliptical cone parallel pcurve");
-        let PcurveGeometry::Line(line_pcurve) = &pcurve else {
-            panic!("cone-ellipse pcurve: {pcurve:#?}");
-        };
-        let origin = line_pcurve.origin().as_raw();
-        let direction = line_pcurve.direction().as_raw();
+        let (origin, direction) = line_pcurve_frame(&pcurve);
         assert!((origin.u - expected_phase).sin().abs() <= 1.0e-12);
         assert!(((origin.u - expected_phase).cos() - 1.0).abs() <= 1.0e-12);
         assert!((origin.v - height).abs() <= 1.0e-12);
-        assert_eq!(*direction, Point2::new(1.0, 0.0));
+        assert_eq!(direction, Point2::new(1.0, 0.0));
         assert_pcurve_matches_curve(&elliptical, &ellipse, &pcurve, &[-1.0, 0.0, 2.0]);
     }
 }
 
 #[test]
 fn projects_sphere_latitude_circles_to_the_canonical_polar_chart() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            5.0,
-        )
-        .expect("valid SphereSurface fixture"),
+    let surface = SurfaceGeometry::Solved(sphere_geometry(
+        [1.0, 2.0, 3.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        5.0,
     ));
     for axial in [-3.0, 3.0] {
-        let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::new(1.0, 2.0, 3.0 + axial),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(0.0, 1.0, 0.0),
-                4.0,
-            )
-            .expect("valid CircleCurve fixture"),
+        let circle = CurveGeometry::Solved(circle_geometry(
+            [1.0, 2.0, 3.0 + axial],
+            [0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0],
+            4.0,
         ));
         let pcurve = surface_of_revolution_parallel_pcurve(&surface, &circle)
             .expect("sphere latitude pcurve");
-        let PcurveGeometry::Line(line_pcurve) = &pcurve else {
-            panic!("sphere-circle pcurve: {pcurve:#?}");
-        };
-        let origin = line_pcurve.origin().as_raw();
-        let direction = line_pcurve.direction().as_raw();
+        let (origin, direction) = line_pcurve_frame(&pcurve);
         assert!((origin.u - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
         assert!((origin.v - axial.atan2(4.0)).abs() <= 1.0e-12);
-        assert_eq!(*direction, Point2::new(1.0, 0.0));
+        assert_eq!(direction, Point2::new(1.0, 0.0));
         assert_pcurve_matches_curve(&surface, &circle, &pcurve, &[-1.0, 0.0, 2.0]);
     }
 
-    let invalid_circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(1.0, 2.0, 6.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            4.1,
-        )
-        .expect("valid CircleCurve fixture"),
+    let invalid_circle = CurveGeometry::Solved(circle_geometry(
+        [1.0, 2.0, 6.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        4.1,
     ));
     assert!(surface_of_revolution_parallel_pcurve(&surface, &invalid_circle).is_none());
 }
@@ -933,114 +871,81 @@ fn projects_torus_parallel_circles_with_signed_ring_branches() {
         (4.0, 1.0, std::f64::consts::FRAC_PI_2, 4.0, 0.0),
         (1.0, 2.0, std::f64::consts::PI, 1.0, std::f64::consts::PI),
     ] {
-        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-            cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                major_radius,
-                minor_radius,
-            )
-            .expect("valid TorusSurface fixture"),
+        let surface = SurfaceGeometry::Solved(torus_geometry(
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            major_radius,
+            minor_radius,
         ));
-        let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::new(0.0, 0.0, minor_radius * polar.sin()),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                circle_radius,
-            )
-            .expect("valid CircleCurve fixture"),
+        let circle = CurveGeometry::Solved(circle_geometry(
+            [0.0, 0.0, minor_radius * polar.sin()],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            circle_radius,
         ));
         let pcurve = surface_of_revolution_parallel_pcurve(&surface, &circle)
             .expect("torus parallel pcurve");
-        let PcurveGeometry::Line(line_pcurve) = &pcurve else {
-            panic!("torus-circle pcurve: {pcurve:#?}");
-        };
-        let origin = line_pcurve.origin().as_raw();
-        let direction = line_pcurve.direction().as_raw();
+        let (origin, direction) = line_pcurve_frame(&pcurve);
         assert!((origin.u - expected_phase).sin().abs() <= 1.0e-12);
         assert!(((origin.u - expected_phase).cos() - 1.0).abs() <= 1.0e-12);
         assert!((origin.v - polar).sin().abs() <= 1.0e-12);
         assert!(((origin.v - polar).cos() - 1.0).abs() <= 1.0e-12);
-        assert_eq!(*direction, Point2::new(1.0, 0.0));
+        assert_eq!(direction, Point2::new(1.0, 0.0));
         assert_pcurve_matches_curve(&surface, &circle, &pcurve, &[-1.0, 0.0, 2.0]);
     }
 }
 
 #[test]
 fn projects_torus_meridian_circles_with_native_angle_phase() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
-        cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            4.0,
-            1.5,
-        )
-        .expect("valid TorusSurface fixture"),
+    let surface = SurfaceGeometry::Solved(torus_geometry(
+        [1.0, 2.0, 3.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        4.0,
+        1.5,
     ));
-    let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(1.0, 6.0, 3.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            1.5,
-        )
-        .expect("valid CircleCurve fixture"),
+    let circle = CurveGeometry::Solved(circle_geometry(
+        [1.0, 6.0, 3.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        1.5,
     ));
     let pcurve = meridian_circle_pcurve(&surface, &circle).expect("meridian pcurve");
-    let PcurveGeometry::Line(line_pcurve) = &pcurve else {
-        panic!("torus-meridian pcurve: {pcurve:#?}");
-    };
-    let origin = line_pcurve.origin().as_raw();
-    let direction = line_pcurve.direction().as_raw();
+    let (origin, direction) = line_pcurve_frame(&pcurve);
     assert!((origin.u - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
     assert!((origin.v - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
-    assert_eq!(*direction, Point2::new(0.0, 1.0));
+    assert_eq!(direction, Point2::new(0.0, 1.0));
     assert_pcurve_matches_curve(&surface, &circle, &pcurve, &[-1.0, 0.0, 2.0]);
 
-    let displaced = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(1.1, 6.0, 3.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            1.5,
-        )
-        .expect("valid CircleCurve fixture"),
+    let displaced = CurveGeometry::Solved(circle_geometry(
+        [1.1, 6.0, 3.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        1.5,
     ));
     assert!(meridian_circle_pcurve(&surface, &displaced).is_none());
 }
 
 #[test]
 fn projects_sphere_meridians_through_both_poles() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
-        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            5.0,
-        )
-        .expect("valid SphereSurface fixture"),
+    let surface = SurfaceGeometry::Solved(sphere_geometry(
+        [1.0, 2.0, 3.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        5.0,
     ));
-    let circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            5.0,
-        )
-        .expect("valid CircleCurve fixture"),
+    let circle = CurveGeometry::Solved(circle_geometry(
+        [1.0, 2.0, 3.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        5.0,
     ));
     let pcurve = meridian_circle_pcurve(&surface, &circle).expect("sphere meridian pcurve");
-    let PcurveGeometry::Line(line_pcurve) = &pcurve else {
-        panic!("sphere-meridian pcurve: {pcurve:#?}");
-    };
-    let origin = line_pcurve.origin().as_raw();
-    let direction = line_pcurve.direction().as_raw();
+    let (origin, direction) = line_pcurve_frame(&pcurve);
     assert!(origin.u.abs() <= 1.0e-12);
     assert!((origin.v - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
-    assert_eq!(*direction, Point2::new(0.0, -1.0));
+    assert_eq!(direction, Point2::new(0.0, -1.0));
     assert_pcurve_matches_curve(
         &surface,
         &circle,
@@ -1054,28 +959,22 @@ fn projects_sphere_meridians_through_both_poles() {
         ],
     );
 
-    let small_circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            4.0,
-        )
-        .expect("valid CircleCurve fixture"),
+    let small_circle = CurveGeometry::Solved(circle_geometry(
+        [1.0, 2.0, 3.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        4.0,
     ));
     assert!(meridian_circle_pcurve(&surface, &small_circle).is_none());
 }
 
 #[test]
 fn projects_cylinder_and_cone_generators_with_native_line_parameters() {
-    let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            2.0,
-        )
-        .expect("valid CylinderSurface fixture"),
+    let cylinder = SurfaceGeometry::Solved(cylinder_geometry(
+        [1.0, 2.0, 3.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        2.0,
     ));
     let cylinder_line = CurveGeometry::Solved(SolvedCurveGeometry::Line(
         cadmpeg_ir::geometry::analytic::LineCurve::try_new(
@@ -1088,14 +987,10 @@ fn projects_cylinder_and_cone_generators_with_native_line_parameters() {
     ));
     let pcurve =
         ruled_generator_line_pcurve(&cylinder, &cylinder_line).expect("cylinder generator pcurve");
-    let PcurveGeometry::Line(line_pcurve) = &pcurve else {
-        panic!("cylinder-generator pcurve: {pcurve:#?}");
-    };
-    let origin = line_pcurve.origin().as_raw();
-    let direction = line_pcurve.direction().as_raw();
+    let (origin, direction) = line_pcurve_frame(&pcurve);
     assert!((origin.u - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
     assert!((origin.v - 5.0).abs() <= 1.0e-12);
-    assert_eq!(*direction, Point2::new(0.0, -1.0));
+    assert_eq!(direction, Point2::new(0.0, -1.0));
     assert_pcurve_matches_curve(&cylinder, &cylinder_line, &pcurve, &[-1.0, 0.0, 2.0]);
     let tiny_skew = CurveGeometry::Solved(SolvedCurveGeometry::Line(
         cadmpeg_ir::geometry::analytic::LineCurve::try_new(
@@ -1129,11 +1024,7 @@ fn projects_cylinder_and_cone_generators_with_native_line_parameters() {
         .expect("valid LineCurve fixture"),
     ));
     let pcurve = ruled_generator_line_pcurve(&cone, &cone_line).expect("cone generator pcurve");
-    let PcurveGeometry::Line(line_pcurve) = &pcurve else {
-        panic!("cone-generator pcurve: {pcurve:#?}");
-    };
-    let origin = line_pcurve.origin().as_raw();
-    let direction = line_pcurve.direction().as_raw();
+    let (origin, direction) = line_pcurve_frame(&pcurve);
     assert!((origin.u - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
     assert!((origin.v - 3.0).abs() <= 1.0e-12);
     assert!(direction.u.abs() <= 1.0e-12);
@@ -1163,11 +1054,7 @@ fn projects_cylinder_and_cone_generators_with_native_line_parameters() {
     ));
     let pcurve = ruled_generator_line_pcurve(&elliptical_cone, &elliptical_generator)
         .expect("elliptical cone generator pcurve");
-    let PcurveGeometry::Line(line_pcurve) = &pcurve else {
-        panic!("elliptical-cone generator pcurve: {pcurve:#?}");
-    };
-    let origin = line_pcurve.origin().as_raw();
-    let direction = line_pcurve.direction().as_raw();
+    let (origin, direction) = line_pcurve_frame(&pcurve);
     assert!((origin.u - std::f64::consts::FRAC_PI_4).abs() <= 1.0e-12);
     assert!((origin.v - 3.0).abs() <= 1.0e-12);
     assert!(direction.u.abs() <= 1.0e-12);

@@ -5,6 +5,7 @@ use cadmpeg_core::decode::u64_from_index;
 
 use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::marked_record_reference;
+use super::shared_frames::rigid_transform_at;
 use crate::bytes::f64s_at;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
@@ -896,17 +897,9 @@ fn exact_long_coil_transform_values(
     bytes: &[u8],
     start: usize,
 ) -> Option<crate::records::sketch_placement::SketchPlacementMatrix> {
-    let values = f64s_at::<16>(bytes, start.checked_add(77)?)?;
-    if !exact_long_coil_matrix(bytes, start) {
-        return None;
-    }
-    let mut transform = [[0.0; 4]; 4];
-    for (ordinal, value) in values.into_iter().enumerate() {
-        transform[ordinal / 4][ordinal % 4] = value;
-    }
-    let transform =
-        crate::records::sketch_placement::SketchPlacementMatrix::try_from(transform).ok()?;
-    valid_right_handed_coil_transform(&transform).then_some(transform)
+    let transform = rigid_transform_at(bytes, start.checked_add(77)?)?;
+    (exact_long_coil_matrix(bytes, start) && valid_right_handed_coil_transform(&transform))
+        .then_some(transform)
 }
 
 pub(super) fn bind_coil_extent_from_parameters(

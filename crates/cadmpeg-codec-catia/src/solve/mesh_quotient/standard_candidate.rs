@@ -965,6 +965,32 @@ fn mesh_candidate_rejection_retains_the_failed_solver_stage() {
     ));
 }
 
+/// A solved branch whose draft holds no topology.
+#[cfg(test)]
+fn solved_empty_draft(face_order: Vec<usize>) -> MeshCandidateSolve {
+    MeshSolve::Solved((
+        StandardTopologyDraft {
+            faces: Vec::new(),
+            edge_rows: Vec::new(),
+            vertex_points: Vec::new(),
+            logical_vertex_count: 0,
+        },
+        face_order,
+    ))
+}
+
+/// Solves only the assignment whose first edge lies on face 2 second.
+#[cfg(test)]
+fn solve_only_second_face_two(faces: &[[usize; 2]]) -> MeshCandidateSolve {
+    if faces[0][1] == 2 {
+        solved_empty_draft(Vec::new())
+    } else {
+        MeshSolve::Failed(MeshCandidateFailure::Rejected(
+            MeshCandidateRejection::InputStructure,
+        ))
+    }
+}
+
 #[test]
 fn face_domain_solver_returns_the_unique_concrete_assignment() {
     let edge_faces = [[0, 0]];
@@ -980,21 +1006,7 @@ fn face_domain_solver_returns_the_unique_concrete_assignment() {
         &budget,
         |faces, _| {
             visited.push(faces.to_vec());
-            Ok(if faces[0][1] == 2 {
-                MeshSolve::Solved((
-                    StandardTopologyDraft {
-                        faces: Vec::new(),
-                        edge_rows: Vec::new(),
-                        vertex_points: Vec::new(),
-                        logical_vertex_count: 0,
-                    },
-                    Vec::new(),
-                ))
-            } else {
-                MeshSolve::Failed(MeshCandidateFailure::Rejected(
-                    MeshCandidateRejection::InputStructure,
-                ))
-            })
+            Ok(solve_only_second_face_two(faces))
         },
     )
     .expect("parse standard mesh candidate outcome with face assignments");
@@ -1019,21 +1031,7 @@ fn face_domain_solver_evaluates_only_endpoint_closed_assignments() {
         &budget,
         |faces, _| {
             visited.push(faces.to_vec());
-            Ok(if faces[0][1] == 2 {
-                MeshSolve::Solved((
-                    StandardTopologyDraft {
-                        faces: Vec::new(),
-                        edge_rows: Vec::new(),
-                        vertex_points: Vec::new(),
-                        logical_vertex_count: 0,
-                    },
-                    Vec::new(),
-                ))
-            } else {
-                MeshSolve::Failed(MeshCandidateFailure::Rejected(
-                    MeshCandidateRejection::InputStructure,
-                ))
-            })
+            Ok(solve_only_second_face_two(faces))
         },
     )
     .expect("parse standard mesh candidate outcome with face assignments");
@@ -1057,17 +1055,7 @@ fn face_domain_solver_reports_distinct_assignments_as_ambiguity() {
             face_count: 3,
         },
         &budget,
-        |assignment, _| {
-            Ok(MeshSolve::Solved((
-                StandardTopologyDraft {
-                    faces: Vec::new(),
-                    edge_rows: Vec::new(),
-                    vertex_points: Vec::new(),
-                    logical_vertex_count: 0,
-                },
-                vec![assignment[0][1]],
-            )))
-        },
+        |assignment, _| Ok(solved_empty_draft(vec![assignment[0][1]])),
     )
     .expect("parse standard mesh candidate outcome with face assignments");
 
@@ -1115,17 +1103,7 @@ fn concrete_face_assignment_returns_the_solved_topology() {
                 face_count: 1,
             },
             &budget,
-            |_, _| {
-                Ok(MeshSolve::Solved((
-                    StandardTopologyDraft {
-                        faces: Vec::new(),
-                        edge_rows: Vec::new(),
-                        vertex_points: Vec::new(),
-                        logical_vertex_count: 0,
-                    },
-                    Vec::new(),
-                )))
-            },
+            |_, _| Ok(solved_empty_draft(Vec::new())),
         )
     };
     assert!(matches!(result, Ok(MeshSolve::Solved(_))));

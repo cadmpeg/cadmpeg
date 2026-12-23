@@ -30,31 +30,37 @@ fn feature_timeline_borrowed_wire_matches_owned_wire_bytes() {
 }
 
 #[test]
-fn feature_timeline_item_histories_name_items_in_item_order() {
+fn a_timeline_item_history_matches_its_owned_wire() {
     let plain = json::to_vec(&timeline()).unwrap();
-    let with = |histories: &str| {
+    let with = |history: &str| {
         let mut wire = String::from_utf8(plain.clone()).unwrap();
         assert_eq!(wire.pop(), Some('}'));
+        let flags = r#"{"suppression":[false,false],"unevaluated":false,"state_offset":0,"no_result":false,"rolled_back":false,"no_result_offset":3}"#;
         serde_json::from_str::<DesignFeatureTimeline>(&format!(
-            r#"{wire},"item_histories":{histories}}}"#
+            r#"{wire},"item_tails":[{{"record_index":101,"flags":{flags},"history":{history}}}]}}"#
         ))
     };
-    let stated = r#"[{"record_index":101,"associated_scopes":[7],"previous_state":4},{"record_index":102,"state":5}]"#;
-    let record = with(stated).unwrap();
-    assert_eq!(record.item_histories()[0].previous_state, Some(4));
-    assert_eq!(record.item_histories()[1].state, Some(5));
-    let bytes = json::to_vec(&record).unwrap();
-    assert!(String::from_utf8(bytes.clone()).unwrap().contains(stated));
-    assert_eq!(
-        bytes,
-        json::to_vec(&DesignFeatureTimelineWire::from(record)).unwrap()
-    );
+    for stated in [
+        r#"{"associated_scopes":[7],"previous_state":4}"#,
+        r#"{"state":5}"#,
+        "{}",
+    ] {
+        let record = with(stated).unwrap();
+        assert!(record.item_tails()[0].history.is_some());
+        let bytes = json::to_vec(&record).unwrap();
+        assert!(String::from_utf8(bytes.clone())
+            .unwrap()
+            .contains(&format!(r#""history":{stated}"#)));
+        assert_eq!(
+            bytes,
+            json::to_vec(&DesignFeatureTimelineWire::from(record)).unwrap()
+        );
+    }
     for refused in [
-        r#"[{"record_index":103}]"#,
-        r#"[{"record_index":102},{"record_index":101}]"#,
-        r#"[{"record_index":101},{"record_index":101}]"#,
-        r#"[{"record_index":101,"state":null}]"#,
-        r#"[{"record_index":101,"next_state":5}]"#,
+        "null",
+        r#"{"state":null}"#,
+        r#"{"previous_state":null}"#,
+        r#"{"next_state":5}"#,
     ] {
         assert!(with(refused).is_err(), "{refused}");
     }
@@ -62,33 +68,12 @@ fn feature_timeline_item_histories_name_items_in_item_order() {
 
 #[test]
 fn feature_timeline_native_retained_limit_refuses_before_record_clone() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-
     let record = timeline();
-    let arena_name = "design_feature_timelines";
-    let needed = json::to_vec(&record).unwrap().len();
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_retained_bytes = u64::try_from(needed).unwrap() - 1;
-    let (limited, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    TIMELINE_CLONE_COUNT.with(|count| count.set(0));
-    let error = namespace
-        .set_arena(&limited, arena_name, std::slice::from_ref(&record))
-        .unwrap_err();
-    TIMELINE_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-    assert!(matches!(
-        cadmpeg_core::CodecError::from(error),
-        cadmpeg_core::CodecError::ResourceLimit(limit)
-            if limit.dimension == ResourceDimension::RetainedBytes
-                && limit.operation == "serialize native record"
-    ));
-    let (service, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    namespace
-        .set_arena(&service, arena_name, std::slice::from_ref(&record))
-        .unwrap();
-    assert_eq!(namespace.arenas()[arena_name].len(), 1);
+    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
+        &record,
+        "design_feature_timelines",
+        &TIMELINE_CLONE_COUNT,
+    );
 }
 
 #[test]
@@ -108,33 +93,12 @@ fn entity_header_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn entity_header_native_retained_limit_refuses_before_record_clone() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-
     let record = header();
-    let arena_name = "design_entity_headers";
-    let needed = json::to_vec(&record).unwrap().len();
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_retained_bytes = u64::try_from(needed).unwrap() - 1;
-    let (limited, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    ENTITY_HEADER_CLONE_COUNT.with(|count| count.set(0));
-    let error = namespace
-        .set_arena(&limited, arena_name, std::slice::from_ref(&record))
-        .unwrap_err();
-    ENTITY_HEADER_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-    assert!(matches!(
-        cadmpeg_core::CodecError::from(error),
-        cadmpeg_core::CodecError::ResourceLimit(limit)
-            if limit.dimension == ResourceDimension::RetainedBytes
-                && limit.operation == "serialize native record"
-    ));
-    let (service, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    namespace
-        .set_arena(&service, arena_name, std::slice::from_ref(&record))
-        .unwrap();
-    assert_eq!(namespace.arenas()[arena_name].len(), 1);
+    crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
+        &record,
+        "design_entity_headers",
+        &ENTITY_HEADER_CLONE_COUNT,
+    );
 }
 
 fn segment(base_fields: &str) -> SegmentType {
@@ -159,39 +123,15 @@ fn segment_type_borrowed_wire_matches_owned_wire_bytes() {
 
 #[test]
 fn segment_type_native_retained_limit_refuses_before_record_clone() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-
     let entry = segment(
         r#", "base_type_guid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","base_type_guid_offset":44"#,
     );
-    let arena_name = "design_types";
-    let needed = json::to_vec(&entry).unwrap().len();
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_retained_bytes = u64::try_from(needed).unwrap() - 1;
-    let (limited, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    SEGMENT_TYPE_CLONE_COUNT.with(|count| count.set(0));
-    let error = namespace
-        .set_arena(&limited, arena_name, std::slice::from_ref(&entry))
-        .unwrap_err();
-    SEGMENT_TYPE_CLONE_COUNT.with(|count| assert_eq!(count.get(), 0));
-    assert!(matches!(
-        cadmpeg_core::CodecError::from(error),
-        cadmpeg_core::CodecError::ResourceLimit(limit)
-            if limit.dimension == ResourceDimension::RetainedBytes
-                && limit.operation == "serialize native record"
-    ));
-
-    let (service, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    namespace
-        .set_arena(&service, arena_name, std::slice::from_ref(&entry))
-        .unwrap();
-    assert_eq!(
-        json::to_value(&namespace.arenas()[arena_name][0]).unwrap(),
-        json::to_value(&entry).unwrap()
+    let stored = crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
+        &entry,
+        "design_types",
+        &SEGMENT_TYPE_CLONE_COUNT,
     );
+    assert_eq!(stored, json::to_value(&entry).unwrap());
 }
 
 #[test]

@@ -3,7 +3,6 @@
 
 use std::f64::consts::FRAC_PI_2;
 
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, LineCurve};
 use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PlacedPcurve,
@@ -25,7 +24,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::CadIr;
 
-use crate::UsdCodec;
+use crate::test_support::{has, losses};
 
 fn id<T>(mint: fn(String) -> Result<T, cadmpeg_ir::ids::IdentityError>, key: &str) -> T {
     mint(format!("test:model:placed-trim#{key}")).unwrap()
@@ -229,22 +228,6 @@ fn scaled_patch() -> CadIr {
     });
     ir.finalize();
     ir
-}
-
-/// The export loss codes and messages of the USD write of `ir`.
-fn losses(ir: &CadIr) -> Vec<(String, String)> {
-    UsdCodec
-        .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("usda-1.0")))
-        .unwrap()
-        .report()
-        .losses
-        .iter()
-        .map(|loss| (loss.code.to_string(), loss.message.clone()))
-        .collect()
-}
-
-fn has(losses: &[(String, String)], code: &str) -> bool {
-    losses.iter().any(|(found, _)| found.ends_with(code))
 }
 
 /// The face does not mesh, so the body has no trim curves unless the codec

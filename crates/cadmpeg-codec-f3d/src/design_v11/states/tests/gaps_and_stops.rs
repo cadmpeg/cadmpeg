@@ -375,7 +375,7 @@ fn the_items_in_a_gap_of_a_history_take_the_state_before_the_later_item() {
     let design = design(&["a", "b", "c", "d"], "d", Vec::new());
     let x = |at| points(vec![point("p", at)]);
     let y = |at| points(vec![point("q", at)]);
-    let outcome = run(
+    let outcome = run_unconsumed(
         &design,
         vec![
             bound(0, 1, None),
@@ -404,16 +404,8 @@ fn the_items_in_a_gap_of_a_history_take_the_state_before_the_later_item() {
             )),
             Ok(read(6, y(6.0), vec![(want(5, &[]), Ok(records(y(5.0))))])),
         ],
-        &[Consumed::default(), Consumed::default()],
-        &no_fidelity(),
     );
-    let [after_c, after_b, after_a] = outcome.evaluations.as_slice() else {
-        panic!("three evaluations: {:#?}", outcome.evaluations);
-    };
-    assert_eq!(
-        [&after_c.of, &after_b.of, &after_a.of],
-        [&after("c"), &after("b"), &after("a")]
-    );
+    let [after_c, after_b, after_a] = evaluations_after(&outcome, ["c", "b", "a"]);
     assert_eq!(content(after_c).1.records.points, [point("q", 5.0)]);
     assert_eq!(
         content(after_b).0,
@@ -643,6 +635,7 @@ fn an_item_whose_preceding_state_is_its_state_changes_no_state_and_the_walk_goes
         previous: Some(1),
         flags: None,
         history: None,
+        linked: &[],
         of_item: false,
     };
     assert_eq!(bind(&histories(&stored), &tail, 1), bound(0, 1, Some(1)));
@@ -788,6 +781,7 @@ fn two_items_of_the_one_history_that_stores_their_state_are_not_contested_and_th
         previous: Some(previous),
         flags: None,
         history: None,
+        linked: &[],
         of_item: false,
     };
     let kinds = [(2, 1), (2, 1), (3, 2)]

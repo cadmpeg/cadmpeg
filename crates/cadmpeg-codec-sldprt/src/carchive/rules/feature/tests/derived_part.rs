@@ -3,13 +3,11 @@
 use super::super::mirror_stock::mirrorstock;
 use super::super::{hole_wizard_info, refaxisdata};
 use super::feature_bytes;
-use crate::carchive::reader::Reader;
 use crate::carchive::rules::config::thread_holder;
 use crate::carchive::rules::refs::derivedfeatref;
 use crate::carchive::rules::sketch::context_plane_box_lead;
+use crate::test_support::carchive::read_with;
 use crate::test_support::carchive::{declaration, put_f64s, put_u32, read_object};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use std::collections::HashMap;
 
 #[test]
 fn a_thread_holder_with_no_hops_ends_after_its_zero_bytes_and_two_words() {
@@ -108,11 +106,7 @@ fn a_derived_feature_reference_reads_its_feature_words_and_a_zero_word_before_it
 
 /// The lead that an in-context plane takes at the start of `bytes`.
 fn plane_lead(bytes: &[u8]) -> Option<usize> {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(18000));
-    context_plane_box_lead(&reader)
+    read_with(bytes, Some(18000), |reader| context_plane_box_lead(reader))
 }
 
 /// An in-context plane's fields from its u16 `1`, its handle block and, with `minus_one`, i32
@@ -157,11 +151,9 @@ fn mirror_ids(ids: u32) -> Vec<u8> {
 
 /// The length that a mirror stock takes for `bytes` before its identifier pairs.
 fn mirror_ids_len(bytes: &[u8]) -> usize {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(18000));
-    super::super::mirror_stock::mirror_stock_ids_len(&reader).expect("the length reads")
+    read_with(bytes, Some(18000), |reader| {
+        super::super::mirror_stock::mirror_stock_ids_len(reader).expect("the length reads")
+    })
 }
 
 #[test]

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::findings_under;
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, LimitScope, ResourceLimit};
+use cadmpeg_core::decode::{DecodePolicy, LimitScope, ResourceLimit};
 use cadmpeg_core::CodecError;
 
 use crate::design::configuration::{FeatureStateOverride, ParameterOverride};
@@ -17,7 +18,7 @@ use crate::design::read;
 use crate::design::refs::{Evaluated, Member, Position};
 use crate::design::units::ValueKind;
 use crate::document::CadIr;
-use crate::report::check::{Check, Finding};
+use crate::report::check::Check;
 use crate::validate::design::fixture::{
     after, assert_finding, assert_no_design_finding, body, configuration, design_findings,
     document, evaluation, feature, id, parameter, set_base, stored, unresolved,
@@ -330,19 +331,6 @@ fn state_chain(count: usize) -> CadIr {
     ir
 }
 
-/// The design findings of `ir` under `policy`, or the validation's refusal.
-fn findings_under(ir: &CadIr, policy: &DecodePolicy) -> Result<Vec<Finding>, CodecError> {
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy).unwrap();
-    let report = crate::validate::validate_neutral_for_decode(&ctx, ir);
-    ctx.finish_session().unwrap();
-    Ok(report?
-        .findings
-        .into_iter()
-        .filter(|finding| finding.check == Check::Design)
-        .collect())
-}
-
 #[test]
 fn a_state_chain_past_the_ceiling_refuses_the_session_and_is_no_finding() {
     let mut policy = DecodePolicy::default();
@@ -350,7 +338,7 @@ fn a_state_chain_past_the_ceiling_refuses_the_session_and_is_no_finding() {
     let ceiling = policy.limits.max_state_chain_depth;
     let depth = usize::try_from(ceiling).unwrap();
     let ir = state_chain(depth + 1);
-    let refusal = findings_under(&ir, &policy).unwrap_err();
+    let refusal = findings_under(&ir, &policy, Check::Design).unwrap_err();
     assert!(
         matches!(
             refusal,
@@ -365,7 +353,7 @@ fn a_state_chain_past_the_ceiling_refuses_the_session_and_is_no_finding() {
     let text = json::to_string(&ir).unwrap();
     assert!(read::from_str::<CadIr>(&text, &policy.limits).is_err());
     let ir = state_chain(depth);
-    let findings = findings_under(&ir, &policy).unwrap();
+    let findings = findings_under(&ir, &policy, Check::Design).unwrap();
     assert!(findings.is_empty(), "{findings:#?}");
     let text = json::to_string(&ir).unwrap();
     assert!(read::from_str::<CadIr>(&text, &policy.limits).is_ok());

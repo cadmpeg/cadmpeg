@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-
 use super::{AnalyticDirectionError, DirectionError};
+use crate::test_support::decode;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 use crate::test_support::test_surface_fixtures::{
     pointer_defined_surface_file, pointer_defined_surface_with_reference,
 };
-use crate::IgesCodec;
 
 #[test]
 fn analytic_direction_refusals_render_without_intermediate_strings() {
@@ -77,12 +73,7 @@ fn analytic_direction_refusals_render_without_intermediate_strings() {
 fn decode_projects_all_pointer_defined_analytic_surface_forms() {
     for entity_type in [190, 192, 194, 196, 198] {
         for form in [0, 1] {
-            let result = IgesCodec
-                .decode(
-                    &mut Cursor::new(pointer_defined_surface_file(entity_type, form)),
-                    &DecodeOptions::default(),
-                )
-                .unwrap();
+            let result = decode(pointer_defined_surface_file(entity_type, form));
             let surface_id = format!(
                 "iges:model:surface#D{}",
                 if form == 1 {
@@ -175,18 +166,13 @@ fn decode_projects_all_pointer_defined_analytic_surface_forms() {
 #[test]
 fn decode_rejects_unresolved_form_one_analytic_surface_references() {
     for entity_type in [190, 192, 194, 196, 198] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(pointer_defined_surface_with_reference(
-                    entity_type,
-                    "",
-                    123,
-                    "00010000",
-                    "123,1,0,0;",
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(pointer_defined_surface_with_reference(
+            entity_type,
+            "",
+            123,
+            "00010000",
+            "123,1,0,0;",
+        ));
         assert!(result
             .ir()
             .geometry
@@ -232,18 +218,13 @@ fn decode_rejects_unresolved_form_one_analytic_surface_references() {
             "not physically dependent",
         ),
     ] {
-        let result = IgesCodec
-            .decode(
-                &mut Cursor::new(pointer_defined_surface_with_reference(
-                    192,
-                    pointer,
-                    reference_type,
-                    status,
-                    parameters,
-                )),
-                &DecodeOptions::default(),
-            )
-            .unwrap();
+        let result = decode(pointer_defined_surface_with_reference(
+            192,
+            pointer,
+            reference_type,
+            status,
+            parameters,
+        ));
         assert!(result
             .ir()
             .geometry
@@ -263,12 +244,7 @@ fn decode_rejects_unresolved_form_one_analytic_surface_references() {
         .unwrap();
     transformed_reference[reference_marker - 24..reference_marker - 16]
         .copy_from_slice(b"       9");
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(transformed_reference),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
+    let result = decode(transformed_reference);
     assert!(result
         .ir()
         .geometry
@@ -284,24 +260,10 @@ fn decode_rejects_unresolved_form_one_analytic_surface_references() {
 #[test]
 fn iges_sphere_radius_remains_positive_when_the_ir_carrier_accepts_signed_radii() {
     let source = owned_test_file(&[
-        OwnedTestEntity {
-            entity_type: 116,
-            form: 0,
-            label: "CENTER".into(),
-            status: "00010000",
-            parameters: "116,1,2,3,0;".into(),
-        },
-        OwnedTestEntity {
-            entity_type: 196,
-            form: 0,
-            label: "SPHERE".into(),
-            status: "00000000",
-            parameters: "196,1,-2;".into(),
-        },
+        OwnedTestEntity::new(116, 0, "CENTER", "00010000", "116,1,2,3,0;"),
+        OwnedTestEntity::new(196, 0, "SPHERE", "00000000", "196,1,-2;"),
     ]);
-    let result = IgesCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
+    let result = decode(source);
     assert!(result.ir().geometry.surfaces.is_empty());
     assert!(result.report().losses.iter().any(|loss| loss
         .message

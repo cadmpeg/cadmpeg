@@ -2,9 +2,6 @@
 //! Trim curves derived from the edges of a face whose coedges state no
 //! pcurve.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::geometry::analytic::LineCurve;
@@ -23,9 +20,9 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
+use cadmpeg_ir::CadIr;
 
-use crate::UsdCodec;
+use crate::test_support::round_trip;
 
 /// Points checked on each knot span of a read trim curve.
 const SPAN_CHECKS: u32 = 32;
@@ -154,20 +151,6 @@ pub(super) fn graded_sheet() -> (CadIr, Vec<Point3>) {
     });
     ir.finalize();
     (ir, corners)
-}
-
-/// `ir` written to USD under `target` and read back.
-fn round_trip(ir: &CadIr, target: &str) -> CadIr {
-    let plan = UsdCodec
-        .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit(target)))
-        .unwrap();
-    let mut written = Vec::new();
-    plan.write_to(&mut written).unwrap();
-    UsdCodec
-        .decode(&mut Cursor::new(written), &DecodeOptions::default())
-        .unwrap()
-        .ir()
-        .clone()
 }
 
 /// The point at `s` of a clamped B-spline of `degree`, by de Boor's

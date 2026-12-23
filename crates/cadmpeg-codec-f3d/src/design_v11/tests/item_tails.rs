@@ -26,11 +26,14 @@ fn item_tail(
     scopes: Vec<DesignParameterScope>,
 ) -> Option<(Option<i64>, Option<i64>, Option<String>)> {
     let timeline = timeline(STREAM, 0, items)
-        .with_item_histories(vec![DesignTimelineItemHistory {
+        .with_item_tails(vec![DesignTimelineItemTail {
             record_index: ITEM,
-            state,
-            associated_scopes: associated.to_vec(),
-            previous_state: Some(3),
+            flags: tail_flags([false; 2], false, false),
+            history: Some(DesignTimelineItemHistory {
+                state,
+                associated_scopes: associated.to_vec(),
+                previous_state: Some(3),
+            }),
         }])
         .unwrap();
     let histories = scopes

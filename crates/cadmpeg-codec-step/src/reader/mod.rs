@@ -28,7 +28,7 @@ use cadmpeg_ir::{SourceFidelity, SourceObjectAssociation};
 use crate::dialect::StepDialect;
 use crate::ids;
 use crate::loss::StepLossCode;
-use crate::parse::{self, Exchange, ParseDiagnostic, RawRecord, Value};
+use crate::parse::{self, Exchange, ParseDiagnostic, PartialRecord, RawRecord, Value};
 
 use self::byte_classes::{ByteAccounting, ByteClass, ByteClasses};
 use self::claims::Claims;
@@ -730,8 +730,7 @@ fn decode_exchange_mode(
             .map(|span| (span, false))
             .chain(omitted_spans.iter().map(|span| (span, true)))
         {
-            let bytes = retained_source_copy(
-                session.ctx,
+            let bytes = session.ctx.retained_copy(
                 &input[span.clone()],
                 if omitted {
                     "step_omitted_record"
@@ -756,11 +755,9 @@ fn decode_exchange_mode(
         }
         for source in opaque_sources {
             untyped_ids.push(source.unknown_id.clone());
-            let bytes = retained_source_copy(
-                session.ctx,
-                &input[source.span.clone()],
-                "step_opaque_record",
-            )?;
+            let bytes = session
+                .ctx
+                .retained_copy(&input[source.span.clone()], "step_opaque_record")?;
             let mut links = Vec::new();
             for id in source.links {
                 if let Some(unknown_id) = opaque_ids.get(&id) {
@@ -780,11 +777,9 @@ fn decode_exchange_mode(
             ));
         }
         for (index, signature) in signature_spans.into_iter().enumerate() {
-            let bytes = retained_source_copy(
-                session.ctx,
-                &input[signature.clone()],
-                "step_signature_record",
-            )?;
+            let bytes = session
+                .ctx
+                .retained_copy(&input[signature.clone()], "step_signature_record")?;
             counts
                 .entry(String::from("SIGNATURE"))
                 .or_default()
@@ -1149,16 +1144,6 @@ fn give_up_instances(
     Ok((parts, losses))
 }
 
-/// Copy source bytes that the decoded document keeps as an opaque record.
-fn retained_source_copy(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-    operation: &'static str,
-) -> Result<Vec<u8>, CodecError> {
-    ctx.retain_bytes(u64_from_index(bytes.len()), operation)?;
-    Ok(bytes.to_vec())
-}
-
 fn insert_retained_identity(identities: &mut BTreeSet<String>, identity: &str) {
     if !identities.contains(identity) {
         let copy = identity.to_string();
@@ -1476,38 +1461,15 @@ fn record_closure(
                 .iter()
                 .flat_map(|partial| partial.parameters.iter())
             {
-                queue_closure_references(value, &mut closure, &mut pending, ctx)?;
+                for_each_reference(value, ctx, "step_reference_walk", &mut |id| {
+                    if closure.insert(id) {
+                        pending.push(id);
+                    }
+                })?;
             }
         }
     }
     Ok(closure)
-}
-
-fn queue_closure_references(
-    value: &Value,
-    closure: &mut ClosureIds,
-    pending: &mut Vec<u64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    let _nested = ctx.enter_nested("step_reference_walk")?;
-
-    match value {
-        Value::Reference(id) => {
-            if closure.insert(*id) {
-                pending.push(*id);
-            }
-        }
-        Value::List(values) => {
-            for value in values {
-                queue_closure_references(value, closure, pending, ctx)?;
-            }
-        }
-        Value::Typed(_, value) => {
-            queue_closure_references(value, closure, pending, ctx)?;
-        }
-        _ => {}
-    }
-    Ok(())
 }
 
 /// The referenced carriers and coordinates that retention reads, and for
@@ -1561,6 +1523,8 @@ impl ReferencedRecords<'_> {
     }
 }
 
+/// Only unowned carriers and untransferred coordinates need reference storage.
+/// Reuse carrier positions to read existing model ownership without another index.
 fn referenced_record_ids<'a>(
     exchange: &'a Exchange,
     ir: &CadIr,
@@ -1627,35 +1591,12 @@ fn referenced_record_ids<'a>(
             .iter()
             .flat_map(|partial| partial.parameters.iter())
         {
-            collect_source_references(parameter, typed_source, &mut note, ctx)?;
+            for_each_reference(parameter, ctx, "step_reference_walk", &mut |id| {
+                note(id, typed_source);
+            })?;
         }
     }
     Ok(references)
-}
-
-/// Only unowned carriers and untransferred coordinates need reference storage.
-/// Reuse carrier positions to read existing model ownership without another index.
-fn collect_source_references(
-    value: &Value,
-    typed_source: bool,
-    note: &mut impl FnMut(u64, bool),
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    let _nested = ctx.enter_nested("step_reference_walk")?;
-
-    match value {
-        Value::Reference(id) => note(*id, typed_source),
-        Value::List(values) => {
-            for value in values {
-                collect_source_references(value, typed_source, note, ctx)?;
-            }
-        }
-        Value::Typed(_, value) => {
-            collect_source_references(value, typed_source, note, ctx)?;
-        }
-        _ => {}
-    }
-    Ok(())
 }
 
 /// The instances of one opaque entity type: how many, and the byte offset of
@@ -2003,25 +1944,36 @@ fn string_text(
         .map_err(|error| format!("STEP record #{record_id} has an invalid {field} string: {error}"))
 }
 
+/// Visits each entity reference in `value`. Each value takes one nesting level
+/// under `operation`.
+fn for_each_reference(
+    value: &Value,
+    ctx: &DecodeContext<'_>,
+    operation: &'static str,
+    visit: &mut impl FnMut(u64),
+) -> Result<(), CodecError> {
+    let _nested = ctx.enter_nested(operation)?;
+    match value {
+        Value::Reference(id) => visit(*id),
+        Value::List(values) => {
+            for value in values {
+                for_each_reference(value, ctx, operation, visit)?;
+            }
+        }
+        Value::Typed(_, value) => for_each_reference(value, ctx, operation, visit)?,
+        _ => {}
+    }
+    Ok(())
+}
+
 fn collect_references(
     value: &Value,
     output: &mut BTreeSet<u64>,
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
-    let _nested = ctx.enter_nested("step_reference_walk")?;
-    match value {
-        Value::Reference(id) => {
-            output.insert(*id);
-        }
-        Value::List(values) => {
-            for value in values {
-                collect_references(value, output, ctx)?;
-            }
-        }
-        Value::Typed(_, value) => collect_references(value, output, ctx)?,
-        _ => {}
-    }
-    Ok(())
+    for_each_reference(value, ctx, "step_reference_walk", &mut |id| {
+        output.insert(id);
+    })
 }
 
 /// Record accessors shared by the reader submodules.
@@ -2029,7 +1981,7 @@ trait RecordExt {
     fn simple_name(&self) -> Option<&str>;
     fn parameters(&self) -> &[Value];
     fn parameter(&self, index: usize) -> Option<&Value>;
-    fn partial(&self, name: &str) -> Option<&crate::parse::PartialRecord>;
+    fn partial(&self, name: &str) -> Option<&PartialRecord>;
 }
 
 impl RecordExt for RawRecord {
@@ -2042,7 +1994,7 @@ impl RecordExt for RawRecord {
     fn parameter(&self, index: usize) -> Option<&Value> {
         self.partials.first().parameters.get(index)
     }
-    fn partial(&self, name: &str) -> Option<&crate::parse::PartialRecord> {
+    fn partial(&self, name: &str) -> Option<&PartialRecord> {
         self.partials.iter().find(|partial| partial.name == name)
     }
 }
@@ -2113,7 +2065,66 @@ fn named_parameter<'a>(record: &'a RawRecord, name: &str, index: usize) -> Optio
     record.partial(name)?.parameters.get(index)
 }
 
-fn record_values(record: &RawRecord) -> impl Iterator<Item = &Value> {
+/// The partial names of a surface curve instance.
+const SURFACE_CURVE_NAMES: [&str; 3] = ["SURFACE_CURVE", "SEAM_CURVE", "INTERSECTION_CURVE"];
+
+/// The first of `names` that `record` states as a partial. A complex instance
+/// states every type it inherits, so `names` lists a subtype before its
+/// supertypes when the most specific type must govern.
+fn entity_type<'a>(record: &RawRecord, names: &[&'a str]) -> Option<&'a str> {
+    names
+        .iter()
+        .copied()
+        .find(|name| record.partial(name).is_some())
+}
+
+/// The partial of the first of `names` that `record` states.
+fn first_partial<'a>(record: &'a RawRecord, names: &[&str]) -> Option<&'a PartialRecord> {
+    names.iter().find_map(|name| record.partial(name))
+}
+
+/// An attribute of a simple instance at `simple_index`. A complex instance
+/// gives the first value that `read` accepts in the first of `names` it states.
+fn inherited_attribute<'a, T>(
+    record: &'a RawRecord,
+    simple_index: usize,
+    names: &[&str],
+    read: impl Fn(&'a Value) -> Option<T>,
+) -> Option<T> {
+    if record.partials.len() == 1 {
+        return record.parameter(simple_index).and_then(read);
+    }
+    first_partial(record, names)?
+        .parameters
+        .iter()
+        .find_map(read)
+}
+
+/// The pcurves a surface curve lists. `complex_list` finds the list in the
+/// surface curve partial of a complex instance.
+fn listed_pcurves<'a>(
+    record: &'a RawRecord,
+    complex_list: impl FnOnce(&'a PartialRecord) -> Option<&'a Value>,
+) -> impl Iterator<Item = u64> + 'a {
+    let value = if record.partials.len() == 1 {
+        record.parameter(2)
+    } else {
+        first_partial(record, &SURFACE_CURVE_NAMES).and_then(complex_list)
+    };
+    value
+        .and_then(ValueExt::list)
+        .filter(|values| values.iter().all(|value| value.reference().is_some()))
+        .into_iter()
+        .flatten()
+        .filter_map(ValueExt::reference)
+}
+
+/// The last entity reference in `values`.
+fn last_reference<'a>(values: impl DoubleEndedIterator<Item = &'a Value>) -> Option<u64> {
+    values.filter_map(ValueExt::reference).next_back()
+}
+
+fn record_values(record: &RawRecord) -> impl DoubleEndedIterator<Item = &Value> {
     record
         .partials
         .iter()

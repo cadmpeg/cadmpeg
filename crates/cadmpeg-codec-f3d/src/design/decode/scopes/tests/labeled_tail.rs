@@ -75,14 +75,7 @@ fn plain_labeled_frame(tail: &PlainTail) -> (Vec<u8>, usize) {
 }
 
 fn parse_plain(bytes: &[u8]) -> Option<crate::records::feature::scope::DesignParameterScope> {
-    crate::design::decode::scopes::parameter_scope::parse_parameter_scope(
-        bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(bytes),
-        12,
-        &crate::records::references::DesignClassTag::try_from("378".to_owned()).unwrap(),
-        0,
-    )
-    .unwrap()
+    crate::design::test_support::parse_scope_record(bytes, 12, "378", 0)
 }
 
 fn assert_labeled_with_previous(tail: &PlainTail) {
@@ -484,15 +477,8 @@ fn scope_wire_admits_the_flags_of_an_earlier_envelope() {
     });
     let bytes = [frame.as_slice(), frame.as_slice()].concat();
     let earlier = parse_plain(&bytes).expect("earlier envelope");
-    let later = crate::design::decode::scopes::parameter_scope::parse_parameter_scope(
-        &bytes,
-        &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-        12,
-        &crate::records::references::DesignClassTag::try_from("378".to_owned()).unwrap(),
-        u64_from_index(frame.len()),
-    )
-    .unwrap()
-    .expect("later envelope");
+    let later = crate::design::test_support::parse_scope_record(&bytes, 12, "378", frame.len())
+        .expect("later envelope");
     let flags = earlier.tail_flags.expect("earlier flags");
     let carried = |envelope_offset: u64, no_result_offset: u64| {
         let mut wire = json::to_value(&later).unwrap();
@@ -791,8 +777,8 @@ fn end_anchored_tail_rejects_invalid_prefix_flags_and_references() {
 
 #[test]
 fn class441_mirror_marked_reference_tail_keeps_built_and_rolled_back_flags_unread() {
-    use super::super::parameter_scope::{end_anchored_scope_tail, parse_parameter_scope};
-    use crate::records::{feature::scope::DesignFeatureKind, references::DesignClassTag};
+    use super::super::parameter_scope::end_anchored_scope_tail;
+    use crate::records::feature::scope::DesignFeatureKind;
 
     for history_state in [7u32, u32::MAX] {
         let (mut bytes, draft_end) = plain_labeled_frame(&PlainTail {
@@ -820,15 +806,8 @@ fn class441_mirror_marked_reference_tail_keeps_built_and_rolled_back_flags_unrea
         bytes.extend_from_slice(b"267");
         bytes.extend_from_slice(&12u32.to_le_bytes());
         assert!(end_anchored_scope_tail(&bytes, kind_end, paired_at, true).is_none());
-        let scope = parse_parameter_scope(
-            &bytes,
-            &crate::design::test_support::indexed_record_offsets_for_test(&bytes),
-            12,
-            &DesignClassTag::try_from("441".to_owned()).unwrap(),
-            0,
-        )
-        .unwrap()
-        .expect("class-441 Mirror scope");
+        let scope = crate::design::test_support::parse_scope_record(&bytes, 12, "441", 0)
+            .expect("class-441 Mirror scope");
         assert_eq!(scope.kind(), DesignFeatureKind::Mirror);
         assert!(scope.tail_flags.is_none());
     }

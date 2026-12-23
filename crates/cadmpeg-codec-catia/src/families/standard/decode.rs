@@ -5,6 +5,7 @@ mod planar_domains;
 
 use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_ir::eval::nurbs_domain_knots;
 
 type StandardProcedureOutputs = Result<
     (
@@ -968,21 +969,24 @@ mod consolidated_analytic_refinement_tests {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
 
-    #[test]
-    fn unique_quantized_torus_refines_every_matching_face_to_binary64() {
-        let mut bytes = crate::test_support::test_b2::b2_torus_stream();
+    /// Give a B2 carrier stream a center x that needs binary64, and return
+    /// it with that value and its binary32 rounding.
+    fn with_binary64_center_x(mut bytes: Vec<u8>) -> (Vec<u8>, f64, f64) {
         let exact_x = 1.000_000_01_f64;
         bytes[5..13].copy_from_slice(&exact_x.to_le_bytes());
+        let coarse_x = f64::from(
+            cadmpeg_core::convert::f32_from_f64(exact_x).expect("fixture value fits f32"),
+        );
+        (bytes, exact_x, coarse_x)
+    }
+
+    #[test]
+    fn unique_quantized_torus_refines_every_matching_face_to_binary64() {
+        let (bytes, exact_x, coarse_x) =
+            with_binary64_center_x(crate::test_support::test_b2::b2_torus_stream());
         let coarse = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
             cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
-                Point3::new(
-                    f64::from(
-                        cadmpeg_core::convert::f32_from_f64(exact_x)
-                            .expect("fixture value fits f32"),
-                    ),
-                    2.0,
-                    3.0,
-                ),
+                Point3::new(coarse_x, 2.0, 3.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
                 7.0,
@@ -1040,19 +1044,11 @@ mod consolidated_analytic_refinement_tests {
 
     #[test]
     fn sphere_refinement_requires_one_matching_consolidated_carrier() {
-        let mut bytes = crate::test_support::test_b2::b2_sphere_stream();
-        let exact_x = 1.000_000_01_f64;
-        bytes[5..13].copy_from_slice(&exact_x.to_le_bytes());
+        let (mut bytes, exact_x, coarse_x) =
+            with_binary64_center_x(crate::test_support::test_b2::b2_sphere_stream());
         let coarse = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
             cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
-                Point3::new(
-                    f64::from(
-                        cadmpeg_core::convert::f32_from_f64(exact_x)
-                            .expect("fixture value fits f32"),
-                    ),
-                    2.0,
-                    3.0,
-                ),
+                Point3::new(coarse_x, 2.0, 3.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
                 5.0,
@@ -3958,12 +3954,7 @@ pub(super) fn standard_object_evidence_with_selected_faces(
     let mut populations = Vec::new();
     for stream in streams {
         let stream = stream.as_ref();
-        let records = crate::wire::records::consolidated_records_in_sources(
-            stream,
-            std::iter::once(std::iter::once(crate::wire::records::SourceExtent::whole(
-                stream,
-            ))),
-        )?;
+        let records = crate::wire::records::consolidated_records_in_image(stream)?;
         merge_standard_limit_curves_from_records(&mut limit_curves, stream, &records, refusal);
         for population in crate::families::b5::graph::object_stream_populations(stream, refusal) {
             populations.push(population);
@@ -6976,12 +6967,12 @@ fn attach_standard_topology_inner(
         }
         if let Some(options) = constrained_endpoint_options.as_ref() {
             if let Some(ports) = mesh_cache.edge_ports(ctx, spine)? {
-                let candidate = fbb::parse_standard_port_endpoint_candidates(
+                let candidate = fbb::parse_standard_endpoint_candidates(
                     ctx,
                     spine,
                     &edge_faces,
                     options,
-                    &ports,
+                    Some(&ports),
                     work_budget,
                 )?;
                 if candidate.is_some() {
@@ -7018,7 +7009,14 @@ fn attach_standard_topology_inner(
         let Some(options) = constrained_endpoint_options.as_ref() else {
             return Ok(None);
         };
-        fbb::parse_standard_endpoint_candidates(ctx, spine, &edge_faces, options, work_budget)
+        fbb::parse_standard_endpoint_candidates(
+            ctx,
+            spine,
+            &edge_faces,
+            options,
+            None,
+            work_budget,
+        )
     })()
     .map_err(StandardTopologyError::Codec)?
     {
@@ -9429,19 +9427,9 @@ fn nurbs_surface_control_bounds(surface: &NurbsSurface) -> Option<[[f64; 2]; 3]>
 }
 
 fn nurbs_surface_parameter_domain(surface: &NurbsSurface) -> Option<[[f64; 2]; 2]> {
-    let u_degree = usize::try_from(surface.u_degree()).ok()?;
-    let v_degree = usize::try_from(surface.v_degree()).ok()?;
-    let u_count = surface.u_count();
-    let v_count = surface.v_count();
     let domains = [
-        [
-            *surface.u_knots().get(u_degree)?,
-            *surface.u_knots().get(u_count)?,
-        ],
-        [
-            *surface.v_knots().get(v_degree)?,
-            *surface.v_knots().get(v_count)?,
-        ],
+        nurbs_domain_knots(surface.u_degree(), surface.u_knots(), surface.u_count())?,
+        nurbs_domain_knots(surface.v_degree(), surface.v_knots(), surface.v_count())?,
     ];
     domains
         .into_iter()

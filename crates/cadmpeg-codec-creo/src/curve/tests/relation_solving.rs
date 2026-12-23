@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::curve::tests::single_unknown_block;
 use crate::curve::{
     parse_relation_expression, relation_unit, solve_unique_affine_system, AffineEquationRow,
     CurveExpressionValue, RelationEvaluationContext,
@@ -130,26 +131,8 @@ fn relation_quantity_serialization_preserves_base_power_fields() {
 }
 
 fn nonlinear_ceiling_solution(left: &str, seed: f64) -> (Option<Vec<f64>>, BTreeSet<&'static str>) {
-    use crate::curve::{
-        refine_nonlinear_solution, CurveExpressionEquation, CurveExpressionSolveBlock,
-        RelationDimension, SolveUnknown,
-    };
-    let block = CurveExpressionSolveBlock {
-        equations: vec![CurveExpressionEquation {
-            left: left.to_owned(),
-            right: "0".to_owned(),
-            dependencies: vec!["x".to_owned()],
-            offset: 0,
-        }],
-        assignments: Vec::new(),
-        unknowns: vec![SolveUnknown {
-            name: "x".to_owned(),
-            solution: None,
-        }],
-        offset: 0,
-        for_offset: 1,
-        work_caps: BTreeSet::new(),
-    };
+    use crate::curve::{refine_nonlinear_solution, RelationDimension};
+    let block = single_unknown_block(left, "0", "x");
     with_policy(DecodePolicy::service(), |ctx| {
         let mut work_caps = BTreeSet::new();
         let solution = refine_nonlinear_solution(
@@ -266,25 +249,9 @@ fn relation_operators_evaluate_with_precedence() {
 #[test]
 fn nonlinear_cubic_negative_seeds_preserve_progress_with_one_residual_scale() {
     use crate::curve::{
-        refine_nonlinear_solution, CurveExpressionEquation, CurveExpressionSolveBlock,
-        RelationDimension, SolveUnknown, NONLINEAR_SOLVE_SOLUTION_TOLERANCE,
+        refine_nonlinear_solution, RelationDimension, NONLINEAR_SOLVE_SOLUTION_TOLERANCE,
     };
-    let block = CurveExpressionSolveBlock {
-        equations: vec![CurveExpressionEquation {
-            left: "x*x*x".to_owned(),
-            right: "8".to_owned(),
-            dependencies: vec!["x".to_owned()],
-            offset: 0,
-        }],
-        assignments: Vec::new(),
-        unknowns: vec![SolveUnknown {
-            name: "x".to_owned(),
-            solution: None,
-        }],
-        offset: 0,
-        for_offset: 1,
-        work_caps: BTreeSet::new(),
-    };
+    let block = single_unknown_block("x*x*x", "8", "x");
     for seed in [-100.0, -10.0, -1.0, -0.1, -0.01] {
         let solution = with_policy(DecodePolicy::service(), |ctx| {
             let mut work_caps = BTreeSet::new();

@@ -14,6 +14,9 @@ const REMOVE_INSTANCE: &str = "D3DC9613-9714-4DBE-99C4-0A76DB3327F1";
 const EXTERNAL_DERIVE: &str = "8ACBA2E5-5A4C-4438-8351-276DE96E6982";
 const PCB: &str = "B0EEF272-DF39-419E-905C-38FDB5032817";
 const BASE_FEATURE: &str = "428956BD-9A5B-462C-82AF-52C5305D22F7";
+const RESULTS: &str = "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA";
+const COMPANION: &str = "5FBE538E-139B-46D4-BCAF-CC796D1E1F78";
+const TIMESTAMPS: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 const RECORD: u32 = 700;
 /// A scope record that the decoder does not read.
 const UNREAD: u32 = 650;
@@ -57,6 +60,9 @@ fn item(kind: &str, associated: &[u32]) -> Vec<u8> {
 fn state_losses(class: &'static str, record: &[u8]) -> [Vec<String>; 2] {
     let mut archive = RecordArchive::new();
     archive.append((BASE_FEATURE, 1), UNREAD, &[0; 4], &[]);
+    archive.append((RESULTS, 2), 40, &[0; 4], &[]);
+    archive.append((COMPANION, 1), 41, &[0; 4], &[]);
+    archive.append((TIMESTAMPS, 1), 42, &[0; 4], &[]);
     archive.append((class, 3), RECORD, record, &[]);
     for (guid, version) in [(SCOPE, 4), (EVALUATION, 3), (ITEM, 2)] {
         archive.class(guid, version, &[]);

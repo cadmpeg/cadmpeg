@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::presentation_frame;
 use super::super::project_dimension_constraints;
 use super::super::EPS_DIMENSION_PROJECTION_LINEAR;
 use super::{exact_pair, ExactPair};
@@ -89,33 +90,15 @@ fn presentation(stream: &str, style: u8) -> DesignDimensionPresentationFrame {
 fn presentation_of(stream: &str, bytes: Vec<u8>) -> DesignDimensionPresentationFrame {
     let mut presentation_bytes = vec![0];
     presentation_bytes.extend(bytes);
+    let id = format!("{stream}:design-dimension-presentation-frame#60");
     DesignDimensionPresentationFrame {
-        id: format!("{stream}:design-dimension-presentation-frame#60"),
-        byte_offset: 0,
-        class_tag: crate::records::references::DesignClassTag::try_from("289".to_owned()).unwrap(),
         record_index: 60,
-        frame_length: 0,
-        operands: [40, 41]
-            .into_iter()
-            .map(
-                |record_index| crate::records::dimensions::DesignDimensionPresentationOperand {
-                    geometry_record_index: std::num::NonZeroU32::new(record_index).unwrap(),
-                    geometry_reference_offset: 0,
-                    role: 0,
-                    role_offset: 0,
-                },
-            )
-            .collect(),
         presentation_bytes: presentation_bytes.into(),
-        presentation_byte_offset: 0,
-        paired_class_tag: crate::records::references::DesignClassTag::try_from("291".to_owned())
-            .unwrap(),
-        paired_byte_offset: 0,
         owner_reference: 100,
-        owner_reference_offset: 0,
         governing_owner_record_index: 21,
         governing_parameter_record_index: 20,
         governing_companion_record_index: 22,
+        ..presentation_frame(id, [40, 41])
     }
 }
 

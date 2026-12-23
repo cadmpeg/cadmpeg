@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     pmdc::{
-        content_header, reference_list, reference_list_with_context, state_content_header, Cursor,
-        PmDcContentHeader, PmDcReference, PmDcReferenceList,
+        content_header, entity_values, reference_list, reference_list_with_context,
+        state_content_header, Cursor, PmDcContentHeader, PmDcReference, PmDcReferenceList,
     },
     record_identity::{push_record, Located, RecordPayload, RecordTypeId},
     record_issue::{RecordIssue, RecordIssueFamily},
@@ -519,8 +519,8 @@ fn parse(ctx: &DecodeContext<'_>, source: View<'_>, version: u8) -> Result<Paylo
     let count_value = cursor.u32("spatial sketch count value")?;
     let entities = reference_list_with_context(ctx, &mut cursor, 8, "spatial sketch entities")?;
     let values = cursor.u32_array("spatial sketch values")?;
-    let lower = f64_triple(&mut cursor, "spatial sketch lower")?;
-    let upper = f64_triple(&mut cursor, "spatial sketch upper")?;
+    let lower = cursor.f64_triple("spatial sketch lower")?;
+    let upper = cursor.f64_triple("spatial sketch upper")?;
     cursor.finish("spatial sketch")?;
     Ok(Payload {
         save_version_major: version,
@@ -534,32 +534,15 @@ fn parse(ctx: &DecodeContext<'_>, source: View<'_>, version: u8) -> Result<Paylo
     })
 }
 
-fn f64_triple(cursor: &mut Cursor<'_>, field: &'static str) -> Result<[FiniteReal; 3], CodecError> {
-    Ok([cursor.f64(field)?, cursor.f64(field)?, cursor.f64(field)?])
-}
-
-/// The u32 values after `entity_flags`: two, and a third from segment major
-/// version 22.
-fn entity_values(cursor: &mut Cursor<'_>, version: u8) -> Result<Vec<u32>, CodecError> {
-    let mut values = vec![
-        cursor.u32("spatial entity value")?,
-        cursor.u32("spatial entity value")?,
-    ];
-    if version > 21 {
-        values.push(cursor.u32("spatial entity value")?);
-    }
-    Ok(values)
-}
-
 fn parse_arc(source: View<'_>, version: u8) -> Result<ArcPayload, CodecError> {
     let mut cursor = Cursor::new(source);
     let header = content_header(&mut cursor, version)?;
     let entity_flags = cursor.u32("spatial arc entity flags")?;
-    let values = entity_values(&mut cursor, version)?;
+    let values = entity_values(&mut cursor, version, "spatial entity value")?;
     let points = reference_list(&mut cursor, 2, "spatial arc points")?;
-    let center = f64_triple(&mut cursor, "spatial arc center")?;
-    let normal = f64_triple(&mut cursor, "spatial arc normal")?;
-    let direction = f64_triple(&mut cursor, "spatial arc direction")?;
+    let center = cursor.f64_triple("spatial arc center")?;
+    let normal = cursor.f64_triple("spatial arc normal")?;
+    let direction = cursor.f64_triple("spatial arc direction")?;
     let radius = cursor.f64("spatial arc radius")?;
     let start = cursor.f64("spatial arc start angle")?;
     let end = cursor.f64("spatial arc end angle")?;
@@ -649,14 +632,13 @@ fn reals(
     count: u32,
     field: &'static str,
 ) -> Result<Vec<FiniteReal>, CodecError> {
-    let count = cursor.view().counted(u64::from(count), 8).ok_or_else(|| {
-        CodecError::malformed("Inventor spatial curve scalar count exceeds remaining payload")
-    })?;
-    let mut values = ctx.alloc_filled_bounded(count, FiniteReal::ZERO, field)?;
-    for value in &mut values {
-        *value = cursor.f64(field)?;
-    }
-    Ok(values)
+    cursor.counted_reals(
+        ctx,
+        count,
+        field,
+        field,
+        "Inventor spatial curve scalar count exceeds remaining payload",
+    )
 }
 
 /// The retained bytes after a parsed prefix, as their length and digest.
@@ -739,7 +721,7 @@ fn parse_spline(
     let mut cursor = Cursor::new(source);
     let header = content_header(&mut cursor, version)?;
     let entity_flags = cursor.u32("spatial spline entity flags")?;
-    let values = entity_values(&mut cursor, version)?;
+    let values = entity_values(&mut cursor, version, "spatial entity value")?;
     let points = reference_list_with_context(ctx, &mut cursor, 2, "spatial spline point list")?;
     let state = cursor.u32("spatial spline state")?;
     let curve = spline_curve(ctx, &mut cursor)?;
@@ -763,15 +745,11 @@ fn parse_route(source: View<'_>, version: u8) -> Result<RoutePayload, CodecError
     let mut cursor = Cursor::new(source);
     let header = content_header(&mut cursor, version)?;
     let entity_flags = cursor.u32("spatial route entity flags")?;
-    let values = entity_values(&mut cursor, version)?;
+    let values = entity_values(&mut cursor, version, "spatial entity value")?;
     let points = reference_list(&mut cursor, 2, "spatial route point list")?;
-    let marker =
-        cursor.peek_u32("spatial route frame marker")? == crate::feature::WORK_PLANE_FRAME_MARKER;
-    if marker {
-        cursor.u32("spatial route frame marker")?;
-    }
-    let origin = f64_triple(&mut cursor, "spatial route origin")?;
-    let span = f64_triple(&mut cursor, "spatial route span")?;
+    let marker = crate::feature::frame_marker(&mut cursor, "spatial route frame marker")?;
+    let origin = cursor.f64_triple("spatial route origin")?;
+    let span = cursor.f64_triple("spatial route span")?;
     let state = cursor.u8("spatial route state")?;
     cursor.finish("spatial route")?;
     Ok(RoutePayload {
@@ -791,11 +769,11 @@ fn parse_ellipse_arc(source: View<'_>, version: u8) -> Result<EllipseArcPayload,
     let mut cursor = Cursor::new(source);
     let header = content_header(&mut cursor, version)?;
     let entity_flags = cursor.u32("spatial ellipse arc entity flags")?;
-    let values = entity_values(&mut cursor, version)?;
+    let values = entity_values(&mut cursor, version, "spatial entity value")?;
     let points = reference_list(&mut cursor, 2, "spatial ellipse arc point list")?;
-    let center = f64_triple(&mut cursor, "spatial ellipse arc center")?;
-    let major_direction = f64_triple(&mut cursor, "spatial ellipse arc major direction")?;
-    let minor_direction = f64_triple(&mut cursor, "spatial ellipse arc minor direction")?;
+    let center = cursor.f64_triple("spatial ellipse arc center")?;
+    let major_direction = cursor.f64_triple("spatial ellipse arc major direction")?;
+    let minor_direction = cursor.f64_triple("spatial ellipse arc minor direction")?;
     let major_radius = cursor.f64("spatial ellipse arc major radius")?;
     let minor_radius = cursor.f64("spatial ellipse arc minor radius")?;
     let start = cursor.f64("spatial ellipse arc start angle")?;
@@ -821,7 +799,7 @@ fn parse_copied_curve(source: View<'_>, version: u8) -> Result<CopiedCurvePayloa
     let mut cursor = Cursor::new(source);
     let header = content_header(&mut cursor, version)?;
     let entity_flags = cursor.u32("spatial copied curve entity flags")?;
-    let values = entity_values(&mut cursor, version)?;
+    let values = entity_values(&mut cursor, version, "spatial entity value")?;
     let points = reference_list(&mut cursor, 2, "spatial copied curve point list")?;
     let value = cursor.u32("spatial copied curve value")?;
     let (tail_len, tail_sha256) = retained_tail(cursor);

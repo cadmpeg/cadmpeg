@@ -4,6 +4,7 @@
 //! Expected values are closed-form expressions of the fixture geometry
 //! (`tests/fixtures/measure/README.md`).
 
+#[cfg(feature = "step")]
 use cadmpeg_core::serde_erase::json;
 #[cfg(feature = "step")]
 use std::fs;
@@ -12,11 +13,14 @@ use std::path::Path;
 #[cfg(feature = "step")]
 use std::path::PathBuf;
 
-use assert_cmd::Command;
 #[cfg(any(feature = "step", feature = "fcstd"))]
 use predicates::prelude::predicate;
 use serde_json::Value;
 use tempfile::tempdir;
+
+#[cfg(feature = "step")]
+use crate::binary_support::read_json;
+use crate::binary_support::{cadmpeg, success_json, success_stdout};
 
 /// Allowance of a measured value against its expression beyond the value's
 /// numeric error, per unit of the comparison scale: the expected magnitude,
@@ -45,51 +49,34 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-fn cadmpeg() -> Command {
-    Command::cargo_bin("cadmpeg").unwrap()
+/// Run `measure ARGS`, require exit 0 and return stdout.
+fn measure_text(args: &[&str]) -> String {
+    String::from_utf8(success_stdout(cadmpeg().arg("measure").args(args))).unwrap()
 }
 
 /// Run `measure ARGS --json`, require exit 0 and parse stdout.
 fn measure_json(args: &[&str]) -> Value {
-    let output = cadmpeg()
-        .arg("measure")
-        .args(args)
-        .arg("--json")
-        .output()
-        .unwrap();
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    json::from_slice(&output.stdout).unwrap()
-}
-
-#[cfg(feature = "step")]
-/// Run `measure ARGS`, require exit 0 and return stdout.
-fn measure_text(args: &[&str]) -> String {
-    let output = cadmpeg().arg("measure").args(args).output().unwrap();
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap()
+    success_json(cadmpeg().arg("measure").args(args).arg("--json"))
 }
 
 /// Assert a measured quantity within its numeric error plus the test floor
 /// relative to `max(|expected|, scale)`.
+/// `value` lies within its `numeric` error of `expected`, plus the floor at
+/// `scale`.
+#[track_caller]
+fn assert_close(label: &str, value: f64, expected: f64, numeric: f64, scale: f64) {
+    let bound = numeric + TEST_ABSOLUTE_FLOOR * expected.abs().max(scale);
+    assert!(
+        (value - expected).abs() <= bound,
+        "{label}{value} differs from {expected} by more than {bound}"
+    );
+}
+
 fn assert_measured(quantity: &Value, expected: f64, scale: f64) {
     assert_eq!(quantity["status"], "measured", "{quantity:#}");
     let value = quantity["value"].as_f64().unwrap();
     let numeric = quantity["numeric_error"].as_f64().unwrap();
-    let bound = numeric + TEST_ABSOLUTE_FLOOR * expected.abs().max(scale);
-    assert!(
-        (value - expected).abs() <= bound,
-        "{value} differs from {expected} by more than {bound}"
-    );
+    assert_close("", value, expected, numeric, scale);
 }
 
 #[cfg(feature = "step")]
@@ -98,11 +85,7 @@ fn assert_point(quantity: &Value, expected: [f64; 3], scale: f64) {
     let numeric = quantity["numeric_error"].as_f64().unwrap();
     for (axis, expected) in ["x", "y", "z"].into_iter().zip(expected) {
         let value = quantity["value"][axis].as_f64().unwrap();
-        let bound = numeric + TEST_ABSOLUTE_FLOOR * expected.abs().max(scale);
-        assert!(
-            (value - expected).abs() <= bound,
-            "{axis}: {value} differs from {expected} by more than {bound}"
-        );
+        assert_close(&format!("{axis}: "), value, expected, numeric, scale);
     }
 }
 
@@ -114,10 +97,12 @@ fn assert_box(quantity: &Value, min: [f64; 3], max: [f64; 3], scale: f64) {
     for (corner, expected) in [("min", min), ("max", max)] {
         for (axis, expected) in ["x", "y", "z"].into_iter().zip(expected) {
             let value = quantity[corner][axis].as_f64().unwrap();
-            let bound = numeric + TEST_ABSOLUTE_FLOOR * expected.abs().max(scale);
-            assert!(
-                (value - expected).abs() <= bound,
-                "{corner}.{axis}: {value} differs from {expected} by more than {bound}"
+            assert_close(
+                &format!("{corner}.{axis}: "),
+                value,
+                expected,
+                numeric,
+                scale,
             );
         }
     }
@@ -760,7 +745,7 @@ fn report_flag_names_the_report_file() {
         .arg(&report)
         .assert()
         .success();
-    let value: Value = json::from_slice(&fs::read(&report).unwrap()).unwrap();
+    let value: Value = read_json(&report);
     assert_eq!(value["command"], "measure");
     assert_eq!(value["status"], "ok");
     assert!(value["measure"]["bodies"].is_array());
@@ -784,7 +769,7 @@ fn report_flag_names_the_report_file() {
     assert_eq!(output.status.code(), Some(0));
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert_eq!(stdout.lines().next(), Some(FACE_HEADER));
-    let value: Value = json::from_slice(&fs::read(&report).unwrap()).unwrap();
+    let value: Value = read_json(&report);
     assert_eq!(value["command"], "measure");
     assert_eq!(value["measure"]["faces"].as_array().unwrap().len(), 1);
 
@@ -901,7 +886,7 @@ fn ring_order_caveat_is_visible() {
     let dir = tempdir().unwrap();
     let cadir = dir.path().join("plate.cadir.json");
     dump(&fixture("measure_plane_hole.p21"), &cadir, &[]);
-    let mut document: Value = json::from_slice(&fs::read(&cadir).unwrap()).unwrap();
+    let mut document: Value = read_json(&cadir);
     let outer = document["geometry"]["loops"]
         .as_array_mut()
         .unwrap()
@@ -1016,11 +1001,7 @@ fn assert_range(quantity: &Value, [min, max]: [f64; 2]) {
     let numeric = quantity["numeric_error"].as_f64().unwrap();
     for (key, expected) in [("min", min), ("max", max)] {
         let value = quantity[key].as_f64().unwrap();
-        let bound = numeric + TEST_ABSOLUTE_FLOOR * expected.abs().max(1.0);
-        assert!(
-            (value - expected).abs() <= bound,
-            "{key}: {value} differs from {expected} by more than {bound}"
-        );
+        assert_close(&format!("{key}: "), value, expected, numeric, 1.0);
     }
 }
 
@@ -1148,11 +1129,7 @@ fn vertex_loop_sphere() {
 
 #[test]
 fn measure_help_groups_its_flags_under_headings() {
-    let output = Command::cargo_bin("cadmpeg")
-        .unwrap()
-        .args(["measure", "--help"])
-        .output()
-        .unwrap();
+    let output = cadmpeg().args(["measure", "--help"]).output().unwrap();
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
     let heading = |name: &str| {
@@ -1170,11 +1147,7 @@ fn measure_help_groups_its_flags_under_headings() {
 #[test]
 fn container_only_help_names_the_target_only_on_convert() {
     for (command, names_target) in [("convert", true), ("check", false), ("dump", false)] {
-        let output = Command::cargo_bin("cadmpeg")
-            .unwrap()
-            .args([command, "--help"])
-            .output()
-            .unwrap();
+        let output = cadmpeg().args([command, "--help"]).output().unwrap();
         let help = String::from_utf8(output.stdout).unwrap();
         assert!(
             help.contains("Read the container only"),

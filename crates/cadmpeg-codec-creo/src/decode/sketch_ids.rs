@@ -180,19 +180,25 @@ pub(super) fn binary_flag_value(flag: crate::feature::definitions::BinaryFlag) -
     }
 }
 
-pub(super) fn feature_definition_record_id(
+/// Whether the definition identifier cannot name this definition by itself.
+fn definition_identity_is_ambiguous(
     scan: &ContainerScan,
     definition: &crate::feature::definitions::FeatureDefinition,
-) -> String {
-    if scan
-        .features
+) -> bool {
+    scan.features
         .definitions
         .iter()
         .filter(|candidate| candidate.identity.id() == definition.identity.id())
         .count()
         != 1
         || definition.identity.id() == 0
-    {
+}
+
+pub(super) fn feature_definition_record_id(
+    scan: &ContainerScan,
+    definition: &crate::feature::definitions::FeatureDefinition,
+) -> String {
+    if definition_identity_is_ambiguous(scan, definition) {
         format!(
             "creo:featdefs:feature_definition#offset:{}",
             definition.offset
@@ -209,15 +215,7 @@ pub(super) fn feature_sketch_record_id_in_scan(
     scan: &ContainerScan,
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> String {
-    if scan
-        .features
-        .definitions
-        .iter()
-        .filter(|candidate| candidate.identity.id() == definition.identity.id())
-        .count()
-        != 1
-        || definition.identity.id() == 0
-    {
+    if definition_identity_is_ambiguous(scan, definition) {
         format!("creo:featdefs:sketch#offset:{}", definition.offset)
     } else {
         format!("creo:featdefs:sketch#{}", definition.identity.id())
@@ -228,14 +226,7 @@ pub(super) fn model_sketch_id(
     scan: &ContainerScan,
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Option<SketchId> {
-    let ambiguous = scan
-        .features
-        .definitions
-        .iter()
-        .filter(|candidate| candidate.identity.id() == definition.identity.id())
-        .count()
-        != 1
-        || definition.identity.id() == 0;
+    let ambiguous = definition_identity_is_ambiguous(scan, definition);
     let text = if ambiguous {
         format!("creo:model:sketch#offset:{}", definition.offset)
     } else {

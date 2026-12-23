@@ -1,33 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::*;
+use super::open::{assert_cubic_projects, index, mutate_spline};
 use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcU32List};
 use crate::test_support::sketch_curves::{
-    edit_entity, open_cubic_entities, stored_spline_bytes, stored_spline_entities,
+    open_cubic_entities, stored_spline_bytes, stored_spline_entities,
 };
-use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-
-fn index(entities: &[PmDcSketchEntity]) -> HashMap<(&str, u32), Option<&PmDcSketchEntity>> {
-    cadmpeg_core::decode::unique_index(entities.iter().map(|entity| {
-        (
-            (
-                entity.identity.segment_token.as_str(),
-                entity.identity.record_ordinal,
-            ),
-            entity,
-        )
-    }))
-}
-
-fn mutate_spline(entities: &mut [PmDcSketchEntity], change: impl FnOnce(&mut SplineRecord)) {
-    edit_entity(&mut entities[2], |payload| {
-        let PmDcSketchEntityKind::Spline { data } = &mut payload.kind else {
-            panic!("synthetic spline");
-        };
-        change(data);
-    });
-}
+use crate::test_support::truncation::assert_exact_frame;
 
 fn order_list(values: Vec<u32>) -> PmDcU32List {
     let metadata = if values.is_empty() {
@@ -40,32 +19,7 @@ fn order_list(values: Vec<u32>) -> PmDcU32List {
 
 #[test]
 fn stored_spline_projects_its_primary_block_through_the_order_list() {
-    let entities = stored_spline_entities();
-    let sources = index(&entities);
-    let curve = resolved_curve(&entities[2], &sources).expect("stored spline");
-    assert_eq!(curve.degree(), 3);
-    assert!(!curve.periodic());
-    assert!(curve.weights().is_none());
-    assert_eq!(curve.knots().as_slice(), &[0., 0., 0., 0., 1., 1., 1., 1.]);
-    assert_eq!(curve.control_points()[1].get(), Point2::new(0.0, 2.0));
-    let geometry = crate::sketch::read_geometry(&entities[2], &sources).expect("neutral curve");
-    let Some(PlanarCurve::Nurbs(curve)) = &geometry.planar else {
-        panic!("neutral NURBS");
-    };
-    assert_eq!(curve.control_points()[1].get(), Point2::new(0.0, 20.0));
-    assert_eq!(
-        crate::sketch::entity_endpoint_refs(&entities[2], &sources),
-        vec![
-            "inventor:pmdc:sketch-entity#generated-3".to_owned(),
-            "inventor:pmdc:sketch-entity#generated-4".to_owned(),
-        ]
-    );
-    assert!(crate::sketch::curve::native_losses(&entities).is_empty());
-    let wire = json::to_value(&entities[2]).expect("spline wire");
-    assert_eq!(
-        json::from_value::<PmDcSketchEntity>(wire).expect("restored spline"),
-        entities[2]
-    );
+    assert_cubic_projects(&stored_spline_entities(), "stored spline");
 }
 
 #[test]
@@ -121,7 +75,7 @@ fn stored_spline_refuses_unequal_arrays_and_mismatched_ends() {
         .contains("primary and secondary arrays differ"));
 
     let mut entities = stored_spline_entities();
-    edit_entity(&mut entities[1], |payload| {
+    entities[1].edit(|payload| {
         let PmDcSketchEntityKind::Point { position, .. } = &mut payload.kind else {
             panic!("point");
         };
@@ -136,20 +90,20 @@ fn stored_spline_refuses_unequal_arrays_and_mismatched_ends() {
 #[test]
 fn stored_spline_refuses_end_points_of_another_sketch_or_version() {
     let mut entities = stored_spline_entities();
-    edit_entity(&mut entities[0], |payload| {
+    entities[0].edit(|payload| {
         payload.sketch = PmDcReference::from_packed(9);
     });
     assert!(resolved_curve(&entities[2], &index(&entities)).is_none());
 
     let mut entities = stored_spline_entities();
-    edit_entity(&mut entities[0], |payload| payload.save_version_major = 23);
+    entities[0].edit(|payload| payload.save_version_major = 23);
     assert!(resolved_curve(&entities[2], &index(&entities)).is_none());
 }
 
 #[test]
 fn open_cubic_without_reference_flags_projects_through_the_stored_curve() {
     let mut entities = open_cubic_entities();
-    edit_entity(&mut entities[2], |payload| payload.entity_flags = 0);
+    entities[2].edit(|payload| payload.entity_flags = 0);
     let sources = index(&entities);
     let curve = resolved_curve(&entities[2], &sources).expect("stored curve");
     assert_eq!(curve.degree(), 3);
@@ -160,15 +114,10 @@ fn open_cubic_without_reference_flags_projects_through_the_stored_curve() {
 
 #[test]
 fn stored_spline_payload_refuses_every_truncation_and_suffix() {
-    let mut bytes = stored_spline_bytes();
-    for end in 0..bytes.len() {
-        crate::test_support::test_fixtures::parse(&bytes[..end], |ctx, source| {
-            assert!(parse(ctx, source, 29).is_err());
-        });
-    }
-    bytes.push(0);
-    crate::test_support::test_fixtures::parse(&bytes, |ctx, source| {
-        assert!(parse(ctx, source, 29).is_err());
+    assert_exact_frame(&stored_spline_bytes(), |bytes| {
+        crate::test_support::test_fixtures::parse(bytes, |ctx, source| {
+            parse(ctx, source, 29).is_err()
+        })
     });
 }
 
@@ -204,7 +153,7 @@ fn closed_stored_spline_requires_matching_order_poles_and_endpoint_position() {
             1 => mutate_spline(&mut entities, |data| {
                 data.point_values = order_list(vec![0, 1]);
             }),
-            _ => edit_entity(&mut entities[0], |payload| {
+            _ => entities[0].edit(|payload| {
                 let PmDcSketchEntityKind::Point { position, .. } = &mut payload.kind else {
                     panic!("point");
                 };
@@ -224,7 +173,7 @@ fn two_points_at_the_common_pole_keep_the_stored_spline_periodic() {
     let PmDcSketchEntityKind::Point { position: seam, .. } = entities[0].kind.clone() else {
         panic!("first point");
     };
-    edit_entity(&mut entities[1], |payload| {
+    entities[1].edit(|payload| {
         let PmDcSketchEntityKind::Point { position, .. } = &mut payload.kind else {
             panic!("second point");
         };

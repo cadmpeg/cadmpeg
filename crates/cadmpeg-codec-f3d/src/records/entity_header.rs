@@ -4,6 +4,7 @@
 #[cfg(test)]
 use cadmpeg_core::decode::u64_from_index;
 
+use super::feature::scope::DesignScopeTailFlags;
 use super::identity::{DesignEntityId, Located, NativeRecordId, ReferenceRun};
 use super::mesh::DesignRelaxedGuidText;
 use super::references::DesignClassTag;
@@ -21,6 +22,13 @@ cadmpeg_core::named_optional_field!(
     "declared_reference_count"
 );
 cadmpeg_core::named_optional_field!(deserialize_module, String, "module");
+cadmpeg_core::named_optional_field!(
+    deserialize_item_history,
+    DesignTimelineItemHistory,
+    "history"
+);
+cadmpeg_core::named_optional_field!(deserialize_item_state, u32, "state");
+cadmpeg_core::named_optional_field!(deserialize_item_previous_state, u32, "previous_state");
 cadmpeg_core::named_optional_field!(deserialize_record_reference, u32, "record_reference");
 cadmpeg_core::named_optional_field!(
     deserialize_record_reference_offset,
@@ -125,6 +133,16 @@ pub(crate) struct SegmentTypeData {
     /// Entity ids whose records carry this type, in source `MetaStream` order;
     /// a count rather than a fixed-arity list, so length varies per entry.
     pub(crate) entities: ReferenceRun<u64>,
+}
+
+impl SegmentTypeData {
+    /// Whether this row registers the type GUID, in any letter case, at
+    /// `version` from `module`.
+    pub(crate) fn is_registered_as(&self, (guid, version, module): (&str, u32, &str)) -> bool {
+        self.type_guid.as_str().eq_ignore_ascii_case(guid)
+            && self.version == version
+            && self.module == module
+    }
 }
 
 /// An identified type registration whose native key binds its `MetaStream` offset.
@@ -469,17 +487,31 @@ pub(crate) struct DesignFeatureTimeline {
     pub(crate) source_ordinal: u32,
     /// Same-segment context record referenced before the scope list.
     pub(crate) context_record_index: std::num::NonZeroU64,
-    /// The history states of the items without a parameter scope, in item
-    /// order.
-    item_histories: Vec<DesignTimelineItemHistory>,
+    /// The state of each item whose record holds an item tail and whose
+    /// parameter scope states none, in item order.
+    item_tails: Vec<DesignTimelineItemTail>,
+}
+
+/// The state that the item tail of one timeline item stores.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignTimelineItemTail {
+    /// Design record index of the item.
+    pub(crate) record_index: u64,
+    pub(crate) flags: DesignScopeTailFlags,
+    /// The history states of an item whose feature scope base block is read.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_item_history"
+    )]
+    pub(crate) history: Option<DesignTimelineItemHistory>,
 }
 
 /// The history states that the record of one timeline item stores.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignTimelineItemHistory {
-    /// Design record index of the item.
-    pub(crate) record_index: u64,
     /// The state after the item, where the item commits one.
     #[serde(
         default,
@@ -499,9 +531,6 @@ pub(crate) struct DesignTimelineItemHistory {
     pub(crate) previous_state: Option<u32>,
 }
 
-cadmpeg_core::named_optional_field!(deserialize_item_state, u32, "state");
-cadmpeg_core::named_optional_field!(deserialize_item_previous_state, u32, "previous_state");
-
 #[cfg(test)]
 thread_local! {
     static TIMELINE_CLONE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -519,7 +548,7 @@ impl Clone for DesignFeatureTimeline {
             record_index: self.record_index,
             source_ordinal: self.source_ordinal,
             context_record_index: self.context_record_index,
-            item_histories: self.item_histories.clone(),
+            item_tails: self.item_tails.clone(),
         }
     }
 }
@@ -558,37 +587,44 @@ impl DesignFeatureTimeline {
             record_index,
             source_ordinal,
             context_record_index,
-            item_histories: Vec::new(),
+            item_tails: Vec::new(),
         })
     }
 
-    /// This timeline with the history states of some of its items.
-    pub(crate) fn with_item_histories(
+    /// This timeline with the stored state of some of its items.
+    pub(crate) fn with_item_tails(
         mut self,
-        item_histories: Vec<DesignTimelineItemHistory>,
+        item_tails: Vec<DesignTimelineItemTail>,
     ) -> Result<Self, String> {
         let mut items = self.frame.items().iter();
-        if !item_histories
-            .iter()
-            .all(|history| items.any(|item| item.value == history.record_index))
-        {
-            return Err(
-                "timeline.item_histories must name items of the timeline in item order".into(),
-            );
+        for tail in &item_tails {
+            if !items.any(|item| item.value == tail.record_index) {
+                return Err(
+                    "timeline.item_tails must name items of the timeline in item order".into(),
+                );
+            }
         }
-        self.item_histories = item_histories;
+        self.item_tails = item_tails;
         Ok(self)
     }
 
-    /// Keep the history states of the items that `keep` selects.
-    pub(crate) fn retain_item_histories(&mut self, keep: impl Fn(u64) -> bool) {
-        self.item_histories
-            .retain(|history| keep(history.record_index));
+    /// Drop the stored state of each item that `stated` names.
+    pub(crate) fn drop_item_tails(&mut self, stated: impl Fn(u64) -> bool) {
+        self.item_tails.retain(|tail| !stated(tail.record_index));
     }
 
-    /// The history states of the items without a parameter scope.
-    pub(crate) fn item_histories(&self) -> &[DesignTimelineItemHistory] {
-        &self.item_histories
+    /// The stored state of each item whose parameter scope states none.
+    pub(crate) fn item_tails(&self) -> &[DesignTimelineItemTail] {
+        &self.item_tails
+    }
+
+    /// The stored state of the item `record`, where its parameter scope
+    /// states none.
+    pub(crate) fn item_tail(&self, record: u64) -> Option<&DesignScopeTailFlags> {
+        self.item_tails
+            .iter()
+            .find(|tail| tail.record_index == record)
+            .map(|tail| &tail.flags)
     }
 }
 
@@ -622,8 +658,8 @@ struct DesignFeatureTimelineWireRef<'a> {
     item_count_offset: u64,
     item_record_indices: TimelineValues<'a>,
     item_record_index_offsets: TimelineOffsets<'a>,
-    #[serde(skip_serializing_if = "<[DesignTimelineItemHistory]>::is_empty")]
-    item_histories: &'a [DesignTimelineItemHistory],
+    #[serde(skip_serializing_if = "<[DesignTimelineItemTail]>::is_empty")]
+    item_tails: &'a [DesignTimelineItemTail],
 }
 
 impl Serialize for DesignFeatureTimeline {
@@ -640,7 +676,7 @@ impl Serialize for DesignFeatureTimeline {
             item_count_offset: self.frame.item_count_offset,
             item_record_indices: TimelineValues(&self.frame.items),
             item_record_index_offsets: TimelineOffsets(&self.frame.items),
-            item_histories: &self.item_histories,
+            item_tails: &self.item_tails,
         }
         .serialize(serializer)
     }
@@ -671,9 +707,9 @@ struct DesignFeatureTimelineWire {
     item_record_indices: Vec<u64>,
     /// Byte offsets parallel to `item_record_indices`.
     item_record_index_offsets: Vec<u64>,
-    /// The history states of the items without a parameter scope.
+    /// The stored state of items without a parameter scope that states it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    item_histories: Vec<DesignTimelineItemHistory>,
+    item_tails: Vec<DesignTimelineItemTail>,
 }
 
 impl TryFrom<DesignFeatureTimelineWire> for DesignFeatureTimeline {
@@ -706,7 +742,7 @@ impl TryFrom<DesignFeatureTimelineWire> for DesignFeatureTimeline {
             std::num::NonZeroU64::new(wire.context_record_index)
                 .ok_or("timeline.context_record_index must be nonzero")?,
         )?
-        .with_item_histories(wire.item_histories)
+        .with_item_tails(wire.item_tails)
     }
 }
 
@@ -722,7 +758,7 @@ impl From<DesignFeatureTimeline> for DesignFeatureTimelineWire {
         Self {
             item_record_indices,
             item_record_index_offsets,
-            item_histories: value.item_histories,
+            item_tails: value.item_tails,
             id: value.id.into_string(),
             byte_offset: value.frame.byte_offset,
             class_tag: value.class_tag.into(),

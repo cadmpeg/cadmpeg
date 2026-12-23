@@ -40,11 +40,11 @@ use crate::test_support::zip_fixture::f3d_with_smbh;
 
 use super::steps::{step, Current, Stepper, Versions};
 use super::{
-    attach_bound, bind, bridged, contest, held, history_owners, holding, inherited_bodies,
-    mark_current, marked, omitted, placed, plan, poses_assumed, project, resolve, role, stopped,
-    tails_assumed, targets, unresolved, unstated, unstated_starts, wants, BlobSource, CarryStop,
-    Chain, Consumed, Entry, History, HistoryBlob, Kind, Marks, Moves, Plan, Planned, Reach, Reader,
-    Role, Rule, Scope, Tail, Tails, Walk,
+    attach_bound, bind, bridged, contest, creates, held, history_owners, holding, inherited_bodies,
+    linked, mark_current, marked, omitted, parts, placed, plan, poses_assumed, project, resolve,
+    role, stopped, tails_assumed, targets, unresolved, unstated, unstated_starts, wants,
+    BlobSource, CarryStop, Chain, Consumed, Entry, History, HistoryBlob, Kind, Marks, Moves, Plan,
+    Planned, Reach, Reader, Role, Rule, Scope, StateOf, Tail, Tails, Walk,
 };
 
 mod consumed_owners;
@@ -53,6 +53,7 @@ mod held_states;
 mod helix_axes;
 mod hidden_bodies;
 mod independent_stops;
+mod linked_scopes;
 mod member_bindings;
 mod native_carry;
 mod revision_changes;
@@ -163,13 +164,25 @@ struct Design {
     scope: Scope,
 }
 
-/// The operation of the fixture feature `name`: a joint, a body move, a
-/// body removal, a rigid group, or a new component where its name starts with that word,
-/// else an extrude.
+/// The operation of the fixture feature `name`: a joint, the placement of the
+/// occurrence that the name gives up to a `.`, a body move, a body removal, a
+/// rigid group, or a new component where its name starts with that word, else
+/// an extrude.
 fn operation(name: &str) -> FeatureOperation {
     let family = FeatureOperation::unresolved;
     match name {
         _ if name.starts_with("joint") => family(OperationFamily::Joint),
+        _ if name.starts_with("place") => {
+            let (occurrence, _) = name.split_once('.').unwrap_or((name, ""));
+            FeatureOperation::PlaceSet(Box::new(cadmpeg_ir::design::ops::assembly::PlaceSet {
+                occurrences: vec![cadmpeg_ir::ids::OccurrenceId::mint(format!(
+                    "test:model:occurrence#{occurrence}"
+                ))
+                .expect("identity grammar")],
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            }))
+        }
         _ if name.starts_with("move") => family(OperationFamily::TransformBodies),
         _ if name.starts_with("group") => family(OperationFamily::RigidGroup),
         _ if name.starts_with("remove") => family(OperationFamily::DeleteBodies),
@@ -271,6 +284,7 @@ fn rolled_back(record: u64, state: i64) -> Tails<'static> {
             previous: None,
             flags: Some(flags),
             history: None,
+            linked: &[],
             of_item: false,
         },
     )])
@@ -322,6 +336,7 @@ fn stateless_tails(records: &[u64]) -> Tails<'static> {
                     previous: None,
                     flags: None,
                     history: None,
+                    linked: &[],
                     of_item: false,
                 },
             )
@@ -332,52 +347,34 @@ fn stateless_tails(records: &[u64]) -> Tails<'static> {
 #[test]
 fn a_built_item_with_no_state_id_has_no_evaluation_and_a_loss_names_it() {
     let mut design = design(&["first", "second"], "second", Vec::new());
-    let losses = project_without_blobs(&mut design, &stateless_tails(&[10, 11]));
-    assert!(design.ir.design.evaluations.is_empty());
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:#?}");
-    };
-    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
+    let message = unread_message(&mut design, &[10, 11]);
     assert!(
-        loss.message.contains(feature_id("first").as_str())
-            && loss.message.contains("they store no history state"),
-        "{}",
-        loss.message
+        message.contains(feature_id("first").as_str())
+            && message.contains("they store no history state"),
+        "{message}"
     );
 }
 
 #[test]
 fn a_new_component_with_no_scope_tail_stores_no_history_state() {
     let mut design = design(&["component", "second"], "second", Vec::new());
-    let losses = project_without_blobs(&mut design, &stateless_tails(&[11]));
-    assert!(design.ir.design.evaluations.is_empty());
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:#?}");
-    };
-    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
+    let message = unread_message(&mut design, &[11]);
     assert!(
-        loss.message.contains(feature_id("component").as_str())
-            && loss.message.contains("they store no history state")
-            && !loss.message.contains("scope tail"),
-        "{}",
-        loss.message
+        message.contains(feature_id("component").as_str())
+            && message.contains("they store no history state")
+            && !message.contains("scope tail"),
+        "{message}"
     );
 }
 
 #[test]
 fn an_item_with_no_scope_tail_has_no_evaluation_and_a_loss_names_it() {
     let mut design = design(&["first", "second"], "second", Vec::new());
-    let losses = project_without_blobs(&mut design, &stateless_tails(&[11]));
-    assert!(design.ir.design.evaluations.is_empty());
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:#?}");
-    };
-    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
+    let message = unread_message(&mut design, &[11]);
     assert!(
-        loss.message.contains(feature_id("first").as_str())
-            && loss.message.contains("its scope tail is not read"),
-        "{}",
-        loss.message
+        message.contains(feature_id("first").as_str())
+            && message.contains("its scope tail is not read"),
+        "{message}"
     );
 }
 
@@ -482,6 +479,7 @@ fn walk_deleting<'d>(
     deleted: &[Option<usize>],
     stored: &[Stored],
 ) -> (Vec<Entry<'d>>, Vec<(usize, String)>) {
+    let mut placed = std::collections::HashSet::new();
     let mut entries = design
         .scope
         .members
@@ -516,6 +514,8 @@ fn walk_deleting<'d>(
                 current: false,
                 deleted_in: deleted.get(position).copied().flatten(),
                 kind,
+                state_of: StateOf::Item,
+                creates: creates(&design.ir, feature, None, &mut placed),
             }
         })
         .collect::<Vec<_>>();
@@ -767,9 +767,16 @@ fn run_stopping(
         .collect::<Vec<_>>();
     if !planned.is_empty() {
         losses.extend(placed(definition, &entries, &histories, &inferred));
-        losses.extend(tails_assumed(definition, &entries, &histories, |index| {
-            reads.get(index).is_some_and(Result::is_ok)
-        }));
+        losses.extend(
+            tails_assumed(
+                definition,
+                &entries,
+                &histories,
+                |index| reads.get(index).is_some_and(Result::is_ok),
+                |_, _| Ok(false),
+            )
+            .expect("the tails"),
+        );
     }
     let wants = wants(&entries, &planned, consumed);
     let current = design
@@ -874,6 +881,66 @@ fn after(name: &str) -> Evaluated {
 fn content(evaluation: &Evaluation) -> (&StateBase, &StateDelta) {
     let content = evaluation.content.as_ref().expect("the state's content");
     (&content.base, &content.delta)
+}
+
+/// The evaluations of `outcome`, which are the states after the features `of`.
+#[track_caller]
+fn evaluations_after<'o, const N: usize>(
+    outcome: &'o Outcome,
+    of: [&str; N],
+) -> &'o [Evaluation; N] {
+    let Ok(evaluations) = <&[Evaluation; N]>::try_from(outcome.evaluations.as_slice()) else {
+        panic!("evaluations after {of:?}: {:#?}", outcome.evaluations);
+    };
+    assert_eq!(
+        evaluations
+            .each_ref()
+            .map(|evaluation| evaluation.of.clone()),
+        of.map(after)
+    );
+    evaluations
+}
+
+/// [`run`] where no item consumes a body and no record has a source fidelity.
+fn run_unconsumed(
+    design: &Design,
+    kinds: Vec<Kind>,
+    stored: &[Stored],
+    reads: &[Result<HistoryRead, String>],
+) -> Outcome {
+    let consumed = stored
+        .iter()
+        .map(|_| Consumed::default())
+        .collect::<Vec<_>>();
+    run(design, kinds, stored, reads, &consumed, &no_fidelity())
+}
+
+/// The one history `BREP.x` of the states 1 and 2, and its read, where each
+/// state holds the point `p` at the place of its state id.
+fn two_state_fixture() -> (Vec<Stored>, Vec<Result<HistoryRead, String>>) {
+    let stored = vec![Stored {
+        name: "BREP.x",
+        states: &[1, 2],
+    }];
+    let reads = vec![Ok(read(
+        2,
+        points(vec![point("p", 2.0)]),
+        vec![(want(1, &[]), Ok(records(points(vec![point("p", 1.0)]))))],
+    ))];
+    (stored, reads)
+}
+
+/// The message of the one unread-state loss of [`project_without_blobs`],
+/// which projects no evaluation, where the items `stateless` store no state id.
+#[track_caller]
+fn unread_message(design: &mut Design, stateless: &[u64]) -> String {
+    let losses = project_without_blobs(design, &stateless_tails(stateless));
+    assert!(design.ir.design.evaluations.is_empty());
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}");
+    };
+    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
+    loss.message.clone()
 }
 
 #[test]
@@ -1068,7 +1135,7 @@ fn each_item_steps_the_history_that_stores_its_state() {
     let design = design(&["a", "b", "c", "d"], "d", Vec::new());
     let in_x = |at| points(vec![point("x", at)]);
     let in_y = |at| points(vec![point("y", at)]);
-    let outcome = run(
+    let outcome = run_unconsumed(
         &design,
         vec![
             bound(0, 1, None),
@@ -1098,17 +1165,9 @@ fn each_item_steps_the_history_that_stores_its_state() {
                 vec![(want(2, &[]), Ok(records(in_y(2.0))))],
             )),
         ],
-        &[Consumed::default(), Consumed::default()],
-        &no_fidelity(),
     );
     assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
-    let [c, b, a] = outcome.evaluations.as_slice() else {
-        panic!("three evaluations: {:#?}", outcome.evaluations);
-    };
-    assert_eq!(
-        [&c.of, &b.of, &a.of],
-        [&after("c"), &after("b"), &after("a")]
-    );
+    let [c, b, a] = evaluations_after(&outcome, ["c", "b", "a"]);
     assert_eq!(content(c).1.records.points, [point("y", 2.0)]);
     assert_eq!(content(b).1.records.points, [point("x", 1.0)]);
     assert!(content(a).1.records.points.is_empty());
@@ -1213,6 +1272,7 @@ fn a_state_that_several_histories_store_lies_in_the_history_its_scope_binds() {
         previous: Some(3),
         flags: None,
         history,
+        linked: &[],
         of_item: false,
     };
     assert_eq!(
@@ -1240,96 +1300,24 @@ fn a_state_that_several_histories_store_lies_in_the_history_its_scope_binds() {
 }
 
 #[test]
-fn the_state_before_a_cut_paste_names_the_unread_occurrence_membership() {
-    let design = design(&["a", "cut", "c"], "c", Vec::new());
-    let outcome = run(
-        &design,
-        vec![bound(0, 1, None), Kind::NoState, bound(0, 2, Some(1))],
-        &[Stored {
-            name: "BREP.x",
-            states: &[1, 2],
-        }],
-        &[Ok(read(
-            2,
-            points(vec![point("p", 2.0)]),
-            vec![(want(1, &[]), Ok(records(points(vec![point("p", 1.0)]))))],
-        ))],
-        &[Consumed::default()],
-        &no_fidelity(),
-    );
-    let loss = outcome
-        .losses
-        .iter()
-        .find(|loss| loss.code == F3dLossCode::HistoryStatePosesAssumed.kind())
-        .expect("unread occurrence membership");
-    assert!(loss.message.contains(feature_id("cut").as_str()));
-    assert!(loss.message.contains(feature_id("a").as_str()));
-}
-
-#[test]
-fn the_states_after_the_last_item_that_moves_occurrences_take_no_pose_loss() {
-    let design = design(&["joint", "a", "c"], "c", Vec::new());
-    let outcome = run(
-        &design,
-        vec![Kind::NoState, bound(0, 1, None), bound(0, 2, Some(1))],
-        &[Stored {
-            name: "BREP.x",
-            states: &[1, 2],
-        }],
-        &[Ok(read(
-            2,
-            points(vec![point("p", 2.0)]),
-            vec![(want(1, &[]), Ok(records(points(vec![point("p", 1.0)]))))],
-        ))],
-        &[Consumed::default()],
-        &no_fidelity(),
-    );
-    assert_eq!(outcome.evaluations.len(), 1);
-    assert!(
-        outcome
-            .losses
-            .iter()
-            .all(|loss| loss.code != F3dLossCode::HistoryStatePosesAssumed.kind()),
-        "{:#?}",
-        outcome.losses
-    );
-}
-
-#[test]
 fn a_stored_state_before_a_stateless_suffix_keeps_its_feature_key() {
-    let stored = [Stored {
-        name: "BREP.x",
-        states: &[1, 2],
-    }];
-    let reads = [Ok(read(
-        2,
-        points(vec![point("p", 2.0)]),
-        vec![(want(1, &[]), Ok(records(points(vec![point("p", 1.0)]))))],
-    ))];
+    let (stored, reads) = two_state_fixture();
     let design = design(&["a", "b", "group"], "group", Vec::new());
-    let outcome = run(
+    let outcome = run_unconsumed(
         &design,
         vec![bound(0, 1, None), bound(0, 2, Some(1)), Kind::NoState],
         &stored,
         &reads,
-        &[Consumed::default()],
-        &no_fidelity(),
     );
     assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
-    let [b, a] = outcome.evaluations.as_slice() else {
-        panic!("two evaluations: {:#?}", outcome.evaluations);
-    };
-    assert_eq!(b.of, after("b"));
+    let [b, _] = evaluations_after(&outcome, ["b", "a"]);
     assert_eq!(content(b).0, &StateBase::Current(design.scope.at.clone()));
-    assert_eq!(a.of, after("a"));
     let design = self::design(&["a", "u", "group"], "group", Vec::new());
-    let outcome = run(
+    let outcome = run_unconsumed(
         &design,
         vec![bound(0, 1, None), Kind::NoState, Kind::NoState],
         &stored,
         &reads,
-        &[Consumed::default()],
-        &no_fidelity(),
     );
     assert_eq!(outcome.evaluations.len(), 1);
     let [unread, tail] = outcome.losses.as_slice() else {
@@ -1839,7 +1827,7 @@ fn the_walk_of_each_history_starts_at_the_state_after_its_last_item() {
     let design = design(&["a", "b", "c", "d"], "d", Vec::new());
     let in_x = |at| points(vec![point("x", at)]);
     let in_y = |at| points(vec![point("y", at)]);
-    let outcome = run(
+    let outcome = run_unconsumed(
         &design,
         vec![
             bound(0, 3, Some(2)),
@@ -1869,17 +1857,9 @@ fn the_walk_of_each_history_starts_at_the_state_after_its_last_item() {
                 vec![(want(2, &[]), Ok(records(in_y(2.0))))],
             )),
         ],
-        &[Consumed::default(), Consumed::default()],
-        &no_fidelity(),
     );
     assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
-    let [c, b, a] = outcome.evaluations.as_slice() else {
-        panic!("three evaluations: {:#?}", outcome.evaluations);
-    };
-    assert_eq!(
-        [&c.of, &b.of, &a.of],
-        [&after("c"), &after("b"), &after("a")]
-    );
+    let [c, b, a] = evaluations_after(&outcome, ["c", "b", "a"]);
     assert_eq!(content(c).1.records.points, [point("y", 2.0)]);
     assert_eq!(content(b).1.records.points, [point("x", 3.0)]);
     assert!(content(a).1.records.points.is_empty());

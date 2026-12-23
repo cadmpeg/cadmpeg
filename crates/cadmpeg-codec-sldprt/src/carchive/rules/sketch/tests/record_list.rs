@@ -1,16 +1,15 @@
 use super::super::{okat, rhead, sketch};
 use super::*;
+use crate::test_support::carchive::read_with;
 
 fn probe<T>(
     bytes: &[u8],
     read: impl FnOnce(&mut Reader<'_>) -> Result<T, Stop>,
 ) -> (Result<T, Stop>, usize) {
-    let arena = DecodeArena::new();
-    let (ctx, _root) =
-        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(11000));
-    let result = read(&mut reader);
-    (result, reader.p)
+    read_with(bytes, Some(11000), |reader| {
+        let result = read(reader);
+        (result, reader.p)
+    })
 }
 
 /// Asserts that `result` is the refusal `message`, which a rule may follow

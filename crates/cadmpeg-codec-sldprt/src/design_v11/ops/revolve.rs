@@ -14,18 +14,18 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{Boolean, NativeOptions, SolidOutput};
 use cadmpeg_ir::design::selection::PickTarget;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+use cadmpeg_ir::geometry::{Surface, SurfaceGeometry};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
 use cadmpeg_ir::units::FinitePoint3;
 
 use super::super::swept::Context;
-use super::super::typed::{listed, named, profile_differs, profile_unchecked};
+use super::super::typed::{counted_note, listed, named, profile_differs, profile_unchecked};
 use super::picks::coincident;
 use super::sizes::ANGLE;
 use super::swept::{source_boolean, Profiles, SourceBoolean};
-use super::Reader;
+use super::{axis_of_surface, Reader};
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::assembly::is_supplemental_config_lane;
@@ -153,13 +153,11 @@ impl Losses {
 /// and, where several lines lie on the axis, how many. `what` says what they
 /// state.
 fn axis_lines(code: SldprtLossCode, what: &str, revolves: &[AxisPick]) -> Option<LossNote> {
-    if revolves.is_empty() {
-        return None;
-    }
-    Some(code.note(format!(
-        "{} revolves {what}: {}",
-        revolves.len(),
-        listed(revolves.iter().map(|(feature, name, line, among)| {
+    counted_note(
+        code,
+        revolves,
+        format_args!("revolves {what}"),
+        |(feature, name, line, among)| {
             let among = if *among > 1 {
                 format!(", one of {among} lines on the axis")
             } else {
@@ -171,8 +169,8 @@ fn axis_lines(code: SldprtLossCode, what: &str, revolves: &[AxisPick]) -> Option
                 line.as_ref()
                     .map_or("no line on the axis", SketchEntityId::as_str)
             )
-        })),
-    )))
+        },
+    )
 }
 
 pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
@@ -670,18 +668,10 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
 fn revolution_axis(
     surface: &Surface,
 ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::units::UnitVector3)> {
-    match &surface.geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
-            Some((cylinder.origin().get(), *cylinder.frame().axis()))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
-            Some((cone.origin().get(), *cone.frame().axis()))
-        }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {
-            Some((torus.center().get(), *torus.frame().axis()))
-        }
-        _ => None,
-    }
+    let SurfaceGeometry::Solved(solved) = &surface.geometry else {
+        return None;
+    };
+    axis_of_surface(solved)
 }
 
 /// A sketch's plane in model space.
@@ -774,24 +764,7 @@ impl Frame {
     /// the linear resolution of it, and runs along its direction; `None` where
     /// it is no line or does not lie on it.
     fn along(&self, entity: &SketchEntity<Planar>, line: &Line) -> Option<bool> {
-        let curve = match &entity.definition {
-            EntityDefinition::Free(curve) => curve,
-            EntityDefinition::Defined { solved, .. } => solved.as_ref()?,
-        };
-        let PlanarCurve::Line { start, end } = curve else {
-            return None;
-        };
-        let (u, normal) = (self.u?, self.normal?);
-        let v = normal.cross(u);
-        let place = |point: cadmpeg_ir::units::FinitePoint2| {
-            let point = point.get();
-            self.origin + u.scale(point.u) + v.scale(point.v)
-        };
-        let (start, end) = (place(*start), place(*end));
-        let run = end - start;
-        (run.norm() > LINEAR_RESOLUTION_MM
-            && line.distance(start) <= LINEAR_RESOLUTION_MM
-            && line.distance(end) <= LINEAR_RESOLUTION_MM)
-            .then(|| run.dot(line.direction) > 0.0)
+        self.on(entity, line)
+            .map(|[start, end]| (end - start).dot(line.direction) > 0.0)
     }
 }

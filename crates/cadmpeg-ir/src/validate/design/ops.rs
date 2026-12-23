@@ -25,15 +25,14 @@ mod swept;
 mod tests;
 mod wire_walk;
 
-use crate::report::check::Ruled;
+use super::{error, warning};
 use std::collections::BTreeSet;
 
 use serde_json::Value;
 
 use super::records::{DesignRecords, MemberKey};
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use crate::report::check::{Check, Finding};
-use crate::report::Severity;
+use crate::report::check::Finding;
 
 /// Where an operation is stated.
 #[derive(Clone, Copy)]
@@ -260,20 +259,6 @@ fn check_feature(index: &DesignRecords<'_>, feature: &Feature, findings: &mut Ve
     assembly::check_component(index, feature, findings);
     assembly::check_driven_by(index, feature, findings);
     assembly::check_driven_definition(index, feature, findings);
-}
-
-fn error(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {
-    super::error(findings, entity, message);
-}
-
-fn warning(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {
-    super::super::record_finding(
-        findings,
-        Check::Design,
-        Severity::Warning,
-        Some(entity),
-        message,
-    );
 }
 
 /// Every object of `value` that is an adjacently tagged arm with tag `kind`.

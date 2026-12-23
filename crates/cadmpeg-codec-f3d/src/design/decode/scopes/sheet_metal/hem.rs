@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operation frame of a sheet-metal hem.
 
-use super::super::shared_frames::marked_record_reference;
+use super::super::shared_frames::{marked_record_reference, zeros};
 use super::SHEET_METAL_HEADER_SHIFTS;
 use crate::ids::native_stream;
 use crate::layout::edge_flange_reference_groups_wide as groups;
@@ -153,13 +153,6 @@ fn nullable(view: &mut View<'_>) -> Option<Slot> {
     let record = marked_record_reference(view.unread(), 0)?;
     view.skip(MARKED_REFERENCE_LEN)?;
     Some(Slot(Some(record)))
-}
-
-fn zeros(view: &mut View<'_>, count: usize) -> Option<()> {
-    view.take(count)?
-        .iter()
-        .all(|byte| *byte == 0)
-        .then_some(())
 }
 
 /// The references of a scope that no role has taken. Its table lists the

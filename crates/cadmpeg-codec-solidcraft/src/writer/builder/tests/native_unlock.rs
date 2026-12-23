@@ -5,6 +5,7 @@
 //! binary is present, and fails when `SOLIDCRAFT_CLI` names a missing file.
 
 use super::*;
+use crate::test_support::{run_eval, solidcraft_cli};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityRole, Operand, PlanarCurve, SketchRelation,
 };
@@ -58,18 +59,6 @@ fn symmetric_plate(depth: f64, measure: SymmetricMeasure) -> CadIr {
         limit: None,
     });
     ir
-}
-
-fn with_expr(document: &Value, name: &str, expr: &str) -> Value {
-    let mut document = document.clone();
-    let parameter = document["params"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|parameter| parameter["name"] == name)
-        .unwrap();
-    parameter["expr"] = json!(expr);
-    document
 }
 
 #[test]
@@ -455,39 +444,13 @@ fn rollback_marker_excludes_omitted_canvas() {
     assert_eq!(output["features"].as_array().unwrap().len(), 4);
     assert_eq!(output["marker"], json!(2));
 
-    if let Some(cli) = solidcraft_cli_path() {
-        let path = std::env::temp_dir().join(format!(
-            "solidcraft-canvas-marker-{}.sc",
-            std::process::id()
-        ));
-        let report = std::env::temp_dir().join(format!(
-            "solidcraft-canvas-marker-{}.json",
-            std::process::id()
-        ));
-        std::fs::write(&path, serde_json::to_vec(&output).unwrap()).unwrap();
-        let status = std::process::Command::new(cli)
-            .args([
-                "eval",
-                &path.to_string_lossy(),
-                "--json-out",
-                &report.to_string_lossy(),
-            ])
-            .output()
-            .unwrap();
-        assert!(
-            status.status.success(),
-            "canvas-marker eval failed {}\n{}",
-            status.status,
-            String::from_utf8_lossy(&status.stderr)
-        );
-        let parsed: Value =
-            cadmpeg_core::serde_erase::json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
+    if let Some(cli) = solidcraft_cli() {
+        let (report, _) = run_eval(&cli, "canvas-marker", &serde_json::to_vec(&output).unwrap());
+        let parsed: Value = cadmpeg_core::serde_erase::json::from_slice(&report).unwrap();
         assert_eq!(parsed["bodies"].as_array().unwrap().len(), 1);
         close(volume(&parsed), 1000.0);
         assert_eq!(parsed["timeline"][2]["rolled_back"], true);
         assert_eq!(parsed["timeline"][3]["rolled_back"], true);
-        std::fs::remove_file(path).unwrap();
-        std::fs::remove_file(report).unwrap();
     }
 }
 

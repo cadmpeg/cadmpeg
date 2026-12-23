@@ -91,6 +91,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sketch::{RadialMeasure, SketchRelation};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::selection::UnresolvedPickReason;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
@@ -106,6 +107,22 @@ use crate::records::feature::derived_base::{derived_base_result_scopes, timeline
 use crate::records::feature::owner::DesignScopeOwner;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::scope_joint::ScopeJoint;
+use crate::records::topology::construction::DesignUnresolvedMemberReason;
+
+fn unresolved_reason(reason: DesignUnresolvedMemberReason) -> UnresolvedPickReason {
+    match reason {
+        DesignUnresolvedMemberReason::NotFound => UnresolvedPickReason::NotFound,
+        DesignUnresolvedMemberReason::ConflictingIdentities => {
+            UnresolvedPickReason::ConflictingIdentities
+        }
+        DesignUnresolvedMemberReason::MultipleCandidates => {
+            UnresolvedPickReason::MultipleCandidates
+        }
+        DesignUnresolvedMemberReason::DifferentEvaluation => {
+            UnresolvedPickReason::DifferentEvaluation
+        }
+    }
+}
 
 /// What the decode of a single Fusion document keeps for its design.
 pub(crate) struct Sources<'a> {
@@ -418,6 +435,7 @@ pub(crate) fn project_with_states(
         .flat_map(|(_, projected)| &projected.features)
         .map(|feature| feature.id.clone())
         .collect::<BTreeSet<_>>();
+    let listed = sketch::listed(scope_records, &records.design_sketch_placements);
     for (prefix, owners) in sketch::outside(sketches, &stored, &restated, &listing) {
         let enclosing = if scopes.contains_key(&prefix) {
             prefix.clone()
@@ -433,7 +451,15 @@ pub(crate) fn project_with_states(
                 timeline::Projected::default(),
             )
         });
-        sketch::hold(ctx, &prefix, owners, &stored, &tails, into, losses)?;
+        sketch::hold(
+            ctx,
+            &prefix,
+            owners,
+            &stored,
+            (&tails, &listed),
+            into,
+            losses,
+        )?;
     }
     definitions.extend(
         scopes
@@ -1151,6 +1177,7 @@ impl<'a> StateTailsIndex<'a> {
                     previous: scope.previous_history_state_id(),
                     flags: scope.tail_flags,
                     history: histories.get(&scope.id).map(String::as_str),
+                    linked: &scope.linked_scopes,
                     of_item: false,
                 },
             );
@@ -1170,15 +1197,19 @@ fn add_item_tails<'a>(tails: &mut states::Tails<'a>, timelines: &'a [DesignFeatu
         let Some(stream) = crate::ids::native_stream(timeline.id()) else {
             continue;
         };
-        for item in timeline.item_histories() {
+        for item in timeline.item_tails() {
+            let Some(history) = &item.history else {
+                continue;
+            };
             let own = states::Tail {
-                state: item.state.map(i64::from),
-                previous: item.previous_state.map(i64::from),
-                flags: None,
+                state: history.state.map(i64::from),
+                previous: history.previous_state.map(i64::from),
+                flags: Some(item.flags),
                 history: None,
+                linked: &[],
                 of_item: true,
             };
-            let owned = item
+            let owned = history
                 .associated_scopes
                 .iter()
                 .map(|record| (stream, *record))
@@ -1247,6 +1278,7 @@ pub(crate) fn state_tails<'a>(
                         .and_then(|histories| histories.get(&scope.id))
                         .or_else(|| histories.and_then(|histories| histories.get(&scope.id)))
                         .map(String::as_str),
+                    linked: &scope.linked_scopes,
                     of_item: false,
                 },
             ))

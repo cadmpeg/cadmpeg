@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Declared auxiliary XT extents in the weldment carrier.
 
-use super::{retained_copy, stream_header, ExtractedStream, ExtractedStreams};
+use super::{stream_header, ExtractedStream, ExtractedStreams};
 use crate::layout::{parasolid_terminal as terminal, weldment_xt_entry_prefix as prefix};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -51,7 +51,7 @@ pub(super) fn extract(
         streams.push(ExtractedStream {
             carrier: super::StreamCarrier::Unwritable,
             offset: start,
-            payload: retained_copy(ctx, bytes, "retain bounded weldment Parasolid stream")?,
+            payload: ctx.retained_copy(bytes, "retain bounded weldment Parasolid stream")?,
             header,
         });
         cursor = end;

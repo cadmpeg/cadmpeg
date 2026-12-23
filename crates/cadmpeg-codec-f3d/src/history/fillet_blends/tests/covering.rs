@@ -2,18 +2,21 @@
 //! Blends whose supports share several edges along the blend axis.
 
 use super::{
-    bind_unbound, blends, faces, history_between, input, line, native, output, proven, slots,
-    transition, x, y, z, SCOPE_ID,
+    bind_unbound, blend_cylinder, blends, history_between, input, line, native, output, proven, x,
+    y, z, SCOPE_ID,
 };
 use crate::history::fillet_blends::{
     consumption_conflicts, transition_blends, Blend, Found, SharedEdge,
 };
 use crate::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge,
+    AsmHistoricalCarrierBinding, AsmHistoricalCurveAxis, AsmHistoricalEdge,
     AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding, AsmHistoricalPoint,
     AsmHistoricalSurfaceAxis, AsmHistoricalSurfaceRadius, AsmHistoricalTopology,
 };
 use crate::loss::F3dLossCode;
+use crate::test_support::history::face_edge_transition;
+use crate::test_support::history::single_loop_faces;
+use crate::test_support::treatments::historical_slots;
 use cadmpeg_ir::math::Point3;
 use std::collections::HashSet;
 
@@ -116,7 +119,7 @@ fn a_blend_whose_supports_share_several_edges_along_its_spine_replaces_the_one_t
     }
     assert_eq!(
         transition_blends(
-            &transition(&[20], &[17, 19]),
+            &face_edge_transition(&[20], &[17, 19]),
             &two_along([0.0, 4.0], [2.0, 4.0]),
             &spanned_output()
         ),
@@ -171,7 +174,7 @@ fn a_blend_whose_shared_edges_along_its_spine_do_not_name_one_covering_edge_stat
     }
     assert_eq!(
         transition_blends(
-            &transition(&[20], &[18, 19]),
+            &face_edge_transition(&[20], &[18, 19]),
             &two_along([0.0, 4.0], [2.0, 4.0]),
             &spanned_output()
         ),
@@ -294,7 +297,7 @@ fn a_covering_edge_within_the_blend_radius_of_the_axis_states_nothing() {
 /// `spanned_output()` with a second blend face 21 on carrier 121, a cylinder
 /// along z, that meets faces 10 and 12, which share edge 18.
 fn second_blend_on_18() -> AsmHistoricalTopology {
-    let mut output = faces(&[
+    let mut output = single_loop_faces(&[
         (10, &[30, 33]),
         (11, &[31]),
         (12, &[32, 34]),
@@ -302,16 +305,7 @@ fn second_blend_on_18() -> AsmHistoricalTopology {
         (21, &[33, 34]),
     ]);
     for surface in [120, 121] {
-        output.surface_cylinders.push(AsmHistoricalCylinder {
-            surface,
-            origin: Point3::new(3.0, 3.0, 0.0),
-            axis: z(),
-            radius: 3.0,
-        });
-        output.surface_radii.push(AsmHistoricalSurfaceRadius {
-            surface,
-            radius: 3.0,
-        });
+        blend_cylinder(&mut output, surface, Point3::new(3.0, 3.0, 0.0), z(), 3.0);
     }
     output.edge_samples = spanned_output().edge_samples;
     output
@@ -321,7 +315,7 @@ fn second_blend_on_18() -> AsmHistoricalTopology {
 fn a_blend_that_replaces_an_edge_that_a_covering_blend_consumes_states_nothing() {
     assert_eq!(
         transition_blends(
-            &transition(&[20, 21], &[17, 18, 19]),
+            &face_edge_transition(&[20, 21], &[17, 18, 19]),
             &two_along([0.0, 4.0], [2.0, 4.0]),
             &second_blend_on_18()
         ),
@@ -337,9 +331,9 @@ fn a_blend_that_replaces_an_edge_that_a_covering_blend_consumes_states_nothing()
 /// `shared_18`.
 fn torus(shared_18: bool) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
     let mut input = if shared_18 {
-        faces(&[(10, &[17, 18, 19]), (11, &[17, 19]), (12, &[18])])
+        single_loop_faces(&[(10, &[17, 18, 19]), (11, &[17, 19]), (12, &[18])])
     } else {
-        faces(&[(10, &[17, 19]), (11, &[17, 19]), (12, &[18])])
+        single_loop_faces(&[(10, &[17, 19]), (11, &[17, 19]), (12, &[18])])
     };
     for edge in [17, 18] {
         input.edges.push(edge);
@@ -363,7 +357,8 @@ fn torus(shared_18: bool) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
     ends(&mut input, 17, [0.0, 4.0]);
     ends(&mut input, 18, [2.0, 4.0]);
     line(&mut input, 19, x());
-    let mut output = faces(&[(10, &[30]), (11, &[31]), (12, &[32]), (20, &[30, 31, 32])]);
+    let mut output =
+        single_loop_faces(&[(10, &[30]), (11, &[31]), (12, &[32]), (20, &[30, 31, 32])]);
     output.edge_samples = spanned_output().edge_samples;
     output.surface_axes.push(AsmHistoricalSurfaceAxis {
         surface: 120,
@@ -381,12 +376,12 @@ fn torus(shared_18: bool) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
 fn a_torus_blend_whose_supports_share_several_edges_along_its_spine_states_nothing() {
     let (input, output) = torus(false);
     assert_eq!(
-        transition_blends(&transition(&[20], &[17, 18, 19]), &input, &output),
+        transition_blends(&face_edge_transition(&[20], &[17, 18, 19]), &input, &output),
         Some(vec![proven(3.0, 17)])
     );
     let (input, output) = torus(true);
     assert_eq!(
-        transition_blends(&transition(&[20], &[17, 18, 19]), &input, &output),
+        transition_blends(&face_edge_transition(&[20], &[17, 18, 19]), &input, &output),
         None
     );
 }
@@ -461,7 +456,7 @@ fn an_unbound_fillet_takes_a_covering_history_only_when_no_other_history_binds()
     // One history binds by a shared edge and the other through the covering
     // reading: the shared-edge history ranks first and binds.
     let (edges, bindings) = bind_unbound(&mut [proven(), covering("f3d:covering")]);
-    assert_eq!(slots(&edges), ["17"]);
+    assert_eq!(historical_slots(&edges), ["17"]);
     assert_eq!(
         bindings.inferred_scope_histories,
         [(SCOPE_ID.to_owned(), "f3d:proven".to_owned())]
@@ -476,7 +471,7 @@ fn an_unbound_fillet_takes_a_covering_history_only_when_no_other_history_binds()
         .all(|note| note.code != F3dLossCode::HistoricalFilletEdgeCovering.kind()));
 
     let (edges, bindings) = bind_unbound(&mut [unresolved(), covering("f3d:covering")]);
-    assert_eq!(slots(&edges), ["17"]);
+    assert_eq!(historical_slots(&edges), ["17"]);
     assert_eq!(
         bindings.inferred_scope_histories,
         [(SCOPE_ID.to_owned(), "f3d:covering".to_owned())]
@@ -498,30 +493,21 @@ fn an_unbound_fillet_takes_a_covering_history_only_when_no_other_history_binds()
 
 #[test]
 fn disjoint_blends_on_one_axis_replace_separate_shared_edges() {
-    let mut input = faces(&[(10, &[17, 18]), (11, &[17, 18])]);
+    let mut input = single_loop_faces(&[(10, &[17, 18]), (11, &[17, 18])]);
     for (edge, span) in [(17, [0.0, 4.0]), (18, [6.0, 10.0])] {
         line(&mut input, edge, z());
         ends(&mut input, edge, span);
         input.edge_samples.last_mut().expect("line sample").interior =
             Point3::new(0.0, 0.0, f64::midpoint(span[0], span[1]));
     }
-    let mut output = faces(&[
+    let mut output = single_loop_faces(&[
         (10, &[30, 33]),
         (11, &[31, 34]),
         (20, &[30, 31]),
         (21, &[33, 34]),
     ]);
     for surface in [120, 121] {
-        output.surface_cylinders.push(AsmHistoricalCylinder {
-            surface,
-            origin: Point3::new(3.0, 3.0, 0.0),
-            axis: z(),
-            radius: 3.0,
-        });
-        output.surface_radii.push(AsmHistoricalSurfaceRadius {
-            surface,
-            radius: 3.0,
-        });
+        blend_cylinder(&mut output, surface, Point3::new(3.0, 3.0, 0.0), z(), 3.0);
     }
     for (edge, height) in [(30, 0.0), (31, 4.0), (33, 6.0), (34, 10.0)] {
         output.edge_samples.push(AsmHistoricalEdgeSample {
@@ -544,7 +530,7 @@ fn disjoint_blends_on_one_axis_replace_separate_shared_edges() {
         },
     });
     assert_eq!(
-        transition_blends(&transition(&[20, 21], &[17, 18]), &input, &output),
+        transition_blends(&face_edge_transition(&[20, 21], &[17, 18]), &input, &output),
         Some(expected.to_vec())
     );
 }
@@ -571,7 +557,7 @@ fn the_overlap_reading_requires_one_blend_edge_per_constant_radius_member() {
     use crate::history::fillet_blends::{bind_fillet_groups, GroupBinding};
     let input = two_along([0.0, 3.0], [6.0, 9.0]);
     let output = spanned_output();
-    let transition = transition(&[20], &[17, 18, 19]);
+    let transition = face_edge_transition(&[20], &[17, 18, 19]);
     let feature = cadmpeg_ir::design::ids::FeatureId::mint("f3d:test:feature#42").unwrap();
     for members in [&[7][..], &[7, 8][..]] {
         for size in [TreatmentSize::Radius(3.0), TreatmentSize::Other] {

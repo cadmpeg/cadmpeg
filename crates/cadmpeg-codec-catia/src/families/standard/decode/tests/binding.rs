@@ -33,6 +33,7 @@ use crate::families::standard::decode::standard_freeform_e5_carrier_ids;
 use crate::families::standard::decode::standard_id;
 use crate::families::standard::decode::standard_serialized_endpoint_pairs;
 use crate::families::standard::decode::standard_successor_endpoint_points;
+use crate::families::standard::decode::tests::{face_pair_support, standard_pcurve_geometry};
 use crate::families::standard::decode::unique_native_identity_points;
 use crate::families::standard::decode::StandardConsolidatedSource;
 use crate::families::standard::decode::StandardRollingBallSource;
@@ -43,9 +44,10 @@ use crate::families::standard::records::StandardFaceBounds;
 use crate::families::standard::records::StandardSurfaceRecord;
 use crate::native::owner_numeric_tail::CatiaOwnerNumericTail;
 use crate::test_support::test_e5::{append_e5_record, e5_d8_rolling_ball_stream, e5_torus_stream};
+use crate::test_support::test_geometry::{line_pcurve, plane};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_test_support::model::unit_square_surface;
 
-use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::Curve;
@@ -70,29 +72,6 @@ use cadmpeg_ir::AnnotationBuilder;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 
-fn standard_pcurve_geometry(
-    surface: &SurfaceGeometry,
-    support: &StandardCurveSupport,
-    start: Point3,
-    end: Point3,
-    witness: Option<FinitePoint3>,
-    edge_curve: Option<&CurveGeometry>,
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Option<(PcurveGeometry, [f64; 2])> {
-    crate::test_support::with_service_context(|ctx| {
-        crate::families::standard::decode::edge_geometry::standard_pcurve_geometry(
-            ctx,
-            surface,
-            support,
-            (start, end),
-            witness,
-            edge_curve,
-            refusal,
-        )
-    })
-    .expect("compute the standard pcurve geometry")
-}
-
 fn standard_endpoint_pair_supports_topology(
     surface: &SurfaceGeometry,
     support: &StandardCurveSupport,
@@ -109,25 +88,17 @@ fn standard_endpoint_pair_supports_topology(
     .expect("compute the standard endpoint pair supports topology")
 }
 
-fn unit_square_surface() -> NurbsSurface {
-    NurbsSurface::from_lanes(
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-            ],
-            None,
-        ),
-        false,
-    )
-    .expect("valid unit-square surface")
-}
-
 fn owner_tail(lower: [f64; 2], upper: [f64; 2], bounds: [[f32; 2]; 3]) -> CatiaOwnerNumericTail {
     CatiaOwnerNumericTail::new([0x84, 0x41, 0, 0, 0x0d], lower, upper, bounds)
         .expect("increasing owner numeric tail")
+}
+
+fn test_point(id: &str, position: Point3) -> Point {
+    Point::new(
+        PointId::mint(id.to_string()).expect("identity grammar"),
+        cadmpeg_ir::units::FinitePoint3::new(position).expect("a finite position is a point"),
+        None,
+    )
 }
 
 #[test]
@@ -175,39 +146,31 @@ fn owner_carrier_candidate_requires_parameter_and_model_space_containment() {
     );
 }
 
-#[test]
-fn owner_face_candidate_requires_complete_trimmed_bounds_containment() {
-    let owner = owner_tail(
+/// The owner tail of the unit parameter square with model box (1, 2, 3) about the origin.
+fn centered_owner_tail() -> CatiaOwnerNumericTail {
+    owner_tail(
         [0.0, 0.0],
         [1.0, 1.0],
         [[-1.0, 1.0], [-2.0, 2.0], [-3.0, 3.0]],
-    );
-    let contained = StandardFaceBounds {
-        aabb_center: [
-            crate::test_support::test_b5::finite(0.0),
-            crate::test_support::test_b5::finite(0.0),
-            crate::test_support::test_b5::finite(0.0),
-        ],
-        aabb_half_extents: [
-            crate::test_support::test_b5::nonnegative_length(0.5),
-            crate::test_support::test_b5::nonnegative_length(1.5),
-            crate::test_support::test_b5::nonnegative_length(2.5),
-        ],
-        sphere_center: [
-            crate::test_support::test_b5::finite(0.0),
-            crate::test_support::test_b5::finite(0.0),
-            crate::test_support::test_b5::finite(0.0),
-        ],
+    )
+}
+
+/// Face bounds about the origin with a radius-3 bounding sphere.
+fn centered_face_bounds(half_extents: [f64; 3]) -> StandardFaceBounds {
+    let zero = [0.0; 3].map(crate::test_support::test_b5::finite);
+    StandardFaceBounds {
+        aabb_center: zero,
+        aabb_half_extents: half_extents.map(crate::test_support::test_b5::nonnegative_length),
+        sphere_center: zero,
         sphere_radius: crate::test_support::test_b5::nonnegative_length(3.0),
-    };
-    let protruding = StandardFaceBounds {
-        aabb_half_extents: [
-            crate::test_support::test_b5::nonnegative_length(1.5),
-            crate::test_support::test_b5::nonnegative_length(1.5),
-            crate::test_support::test_b5::nonnegative_length(2.5),
-        ],
-        ..contained
-    };
+    }
+}
+
+#[test]
+fn owner_face_candidate_requires_complete_trimmed_bounds_containment() {
+    let owner = centered_owner_tail();
+    let contained = centered_face_bounds([0.5, 1.5, 2.5]);
+    let protruding = centered_face_bounds([1.5, 1.5, 2.5]);
 
     assert!(owner_contains_face_bounds(
         B2OwnerReferenceEncoding::AllCompact,
@@ -223,29 +186,8 @@ fn owner_face_candidate_requires_complete_trimmed_bounds_containment() {
 
 #[test]
 fn owner_face_bounds_are_not_a_witness_for_other_fixed_nine_dialects() {
-    let owner = owner_tail(
-        [0.0, 0.0],
-        [1.0, 1.0],
-        [[-1.0, 1.0], [-2.0, 2.0], [-3.0, 3.0]],
-    );
-    let face = StandardFaceBounds {
-        aabb_center: [
-            crate::test_support::test_b5::finite(0.0),
-            crate::test_support::test_b5::finite(0.0),
-            crate::test_support::test_b5::finite(0.0),
-        ],
-        aabb_half_extents: [
-            crate::test_support::test_b5::nonnegative_length(0.5),
-            crate::test_support::test_b5::nonnegative_length(1.5),
-            crate::test_support::test_b5::nonnegative_length(2.5),
-        ],
-        sphere_center: [
-            crate::test_support::test_b5::finite(0.0),
-            crate::test_support::test_b5::finite(0.0),
-            crate::test_support::test_b5::finite(0.0),
-        ],
-        sphere_radius: crate::test_support::test_b5::nonnegative_length(3.0),
-    };
+    let owner = centered_owner_tail();
+    let face = centered_face_bounds([0.5, 1.5, 2.5]);
 
     for encoding in [
         B2OwnerReferenceEncoding::TaggedU16Strong,
@@ -255,82 +197,50 @@ fn owner_face_bounds_are_not_a_witness_for_other_fixed_nine_dialects() {
     }
 }
 
+fn invariant_carriers(
+    domains: &[Vec<(usize, Vec<usize>)>],
+    owner_count: usize,
+) -> Option<Vec<Option<usize>>> {
+    crate::test_support::with_service_context(|ctx| {
+        invariant_face_carrier_bindings(ctx, domains, owner_count, None)
+    })
+    .expect("compute the invariant face carrier bindings")
+}
+
 #[test]
 fn owner_face_swaps_bind_when_every_complete_matching_has_one_carrier() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[0],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("build the decode context");
-    let domains = vec![
+    let domains = [
         vec![(0, vec![7]), (1, vec![7]), (2, vec![7])],
         vec![(0, vec![7]), (1, vec![7])],
     ];
-
     assert_eq!(
-        invariant_face_carrier_bindings(&ctx, &domains, 3, None)
-            .expect("compute the invariant face carrier bindings"),
+        invariant_carriers(&domains, 3),
         Some(vec![Some(7), Some(7)])
     );
 }
 
 #[test]
 fn owner_face_matching_withholds_carrier_labels_that_change_under_a_swap() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[0],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("build the decode context");
-    let domains = vec![
+    let domains = [
         vec![(0, vec![7]), (1, vec![9])],
         vec![(0, vec![9]), (1, vec![7])],
     ];
-
-    assert_eq!(
-        invariant_face_carrier_bindings(&ctx, &domains, 2, None)
-            .expect("compute the invariant face carrier bindings"),
-        Some(vec![None, None])
-    );
+    assert_eq!(invariant_carriers(&domains, 2), Some(vec![None, None]));
 }
 
 #[test]
 fn owner_face_matching_removes_labels_outside_every_complete_matching() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[0],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("build the decode context");
-    let domains = vec![vec![(0, vec![7]), (1, vec![99])], vec![(1, vec![11])]];
-
+    let domains = [vec![(0, vec![7]), (1, vec![99])], vec![(1, vec![11])]];
     assert_eq!(
-        invariant_face_carrier_bindings(&ctx, &domains, 2, None)
-            .expect("compute the invariant face carrier bindings"),
+        invariant_carriers(&domains, 2),
         Some(vec![Some(7), Some(11)])
     );
 }
 
 #[test]
 fn owner_face_matching_requires_every_face_to_have_a_distinct_owner() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[0],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .expect("build the decode context");
-    let domains = vec![vec![(0, vec![7])], Vec::new()];
-
-    assert_eq!(
-        invariant_face_carrier_bindings(&ctx, &domains, 2, None)
-            .expect("compute the invariant face carrier bindings"),
-        None
-    );
+    let domains = [vec![(0, vec![7])], Vec::new()];
+    assert_eq!(invariant_carriers(&domains, 2), None);
 }
 
 #[test]
@@ -443,126 +353,100 @@ fn successor_endpoint_points_filter_independently_and_jointly() {
 
 #[test]
 fn standard_circle_endpoint_domain_uses_the_explicit_curve_carrier() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
-        .expect("build the decode context");
-    let points = [
-        Point::new(
-            PointId::mint("catia:test:point#on".to_string()).expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(3.0, 4.0, 7.0))
-                .expect("a finite position is a point"),
-            None,
-        ),
-        Point::new(
-            PointId::mint("catia:test:point#off".to_string()).expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(3.0, 4.01, 7.0))
-                .expect("a finite position is a point"),
-            None,
-        ),
-    ];
-    assert_eq!(
-        standard_circle_endpoint_candidates(&ctx, &points, Point3::new(0.0, 0.0, 7.0), 5.0, None,)
+    crate::test_support::with_service_context(|ctx| {
+        let points = [
+            test_point("catia:test:point#on", Point3::new(3.0, 4.0, 7.0)),
+            test_point("catia:test:point#off", Point3::new(3.0, 4.01, 7.0)),
+        ];
+        assert_eq!(
+            standard_circle_endpoint_candidates(
+                ctx,
+                &points,
+                Point3::new(0.0, 0.0, 7.0),
+                5.0,
+                None,
+            )
             .expect("compute the standard circle endpoint candidates"),
-        [0]
-    );
+            [0]
+        );
+    });
 }
 
 #[test]
 fn standard_circle_endpoint_domain_requires_both_face_carriers() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
-        .expect("build the decode context");
-    let points = [
-        Point::new(
-            PointId::mint("catia:test:point#incident".to_string()).expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(3.0, 4.0, 0.0))
-                .expect("a finite position is a point"),
-            None,
-        ),
-        Point::new(
-            PointId::mint("catia:test:point#other-occurrence".to_string())
-                .expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(3.0, -4.0, 0.0))
-                .expect("a finite position is a point"),
-            None,
-        ),
-    ];
-    let left = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(0.0, 4.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
-    let right = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
-    assert_eq!(
-        standard_circle_endpoint_candidates(
-            &ctx,
-            &points,
-            Point3::new(0.0, 0.0, 0.0),
-            5.0,
-            Some([(&left, None), (&right, None)]),
-        )
-        .expect("compute the standard circle endpoint candidates"),
-        [0]
-    );
+    crate::test_support::with_service_context(|ctx| {
+        let points = [
+            test_point("catia:test:point#incident", Point3::new(3.0, 4.0, 0.0)),
+            test_point(
+                "catia:test:point#other-occurrence",
+                Point3::new(3.0, -4.0, 0.0),
+            ),
+        ];
+        let left = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                Point3::new(0.0, 4.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("valid PlaneSurface fixture"),
+        ));
+        let right = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
+        assert_eq!(
+            standard_circle_endpoint_candidates(
+                ctx,
+                &points,
+                Point3::new(0.0, 0.0, 0.0),
+                5.0,
+                Some([(&left, None), (&right, None)]),
+            )
+            .expect("compute the standard circle endpoint candidates"),
+            [0]
+        );
+    });
 }
 
 #[test]
 fn standard_circle_endpoint_domain_requires_both_trimmed_face_bounds() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
-        .expect("build the decode context");
-    let points = [
-        Point::new(
-            PointId::mint("catia:test:point#incident".to_string()).expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(3.0, 4.0, 0.0))
-                .expect("a finite position is a point"),
-            None,
-        ),
-        Point::new(
-            PointId::mint("catia:test:point#other-occurrence".to_string())
-                .expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(3.0, -4.0, 0.0))
-                .expect("a finite position is a point"),
-            None,
-        ),
-    ];
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
-    let bounds = crate::families::standard::records::StandardFaceBounds {
-        aabb_center: [
-            crate::test_support::test_b5::finite(3.0),
-            crate::test_support::test_b5::finite(4.0),
-            crate::test_support::test_b5::finite(0.0),
-        ],
-        aabb_half_extents: [
-            crate::test_support::test_b5::nonnegative_length(0.1),
-            crate::test_support::test_b5::nonnegative_length(0.1),
-            crate::test_support::test_b5::nonnegative_length(0.1),
-        ],
-        sphere_center: [
-            crate::test_support::test_b5::finite(3.0),
-            crate::test_support::test_b5::finite(4.0),
-            crate::test_support::test_b5::finite(0.0),
-        ],
-        sphere_radius: crate::test_support::test_b5::nonnegative_length(0.2),
-    };
+    crate::test_support::with_service_context(|ctx| {
+        let points = [
+            test_point("catia:test:point#incident", Point3::new(3.0, 4.0, 0.0)),
+            test_point(
+                "catia:test:point#other-occurrence",
+                Point3::new(3.0, -4.0, 0.0),
+            ),
+        ];
+        let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
+        let bounds = crate::families::standard::records::StandardFaceBounds {
+            aabb_center: [
+                crate::test_support::test_b5::finite(3.0),
+                crate::test_support::test_b5::finite(4.0),
+                crate::test_support::test_b5::finite(0.0),
+            ],
+            aabb_half_extents: [
+                crate::test_support::test_b5::nonnegative_length(0.1),
+                crate::test_support::test_b5::nonnegative_length(0.1),
+                crate::test_support::test_b5::nonnegative_length(0.1),
+            ],
+            sphere_center: [
+                crate::test_support::test_b5::finite(3.0),
+                crate::test_support::test_b5::finite(4.0),
+                crate::test_support::test_b5::finite(0.0),
+            ],
+            sphere_radius: crate::test_support::test_b5::nonnegative_length(0.2),
+        };
 
-    assert_eq!(
-        standard_circle_endpoint_candidates(
-            &ctx,
-            &points,
-            Point3::new(0.0, 0.0, 0.0),
-            5.0,
-            Some([(&surface, Some(bounds)), (&surface, Some(bounds))]),
-        )
-        .expect("compute the standard circle endpoint candidates"),
-        [0]
-    );
+        assert_eq!(
+            standard_circle_endpoint_candidates(
+                ctx,
+                &points,
+                Point3::new(0.0, 0.0, 0.0),
+                5.0,
+                Some([(&surface, Some(bounds)), (&surface, Some(bounds))]),
+            )
+            .expect("compute the standard circle endpoint candidates"),
+            [0]
+        );
+    });
 }
 
 #[test]
@@ -624,18 +508,8 @@ fn propagated_endpoint_sources_reject_mismatched_edge_counts() {
 #[test]
 fn native_identity_locus_binds_only_one_coordinate_row_within_tolerance() {
     let points = [
-        Point::new(
-            PointId::mint("catia:test:point#a".to_string()).expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
-                .expect("a finite position is a point"),
-            None,
-        ),
-        Point::new(
-            PointId::mint("catia:test:point#b".to_string()).expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.01, 0.0, 0.0))
-                .expect("a finite position is a point"),
-            None,
-        ),
+        test_point("catia:test:point#a", Point3::new(1.0, 0.0, 0.0)),
+        test_point("catia:test:point#b", Point3::new(1.01, 0.0, 0.0)),
     ];
     let tolerances = [(2usize, crate::test_support::test_b5::positive(0.02))]
         .into_iter()
@@ -1182,23 +1056,14 @@ fn freeform_face_bounds_constrain_unknown_surface_endpoints() {
 
 #[test]
 fn standard_plane_line_inverts_to_exact_parameter_line() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .expect("valid PlaneSurface fixture"),
-    ));
-    let support = StandardCurveSupport {
-        pos: 0,
-        tag: 1,
-        faces: [0, 1],
-        geometry: StandardCurveGeometry::Line,
-    };
+    let surface = plane(
+        Point3::new(1.0, 2.0, 3.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    );
     let (geometry, range) = standard_pcurve_geometry(
         &surface,
-        &support,
+        &face_pair_support(StandardCurveGeometry::Line),
         Point3::new(2.0, 4.0, 3.0),
         Point3::new(5.0, 8.0, 3.0),
         None,
@@ -1207,16 +1072,7 @@ fn standard_plane_line_inverts_to_exact_parameter_line() {
     )
     .expect("plane line pcurve");
     assert_eq!(range, [0.0, 1.0]);
-    assert_eq!(
-        geometry,
-        PcurveGeometry::Line(
-            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                cadmpeg_ir::math::Point2::new(1.0, 2.0),
-                cadmpeg_ir::math::Point2::new(3.0, 4.0)
-            )
-            .expect("valid LinePcurve fixture")
-        )
-    );
+    assert_eq!(geometry, line_pcurve([1.0, 2.0], [3.0, 4.0]));
 }
 
 #[test]

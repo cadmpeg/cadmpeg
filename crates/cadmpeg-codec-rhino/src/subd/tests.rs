@@ -434,6 +434,17 @@ fn decode_fixture(
     )
 }
 
+/// The surface that a fixture decodes to.
+#[track_caller]
+fn decode_surface(fixture: Fixture, scale: MillimeterScale) -> subd::SubdSurface {
+    let Some(DecodedSubd { surface, .. }) =
+        decode_fixture(fixture, scale).expect("required invariant")
+    else {
+        panic!("expected surface");
+    };
+    surface
+}
+
 fn proxy_userdata(
     embedded: &[u8],
     fingerprint: MeshProxyFingerprint,
@@ -653,16 +664,13 @@ fn decodes_valid_old_and_new_component_bases() {
 
 #[test]
 fn preserves_directed_reversed_face_edge_use() {
-    let Some(DecodedSubd { surface, .. }) = decode_fixture(
+    let surface = decode_surface(
         Fixture {
             reversed_edge: true,
             ..Fixture::default()
         },
         crate::settings::MillimeterScale::IDENTITY,
-    )
-    .expect("required invariant") else {
-        panic!("expected surface");
-    };
+    );
     assert!(
         surface.cage.faces()[0]
             .edge_uses()
@@ -713,17 +721,14 @@ fn rejects_pointer_type_null_and_reciprocity_errors() {
 
 #[test]
 fn preserves_vertex_edge_tags_and_sector_coefficients() {
-    let Some(DecodedSubd { surface, .. }) = decode_fixture(
+    let surface = decode_surface(
         Fixture {
             vertex_tag: 4,
             edge_tag: 4,
             ..Fixture::default()
         },
         crate::settings::MillimeterScale::IDENTITY,
-    )
-    .expect("required invariant") else {
-        panic!("expected surface");
-    };
+    );
     assert_eq!(
         wire::field::<Vec<subd::SubdVertex>>(&(surface.cage), "vertices")[0].tag,
         SubdVertexTag::Dart
@@ -814,13 +819,10 @@ fn validates_higher_levels_and_render_mesh_chunks() {
 
 #[test]
 fn scales_control_points_once_without_scaling_edge_metadata() {
-    let Some(DecodedSubd { surface, .. }) = decode_fixture(
+    let surface = decode_surface(
         Fixture::default(),
         crate::test_support::millimeter_scale(25.4),
-    )
-    .expect("required invariant") else {
-        panic!("expected surface");
-    };
+    );
     assert_eq!(
         wire::field::<Vec<subd::SubdVertex>>(&(surface.cage), "vertices")[2].point(),
         Point3::new(25.4, 25.4, 0.0)
