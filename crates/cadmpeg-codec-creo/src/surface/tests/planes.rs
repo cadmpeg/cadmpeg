@@ -1387,15 +1387,21 @@ fn named_prototype_radius_decodes_positive_eight_byte_form() {
     );
 }
 
+/// Appends `value` in the named positive DICT form, one prefix byte that holds
+/// the high half less `0x3f75` and then the six low bytes.
+fn push_named_positive_dict(payload: &mut Vec<u8>, value: f64) {
+    let raw = value.to_be_bytes();
+    let prefix = u8::try_from(u16::from_be_bytes([raw[0], raw[1]]) - 0x3f75)
+        .expect("synthetic value lies in the named positive DICT lattice");
+    payload.push(prefix);
+    payload.extend_from_slice(&raw[2..]);
+}
+
 #[test]
 fn named_prototype_radius_decodes_positive_dict_form() {
     let value = 4.5_f64;
-    let raw = value.to_be_bytes();
-    let prefix = u8::try_from(u16::from_be_bytes([raw[0], raw[1]]) - 0x3f75)
-        .expect("synthetic value lies in the named-radius DICT lattice");
     let mut payload = b"srf_prim_ptr(cylinder)\0\xe0\x01radius\0".to_vec();
-    payload.push(prefix);
-    payload.extend_from_slice(&raw[2..]);
+    push_named_positive_dict(&mut payload, value);
 
     let records = named_prototype_records(&payload, &mut crate::lane_refusal::LaneRefusals::new());
 
@@ -1496,15 +1502,11 @@ fn named_prototype_radius_decodes_lattice_form_through_internal_close_byte() {
 #[test]
 fn fillet_parameter_bounds_use_the_named_positive_dict_lane() {
     let upper = 4.5_f64;
-    let raw = upper.to_be_bytes();
-    let prefix = u8::try_from(u16::from_be_bytes([raw[0], raw[1]]) - 0x3f75)
-        .expect("synthetic value lies in the named positive DICT lattice");
     let mut payload = b"srf_prim_ptr(fillet_srf)\0\
         \xe0\x01par_v_0\0\x18\
         \xe0\x01par_v_1\0"
         .to_vec();
-    payload.push(prefix);
-    payload.extend_from_slice(&raw[2..]);
+    push_named_positive_dict(&mut payload, upper);
 
     let records = named_prototype_records(&payload, &mut crate::lane_refusal::LaneRefusals::new());
 

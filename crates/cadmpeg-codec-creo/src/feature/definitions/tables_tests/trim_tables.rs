@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{entity_intersection, reconciled_points};
+use super::{entity_intersection, reconciled_points, unguessed_row};
 use crate::feature::definitions::order_table;
 use crate::feature::definitions::positional_order_table;
 use crate::feature::definitions::positional_trim_entity_table;
@@ -292,18 +292,7 @@ fn trim_vertex_uses_unique_shared_point_for_mixed_curves() {
     duplicate_points.rows[2].value = ScalarLane::Value(5.0);
     assert!(reconciled_points(&duplicate_points).1.contains(&2));
     assert!(entity_intersection(&[9, 10], Some(&segments), Some(&duplicate_points)).is_none());
-    let row = |variable_type, value, offset| FeatureVariableRow {
-        variable_type: crate::feature::definitions::VariableType::from(variable_type),
-        key: 2,
-        value: ScalarLane::Value(value),
-        value_body: Vec::new(),
-        guess: ScalarLane::Undefined,
-        guess_body: Vec::new(),
-        known: None,
-        homogeneity: None,
-        uvar_id: None,
-        offset,
-    };
+    let row = |variable_type, value, offset| unguessed_row(variable_type, 2, value, offset);
     let mut repeated_raw = variables.clone();
     repeated_raw.rows = vec![row(1, 3.0, 30), row(1, 3.0, 31), row(2, 4.0, 32)];
     assert_eq!(
