@@ -229,8 +229,7 @@ impl Identity {
     /// Construct an identity from a prefix and suffix whose concatenation is
     /// already guaranteed to satisfy [`is_valid_identity`].
     pub(crate) fn join_admitted(prefix: &str, suffix: &str) -> Self {
-        let total = prefix.len().saturating_add(suffix.len());
-        if total <= 192 {
+        if let Some(total) = prefix.len().checked_add(suffix.len()).filter(|&n| n <= 192) {
             let mut buf = [0_u8; 192];
             buf[..prefix.len()].copy_from_slice(prefix.as_bytes());
             buf[prefix.len()..total].copy_from_slice(suffix.as_bytes());

@@ -3530,4 +3530,6 @@ impl FaceCarrierIndex {
     }
 }
 #[cfg(test)]
+mod slot_repeat_tests;
+#[cfg(test)]
 mod tests;

@@ -118,6 +118,7 @@ impl BijectivePrefix {
 pub struct IdentityMap<'ctx> {
     map: Box<MapFn<'ctx>>,
     bijective: Option<BijectivePrefix>,
+    bijective_cache: HashMap<crate::ids::Identity, crate::ids::Identity, FastBuildHasher>,
     text_index: Option<&'ctx TextReplacements<'ctx>>,
     targets: HashMap<String, crate::ids::Identity, FastBuildHasher>,
     occupied: HashSet<crate::ids::Identity, FastBuildHasher>,
@@ -134,6 +135,7 @@ impl<'ctx> IdentityMap<'ctx> {
         Self {
             map: Box::new(map),
             bijective: None,
+            bijective_cache: HashMap::default(),
             text_index: None,
             targets: HashMap::default(),
             occupied: HashSet::default(),
@@ -159,6 +161,7 @@ impl<'ctx> IdentityMap<'ctx> {
         Some(Self {
             map: Box::new(fallback),
             bijective: Some(bijective),
+            bijective_cache: HashMap::default(),
             text_index: None,
             targets: HashMap::default(),
             occupied: HashSet::default(),
@@ -273,7 +276,11 @@ impl<'ctx> IdentityMap<'ctx> {
             return Err(CodecError::ResourceLimit(limit));
         }
         if let Some(bijective) = &self.bijective {
+            if let Some(target) = self.bijective_cache.get(source) {
+                return Ok(target.clone());
+            }
             if let Some(target) = bijective.apply_identity(source) {
+                self.bijective_cache.insert(source.clone(), target.clone());
                 return Ok(target);
             }
         }
