@@ -888,8 +888,10 @@ pub(crate) enum F3dLossCode {
     HistoricalEdgeHistoryInferred,
     /// A scope takes the unique history whose blob agrees with its edge recipe faces.
     HistoricalEdgeRecipeHistoryInferred,
-    /// A body-recipe operand whose state pair several histories hold takes the
-    /// unique history whose BREP holds every candidate face of the operand.
+    /// A body-recipe operand takes an assumed history: the unique one whose BREP
+    /// holds every candidate face of the operand, where several histories hold
+    /// its state pair; or that of the operands with the same recipe, where no
+    /// one history has the state pair of the scope and the operand.
     HistoricalBodyRecipeHistoryInferred,
     /// A `Fillet` edge is the best-ranked deleted one of several geometric candidates.
     HistoricalFilletEdgeAmbiguous,
@@ -1504,6 +1506,9 @@ pub(crate) enum F3dLossCode {
     /// A Design body map names a body twice when its selectors are read as
     /// ASM body keys; its selectors are read as zero-based body ordinals.
     BodyMapSelectorsOrdinalAssumed,
+    /// A body group states a length other than the length of its Design id;
+    /// it is read as a link to that Design entity.
+    BodyLinkLengthAssumed,
     /// Solved-record application or refinement records were not transferred.
     SolvedRecordUntyped,
     /// Materials and appearances were not transferred.
@@ -2623,6 +2628,7 @@ impl F3dLossCode {
             Self::BlendSupportPartial => "geometry.blend-support-partial",
             Self::HelixAxisAssumed => "geometry.helix-axis-assumed",
             Self::BodyMapSelectorsOrdinalAssumed => "geometry.body-map-selectors-ordinal-assumed",
+            Self::BodyLinkLengthAssumed => "geometry.body-link-length-assumed",
             Self::SolvedRecordUntyped => "geometry.solved-record-untyped",
             Self::MaterialNotTransferred => "material.not-transferred",
             Self::GeometryNotTransferred => "geometry.not-transferred",
@@ -3404,6 +3410,7 @@ impl F3dLossCode {
             | Self::BlendSupportPartial
             | Self::HelixAxisAssumed
             | Self::BodyMapSelectorsOrdinalAssumed
+            | Self::BodyLinkLengthAssumed
             | Self::SolvedRecordUntyped
             | Self::MaterialNotTransferred
             | Self::TsplineRecordUntyped
@@ -4183,6 +4190,7 @@ impl F3dLossCode {
             Self::VertexToleranceWidened
             | Self::HelixAxisAssumed
             | Self::BodyMapSelectorsOrdinalAssumed
+            | Self::BodyLinkLengthAssumed
             | Self::SketchRegionBodyOmitted
             | Self::SketchCurveRegionBoundary
             | Self::SketchCurveUnprofiledSelected => LossTaxonomy::DecodeDiagnostic,
@@ -5003,6 +5011,7 @@ mod tests {
                 "geometry.blend-support-partial",
                 "geometry.helix-axis-assumed",
                 "geometry.body-map-selectors-ordinal-assumed",
+                "geometry.body-link-length-assumed",
                 "geometry.solved-record-untyped",
                 "material.not-transferred",
                 "geometry.not-transferred",

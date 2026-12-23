@@ -1124,6 +1124,30 @@ The version-5 `Assemble` tail stores a reference or a null slot after its first 
 
 **Need.** A design of one Sketch and one one-sided new-body `Revolve`, saved in a stream with serializer magic `1234`: the `Body` owner of its result body compared with the 103-byte form.
 
+### DR-4387. Body group whose first value is not the length of its Design id
+
+**Question.** Does a body group of a generic-tag attribute link the Design entity of its Design id when its first value is not the length of the Design id text?
+
+**Known.** `f3d.md` §3.1 "After the `generic_tag_attrib_def` family name" gives the fields of a body group. A writer that stores the constant `3` as the first value makes such a group for each Design id of another length than three digits.
+
+**Need.** A Fusion save with a body group whose first value is not the length of its Design id.
+
+**Conflict.** None.
+
+**Note.** The group is read as a link and reports `geometry.body-link-length-assumed`.
+
+### DR-4387A. First value of a face or edge group in a form-three clause
+
+**Question.** Which field of a face or edge tag group does a form-three clause of a `Combine` body recipe compare with the recipe selector?
+
+**Known.** `f3d.md` §3.1 "A form-three body-recipe reference" compares the recipe selector with the first value of the group. That value is the length of the token text. The Design reference of the clause names the feature that made the face.
+
+**Need.** `Combine` saves with form-three clauses whose recipe selector differs from the token length of the faces of the selected body.
+
+**Conflict.** The recipe selector of a face or edge recipe is not compared with the first value of a tag group (`f3d.md` §3.1 "A face or edge recipe reference").
+
+**Note.** The comparison can leave a clause without a candidate face.
+
 ### DR-4206. Body operand whose design link and face clauses name two bodies
 
 **Question.** Which body does a body-recipe member select when its design link names one body of the preceding state and its persistent-face clauses agree on another one?
@@ -1515,6 +1539,18 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 **Need.** Controlled saves of a multi-component design with at least two separate `.smbh` histories whose state-identity counters overlap, tracing any explicit history-blob reference on the scope or operand records.
 
 **Note.** Inferred bindings report `history.body-recipe-history-inferred` and `history.edge-recipe-history-inferred`.
+
+### DR-4387B. Body slot of an operand without a state pair of one history
+
+**Question.** Which history holds the body of a body-recipe operand whose scope stores no history state, or whose state pair occurs in several histories without a candidate face that selects one?
+
+**Known.** A body slot is local to one history. Operands with one recipe identity (`f3d.md` §3.1 "A form-three body-recipe reference") select one body when their scopes enter states of one history. DR-4065F asks for the field that selects the history of a shared state pair.
+
+**Need.** A design with bodies in two histories and a `RemoveBody` without a history state that removes the body of one of them, after another feature selects the same body.
+
+**Conflict.** None.
+
+**Note.** The operand takes the slot on which the operands with its recipe identity agree, and reports `history.body-recipe-history-inferred` with the histories of these operands.
 
 ### DR-4065G. `SplitFace` tool-group members selecting Sketch curves
 

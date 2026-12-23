@@ -6730,6 +6730,23 @@ fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
             ),
         );
     }
+    let assumed_links = decoded
+        .asm
+        .attributes
+        .iter()
+        .filter_map(|attribute| crate::brep::body_link_groups(attribute).ok())
+        .flatten()
+        .filter(|group| !group.states_length)
+        .count();
+    if assumed_links > 0 {
+        push_loss_vec(
+            &mut losses,
+            F3dLossCode::BodyLinkLengthAssumed,
+            format_args!(
+                "{assumed_links} body group(s) of the solved bodies state a length other than the length of their Design id; each is assumed to link that Design entity."
+            ),
+        );
+    }
     for face in &decoded.asm.unbounded_faces {
         push_loss_vec(
             &mut losses,
