@@ -15562,10 +15562,10 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 8 | `carrier_reference` | `u64` | little | spec | It stores an eight-byte nullable carrier reference and then a nested sequence of its base type |
-| 8 | 4 | `class_tag_length` | `u32` | little | spec | nested header: `u32 3`, the three-byte decimal class tag, the u32 record index · value `3` |
-| 12 | 3 | `class_tag` | `bytes[3]` | little | spec | nested header: `u32 3`, the three-byte decimal class tag, the u32 record index |
-| 15 | 4 | `record_index` | `u32` | little | spec | nested header: `u32 3`, the three-byte decimal class tag, the u32 record index |
-| 19 | 8 | `zero_run` | `bytes[8]` | little | spec | eight zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
+| 8 | 4 | `class_tag_length` | `u32` | little | derived | The nested header follows the eight-byte carrier reference. · value `3` |
+| 12 | 3 | `class_tag` | `bytes[3]` | little | derived | The class tag follows the four-byte `u32 3`. |
+| 15 | 4 | `record_index` | `u32` | little | derived | The record index follows the three-byte class tag. |
+| 19 | 8 | `zero_run` | `bytes[8]` | little | derived | The zero bytes follow the four-byte record index. · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
 
 ## `sketch_item_relation_head`
 

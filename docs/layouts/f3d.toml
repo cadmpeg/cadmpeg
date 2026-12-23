@@ -52973,30 +52973,34 @@ anchor = "It stores an eight-byte nullable carrier reference and then a nested s
 name = "class_tag_length"
 offset = 8
 type = "u32"
-source = "spec"
+source = "derived"
 anchor = "nested header: `u32 3`, the three-byte decimal class tag, the u32 record index"
+note = "The nested header follows the eight-byte carrier reference."
 value = 3
 
 [[record.field]]
 name = "class_tag"
 offset = 12
 type = "bytes[3]"
-source = "spec"
+source = "derived"
 anchor = "nested header: `u32 3`, the three-byte decimal class tag, the u32 record index"
+note = "The class tag follows the four-byte `u32 3`."
 
 [[record.field]]
 name = "record_index"
 offset = 15
 type = "u32"
-source = "spec"
+source = "derived"
 anchor = "nested header: `u32 3`, the three-byte decimal class tag, the u32 record index"
+note = "The record index follows the three-byte class tag."
 
 [[record.field]]
 name = "zero_run"
 offset = 19
 type = "bytes[8]"
-source = "spec"
-anchor = "eight zero bytes"
+source = "derived"
+anchor = "| eight zero bytes | stored | stored |"
+note = "The zero bytes follow the four-byte record index."
 value = [0, 0, 0, 0, 0, 0, 0, 0]
 
 [[record]]
