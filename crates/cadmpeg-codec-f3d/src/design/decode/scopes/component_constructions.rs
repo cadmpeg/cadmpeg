@@ -17,6 +17,7 @@ use crate::layout::component_insert_identity_scope_272_prefix as identity_insert
 use crate::layout::component_insert_identity_scope_compact as component_identity_scope;
 use crate::layout::component_insert_identity_scope_shifted_prefix as component_identity_shifted;
 use crate::layout::component_insert_matrix_scope_400_prefix as matrix_insert;
+use crate::layout::component_insert_matrix_scope_404_prefix as shifted_matrix_insert;
 use crate::layout::component_insert_matrix_scope_414_264_prefix as component_matrix_414;
 use crate::layout::component_insert_relation_345_57 as component_insert_relation_345;
 use crate::layout::component_insert_relation_child_393_58 as component_insert_relation_child_393;
@@ -28,19 +29,219 @@ use crate::records::feature::assembly_features;
 use crate::records::feature::assembly_features::DesignComponentInsertConstruction;
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::feature::assembly_features::DesignCopyPasteComponentOperation;
+use crate::records::feature::assembly_features::{
+    InsertPrologueForm, InsertPrologueHead, InsertTailForm,
+};
 use crate::records::feature::patterns;
 use crate::records::feature::patterns::DesignRectangularPatternInstances;
 use crate::records::feature::scope;
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 
-pub(super) fn exact_component_insert_construction(
+use crate::loss::F3dLossCode;
+
+pub(crate) fn exact_component_insert_construction(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
 ) -> Result<Option<DesignComponentInsertConstruction>, CodecError> {
-    let parsed = (|| {
+    scope
+        .canonical_name_frame_length()
+        .and_then(|frame_length| {
+            component_insert_construction_as(bytes, records, scope, frame_length, false)
+        })
+        .transpose()
+}
+
+/// The construction of a `Component Insert` scope: its exact reading, or
+/// else, for a frame of [`assembly_features::INSERT_TAIL_FORMS`], its reading
+/// as the frame of the map of that entry, which charges
+/// `feature.component-insert-frame-form-assumed`.
+pub(super) fn component_insert_construction(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<DesignComponentInsertConstruction>, CodecError> {
+    if let Some(construction) = exact_component_insert_construction(bytes, records, scope)? {
+        return Ok(Some(construction));
+    }
+    let Some((construction, form)) =
+        tail_form_component_insert_construction(bytes, records, scope)?
+    else {
+        return Ok(None);
+    };
+    let message = if form.prologue.typed {
+        format!(
+            "{}: the {}-byte typed Component Insert frame is read as the {}-byte typed frame; its {} assumed to keep the fields of that frame (DR-4360A).",
+            scope.id,
+            form.frame_length,
+            form.read_as,
+            match (form.prologue.head, form.prologue.matrix) {
+                (InsertPrologueHead::Marked, false) => "marked head and identity placement are",
+                (InsertPrologueHead::Marked, true) => "marked head is",
+                _ => "identity placement is",
+            },
+        )
+    } else {
+        format!(
+            "{}: the {}-byte Component Insert frame is read as the {}-byte frame with the same prologue; its {}-byte scope tail is assumed not to change the insert (DR-4360).",
+            scope.id, form.frame_length, form.read_as, form.tail,
+        )
+    };
+    losses.push(F3dLossCode::FeatureComponentInsertFrameFormAssumed.note(message));
+    Ok(Some(construction))
+}
+
+/// The construction of a scope that matches an entry of
+/// [`assembly_features::INSERT_TAIL_FORMS`] by its stored lengths and by its
+/// prologue bytes, read as the frame of the map of that entry.
+pub(crate) fn tail_form_component_insert_construction(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+) -> Result<Option<(DesignComponentInsertConstruction, &'static InsertTailForm)>, CodecError> {
+    if scope.kind() != scope::DesignFeatureKind::ComponentInsert {
+        return Ok(None);
+    }
+    let Some(form) = assembly_features::component_insert_tail_form(scope) else {
+        return Ok(None);
+    };
+    if read_insert_prologue(bytes, scope) != Some(form.prologue) {
+        return Ok(None);
+    }
+    Ok(
+        component_insert_construction_as(bytes, records, scope, form.read_as, form.prologue.typed)
+            .transpose()?
+            .filter(|construction| form.admits(scope, construction))
+            .map(|construction| (construction, form)),
+    )
+}
+
+/// Nine zero bytes and `01 00 00 00 00` before the occurrence identity.
+const MARKED_HEAD: [u8; 14] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
+/// The marked head followed by four zero bytes.
+const MARKED_SHIFTED_HEAD: [u8; 18] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+/// The occurrence identity, a u64.
+const IDENTITY_LEN: usize =
+    identity_insert::ZERO_AFTER_IDENTITY - identity_insert::OCCURRENCE_IDENTITY;
+/// The six zero bytes of a plain marked reference, after its marker and u32.
+const RELATION_ZERO_TAIL_AT: usize =
+    identity_insert::ZERO_AFTER_RELATION - identity_insert::RELATION_REFERENCE;
+/// The u32 target of a plain marked reference, after its marker.
+const RELATION_TARGET_AT: usize =
+    component_identity_shifted::RELATION_RECORD_INDEX - component_identity_shifted::RELATION_MARKER;
+/// The two placement bytes, `01 01` or `01 00`.
+const PLACEMENT_MARKERS_LEN: usize = identity_insert::NULL_GUID - identity_insert::IDENTITY_MARKERS;
+/// The row-major rigid transform.
+const TRANSFORM_LEN: usize = matrix_insert::NULL_GUID - matrix_insert::TRANSFORM;
+/// The zero bytes between the null GUID and the reference table.
+const ZEROS_BEFORE_TABLE: usize =
+    component_scope_283_385::REFERENCE_COUNT - component_scope_283_385::ZERO_AFTER_NULL_GUID;
+
+/// The prologue of a `Component Insert` scope, read from its bytes within
+/// its record.
+fn read_insert_prologue(bytes: &[u8], scope: &DesignParameterScope) -> Option<InsertPrologueForm> {
+    let bytes = bytes.get(..usize::try_from(scope.paired_byte_offset()).ok()?)?;
+    let start = usize::try_from(scope.byte_offset()).ok()?;
+    let relation_record_index = *scope.reference_members().values().next()?;
+    let table_at = usize::try_from(scope.reference_count_offset()).ok()?;
+    let head_at = start + identity_insert::ZERO_PREFIX;
+    if bytes.get(head_at..start + identity_insert::OCCURRENCE_IDENTITY)? == [0; 14]
+        && bytes.get(start + identity_insert::RELATION_REFERENCE) == Some(&1)
+    {
+        return None;
+    }
+    let (head, identity_at, relation_at) = if bytes
+        .get(head_at..start + component_identity_shifted::OCCURRENCE_IDENTITY)?
+        == [0; 10]
+    {
+        (
+            InsertPrologueHead::TenZero,
+            component_identity_shifted::OCCURRENCE_IDENTITY,
+            component_identity_shifted::RELATION_MARKER,
+        )
+    } else if bytes.get(head_at..start + shifted_matrix_insert::OCCURRENCE_IDENTITY)?
+        == MARKED_SHIFTED_HEAD
+        && bytes.get(
+            start + shifted_matrix_insert::ZERO_AFTER_IDENTITY
+                ..start + shifted_matrix_insert::RELATION_REFERENCE,
+        )? == [0; 4]
+        && bytes.get(start + shifted_matrix_insert::RELATION_REFERENCE) == Some(&1)
+    {
+        (
+            InsertPrologueHead::MarkedShifted,
+            shifted_matrix_insert::OCCURRENCE_IDENTITY,
+            shifted_matrix_insert::RELATION_REFERENCE,
+        )
+    } else if bytes.get(head_at..start + component_identity_scope::OCCURRENCE_IDENTITY)?
+        == MARKED_HEAD
+    {
+        (
+            InsertPrologueHead::Marked,
+            component_identity_scope::OCCURRENCE_IDENTITY,
+            matrix_insert::RELATION_REFERENCE,
+        )
+    } else {
+        return None;
+    };
+    let relation_at = start + relation_at;
+    if bytes.get(start + identity_at + IDENTITY_LEN..relation_at)? != [0; 4] {
+        return None;
+    }
+    let typed = bytes.get(
+        relation_at + RELATION_ZERO_TAIL_AT
+            ..relation_at + assembly_features::PLAIN_LOCAL_REFERENCE_LEN,
+    )? != [0; 6];
+    let flags_at = if typed {
+        let (target, type_guid) = typed_local_reference(bytes, relation_at)?;
+        if target != relation_record_index
+            || !type_guid
+                .eq_ignore_ascii_case(assembly_features::DERIVED_INSTANCE_RELATION_TYPE_GUID)
+        {
+            return None;
+        }
+        relation_at + crate::bytes::TYPED_LOCAL_REFERENCE_LEN
+    } else {
+        if bytes.get(relation_at) != Some(&1)
+            || View::u32_le_at(bytes, relation_at + RELATION_TARGET_AT)? != relation_record_index
+        {
+            return None;
+        }
+        relation_at + assembly_features::PLAIN_LOCAL_REFERENCE_LEN
+    };
+    let transform_at = flags_at + PLACEMENT_MARKERS_LEN;
+    let (matrix, null_guid_at) = match bytes.get(flags_at..transform_at)? {
+        [1, 1] => (false, transform_at),
+        [1, 0] => {
+            rigid_transform_at(bytes, transform_at)?;
+            (true, transform_at + TRANSFORM_LEN)
+        }
+        _ => return None,
+    };
+    let after_null_guid = fixed_utf16_ascii_eq(bytes, null_guid_at, NULL_COMPONENT_INSERT_GUID)?;
+    (after_null_guid.checked_add(ZEROS_BEFORE_TABLE)? == table_at
+        && bytes.get(after_null_guid..table_at)? == [0; ZEROS_BEFORE_TABLE])
+        .then_some(InsertPrologueForm {
+            head,
+            typed,
+            matrix,
+        })
+}
+
+/// The construction of `scope` read as the `frame_length`-byte form of the
+/// generation map. `typed_prologues` also admits the marked head and the
+/// identity placement in the typed form.
+fn component_insert_construction_as(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+    frame_length: u64,
+    typed_prologues: bool,
+) -> Option<Result<DesignComponentInsertConstruction, CodecError>> {
+    (|| {
         let start = usize::try_from(scope.byte_offset()).ok()?;
         let relation_record_index = *scope.reference_members().values().next()?;
         if scope.kind() != scope::DesignFeatureKind::ComponentInsert
@@ -48,7 +249,6 @@ pub(super) fn exact_component_insert_construction(
         {
             return None;
         }
-        let frame_length = scope.canonical_name_frame_length()?;
         let mut carrier_form = InsertCarrierForm::Standard;
         let (transform, transform_at, occurrence_identity) =
             match (frame_length, scope.paired_class_tag.as_str()) {
@@ -200,9 +400,7 @@ pub(super) fn exact_component_insert_construction(
                 }
                 (assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH, _) => {
                     carrier_form = InsertCarrierForm::TypedRepeatedTarget;
-                    let (transform, transform_at, occurrence_identity) =
-                        exact_typed_matrix_insert_scope(bytes, start, relation_record_index)?;
-                    (transform, Some(transform_at), occurrence_identity)
+                    exact_typed_insert_scope(bytes, start, relation_record_index, typed_prologues)?
                 }
                 _ => return None,
             };
@@ -226,6 +424,9 @@ pub(super) fn exact_component_insert_construction(
                     Ok(None) => return None,
                     Err(error) => return Some(Err(error)),
                 };
+            if transform_at.is_none() && carrier_placement.is_some() {
+                return None;
+            }
             // The carrier states the current placement of the occurrence and
             // the scope its insertion frame. A carrier that stores another
             // matrix keeps it; only an equal matrix is the repeated location.
@@ -237,7 +438,8 @@ pub(super) fn exact_component_insert_construction(
                 vec![(role, role_offset, carrier_transform_offset)],
             )
         } else if matches!(frame_length, 272 | 276 | 400 | 404) {
-            let carrier_record_index = standard_relation_carrier(bytes, relation_at, scope)?;
+            let carrier_record_index =
+                standard_relation_carrier(bytes, relation_at, scope, frame_length)?;
             let mut placements = Vec::new();
             if frame_length != 404 {
                 let carrier_at =
@@ -319,7 +521,7 @@ pub(super) fn exact_component_insert_construction(
                 }
             }
             if placements.is_empty() {
-                for &carrier_at in records
+                'carriers: for &carrier_at in records
                     .offsets(carrier_record_index)
                     .iter()
                     .filter(|at| frame_length == 404 && **at < relation_at)
@@ -337,6 +539,9 @@ pub(super) fn exact_component_insert_construction(
                             if rigid_transform_at(bytes, transform_at) == Some(transform) {
                                 let role = lp_utf16_bounded(bytes, at, 36..=36)?.0;
                                 placements.push((role, at + 4, Some(transform_at)));
+                                if placements.len() > 1 {
+                                    break 'carriers;
+                                }
                             }
                         }
                     }
@@ -362,7 +567,8 @@ pub(super) fn exact_component_insert_construction(
                 [(role, role_offset, None)].into_iter().collect::<Vec<_>>(),
             )
         } else {
-            let carrier_record_index = standard_relation_carrier(bytes, relation_at, scope)?;
+            let carrier_record_index =
+                standard_relation_carrier(bytes, relation_at, scope, frame_length)?;
             let carrier_at =
                 unique_indexed_record_before(records, carrier_record_index, relation_at)?;
             if !matches!(frame_length, 271 | 275)
@@ -507,8 +713,7 @@ pub(super) fn exact_component_insert_construction(
                 (None, Some(_)) => return None,
             },
         }))
-    })();
-    parsed.transpose()
+    })()
 }
 
 /// The carrier grammar that a Component Insert scope form names through its
@@ -525,21 +730,50 @@ enum InsertCarrierForm {
 
 /// The typed-reference Component Insert scope: the occurrence identity, the
 /// typed relation reference, and the row-major scope transform.
-fn exact_typed_matrix_insert_scope(
+///
+/// With `prologue_variants`, the prologue can also store nine zero bytes and
+/// `01 00 00 00 00` before the identity, which moves every later field four
+/// bytes later, and identity bytes `01 01` instead of the matrix, which moves
+/// the null GUID to the transform offset.
+fn exact_typed_insert_scope(
     bytes: &[u8],
     start: usize,
     relation_record_index: u32,
+    prologue_variants: bool,
 ) -> Option<(
     crate::records::sketch_placement::SketchPlacementMatrix,
-    usize,
+    Option<usize>,
     u64,
 )> {
-    if bytes.get(start + typed_insert::ZERO_PREFIX..start + typed_insert::OCCURRENCE_IDENTITY)?
-        != [0; 10]
-        || bytes.get(
-            start + typed_insert::ZERO_AFTER_IDENTITY..start + typed_insert::RELATION_REFERENCE,
-        )? != [0; 4]
-        || typed_local_reference(bytes, start + typed_insert::RELATION_REFERENCE).is_none_or(
+    let head = bytes.get(
+        start + typed_insert::ZERO_PREFIX
+            ..start + typed_insert::OCCURRENCE_IDENTITY + assembly_features::MARKED_HEAD_SHIFT,
+    )?;
+    let delta = if head[..10] == [0; 10] {
+        0
+    } else if prologue_variants && head == MARKED_HEAD {
+        assembly_features::MARKED_HEAD_SHIFT
+    } else {
+        return None;
+    };
+    let at = start + delta;
+    let markers = bytes.get(at + typed_insert::MATRIX_MARKERS..at + typed_insert::TRANSFORM)?;
+    let (transform_at, null_guid_at, end) = match markers {
+        [1, 0] => (
+            Some(at + typed_insert::TRANSFORM),
+            at + typed_insert::NULL_GUID,
+            at + typed_insert::LEN,
+        ),
+        [1, 1] if prologue_variants => (
+            None,
+            at + typed_insert::TRANSFORM,
+            at + typed_insert::LEN - TRANSFORM_LEN,
+        ),
+        _ => return None,
+    };
+    if bytes.get(at + typed_insert::ZERO_AFTER_IDENTITY..at + typed_insert::RELATION_REFERENCE)?
+        != [0; 4]
+        || typed_local_reference(bytes, at + typed_insert::RELATION_REFERENCE).is_none_or(
             |(target, type_guid)| {
                 target != relation_record_index
                     || !type_guid.eq_ignore_ascii_case(
@@ -547,21 +781,18 @@ fn exact_typed_matrix_insert_scope(
                     )
             },
         )
-        || bytes.get(start + typed_insert::MATRIX_MARKERS..start + typed_insert::TRANSFORM)?
-            != [1, 0]
-        || fixed_utf16_ascii_eq(
-            bytes,
-            start + typed_insert::NULL_GUID,
-            NULL_COMPONENT_INSERT_GUID,
-        )? != start + typed_insert::LEN
+        || fixed_utf16_ascii_eq(bytes, null_guid_at, NULL_COMPONENT_INSERT_GUID)? != end
     {
         return None;
     }
-    let transform_at = start + typed_insert::TRANSFORM;
+    let transform = match transform_at {
+        Some(transform_at) => rigid_transform_at(bytes, transform_at)?,
+        None => crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+    };
     Some((
-        rigid_transform_at(bytes, transform_at)?,
+        transform,
         transform_at,
-        View::u64_le_at(bytes, start + typed_insert::OCCURRENCE_IDENTITY)?,
+        View::u64_le_at(bytes, at + typed_insert::OCCURRENCE_IDENTITY)?,
     ))
 }
 
@@ -978,7 +1209,12 @@ pub(super) fn unresolved_component_insert_carrier(
 ) -> Option<u32> {
     let relation_record_index = *scope.reference_members().values().next()?;
     let relation_at = records.first_at_or_after(0, relation_record_index)?;
-    standard_relation_carrier(bytes, relation_at, scope)
+    standard_relation_carrier(
+        bytes,
+        relation_at,
+        scope,
+        scope.canonical_name_frame_length()?,
+    )
 }
 
 /// The carrier that a standard `Component Insert` relation names by its first
@@ -989,9 +1225,10 @@ fn standard_relation_carrier(
     bytes: &[u8],
     relation_at: usize,
     scope: &DesignParameterScope,
+    frame_length: u64,
 ) -> Option<u32> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
-    let wide = matches!(scope.canonical_name_frame_length()?, 272 | 276 | 400 | 404);
+    let wide = matches!(frame_length, 272 | 276 | 400 | 404);
     let (length, middle, scope_marker) = if wide { (58, 35, 47) } else { (57, 34, 46) };
     let middle_prefix: &[u8] = if wide {
         &[0, 0, 0, 0, 0, 0, 1, 0, 0]
