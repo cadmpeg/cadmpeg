@@ -35,14 +35,14 @@ const NODE: u32 = 35;
 
 /// The bodies that a form with one populated run names.
 fn bodies(form: Form) -> DesignCylinderBodies {
-    if form.before_guid != 0 {
+    if form.before_guid == 0 {
         DesignCylinderBodies {
-            created: vec![NODE],
+            target_group: Some(MEMBERS[if form.run_first { 5 } else { 0 }]),
             ..DesignCylinderBodies::default()
         }
     } else {
         DesignCylinderBodies {
-            target_group: Some(MEMBERS[if form.run_first { 5 } else { 0 }]),
+            created: vec![NODE],
             ..DesignCylinderBodies::default()
         }
     }

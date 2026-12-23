@@ -78,7 +78,7 @@ fn assert_cylinder(bytes: &[u8], expected: &Expected) {
     let volume = body
         .volume()
         .as_ref()
-        .and_then(|volume| volume.measured())
+        .and_then(cadmpeg_measure::value::Quantity::measured)
         .expect("the body volume")
         .value()
         .value

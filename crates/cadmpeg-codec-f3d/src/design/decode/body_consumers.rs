@@ -166,12 +166,12 @@ struct ConsumedNode {
 }
 
 /// The hidden browser nodes that consuming scopes name. An `Extrude` or a
-/// `CylinderPrimitive` names them in its consumed-node run. A join `Extrude` of type version `8` names
-/// its hidden participants too when another participant that it names stores
-/// hidden flag `0` or is `listed` in a Body container. A `Combine` or a join
-/// whose runs read ends a named body that its consumed-node run omits only
-/// where no other scope that is a timeline item ends the body. Each
-/// `RemoveBody` scope consumes for the item that owns it too.
+/// `CylinderPrimitive` names them in its consumed-node run. A join `Extrude` of
+/// type version `8` names its hidden participants too when another participant
+/// that it names stores hidden flag `0` or is `listed` in a Body container. A
+/// `Combine` or a join whose runs read ends a named body that its consumed-node
+/// run omits only where no other scope that is a timeline item ends the body.
+/// Each `RemoveBody` scope consumes for the item that owns it too.
 fn consumed_nodes(
     root: View<'_>,
     meta: &MetaStream,
@@ -415,10 +415,10 @@ fn removal_items(
 }
 
 /// The browser nodes of the bodies that an `Extrude`, `CylinderPrimitive`, or
-/// `Combine` scope consumes. Three counted runs end where the counted GUID of the scope
-/// starts: the created browser `nodes`, the consumed browser `nodes`, and the
-/// body-operand `groups`. The ordered-reference table of the scope follows
-/// the GUID. `None` unless exactly one counted GUID of the scope stands
+/// `Combine` scope consumes. Three counted runs end where the counted GUID of
+/// the scope starts: the created browser `nodes`, the consumed browser `nodes`,
+/// and the body-operand `groups`. The ordered-reference table of the scope
+/// follows the GUID. `None` unless exactly one counted GUID of the scope stands
 /// between three such runs and a table.
 fn consumed_node_run(
     record: &[u8],
