@@ -924,6 +924,9 @@ fn work_plane_scope_display_name_wire_validates_bounds_and_kind() {
     let mut scope = crate::test_support::work_plane::scope_referencing(&[73]);
     scope.display_name = Some("Body Split".into());
     scope.configured_suppression = Some(true);
+    scope.linked_scopes = vec![74, 75];
+    scope.result_sketches = vec![76];
+    scope.identity_history = Some("body.smbh".into());
     let wire = json::to_value(&scope).unwrap();
     let owned = json::to_value(DesignParameterScopeSerde::from(scope.clone())).unwrap();
     assert_eq!(wire, owned);

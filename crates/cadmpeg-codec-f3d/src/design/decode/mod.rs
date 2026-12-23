@@ -31,6 +31,7 @@ mod patch;
 pub(crate) mod placement_construction;
 pub(crate) mod presentation;
 pub(crate) mod record;
+pub(crate) mod scope_tables;
 pub(crate) mod scopes;
 mod sheet_metal_rule_record;
 pub(crate) mod sheet_metal_settings;
