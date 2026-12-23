@@ -41,9 +41,11 @@
 //! holds members and poses that the walk does not read: it has no
 //! evaluation, and a loss names it. An item that makes several components
 //! takes the state of each in the history of that component (`owned`).
-//! Where these states do not read, or do not meet the states of the other
-//! items, or leave out states that the walk without them reads, the walk
-//! holds their histories at their heads.
+//! Where one of these states does not read, or lies in a history that the
+//! walk stops, the item takes no state of that component, and the history
+//! follows the other items that store its states, or stays at its head where
+//! none does. Where they leave out states that the walk without them reads,
+//! no item takes one.
 //! Another item that stores no scope tail, or
 //! a `RemoveBody` whose tail stores no state id,
 //! and is the one such item between two items of a history whose stored
@@ -1828,7 +1830,7 @@ fn unresolved(
                     open: Some(reason), ..
                 } => {
                     return Some(F3dLossCode::HistoryStateUnread.note(format!(
-                        "scope {definition}: the state after feature {} is not stated for every component that it makes: {reason}. The history of such a component is held at its last state, also before the item.",
+                        "scope {definition}: the state after feature {} is not stated for every component that it makes: {reason}. The item takes no state of such a component. The history of the component follows the other items that store its states: it stops where these contradict each other, and it stays at its last state where there are none.",
                         entry.feature
                     )));
                 }
@@ -2523,8 +2525,14 @@ impl<'r> Reader<'r, '_> {
             },
             contradicted,
         ) = plan_histories(&entries, &heads, &names, &links);
-        self.unread
-            .extend(contradicted_owned(&entries, &contradicted));
+        let left_out = contradicted_owned(&entries, &contradicted);
+        let read_again = left_out
+            .keys()
+            .any(|history| !self.owned.unread.contains_key(history));
+        self.unread.extend(left_out);
+        if read_again {
+            return Ok(Ok(()));
+        }
         self.losses
             .extend(unstated(&scope.definition, &entries, &planned));
         self.losses

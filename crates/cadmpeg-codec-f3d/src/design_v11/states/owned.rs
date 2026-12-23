@@ -88,16 +88,16 @@ impl<'a> Items<'a> {
                 continue;
             }
             let derived = is_derived_base(scope);
-            if scope.component_unread {
+            let named = named_owner(scope)
+                .filter(|owner| derived && items.contains(&(stream, u64::from(*owner))));
+            if scope.component_unread && named.is_none() {
                 // Either kind of item can own a derived base scope that names
-                // no item.
+                // no timeline item.
                 unread.insert((stream, false));
                 if derived {
                     unread.insert((stream, true));
                 }
             }
-            let named = named_owner(scope)
-                .filter(|owner| derived && items.contains(&(stream, u64::from(*owner))));
             let (item, component) = if let Some(owner) = named {
                 (owner, Component::Derived(scope.record_index))
             } else if let Some(created) = scope.component_item {

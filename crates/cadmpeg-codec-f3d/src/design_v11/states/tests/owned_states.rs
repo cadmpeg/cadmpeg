@@ -367,6 +367,71 @@ fn an_owned_state_that_a_later_item_does_not_follow_stops_its_history() {
     assert!(contradicted_owned(&entries, &elsewhere).is_empty());
 }
 
+/// The item `pcb` owns the state 3 of a history whose later item `c` stores
+/// the state 2 before it.
+#[test]
+fn a_reading_after_a_contradiction_leaves_the_owned_state_out() {
+    let design = design(&["a", "pcb", "c"], "c", Vec::new());
+    let records = document(
+        vec![component(80, (2, 3), 50, 40), component(81, (7, 9), 50, 41)],
+        &[50],
+    );
+    let bindings = [Y, Z]
+        .iter()
+        .zip(&records.design_parameter_scopes)
+        .map(|(history, scope)| (scope.id.clone(), history.expect("a history").to_owned()))
+        .collect::<HashMap<_, _>>();
+    let mut readings = Vec::new();
+    let settled = Items::new(&records, &bindings)
+        .settle(|items| {
+            let owned = items.get(STREAM, 50).expect("the item owns states");
+            let kind = items.kind(Kind::Tailless, owned, &histories(&STORED), &BTreeSet::new());
+            readings.push(kind.clone());
+            let (entries, _) = walk(
+                &design,
+                vec![bound(0, 3, Some(2)), kind, bound(1, 4, Some(2))],
+                &STORED,
+            );
+            let (plan, stopped) = plan_histories(
+                &entries,
+                &heads(&histories(&STORED)),
+                &["BREP.x", "BREP.y", "BREP.z"],
+                &[BTreeSet::new(), BTreeSet::new(), BTreeSet::new()],
+            );
+            let targets = plan
+                .planned
+                .iter()
+                .map(|item| (item.entry, item.targets.clone()))
+                .collect::<Vec<_>>();
+            Ok((contradicted_owned(&entries, &stopped), targets))
+        })
+        .expect("no reading fails");
+    assert_eq!(
+        settled,
+        Some(vec![
+            (1, vec![Some(3), Some(2), Some(9)]),
+            (0, vec![Some(3), Some(2), Some(7)])
+        ]),
+        "the history follows its own item, and the other component is placed"
+    );
+    let [first, second] = readings.as_slice() else {
+        panic!("two readings: {readings:#?}");
+    };
+    assert_eq!(*first, owned(&[part(1, 3, 2), part(2, 9, 7)]));
+    let Kind::Owned {
+        parts,
+        open: Some(reason),
+    } = second
+    else {
+        panic!("an open component: {second:#?}");
+    };
+    assert_eq!(*parts, [part(2, 9, 7)]);
+    assert!(
+        reason.contains("BREP.y") && reason.contains("state 2"),
+        "{reason}"
+    );
+}
+
 #[test]
 fn an_open_component_is_an_unplaced_state_and_a_loss_names_it() {
     let design = design(&["a", "pcb", "c"], "c", Vec::new());
@@ -384,7 +449,10 @@ fn an_open_component_is_an_unplaced_state_and_a_loss_names_it() {
     assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
     assert!(
         loss.message.contains("no history is known")
-            && loss.message.contains(feature_id("pcb").as_str()),
+            && loss.message.contains(feature_id("pcb").as_str())
+            && loss
+                .message
+                .contains("follows the other items that store its states"),
         "{}",
         loss.message
     );
@@ -833,6 +901,26 @@ fn an_item_that_can_own_an_unread_component_is_left_open() {
     );
     assert_eq!(kind_of(vec![mirrored(), unread(derived())]), open);
     assert_eq!(kind_of(vec![created(), unread(derived())]), open);
+    let names = |owner| {
+        let mut scope = mirror(81, (7, 8), owner, false);
+        scope.component_unread = true;
+        scope
+    };
+    assert_eq!(
+        kind_of(vec![created(), names(60)]),
+        open,
+        "record 60 is no timeline item"
+    );
+    let whole_mirror = |owner| {
+        let scopes = vec![mirrored(), names(owner)];
+        let records = document(scopes, &[50, 51]);
+        let bindings = HashMap::new();
+        let items = Items::new(&records, &bindings);
+        let owned = items.get(STREAM, 50).expect("the item owns states");
+        owned.iter().all(|owned| !owned.unread)
+    };
+    assert!(whole_mirror(51), "record 51 is a timeline item");
+    assert!(!whole_mirror(60), "record 60 is no timeline item");
     assert_eq!(
         kind_of(vec![mirrored(), unread(DesignFeatureKind::Extrude)]),
         whole

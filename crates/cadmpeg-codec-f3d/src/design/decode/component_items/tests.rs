@@ -225,7 +225,7 @@ fn a_scope_that_can_change_a_body_and_has_no_one_record_is_unread() {
             owner: located(51),
             results: vec![located(41)],
         });
-        assert_eq!(marks(&owned, created, STREAM), (None, false));
+        assert_eq!(marks(&owned, created, STREAM), (None, true));
     }
 }
 
