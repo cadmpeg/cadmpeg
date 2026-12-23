@@ -506,6 +506,51 @@ pub(super) struct FeatureInputBlock {
     pub(super) source_offset: u64,
 }
 
+/// The offset store that the input blocks of each operation name.
+pub(super) struct OperationStores<'a>(BTreeMap<&'a str, OperationStore<'a>>);
+
+#[derive(Clone, Copy)]
+enum OperationStore<'a> {
+    /// No input block names a store.
+    Unnamed,
+    /// Every named store is this one.
+    Unique(&'a str),
+    /// The input blocks name several stores.
+    Ambiguous,
+}
+
+impl<'a> OperationStores<'a> {
+    pub(super) fn new(inputs: &'a [FeatureInputBlock]) -> Self {
+        let mut stores = BTreeMap::new();
+        for input in inputs {
+            let store = stores
+                .entry(input.operation_label.as_str())
+                .or_insert(OperationStore::Unnamed);
+            let Some((candidate, _)) = input.data_block.rsplit_once(":block#") else {
+                continue;
+            };
+            *store = match *store {
+                OperationStore::Unnamed => OperationStore::Unique(candidate),
+                OperationStore::Unique(existing) if existing == candidate => *store,
+                OperationStore::Unique(_) | OperationStore::Ambiguous => OperationStore::Ambiguous,
+            };
+        }
+        Self(stores)
+    }
+
+    fn has_inputs(&self, operation: &str) -> bool {
+        self.0.contains_key(operation)
+    }
+
+    /// The one store that the input blocks of `operation` name.
+    fn unique(&self, operation: &str) -> Option<&'a str> {
+        match self.0.get(operation)? {
+            OperationStore::Unique(store) => Some(store),
+            OperationStore::Unnamed | OperationStore::Ambiguous => None,
+        }
+    }
+}
+
 /// Input-block bindings from distinct operations that resolve to one data block.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "FeatureInputBlockIdentityGroupWire")]
@@ -5445,9 +5490,9 @@ pub(super) fn feature_input_column_targets(
 /// through the offset store selected by each operation header.
 pub(super) fn feature_datum_csys_constructions(
     container: &Container,
+    stores: &OperationStores<'_>,
 ) -> Result<Vec<FeatureDatumCsysConstruction>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let inputs = feature_input_blocks(container)?;
     let mut constructions = Vec::new();
     let mut failure = None;
     visit_feature_history_operation_records(
@@ -5468,21 +5513,7 @@ pub(super) fn feature_datum_csys_constructions(
                     None,
                 );
 
-                let mut input_prefix = None;
-                for input in &inputs {
-                    if input.operation_label != operation_label {
-                        continue;
-                    }
-                    let Some((prefix, _)) = input.data_block.rsplit_once(":block#") else {
-                        continue;
-                    };
-                    match input_prefix {
-                        None => input_prefix = Some(prefix),
-                        Some(existing) if existing == prefix => {}
-                        Some(_) => return Ok(()),
-                    }
-                }
-                let Some(input_prefix) = input_prefix else {
+                let Some(input_prefix) = stores.unique(&operation_label) else {
                     return Ok(());
                 };
                 let Some(field) = field.relocate(entry_offset) else {

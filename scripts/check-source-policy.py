@@ -655,18 +655,17 @@ BRACE_TOKEN = re.compile(r"[{}]")
 def find_matching_brace_end(lines: list[str], start: int) -> int:
     if start >= len(lines):
         return len(lines) - 1
-    sep = "" if lines[start].endswith(("\n", "\r")) else "\n"
-    block = sep.join(lines[start:])
     depth = 0
     saw_brace = False
-    for match in BRACE_TOKEN.finditer(block):
-        if match.group(0) == "{":
-            depth += 1
-            saw_brace = True
-        elif saw_brace:
-            depth -= 1
-            if depth == 0:
-                return start + block.count("\n", 0, match.start())
+    for line in range(start, len(lines)):
+        for match in BRACE_TOKEN.finditer(lines[line]):
+            if match.group(0) == "{":
+                depth += 1
+                saw_brace = True
+            elif saw_brace:
+                depth -= 1
+                if depth == 0:
+                    return line
     return len(lines) - 1
 
 
@@ -2285,24 +2284,31 @@ def _eval_refusals_chunk(state, sources: dict[Path, str], pass2_paths: tuple[Pat
         refused: dict[int, int] = {}
         bindings: dict[str, list[tuple[int, int, int]]] = {}
         candidate_names = names | method_names | imports.keys()
-        receiver_types: dict[tuple[str, str], bool] = {}
+        receiver_types = None
+        receiver_calls = set()
 
         def receiver_has_type(receiver, owner):
-            key = receiver, owner
-            if key not in receiver_types:
-                # Each pattern spells the owner or a constructor; a file that
-                # spells neither skips the search.
-                receiver_types[key] = bool(
-                    owner in code and (
-                        re.search(r"\b" + re.escape(receiver) + r"\s*:\s*(?:&\s*(?:'\w+\s*)?(?:mut\s*)?)?(?:\w+::)*"
-                                  + re.escape(owner) + r"\b", code)
-                        or re.search(r"\blet\s+(?:mut\s+)?" + re.escape(receiver)
-                                     + r"\s*=\s*(?:[\w]+::)*" + re.escape(owner) + r"::", code))
-                    or any(constructor in code and re.search(
-                               r"\blet\s+(?:mut\s+)?" + re.escape(receiver)
-                               + r"\s*=\s*(?:[\w]+::)*" + re.escape(constructor) + r"\s*\(", code)
-                           for constructor in owner_constructors.get(owner, ())))
-            return receiver_types[key]
+            nonlocal receiver_types
+            if receiver_types is None:
+                receiver_types = set()
+                # Look ahead so adjacent annotations sharing a token still match.
+                for match in re.finditer(
+                    r"\b(?=(\w+)\s*:\s*(?:&\s*(?:'\w+\s*)?(?:mut\s*)?)?(\w+(?:::\w+)*))", code
+                ):
+                    name, path = match.groups()
+                    receiver_types.update((name, part) for part in path.split("::"))
+                for match in re.finditer(
+                    r"\blet\s+(?:mut\s+)?(\w+)\s*=\s*((?:\w+::)+)", code
+                ):
+                    name, path = match.groups()
+                    receiver_types.update((name, part) for part in path[:-2].split("::"))
+                receiver_calls.update(re.findall(
+                    r"\blet\s+(?:mut\s+)?(\w+)\s*=\s*(?:\w+::)*(\w+)\s*\(", code
+                ))
+            return (receiver, owner) in receiver_types or any(
+                (receiver, constructor) in receiver_calls
+                for constructor in owner_constructors.get(owner, ())
+            )
 
         def qualify(parts):
             parts = list(parts)
