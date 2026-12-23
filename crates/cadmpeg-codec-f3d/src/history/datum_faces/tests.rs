@@ -59,7 +59,8 @@ fn history(slot: i64, token: &str) -> AsmHistory {
             token_integer: 0,
             design_references: vec![i64::from(REFERENCE)],
             ordinal: 0,
-        }],
+        }]
+        .into(),
         ..AsmHistoricalTopology::default()
     };
     crate::test_support::history::history(
