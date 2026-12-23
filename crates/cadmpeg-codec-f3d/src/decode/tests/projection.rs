@@ -575,12 +575,29 @@ fn an_emboss_is_interpreted_when_its_profile_face_and_depth_are_stated() {
         "value": [{"target": unnamed, "resolved": resolved}]
     });
     let unread = cadmpeg_core::json!({"kind": "unread"});
-    for (label, profile, face, stated) in [
-        ("stated", named(&sketch), face.clone(), true),
-        ("unread profile", unread.clone(), face.clone(), false),
-        ("unnamed profile", named(&unnamed), face, false),
-        ("unread face", named(&sketch), unread, false),
-        ("unresolved face", named(&sketch), named(&unnamed), false),
+    let sunk = cadmpeg_core::json!({"kind": "engrave", "value": {"depth": {
+        "kind": "negated", "value": "f3d:model:parameter#1"
+    }}});
+    let unread_depth = cadmpeg_core::json!({"kind": "native", "value": "f3d:wrap_unresolved"});
+    for (label, profile, face, effect, stated) in [
+        ("stated", named(&sketch), face.clone(), &sunk, true),
+        ("unread profile", unread.clone(), face.clone(), &sunk, false),
+        (
+            "unnamed profile",
+            named(&unnamed),
+            face.clone(),
+            &sunk,
+            false,
+        ),
+        ("unread face", named(&sketch), unread, &sunk, false),
+        (
+            "unresolved face",
+            named(&sketch),
+            named(&unnamed),
+            &sunk,
+            false,
+        ),
+        ("unread depth", named(&sketch), face, &unread_depth, false),
     ] {
         let feature = json_wire::from_value(cadmpeg_core::json!({
             "id": "f3d:model:feature#1",
@@ -588,9 +605,7 @@ fn an_emboss_is_interpreted_when_its_profile_face_and_depth_are_stated() {
             "definition": {"operation": {"kind": "emboss", "value": {
                 "profile": {"at": {"kind": "input"}, "picks": profile},
                 "face": {"at": {"kind": "input"}, "picks": face},
-                "effect": {"kind": "engrave", "value": {"depth": {
-                    "kind": "negated", "value": "f3d:model:parameter#1"
-                }}},
+                "effect": effect,
                 "native_options": {},
                 "source_settings": {}
             }}}
