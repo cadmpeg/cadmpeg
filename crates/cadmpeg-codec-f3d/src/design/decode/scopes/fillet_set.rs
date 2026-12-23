@@ -27,24 +27,35 @@ use cadmpeg_core::decode::View;
 
 const INDEXED_HEADER_LEN: usize = 11;
 const ENTITY_GUID_CODE_UNITS: u32 = 36;
-/// The two bytes after the rolling-ball corner byte of the current flag run.
-const CURRENT_FLAG_RUN_MARKER: [u8; 2] = [0, 1];
+/// Offset from the rolling-ball corner byte of the zero byte of the current
+/// flag run. The byte after it is a flag whose meaning is open.
+const CURRENT_FLAG_RUN_ZERO: usize = 1;
+/// Offset from the corner byte of the nine padding bytes of the current run.
+const CURRENT_FLAG_RUN_PADDING: usize = 3;
 const CURRENT_FLAG_RUN_LEN: usize = 12;
 const COMPACT_FLAG_RUN_HEAD: [u8; 2] = [1, 1];
 const COMPACT_FLAG_RUN_LEN: usize = 11;
 const PADDING_LEN: usize = 4;
 
+/// What a fillet set list holds beside the settings it states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct FilletSetNotes {
+    /// The third byte of the compact flag run, or a padding byte of the
+    /// current flag run or of a current set frame, is nonzero.
+    pub(super) padding_assumed: bool,
+    /// The flag of the current flag run whose meaning is open is zero.
+    pub(super) run_flag_clear: bool,
+}
+
 /// The fillet set list of `scope`, admitted when the prefix, every set frame,
-/// and every owner reference match their forms, and whether the third byte of
-/// its compact flag run or a padding byte of its current flag run or of a
-/// current set frame is nonzero.
+/// and every owner reference match their forms.
 pub(super) fn fillet_set_list(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     parameters: &[DesignParameter],
     parameter_owners: &[DesignParameterOwner],
-) -> Option<(DesignFilletSetList, bool)> {
+) -> Option<(DesignFilletSetList, FilletSetNotes)> {
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Fillet) {
         return None;
     }
@@ -69,10 +80,13 @@ pub(super) fn fillet_set_list(
     cursor += 4;
     let rolling_ball = *frame.get(cursor)?;
     let current_run = frame.get(cursor..cursor + CURRENT_FLAG_RUN_LEN)?;
+    let mut run_flag_clear = false;
     let (form, mut padding_assumed) = if matches!(rolling_ball, 0 | 1)
-        && current_run[1..].starts_with(&CURRENT_FLAG_RUN_MARKER)
+        && current_run[CURRENT_FLAG_RUN_ZERO] == 0
+        && matches!(current_run[CURRENT_FLAG_RUN_ZERO + 1], 0 | 1)
     {
-        let padding = &current_run[1 + CURRENT_FLAG_RUN_MARKER.len()..];
+        run_flag_clear = current_run[CURRENT_FLAG_RUN_ZERO + 1] == 0;
+        let padding = &current_run[CURRENT_FLAG_RUN_PADDING..];
         cursor += CURRENT_FLAG_RUN_LEN;
         (
             DesignFilletSetListForm::Current,
@@ -135,7 +149,10 @@ pub(super) fn fillet_set_list(
             rolling_ball_corner: rolling_ball == 1,
             sets,
         },
-        padding_assumed,
+        FilletSetNotes {
+            padding_assumed,
+            run_flag_clear,
+        },
     ))
 }
 

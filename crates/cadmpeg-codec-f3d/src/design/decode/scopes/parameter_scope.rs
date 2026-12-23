@@ -1079,8 +1079,14 @@ fn decode_header_chunk(
             let construction =
                 exact_fixed_fillet_parameters(bytes, records, &scope, parameters, parameter_owners);
             let sets = fillet_set_list(bytes, records, &scope, parameters, parameter_owners)
-                .map(|(sets, padding_assumed)| {
-                    if padding_assumed {
+                .map(|(sets, notes)| {
+                    if notes.run_flag_clear {
+                        losses.push(crate::loss::F3dLossCode::FeatureFilletRunFlagUnread.note(format!(
+                            "Fillet {} stores zero in the flag of its current flag run; the meaning of the flag is open (DR-390).",
+                            scope.id
+                        )));
+                    }
+                    if notes.padding_assumed {
                         losses.push(crate::loss::F3dLossCode::FeatureFilletPaddingAssumed.note(format!(
                             "Fillet {} stores nonzero bytes in the third byte of its compact flag run (DR-390) or in the padding of its current flag run or current set frames (DR-4212B); they are read as padding.",
                             scope.id
