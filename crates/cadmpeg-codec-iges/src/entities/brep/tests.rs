@@ -2,7 +2,7 @@
 
 use crate::test_support::test_lookups::{first_loop, loop_role};
 use crate::test_support::test_neutral_topology::{add_curve, add_edge, x_axis_line};
-use crate::test_support::{assert_lossless, assert_valid_model, decode, mentions};
+use crate::test_support::{assert_lossless, assert_resolution_bracket, assert_valid_model, decode};
 use std::collections::BTreeMap;
 use std::io::Cursor;
 
@@ -143,25 +143,19 @@ fn decode_brackets_explicit_edge_vertex_agreement_at_the_global_resolution() {
     for (end_x, decoded) in [("1.000999", true), ("1.001001", false)] {
         let edge = format!("110,0,0,0,{end_x},0,0;");
         let result = decode(explicit_multi_pcurve_loop_file_with_first_edge(&edge));
-        assert_eq!(
-            result
-                .ir()
-                .geometry
-                .bodies
-                .iter()
-                .any(|body| body.id.as_str() == "iges:model:body#D27"),
+        let holds_carrier = result
+            .ir()
+            .geometry
+            .bodies
+            .iter()
+            .any(|body| body.id.as_str() == "iges:model:body#D27");
+        assert_resolution_bracket(
+            &result,
+            holds_carrier,
+            "edge curve endpoints disagree with the vertex-list points",
             decoded,
-            "{end_x}"
+            end_x,
         );
-        assert_eq!(
-            mentions(
-                result.report(),
-                "edge curve endpoints disagree with the vertex-list points"
-            ),
-            !decoded,
-            "{end_x}"
-        );
-        assert_valid_model(result.ir());
     }
 }
 

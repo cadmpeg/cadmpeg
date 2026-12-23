@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter Data quarantine: ownership order, parts, and accounting.
 
+use crate::test_support::{
+    assert_gives_up, code_count, decode, decode_container, given_up_part_bytes, strict_options,
+    strict_rejection,
+};
 use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::Codec;
 
 use super::ParameterDefect;
 use crate::loss::IgesLossCode;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
-use crate::test_support::{
-    assert_gives_up, code_count, decode, given_up_part_bytes, strict_options,
-};
 use crate::IgesCodec;
 
 /// Zero-based index of the Parameter Data count field in the second card.
@@ -407,15 +408,7 @@ fn two_declared_ranges_claiming_one_card_quarantine_both_records() {
 fn a_quarantined_parameter_record_refuses_strict_and_survives_container_only() {
     let bytes = point_file("116,1,2,64Hshort;");
 
-    let container_only = IgesCodec
-        .decode(
-            &mut Cursor::new(bytes.clone()),
-            &DecodeOptions {
-                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .unwrap();
+    let container_only = decode_container(bytes.clone());
     quarantined(
         &container_only,
         1,
@@ -429,15 +422,8 @@ fn a_quarantined_parameter_record_refuses_strict_and_survives_container_only() {
         1
     );
 
-    let error = IgesCodec
-        .decode(&mut Cursor::new(bytes), &strict_options())
-        .unwrap_err();
-    match error {
-        cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection } => {
-            crate::test_support::assert_given_up(rejection.loss(), ("parameter-data", 1));
-        }
-        other => panic!("expected a strict refusal, got {other:?}"),
-    }
+    let rejection = strict_rejection(bytes, &strict_options());
+    crate::test_support::assert_given_up(rejection.loss(), ("parameter-data", 1));
 }
 
 #[test]

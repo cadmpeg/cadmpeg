@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::decode;
+use crate::test_support::{assert_single_loss, decode};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -124,11 +124,7 @@ fn declared_versions_outside_the_verified_set_decode_with_a_dialect_loss() {
         assert_eq!(declared["effective_version"], version_name);
         assert_eq!(declared["version_flag"], flag);
         assert_eq!(result.ir().geometry.points.len(), 1);
-        assert_eq!(result.report().losses.len(), 1, "{:#?}", result.report());
-        assert_eq!(
-            result.report().losses[0].code,
-            IgesLossCode::SourceDialectUnverified.kind()
-        );
+        assert_single_loss(&result, IgesLossCode::SourceDialectUnverified);
 
         let strict = IgesCodec
             .decode(

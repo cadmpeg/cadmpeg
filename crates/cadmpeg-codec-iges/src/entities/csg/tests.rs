@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::source_tag;
 use crate::test_support::test_neutral_topology::{
     add_curve, add_edge, add_point, add_vertex, x_axis_line,
 };
@@ -360,11 +361,7 @@ fn decode_requires_direct_brep_operand_for_boolean_form_one() {
                     .unwrap();
                 return format!("directory_entry:{name}");
             }
-            loss.provenance
-                .as_ref()
-                .and_then(|provenance| provenance.tag.as_deref())
-                .unwrap()
-                .to_owned()
+            source_tag(loss).unwrap().to_owned()
         })
         .collect::<BTreeSet<_>>();
     assert_eq!(

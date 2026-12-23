@@ -76,11 +76,7 @@ fn decode_solves_a_tabulated_surface_from_a_type_142_model_carrier() {
     };
     let directrix = definition_payload.directrix();
     assert_eq!(directrix.as_str(), "iges:model:curve#D1");
-    assert!(
-        result.report().losses.is_empty(),
-        "{:?}",
-        result.report().losses
-    );
+    assert_lossless(&result);
 }
 
 #[test]

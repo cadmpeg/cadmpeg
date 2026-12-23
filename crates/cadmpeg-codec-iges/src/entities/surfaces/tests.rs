@@ -2,7 +2,7 @@
 
 use crate::test_support::{
     assert_lossless, assert_valid_model, code_count, decode, first_nurbs_surface, nurbs_curve_at,
-    nurbs_surface_at, reports_text, GLOBAL_V4_0, GLOBAL_V5_0,
+    nurbs_surface_at, reports_text, split_keeping_levels, GLOBAL_V4_0, GLOBAL_V5_0,
 };
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
@@ -153,6 +153,31 @@ fn type128_surface_with_closure(
         global,
         &[(1, 1)],
     )
+}
+
+/// Asserts that `surface` at `(u, v)` lies the fraction `v` of the way from the
+/// first rail at `u` to the second rail at `u * second_rate`.
+#[track_caller]
+fn assert_ruled_between<const N: usize>(
+    surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    rails: [&NurbsCurve; 2],
+    second_rate: f64,
+    samples: [(f64, f64); N],
+) {
+    for (u, v) in samples {
+        let first_point = nurbs_curve_at(rails[0], u).expect("first rail point");
+        let second_point = nurbs_curve_at(rails[1], second_rate * u).expect("second rail point");
+        let expected = Point3::new(
+            (1.0 - v) * first_point.x + v * second_point.x,
+            (1.0 - v) * first_point.y + v * second_point.y,
+            (1.0 - v) * first_point.z + v * second_point.z,
+        );
+        let actual = nurbs_surface_at(surface, u, v).expect("ruled surface point");
+        assert!(
+            actual.distance(expected) <= EPS_RATIONAL_RULED,
+            "({u}, {v})"
+        );
+    }
 }
 
 #[test]
@@ -554,32 +579,6 @@ fn decode_reconciles_rational_ruled_rail_denominators_exactly() {
         .is_ok());
 }
 
-/// De Casteljau's split that keeps every level.
-fn split_keeping_levels(controls: &[[f64; 4]], parameter: f64) -> (Vec<[f64; 4]>, Vec<[f64; 4]>) {
-    let mut levels = vec![controls.to_vec()];
-    while levels.last().unwrap().len() > 1 {
-        let next = levels
-            .last()
-            .unwrap()
-            .windows(2)
-            .map(|pair| {
-                std::array::from_fn(|axis| {
-                    (1.0 - parameter) * pair[0][axis] + parameter * pair[1][axis]
-                })
-            })
-            .collect();
-        levels.push(next);
-    }
-    (
-        levels.iter().map(|level| level[0]).collect(),
-        levels
-            .iter()
-            .rev()
-            .map(|level| *level.last().unwrap())
-            .collect(),
-    )
-}
-
 #[test]
 fn ruled_span_split_of_a_high_degree_polygon_matches_the_level_split() {
     let span = cadmpeg_ir::geometry::nurbs::bezier::HomogeneousBezierSpan {
@@ -715,17 +714,7 @@ fn homogeneous_ruled_carrier_splits_mismatched_knot_partitions() {
         surface.u_knots().as_slice(),
         [0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0]
     );
-    for (u, v) in [(0.25, 0.4), (0.75, 0.6)] {
-        let first_point = nurbs_curve_at(&first, u).expect("first rail point");
-        let second_point = nurbs_curve_at(&second, u).expect("second rail point");
-        let expected = Point3::new(
-            (1.0 - v) * first_point.x + v * second_point.x,
-            (1.0 - v) * first_point.y + v * second_point.y,
-            (1.0 - v) * first_point.z + v * second_point.z,
-        );
-        let actual = nurbs_surface_at(&surface, u, v).expect("ruled surface point");
-        assert!(actual.distance(expected) <= EPS_RATIONAL_RULED);
-    }
+    assert_ruled_between(&surface, [&first, &second], 1.0, [(0.25, 0.4), (0.75, 0.6)]);
 }
 
 #[test]
@@ -1339,17 +1328,12 @@ fn homogeneous_ruled_carrier_aligns_relative_parameter_partitions() {
         .expect("relative-parameter rational ruled carrier");
     assert_eq!((surface.u_degree(), surface.v_degree()), (3, 1));
     assert_eq!((surface.u_count(), surface.v_count()), (4, 2));
-    for (u, v) in [(0.2, 0.25), (0.6, 0.75), (0.9, 0.5)] {
-        let first_point = nurbs_curve_at(&first, u).expect("first rail point");
-        let second_point = nurbs_curve_at(&second, 2.0 * u).expect("second rail point");
-        let expected = Point3::new(
-            (1.0 - v) * first_point.x + v * second_point.x,
-            (1.0 - v) * first_point.y + v * second_point.y,
-            (1.0 - v) * first_point.z + v * second_point.z,
-        );
-        let actual = nurbs_surface_at(&surface, u, v).expect("ruled surface point");
-        assert!(actual.distance(expected) <= EPS_RATIONAL_RULED);
-    }
+    assert_ruled_between(
+        &surface,
+        [&first, &second],
+        2.0,
+        [(0.2, 0.25), (0.6, 0.75), (0.9, 0.5)],
+    );
 }
 
 #[test]

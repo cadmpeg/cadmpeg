@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::{decode, reports_text, GLOBAL_V4_0, GLOBAL_V5_0};
+use crate::test_support::{decode, reported_count, reports_text, GLOBAL_V4_0, GLOBAL_V5_0};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -80,11 +80,10 @@ fn v4_subfigure_definitions_require_line_font_and_independence() {
     ));
 
     let v5 = decode(owned_test_file_with_global(&entities, GLOBAL_V5_0));
-    assert!(!v5
-        .report()
-        .losses
-        .iter()
-        .any(|loss| { crate::test_support::reports(loss, IgesLossCode::EntityNotProjected) }));
+    assert_eq!(
+        reported_count(v5.report(), IgesLossCode::EntityNotProjected),
+        0
+    );
 }
 
 #[test]

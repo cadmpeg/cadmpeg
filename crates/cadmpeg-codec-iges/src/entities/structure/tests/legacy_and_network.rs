@@ -20,14 +20,39 @@ use crate::test_support::test_owned::{
 };
 use crate::test_support::test_solids_and_structure::solid_assembly_file;
 use crate::test_support::{
-    assert_lossless, code_count, decode, directory_target, iges_arena, record_where, GLOBAL_V4_0,
-    GLOBAL_V5_0,
+    assert_lossless, code_count, decode, decode_container, directory_target, iges_arena,
+    record_where, reported_count, source_tag, GLOBAL_V4_0, GLOBAL_V5_0,
 };
 use crate::IgesCodec;
 use cadmpeg_core::decode::ResourceDimension;
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::Codec;
 use std::io::Cursor;
+
+/// Definition type, instance type and definition arena of the subfigure and
+/// network definition families.
+const DEFINITION_FAMILIES: [(i64, i64, &str); 2] = [
+    (308, 408, "subfigure_definitions"),
+    (320, 420, "network_definitions"),
+];
+
+/// Asserts the root flag of an occurrence that its definition places at
+/// (10, 20, 30).
+#[track_caller]
+fn assert_placed_occurrence(result: &cadmpeg_ir::codec::DecodeResult, id: &str, root: bool) {
+    let occurrence = iges_arena(result, "product_occurrences")
+        .iter()
+        .find(|occurrence| occurrence.id() == id)
+        .unwrap_or_else(|| panic!("no occurrence {id}"));
+    assert_eq!(occurrence.fields().unwrap()["root"], root);
+    for (axis, offset) in [10.0, 20.0, 30.0].into_iter().enumerate() {
+        assert_eq!(
+            occurrence.fields().unwrap()["world_transform"][axis][3],
+            offset,
+            "{id}"
+        );
+    }
+}
 
 #[test]
 fn decode_resolves_legacy_text_node_font_pointer() {
@@ -315,10 +340,7 @@ fn decode_preserves_nested_subfigure_definitions_and_instances() {
 
 #[test]
 fn v5_applies_definition_transformations_to_subfigure_occurrences() {
-    for (definition_type, instance_type, definition_arena) in [
-        (308, 408, "subfigure_definitions"),
-        (320, 420, "network_definitions"),
-    ] {
+    for (definition_type, instance_type, definition_arena) in DEFINITION_FAMILIES {
         let result = decode(transformed_subfigure_definition_file(
             definition_type,
             instance_type,
@@ -327,28 +349,14 @@ fn v5_applies_definition_transformations_to_subfigure_occurrences() {
             0,
             1,
         ));
-        let native = result.ir().native.namespace_any("iges").unwrap();
-        assert_eq!(native.arenas()[definition_arena].len(), 1);
+        let definitions = iges_arena(&result, definition_arena);
+        assert_eq!(definitions.len(), 1);
         assert_eq!(
-            native.arenas()[definition_arena][0].fields().unwrap()["transformation"],
+            definitions[0].fields().unwrap()["transformation"],
             "iges:native:transformation#D1"
         );
-        let root = native.arenas()["product_occurrences"]
-            .iter()
-            .find(|occurrence| occurrence.id() == "iges:product:occurrence#7")
-            .unwrap();
-        assert_eq!(root.fields().unwrap()["root"], true);
-        assert_eq!(root.fields().unwrap()["world_transform"][0][3], 10.0);
-        assert_eq!(root.fields().unwrap()["world_transform"][1][3], 20.0);
-        assert_eq!(root.fields().unwrap()["world_transform"][2][3], 30.0);
-        let leaf = native.arenas()["product_occurrences"]
-            .iter()
-            .find(|occurrence| occurrence.id() == "iges:product:occurrence#7/D3")
-            .unwrap();
-        assert_eq!(leaf.fields().unwrap()["root"], false);
-        assert_eq!(leaf.fields().unwrap()["world_transform"][0][3], 10.0);
-        assert_eq!(leaf.fields().unwrap()["world_transform"][1][3], 20.0);
-        assert_eq!(leaf.fields().unwrap()["world_transform"][2][3], 30.0);
+        assert_placed_occurrence(&result, "iges:product:occurrence#7", true);
+        assert_placed_occurrence(&result, "iges:product:occurrence#7/D3", false);
         assert_eq!(
             code_count(result.report(), IgesLossCode::EntityNotProjected),
             0,
@@ -446,10 +454,7 @@ fn rejects_wrong_subfigure_definition_pointers_in_v4_and_v5_profiles() {
 
 #[test]
 fn v4_preserves_label_display_links_on_subfigure_definitions() {
-    for (definition_type, instance_type, definition_arena) in [
-        (308, 408, "subfigure_definitions"),
-        (320, 420, "network_definitions"),
-    ] {
+    for (definition_type, instance_type, definition_arena) in DEFINITION_FAMILIES {
         let result = decode(transformed_subfigure_definition_file(
             definition_type,
             instance_type,
@@ -458,16 +463,15 @@ fn v4_preserves_label_display_links_on_subfigure_definitions() {
             9,
             0,
         ));
-        let native = result.ir().native.namespace_any("iges").unwrap();
-        assert_eq!(native.arenas()[definition_arena].len(), 1);
+        let definitions = iges_arena(&result, definition_arena);
+        assert_eq!(definitions.len(), 1);
         assert!(
-            native.arenas()[definition_arena][0].fields().unwrap()["label_display"]
-                == "iges:structure:associativity#D9",
+            definitions[0].fields().unwrap()["label_display"] == "iges:structure:associativity#D9",
             "{:#?}",
             result.report().losses
         );
         assert!(
-            !native.arenas()["product_occurrences"].is_empty(),
+            !iges_arena(&result, "product_occurrences").is_empty(),
             "{:#?}",
             result.report().losses
         );
@@ -482,10 +486,7 @@ fn v4_preserves_label_display_links_on_subfigure_definitions() {
 
 #[test]
 fn v4_applies_definition_transformations_to_subfigure_occurrences() {
-    for (definition_type, instance_type, definition_arena) in [
-        (308, 408, "subfigure_definitions"),
-        (320, 420, "network_definitions"),
-    ] {
+    for (definition_type, instance_type, definition_arena) in DEFINITION_FAMILIES {
         let result = decode(transformed_subfigure_definition_file(
             definition_type,
             instance_type,
@@ -494,20 +495,13 @@ fn v4_applies_definition_transformations_to_subfigure_occurrences() {
             0,
             1,
         ));
-        let native = result.ir().native.namespace_any("iges").unwrap();
-        assert_eq!(native.arenas()[definition_arena].len(), 1);
+        let definitions = iges_arena(&result, definition_arena);
+        assert_eq!(definitions.len(), 1);
         assert_eq!(
-            native.arenas()[definition_arena][0].fields().unwrap()["transformation"],
+            definitions[0].fields().unwrap()["transformation"],
             "iges:native:transformation#D1"
         );
-        let root = native.arenas()["product_occurrences"]
-            .iter()
-            .find(|occurrence| occurrence.id() == "iges:product:occurrence#7")
-            .unwrap();
-        assert_eq!(root.fields().unwrap()["root"], true);
-        assert_eq!(root.fields().unwrap()["world_transform"][0][3], 10.0);
-        assert_eq!(root.fields().unwrap()["world_transform"][1][3], 20.0);
-        assert_eq!(root.fields().unwrap()["world_transform"][2][3], 30.0);
+        assert_placed_occurrence(&result, "iges:product:occurrence#7", true);
         assert_eq!(
             code_count(result.report(), IgesLossCode::EntityNotProjected),
             0,
@@ -535,12 +529,7 @@ fn decode_omits_occurrence_with_malformed_placement_and_reports_it() {
         .iter()
         .find(|loss| loss.code == IgesLossCode::OccurrencePlacementMalformed.kind())
         .expect("malformed placement loss");
-    assert_eq!(
-        loss.provenance
-            .as_ref()
-            .and_then(|provenance| provenance.tag.as_deref()),
-        Some("directory_entry:D5")
-    );
+    assert_eq!(source_tag(loss), Some("directory_entry:D5"));
 }
 
 /// The caps of a decode under the default policy that emits `output`
@@ -584,12 +573,7 @@ fn decode_bounds_product_occurrence_expansion_with_a_named_loss() {
             loss.message,
             "IGES product occurrence expansion reached its configured output limit"
         );
-        assert_eq!(
-            loss.provenance
-                .as_ref()
-                .and_then(|provenance| provenance.tag.as_deref()),
-            Some("directory_entry:D203")
-        );
+        assert_eq!(source_tag(loss), Some("directory_entry:D203"));
     }
 }
 
@@ -644,12 +628,7 @@ fn decode_reports_product_occurrence_depth_truncation() {
             loss.message,
             "IGES product occurrence expansion reached its configured nesting-depth limit"
         );
-        assert_eq!(
-            loss.provenance
-                .as_ref()
-                .and_then(|provenance| provenance.tag.as_deref()),
-            Some("directory_entry:D259")
-        );
+        assert_eq!(source_tag(loss), Some("directory_entry:D259"));
     }
 }
 
@@ -697,12 +676,7 @@ fn decode_does_not_infer_roots_from_malformed_definition_members() {
     assert_eq!(losses.len(), 2);
     let tags = losses
         .iter()
-        .map(|loss| {
-            loss.provenance
-                .as_ref()
-                .and_then(|provenance| provenance.tag.as_deref())
-                .unwrap()
-        })
+        .map(|loss| source_tag(loss).unwrap())
         .collect::<Vec<_>>();
     assert_eq!(tags, ["directory_entry:D5", "directory_entry:D7"]);
     let dangling = native.arenas()["entities"]
@@ -741,12 +715,7 @@ fn decode_does_not_infer_roots_from_malformed_network_definition_members() {
         .iter()
         .find(|loss| loss.code == IgesLossCode::OccurrenceRootInferenceBlocked.kind())
         .unwrap();
-    assert_eq!(
-        loss.provenance
-            .as_ref()
-            .and_then(|provenance| provenance.tag.as_deref()),
-        Some("directory_entry:D1")
-    );
+    assert_eq!(source_tag(loss), Some("directory_entry:D1"));
     assert!(iges_arena(&result, "network_definitions")[0]
         .fields()
         .unwrap()["members"][0]
@@ -875,9 +844,14 @@ fn decode_omits_occurrences_for_rejected_structure_entities() {
     );
 }
 
-#[test]
-fn decode_does_not_promote_subfigure_instance_in_rejected_definition() {
-    let rejected = decode(rejected_containing_subfigure_file());
+/// Asserts that a rejected containing definition promotes no occurrence of the
+/// instance that it holds, and that an admitted one and a container decode do.
+#[track_caller]
+fn assert_rejected_definition_promotes_no_instance(
+    rejected_file: fn() -> Vec<u8>,
+    admitted_file: fn() -> Vec<u8>,
+) {
+    let rejected = decode(rejected_file());
     assert!(iges_arena(&rejected, "product_occurrences").is_empty());
     let expansion = &iges_arena(&rejected, "product_occurrence_expansion")[0];
     assert_eq!(expansion.fields().unwrap()["emitted"], 0);
@@ -887,59 +861,32 @@ fn decode_does_not_promote_subfigure_instance_in_rejected_definition() {
         cadmpeg_core::json!(["malformed_placement"])
     );
 
-    let admitted = decode(admitted_containing_subfigure_file());
+    let admitted = decode(admitted_file());
     assert_eq!(iges_arena(&admitted, "product_occurrences").len(), 2);
 
-    let container_only = IgesCodec
-        .decode(
-            &mut Cursor::new(rejected_containing_subfigure_file()),
-            &DecodeOptions {
-                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .unwrap();
+    let container_only = decode_container(rejected_file());
     assert_eq!(iges_arena(&container_only, "product_occurrences").len(), 2);
+}
+
+#[test]
+fn decode_does_not_promote_subfigure_instance_in_rejected_definition() {
+    assert_rejected_definition_promotes_no_instance(
+        rejected_containing_subfigure_file,
+        admitted_containing_subfigure_file,
+    );
 }
 
 #[test]
 fn decode_does_not_promote_network_instance_in_rejected_definition() {
-    let rejected = decode(rejected_containing_network_file());
-    assert!(iges_arena(&rejected, "product_occurrences").is_empty());
-    let expansion = &iges_arena(&rejected, "product_occurrence_expansion")[0];
-    assert_eq!(expansion.fields().unwrap()["emitted"], 0);
-    assert_eq!(expansion.fields().unwrap()["truncated"], true);
-    assert_eq!(
-        expansion.fields().unwrap()["issues"],
-        cadmpeg_core::json!(["malformed_placement"])
+    assert_rejected_definition_promotes_no_instance(
+        rejected_containing_network_file,
+        admitted_containing_network_file,
     );
-
-    let admitted = decode(admitted_containing_network_file());
-    assert_eq!(iges_arena(&admitted, "product_occurrences").len(), 2);
-
-    let container_only = IgesCodec
-        .decode(
-            &mut Cursor::new(rejected_containing_network_file()),
-            &DecodeOptions {
-                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .unwrap();
-    assert_eq!(iges_arena(&container_only, "product_occurrences").len(), 2);
 }
 
 #[test]
 fn container_only_preserves_raw_occurrence_expansion_without_structure_admission() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(invalid_top_level_occurrence_structure_file()),
-            &DecodeOptions {
-                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
-                ..DecodeOptions::default()
-            },
-        )
-        .unwrap();
+    let result = decode_container(invalid_top_level_occurrence_structure_file());
     let native = result.ir().native.namespace_any("iges").unwrap();
 
     assert!(!result.report().geometry_transferred());
@@ -1164,11 +1111,7 @@ fn network_null_instance_connect_point_is_v5_only() {
 fn decode_rejects_wrong_typed_network_instance_type_flag() {
     let result = decode(wrong_typed_network_instance_file());
     assert!(
-        result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| crate::test_support::reports(loss, IgesLossCode::EntityNotProjected)),
+        reported_count(result.report(), IgesLossCode::EntityNotProjected) > 0,
         "{:#?}",
         result.report().losses
     );
@@ -1177,11 +1120,7 @@ fn decode_rejects_wrong_typed_network_instance_type_flag() {
 #[test]
 fn decode_rejects_wrong_typed_network_definition_type_flag() {
     let result = decode(wrong_typed_network_definition_file());
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| crate::test_support::reports(loss, IgesLossCode::EntityNotProjected)));
+    assert!(reported_count(result.report(), IgesLossCode::EntityNotProjected) > 0);
 }
 
 #[test]

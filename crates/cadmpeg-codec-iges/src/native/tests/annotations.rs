@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::{assert_lossless, assert_only_code, decode, iges_arena};
+use crate::test_support::{
+    assert_lossless, assert_only_code, decode, iges_arena, strict_rejection,
+};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -428,16 +430,11 @@ fn decode_new_general_note_overdeclared_count_reads_no_string_and_charges_the_lo
 
     let mut strict = DecodeOptions::default();
     strict.strictness.pinned = true;
-    let error = IgesCodec
-        .decode(&mut Cursor::new(bytes), &strict)
-        .unwrap_err();
-    match error {
-        cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection } => assert_eq!(
-            rejection.loss().code.to_string(),
-            IgesLossCode::ParameterCountOverdeclared.kind().to_string()
-        ),
-        other => panic!("expected a strict refusal, got {other:?}"),
-    }
+    let rejection = strict_rejection(bytes, &strict);
+    assert_eq!(
+        rejection.loss().code.to_string(),
+        IgesLossCode::ParameterCountOverdeclared.kind().to_string()
+    );
 }
 
 #[test]

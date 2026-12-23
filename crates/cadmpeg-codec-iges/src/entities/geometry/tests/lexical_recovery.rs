@@ -2,7 +2,7 @@
 //! Required geometry fields, optional claims and source point dependency.
 use crate::test_support::test_curves_and_surfaces::polynomial_nurbs_curve_file;
 use crate::test_support::test_owned::{owned_test_file_with_global, OwnedTestEntity};
-use crate::test_support::{decode, reports_text, GLOBAL_V4_0};
+use crate::test_support::{decode, reported_count, reports_text, GLOBAL_V4_0};
 use crate::{loss::IgesLossCode, IgesCodec};
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
 use std::io::Cursor;
@@ -130,11 +130,10 @@ fn unusable_metadata_use_flag_does_not_report_a_geometry_drop() {
     );
     let result = decode(bytes);
     assert_eq!(result.ir().geometry.points.len(), 1);
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)));
+    assert_eq!(
+        reported_count(result.report(), IgesLossCode::GeometryNotProjected),
+        0
+    );
     assert!(reports_text(
         result.report(),
         IgesLossCode::EntityNotProjected,

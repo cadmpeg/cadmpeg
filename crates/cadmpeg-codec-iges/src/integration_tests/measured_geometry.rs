@@ -147,15 +147,12 @@ fn void_solid_write_round_trip_keeps_measured_geometry() {
 #[test]
 fn trimmed_inner_loop_write_round_trip_keeps_measured_geometry() {
     let ir = decoded(trimmed_plane_with_inner_loop_file());
-    let written = round_tripped(&ir);
-    let (_, before, after) = measures_agree("trimmed inner loop", &ir, &written)
-        .expect("the round trip keeps its measured geometry");
-    assert_one_orientation_reading(&before);
-    assert_one_orientation_reading(&after);
+    assert_round_trip_keeps_measured_geometry("trimmed inner loop", &ir);
 }
 
 /// `ir` and its IGES write round trip measure one orientation reading each
 /// and agree.
+#[track_caller]
 fn assert_round_trip_keeps_measured_geometry(label: &str, ir: &CadIr) {
     let written = round_tripped(ir);
     let (_, before, after) =
@@ -217,11 +214,7 @@ fn reversed_nurbs_outer_boundary_write_round_trip_keeps_measured_geometry() {
         "106,1,5,0,0.2,0.2,0.2,0.8,0.8,0.8,0.8,0.2,0.2,0.2;",
         true,
     ));
-    let written = round_tripped(&ir);
-    let (_, before, after) = measures_agree("reversed NURBS outer boundary", &ir, &written)
-        .expect("the round trip keeps its measured geometry");
-    assert_one_orientation_reading(&before);
-    assert_one_orientation_reading(&after);
+    assert_round_trip_keeps_measured_geometry("reversed NURBS outer boundary", &ir);
 }
 
 /// The cylinder's curves carry no source association, so only the edges

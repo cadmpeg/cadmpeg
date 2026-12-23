@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::directory::{Hierarchy, Subordinate, UseFlag};
-use crate::test_support::{assert_lossless, code_count, decode};
+use crate::test_support::{assert_lossless, code_count, decode, source_tag};
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -183,12 +183,7 @@ fn decode_treats_subordinate_switch_three_as_physically_dependent() {
     assert_eq!(result.report().losses.len(), 1);
     let loss = &result.report().losses[0];
     assert_eq!(loss.code, IgesLossCode::EntityRetainedUnprojected.kind());
-    assert_eq!(
-        loss.provenance
-            .as_ref()
-            .and_then(|provenance| provenance.tag.as_deref()),
-        Some("directory_entry:D1")
-    );
+    assert_eq!(source_tag(loss), Some("directory_entry:D1"));
     let native = result.ir().native.namespace_any("iges").unwrap();
     assert_eq!(native.arenas()["directions"].len(), 1);
     let direction_fields = native.arenas()["directions"][0].fields().unwrap();

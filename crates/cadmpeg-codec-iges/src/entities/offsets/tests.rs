@@ -34,6 +34,58 @@ const EPS_OFFSET_ENDPOINT_MATCH: f64 = 1.0e-9;
 const EPS_SOURCE_PARAMETER_DOMAIN: f64 = 1.0e-12;
 const EPS_PLACED_OFFSET: f64 = 1.0e-12;
 
+/// The position of the point `id` of `result`.
+#[track_caller]
+fn point_position(result: &cadmpeg_ir::codec::DecodeResult, id: &str) -> Point3 {
+    result
+        .ir()
+        .geometry
+        .points
+        .iter()
+        .find(|point| point.id.as_str() == id)
+        .unwrap_or_else(|| panic!("no point {id}"))
+        .position()
+        .get()
+}
+
+/// Asserts that the curve `id` is the exact degree-one offset from (0, 1, 0)
+/// to (10, 3, 0) over [0, 10], and returns the range that its construction
+/// retains.
+#[track_caller]
+fn exact_offset_range<'a>(
+    result: &'a cadmpeg_ir::codec::DecodeResult,
+    id: &str,
+) -> Option<&'a cadmpeg_ir::geometry::curve_offsets::CurveOffsetRange<cadmpeg_ir::scalar::FiniteReal>>
+{
+    let offset = curve_by_id(result.ir(), id);
+    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = offset.geometry.solved() else {
+        panic!("expected an exact degree-one offset carrier");
+    };
+    assert_eq!(nurbs.knots().as_slice(), [0.0, 0.0, 10.0, 10.0]);
+    assert_eq!(
+        nurbs.control_points(),
+        vec![Point3::new(0.0, 1.0, 0.0), Point3::new(10.0, 3.0, 0.0)]
+    );
+    let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Offset(definition) =
+        result.ir().geometry.procedural_curves[0].definition()
+    else {
+        panic!("expected a retained offset law");
+    };
+    definition.range().as_ref()
+}
+
+/// Asserts the control points of the offset carrier of the line that `bytes`
+/// offsets.
+#[track_caller]
+fn assert_offset_line_controls(bytes: Vec<u8>, controls: &[Point3]) {
+    let result = decode(bytes);
+    let offset = curve_by_id(result.ir(), "iges:model:curve#D3");
+    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = offset.geometry.solved() else {
+        panic!("expected an exact degree-one offset carrier");
+    };
+    assert_eq!(nurbs.control_points(), controls);
+}
+
 #[test]
 fn source_parameter_map_preserves_a_finite_ratio_of_wide_intervals() {
     let interval = IncreasingParameterInterval::new([-f64::MAX, f64::MAX]).unwrap();
@@ -310,14 +362,8 @@ fn decode_places_uniform_offset_line_with_a_proper_transform() {
     let direction = *line_curve.direction().as_raw();
     assert!(origin.distance(Point3::new(4.5, 0.0, 0.0)) < EPS_PLACED_OFFSET);
     assert!(vector_distance(direction, Vector3::new(0.0, 1.0, 0.0)) < EPS_PLACED_OFFSET);
-    let end = result
-        .ir()
-        .geometry
-        .points
-        .iter()
-        .find(|point| point.id.as_str() == "iges:model:point#D3:end")
-        .expect("placed line offset end point");
-    assert!(end.position().get().distance(Point3::new(4.5, 2.0, 0.0)) < EPS_PLACED_OFFSET);
+    let end = point_position(&result, "iges:model:point#D3:end");
+    assert!(end.distance(Point3::new(4.5, 2.0, 0.0)) < EPS_PLACED_OFFSET);
     assert_lossless(&result);
     assert_valid_model(result.ir());
 }
@@ -344,14 +390,8 @@ fn decode_corrects_offset_normal_handedness_for_a_reflection() {
     assert!(vector_distance(axis, Vector3::new(0.0, 0.0, -1.0)) < EPS_PLACED_OFFSET);
     assert!(vector_distance(ref_direction, Vector3::new(-1.0, 0.0, 0.0)) < EPS_PLACED_OFFSET);
     assert!((radius - 1.5).abs() < EPS_PLACED_OFFSET);
-    let start = result
-        .ir()
-        .geometry
-        .points
-        .iter()
-        .find(|point| point.id.as_str() == "iges:model:point#D3:start")
-        .expect("reflected offset start point");
-    assert!(start.position().get().distance(Point3::new(3.5, 0.0, 0.0)) < EPS_PLACED_OFFSET);
+    let start = point_position(&result, "iges:model:point#D3:start");
+    assert!(start.distance(Point3::new(3.5, 0.0, 0.0)) < EPS_PLACED_OFFSET);
     assert_lossless(&result);
     assert_valid_model(result.ir());
 }
@@ -454,24 +494,8 @@ fn decode_solves_a_parameter_linear_line_offset() {
     ] {
         let result = decode(linear_offset_line_file(basis_code));
 
-        let offset = curve_by_id(result.ir(), "iges:model:curve#D3");
-        let Some(SolvedCurveGeometry::Nurbs(nurbs)) = offset.geometry.solved() else {
-            panic!("expected an exact degree-one offset carrier");
-        };
-        assert_eq!(nurbs.knots().as_slice(), [0.0, 0.0, 10.0, 10.0]);
-        assert_eq!(
-            nurbs.control_points(),
-            vec![
-                cadmpeg_ir::math::Point3::new(0.0, 1.0, 0.0),
-                cadmpeg_ir::math::Point3::new(10.0, 3.0, 0.0),
-            ]
-        );
-        let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Offset(
-            definition_payload_0,
-        ) = &result.ir().geometry.procedural_curves[0].definition()
-        else {
-            panic!("expected a retained linear offset law");
-        };
+        let range = exact_offset_range(&result, "iges:model:curve#D3");
+
         let Some(cadmpeg_ir::geometry::curve_offsets::CurveOffsetRange::Variable {
             distance_law:
                 cadmpeg_ir::geometry::curve_offsets::CurveOffsetDistanceLaw::Linear {
@@ -480,7 +504,7 @@ fn decode_solves_a_parameter_linear_line_offset() {
                     control_range,
                 },
             ..
-        }) = definition_payload_0.range()
+        }) = range
         else {
             panic!("expected a retained linear offset law");
         };
@@ -497,40 +521,20 @@ fn decode_solves_a_parameter_linear_line_offset() {
 
 #[test]
 fn linear_offset_keeps_finite_distances_across_wide_controls() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(wide_control_linear_offset_line_file()),
-            &DecodeOptions::default(),
-        )
-        .expect("wide linear offset file decodes");
-    let offset = curve_by_id(result.ir(), "iges:model:curve#D3");
-    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = offset.geometry.solved() else {
-        panic!("expected an exact degree-one offset carrier");
-    };
-    assert_eq!(
-        nurbs.control_points(),
-        vec![Point3::new(0.0, 2.0, 0.0), Point3::new(10.0, 2.0, 0.0)]
+    assert_offset_line_controls(
+        wide_control_linear_offset_line_file(),
+        &[Point3::new(0.0, 2.0, 0.0), Point3::new(10.0, 2.0, 0.0)],
     );
 }
 
 #[test]
 fn linear_offset_keeps_finite_endpoints_across_wide_distances() {
-    let result = IgesCodec
-        .decode(
-            &mut Cursor::new(wide_distance_linear_offset_line_file()),
-            &DecodeOptions::default(),
-        )
-        .expect("wide distance offset file decodes");
-    let offset = curve_by_id(result.ir(), "iges:model:curve#D3");
-    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = offset.geometry.solved() else {
-        panic!("expected an exact degree-one offset carrier");
-    };
-    assert_eq!(
-        nurbs.control_points(),
-        vec![
+    assert_offset_line_controls(
+        wide_distance_linear_offset_line_file(),
+        &[
             Point3::new(0.0, -9.0e307, 0.0),
             Point3::new(10.0, 9.0e307, 0.0),
-        ]
+        ],
     );
 }
 
@@ -538,24 +542,8 @@ fn linear_offset_keeps_finite_endpoints_across_wide_distances() {
 fn decode_solves_a_polynomial_coordinate_function_offset() {
     let result = decode(function_offset_line_file());
 
-    let offset = curve_by_id(result.ir(), "iges:model:curve#D5");
-    let Some(SolvedCurveGeometry::Nurbs(nurbs)) = offset.geometry.solved() else {
-        panic!("expected an exact function-offset carrier");
-    };
-    assert_eq!(nurbs.knots().as_slice(), [0.0, 0.0, 10.0, 10.0]);
-    assert_eq!(
-        nurbs.control_points(),
-        vec![
-            cadmpeg_ir::math::Point3::new(0.0, 1.0, 0.0),
-            cadmpeg_ir::math::Point3::new(10.0, 3.0, 0.0),
-        ]
-    );
-    let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Offset(
-        definition_payload_0,
-    ) = &result.ir().geometry.procedural_curves[0].definition()
-    else {
-        panic!("expected a retained coordinate-function offset law");
-    };
+    let range = exact_offset_range(&result, "iges:model:curve#D5");
+
     let Some(cadmpeg_ir::geometry::curve_offsets::CurveOffsetRange::Variable {
         distance_law:
             cadmpeg_ir::geometry::curve_offsets::CurveOffsetDistanceLaw::Coordinate {
@@ -566,7 +554,7 @@ fn decode_solves_a_polynomial_coordinate_function_offset() {
                 function_parameter_scale,
             },
         ..
-    }) = definition_payload_0.range()
+    }) = range
     else {
         panic!("expected a retained coordinate-function offset law");
     };

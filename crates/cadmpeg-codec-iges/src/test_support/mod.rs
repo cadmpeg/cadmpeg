@@ -131,6 +131,35 @@ pub(crate) fn strict_options() -> cadmpeg_ir::codec::DecodeOptions {
     options
 }
 
+/// Decodes a synthesized stream at container depth.
+pub(crate) fn decode_container(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
+    use cadmpeg_ir::codec::Codec as _;
+
+    crate::IgesCodec
+        .decode(
+            &mut std::io::Cursor::new(bytes),
+            &cadmpeg_ir::codec::DecodeOptions {
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
+                ..cadmpeg_ir::codec::DecodeOptions::default()
+            },
+        )
+        .unwrap()
+}
+
+/// The refusal of a decode of `bytes` under `options`.
+#[track_caller]
+pub(crate) fn strict_rejection(
+    bytes: Vec<u8>,
+    options: &cadmpeg_ir::codec::DecodeOptions,
+) -> cadmpeg_ir::codec::StrictDecodeRejection {
+    use cadmpeg_ir::codec::Codec as _;
+
+    match crate::IgesCodec.decode(&mut std::io::Cursor::new(bytes), options) {
+        Err(cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection }) => rejection,
+        other => panic!("expected a strict refusal, got {other:?}"),
+    }
+}
+
 /// Decodes a synthesized stream with default options.
 pub(crate) fn decode(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
     use cadmpeg_ir::codec::Codec as _;
@@ -225,6 +254,21 @@ where
         .unwrap_or_else(|| panic!("no record with {key} {value:?}"))
 }
 
+/// Asserts one side of a resolution bracket. An admitted case holds its
+/// carrier and does not charge `refusal`; a refused case does the reverse.
+#[track_caller]
+pub(crate) fn assert_resolution_bracket(
+    result: &cadmpeg_ir::codec::DecodeResult,
+    holds_carrier: bool,
+    refusal: &str,
+    admitted: bool,
+    case: &str,
+) {
+    assert_eq!(holds_carrier, admitted, "{case}");
+    assert_eq!(mentions(result.report(), refusal), !admitted, "{case}");
+    assert_valid_model(result.ir());
+}
+
 /// Asserts that the decode of `result` reported no loss.
 #[track_caller]
 pub(crate) fn assert_lossless(result: &cadmpeg_ir::codec::DecodeResult) {
@@ -233,6 +277,21 @@ pub(crate) fn assert_lossless(result: &cadmpeg_ir::codec::DecodeResult) {
         "{:#?}",
         result.report().losses
     );
+}
+
+/// Asserts that `result` reported one loss, with the code `code`.
+#[track_caller]
+pub(crate) fn assert_single_loss(
+    result: &cadmpeg_ir::codec::DecodeResult,
+    code: crate::loss::IgesLossCode,
+) {
+    assert_eq!(
+        result.report().losses.len(),
+        1,
+        "{:#?}",
+        result.report().losses
+    );
+    assert_eq!(result.report().losses[0].code, code.kind());
 }
 
 /// Asserts that neutral validation of `ir` finds no fault.
@@ -285,6 +344,54 @@ pub(crate) fn reports(
     loss.code == code.kind()
         || (cadmpeg_ir::unknown::part::gives_up(&loss.code)
             && loss.message.contains(&format!("{}: ", code.kind())))
+}
+
+/// De Casteljau's split that keeps every level.
+pub(crate) fn split_keeping_levels(
+    controls: &[[f64; 4]],
+    parameter: f64,
+) -> (Vec<[f64; 4]>, Vec<[f64; 4]>) {
+    let mut levels = vec![controls.to_vec()];
+    while levels.last().unwrap().len() > 1 {
+        let next = levels
+            .last()
+            .unwrap()
+            .windows(2)
+            .map(|pair| {
+                std::array::from_fn(|axis| {
+                    (1.0 - parameter) * pair[0][axis] + parameter * pair[1][axis]
+                })
+            })
+            .collect();
+        levels.push(next);
+    }
+    (
+        levels.iter().map(|level| level[0]).collect(),
+        levels
+            .iter()
+            .rev()
+            .map(|level| *level.last().unwrap())
+            .collect(),
+    )
+}
+
+/// The source tag of `loss`, when it records one.
+pub(crate) fn source_tag(loss: &cadmpeg_ir::report::loss::LossNote) -> Option<&str> {
+    loss.provenance
+        .as_ref()
+        .and_then(|provenance| provenance.tag.as_deref())
+}
+
+/// Whether a loss of `report` has the code `code` and the source tag `tag`.
+pub(crate) fn code_has_tag(
+    report: &cadmpeg_ir::report::decode::DecodeReport,
+    code: crate::loss::IgesLossCode,
+    tag: &str,
+) -> bool {
+    report
+        .losses
+        .iter()
+        .any(|loss| loss.code == code.kind() && source_tag(loss) == Some(tag))
 }
 
 /// The number of losses of `report` that report the codec loss `code`.

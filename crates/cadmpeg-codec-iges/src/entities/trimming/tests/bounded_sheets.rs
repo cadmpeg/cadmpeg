@@ -7,9 +7,12 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::codec::DecodeOptions;
 
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::SurfaceGeometry;
+use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::topology::Face;
 
 use cadmpeg_ir::math::Point2;
 
@@ -27,6 +30,20 @@ use crate::test_support::test_surface_fixtures::trimmed_plane_file;
 use crate::IgesCodec;
 
 const EPS_BOUNDARY_ENDPOINT_MATCH: f64 = 1.0e-9;
+
+/// Asserts that `face`, a vertex and an edge carry the sewing tolerance.
+#[track_caller]
+fn assert_sewn_with_tolerance(result: &DecodeResult, face: &Face, millimetres: f64) {
+    let is_stated =
+        |tolerance: Option<PositiveLength>| tolerance.map(PositiveLength::get) == Some(millimetres);
+    assert_eq!(face.tolerance.map(PositiveLength::get), Some(millimetres));
+    let geometry = &result.ir().geometry;
+    assert!(geometry
+        .vertices
+        .iter()
+        .any(|vertex| is_stated(vertex.tolerance)));
+    assert!(geometry.edges.iter().any(|edge| is_stated(edge.tolerance)));
+}
 
 #[test]
 fn decode_builds_a_parametrically_bounded_sheet() {
@@ -64,13 +81,7 @@ fn decode_builds_an_ordered_multi_segment_bounded_sheet() {
         .iter()
         .find(|face| face.id.as_str() == "iges:model:face#D13")
         .unwrap();
-    let loop_ = result
-        .ir()
-        .geometry
-        .loops
-        .iter()
-        .find(|loop_| Some(&loop_.id) == face.loops.stated().next())
-        .unwrap();
+    let loop_ = first_loop(result.ir(), face);
     assert_eq!(loop_.coedges().len(), 4);
     let senses = loop_
         .coedges()
@@ -118,20 +129,7 @@ fn decode_accepts_a_bounded_sheet_join_within_global_resolution() {
     let face = face_by_id(result.ir(), "iges:model:face#D13");
     let loop_ = first_loop(result.ir(), face);
     assert_eq!(loop_.coedges().len(), 4);
-    assert_eq!(
-        face.tolerance.map(cadmpeg_ir::scalar::PositiveLength::get),
-        Some(0.001)
-    );
-    assert!(result.ir().geometry.vertices.iter().any(|vertex| vertex
-        .tolerance
-        .map(cadmpeg_ir::scalar::PositiveLength::get)
-        == Some(0.001)));
-    assert!(result
-        .ir()
-        .geometry
-        .edges
-        .iter()
-        .any(|edge| edge.tolerance.map(cadmpeg_ir::scalar::PositiveLength::get) == Some(0.001)));
+    assert_sewn_with_tolerance(&result, face, 0.001);
     assert_lossless(&result);
     assert_valid_model(result.ir());
 }
@@ -177,20 +175,7 @@ fn decode_converts_non_millimetre_resolution_before_sewing_a_bounded_sheet() {
     let result = decode(centimetre_bounded_plane_with_resolution_gap_file());
 
     let face = face_by_id(result.ir(), "iges:model:face#D13");
-    assert_eq!(
-        face.tolerance.map(cadmpeg_ir::scalar::PositiveLength::get),
-        Some(0.01)
-    );
-    assert!(result.ir().geometry.vertices.iter().any(|vertex| vertex
-        .tolerance
-        .map(cadmpeg_ir::scalar::PositiveLength::get)
-        == Some(0.01)));
-    assert!(result
-        .ir()
-        .geometry
-        .edges
-        .iter()
-        .any(|edge| edge.tolerance.map(cadmpeg_ir::scalar::PositiveLength::get) == Some(0.01)));
+    assert_sewn_with_tolerance(&result, face, 0.01);
     assert_lossless(&result);
     assert_valid_model(result.ir());
 }
@@ -311,20 +296,8 @@ fn decode_maps_a_line_generatrix_pcurve_to_the_neutral_distance_parameter() {
     let carrier_interval = procedural.record_bounds().unwrap().get();
     assert!(carrier_interval[1].is_some_and(|value| value > 3.0));
 
-    let loop_ = result
-        .ir()
-        .geometry
-        .loops
-        .iter()
-        .find(|loop_| Some(&loop_.id) == face.loops.stated().next())
-        .unwrap();
-    let coedge = result
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .find(|coedge| coedge.id == loop_.coedges()[0])
-        .unwrap();
+    let loop_ = first_loop(result.ir(), face);
+    let coedge = first_coedge(result.ir(), loop_);
     assert_eq!(coedge.pcurves.len(), 1);
     let pcurve = result
         .ir()
@@ -369,20 +342,8 @@ fn decode_unscales_procedural_pcurve_coordinates_before_neutral_mapping() {
         .iter()
         .find(|face| face.id.as_str() == "iges:model:face#D13")
         .unwrap_or_else(|| panic!("losses={:#?}", result.report().losses));
-    let loop_ = result
-        .ir()
-        .geometry
-        .loops
-        .iter()
-        .find(|loop_| Some(&loop_.id) == face.loops.stated().next())
-        .unwrap();
-    let coedge = result
-        .ir()
-        .geometry
-        .coedges
-        .iter()
-        .find(|coedge| coedge.id == loop_.coedges()[0])
-        .unwrap();
+    let loop_ = first_loop(result.ir(), face);
+    let coedge = first_coedge(result.ir(), loop_);
     let pcurve = result
         .ir()
         .geometry

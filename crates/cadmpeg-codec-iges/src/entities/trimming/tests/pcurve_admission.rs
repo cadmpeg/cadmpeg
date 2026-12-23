@@ -2,32 +2,7 @@
 
 use super::super::{restricted_pcurve_spans, split_homogeneous_pcurve};
 use crate::entities::nurbs_controls::{BlendCheck, RefiningNet};
-
-/// De Casteljau's split that keeps every level.
-fn split_keeping_levels(controls: &[[f64; 4]], parameter: f64) -> (Vec<[f64; 4]>, Vec<[f64; 4]>) {
-    let mut levels = vec![controls.to_vec()];
-    while levels.last().unwrap().len() > 1 {
-        let next = levels
-            .last()
-            .unwrap()
-            .windows(2)
-            .map(|pair| {
-                std::array::from_fn(|axis| {
-                    (1.0 - parameter) * pair[0][axis] + parameter * pair[1][axis]
-                })
-            })
-            .collect();
-        levels.push(next);
-    }
-    (
-        levels.iter().map(|level| level[0]).collect(),
-        levels
-            .iter()
-            .rev()
-            .map(|level| *level.last().unwrap())
-            .collect(),
-    )
-}
+use crate::test_support::split_keeping_levels;
 
 #[test]
 fn pcurve_split_of_a_high_degree_polygon_matches_the_level_split() {

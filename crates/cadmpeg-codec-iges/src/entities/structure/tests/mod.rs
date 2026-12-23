@@ -4,7 +4,7 @@ use crate::directory::DirectoryEntry;
 use crate::directory::SourceStatus;
 use crate::test_support::{
     assert_lossless, assert_only_code, code_count, decode, directory_target, iges_arena,
-    record_where, GLOBAL_V4_0, GLOBAL_V5_0,
+    record_where, source_tag, strict_rejection, GLOBAL_V4_0, GLOBAL_V5_0,
 };
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -407,19 +407,11 @@ fn strict_decode_refuses_an_unresolved_pointer_loss() {
     let mut options = DecodeOptions::default();
     options.strictness.pinned = true;
 
-    let error = IgesCodec
-        .decode(&mut Cursor::new(bytes), &options)
-        .unwrap_err();
-
-    match error {
-        cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection } => {
-            assert_eq!(
-                rejection.loss().code.to_string(),
-                IgesLossCode::PointerUnresolved.kind().to_string()
-            );
-        }
-        other => panic!("expected a shared-gate strict refusal, got {other:?}"),
-    }
+    let rejection = strict_rejection(bytes, &options);
+    assert_eq!(
+        rejection.loss().code.to_string(),
+        IgesLossCode::PointerUnresolved.kind().to_string()
+    );
 }
 
 #[test]
@@ -451,12 +443,7 @@ fn decode_reports_an_ambiguous_required_trailing_back_pointer_boundary() {
         .find(|loss| loss.code == IgesLossCode::ParameterBoundaryAmbiguous.kind())
         .expect("ambiguous required group boundary loss");
     assert!(loss.message.contains("2 structural"));
-    assert_eq!(
-        loss.provenance
-            .as_ref()
-            .and_then(|provenance| provenance.tag.as_deref()),
-        Some("directory_entry:D3")
-    );
+    assert_eq!(source_tag(loss), Some("directory_entry:D3"));
     let member = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
         .iter()
         .find(|entity| entity.id() == "iges:entity:directory#3")
@@ -890,12 +877,7 @@ fn decode_rejects_descending_drilled_hole_layer_range() {
         .iter()
         .find(|loss| loss.code == IgesLossCode::EntityNotProjected.kind())
         .unwrap();
-    assert_eq!(
-        loss.provenance
-            .as_ref()
-            .and_then(|provenance| provenance.tag.as_deref()),
-        Some("directory_entry:D1")
-    );
+    assert_eq!(source_tag(loss), Some("directory_entry:D1"));
 }
 
 #[test]

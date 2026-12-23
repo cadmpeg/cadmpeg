@@ -24,6 +24,15 @@ pub(crate) fn face_by_id<'a>(ir: &'a CadIr, id: &str) -> &'a Face {
         .unwrap_or_else(|| panic!("no face {id}"))
 }
 
+#[track_caller]
+pub(crate) fn coedge_by_id<'a>(ir: &'a CadIr, id: &str) -> &'a Coedge {
+    ir.geometry
+        .coedges
+        .iter()
+        .find(|coedge| coedge.id.as_str() == id)
+        .unwrap_or_else(|| panic!("no coedge {id}"))
+}
+
 /// The first loop that `face` states.
 #[track_caller]
 pub(crate) fn first_loop<'a>(ir: &'a CadIr, face: &Face) -> &'a Loop {

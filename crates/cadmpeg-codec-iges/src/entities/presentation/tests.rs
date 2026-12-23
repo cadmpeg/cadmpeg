@@ -2,8 +2,8 @@
 
 use crate::test_support::test_owned::owned_test_file_with_every_display_field;
 use crate::test_support::{
-    assert_lossless, code_has_text, decode, directory_target, iges_arena, record_where,
-    reports_text,
+    assert_lossless, code_count, code_has_text, decode, directory_target, iges_arena, record_where,
+    reports_text, source_tag,
 };
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -554,12 +554,9 @@ fn decode_keeps_raw_display_pointers_when_definition_targets_do_not_resolve() {
         .filter(|loss| loss.code == crate::loss::IgesLossCode::PointerUnresolved.kind())
         .collect::<Vec<_>>();
     assert_eq!(pointer_losses.len(), 3);
-    assert!(pointer_losses.iter().all(|loss| {
-        loss.provenance
-            .as_ref()
-            .and_then(|provenance| provenance.tag.as_deref())
-            == Some("D1")
-    }));
+    assert!(pointer_losses
+        .iter()
+        .all(|loss| { source_tag(loss) == Some("D1") }));
 }
 
 #[test]
@@ -665,11 +662,7 @@ fn line_font_definition_applies_only_status_and_fallback_rules() {
 fn decode_rejects_out_of_table_text_template_font() {
     let result = decode(out_of_table_text_template_font_file());
 
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::IgesLossCode::DisplayDataNotProjected.kind()));
+    assert!(code_count(result.report(), IgesLossCode::DisplayDataNotProjected) > 0);
 }
 
 #[test]

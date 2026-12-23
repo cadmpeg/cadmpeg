@@ -2,8 +2,9 @@
 
 use crate::directory::UseFlag;
 use crate::test_support::{
-    assert_lossless, assert_valid_model, code_has_text, decode, directory_target,
-    first_nurbs_curve, mentions, nurbs_curve_at, reports_text, GLOBAL_V4_0, GLOBAL_V5_0,
+    assert_lossless, assert_single_loss, assert_valid_model, code_has_text, decode,
+    directory_target, first_nurbs_curve, mentions, nurbs_curve_at, reports_text, GLOBAL_V4_0,
+    GLOBAL_V5_0,
 };
 use std::collections::BTreeSet;
 use std::io::Cursor;
@@ -19,6 +20,19 @@ use super::{
     is_finite_nonzero_vector, normal_matches_plane, validate_declared_transform_frame,
     DeclaredInterval, DeclaredTransformFrameError, PlanarPairBudget,
 };
+
+/// The circle carrier of the first curve of `result`.
+#[track_caller]
+fn first_circle(
+    result: &cadmpeg_ir::codec::DecodeResult,
+) -> &cadmpeg_ir::geometry::analytic::CircleCurve {
+    let Some(SolvedCurveGeometry::Circle(circle)) =
+        result.ir().geometry.curves[0].geometry.solved()
+    else {
+        panic!("expected a circle carrier");
+    };
+    circle
+}
 
 #[test]
 fn planar_pair_budget_refuses_an_item_without_spending_its_pairs() {
@@ -727,11 +741,7 @@ fn decode_recovers_a_rational_declaration_with_equal_weights() {
     let result = decode(equal_weight_rational_nurbs_curve_file());
 
     assert_eq!(result.ir().geometry.curves.len(), 1);
-    assert_eq!(result.report().losses.len(), 1);
-    assert_eq!(
-        result.report().losses[0].code,
-        IgesLossCode::SplineClaimRecovered.kind()
-    );
+    assert_single_loss(&result, IgesLossCode::SplineClaimRecovered);
 }
 
 #[test]
@@ -872,11 +882,7 @@ fn type_123_accepts_a_finite_non_unit_direction() {
         direction.fields().unwrap()["components"],
         cadmpeg_core::json!([2.0, -3.0, 4.0])
     );
-    assert_eq!(result.report().losses.len(), 1);
-    assert_eq!(
-        result.report().losses[0].code,
-        IgesLossCode::EntityRetainedUnprojected.kind()
-    );
+    assert_single_loss(&result, IgesLossCode::EntityRetainedUnprojected);
 }
 
 #[test]
@@ -898,11 +904,7 @@ fn decode_recovers_type_126_without_required_normal_fields() {
     ));
 
     assert_eq!(result.ir().geometry.curves.len(), 1);
-    assert_eq!(result.report().losses.len(), 1);
-    assert_eq!(
-        result.report().losses[0].code,
-        IgesLossCode::SplineClaimRecovered.kind()
-    );
+    assert_single_loss(&result, IgesLossCode::SplineClaimRecovered);
 }
 
 #[test]
@@ -1063,11 +1065,7 @@ fn decode_projects_a_counterclockwise_circular_arc() {
         .unwrap();
 
     assert_eq!(result.ir().geometry.curves.len(), 1);
-    let Some(SolvedCurveGeometry::Circle(circle_curve)) =
-        result.ir().geometry.curves[0].geometry.solved()
-    else {
-        panic!("expected a circle carrier");
-    };
+    let circle_curve = first_circle(&result);
     let center = circle_curve.center().get();
     let axis = circle_curve.frame().axis().as_raw();
     let ref_direction = circle_curve.frame().reference().as_raw();
@@ -1103,11 +1101,7 @@ fn decode_accepts_rounded_transformed_circular_arc_frame() {
         b"100,0,0,0,1,0,0,1;",
     ));
 
-    let Some(SolvedCurveGeometry::Circle(circle_curve)) =
-        result.ir().geometry.curves[0].geometry.solved()
-    else {
-        panic!("expected a circle carrier");
-    };
+    let circle_curve = first_circle(&result);
     let radius = circle_curve.radius().get();
     assert!((radius - 1.0).abs() < EPS_RADIUS_COMPARISON);
     assert_lossless(&result);
@@ -1161,11 +1155,7 @@ fn decode_canonicalizes_a_rounded_left_handed_transform() {
         b"100,0,0,0,1,0,0,1;",
     ));
 
-    let Some(SolvedCurveGeometry::Circle(circle_curve)) =
-        result.ir().geometry.curves[0].geometry.solved()
-    else {
-        panic!("expected a circle carrier");
-    };
+    let circle_curve = first_circle(&result);
     let axis = circle_curve.frame().axis().as_raw();
     let radius = circle_curve.radius().get();
     assert_eq!(*axis, cadmpeg_ir::math::Vector3::new(0.0, -0.0, 1.0));
@@ -1181,11 +1171,7 @@ fn decode_accepts_arc_endpoints_within_model_resolution() {
         b"100,0,0,0,16,0,0,16.000999;",
     ));
 
-    let Some(SolvedCurveGeometry::Circle(circle_curve)) =
-        result.ir().geometry.curves[0].geometry.solved()
-    else {
-        panic!("expected a circle carrier");
-    };
+    let circle_curve = first_circle(&result);
     let radius = circle_curve.radius().get();
     assert!((radius - 16.0).abs() < EPS_RADIUS_COMPARISON);
     assert_lossless(&result);

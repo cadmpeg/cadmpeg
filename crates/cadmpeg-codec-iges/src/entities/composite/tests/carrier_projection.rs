@@ -40,6 +40,21 @@ use super::super::trim_nurbs_to_interval;
 use super::test_nurbs;
 use crate::IgesCodec;
 
+/// Asserts that `source` and `result` agree at each of `parameters`.
+#[track_caller]
+fn assert_same_points<const N: usize>(
+    source: &NurbsCurve,
+    result: &NurbsCurve,
+    parameters: [f64; N],
+    tolerance: f64,
+) {
+    for parameter in parameters {
+        let before = nurbs_curve_at(source, parameter).expect("source NURBS evaluates");
+        let after = nurbs_curve_at(result, parameter).expect("result NURBS evaluates");
+        assert!(before.distance(after) <= tolerance, "parameter {parameter}");
+    }
+}
+
 #[test]
 fn trimming_active_nurbs_subranges_preserves_a_rational_curve() {
     crate::test_support::with_service_context(&[], |decode_ctx| {
@@ -66,11 +81,7 @@ fn trimming_active_nurbs_subranges_preserves_a_rational_curve() {
             trimmed.weights().map(|weights| weights.len()),
             Some(trimmed.pole_count())
         );
-        for parameter in [0.25, 0.5, 1.0, 1.5] {
-            let before = nurbs_curve_at(&curve, parameter).expect("source NURBS evaluates");
-            let after = nurbs_curve_at(&trimmed, parameter).expect("trimmed NURBS evaluates");
-            assert!(before.distance(after) <= EPS_TRIMMED_NURBS);
-        }
+        assert_same_points(&curve, &trimmed, [0.25, 0.5, 1.0, 1.5], EPS_TRIMMED_NURBS);
     });
 }
 
@@ -103,12 +114,12 @@ fn concatenation_accepts_exact_active_nurbs_subranges() {
         .expect("carrier lanes pair")
         .expect("evaluated active endpoints join exactly");
 
-        for parameter in [0.25, 0.75, 1.25, 1.75] {
-            let before = nurbs_curve_at(&curve, parameter).expect("source NURBS evaluates");
-            let after = nurbs_curve_at(&concatenated.nurbs, parameter)
-                .expect("concatenated NURBS evaluates");
-            assert!(before.distance(after) <= EPS_TRIMMED_NURBS);
-        }
+        assert_same_points(
+            &curve,
+            &concatenated.nurbs,
+            [0.25, 0.75, 1.25, 1.75],
+            EPS_TRIMMED_NURBS,
+        );
     });
 }
 
@@ -272,11 +283,12 @@ fn multi_span_rational_degree_elevation_preserves_the_curve() {
             .expect("elevation lanes pair");
         assert_eq!(elevated.degree(), 3);
         assert_eq!(elevated.weights().map(|weights| weights.len()), Some(7));
-        for parameter in [0.0, 0.125, 0.5, 0.75, 1.0] {
-            let before = nurbs_curve_at(&source, parameter).unwrap();
-            let after = nurbs_curve_at(&elevated, parameter).unwrap();
-            assert!(before.distance(after) <= EPS_DEGREE_ELEVATION);
-        }
+        assert_same_points(
+            &source,
+            &elevated,
+            [0.0, 0.125, 0.5, 0.75, 1.0],
+            EPS_DEGREE_ELEVATION,
+        );
     });
 }
 

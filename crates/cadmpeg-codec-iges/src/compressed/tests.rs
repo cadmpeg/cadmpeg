@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::{decode, global_with_version_flag, only_match};
+use crate::test_support::{code_count, decode, global_with_version_flag, only_match};
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use super::{normalize, parse_data_entity, parse_directory_record};
@@ -488,11 +488,7 @@ fn compressed_ascii_at_a_version_with_no_row_classifies_into_the_totality_row() 
     assert_eq!(matched.declared()["representation"], "compressed-ascii");
     assert_eq!(matched.declared()["version_flag"], "4");
     assert_eq!(matched.declared()["effective_version"], "3.0");
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::IgesLossCode::SourceDialectUnverified.kind()));
+    assert!(code_count(decoded.report(), IgesLossCode::SourceDialectUnverified) > 0);
 
     let summary = IgesCodec
         .inspect(

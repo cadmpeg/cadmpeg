@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::{code_count, strict_rejection};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -9,7 +10,6 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::report::decode::DecodeReport;
 
 use crate::loss::IgesLossCode;
-use crate::test_support::code_count;
 use crate::test_support::test_curves_and_surfaces::point_file;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 use crate::IgesCodec;
@@ -232,24 +232,17 @@ fn assert_overdeclared_contract(bytes: &[u8], sequence: u32) {
 
     let mut strict = DecodeOptions::default();
     strict.strictness.pinned = true;
-    match IgesCodec
-        .decode(&mut Cursor::new(bytes.to_vec()), &strict)
-        .unwrap_err()
-    {
-        cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection } => {
-            assert!(
-                rejection.loss().code == overdeclared
-                    || rejection.loss().code == cadmpeg_ir::unknown::part::record_unreadable_kind(),
-                "{:#?}",
-                rejection.loss()
-            );
-            assert_eq!(
-                code_count(rejection.report(), IgesLossCode::ParameterCountOverdeclared),
-                1
-            );
-        }
-        other => panic!("expected a strict refusal, got {other:?}"),
-    }
+    let rejection = strict_rejection(bytes.to_vec(), &strict);
+    assert!(
+        rejection.loss().code == overdeclared
+            || rejection.loss().code == cadmpeg_ir::unknown::part::record_unreadable_kind(),
+        "{:#?}",
+        rejection.loss()
+    );
+    assert_eq!(
+        code_count(rejection.report(), IgesLossCode::ParameterCountOverdeclared),
+        1
+    );
 }
 
 #[test]

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::{
-    assert_lossless, decode, iges_arena, record_where, GLOBAL_V4_0, GLOBAL_V4_0_NAMED_RECEIVER,
-    GLOBAL_V5_0,
+    assert_lossless, decode, iges_arena, record_where, source_tag, GLOBAL_V4_0,
+    GLOBAL_V4_0_NAMED_RECEIVER, GLOBAL_V5_0,
 };
 use std::io::Cursor;
 
@@ -106,12 +106,7 @@ fn decode_rejects_label_display_without_leader() {
         .iter()
         .find(|loss| loss.code == IgesLossCode::EntityNotProjected.kind())
         .unwrap();
-    assert_eq!(
-        loss.provenance
-            .as_ref()
-            .and_then(|provenance| provenance.tag.as_deref()),
-        Some("directory_entry:D5")
-    );
+    assert_eq!(source_tag(loss), Some("directory_entry:D5"));
     let label_display = result.ir().native.namespace_any("iges").unwrap().arenas()
         ["associativities"]
         .iter()

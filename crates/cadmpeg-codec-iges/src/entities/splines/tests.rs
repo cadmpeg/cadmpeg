@@ -45,6 +45,27 @@ fn type_112_parameters(
     format!("{};", values.join(","))
 }
 
+/// Decodes two Type 112 segments on [0, 1] and [1, 2] and asserts that the
+/// decoder recovers the continuity claim exactly when the claim does not hold.
+#[track_caller]
+fn assert_continuity_claim(
+    continuity: i64,
+    segments: [[f64; 12]; 2],
+    terminal: [f64; 12],
+    holds: bool,
+) {
+    let parameters = type_112_parameters(continuity, &[0.0, 1.0, 2.0], &segments, terminal);
+    let result = decode(parametric_spline_curve_file_with_parameters(
+        parameters.as_bytes(),
+    ));
+
+    assert_eq!(result.ir().geometry.curves.len(), 1);
+    assert_eq!(
+        code_count(result.report(), IgesLossCode::SplineClaimRecovered),
+        usize::from(!holds)
+    );
+}
+
 #[test]
 fn decode_skips_a_parametric_spline_segment_count_over_its_projection_limit() {
     let decoded = decode(parametric_spline_curve_file_with_parameters(
@@ -261,10 +282,9 @@ fn decode_type_112_h1_compares_unit_tangent_not_parameter_speed() {
             0.0,
             0.0,
         ];
-        let parameters = type_112_parameters(
+        assert_continuity_claim(
             1,
-            &[0.0, 1.0, 2.0],
-            &[first, second],
+            [first, second],
             [
                 1.0 + second_slope,
                 second_slope,
@@ -279,15 +299,7 @@ fn decode_type_112_h1_compares_unit_tangent_not_parameter_speed() {
                 0.0,
                 0.0,
             ],
-        );
-        let result = decode(parametric_spline_curve_file_with_parameters(
-            parameters.as_bytes(),
-        ));
-
-        assert_eq!(result.ir().geometry.curves.len(), 1);
-        assert_eq!(
-            code_count(result.report(), IgesLossCode::SplineClaimRecovered),
-            usize::from(!decoded)
+            decoded,
         );
     }
 }
@@ -310,10 +322,9 @@ fn decode_type_112_h2_compares_curvature_with_arc_length_parameterization() {
             0.0,
             0.0,
         ];
-        let parameters = type_112_parameters(
+        assert_continuity_claim(
             2,
-            &[0.0, 1.0, 2.0],
-            &[first, second],
+            [first, second],
             [
                 3.0,
                 2.0,
@@ -328,15 +339,7 @@ fn decode_type_112_h2_compares_curvature_with_arc_length_parameterization() {
                 0.0,
                 0.0,
             ],
-        );
-        let result = decode(parametric_spline_curve_file_with_parameters(
-            parameters.as_bytes(),
-        ));
-
-        assert_eq!(result.ir().geometry.curves.len(), 1);
-        assert_eq!(
-            code_count(result.report(), IgesLossCode::SplineClaimRecovered),
-            usize::from(!decoded)
+            decoded,
         );
     }
 }

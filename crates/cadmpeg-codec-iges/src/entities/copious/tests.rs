@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::test_support::{
     assert_lossless, assert_valid_model, decode, first_nurbs_curve, mentions, nurbs_curve_at,
-    reports_text, GLOBAL_V4_0, GLOBAL_V5_0,
+    reported_count, reports_text, strict_rejection, GLOBAL_V4_0, GLOBAL_V5_0,
 };
 use cadmpeg_test_support::wire;
 
@@ -335,11 +335,7 @@ fn decode_rejects_form_63_self_intersections_without_duplicate_points() {
         let result = decode(copious_data_file(63, parameters, "00000000"));
 
         assert!(result.ir().geometry.curves.is_empty());
-        assert!(result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)));
+        assert!(reported_count(result.report(), IgesLossCode::GeometryNotProjected) > 0);
     }
 }
 
@@ -463,12 +459,8 @@ fn strict_decode_refuses_an_unusable_required_copious_geometry_record() {
 
     let mut options = DecodeOptions::default();
     options.strictness.pinned = true;
-    match IgesCodec.decode(&mut Cursor::new(bytes), &options) {
-        Err(cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection }) => {
-            crate::test_support::assert_given_up(rejection.loss(), ("entity", 1));
-        }
-        other => panic!("expected a strict refusal, got {other:?}"),
-    }
+    let rejection = strict_rejection(bytes, &options);
+    crate::test_support::assert_given_up(rejection.loss(), ("entity", 1));
 }
 
 #[test]
