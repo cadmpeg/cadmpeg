@@ -1269,7 +1269,8 @@ face sense belongs to the state before the shell.
 roster. The shell's feature entity table then holds class-210 links from each
 result surface to its preceding surface, and a related-form class-214 entry
 with a non-surface entity whose related identifier names one unlinked preceding
-surface. The decoder reads one such entry as the removed face. The form that
+surface. The decoder reads one such entry as the removed face and records
+`feature.shell-removed-face-assumed`. The form that
 states two or more removed faces is not known, and neither is the form of a
 shell whose named or linked surfaces have a producer with another unlinked result
 surface.

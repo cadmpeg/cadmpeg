@@ -752,7 +752,7 @@ fn shell_schema_preserves_wall_dimension_when_direction_is_unread() {
     })
     .expect("shell operation");
     assert!(matches!(operation, Operation::Shell {
-        removed: Operand::Unread, thickness: Some(value), side: None,
+        removed: Operand::Unread, thickness: Some(value), side: None, ..
     } if value.get() == 2.5));
 }
 

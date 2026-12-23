@@ -241,7 +241,7 @@ fn removed_face_scan() -> Fixture {
 }
 
 fn removed(fixture: &Fixture) -> Faces {
-    removed_faces(&fixture.scan, 17).expect("removed faces")
+    removed_faces(&fixture.scan, 17).expect("removed faces").0
 }
 
 fn generated_face(surface_id: u32) -> Faces {
@@ -274,8 +274,9 @@ fn affected_geometry_roster_takes_precedence_over_the_face_reference() {
             offset: 0,
         });
     assert!(matches!(
-        removed(&fixture),
-        Faces::Generated { entities, .. } if entities.iter().map(|(_, id)| *id).eq([13])
+        removed_faces(&fixture.scan, 17).expect("removed faces"),
+        (Faces::Generated { entities, .. }, false)
+            if entities.iter().map(|(_, id)| *id).eq([13])
     ));
 }
 
@@ -377,6 +378,7 @@ fn a_shell_operation_states_the_referenced_removed_face() {
     .expect("shell operation");
     assert!(matches!(
         operation,
-        crate::decode::operation::Operation::Shell { removed, .. } if removed == generated_face(15)
+        crate::decode::operation::Operation::Shell { removed, removed_from_reference: true, .. }
+            if removed == generated_face(15)
     ));
 }

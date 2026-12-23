@@ -45,8 +45,12 @@ fn oriented_plane(ir: &CadIr, carriers: &SourceUnitCarriers, id: u32) -> Option<
 }
 
 /// The faces a shell removes: the affected-geometry roster where the feature
-/// stores one, else the face its entity table references without an offset.
-pub(super) fn removed_faces(scan: &ContainerScan, feature_id: u32) -> Result<Faces, CodecError> {
+/// stores one, else the face its entity table references without an offset. The
+/// flag tells the second source from the first.
+pub(super) fn removed_faces(
+    scan: &ContainerScan,
+    feature_id: u32,
+) -> Result<(Faces, bool), CodecError> {
     let has_roster = scan.features.affected_ids.iter().any(|record| {
         record.feature_id == feature_id
             && record.kind == crate::feature::rows::AffectedIdKind::Geometry
@@ -56,10 +60,10 @@ pub(super) fn removed_faces(scan: &ContainerScan, feature_id: u32) -> Result<Fac
         .iter()
         .any(|record| record.feature_id == feature_id);
     if has_roster {
-        return feature_face_selection(scan, feature_id);
+        return Ok((feature_face_selection(scan, feature_id)?, false));
     }
     let Some(id) = referenced_removed_face(scan, feature_id) else {
-        return Ok(Faces::Unread);
+        return Ok((Faces::Unread, false));
     };
     let faces = generated_surface_face_refs(
         &[id],
@@ -67,11 +71,9 @@ pub(super) fn removed_faces(scan: &ContainerScan, feature_id: u32) -> Result<Fac
         &feature_result_surface_ids_by_feature(&scan.features.entity_tables, &scan.surfaces.rows),
         &model_feature_ids(scan)?,
     )?;
-    Ok(faces.map_or(Faces::Unread, |faces| {
-        Faces::generated(
-            faces,
-            format!("creo:allfeatur:shell_face_reference#{feature_id}:{id}"),
-        )
+    Ok(faces.map_or((Faces::Unread, false), |faces| {
+        let native = format!("creo:allfeatur:shell_face_reference#{feature_id}:{id}");
+        (Faces::generated(faces, native), true)
     }))
 }
 
