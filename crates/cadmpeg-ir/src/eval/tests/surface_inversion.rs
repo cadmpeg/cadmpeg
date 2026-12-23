@@ -931,14 +931,19 @@ fn a_tilted_patch_clears_a_point_whose_nearest_parameters_run_out_of_work() {
     .expect("search the nearest parameters")
     .is_none());
     let clears = |point, radius| {
-        crate::eval::nurbs_surface_clears_point_with_budget(&surface, point, radius, &work())
+        crate::eval::surface_clearance::nurbs_surface_clears_point_with_budget(
+            &surface,
+            point,
+            radius,
+            &work(),
+        )
     };
     assert_eq!(clears(point, 0.005), Some(true));
     assert_eq!(clears(point, 0.02), Some(false));
     assert_eq!(clears(Point3::new(0.3, 0.7, 0.65), 0.005), Some(false));
     assert_eq!(clears(Point3::new(5.0, 5.0, 5.0), 1.0), Some(true));
     assert_eq!(
-        crate::eval::nurbs_surface_clears_point_with_budget(
+        crate::eval::surface_clearance::nurbs_surface_clears_point_with_budget(
             &surface,
             point,
             0.005,

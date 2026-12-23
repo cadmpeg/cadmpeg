@@ -25,6 +25,7 @@ pub mod emit;
 pub mod geometry;
 pub mod given_up;
 pub mod key_maps;
+mod line_pcurves;
 pub mod records;
 mod sheet_components;
 pub mod stats;
@@ -1036,6 +1037,26 @@ fn decode_graph(
             &mut dense,
         )?
     };
+    // A history decode states line placeholders, so it has no pcurve to restate.
+    if topology != DecodePurpose::History {
+        let mut tolerant_intervals = Vec::new();
+        for (pos, raw) in records.iter().enumerate() {
+            if view.kinds[pos] != dense::RecordKind::TCoedge {
+                continue;
+            }
+            let canon = view.canon_pos(pos);
+            if !reach_bits.has(canon, dense::R_COEDGE) {
+                continue;
+            }
+            if let Some(interval) = geometry::tolerant_coedge_interval(raw.as_ref()) {
+                let id =
+                    cadmpeg_ir::ids::CoedgeId::from(id_cache.for_pos(canon, view.indices[pos]));
+                tolerant_intervals.push((id, interval));
+            }
+        }
+        let resabs = header.and_then(|header| header.linear);
+        line_pcurves::restate_line_pcurves(ctx, &mut out, &tolerant_intervals, resabs)?;
+    }
     emit_attributes_dense(
         &mut out,
         records,

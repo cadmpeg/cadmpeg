@@ -290,8 +290,15 @@ const AMDC_SEGMENT: SegmentIdentity = SegmentIdentity {
     type_name: "AmDcSegmentType",
 };
 
-/// The primary envelope carrying `kernel` beside an `AmDc` segment whose
-/// records are `design`, framed in order at ordinals 0, 1, ... and each under
+/// The assembly's kernel segment identity.
+const AM_BREP_SEGMENT: SegmentIdentity = SegmentIdentity {
+    display_name: "AmBREPSegment",
+    segment_id: [0x5a; 16],
+    type_name: "AmBREPSegmentType",
+};
+
+/// The assembly envelope carrying `kernel` in an `AmBRep` segment beside an
+/// `AmDc` segment whose records are `design`, framed in order at ordinals 0, 1, ... and each under
 /// its own type index, with the segment registry at major version
 /// `design_version`.
 pub(crate) fn primary_envelope_fixture_with_amdc_design_version(
@@ -525,6 +532,11 @@ fn primary_envelope_fixture_with_carrier_and_failures(
                 .map(|(kind, bytes)| (*kind, bytes.as_slice())),
         );
     }
+    let brep_segment = if second.type_name == AMDC_SEGMENT.type_name {
+        &AM_BREP_SEGMENT
+    } else {
+        &BREP_SEGMENT
+    };
     let brep_layout = brep_records
         .iter()
         .map(|(kind, bytes)| (*kind, bytes.len()))
@@ -533,7 +545,7 @@ fn primary_envelope_fixture_with_carrier_and_failures(
         .iter()
         .map(|(_, bytes)| *bytes)
         .collect::<Vec<_>>();
-    let mut meta = meta_stream_fixture(&BREP_SEGMENT, &brep_layout, declarations, methods[0], None);
+    let mut meta = meta_stream_fixture(brep_segment, &brep_layout, declarations, methods[0], None);
     if break_metadata_body {
         meta.push(0xff);
     }
@@ -551,10 +563,10 @@ fn primary_envelope_fixture_with_carrier_and_failures(
         database.truncate(20);
     }
     let registry = if design.is_empty() {
-        registry_fixture(&[&BREP_SEGMENT], 18, declarations.brep_version)
+        registry_fixture(&[brep_segment], 18, declarations.brep_version)
     } else {
         registry_fixture(
-            &[&BREP_SEGMENT, second],
+            &[brep_segment, second],
             base.map_or(declarations.design_version, |base| base.design_version),
             declarations.brep_version,
         )
@@ -834,7 +846,9 @@ fn registry_fixture(
                 || segment.type_name == AMDC_SEGMENT.type_name
             {
                 design_version
-            } else if segment.type_name == BREP_SEGMENT.type_name {
+            } else if segment.type_name == BREP_SEGMENT.type_name
+                || segment.type_name == AM_BREP_SEGMENT.type_name
+            {
                 brep_version
             } else {
                 18

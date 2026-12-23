@@ -145,6 +145,7 @@ fn fixture() -> (FeatureInventory, TestFeature) {
             surface: Surface::Plane,
             state: -1,
             feature_sources: Vec::new(),
+            sample: None,
         },
     );
     (inventory, feature)

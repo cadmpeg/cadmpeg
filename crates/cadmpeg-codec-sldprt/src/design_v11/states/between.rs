@@ -898,7 +898,13 @@ impl Reader<'_, '_> {
         let prefix = joined.prefix.clone();
         std::thread::scope(|scope| {
             for _ in 0..workers {
-                scope.spawn(|| queue.work(Some(self.solves), &read, &prefix));
+                if std::thread::Builder::new()
+                    .name("cadmpeg-state".to_owned())
+                    .spawn_scoped(scope, || queue.work(Some(self.solves), &read, &prefix))
+                    .is_err()
+                {
+                    break;
+                }
             }
             let _closing = Closing(&queue);
             let ahead = Ahead {
