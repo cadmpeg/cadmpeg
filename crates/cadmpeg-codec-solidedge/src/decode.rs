@@ -14,8 +14,8 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpRecord, Part};
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::{
-    assembly, brep, container, dialect, features, loss::SolidEdgeLossCode, partition, parts_lite,
-    settings, sheet_metal,
+    assembly, brep, container, dialect, features, loss::SolidEdgeLossCode, material, partition,
+    parts_lite, settings, sheet_metal,
 };
 use cadmpeg_container::compound::CompoundEntry;
 use cadmpeg_parasolid::precision;
@@ -98,6 +98,7 @@ pub(crate) fn decode(
             )?;
         }
         sheet_metal::complete_scope(&mut ir);
+        let mut mass_per_volume = None;
         let displays = match member.stream(parts_lite::STREAM) {
             Some(entry) => match member.open(ctx, entry) {
                 Ok(stream) => {
@@ -106,6 +107,7 @@ pub(crate) fn decode(
                             "PartsLiteData is present but empty; body display states are unread",
                         ));
                     }
+                    mass_per_volume = material::mass_per_volume(stream.window());
                     parts_lite::entries(stream.window())
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -315,6 +317,15 @@ pub(crate) fn decode(
                 ),
             );
         }
+        material::project(
+            ctx,
+            &member,
+            mass_per_volume,
+            &design_bodies,
+            &definition,
+            &mut ir,
+            &mut body.losses,
+        )?;
         if let Ok(cluster) = cluster {
             if design {
                 stored_bodies.sole =
