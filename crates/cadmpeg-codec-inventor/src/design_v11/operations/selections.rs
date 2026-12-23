@@ -90,7 +90,7 @@ pub(in crate::design_v11) fn selection<O: MemberOrder>(
     })
 }
 
-pub(super) fn native<O: MemberOrder>(text: &str) -> Projected<Selection<O>> {
+pub(in crate::design_v11) fn native<O: MemberOrder>(text: &str) -> Projected<Selection<O>> {
     Ok(Selection {
         at: Anchor::Input,
         picks: Picks::Unread,

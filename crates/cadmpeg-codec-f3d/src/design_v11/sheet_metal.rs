@@ -32,7 +32,9 @@ use super::records::Records;
 use super::{pattern, read, selections};
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::sheet_metal::contour::DesignContourFlangeOperation;
+use crate::records::feature::sheet_metal::contour::{
+    DesignContourExtent, DesignContourFlangeOperation,
+};
 use crate::records::feature::sheet_metal::edge::{
     DesignEdgeFlangeScope, DesignReferenceEdgeFlange, DesignReferenceFlangeEdge,
 };
@@ -980,28 +982,51 @@ pub(super) fn contour_flange(
             "the one registered owner reference after a unit vector is read as the AlongDistance owner",
         );
     }
-    let against = role("AgainstDistance", source);
-    if travel.is_some() {
+    let current = stored.and_then(|stored| stored.current.as_ref());
+    let against = match current.and_then(|current| current.against_owner.as_ref()) {
+        Some(owner) => {
+            let against = source.scalar(owner.value, Quantity::LENGTH, |value| {
+                Length::new(value * MM_PER_CM)
+            });
+            if against.is_none() {
+                source.unstated("the second distance");
+            }
+            against.map(NativeOption::Length)
+        }
+        None => role("AgainstDistance", source),
+    };
+    let direction = travel.and_then(|travel| travel.direction.as_ref());
+    if direction.is_some() {
         source.assume(
             F3dLossCode::ContourOwnerVectorDirectionAssumed,
             "the unit vector before the AlongDistance owner is read as the direction of travel",
         );
     }
+    let along_normal = direction.is_none() && current.is_some();
     let radius = role("BendRadius", source);
     let ruled = stored.and_then(|stored| stored.rule.as_ref());
-    let rule_radius = match &radius {
-        Some(_) => None,
-        None => ruled.and_then(|rule| literal(rule.bend_radius.as_ref()?.value.get())),
-    };
+    let settings = stored.and_then(|stored| stored.settings.as_ref());
+    let own_radius = radius.is_some()
+        || current.is_some_and(|current| current.bend_radius_override)
+        || source
+            .read
+            .settings(source.scope, settings.map(|settings| settings.value))
+            .is_some_and(DesignSheetMetalSettings::overrides_bend_radius);
+    let rule_radius = ruled
+        .filter(|_| !own_radius)
+        .and_then(|rule| literal(rule.bend_radius.as_ref()?.value.get()));
     if rule_radius.is_some() {
-        source.assume(
-            F3dLossCode::ContourRuleRadiusAssumed,
-            if ruled.is_some_and(|rule| rule.values_assumed) {
-                "the second entry of the linked version-0 rule is read as the inside bend radius, and the flange is assumed to be built with it"
-            } else {
-                "the flange is assumed to be built with the inside bend radius of the linked rule"
-            },
-        );
+        if ruled.is_some_and(|rule| rule.values_assumed) {
+            source.assume(
+                F3dLossCode::ContourRuleRadiusAssumed,
+                "the second entry of the linked version-0 rule is read as the inside bend radius, and the flange is assumed to be built with it",
+            );
+        } else if current.is_none() {
+            source.assume(
+                F3dLossCode::ContourRuleRadiusAssumed,
+                "the flange is assumed to be built with the inside bend radius of the linked rule",
+            );
+        }
     } else if radius.is_none() {
         source.unstated("the bend radius");
     }
@@ -1046,13 +1071,14 @@ pub(super) fn contour_flange(
     }
     let profile_selection =
         group_profile.or_else(|| carrier.map(|carrier| read::record(carrier.value)));
-    let frame =
-        stored.is_some_and(|stored| stored.settings.is_some() && stored.profile_control.is_some());
+    let frame = current.is_some()
+        || stored
+            .is_some_and(|stored| stored.settings.is_some() && stored.profile_control.is_some());
     for (held, operand) in [
         (frame, "a control of the operation frame"),
         (profile_selection.is_some(), "the profile"),
         (distance.is_some(), "the distance"),
-        (travel.is_some(), "the direction"),
+        (direction.is_some() || along_normal, "the direction"),
         (thickness.is_some(), "the thickness"),
         (ruled.is_some(), "the sheet-metal rule"),
         (
@@ -1076,7 +1102,29 @@ pub(super) fn contour_flange(
         ),
         (
             cadmpeg_ir::codec_name!("f3d:contour_flange_direction"),
-            travel.map(|travel| NativeOption::Vector(FiniteVector3::from(travel.direction.value))),
+            direction
+                .map(|direction| NativeOption::Vector(FiniteVector3::from(direction.value)))
+                .or(
+                    along_normal.then_some(NativeOption::Text(Dimension::Literal(
+                        cadmpeg_core::nonblank_literal!("profile_normal"),
+                    ))),
+                ),
+        ),
+        (
+            cadmpeg_ir::codec_name!("f3d:contour_flange_symmetric"),
+            current
+                .filter(|current| current.extent == DesignContourExtent::Symmetric)
+                .map(|_| NativeOption::Bool(Dimension::Literal(true))),
+        ),
+        (
+            cadmpeg_ir::codec_name!("f3d:contour_flange_side"),
+            current.map(|current| {
+                NativeOption::Text(Dimension::Literal(match current.side {
+                    DesignFlangeSide::SideOne => cadmpeg_core::nonblank_literal!("side_one"),
+                    DesignFlangeSide::SideTwo => cadmpeg_core::nonblank_literal!("side_two"),
+                    DesignFlangeSide::Centered => cadmpeg_core::nonblank_literal!("centered"),
+                }))
+            }),
         ),
         (
             cadmpeg_ir::codec_name!("f3d:contour_flange_rule_radius"),
