@@ -148,6 +148,8 @@ pub(crate) struct ExactProfiles {
     /// Where the walk of each lane stopped; a lane whose walk reached the
     /// end of its stream has no entry.
     stops: HashMap<String, crate::carchive::WalkStop>,
+    /// The sweeps that the walk of each lane read.
+    sweeps: HashMap<String, Vec<crate::carchive::reader::WalkedSweep>>,
     hole_scopes: HashMap<String, Vec<(u32, Vec<u32>)>>,
     pub(crate) inputs: HashMap<String, Vec<(String, String)>>,
     /// The suppression flag fields the walk of each lane read.
@@ -253,6 +255,29 @@ impl ExactProfiles {
         let token = View::u16_le_at(payload, end.checked_sub(2)?)?;
         let index = is_class_token(token).then_some(token & !CLASS_TAG_BIT)?;
         self.known_tags.get(lane)?.get(&index).map(String::as_str)
+    }
+
+    /// Keep the sweeps the walk of the lane `lane` read.
+    pub(crate) fn insert_sweeps(
+        &mut self,
+        lane: &str,
+        sweeps: Vec<crate::carchive::reader::WalkedSweep>,
+    ) {
+        self.sweeps.insert(lane.to_owned(), sweeps);
+    }
+
+    /// The one sweep named `name` that the walk of the lane `lane` read.
+    pub(crate) fn sweep(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::WalkedSweep> {
+        let mut sweeps = self
+            .sweeps
+            .get(lane)?
+            .iter()
+            .filter(|sweep| sweep.name == name);
+        sweeps.next().filter(|_| sweeps.next().is_none())
     }
 
     /// Keep the hole wizard body scopes the walk of the lane `lane` read.

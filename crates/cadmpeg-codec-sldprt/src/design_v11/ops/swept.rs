@@ -23,6 +23,7 @@ use super::super::swept::profile;
 use super::picks::{named, text};
 use super::sizes::LENGTH;
 use super::{Out, Reader};
+use crate::classification::{classify, FeatureClass};
 use crate::history::classify::matches_alnum_ascii;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::lofts::MIN_SECTIONS;
@@ -181,6 +182,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     let context = reader.context;
     let objects = &context.read.objects;
     let stored = objects.sweeps.get(&reader.record.id);
+    let [walked_section, walked_path] = context.read.sweep_sources(reader.record);
     let path = stored
         .and_then(|stored| stored.path.as_deref())
         .or_else(|| {
@@ -206,6 +208,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
                 Some(Profile::Record(record)) => reader
                     .sketch(record)
                     .or_else(|| reader.profile_feature())
+                    .or_else(|| reader.sketch(&walked_section?.id))
                     .or_else(|| {
                         if context.features.contains_key(record) {
                             return None;
@@ -232,81 +235,95 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
                 }
             });
             SweepSection::Profile(
-                profile.unwrap_or_else(|| reader.unread_picks("the section of a sweep")),
+                profile
+                    .or_else(|| reader.sketch(&walked_section?.id))
+                    .unwrap_or_else(|| reader.unread_picks("the section of a sweep")),
             )
         }
     };
-    let path = path
-        .and_then(|path| {
-            use crate::design_read::SweepPath;
-            match context.sweep_paths.get(&reader.record.id) {
-                Some(SweepPath::Planar(ids)) => {
-                    let picks = ids.iter().map(|id| {
-                        let id = context
-                            .merged
-                            .iter()
-                            .find(|(dropped, _)| dropped.id == *id)
-                            .map_or(id, |(_, kept)| kept);
-                        context
-                            .entities
-                            .iter()
-                            .any(|entity| entity.id == *id)
-                            .then(|| {
-                                super::super::sketch::pick(PickTarget::SketchEntity(id.clone()))
-                            })
-                    });
-                    named(picks)
-                        .map(|picks| reader.selection(picks))
-                        .or_else(|| Some(reader.unread_picks("the path of a sweep")))
-                }
-                Some(SweepPath::Spatial(ids)) => {
-                    let picks = ids.iter().map(|id| {
-                        context
-                            .spatial
-                            .iter()
-                            .flat_map(|sketch| &sketch.entities)
-                            .any(|entity| entity.id == *id)
-                            .then(|| {
-                                super::super::sketch::pick(PickTarget::SpatialSketchEntity(
-                                    id.clone(),
-                                ))
-                            })
-                    });
-                    named(picks)
-                        .map(|picks| reader.selection(picks))
-                        .or_else(|| Some(reader.unread_picks("the path of a sweep")))
-                }
-                Some(SweepPath::Unread) => Some(reader.unread_picks("the path of a sweep")),
-                Some(SweepPath::Direct) => reader.chain(path),
-                None if stored.is_some()
-                    && (reader.sketch_of(path).is_some()
-                        || context.spatial.iter().any(|sketch| {
-                            context.features.get(path) == Some(&sketch.sketch.owner)
-                        })) =>
-                {
-                    Some(reader.unread_picks("the path of a sweep"))
-                }
-                None => reader.chain(path),
+    let path = path.and_then(|path| {
+        use crate::design_read::SweepPath;
+        match context.sweep_paths.get(&reader.record.id) {
+            Some(SweepPath::Planar(ids)) => {
+                let picks = ids.iter().map(|id| {
+                    let id = context
+                        .merged
+                        .iter()
+                        .find(|(dropped, _)| dropped.id == *id)
+                        .map_or(id, |(_, kept)| kept);
+                    context
+                        .entities
+                        .iter()
+                        .any(|entity| entity.id == *id)
+                        .then(|| super::super::sketch::pick(PickTarget::SketchEntity(id.clone())))
+                });
+                Some(named(picks).map(|picks| reader.selection(picks)))
             }
+            Some(SweepPath::Spatial(ids)) => {
+                let picks = ids.iter().map(|id| {
+                    context
+                        .spatial
+                        .iter()
+                        .flat_map(|sketch| &sketch.entities)
+                        .any(|entity| entity.id == *id)
+                        .then(|| {
+                            super::super::sketch::pick(PickTarget::SpatialSketchEntity(id.clone()))
+                        })
+                });
+                Some(named(picks).map(|picks| reader.selection(picks)))
+            }
+            Some(SweepPath::Unread) => Some(None),
+            Some(SweepPath::Direct) => reader.chain(path).map(Some),
+            None if stored.is_some()
+                && (reader.sketch_of(path).is_some()
+                    || context.spatial.iter().any(|sketch| {
+                        context.features.get(path) == Some(&sketch.sketch.owner)
+                    })) =>
+            {
+                Some(None)
+            }
+            None => reader.chain(path).map(Some),
+        }
+    });
+    // The path that the walk read, where it is a curve feature. A sketch can hold more than the
+    // path.
+    let curve = walked_path
+        .filter(|record| {
+            matches!(
+                classify(record),
+                Some(
+                    FeatureClass::Helix
+                        | FeatureClass::ProjectedCurve
+                        | FeatureClass::CompositeCurve
+                        | FeatureClass::EquationCurve
+                )
+            )
         })
-        .or_else(|| {
-            let stated = objects.sweep_paths.get(&reader.record.id)?;
-            let mut named_features = Vec::new();
-            for record in &stated.records {
-                if let Some(feature) = context.features.get(record) {
-                    if context.precedes(feature, &reader.feature.id) {
-                        named_features.push(feature.clone());
+        .and_then(|record| reader.chain(&record.id));
+    let path = match (path, curve) {
+        (Some(Some(path)), _) | (_, Some(path)) => Some(path),
+        (Some(None), None) => None,
+        (None, None) => objects
+            .sweep_paths
+            .get(&reader.record.id)
+            .and_then(|stated| {
+                let mut named_features = Vec::new();
+                for record in &stated.records {
+                    if let Some(feature) = context.features.get(record) {
+                        if context.precedes(feature, &reader.feature.id) {
+                            named_features.push(feature.clone());
+                        }
                     }
                 }
-            }
-            let within = match named_features.as_slice() {
-                [feature] => Some(NativeOwner::Feature(feature.clone())),
-                _ => None,
-            };
-            let picks = named(std::iter::once(text(&stated.native, within)))?;
-            Some(reader.selection(picks))
-        })
-        .unwrap_or_else(|| reader.unread_picks("the path of a sweep"));
+                let within = match named_features.as_slice() {
+                    [feature] => Some(NativeOwner::Feature(feature.clone())),
+                    _ => None,
+                };
+                let picks = named(std::iter::once(text(&stated.native, within)))?;
+                Some(reader.selection(picks))
+            }),
+    }
+    .unwrap_or_else(|| reader.unread_picks("the path of a sweep"));
     reader.unread("the orientation and the twist of a sweep");
     if reader.record.input_class.is_some() {
         reader.out.sweep_options.push(reader.feature.id.clone());
