@@ -171,6 +171,12 @@ impl Design<'_> {
     /// The Removes of the stream, whose scopes state `stated`.
     fn read_beside(&self, mut stated: StreamScopes) -> Removals {
         stated.list(self.items.iter().copied().map(u64::from));
+        self.read_stated(stated)
+    }
+
+    /// The Removes of the stream, whose scopes and decoded timelines state
+    /// `stated`.
+    fn read_stated(&self, stated: StreamScopes) -> Removals {
         let (bytes, meta) = self.streams(MODERN_SERIALIZER_MAGIC);
         let meta = crate::metastream::parse(&meta, "Design1/MetaStream.dat").unwrap();
         let mut out = Removals::default();
@@ -621,6 +627,13 @@ fn a_remove_beside_an_undecoded_timeline_is_applied_with_the_assumption() {
         assert!(found.native.named.is_empty());
         assert_eq!(decoded(&archive, &[]).applied.len(), usize::from(!assumed));
     }
+    // A decoded timeline lists the Remove, and another one is not decoded.
+    let mut stated = StreamScopes::default();
+    stated.list([u64::from(REMOVE)].into_iter());
+    stated.timelines = 0;
+    let found = Design::default().read_stated(stated);
+    assert_eq!(found.applied.len(), 1);
+    assert!(!found.applied[0].timeline_unread);
     let removals = Removals {
         applied: vec![AppliedRemove {
             timeline_unread: true,
