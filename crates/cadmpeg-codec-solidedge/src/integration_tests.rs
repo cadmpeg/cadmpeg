@@ -562,6 +562,37 @@ fn display_state_of_a_body_comes_from_the_entry_of_its_identifier() {
 }
 
 #[test]
+fn an_older_entry_states_the_role_that_the_role_string_omits() {
+    use crate::loss::SolidEdgeLossCode::{BodyConstruction, BodyDisplayAssumed, BodyRoleAssumed};
+    let read = |kind: u32, identifier: u32| {
+        let partition = test_support::role_partition_with_identifier(
+            "MONIKER/BODY_ID_ATTRIB",
+            "SE 7.0.0.1",
+            Some(7.0),
+        );
+        decode(test_support::document(&[
+            ("PARASOLID/STREAM0.P_B", partition),
+            (
+                "PartsLiteData",
+                test_support::older_body_entry(0x0800, kind, identifier),
+            ),
+        ]))
+    };
+    let construction = read(2, 7);
+    assert!(charged(&construction, BodyConstruction));
+    assert!(charged(&construction, BodyRoleAssumed));
+    assert!(charged(&construction, BodyDisplayAssumed));
+    assert_eq!(construction.ir().geometry.bodies[0].visible, Some(true));
+    let design = read(1, 7);
+    assert!(!charged(&design, BodyConstruction));
+    assert!(charged(&design, BodyRoleAssumed));
+    let unrelated = read(2, 8);
+    assert!(!charged(&unrelated, BodyConstruction));
+    assert!(!charged(&unrelated, BodyRoleAssumed));
+    assert!(unrelated.ir().geometry.bodies[0].visible.is_none());
+}
+
+#[test]
 fn unreadable_partition_preserves_another_partition() {
     let bytes =
         test_support::with_partitions(&[b"broken".to_vec(), test_support::sphere_partition()]);
@@ -1320,6 +1351,8 @@ fn empty_display_stream_reports_unread_state() {
 mod drawings;
 
 mod torus_sheet;
+
+mod unlisted_features;
 
 #[test]
 fn geometry_depth_decode_states_no_design_records() {
