@@ -159,10 +159,7 @@ fn identical_edge_rows_keep_the_identity_row_mapping() {
 fn coordinate_find_compresses_a_parent_chain_longer_than_any_recursion_limit() {
     let points = 100_000usize;
     let mut parent = std::iter::once(0).chain(0..points - 1).collect::<Vec<_>>();
-    assert_eq!(
-        cadmpeg_ir::disjoint_set::compressed_root(&mut parent, points - 1),
-        0
-    );
+    assert_eq!(cadmpeg_ir::disjoint_set::root(&mut parent, points - 1), 0);
     assert!(parent.iter().all(|&root| root == 0));
 }
 

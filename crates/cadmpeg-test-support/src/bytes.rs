@@ -33,15 +33,11 @@ pub fn push_lp(out: &mut Vec<u8>, value: impl AsRef<[u8]>) {
 }
 
 /// ULEB128 bytes of `value`.
-///
-/// # Panics
-///
-/// Never: a seven-bit group fits a byte.
 #[must_use]
 pub fn uleb(mut value: u64) -> Vec<u8> {
     let mut bytes = Vec::new();
     loop {
-        let group = u8::try_from(value & 0x7f).expect("seven bits fit a byte");
+        let group = value.to_le_bytes()[0] & 0x7f;
         value >>= 7;
         if value == 0 {
             bytes.push(group);

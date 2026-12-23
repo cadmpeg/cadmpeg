@@ -892,7 +892,7 @@ fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
     let mut slot_vertex = vec![0; parent.len()];
     let mut members: Vec<Vec<Vec3>> = Vec::new();
     for slot in 0..parent.len() {
-        let root = disjoint_set::compressed_root(&mut parent, slot);
+        let root = disjoint_set::root(&mut parent, slot);
         let vertex = *vertex_of_root[root].get_or_insert_with(|| {
             members.push(Vec::new());
             members.len() - 1

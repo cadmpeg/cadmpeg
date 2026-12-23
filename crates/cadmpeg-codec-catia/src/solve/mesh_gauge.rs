@@ -343,7 +343,7 @@ pub(super) fn build_mesh_coordinate_gauge(
         let mut components = BTreeMap::<usize, Vec<usize>>::new();
         for point in 0..point_count {
             if active.get(point).copied().unwrap_or(false) {
-                let root = disjoint_set::compressed_root(&mut parent, point);
+                let root = disjoint_set::root(&mut parent, point);
                 components.entry(root).or_default().push(point);
             }
         }
