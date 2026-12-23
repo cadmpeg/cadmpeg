@@ -816,13 +816,35 @@ fn extent(
             | Form::TwoSidedToTargetsOptionTwo
             | Form::TwoSidedToFaces,
         ) => {
-            let [first, second] = faces.two_ends();
-            (
-                Some(stored_reversed),
-                target(-along, second, 1, source),
-                target(along, first, 0, source),
-                Sides::Two,
-            )
+            let targets = faces.two_ends();
+            let placed = target_side::between(targets, prologue, measures, faces, source);
+            let order = placed.map_or(
+                target_side::Order {
+                    reversed: stored_reversed,
+                    last: 0,
+                    same: false,
+                },
+                |(order, _)| order,
+            );
+            let along = if order.reversed { -1.0 } else { 1.0 };
+            let near = 1 - order.last;
+            let start = target(-along, targets[near], near, source);
+            let end = target(along, targets[order.last], order.last, source);
+            let assumed = match placed {
+                None => Some("by its stored direction reversal: its start and its two targets are not read as distinct planes parallel to the profile plane"),
+                Some((_, true)) => {
+                    Some("between its two target planes in the order that their offsets give them")
+                }
+                Some(_) if stored_reversed && !order.reversed => {
+                    Some("between its two target planes, against its stored direction reversal")
+                }
+                Some(_) => None,
+            };
+            if let Some(reading) = assumed {
+                losses.push(target_direction(source, reading));
+            }
+            let sides = if order.same { Sides::Same } else { Sides::Two };
+            (Some(order.reversed), start, end, sides)
         }
         Some(Form::SymmetricDistance) => {
             let amount = measures.along.as_ref().and_then(|along| along.length(sign));
@@ -859,14 +881,11 @@ fn extent(
         ),
         Some(Form::OneSidedToFace) => {
             let toward = target_side::toward(faces.end(), prologue, measures, faces, source);
-            let reversed = stored_reversed || toward.as_ref().is_some_and(|to| to.reversed);
+            let reversed = toward.as_ref().map_or(stored_reversed, |to| to.reversed);
             let along = if reversed { -1.0 } else { 1.0 };
             let end = target(along, faces.end(), 0, source);
             let assumed = match toward {
-                None => Some("by its stored direction reversal: its start and its target are not read as two distinct planes parallel to the profile plane"),
-                Some(to) if stored_reversed && !to.reversed => {
-                    Some("by its stored direction reversal, away from the target plane that is read ahead of its start plane")
-                }
+                None => Some("by its stored direction reversal: its target is not read as a plane that the whole profile meets on one side of its start plane"),
                 Some(to) if to.by_offset => {
                     Some("to its target plane as its offset moves it across the start plane")
                 }
@@ -895,7 +914,7 @@ fn extent(
     {
         losses.push(target_direction(
             source,
-            "as its stored direction reversal or the sign of its distance states: a target of its two sides is not read on its own side of the start",
+            "as its stored direction reversal or the sign of its distance states: the target of one of its two sides is not read on its own side of the start",
         ));
     }
     Extent {

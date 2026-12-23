@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+
 use super::*;
 use crate::records::feature::owner::DesignScopeOwner;
 
@@ -30,30 +36,28 @@ fn with_plane(mut document: Document, z: f64) -> Document {
     document.entities([entity(131, 39, None), entity(141, 39, None)])
 }
 
-/// The travel runs from the profile plane to a parallel face where the stored
-/// reversal is not set. A set reversal stays, and is charged where the face lies
-/// ahead of the profile plane.
+/// The travel runs from the profile plane to a parallel face, whatever the
+/// stored reversal.
 #[test]
 fn a_target_face_gives_the_direction() {
-    for (z, stored, expected, assumed) in [
-        (8.0, false, false, false),
-        (-8.0, false, true, false),
-        (-8.0, true, true, false),
-        (8.0, true, true, true),
+    for (z, stored, expected) in [
+        (8.0, false, false),
+        (-8.0, false, true),
+        (-8.0, true, true),
+        (8.0, true, false),
     ] {
         for normal_reversed in [false, true] {
             let stated = over_face_at(z, to_target(stored), UP, normal_reversed)
                 .groups([end(1, 120, 121)])
                 .stated();
             assert_eq!(reversed(&stated), Some(expected), "{z} {stored}");
-            assert_eq!(stated.noted(ASSUMED), assumed, "{z} {stored}");
+            assert!(!stated.noted(ASSUMED), "{z} {stored}");
         }
     }
 }
 
 /// The offset moves the end of the travel along the plane normal. An offset
-/// that moves it across the start plane, or off it, is charged. A set reversal
-/// stays.
+/// that moves it across the start plane, or off it, is charged.
 #[test]
 fn a_target_plane_gives_the_direction_with_its_offset() {
     for (z, offset, stored, expected, assumed) in [
@@ -64,7 +68,8 @@ fn a_target_plane_gives_the_direction_with_its_offset() {
         (-12.0, 14.0, false, false, true),
         (12.0, -14.0, false, true, true),
         (0.0, 2.0, false, false, true),
-        (-12.0, 14.0, true, true, true),
+        (12.0, 0.0, true, false, false),
+        (-12.0, 14.0, true, false, true),
         (12.0, -14.0, true, true, true),
     ] {
         let document =
@@ -203,19 +208,24 @@ fn a_target_face_gives_no_direction_to_a_sketch_of_another_component() {
     }
 }
 
-/// Two targets keep the stored direction reversal. It is charged unless the
-/// first target lies ahead of the start in that direction and the second behind
-/// it, with and without their offsets.
+/// The span runs between the two target planes. The first target ends it where
+/// the start lies between them, and the farther one where both lie on one side of
+/// the start. A set reversal against the direction from the second target to the
+/// first is charged, and so are offsets that change the order of the targets.
 #[test]
-fn two_targets_that_do_not_lie_on_their_sides_are_charged() {
-    for (first, second, offset, stored, assumed) in [
-        (12.0, -7.0, 0.0, false, false),
-        (12.0, -7.0, -1.0, false, false),
-        (12.0, -7.0, -14.0, false, true),
-        (12.0, -7.0, 0.0, true, true),
-        (-8.0, 12.0, 0.0, false, true),
-        (-8.0, 12.0, 0.0, true, false),
-        (12.0, 5.0, 0.0, false, true),
+fn two_target_planes_give_the_direction() {
+    for (first, second, offset, stored, expected, first_ends, assumed) in [
+        (12.0, -7.0, 0.0, false, false, true, false),
+        (12.0, -7.0, -1.0, false, false, true, false),
+        (12.0, -7.0, -14.0, false, true, false, true),
+        (2.0, 1.0, -2.0, false, true, true, true),
+        (12.0, -7.0, 0.0, true, false, true, true),
+        (-7.0, 12.0, 0.0, false, true, true, false),
+        (-7.0, 12.0, 0.0, true, true, true, false),
+        (12.0, 5.0, 0.0, false, false, true, false),
+        (5.0, 12.0, 0.0, false, false, false, false),
+        (-5.0, -12.0, 0.0, false, true, false, false),
+        (12.0, 12.0, 0.0, false, false, true, true),
     ] {
         for extent in [
             DesignExtrudeExtent::TwoSidedToFaces,
@@ -229,14 +239,98 @@ fn two_targets_that_do_not_lie_on_their_sides_are_charged() {
             let document = with_plane(over_face_at(first, form, UP, false), second)
                 .groups([end(1, 120, 121), end(2, 130, 131)]);
             let stated = length(document, "Side1Offset", offset).stated();
-            assert_eq!(reversed(&stated), Some(stored), "{first} {second}");
-            assert_eq!(
-                stated.noted(ASSUMED),
-                assumed,
-                "{first} {second} {offset} {stored}"
-            );
+            let case = format!("{first} {second} {offset} {stored}");
+            assert_eq!(reversed(&stated), Some(expected), "{case}");
+            assert_eq!(stated.noted(ASSUMED), assumed, "{case}");
+            let (start, end) = limits(&stated);
+            let (face, plane) = if first_ends {
+                (end, start)
+            } else {
+                (start, end)
+            };
+            assert_eq!(names(target(face).0), [121], "{case}");
+            assert!(matches!(plane, Limit::ToPlane(_)), "{case}");
         }
     }
+}
+
+/// Two targets that are not both read as planes parallel to the profile plane
+/// keep the stored direction reversal.
+#[test]
+fn two_targets_without_a_place_keep_the_stored_reversal() {
+    let inclined = Vector3::new(0.8, 0.0, 0.6);
+    for stored in [false, true] {
+        let form = Form {
+            reversed: stored,
+            ..to(DesignExtrudeExtent::TwoSidedToFaces)
+        };
+        let stated = with_plane(over_face_at(12.0, form, inclined, false), -7.0)
+            .groups([end(1, 120, 121), end(2, 130, 131)])
+            .stated();
+        assert_eq!(reversed(&stated), Some(stored));
+        assert!(stated.noted(ASSUMED));
+        assert_eq!(names(target(limits(&stated).1).0), [121]);
+    }
+}
+
+/// `document` with a circle of radius 4 mm as the one curve of its profile
+/// sketch.
+fn with_circle(mut document: Document, centre: [f64; 2]) -> Document {
+    add_sketch(&mut document);
+    let frame = FrameValue {
+        origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        x_axis: UnitVector3::X_AXIS,
+        y_axis: UnitVector3::Y_AXIS,
+        z_axis: UnitVector3::Z_AXIS,
+    };
+    document.sketches.records[0].plane =
+        SketchPlane::Placed(Box::new(Construction::new(Vec::new(), Some(frame))));
+    document.sketches.entities[0].definition = EntityDefinition::Free(PlanarCurve::Circle {
+        center: FinitePoint2::new(Point2::new(centre[0], centre[1])).unwrap(),
+        radius: PositiveLength::new(4.0).unwrap(),
+    });
+    document
+}
+
+/// The plane through (0, 0, z) with the normal (0.6, 0, 0.8) falls by 0.75 mm for
+/// each mm along x. The whole circle meets it on one side of the profile plane,
+/// or the stored reversal gives the direction.
+#[test]
+fn an_inclined_target_gives_the_direction_where_the_whole_profile_meets_it() {
+    let inclined = Vector3::new(0.6, 0.0, 0.8);
+    for (z, x, expected) in [
+        (-8.0, 0.0, Some(true)),
+        (8.0, 0.0, Some(false)),
+        (8.0, 20.0, Some(true)),
+        (8.0, 14.0, None),
+        (2.0, 0.0, None),
+    ] {
+        for (stored, turned) in [(false, false), (true, false), (false, true), (true, true)] {
+            let document = over_face_at(z, to_target(stored), inclined, turned);
+            let stated = with_circle(document, [x, 0.0])
+                .groups([end(1, 120, 121)])
+                .stated();
+            assert_eq!(
+                reversed(&stated),
+                Some(expected.unwrap_or(stored)),
+                "{z} {x} {stored}"
+            );
+            assert_eq!(stated.noted(ASSUMED), expected.is_none(), "{z} {x}");
+        }
+    }
+}
+
+/// A construction curve bounds no profile, and a sketch without another curve
+/// gives no place.
+#[test]
+fn a_construction_curve_does_not_place_the_profile() {
+    let inclined = Vector3::new(0.6, 0.0, 0.8);
+    let document = over_face_at(-8.0, to_target(false), inclined, false);
+    let mut document = with_circle(document, [0.0, 0.0]).groups([end(1, 120, 121)]);
+    document.sketches.entities[0].construction = Some(true);
+    let stated = document.stated();
+    assert_eq!(reversed(&stated), Some(false));
+    assert!(stated.noted(ASSUMED));
 }
 
 /// A target on one side and another extent on the other: the target of the first
