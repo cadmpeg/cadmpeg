@@ -3,6 +3,7 @@
 
 use super::super::CIRCLE_CENTER_TYPE;
 use super::*;
+use crate::test_support::located;
 
 /// The sketch record ordinal of the square fixture.
 const SKETCH_ORDINAL: u32 = 2;
@@ -13,15 +14,6 @@ const SKETCH_REFERENCE: u32 = 3;
 const CIRCLE_ORDINAL: u32 = 11;
 /// The ordinal of a second point at the origin.
 const TWIN_ORDINAL: u32 = 12;
-
-fn located<T>(value: T, type_id: [u8; 16], ordinal: u32) -> Located<T> {
-    Located::new(
-        value,
-        crate::record_identity::RecordTypeId::from_bytes(type_id),
-        cadmpeg_ir::identity_key!("segment"),
-        ordinal,
-    )
-}
 
 /// A circle-center record of `ordinal` that names the circle and the point
 /// of ordinal `point`.

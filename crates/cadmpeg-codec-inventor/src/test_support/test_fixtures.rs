@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
+use crate::container::InventorContainer;
+use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentDescriptor};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension, View};
+use cadmpeg_core::CodecError;
 use cadmpeg_protein::{
     CONTINUATION_MARKER, PAGE_SIZE, RECORD_MARKER, STREAM_HEADER_LEN, TERMINAL_MARKER,
 };
@@ -186,6 +189,66 @@ impl Default for EnvelopeDeclarations {
             brep_selector: None,
         }
     }
+}
+
+/// Runs `read` over the framed `envelope` after `edit` changes its first segment
+/// and the first record of that segment takes `type_id` and `payload`.
+pub(crate) fn with_first_record<T>(
+    envelope: &[u8],
+    type_id: [u8; 16],
+    payload: &[u8],
+    policy: DecodePolicy,
+    edit: impl FnOnce(&mut SegmentDescriptor<'_>),
+    read: impl for<'a> FnOnce(&DecodeContext<'a>, &RseInventory<'a>) -> Result<T, CodecError>,
+) -> Result<T, CodecError> {
+    let payload = payload.to_vec();
+    let arena = DecodeArena::new();
+    let (setup_ctx, source) =
+        DecodeContext::from_root_bytes(envelope, &arena, &DecodePolicy::service())
+            .expect("envelope view");
+    let mut container = InventorContainer::open(&setup_ctx, source).expect("framed envelope");
+    let segment = &mut container.rse.segments[0];
+    edit(segment);
+    let SegmentBulkState::Framed(bulk) = &mut segment.bulk else {
+        panic!("framed bulk fixture");
+    };
+    let RecordFrameState::Framed(table) = &mut bulk.records else {
+        panic!("framed record fixture");
+    };
+    table.records[0].type_id = type_id;
+    table.records[0].payload = View::over_retained(&payload);
+    let (ctx, _) = DecodeContext::from_root_bytes(envelope, &arena, &policy).expect("input view");
+    read(&ctx, &container.rse)
+}
+
+/// Asserts that a zero entity limit refuses the record issue at `operation`,
+/// and that the service policy counts it once. `issues` decodes under the policy
+/// and counts the issues.
+#[track_caller]
+pub(crate) fn assert_issue_refused_before_push(
+    operation: &str,
+    issues: impl Fn(DecodePolicy) -> Result<usize, CodecError>,
+) {
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_entities = 0;
+    assert!(matches!(
+        issues(policy),
+        Err(CodecError::ResourceLimit(limit))
+            if limit.dimension == ResourceDimension::Entities && limit.operation == operation
+    ));
+    assert_eq!(
+        issues(DecodePolicy::service()).expect("build the record inventory"),
+        1
+    );
+}
+
+/// Replaces the major version of the registry entry that `segment` joins.
+pub(crate) fn set_segment_version(segment: &mut SegmentDescriptor<'_>, version: u8) {
+    segment
+        .registry
+        .as_mut()
+        .expect("registry join fixture")
+        .version_major = version;
 }
 
 pub(crate) fn primary_envelope_fixture() -> Vec<u8> {
@@ -1328,4 +1391,17 @@ pub(crate) fn parse<T>(bytes: &[u8], parser: impl FnOnce(&DecodeContext<'_>, Vie
     let policy = DecodePolicy::default();
     let (ctx, source) = DecodeContext::from_root_bytes(bytes, &arena, &policy).expect("view");
     parser(&ctx, source)
+}
+
+/// Asserts that `rejects` holds for `bytes` with one byte more and with one
+/// byte less.
+#[track_caller]
+pub(crate) fn assert_rejects_other_lengths(
+    mut bytes: Vec<u8>,
+    rejects: impl Fn(&DecodeContext<'_>, View<'_>) -> bool,
+) {
+    bytes.push(0);
+    assert!(parse(&bytes, &rejects), "one byte more");
+    bytes.truncate(bytes.len() - 2);
+    assert!(parse(&bytes, &rejects), "one byte less");
 }

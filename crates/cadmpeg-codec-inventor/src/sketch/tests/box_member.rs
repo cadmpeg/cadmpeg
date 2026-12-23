@@ -1,23 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Box frame and box group member records of a sketch.
 
-use std::collections::HashSet;
-
 use super::closed_square_inventory;
 use super::text_member::list_member;
-use crate::container::InventorContainer;
+use super::{assert_family_and_one_other_loss, generated_member_losses};
 use crate::pmdc::PmDcReference;
 use crate::record_identity::Located;
-use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};
+use crate::rse::SegmentKind;
 use crate::sketch::box_member::{
     admit, check_roles, is_box_member_type, member_loss, role_losses, BoxMember, BoxRole,
 };
-use crate::sketch::curve::member_loss_counts;
 use crate::sketch::text::TextMember;
 use crate::sketch::{inventory, PmDcSketchEntityPayload, SketchInventory};
 use crate::test_support::test_fixtures::content;
 use crate::test_support::test_fixtures::primary_envelope_fixture;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
+use crate::test_support::test_fixtures::{set_segment_version, with_first_record};
+use cadmpeg_core::decode::{DecodePolicy, View};
 use cadmpeg_core::CodecError;
 
 /// Record type of a box frame.
@@ -43,32 +41,19 @@ fn inventory_with_record_at(
     policy: DecodePolicy,
     version: Option<u8>,
 ) -> Result<SketchInventory, CodecError> {
-    let bytes = primary_envelope_fixture();
-    let payload = payload.to_vec();
-    let arena = DecodeArena::new();
-    let (setup_ctx, source) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("envelope view");
-    let mut container = InventorContainer::open(&setup_ctx, source).expect("framed envelope");
-    let segment = &mut container.rse.segments[0];
-    segment.kind = SegmentKind::PmDc;
-    if let Some(version) = version {
-        segment
-            .registry
-            .as_mut()
-            .expect("registry join fixture")
-            .version_major = version;
-    }
-    let SegmentBulkState::Framed(bulk) = &mut segment.bulk else {
-        panic!("framed bulk fixture");
-    };
-    let RecordFrameState::Framed(table) = &mut bulk.records else {
-        panic!("framed record fixture");
-    };
-    table.records[0].type_id = type_id;
-    table.records[0].payload = View::over_retained(&payload);
-    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("input view");
-    inventory(&ctx, &container.rse)
+    with_first_record(
+        &primary_envelope_fixture(),
+        type_id,
+        payload,
+        policy,
+        |segment| {
+            segment.kind = SegmentKind::PmDc;
+            if let Some(version) = version {
+                set_segment_version(segment, version);
+            }
+        },
+        inventory,
+    )
 }
 
 fn reference(index: u32) -> [u8; 4] {
@@ -200,33 +185,8 @@ fn the_inventory_keeps_a_malformed_or_other_version_box_member_unresolved() {
 
 #[test]
 fn admitted_box_members_report_a_pinned_loss_and_unadmitted_ones_keep_theirs() {
-    let unresolved = HashSet::from([("generated", 0), ("generated", 1), ("generated", 2)]);
-    let admitted = HashSet::from([("generated", 0), ("generated", 1)]);
-    let losses = member_loss_counts(
-        &unresolved,
-        &admitted,
-        [FRAME, GROUP, FRAME]
-            .into_iter()
-            .enumerate()
-            .map(|(ordinal, id)| {
-                (
-                    "generated",
-                    u32::try_from(ordinal).expect("synthetic ordinal"),
-                    id,
-                )
-            }),
-    );
-    let boxed = losses
-        .iter()
-        .find(|loss| loss.code.local_code() == "sketch.box-member-native")
-        .expect("box loss");
-    assert!(boxed.message.contains("Retained 2"));
-    assert!(boxed.message.contains("stores no curve"));
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code.local_code() == "sketch.member-native"
-            && loss.message.contains("Retained 1")));
-    assert_eq!(losses.len(), 2);
+    let losses = generated_member_losses(3, 2, &[FRAME, GROUP, FRAME]);
+    let boxed = assert_family_and_one_other_loss(&losses, "sketch.box-member-native", "Retained 2");
     assert_eq!(member_loss(2).message, boxed.message);
 }
 

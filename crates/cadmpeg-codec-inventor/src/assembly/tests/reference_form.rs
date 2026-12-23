@@ -49,21 +49,7 @@ fn reference_form_placement_continues_at_the_graphics_index() {
 }
 
 fn reference_occurrence_fixture(occurrence_id: u32, reference: u32) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    push_u32(&mut bytes, 6);
-    push_u16(&mut bytes, 31);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 0x0200);
-    push_u32(&mut bytes, 0x8000_0003);
-    push_u32(&mut bytes, 9);
-    push_u32(&mut bytes, u32::MAX);
-    push_u32(&mut bytes, u32::MAX);
-    push_u32(&mut bytes, 0x3000_0002);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 5);
-    push_u32(&mut bytes, 0x3000_0002);
-    push_u32(&mut bytes, 0);
-    push_u32(&mut bytes, 0x8000_004c);
+    let mut bytes = occurrence_prefix(&[]);
     push_u16(&mut bytes, 0x0202);
     push_u32(&mut bytes, occurrence_id);
     push_u32(&mut bytes, reference);

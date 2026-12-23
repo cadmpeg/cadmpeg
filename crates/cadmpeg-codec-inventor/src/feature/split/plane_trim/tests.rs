@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::feature::maps::BodyDecision;
 use crate::feature::operation::{Operation, TrimSide};
+use crate::feature::split::tests::assert_checks_slots_and_types;
+use crate::feature::split::tests::property_by_index;
 use cadmpeg_ir::design::ids::FeatureId;
 
 use crate::{
@@ -9,7 +11,6 @@ use crate::{
         PmDcFeatureReferenceFamily,
     },
     pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList},
-    record_identity::RecordTypeId,
     test_support::split::{
         boolean, plane_trim_fixture, set_kind, set_marker, set_slot, set_version,
     },
@@ -37,11 +38,7 @@ fn read(
 ) -> Result<crate::feature::operation::Operation, split::NativeReason> {
     split::noted(
         source,
-        |index| {
-            properties
-                .iter()
-                .find(|p| p.identity.record_ordinal + 1 == index)
-        },
+        property_by_index(properties),
         |ordinal| (ordinal == PLANE).then(plane_id),
         |_| None,
     )
@@ -105,48 +102,17 @@ fn plane_trim_keeps_the_slot_6_side_in_every_segment_version() {
 
 #[test]
 fn plane_trim_checks_each_slot_type_and_qualifier() {
-    for slot in 0..10 {
-        let (mut source, properties) = plane_trim_fixture(false);
-        let old = source.properties.references()[slot];
-        let replacement = if old.index() == 0 {
-            reference(62)
-        } else {
-            reference(0)
-        };
-        set_slot(&mut source, slot, replacement);
-        assert!(admit(&source, &properties).is_err(), "slot {slot}");
-        let (mut source, properties) = plane_trim_fixture(false);
-        let old = source.properties.references()[slot];
-        set_slot(
-            &mut source,
-            slot,
-            PmDcReference::new(old.index(), !old.qualified()).expect("reference"),
-        );
-        assert!(admit(&source, &properties).is_err(), "qualifier {slot}");
-    }
-    for position in [0, 1, 2, 3, 4, 5, 7] {
-        let (source, mut properties) = plane_trim_fixture(false);
-        properties[position].identity.type_id = RecordTypeId::from_bytes([0; 16]);
-        assert!(admit(&source, &properties).is_err(), "type {position}");
-    }
-    let (mut source, properties) = plane_trim_fixture(false);
-    source.identity.type_id = RecordTypeId::from_bytes([0; 16]);
-    assert!(admit(&source, &properties).is_err());
+    assert_checks_slots_and_types(
+        || plane_trim_fixture(false),
+        |source, properties| admit(source, properties).is_err(),
+        &[0, 1, 2, 3, 4, 5, 7],
+    );
 }
 
 #[test]
 fn plane_trim_refuses_unresolved_planes_controls_and_bodies() {
     let (source, properties) = plane_trim_fixture(false);
-    let unresolved = split::noted(
-        &source,
-        |index| {
-            properties
-                .iter()
-                .find(|p| p.identity.record_ordinal + 1 == index)
-        },
-        |_| None,
-        |_| None,
-    );
+    let unresolved = split::noted(&source, property_by_index(&properties), |_| None, |_| None);
     assert!(unresolved.is_err());
     for kind in [
         boolean(true),

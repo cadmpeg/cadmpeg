@@ -8,36 +8,15 @@ use super::{
     axis, frame, native_losses, point, AXIS_NATIVE_KIND, FRAME_NATIVE_KIND, POINT_NATIVE_KIND,
 };
 use crate::feature::node::{Node, NodeKind};
-use crate::feature::tests::{reference_list, segment, test_header, test_label};
+use crate::feature::tests::{reference_list, segment, test_header, test_label, work_axis};
 use crate::feature::{
     ClassId, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeaturePropertyPayload, WORK_AXIS_TYPE, WORK_POINT_TYPE,
+    PmDcFeaturePropertyPayload, WORK_POINT_TYPE,
 };
 use crate::record_identity::{Located, RecordTypeId};
 
 fn finite(values: [f64; 3]) -> [FiniteReal; 3] {
     values.map(|value| FiniteReal::new(value).expect("finite"))
-}
-
-fn work_axis(ordinal: u32, origin: [f64; 3], span: [f64; 3]) -> PmDcFeatureProperty {
-    Located::new(
-        PmDcFeaturePropertyPayload {
-            save_version_major: 19,
-            header: test_header(),
-            kind: PmDcFeaturePropertyKind::WorkAxis {
-                entity_flags: 0,
-                values: vec![0; 3],
-                references: reference_list(&[]),
-                marker: false,
-                origin: finite(origin),
-                span: finite(span),
-                state: 0,
-            },
-        },
-        RecordTypeId::from_bytes(WORK_AXIS_TYPE),
-        segment(),
-        ordinal,
-    )
 }
 
 fn work_point(ordinal: u32, origin: [f64; 3]) -> PmDcFeatureProperty {

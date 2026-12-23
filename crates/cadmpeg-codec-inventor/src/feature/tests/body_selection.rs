@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{inventory_with_record, references};
+use super::inventory_with_record;
 use crate::feature::{PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
 use crate::pmdc::{PmDcListMetadata, PmDcReference};
+use crate::test_support::reference_list::reference_list_bytes;
 use crate::test_support::test_fixtures::{content_at, parse};
 
 #[test]
@@ -15,7 +16,7 @@ fn body_selector_frames_empty_and_ordered_versioned_lists() {
     ] {
         for selected in [vec![], vec![0x8000_0007], vec![8, 0x8000_0007]] {
             let mut bytes = content_at(9, version, &stamps);
-            bytes.extend(references(&selected));
+            bytes.extend(reference_list_bytes(&selected));
             let property = parse(&bytes, |ctx, view| {
                 super::super::feature_property_parser(super::super::motion::BODY_SELECTION_TYPE)
                     .expect("body selector parser")(ctx, view, version)
@@ -107,7 +108,7 @@ fn body_selector_preserves_nonempty_list_metadata() {
 #[test]
 fn body_selector_type_enters_the_feature_property_inventory() {
     let mut bytes = content_at(9, 16, &[]);
-    bytes.extend(references(&[0x8000_0007]));
+    bytes.extend(reference_list_bytes(&[0x8000_0007]));
     let inventory = inventory_with_record(
         super::super::motion::BODY_SELECTION_TYPE,
         &bytes,

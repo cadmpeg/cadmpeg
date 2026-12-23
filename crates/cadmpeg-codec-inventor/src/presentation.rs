@@ -1159,11 +1159,13 @@ mod tests {
         UnresolvedCause, DEFAULT_STYLE_TYPE, GRAPHICS_FACE_TYPE, GRAPHICS_PRIMARY_COLOR_STYLE_TYPE,
         GRAPHICS_STYLE_COLLECTION_TYPE, RENDERING_STYLE_TYPE,
     };
-    use crate::container::InventorContainer;
     use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
     use crate::record_identity::Located;
-    use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};
+    use crate::rse::SegmentKind;
+    use crate::test_support::test_fixtures::assert_issue_refused_before_push;
     use crate::test_support::test_fixtures::primary_envelope_fixture;
+    use crate::test_support::test_fixtures::with_first_record;
+    use crate::test_support::truncation::assert_displayed_truncations;
     use crate::test_support::truncation::displayed_truncation;
     use cadmpeg_core::decode::{DecodeContext, View};
     use cadmpeg_ir::appearance::Appearance;
@@ -1340,33 +1342,24 @@ mod tests {
         payload: &[u8],
         policy: DecodePolicy,
     ) -> Result<(usize, Vec<crate::record_issue::RecordIssue>), CodecError> {
-        let bytes = primary_envelope_fixture();
-        let payload = payload.to_vec();
-        let arena = DecodeArena::new();
-        let (setup_ctx, source) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-                .expect("envelope view");
-        let mut container = InventorContainer::open(&setup_ctx, source).expect("framed envelope");
-        let segment = &mut container.rse.segments[0];
-        segment.kind = kind;
-        let SegmentBulkState::Framed(bulk) = &mut segment.bulk else {
-            panic!("framed bulk fixture");
-        };
-        let RecordFrameState::Framed(table) = &mut bulk.records else {
-            panic!("framed record fixture");
-        };
-        table.records[0].type_id = type_id;
-        table.records[0].payload = View::over_retained(&payload);
-        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("input view");
-        let result = inventory(&ctx, &container.rse)?;
-        Ok((
-            result.default_styles.len()
-                + result.rendering_styles.len()
-                + result.graphics_faces.len()
-                + result.graphics_style_collections.len()
-                + result.graphics_primary_color_styles.len(),
-            result.issues,
-        ))
+        with_first_record(
+            &primary_envelope_fixture(),
+            type_id,
+            payload,
+            policy,
+            |segment| segment.kind = kind,
+            |ctx, rse| {
+                let result = inventory(ctx, rse)?;
+                Ok((
+                    result.default_styles.len()
+                        + result.rendering_styles.len()
+                        + result.graphics_faces.len()
+                        + result.graphics_style_collections.len()
+                        + result.graphics_primary_color_styles.len(),
+                    result.issues,
+                ))
+            },
+        )
     }
 
     #[test]
@@ -1430,26 +1423,10 @@ mod tests {
 
     #[test]
     fn presentation_parse_issue_refuses_entity_limit_before_push() {
-        let mut policy = DecodePolicy::service();
-        policy.limits.max_entities = 0;
-        assert!(matches!(
-            inventory_with_record(SegmentKind::PmApp, DEFAULT_STYLE_TYPE, &[], policy),
-            Err(CodecError::ResourceLimit(limit))
-                if limit.dimension == ResourceDimension::Entities
-                    && limit.operation == "admit Inventor presentation issue"
-        ));
-        assert_eq!(
-            inventory_with_record(
-                SegmentKind::PmApp,
-                DEFAULT_STYLE_TYPE,
-                &[],
-                DecodePolicy::service()
-            )
-            .expect("build the record inventory")
-            .1
-            .len(),
-            1
-        );
+        assert_issue_refused_before_push("admit Inventor presentation issue", |policy| {
+            inventory_with_record(SegmentKind::PmApp, DEFAULT_STYLE_TYPE, &[], policy)
+                .map(|found| found.1.len())
+        });
     }
 
     #[test]
@@ -1985,6 +1962,17 @@ mod tests {
         }
     }
 
+    /// The bindings of `inventory` for the face `inventor:test:face#1`, which
+    /// has the native key 42.
+    fn project_face(inventory: &super::PresentationInventory<'_>) -> super::PresentationProjection {
+        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
+        let face_keys = std::collections::HashMap::from([(face_id, 42)]);
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        project_bindings(&ctx, inventory, &[], &[], &face_keys).expect("face binding projection")
+    }
+
     #[test]
     fn projects_face_override_through_native_key_and_style_graph() {
         let inventory = face_override_inventory(42, true);
@@ -2043,13 +2031,7 @@ mod tests {
             )
             .expect("paired references");
         });
-        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
-        let face_keys = std::collections::HashMap::from([(face_id, 42)]);
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("projection context");
-        let projection = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
-            .expect("face binding projection");
+        let projection = project_face(&inventory);
         assert_eq!(projection.bindings.len(), 1);
         assert_eq!(projection.additional_style_bindings, 1);
         assert!(projection.unresolved_face_overrides.is_empty());
@@ -2062,13 +2044,7 @@ mod tests {
             collection.style_references =
                 PmDcPairedReferenceList::new(None, Vec::new()).expect("empty style list");
         });
-        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
-        let face_keys = std::collections::HashMap::from([(face_id, 42)]);
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("projection context");
-        let projection = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
-            .expect("empty collection projection");
+        let projection = project_face(&inventory);
         assert!(projection.bindings.is_empty());
         assert!(projection.appearances.is_empty());
         assert_eq!(projection.additional_style_bindings, 0);
@@ -2078,13 +2054,7 @@ mod tests {
     #[test]
     fn unstyled_face_has_no_channel_assumption() {
         let inventory = face_override_inventory(42, false);
-        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
-        let face_keys = std::collections::HashMap::from([(face_id, 42)]);
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("projection context");
-        let projection = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
-            .expect("face binding projection");
+        let projection = project_face(&inventory);
         assert!(projection.bindings.is_empty());
         assert_eq!(projection.additional_style_bindings, 0);
     }
@@ -2096,13 +2066,7 @@ mod tests {
             style.colors[1][0] = cadmpeg_ir::scalar::FiniteBinary32::new(-0.5)
                 .expect("finite synthetic color component");
         });
-        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
-        let face_keys = std::collections::HashMap::from([(face_id, 42)]);
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("projection context");
-        let projection = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
-            .expect("face binding projection");
+        let projection = project_face(&inventory);
         assert!(projection.bindings.is_empty());
         assert_eq!(projection.additional_style_bindings, 0);
         assert_eq!(
@@ -2447,7 +2411,7 @@ mod tests {
     #[test]
     fn truncated_presentation_reads_name_the_field() {
         let empty = &[];
-        for (field, text) in [
+        assert_displayed_truncations([
             (
                 "graphics primary-color state",
                 displayed_truncation(
@@ -2513,12 +2477,7 @@ mod tests {
                     Cursor::new(View::over_retained(empty)).guid("rendering-style guid"),
                 ),
             ),
-        ] {
-            assert_eq!(
-                text,
-                format!("truncated input during {field} at space 0 offset 0")
-            );
-        }
+        ]);
     }
 
     #[test]

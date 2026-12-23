@@ -4,53 +4,68 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 
 use crate::container::InventorContainer;
 use crate::decode::decode_container;
+use crate::decode::Decoded;
 use crate::property_set::{
     Property, PropertySection, PropertySetDescriptor, PropertySetState, PropertySetStream,
     PropertyValue,
 };
 use crate::test_support::test_fixtures::primary_envelope_fixture;
 
-#[test]
-fn parsed_property_records_are_projected() {
+/// Decodes the primary envelope fixture with one parsed property set that
+/// holds one `section`.
+fn decode_with_property_section(
+    path: &str,
+    version: u16,
+    clsid: [u8; 16],
+    section: PropertySection<'_>,
+) -> Decoded {
     let bytes = primary_envelope_fixture();
     let arena = DecodeArena::new();
-    let (setup_ctx, root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("fixture context");
-    let mut container = InventorContainer::open(&setup_ctx, root).expect("fixture container");
+    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+        .expect("fixture context");
+    let mut container = InventorContainer::open(&ctx, root).expect("fixture container");
     container.property_sets.push(PropertySetDescriptor {
         stream: container.rse.segments[0].pair.metadata,
-        path: "test-property-set".into(),
+        path: path.into(),
         state: PropertySetState::Parsed(PropertySetStream {
-            version: 1,
+            version,
             system_identifier: 0,
-            clsid: [1; 16],
-            sections: vec![Some(PropertySection {
-                fmtid: [2; 16],
-                code_page: None,
-                offsets_ordered: true,
-                code_page_assumed: false,
-                dictionary_entries: 0,
-                properties: vec![Property {
-                    id: 2,
-                    name: Some("Name".into()),
-                    value: PropertyValue::String {
-                        type_code: 31,
-                        value: "Value".into(),
-                    },
-                    raw: View::over_retained(b"raw"),
-                }],
-            })],
+            clsid,
+            sections: vec![Some(section)],
         }),
     });
-
-    let decoded = decode_container(
-        &setup_ctx,
+    decode_container(
+        &ctx,
         cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
         root,
         &container,
     )
-    .expect("property projection");
+    .expect("property projection")
+}
+
+#[test]
+fn parsed_property_records_are_projected() {
+    let decoded = decode_with_property_section(
+        "test-property-set",
+        1,
+        [1; 16],
+        PropertySection {
+            fmtid: [2; 16],
+            code_page: None,
+            offsets_ordered: true,
+            code_page_assumed: false,
+            dictionary_entries: 0,
+            properties: vec![Property {
+                id: 2,
+                name: Some("Name".into()),
+                value: PropertyValue::String {
+                    type_code: 31,
+                    value: "Value".into(),
+                },
+                raw: View::over_retained(b"raw"),
+            }],
+        },
+    );
     let namespace = decoded
         .ir
         .native
@@ -81,43 +96,27 @@ fn parsed_property_records_are_projected() {
 
 #[test]
 fn assumed_property_code_page_emits_a_loss() {
-    let bytes = primary_envelope_fixture();
-    let arena = DecodeArena::new();
-    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-        .expect("fixture context");
-    let mut container = InventorContainer::open(&ctx, root).expect("fixture container");
-    container.property_sets.push(PropertySetDescriptor {
-        stream: container.rse.segments[0].pair.metadata,
-        path: "synthetic-property-set".into(),
-        state: PropertySetState::Parsed(PropertySetStream {
-            version: 0,
-            system_identifier: 0,
-            clsid: [0; 16],
-            sections: vec![Some(PropertySection {
-                fmtid: [0; 16],
-                code_page: None,
-                offsets_ordered: true,
-                code_page_assumed: true,
-                dictionary_entries: 0,
-                properties: vec![Property {
-                    id: 7,
-                    name: None,
-                    value: PropertyValue::String {
-                        type_code: 30,
-                        value: "synthetic".into(),
-                    },
-                    raw: View::over_retained(b"synthetic"),
-                }],
-            })],
-        }),
-    });
-    let decoded = decode_container(
-        &ctx,
-        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
-        root,
-        &container,
-    )
-    .expect("property projection");
+    let decoded = decode_with_property_section(
+        "synthetic-property-set",
+        0,
+        [0; 16],
+        PropertySection {
+            fmtid: [0; 16],
+            code_page: None,
+            offsets_ordered: true,
+            code_page_assumed: true,
+            dictionary_entries: 0,
+            properties: vec![Property {
+                id: 7,
+                name: None,
+                value: PropertyValue::String {
+                    type_code: 30,
+                    value: "synthetic".into(),
+                },
+                raw: View::over_retained(b"synthetic"),
+            }],
+        },
+    );
     assert!(decoded
         .body
         .losses

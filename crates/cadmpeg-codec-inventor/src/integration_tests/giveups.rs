@@ -214,6 +214,28 @@ fn assert_part_loss<'a>(
     loss
 }
 
+/// Asserts one `part` charge for `detail` when `bytes` is decoded at each depth
+/// and when it is inspected.
+#[track_caller]
+fn assert_part_loss_at_each_depth(bytes: &[u8], part: &str, detail: &str, cause: Cause) {
+    for depth in [DecodeDepth::Design, DecodeDepth::Container] {
+        let options = DecodeOptions {
+            demand: depth.into(),
+            ..DecodeOptions::default()
+        };
+        let decoded = InventorCodec
+            .decode(&mut std::io::Cursor::new(bytes), &options)
+            .expect("a refused part leaves the document readable");
+        assert_part_loss(&decoded.report().losses, part, detail, cause);
+    }
+    assert_part_loss(
+        &inspect_losses(bytes, &InspectOptions::default()),
+        part,
+        detail,
+        cause,
+    );
+}
+
 fn oversized_property_set(physical_tail: usize) -> Vec<u8> {
     const SECTOR: usize = 512;
     const STREAM_LEN: u32 = 2 * 1024 * 1024 + 8;
@@ -276,27 +298,7 @@ fn physical_extent_precedes_the_named_property_set_cap() {
         (4, Cause::Unreadable, "shorter than declared"),
     ] {
         let bytes = oversized_property_set(tail);
-        for depth in [DecodeDepth::Design, DecodeDepth::Container] {
-            let options = DecodeOptions {
-                demand: depth.into(),
-                ..DecodeOptions::default()
-            };
-            let decoded = InventorCodec
-                .decode(&mut std::io::Cursor::new(&bytes), &options)
-                .expect("a refused property set leaves the document readable");
-            assert_part_loss(
-                &decoded.report().losses,
-                "part property-set ",
-                detail,
-                cause,
-            );
-        }
-        assert_part_loss(
-            &inspect_losses(&bytes, &InspectOptions::default()),
-            "part property-set ",
-            detail,
-            cause,
-        );
+        assert_part_loss_at_each_depth(&bytes, "part property-set ", detail, cause);
     }
 }
 
@@ -745,27 +747,7 @@ fn a_foreign_database_grammar_refusal_is_visible_at_each_depth_and_inspect() {
     let bytes =
         crate::test_support::test_fixtures::primary_envelope_fixture_with_unframed_foreign_database(
         );
-    for depth in [DecodeDepth::Design, DecodeDepth::Container] {
-        let options = DecodeOptions {
-            demand: depth.into(),
-            ..DecodeOptions::default()
-        };
-        let decoded = InventorCodec
-            .decode(&mut std::io::Cursor::new(&bytes), &options)
-            .expect("the remaining parts keep the document readable");
-        assert_part_loss(
-            &decoded.report().losses,
-            "part rse-database ",
-            "schema 12",
-            Cause::Undecoded,
-        );
-    }
-    assert_part_loss(
-        &inspect_losses(&bytes, &InspectOptions::default()),
-        "part rse-database ",
-        "schema 12",
-        Cause::Undecoded,
-    );
+    assert_part_loss_at_each_depth(&bytes, "part rse-database ", "schema 12", Cause::Undecoded);
 }
 
 #[test]

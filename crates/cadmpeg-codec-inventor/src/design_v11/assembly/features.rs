@@ -348,40 +348,11 @@ fn feature(joined: &Joined, participants: Vec<OccurrenceId>) -> Result<Feature, 
 mod tests {
     use super::*;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
-    use cadmpeg_ir::ids::ProductDefinitionId;
-    use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
-    use cadmpeg_ir::transform::Transform;
 
     use crate::record_identity::{RecordIdentity, RecordTypeId};
 
-    /// The root assembly with two placed occurrences of one embedded part.
     fn assembly_ir() -> CadIr {
-        let mut ir = crate::test_support::root_part_ir();
-        crate::test_support::hold_native_record(
-            &mut ir,
-            "inventor:pmdc:assembly-feature-item#t-13",
-        );
-        ir.model.product_definitions[0].kind = Some(ProductDefinitionKind::Assembly);
-        let prototype =
-            ProductDefinitionId::mint("inventor:product:definition#part").expect("prototype");
-        ir.model
-            .product_definitions
-            .push(ProductDefinition::new(prototype.clone(), Storage::Embedded));
-        for id in [1u32, 2] {
-            let occurrence = OccurrenceId::compose(
-                &cadmpeg_ir::identity_namespace!("inventor", "assembly", "instance"),
-                id,
-            );
-            ir.model.product_definitions[0]
-                .occurrences
-                .push(occurrence.clone());
-            ir.model.occurrences.push(Occurrence::new(
-                occurrence,
-                prototype.clone(),
-                Some(Transform::identity()),
-            ));
-        }
-        ir
+        crate::test_support::assembly_ir("inventor:pmdc:assembly-feature-item#t-13")
     }
 
     /// A joined item of `kind` on the numeric occurrence ids `participants`.
@@ -489,51 +460,45 @@ mod tests {
         assert!(design_errors(&ir).is_empty());
     }
 
-    #[test]
-    fn a_rejected_item_keeps_its_native_record() {
+    /// Asserts that the projection of `joins` adds no feature and reports one
+    /// native record.
+    #[track_caller]
+    fn assert_keeps_a_native_record(joins: &FeatureJoins) -> FeatureCounts {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
         let mut ir = assembly_ir();
-        let joins = FeatureJoins {
+        let mut losses = Vec::new();
+        let counts = project(&ctx, &mut ir, joins, &mut losses).expect("projection");
+        assert_eq!(counts.projected, 0);
+        assert!(ir.design.features.is_empty());
+        assert_eq!(losses.len(), 1);
+        assert!(losses[0]
+            .code
+            .to_string()
+            .contains("assembly.feature-native"));
+        counts
+    }
+
+    #[test]
+    fn a_rejected_item_keeps_its_native_record() {
+        assert_keeps_a_native_record(&FeatureJoins {
             joined: Vec::new(),
             rejected: vec![(
                 joined_item(FeatureKind::Hole, vec![1]).identity,
                 Rejection::Node,
             )],
             items: 1,
-        };
-        let mut losses = Vec::new();
-        let counts = project(&ctx, &mut ir, &joins, &mut losses).expect("projection");
-        assert_eq!(counts.projected, 0);
-        assert!(ir.design.features.is_empty());
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("assembly.feature-native"));
+        });
     }
 
     #[test]
     fn an_item_on_an_untransferred_occurrence_keeps_its_native_record() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut ir = assembly_ir();
-        let joins = FeatureJoins {
+        let counts = assert_keeps_a_native_record(&FeatureJoins {
             joined: vec![joined_item(FeatureKind::Extrusion, vec![1, 99])],
             rejected: Vec::new(),
             items: 1,
-        };
-        let mut losses = Vec::new();
-        let counts = project(&ctx, &mut ir, &joins, &mut losses).expect("projection");
-        assert_eq!(counts.projected, 0);
+        });
         assert_eq!(counts.extrusions, 0);
-        assert!(ir.design.features.is_empty());
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0]
-            .code
-            .to_string()
-            .contains("assembly.feature-native"));
     }
 }

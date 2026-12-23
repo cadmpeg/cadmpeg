@@ -2,11 +2,11 @@
 //! Planar curve members of a sketch.
 
 use super::closed_square_inventory;
-use crate::pmdc::{PmDcReference, PmDcReferenceList};
+use super::text_member::list_member;
 use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::member_curve::tests::{curve_fixture, record, reference_fixture, Auxiliary};
 use crate::sketch::{project, SketchProjection as Projected};
-use crate::sketch::{PmDcSketchEntity, SketchInventory, SKETCH_TYPE};
+use crate::sketch::{PmDcSketchEntity, SketchInventory};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 fn member_entity(ordinal: u32, bytes: &[u8]) -> PmDcSketchEntity {
@@ -22,18 +22,7 @@ fn member_entity(ordinal: u32, bytes: &[u8]) -> PmDcSketchEntity {
 /// holds the member's bytes, present as an entity record.
 fn square_with_member(member: Option<Vec<u8>>) -> SketchInventory {
     let (mut inventory, _) = closed_square_inventory();
-    let sketch = &inventory.sketches[0];
-    let (marker, metadata, mut references) = sketch.entities.clone().into_parts();
-    references.push(PmDcReference::new(12, false).expect("test reference index fits 31 bits"));
-    let mut payload = (**sketch).clone();
-    payload.entities =
-        PmDcReferenceList::new(marker, metadata, references).expect("extended entity list");
-    inventory.sketches[0] = Located::new(
-        payload,
-        RecordTypeId::from_bytes(SKETCH_TYPE),
-        cadmpeg_ir::identity_key!("segment"),
-        2,
-    );
+    list_member(&mut inventory, 11);
     if let Some(bytes) = member {
         inventory.entities.push(member_entity(11, &bytes));
     }

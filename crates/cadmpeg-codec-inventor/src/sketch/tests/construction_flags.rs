@@ -52,6 +52,46 @@ fn is_point(kind: &PmDcSketchEntityKind) -> bool {
     matches!(kind, PmDcSketchEntityKind::Point { .. })
 }
 
+fn construction_count(projected: &Projected) -> usize {
+    projected
+        .reads
+        .entities
+        .iter()
+        .filter(|entity| entity.construction)
+        .count()
+}
+
+/// The construction entities, unresolved construction flags, and first-sketch
+/// profiles of a projection.
+#[derive(Debug, PartialEq)]
+struct FlagState {
+    construction: usize,
+    unresolved: usize,
+    profiles: usize,
+}
+
+/// One construction entity, which leaves the sketch without a closed profile.
+const CONSTRUCTION: FlagState = FlagState {
+    construction: 1,
+    unresolved: 0,
+    profiles: 0,
+};
+
+/// No construction entity, and the sketch closes its profile.
+const IN_PROFILE: FlagState = FlagState {
+    construction: 0,
+    unresolved: 0,
+    profiles: 1,
+};
+
+fn flag_state(projected: &Projected) -> FlagState {
+    FlagState {
+        construction: construction_count(projected),
+        unresolved: projected.unresolved_construction,
+        profiles: projected.reads.sketches[0].profiles.len(),
+    }
+}
+
 #[test]
 fn the_line_construction_bit_marks_a_line_as_construction_geometry() {
     // Each construction bit marks the line on its own.
@@ -65,40 +105,18 @@ fn the_line_construction_bit_marks_a_line_as_construction_geometry() {
         0x20_0000 | 0x200 | 0x8000,
     ] {
         let projected = project_with_flags(closed_square_inventory().0, is_line, flags);
-        let marked = projected
-            .reads
-            .entities
-            .iter()
-            .filter(|entity| entity.construction)
-            .count();
-        assert_eq!(marked, 1, "flags {flags:#x}");
-        assert_eq!(projected.unresolved_construction, 0, "flags {flags:#x}");
         // The three remaining sides do not close a loop.
-        assert!(projected.reads.sketches[0].profiles.is_empty());
+        assert_eq!(flag_state(&projected), CONSTRUCTION, "flags {flags:#x}");
     }
     // The same line without a construction bit bounds the square profile.
     let projected = project_with_flags(closed_square_inventory().0, is_line, 0x40);
-    assert!(projected
-        .reads
-        .entities
-        .iter()
-        .all(|entity| !entity.construction));
-    assert_eq!(projected.unresolved_construction, 0);
-    assert_eq!(projected.reads.sketches[0].profiles.len(), 1);
+    assert_eq!(flag_state(&projected), IN_PROFILE);
 }
 
 #[test]
 fn a_construction_line_with_an_unresolved_bit_keeps_the_unresolved_count() {
     let projected = project_with_flags(closed_square_inventory().0, is_line, 0x20_0000 | 0x20);
-    assert_eq!(
-        projected
-            .reads
-            .entities
-            .iter()
-            .filter(|e| e.construction)
-            .count(),
-        1
-    );
+    assert_eq!(construction_count(&projected), 1);
     assert_eq!(projected.unresolved_construction, 1);
 }
 
@@ -115,34 +133,20 @@ fn profile_wire_flag_bits_leave_a_line_in_the_profile_table() {
         0x8040,
     ] {
         let projected = project_with_flags(closed_square_inventory().0, is_line, flags);
-        assert!(projected
-            .reads
-            .entities
-            .iter()
-            .all(|entity| !entity.construction));
-        assert_eq!(projected.unresolved_construction, 0, "flags {flags:#x}");
-        assert_eq!(
-            projected.reads.sketches[0].profiles.len(),
-            1,
-            "flags {flags:#x}"
-        );
+        assert_eq!(flag_state(&projected), IN_PROFILE, "flags {flags:#x}");
     }
 }
 
 #[test]
 fn unresolved_flag_bits_keep_a_line_out_of_the_profile_table() {
+    let unresolved = FlagState {
+        construction: 0,
+        unresolved: 1,
+        profiles: 0,
+    };
     for flags in [0x20, 0x100_0000, 0x200 | 0x20] {
         let projected = project_with_flags(closed_square_inventory().0, is_line, flags);
-        assert!(projected
-            .reads
-            .entities
-            .iter()
-            .all(|entity| !entity.construction));
-        assert_eq!(projected.unresolved_construction, 1, "flags {flags:#x}");
-        assert!(
-            projected.reads.sketches[0].profiles.is_empty(),
-            "flags {flags:#x}"
-        );
+        assert_eq!(flag_state(&projected), unresolved, "flags {flags:#x}");
     }
 }
 
@@ -150,21 +154,7 @@ fn unresolved_flag_bits_keep_a_line_out_of_the_profile_table() {
 fn the_line_circle_construction_bit_marks_a_line_as_construction_geometry() {
     for flags in [0x800, 0x800 | 0x40, 0x800 | 0x40000, 0x800 | 0x100] {
         let projected = project_with_flags(closed_square_inventory().0, is_line, flags);
-        assert_eq!(
-            projected
-                .reads
-                .entities
-                .iter()
-                .filter(|entity| entity.construction)
-                .count(),
-            1,
-            "flags {flags:#x}"
-        );
-        assert_eq!(projected.unresolved_construction, 0, "flags {flags:#x}");
-        assert!(
-            projected.reads.sketches[0].profiles.is_empty(),
-            "flags {flags:#x}"
-        );
+        assert_eq!(flag_state(&projected), CONSTRUCTION, "flags {flags:#x}");
     }
 }
 
@@ -172,21 +162,7 @@ fn the_line_circle_construction_bit_marks_a_line_as_construction_geometry() {
 fn the_line_circle_construction_bit_marks_a_circular_arc_as_construction() {
     for flags in [0x800, 0x800 | 0x40] {
         let projected = project_with_flags(half_disc_inventory(), is_circle, flags);
-        assert_eq!(
-            projected
-                .reads
-                .entities
-                .iter()
-                .filter(|entity| entity.construction)
-                .count(),
-            1,
-            "flags {flags:#x}"
-        );
-        assert_eq!(projected.unresolved_construction, 0, "flags {flags:#x}");
-        assert!(
-            projected.reads.sketches[0].profiles.is_empty(),
-            "flags {flags:#x}"
-        );
+        assert_eq!(flag_state(&projected), CONSTRUCTION, "flags {flags:#x}");
     }
 }
 
@@ -194,17 +170,7 @@ fn the_line_circle_construction_bit_marks_a_circular_arc_as_construction() {
 fn the_used_region_bit_keeps_a_line_in_the_profile_table() {
     for flags in [0x800_0000, 0x800_0000 | 0x40000, 0x800_0000 | 0x40] {
         let projected = project_with_flags(closed_square_inventory().0, is_line, flags);
-        assert!(projected
-            .reads
-            .entities
-            .iter()
-            .all(|entity| !entity.construction));
-        assert_eq!(projected.unresolved_construction, 0, "flags {flags:#x}");
-        assert_eq!(
-            projected.reads.sketches[0].profiles.len(),
-            1,
-            "flags {flags:#x}"
-        );
+        assert_eq!(flag_state(&projected), IN_PROFILE, "flags {flags:#x}");
     }
 }
 
@@ -212,17 +178,7 @@ fn the_used_region_bit_keeps_a_line_in_the_profile_table() {
 fn the_used_region_bit_keeps_a_circular_arc_in_the_profile_table() {
     for flags in [0x800_0000, 0x800_0000 | 0x40000] {
         let projected = project_with_flags(half_disc_inventory(), is_circle, flags);
-        assert!(projected
-            .reads
-            .entities
-            .iter()
-            .all(|entity| !entity.construction));
-        assert_eq!(projected.unresolved_construction, 0, "flags {flags:#x}");
-        assert_eq!(
-            projected.reads.sketches[0].profiles.len(),
-            1,
-            "flags {flags:#x}"
-        );
+        assert_eq!(flag_state(&projected), IN_PROFILE, "flags {flags:#x}");
     }
 }
 
@@ -236,51 +192,26 @@ fn the_line_only_flag_bits_stay_unresolved_on_a_circular_arc() {
         (0x20_0000, false),
     ] {
         let projected = project_with_flags(half_disc_inventory(), is_circle, flags);
-        assert!(projected
-            .reads
-            .entities
-            .iter()
-            .all(|entity| !entity.construction));
-        assert_eq!(
-            projected.unresolved_construction,
-            usize::from(!resolved),
-            "flags {flags:#x}"
-        );
-        assert_eq!(
-            projected.reads.sketches[0].profiles.len(),
-            usize::from(resolved),
-            "flags {flags:#x}"
-        );
+        let expected = FlagState {
+            construction: 0,
+            unresolved: usize::from(!resolved),
+            profiles: usize::from(resolved),
+        };
+        assert_eq!(flag_state(&projected), expected, "flags {flags:#x}");
     }
 }
 
 #[test]
 fn the_construction_bit_on_a_point_does_not_mark_construction() {
     let projected = project_with_flags(closed_square_inventory().0, is_point, 0x20_0000);
-    assert!(projected
-        .reads
-        .entities
-        .iter()
-        .all(|entity| !entity.construction));
-    assert_eq!(projected.unresolved_construction, 0);
-    assert_eq!(projected.reads.sketches[0].profiles.len(), 1);
+    assert_eq!(flag_state(&projected), IN_PROFILE);
 }
 
 #[test]
 fn the_construction_bit_marks_a_circular_arc_as_construction_geometry() {
-    let projected = project_with_flags(half_disc_inventory(), is_circle, 0x8_0000);
-    assert_eq!(
-        projected
-            .reads
-            .entities
-            .iter()
-            .filter(|entity| entity.construction)
-            .count(),
-        1
-    );
-    assert_eq!(projected.unresolved_construction, 0);
     // The remaining line does not close a loop.
-    assert!(projected.reads.sketches[0].profiles.is_empty());
+    let projected = project_with_flags(half_disc_inventory(), is_circle, 0x8_0000);
+    assert_eq!(flag_state(&projected), CONSTRUCTION);
 }
 
 /// A unit full circle about the origin with its center point: the circle
@@ -327,38 +258,14 @@ fn a_full_circle_with_the_construction_and_profile_wire_bits_is_construction() {
     // `0x40` is also set. The circle projects as construction geometry and
     // bounds no profile.
     let projected = project_with_flags(full_circle_inventory(), is_circle, 0x8_0000 | 0x40);
-    assert_eq!(projected.unresolved_construction, 0);
-    assert_eq!(
-        projected
-            .reads
-            .entities
-            .iter()
-            .filter(|entity| entity.construction)
-            .count(),
-        1
-    );
-    assert!(projected.reads.sketches[0].profiles.is_empty());
+    assert_eq!(flag_state(&projected), CONSTRUCTION);
 }
 
 #[test]
 fn a_full_circle_with_profile_bits_beside_the_construction_bit_stays_construction() {
     for flags in [0x8_0000 | 0x40 | 0x200, 0x8_0000 | 0x40 | 0x100] {
         let projected = project_with_flags(full_circle_inventory(), is_circle, flags);
-        assert_eq!(projected.unresolved_construction, 0, "flags {flags:#x}");
-        assert_eq!(
-            projected
-                .reads
-                .entities
-                .iter()
-                .filter(|entity| entity.construction)
-                .count(),
-            1,
-            "flags {flags:#x}"
-        );
-        assert!(
-            projected.reads.sketches[0].profiles.is_empty(),
-            "flags {flags:#x}"
-        );
+        assert_eq!(flag_state(&projected), CONSTRUCTION, "flags {flags:#x}");
     }
 }
 
@@ -367,45 +274,19 @@ fn a_full_circle_with_the_copy_construction_bit_is_resolved_construction() {
     // Bit `0x800` marks the full circle as construction geometry together
     // with bits `0x80000` and `0x40`.
     let projected = project_with_flags(full_circle_inventory(), is_circle, 0x8_0000 | 0x40 | 0x800);
-    assert_eq!(
-        projected
-            .reads
-            .entities
-            .iter()
-            .filter(|entity| entity.construction)
-            .count(),
-        1
-    );
-    assert_eq!(projected.unresolved_construction, 0);
-    assert!(projected.reads.sketches[0].profiles.is_empty());
+    assert_eq!(flag_state(&projected), CONSTRUCTION);
 }
 
 #[test]
 fn the_profile_wire_bit_alone_keeps_a_full_circle_in_the_profile_table() {
     let projected = project_with_flags(full_circle_inventory(), is_circle, 0x40);
-    assert!(projected
-        .reads
-        .entities
-        .iter()
-        .all(|entity| !entity.construction));
-    assert_eq!(projected.unresolved_construction, 0);
-    assert_eq!(projected.reads.sketches[0].profiles.len(), 1);
+    assert_eq!(flag_state(&projected), IN_PROFILE);
 }
 
 #[test]
 fn the_construction_bit_alone_on_a_full_circle_is_resolved_construction() {
     let projected = project_with_flags(full_circle_inventory(), is_circle, 0x8_0000);
-    assert_eq!(
-        projected
-            .reads
-            .entities
-            .iter()
-            .filter(|entity| entity.construction)
-            .count(),
-        1
-    );
-    assert_eq!(projected.unresolved_construction, 0);
-    assert!(projected.reads.sketches[0].profiles.is_empty());
+    assert_eq!(flag_state(&projected), CONSTRUCTION);
 }
 
 #[test]
@@ -413,15 +294,5 @@ fn the_contradictory_bits_on_an_arc_leave_it_resolved_construction() {
     // The unresolved pair is a full circle; an arc with both bits is an
     // ordinary construction curve.
     let projected = project_with_flags(half_disc_inventory(), is_circle, 0x8_0000 | 0x40);
-    assert_eq!(
-        projected
-            .reads
-            .entities
-            .iter()
-            .filter(|entity| entity.construction)
-            .count(),
-        1
-    );
-    assert_eq!(projected.unresolved_construction, 0);
-    assert!(projected.reads.sketches[0].profiles.is_empty());
+    assert_eq!(flag_state(&projected), CONSTRUCTION);
 }

@@ -8,11 +8,8 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use super::*;
 use crate::feature::body_selection::WrapperLink;
-use crate::feature::tests::{reference, test_feature, test_header};
-use crate::feature::{
-    PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcKernelEntityLinkPayload,
-    KERNEL_ENTITY_LINK_TYPE, SURFACE_BODY_TYPE,
-};
+use crate::feature::tests::{body_entity_link, test_feature, test_header};
+use crate::feature::{PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, SURFACE_BODY_TYPE};
 use crate::pmdc::PmDcReference;
 use crate::record_identity::{Located, RecordTypeId};
 
@@ -583,24 +580,6 @@ fn a_stated_result_key_records_the_sole_body_at_the_oldest_state() {
     assert_eq!(bound.result_key, Some(9));
 }
 
-fn link(ordinal: u32, entity_id: u32) -> PmDcKernelEntityLink {
-    Located::new(
-        PmDcKernelEntityLinkPayload {
-            save_version_major: 18,
-            header_value: 0,
-            header_id: 77,
-            selection_source: 0,
-            state: 0,
-            body: reference(1),
-            entity_id,
-            entity_type: 42,
-        },
-        RecordTypeId::from_bytes(KERNEL_ENTITY_LINK_TYPE),
-        token(),
-        ordinal,
-    )
-}
-
 fn token() -> cadmpeg_ir::ids::IdentityKey {
     cadmpeg_ir::identity_key!("fixture")
 }
@@ -689,7 +668,10 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
     let plain = source(4, 6, &[]);
     let untagged = source(5, 77, &[]);
     let wrappers = [10, 11, 12, 13].map(wrapper_property);
-    let links = [link(20, 9), link(21, 7)];
+    let links = [
+        body_entity_link(token(), 20, 9),
+        body_entity_link(token(), 21, 7),
+    ];
     let model = [
         node(&split, "Split"),
         node(&base, "Base"),
@@ -799,7 +781,7 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
 fn a_split_with_a_local_target_binds_through_its_wrapper_link() {
     let split = source(1, 5, &[]);
     let wrappers = [wrapper_property(10)];
-    let links = [link(20, 9)];
+    let links = [body_entity_link(token(), 20, 9)];
     let model = [node(&split, "Split")];
     let joins = [wrapper_link(&wrappers[0], &links[0])];
     let split_id = split.id();
@@ -869,14 +851,14 @@ fn the_join_records_a_stated_result_key_that_is_the_sole_body() {
     };
     // The wrapper joins to key 7, which state 1 holds: source 5 first appears
     // in state 1.
-    let kernel_link = link(20, 7);
+    let kernel_link = body_entity_link(token(), 20, 7);
     let joins = [wrapper_link(wrapper, &kernel_link)];
     let records = join_with(std::slice::from_ref(&kernel_link), &joins);
     assert_eq!(records[0].binding, Binding::Bound);
     assert_eq!(records[0].result_key, Some(7));
     // A wrapper that joins to key 9, which no body record of state 1 has,
     // states nothing.
-    let far_link = link(21, 9);
+    let far_link = body_entity_link(token(), 21, 9);
     let far_joins = [wrapper_link(wrapper, &far_link)];
     let records = join_with(std::slice::from_ref(&far_link), &far_joins);
     assert_eq!(records[0].binding, Binding::Bound);
@@ -1044,7 +1026,7 @@ fn losses_count_unbound_split_and_base_features_and_unread_chains() {
 fn result_wrapper_link_supplies_a_non_base_feature_body_key() {
     let feature = source(1, 6, &[]);
     let wrappers = [wrapper_property(10)];
-    let links = [link(20, 7)];
+    let links = [body_entity_link(token(), 20, 7)];
     let joins = [wrapper_link(&wrappers[0], &links[0])];
     let model = [node(&feature, "Extrude")];
     let operations = BTreeMap::from([(feature.id(), extrude_record())]);
