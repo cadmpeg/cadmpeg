@@ -242,6 +242,19 @@ fn a_recorded_container_without_a_table_is_assumed_to_stand_at_its_captured_pose
 }
 
 #[test]
+fn a_container_that_stands_away_from_its_record_gives_the_frame_of_the_table() {
+    let mut outer = container(None);
+    outer.placed = TURNED;
+    let (placed, frames) = projected(
+        &[outer, link(10, STORED, Some(product(&[TURNED, MOVED])))],
+        true,
+    );
+    assert_rows(placed[0], TURNED);
+    assert_rows(placed[1], MOVED);
+    assert_eq!(frames, 0);
+}
+
+#[test]
 fn a_move_after_the_captured_position_carries_every_contained_level() {
     // The occurrence between the container and the last one has a table or none.
     for table in [None, Some(product(&[TURNED, STORED]))] {
