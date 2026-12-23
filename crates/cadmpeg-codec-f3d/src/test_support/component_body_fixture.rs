@@ -126,6 +126,8 @@ pub(crate) struct BodyConsumer<'a> {
     /// The browser nodes of the consumed-body run of the scope; `None` writes
     /// no body runs.
     pub(crate) consumed_run: Option<&'a [u32]>,
+    /// A timeline lists the scope.
+    pub(crate) listed: bool,
 }
 
 impl<'a> BodyConsumer<'a> {
@@ -143,6 +145,7 @@ impl<'a> BodyConsumer<'a> {
             extrude_operation: None,
             others: &[],
             consumed_run: None,
+            listed: false,
         }
     }
 
@@ -404,6 +407,15 @@ pub(crate) fn history_only_pairs_with_consumer(
         bulk.extend_from_slice(&9_u32.to_le_bytes());
         if let Some(owner) = consumer.selection_owner {
             local(&mut bulk, u64::from(owner));
+        }
+        if consumer.listed {
+            super::timeline_fixture::append_timeline(
+                &mut bulk,
+                &mut records,
+                types.len(),
+                u64::from(SCOPE),
+            );
+            types.push(super::timeline_fixture::TIMELINE_TYPE);
         }
     }
     let meta = super::streams_fixture::design_metastream_with_records(&types, &records);

@@ -157,8 +157,9 @@ struct ConsumedNode {
     /// Design entity suffix of the body.
     entity: u64,
     node: Option<DesignCombineBodyNode>,
-    /// Whether the consumed-node run of the scope omits the node, and the
-    /// scope consumes the body because no timeline item is known to.
+    /// Whether a timeline lists the scope, its consumed-node run omits the
+    /// node, and it consumes the body because no other timeline item is known
+    /// to.
     assumed: bool,
 }
 
@@ -334,9 +335,10 @@ fn consumed_nodes(
             })
         })
         .map(|omitted| ConsumedNode {
-            assumed: !consumed
-                .iter()
-                .any(|other| other.entity == omitted.entity && other.scope == omitted.scope),
+            assumed: timeline.contains(&omitted.scope)
+                && !consumed
+                    .iter()
+                    .any(|other| other.entity == omitted.entity && other.scope == omitted.scope),
             ..*omitted
         })
         .collect();

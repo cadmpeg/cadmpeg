@@ -2960,7 +2960,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 ### DR-4445A. Item that ends a hidden body that every read consumed run omits
 
-**Question.** Which timeline item ends a hidden body that a `Combine` or a join `Extrude` selects, when the consumed run of that scope omits the body and no other timeline item is known to consume it?
+**Question.** Which timeline item ends a hidden body that a listed `Combine` or join `Extrude` selects, when the consumed run of that scope omits the body and no other timeline item is known to consume it?
 
 **Known.** `f3d.md` §3.1 "The paired untyped Body-container membership" gives the consumed runs of the `Extrude` and `Combine` scopes and the conditions that put the body outside the current model. A consumed run omits a body that its scope keeps. A `Loft`, `Revolve`, `BoxPrimitive`, or `DeleteFace` scope can store a consumed run, and the decoder does not read it.
 
@@ -2968,7 +2968,7 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Conflict.** The hidden flag and the Body containers put the body outside the current model, and the consumed run of the scope that selects it omits the body.
 
-**Note.** The decoder ends the body at the first scope in timeline order that selects it and whose run omits it, and reports `design.consumed-body-end-assumed`.
+**Note.** The decoder ends the body at the first listed scope in timeline order that selects it and whose run omits it, and reports `design.consumed-body-end-assumed`.
 
 ### DR-242. Thread face continuation through later topology rewrites
 

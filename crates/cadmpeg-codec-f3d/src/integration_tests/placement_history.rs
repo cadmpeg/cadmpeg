@@ -699,18 +699,21 @@ fn a_body_that_the_consumed_run_omits_reports_its_assumed_end() {
         history_only_pairs_with_consumer, BodyConsumer, HistoryOnlyContainer as Container,
         BODY_CONSUMER_NODE, BODY_CONSUMER_SCOPE,
     };
-    for (container, run, bodies, assumed) in [
-        (Container::Lists(&[]), Some(&[][..]), 0, true),
+    for (container, run, listed, bodies, assumed) in [
+        (Container::Lists(&[]), Some(&[][..]), true, 0, true),
+        // No timeline lists the scope, so it ends the body at no item.
+        (Container::Lists(&[]), Some(&[][..]), false, 0, false),
         // The run names the body, or does not read.
         (
             Container::Lists(&[]),
             Some(&[BODY_CONSUMER_NODE][..]),
+            true,
             0,
             false,
         ),
-        (Container::Lists(&[]), None, 0, false),
+        (Container::Lists(&[]), None, true, 0, false),
         // A body in the current model ends at no item.
-        (Container::Lists(&[350]), Some(&[][..]), 1, false),
+        (Container::Lists(&[350]), Some(&[][..]), true, 1, false),
     ] {
         let (bulk, meta) = history_only_pairs_with_consumer(
             "BREP.module.smbh",
@@ -719,6 +722,7 @@ fn a_body_that_the_consumed_run_omits_reports_its_assumed_end() {
             true,
             Some(BodyConsumer {
                 consumed_run: run,
+                listed,
                 ..BodyConsumer::of(COMBINE_TYPE_GUID)
             }),
         );
@@ -739,7 +743,11 @@ fn a_body_that_the_consumed_run_omits_reports_its_assumed_end() {
             .filter(|loss| loss.code == F3dLossCode::ConsumedBodyEndAssumed.kind())
             .map(|loss| loss.message.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(messages.len(), usize::from(assumed), "{run:?} {messages:?}");
+        assert_eq!(
+            messages.len(),
+            usize::from(assumed),
+            "{run:?} {listed} {messages:?}"
+        );
         for message in messages {
             assert!(message.contains("Design body 350 "), "{message}");
             assert!(

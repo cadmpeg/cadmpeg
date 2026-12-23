@@ -266,6 +266,9 @@ fn append_items(bytes: &mut Vec<u8>, meta: &mut MetaStream, items: &[Item]) {
 /// A timeline that lists the scope 41.
 const TIMELINE: Item = (FEATURE_TIMELINE_TYPE_GUID, 70, 41);
 
+/// A timeline that lists the scope 40.
+const LISTS_40: Item = (FEATURE_TIMELINE_TYPE_GUID, 69, 40);
+
 /// The consumed bodies, and the scope and body of each assumed consumption.
 type Consumption = (HashMap<u64, BTreeSet<u64>>, BTreeSet<(u64, u64)>);
 
@@ -287,31 +290,35 @@ fn a_combine_leaves_the_body_that_its_run_omits_to_the_scope_that_consumes_it() 
     const NAMES_41: &[u8] = &[0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 41, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     // The Combine, record 40, selects its target, node 31, and its tool,
     // node 30. Its consumed run names the tool alone.
-    let consumed = |prologue: &'static [u8], later: Option<(&str, &[Item])>, run_reads: bool| {
-        let runs = Runs {
-            prologue,
-            created: &[],
-            consumed: &[30],
-            typed: false,
+    let consumed =
+        |prologue: &'static [u8], later: Option<(&str, &[Item])>, run_reads: bool, listed: bool| {
+            let runs = Runs {
+                prologue,
+                created: &[],
+                consumed: &[30],
+                typed: false,
+            };
+            let (mut bytes, mut meta) = extrude_source(1, &runs, true);
+            meta.types[1] = design_type(COMBINE_TYPE_GUID, None, 1, "Fusion", vec![40]);
+            if !run_reads {
+                let scope = usize::try_from(meta.records[2].bulk_offset).unwrap();
+                let count_at = scope + 11 + prologue.len() + size_of::<u32>();
+                assert_eq!(View::u32_le_at(&bytes, count_at), Some(1));
+                bytes[count_at] = 2;
+            }
+            let mut selections = vec![(17, 30, 40), (16, 31, 40)];
+            if later.is_some() {
+                selections.push((15, 31, 41));
+            }
+            select(&mut bytes, &mut meta, &selections);
+            if let Some((scope, items)) = later {
+                append_later(&mut bytes, &mut meta, scope, items);
+            }
+            if listed {
+                append_items(&mut bytes, &mut meta, &[LISTS_40]);
+            }
+            consumption(&bytes, &meta)
         };
-        let (mut bytes, mut meta) = extrude_source(1, &runs, true);
-        meta.types[1] = design_type(COMBINE_TYPE_GUID, None, 1, "Fusion", vec![40]);
-        if !run_reads {
-            let scope = usize::try_from(meta.records[2].bulk_offset).unwrap();
-            let count_at = scope + 11 + prologue.len() + size_of::<u32>();
-            assert_eq!(View::u32_le_at(&bytes, count_at), Some(1));
-            bytes[count_at] = 2;
-        }
-        let mut selections = vec![(17, 30, 40), (16, 31, 40)];
-        if later.is_some() {
-            selections.push((15, 31, 41));
-        }
-        select(&mut bytes, &mut meta, &selections);
-        if let Some((scope, items)) = later {
-            append_later(&mut bytes, &mut meta, scope, items);
-        }
-        consumption(&bytes, &meta)
-    };
     let expected = |target: &[u64], assumed: bool| -> Consumption {
         (
             HashMap::from([
@@ -346,27 +353,34 @@ fn a_combine_leaves_the_body_that_its_run_omits_to_the_scope_that_consumes_it() 
             &[40, 41][..],
         ),
     ] {
-        assert_eq!(
-            consumed(PROLOGUE, Some((scope, items)), true),
-            expected(consumers, consumers.contains(&40)),
-            "{scope} {items:?}"
-        );
-        let mut unread: BTreeSet<_> = consumers.iter().copied().collect();
-        unread.insert(40);
-        assert_eq!(
-            consumed(PROLOGUE, Some((scope, items)), false),
-            (
-                HashMap::from([(50, BTreeSet::from([40])), (51, unread)]),
-                BTreeSet::new()
-            ),
-            "{scope} {items:?}"
-        );
+        for listed in [false, true] {
+            assert_eq!(
+                consumed(PROLOGUE, Some((scope, items)), true, listed),
+                expected(consumers, listed && consumers.contains(&40)),
+                "{scope} {items:?} {listed}"
+            );
+            let mut unread: BTreeSet<_> = consumers.iter().copied().collect();
+            unread.insert(40);
+            assert_eq!(
+                consumed(PROLOGUE, Some((scope, items)), false, listed),
+                (
+                    HashMap::from([(50, BTreeSet::from([40])), (51, unread)]),
+                    BTreeSet::new()
+                ),
+                "{scope} {items:?}"
+            );
+        }
     }
     // No other scope consumes the target.
-    assert_eq!(consumed(PROLOGUE, None, true), expected(&[40], true));
+    for listed in [false, true] {
+        assert_eq!(
+            consumed(PROLOGUE, None, true, listed),
+            expected(&[40], listed)
+        );
+    }
     // The RemoveBody scope is a part of the Combine that names it.
     assert_eq!(
-        consumed(NAMES_41, Some((REMOVE_BODY_TYPE_GUID, &[][..])), true),
+        consumed(NAMES_41, Some((REMOVE_BODY_TYPE_GUID, &[][..])), true, true),
         expected(&[40, 41], false)
     );
 }
@@ -487,7 +501,7 @@ fn a_join_consumes_a_participant_that_its_run_omits_where_no_other_scope_does() 
         typed: false,
     };
     // The join names the hidden node 30 and the node 31.
-    let consumed = |target_hidden: bool, later: Option<(&str, &[Item])>| {
+    let consumed = |target_hidden: bool, later: Option<(&str, &[Item])>, listed: bool| {
         let (mut bytes, mut meta) = extrude_source(8, &NO_BODY, target_hidden);
         let mut selections = vec![(17, 30, 40), (16, 31, 40)];
         if later.is_some() {
@@ -497,6 +511,9 @@ fn a_join_consumes_a_participant_that_its_run_omits_where_no_other_scope_does() 
         if let Some((scope, items)) = later {
             append_later(&mut bytes, &mut meta, scope, items);
         }
+        if listed {
+            append_items(&mut bytes, &mut meta, &[LISTS_40]);
+        }
         consumption(&bytes, &meta)
     };
     let by = |scopes: &[u64], assumed: &[u64]| -> Consumption {
@@ -505,8 +522,12 @@ fn a_join_consumes_a_participant_that_its_run_omits_where_no_other_scope_does() 
             assumed.iter().map(|scope| (*scope, 50)).collect(),
         )
     };
-    assert_eq!(consumed(false, None), by(&[40], &[40]));
-    assert_eq!(consumed(true, None), (HashMap::new(), BTreeSet::new()));
+    assert_eq!(consumed(false, None, false), by(&[40], &[]));
+    assert_eq!(consumed(false, None, true), by(&[40], &[40]));
+    assert_eq!(
+        consumed(true, None, true),
+        (HashMap::new(), BTreeSet::new())
+    );
     for (scope, items, consumers) in [
         (COMBINE_TYPE_GUID, &[TIMELINE][..], &[41][..]),
         (COMBINE_TYPE_GUID, &[][..], &[40, 41][..]),
@@ -515,7 +536,7 @@ fn a_join_consumes_a_participant_that_its_run_omits_where_no_other_scope_does() 
     ] {
         let assumed = &[40][..usize::from(consumers.contains(&40))];
         assert_eq!(
-            consumed(false, Some((scope, items))),
+            consumed(false, Some((scope, items)), true),
             by(consumers, assumed),
             "{scope} {items:?}"
         );
@@ -533,7 +554,9 @@ fn a_join_consumes_a_participant_that_its_run_omits_where_no_other_scope_does() 
     append_scope(&mut bytes, 41, &NO_BODY);
     meta.types
         .push(design_type(COMBINE_TYPE_GUID, None, 1, "Fusion", vec![41]));
-    assert_eq!(consumption(&bytes, &meta), by(&[40, 41], &[40, 41]));
+    assert_eq!(consumption(&bytes, &meta), by(&[40, 41], &[]));
+    append_items(&mut bytes, &mut meta, &[LISTS_40]);
+    assert_eq!(consumption(&bytes, &meta), by(&[40, 41], &[40]));
     append_items(&mut bytes, &mut meta, &[TIMELINE]);
     assert_eq!(consumption(&bytes, &meta), by(&[41], &[41]));
 }
