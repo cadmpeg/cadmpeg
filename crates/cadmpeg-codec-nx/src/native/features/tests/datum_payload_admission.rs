@@ -4,6 +4,8 @@ use crate::native::features::datum_plane_header::feature_datum_plane_headers;
 use crate::native::features::feature_datum_csys_constructions;
 use crate::native::features::feature_datum_csys_payloads;
 use crate::native::features::feature_datum_plane_payloads;
+use crate::native::features::feature_input_blocks;
+use crate::native::features::OperationStores;
 use crate::test_support::test_prt::composed_history_container;
 
 #[derive(Clone, Copy)]
@@ -15,9 +17,10 @@ enum DatumPayloadRoute {
 fn assert_datum_payload_admits(route: DatumPayloadRoute) {
     let container = composed_history_container();
     let (constructions, headers) = crate::test_support::with_decode_context(|ctx| {
+        let inputs = feature_input_blocks(&container)?;
         Ok::<_, cadmpeg_core::CodecError>((
-            feature_datum_csys_constructions(&container)?,
-            feature_datum_plane_headers(ctx, &container)?,
+            feature_datum_csys_constructions(&container, &OperationStores::new(&inputs))?,
+            feature_datum_plane_headers(ctx, &container, &OperationStores::new(&inputs))?,
         ))
     })
     .expect("datum construction inputs");

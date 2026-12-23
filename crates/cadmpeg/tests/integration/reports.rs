@@ -8,7 +8,9 @@ use cadmpeg_ir::examples::unit_cube;
 use predicates::prelude::predicate;
 use tempfile::tempdir;
 
-use crate::binary_support::{assert_refused, cadmpeg, read_json};
+#[cfg(feature = "step")]
+use crate::binary_support::assert_refused;
+use crate::binary_support::{cadmpeg, read_json};
 #[cfg(feature = "creo")]
 use crate::support::geometryless_creo;
 #[cfg(feature = "rhino")]

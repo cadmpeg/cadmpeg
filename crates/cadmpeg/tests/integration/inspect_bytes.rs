@@ -17,6 +17,7 @@ use cadmpeg_test_support::compound::compound_fixture;
 use crate::binary_support::{
     assert_refused, cadmpeg, forced_overwrite, success_json, success_stdout,
 };
+#[cfg(feature = "fcstd")]
 use crate::support::minimal_fcstd;
 
 /// Writes `bytes` to `name` inside `dir` and returns the path.

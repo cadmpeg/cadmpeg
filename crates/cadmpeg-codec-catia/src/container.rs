@@ -2178,10 +2178,7 @@ pub(crate) fn scan_bytes<'a>(
 
     let a9_records = match outer_preamble_range(&data) {
         Some(range) => {
-            crate::families::zero_entity::records::zero_entity_record_inventory_in_range(
-                &data, range,
-            )
-            .len()
+            crate::families::zero_entity::records::zero_entity_records_in_range(&data, range).len()
         }
         None => 0,
     };

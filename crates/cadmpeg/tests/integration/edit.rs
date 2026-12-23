@@ -30,7 +30,9 @@ use predicates::prelude::{predicate, PredicateBooleanExt};
 use tempfile::tempdir;
 
 use crate::binary_support::{cadmpeg, report_on_stdout, run_in};
-use crate::support::{cube_fixture, fixture};
+#[cfg(feature = "step")]
+use crate::support::cube_fixture;
+use crate::support::fixture;
 
 fn identity<T>(text: &str) -> T
 where

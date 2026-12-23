@@ -33,6 +33,7 @@ mod unknown_key_sweep;
 mod unreadable_shapes;
 mod visibility;
 mod visibility_paths;
+mod zero_area_void;
 
 use super::FcstdCodec;
 use crate::test_support::test_archive::{

@@ -4,6 +4,7 @@
 //! Expected values are closed-form expressions of the fixture geometry
 //! (`tests/fixtures/measure/README.md`).
 
+#[cfg(feature = "step")]
 use cadmpeg_core::serde_erase::json;
 #[cfg(feature = "step")]
 use std::fs;
@@ -17,7 +18,9 @@ use predicates::prelude::predicate;
 use serde_json::Value;
 use tempfile::tempdir;
 
-use crate::binary_support::{cadmpeg, read_json, success_json, success_stdout};
+#[cfg(feature = "step")]
+use crate::binary_support::read_json;
+use crate::binary_support::{cadmpeg, success_json, success_stdout};
 
 /// Allowance of a measured value against its expression beyond the value's
 /// numeric error, per unit of the comparison scale: the expected magnitude,

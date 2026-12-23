@@ -461,12 +461,8 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
                                 super::transforms::SketchLocusRole::Entity.copy_locus(identity),
                             ));
                         }
-                        let Some(locus) = marker_point_locus(
-                            ctx,
-                            &link.entity_ref,
-                            markers_by_id,
-                            loci_by_marker,
-                        )?
+                        let Some(locus) =
+                            marker_point_locus(&link.entity_ref, markers_by_id, loci_by_marker)
                         else {
                             return Ok(None);
                         };
@@ -539,7 +535,7 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
                         )
                     }) {
                         if let Some(loci) =
-                            relation_operand_loci(ctx, marker, markers_by_id, loci_by_marker)?
+                            relation_operand_loci(marker, markers_by_id, loci_by_marker)
                         {
                             if let Ok([first, second]) = <[SketchLocus; 2]>::try_from(loci) {
                                 return Ok(Some(SketchConstraintDefinitionInput::SameCoordinate {
@@ -651,18 +647,16 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
                 }
                 single.definition(marker_resolved_or_none!(entities.into_iter().next()))
             } else if let Some((same_coordinate, profile_axis)) = axes {
-                let loci = match relation_operand_loci(ctx, marker, markers_by_id, loci_by_marker)?
-                {
+                let loci = match relation_operand_loci(marker, markers_by_id, loci_by_marker) {
                     Some(loci) => Some(loci),
                     None => unique_axis_aligned_linked_loci(
-                        ctx,
                         marker,
                         sketch,
                         sketch_entities,
                         markers_by_id,
                         loci_by_marker,
                         profile_axis,
-                    )?,
+                    ),
                 };
                 let Some(loci) = loci else {
                     return Ok(Some(native()?));
@@ -896,8 +890,7 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
             binary.definition(first, second)
         }
         MarkerRelationGroup::Coincidence => {
-            let Some(loci) = relation_operand_loci(ctx, marker, markers_by_id, loci_by_marker)?
-            else {
+            let Some(loci) = relation_operand_loci(marker, markers_by_id, loci_by_marker) else {
                 return Ok(Some(native()?));
             };
             if loci.len() < 2 {
@@ -913,8 +906,7 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
             SketchConstraintDefinitionInput::CoincidentLoci { loci }
         }
         MarkerRelationGroup::AxisPoints => {
-            let Some(loci) = relation_operand_loci(ctx, marker, markers_by_id, loci_by_marker)?
-            else {
+            let Some(loci) = relation_operand_loci(marker, markers_by_id, loci_by_marker) else {
                 return Ok(Some(native()?));
             };
             let Ok([first, second]) = <[SketchLocus; 2]>::try_from(loci) else {
@@ -937,8 +929,7 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
             if sketch_entities.is_empty() {
                 return Ok(Some(native()?));
             }
-            let Some(loci) = relation_operand_loci(ctx, marker, markers_by_id, loci_by_marker)?
-            else {
+            let Some(loci) = relation_operand_loci(marker, markers_by_id, loci_by_marker) else {
                 return Ok(Some(native()?));
             };
             let mut point = None;
@@ -996,8 +987,7 @@ pub(super) fn typed_marker_relation_definition_in_sketch(
             if sketch_entities.is_empty() {
                 return Ok(Some(native()?));
             }
-            let Some(loci) = relation_operand_loci(ctx, marker, markers_by_id, loci_by_marker)?
-            else {
+            let Some(loci) = relation_operand_loci(marker, markers_by_id, loci_by_marker) else {
                 return Ok(Some(native()?));
             };
             let mut axis = None;
@@ -1426,14 +1416,13 @@ fn tangent_geometry(first: &SketchEntity, second: &SketchEntity) -> bool {
 }
 
 pub(super) fn unique_axis_aligned_linked_loci(
-    ctx: &DecodeContext<'_>,
     marker: &SketchInputEntity,
     sketch: &SketchId,
     sketch_entities: &[SketchEntity],
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
     loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
     axis: ProfileAxis,
-) -> Result<Option<Vec<SketchLocus>>, CodecError> {
+) -> Option<Vec<SketchLocus>> {
     let mut links = [None, None];
     let mut count = 0;
     for link in marker.links() {
@@ -1441,24 +1430,22 @@ pub(super) fn unique_axis_aligned_linked_loci(
             continue;
         }
         if count == links.len() {
-            return Ok(None);
+            return None;
         }
         links[count] = Some(link);
         count += 1;
     }
     let [Some(first_link), Some(second_link)] = links else {
-        return Ok(None);
+        return None;
     };
-    let first = marker_point_locus(ctx, &first_link.entity_ref, markers_by_id, loci_by_marker)?;
-    let second = marker_point_locus(ctx, &second_link.entity_ref, markers_by_id, loci_by_marker)?;
+    let first = marker_point_locus(&first_link.entity_ref, markers_by_id, loci_by_marker);
+    let second = marker_point_locus(&second_link.entity_ref, markers_by_id, loci_by_marker);
     let (known, known_is_first) = match (first, second) {
         (Some(known), None) => (known, true),
         (None, Some(known)) => (known, false),
-        _ => return Ok(None),
+        _ => return None,
     };
-    let Some(known_point) = profile_locus_point(&known, sketch_entities) else {
-        return Ok(None);
-    };
+    let known_point = profile_locus_point(&known, sketch_entities)?;
     let mut selected: Option<SketchLocus> = None;
     for (candidate_point, candidate) in canonical_profile_loci(sketch, sketch_entities) {
         let aligned = if axis == ProfileAxis::U {
@@ -1473,18 +1460,16 @@ pub(super) fn unique_axis_aligned_linked_loci(
             .as_ref()
             .is_some_and(|selected| selected != &candidate)
         {
-            return Ok(None);
+            return None;
         }
         selected = Some(candidate);
     }
-    let Some(candidate) = selected else {
-        return Ok(None);
-    };
-    Ok(Some(if known_is_first {
+    let candidate = selected?;
+    Some(if known_is_first {
         vec![known, candidate]
     } else {
         vec![candidate, known]
-    }))
+    })
 }
 
 struct AxisRelationPointCollection<'a> {
@@ -1588,14 +1573,13 @@ fn collect_axis_relation_point_loci<'a>(
         match linked.kind() {
             SketchInputKind::Point | SketchInputKind::ConstrainedPoint => {
                 append_axis_relation_point_locus(
-                    ctx,
                     linked.id(),
                     sketch,
                     sketch_entities,
                     markers_by_id,
                     loci_by_marker,
                     collection,
-                )?;
+                );
             }
             SketchInputKind::Relation(_) => {
                 collect_axis_relation_point_loci(
@@ -1616,14 +1600,13 @@ fn collect_axis_relation_point_loci<'a>(
                 SketchInputKind::Point | SketchInputKind::ConstrainedPoint
             ) {
                 append_axis_relation_point_locus(
-                    ctx,
                     owner.id(),
                     sketch,
                     sketch_entities,
                     markers_by_id,
                     loci_by_marker,
                     collection,
-                )?;
+                );
             }
         }
     }
@@ -1631,17 +1614,16 @@ fn collect_axis_relation_point_loci<'a>(
 }
 
 fn append_axis_relation_point_locus(
-    ctx: &DecodeContext<'_>,
     marker_id: &str,
     sketch: &SketchId,
     sketch_entities: &[SketchEntity],
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
     loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
     collection: &mut AxisRelationPointCollection<'_>,
-) -> Result<(), CodecError> {
-    if let Some(locus) = marker_point_locus(ctx, marker_id, markers_by_id, loci_by_marker)? {
+) {
+    if let Some(locus) = marker_point_locus(marker_id, markers_by_id, loci_by_marker) {
         collection.append(locus);
-        return Ok(());
+        return;
     }
     let mut selected = None;
     for entity in sketch_entities {
@@ -1655,7 +1637,7 @@ fn append_axis_relation_point_locus(
             continue;
         }
         if selected.is_some() {
-            return Ok(());
+            return;
         }
         selected = Some(entity.id());
     }
@@ -1663,7 +1645,6 @@ fn append_axis_relation_point_locus(
         let locus = super::transforms::SketchLocusRole::Entity.copy_locus(identity);
         collection.append(locus);
     }
-    Ok(())
 }
 
 pub(super) fn relation_owner_markers<'a>(

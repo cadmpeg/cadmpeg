@@ -5,7 +5,12 @@ use cadmpeg_core::serde_erase::json;
 use std::fs;
 
 use cadmpeg_ir::examples::unit_cube;
-use predicates::prelude::{predicate, PredicateBooleanExt};
+use predicates::prelude::predicate;
+#[cfg(any(
+    feature = "rhino",
+    all(feature = "step", any(feature = "iges", feature = "creo"))
+))]
+use predicates::prelude::PredicateBooleanExt;
 use tempfile::tempdir;
 
 use crate::binary_support::{assert_refused, cadmpeg, read_json};

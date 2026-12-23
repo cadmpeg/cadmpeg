@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 mod sheet_metal;
+mod variable_fillet;
 
 use crate::feature::node::{Node, NodeKind, Nodes};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
@@ -307,16 +308,15 @@ fn revolve_keeps_axis_angles_and_output() {
 }
 #[test]
 fn fillet_keeps_every_set_and_radius() {
+    let set = |selection, radius| operands::FilletSet {
+        stations: Vec::new(),
+        edges: edges(selection),
+        radius: positive(radius),
+    };
     let FeatureOperation::Fillet(value) = admit(&operation::Operation::Fillet {
         sets: vec![
-            operands::FilletSet {
-                edges: edges(SELECTION),
-                radius: positive(2.0),
-            },
-            operands::FilletSet {
-                edges: edges("inventor:pmdc:selection#second"),
-                radius: positive(3.0),
-            },
+            set(SELECTION, 2.0),
+            set("inventor:pmdc:selection#second", 3.0),
         ],
     }) else {
         panic!("fillet");
@@ -438,6 +438,7 @@ fn unequal_two_distance_chamfer_names_its_support_face() {
             first: positive(2.0),
             second: positive(4.0),
             support: operands::InputFace {
+                sample: None,
                 id: cadmpeg_ir::ids::HistoricalFaceId::mint("inventor:input-face#synthetic-9")
                     .expect("id"),
                 selector: 9,

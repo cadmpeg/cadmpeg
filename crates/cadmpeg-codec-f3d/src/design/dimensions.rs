@@ -31,11 +31,13 @@ use crate::records::{
 };
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, RadialMeasure};
 use cadmpeg_ir::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 /// Kind stem of an angular dimension.
 const ANGULAR_DIMENSION_KIND: &str = "Angular Dimension";
@@ -129,7 +131,6 @@ const EPS_DIMENSIONS_PARALLEL_LINE_OFFSET_E12: f64 = 1.0e-12;
 const EPS_DIMENSIONS_PARALLEL_LINE_OFFSET_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_REFLECTED_GEOMETRY_MATCHES_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_SKETCH_POINTS_CLOSE_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_PLANAR_POINT_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_SKETCH_NORMAL_SIGN_E9: f64 = 1.0e-9;
 
 const PRESENTATION_MIN_LINE_LENGTH: f64 = 1.0e-12;
@@ -228,33 +229,94 @@ pub(crate) fn container_only_dimension_companions<'a>(
 /// constraints. Solved linear measurements use the source kernel's absolute
 /// resolution. Two-locus dimensions have neutral semantics; aggregate and
 /// role-dependent forms remain explicit native constraints.
-/// Also returns the identities of the typed-reference frames whose relation
-/// differs from the kept relation of their parameter.
+/// Also returns the typed-reference frames whose relation is not the companion
+/// relation of their parameter.
 pub(crate) fn project_dimension_constraints(
     inputs: &DimensionConstraintInputs<'_>,
     presentation_frames: &[crate::records::dimensions::DesignDimensionPresentationFrame],
     spatial_sketches: &[crate::design::sketches::SpatialSketch],
     linear_tolerance: f64,
-) -> (Vec<crate::design::sketches::SketchConstraint>, Vec<String>) {
-    let (constraints, kept) =
-        project_read_dimension_constraints(inputs, presentation_frames, linear_tolerance);
+) -> (
+    Vec<crate::design::sketches::SketchConstraint>,
+    TypedFrameConflicts,
+) {
+    let spatial = planar_ids_of_spatial_sketches(inputs.placements, spatial_sketches);
+    let (constraints, conflicts) =
+        project_read_dimension_constraints(inputs, presentation_frames, &spatial, linear_tolerance);
     (
         retain_planar_dimension_constraints(inputs.placements, spatial_sketches, constraints),
-        kept,
+        conflicts,
     )
 }
 
+/// The typed-reference dimension frames whose relation is not the companion
+/// relation of their parameter, by identity.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct TypedFrameConflicts {
+    /// The companion relation is kept.
+    pub(crate) kept: Vec<String>,
+    /// The relation of the frame replaces the companion relation.
+    pub(crate) replaced: Vec<ReplacedMeasures>,
+}
+
+/// The repeated measures that the relation of a typed-reference frame replaces.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ReplacedMeasures {
+    /// The identity of the frame.
+    pub(crate) frame: String,
+    /// The repeated measures of the parameter of the frame.
+    pub(crate) measures: Rc<[RepeatedMeasure]>,
+}
+
+/// A constraint that a search of the solved sketch for the length of its
+/// parameter fills with several members.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct RepeatedMeasure {
+    /// The identity of the constraint.
+    pub(crate) constraint: String,
+    /// The members of the constraint.
+    pub(crate) members: MeasuredMembers,
+}
+
+/// The number of members of a repeated measure, by what measures the value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MeasuredMembers {
+    /// The length of each line.
+    Lines(usize),
+    /// The distance of each pair.
+    Pairs(usize),
+    /// The distance of the two parallel carriers that hold the lines.
+    CarrierLines(usize),
+}
+
+impl std::fmt::Display for MeasuredMembers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Lines(count) => write!(f, "{count} lines that are each as long as the value"),
+            Self::Pairs(count) => write!(f, "{count} pairs that each measure the value"),
+            Self::CarrierLines(count) => {
+                write!(
+                    f,
+                    "{count} lines on two parallel carriers that are the value apart"
+                )
+            }
+        }
+    }
+}
+
 /// Project the dimension constraints of `inputs`. The plain frames project as
-/// in a document whose typed-reference frames are not read. A typed frame then
-/// adds its constraint only for a parameter that has no constraint there or
-/// only native constraints, which its constraint replaces. Also returns the
-/// typed frames whose constraint differs from every kept constraint of its
-/// parameter.
+/// in a document whose typed-reference frames are not read. The constraints of
+/// the typed frames are then merged ([`merge_typed_frame_constraints`]).
+/// `spatial` holds the planar identities of the spatial sketches.
 fn project_read_dimension_constraints(
     inputs: &DimensionConstraintInputs<'_>,
     presentation_frames: &[crate::records::dimensions::DesignDimensionPresentationFrame],
+    spatial: &HashSet<SketchId>,
     linear_tolerance: f64,
-) -> (Vec<crate::design::sketches::SketchConstraint>, Vec<String>) {
+) -> (
+    Vec<crate::design::sketches::SketchConstraint>,
+    TypedFrameConflicts,
+) {
     let typed = inputs
         .annotation_frames
         .iter()
@@ -264,7 +326,7 @@ fn project_read_dimension_constraints(
     if typed.is_empty() {
         return (
             project_all_dimension_constraints(inputs, presentation_frames, linear_tolerance),
-            Vec::new(),
+            TypedFrameConflicts::default(),
         );
     }
     let plain_frames = inputs
@@ -282,28 +344,138 @@ fn project_read_dimension_constraints(
         linear_tolerance,
     );
     let read = project_all_dimension_constraints(inputs, presentation_frames, linear_tolerance);
-    merge_typed_frame_constraints(constraints, read, &typed)
+    let searched = inputs
+        .annotation_frames
+        .iter()
+        .filter(|frame| {
+            frame
+                .operands()
+                .iter()
+                .filter(|operand| operand.geometry_record_index.is_some())
+                .count()
+                < 2
+        })
+        .map(|frame| frame.id.as_str())
+        .collect::<HashSet<_>>();
+    let mut geometry_owners = HashMap::new();
+    for point in inputs.points {
+        geometry_owners.insert(
+            (native_stream(&point.id), point.record_index),
+            point.owner_reference,
+        );
+    }
+    for curve in inputs.curves {
+        geometry_owners.insert(
+            (native_stream(&curve.id), curve.record_index),
+            curve.owner_reference,
+        );
+    }
+    let foreign = inputs
+        .annotation_frames
+        .iter()
+        .filter(|frame| {
+            frame
+                .operands()
+                .iter()
+                .filter_map(|operand| operand.geometry_record_index)
+                .filter_map(|index| geometry_owners.get(&(native_stream(&frame.id), index.get())))
+                .any(|owner| *owner != Some(frame.owner_reference))
+        })
+        .map(|frame| frame.id.as_str())
+        .collect::<HashSet<_>>();
+    merge_typed_frame_constraints(
+        constraints,
+        read,
+        &TypedFrames {
+            ids: typed,
+            searched,
+            foreign,
+        },
+        spatial,
+    )
 }
 
-/// Add to `constraints` the constraint of each typed-reference frame of `typed`
-/// in `read` whose parameters have no constraint in `constraints` other than
-/// native ones, which it replaces. Typed constraints that share an identity
-/// and differ are not added. A kept constraint with no driving state takes
-/// the driving state that `read` gives its parameter. Also returns the typed
-/// frames whose constraint differs from every kept constraint of its
-/// parameter.
+/// The typed-reference frames of a merge, by identity.
+#[derive(Default)]
+struct TypedFrames<'a> {
+    ids: HashSet<&'a str>,
+    /// The frames that name one member at most.
+    searched: HashSet<&'a str>,
+    /// The frames that name a member that their container does not own.
+    foreign: HashSet<&'a str>,
+}
+
+/// The members of a repeated measure ([`RepeatedMeasure`]). `None` for another
+/// definition.
+fn repeated_measure_members(
+    definition: &crate::design::sketches::SketchConstraintDefinition,
+) -> Option<MeasuredMembers> {
+    use crate::design::sketches::SketchConstraintDefinition as Definition;
+
+    match definition {
+        Definition::RepeatedLength { entities, .. } => Some(MeasuredMembers::Lines(entities.len())),
+        Definition::RepeatedDistance { measurements, .. } => {
+            Some(MeasuredMembers::Pairs(measurements.len()))
+        }
+        Definition::ParallelLineSetDistance { first, second, .. } => {
+            Some(MeasuredMembers::CarrierLines(first.len() + second.len()))
+        }
+        _ => None,
+    }
+}
+
+/// Add to `constraints` the constraint of each frame of `typed` in `read` whose
+/// parameters have no constraint in `constraints` other than native ones and
+/// repeated measures, which it replaces. These constraints replace no repeated
+/// measure by themselves: an offset of a frame of `searched`, which names one
+/// curve and not the other, a constraint in another sketch than the repeated
+/// measure or in a sketch of `spatial`, and a constraint of a frame of
+/// `foreign`. Typed constraints that share an identity and differ, these
+/// included, are not added. A kept constraint with no driving state takes the
+/// driving state that `read` gives its parameter. Also returns the typed frames
+/// whose constraint differs from every kept constraint of its parameter, and
+/// those whose constraint replaces a repeated measure.
 fn merge_typed_frame_constraints(
     mut constraints: Vec<crate::design::sketches::SketchConstraint>,
     read: Vec<crate::design::sketches::SketchConstraint>,
-    typed: &HashSet<&str>,
-) -> (Vec<crate::design::sketches::SketchConstraint>, Vec<String>) {
-    use crate::design::sketches::SketchConstraintDefinition as Definition;
+    typed: &TypedFrames<'_>,
+    spatial: &HashSet<SketchId>,
+) -> (
+    Vec<crate::design::sketches::SketchConstraint>,
+    TypedFrameConflicts,
+) {
+    use crate::design::sketches::{SketchConstraint, SketchConstraintDefinition as Definition};
 
+    let yields = |constraint: &SketchConstraint| {
+        matches!(constraint.definition, Definition::Native { .. })
+            || repeated_measure_members(&constraint.definition).is_some()
+    };
+    let mut repeated = HashMap::<_, Vec<_>>::new();
+    let mut repeated_sketches = HashMap::<_, HashSet<_>>::new();
+    for constraint in &constraints {
+        let Some(members) = repeated_measure_members(&constraint.definition) else {
+            continue;
+        };
+        for parameter in constraint_parameters(&constraint.definition) {
+            repeated_sketches
+                .entry(parameter.clone())
+                .or_default()
+                .insert(constraint.sketch.clone());
+            repeated
+                .entry(parameter.clone())
+                .or_default()
+                .push(RepeatedMeasure {
+                    constraint: constraint.id.as_str().to_owned(),
+                    members,
+                });
+        }
+    }
+    let repeated = repeated
+        .into_iter()
+        .map(|(parameter, measures)| (parameter, Rc::<[RepeatedMeasure]>::from(measures)))
+        .collect::<HashMap<_, _>>();
     let mut related = HashMap::<_, Vec<_>>::new();
-    for constraint in constraints
-        .iter()
-        .filter(|constraint| !matches!(constraint.definition, Definition::Native { .. }))
-    {
+    for constraint in constraints.iter().filter(|constraint| !yields(constraint)) {
         for parameter in constraint_parameters(&constraint.definition) {
             related
                 .entry(parameter.clone())
@@ -325,7 +497,7 @@ fn merge_typed_frame_constraints(
         let Some(frame) = constraint
             .native_ref
             .as_deref()
-            .filter(|native_ref| typed.contains(native_ref))
+            .filter(|native_ref| typed.ids.contains(native_ref))
         else {
             continue;
         };
@@ -345,6 +517,37 @@ fn merge_typed_frame_constraints(
             kept.insert(frame.to_owned());
         }
     }
+    let measures = |constraint: &SketchConstraint| {
+        constraint_parameters(&constraint.definition)
+            .find_map(|parameter| repeated.get(parameter))
+            .cloned()
+    };
+    let is_of = |constraint: &SketchConstraint, frames: &HashSet<&str>| {
+        constraint
+            .native_ref
+            .as_deref()
+            .is_some_and(|frame| frames.contains(frame))
+    };
+    let is_searched_offset = |constraint: &SketchConstraint| {
+        matches!(constraint.definition, Definition::Offset { .. })
+            && is_of(constraint, &typed.searched)
+    };
+    let replaces = |constraint: &SketchConstraint| {
+        let mut sketches = constraint_parameters(&constraint.definition)
+            .filter_map(|parameter| repeated_sketches.get(parameter))
+            .flatten()
+            .peekable();
+        sketches.peek().is_none()
+            || !is_searched_offset(constraint)
+                && !is_of(constraint, &typed.foreign)
+                && !spatial.contains(&constraint.sketch)
+                && sketches.all(|sketch| *sketch == constraint.sketch)
+    };
+    let replacing = added
+        .iter()
+        .filter(|constraint| replaces(constraint))
+        .map(|constraint| constraint.id.clone())
+        .collect::<HashSet<_>>();
     let mut definitions = HashMap::<_, Vec<_>>::new();
     for constraint in &added {
         definitions
@@ -352,22 +555,33 @@ fn merge_typed_frame_constraints(
             .or_default()
             .push(constraint.definition.clone());
     }
+    let mut replaced = BTreeMap::new();
     let mut seen = HashSet::new();
     added.retain(|constraint| {
-        definitions.get(&constraint.id).is_some_and(|all| {
+        let agrees = definitions.get(&constraint.id).is_some_and(|all| {
             all.iter()
                 .all(|definition| *definition == constraint.definition)
-        }) && seen.insert(constraint.id.clone())
+        });
+        let holds = agrees && replacing.contains(&constraint.id);
+        if let (Some(measures), Some(frame)) = (measures(constraint), constraint.native_ref.clone())
+        {
+            if holds {
+                replaced.insert(frame, measures);
+            } else {
+                kept.insert(frame);
+            }
+        }
+        holds && replaces(constraint) && seen.insert(constraint.id.clone())
     });
-    let replaced = added
+    let stated = added
         .iter()
         .flat_map(|constraint| constraint_parameters(&constraint.definition))
         .cloned()
         .collect::<HashSet<_>>();
     constraints.retain(|constraint| {
-        !matches!(constraint.definition, Definition::Native { .. })
+        !yields(constraint)
             || constraint_parameters(&constraint.definition)
-                .all(|parameter| !replaced.contains(parameter))
+                .all(|parameter| !stated.contains(parameter))
     });
     for constraint in constraints
         .iter_mut()
@@ -377,20 +591,40 @@ fn merge_typed_frame_constraints(
             .find_map(|parameter| driving.get(parameter).copied());
     }
     constraints.extend(added);
-    (constraints, kept.into_iter().collect())
+    (
+        constraints,
+        TypedFrameConflicts {
+            kept: kept.into_iter().collect(),
+            replaced: replaced
+                .into_iter()
+                .map(|(frame, measures)| ReplacedMeasures { frame, measures })
+                .collect(),
+        },
+    )
 }
 
 fn retain_planar_dimension_constraints(
     placements: &[DesignSketchPlacement],
     spatial_sketches: &[crate::design::sketches::SpatialSketch],
-    constraints: Vec<crate::design::sketches::SketchConstraint>,
+    mut constraints: Vec<crate::design::sketches::SketchConstraint>,
 ) -> Vec<crate::design::sketches::SketchConstraint> {
+    let spatial = planar_ids_of_spatial_sketches(placements, spatial_sketches);
+    constraints.retain(|constraint| !spatial.contains(&constraint.sketch));
+    constraints
+}
+
+/// The planar identities of the placements that give a sketch of
+/// `spatial_sketches`.
+fn planar_ids_of_spatial_sketches(
+    placements: &[DesignSketchPlacement],
+    spatial_sketches: &[crate::design::sketches::SpatialSketch],
+) -> HashSet<SketchId> {
     let mut spatial_sketch_ids = HashSet::new();
     for sketch in spatial_sketches {
         spatial_sketch_ids.insert(&sketch.id);
     }
     if spatial_sketch_ids.is_empty() {
-        return constraints;
+        return HashSet::new();
     }
     let mut spatial_by_planar = HashMap::new();
     for placement in placements {
@@ -401,9 +635,9 @@ fn retain_planar_dimension_constraints(
                     .contains(&crate::record_ids::neutral_spatial_sketch_id(placement))
             });
     }
-    constraints
+    spatial_by_planar
         .into_iter()
-        .filter(|constraint| spatial_by_planar.get(&constraint.sketch) != Some(&true))
+        .filter_map(|(planar, spatial)| spatial.then_some(planar))
         .collect()
 }
 
@@ -2960,7 +3194,12 @@ pub(crate) fn project_spatial_dimension_constraints(
             parameter,
         );
     }
-    let (source_constraints, _) = project_read_dimension_constraints(inputs, &[], linear_tolerance);
+    let (source_constraints, _) = project_read_dimension_constraints(
+        inputs,
+        &[],
+        &planar_ids_of_spatial_sketches(placements, spatial_sketches),
+        linear_tolerance,
+    );
     let mut parameter_constraint_counts = HashMap::new();
     for parameter in source_constraints
         .iter()
@@ -7554,10 +7793,6 @@ pub(super) fn relation_kind_name(relation: &SketchRelation) -> String {
         names[20] = Some("unknown_bits");
     }
     Names(names).to_string()
-}
-
-pub(super) fn planar_point(point: &Point3) -> bool {
-    point.is_finite() && point.z.abs() <= EPS_DIMENSIONS_PLANAR_POINT_E9
 }
 
 pub(super) fn sketch_normal_sign(normal: &Vector3) -> Option<f64> {

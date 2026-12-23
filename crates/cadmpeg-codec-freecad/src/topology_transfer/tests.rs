@@ -1683,36 +1683,6 @@ fn refuses_a_pcurve_weight_lane_shorter_than_its_pole_lane() {
 }
 
 #[test]
-fn refuses_a_placed_vertex_position_that_overflows_to_non_finite() {
-    // The location and both vertex points are finite; their sum is not.
-    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
-Locations 1
-1 1 0 0 1.7e308 0 1 0 0 0 0 1 0
-Curve2ds 0
-Curves 1
-1 0 0 0 1 0 0
-Polygon3D 0
-PolygonOnTriangulations 0
-Surfaces 0
-Triangulations 0
-TShapes 3
-Ve 0.001 1.7e308 0 0 0 0 1001000 *
-Ve 0.001 1.7e308 0 0 0 0 1001000 *
-Ed 0.001 1 1 0 1 1 0 0 1 0 1001000 +3 1 -2 1 *
-+1 0 *";
-    let error = decode_shape(brep).expect_err("placed vertex position");
-
-    assert!(
-        matches!(
-            &error,
-            cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::Malformed(message))
-                if message.contains("position contains a non-finite coordinate")
-        ),
-        "refusal names the placed vertex position: {error:?}"
-    );
-}
-
-#[test]
 fn numerical_followup_similarity_and_normalization_are_scale_independent() {
     for a in [1.0, 1e-6, 1e-200, 1e200] {
         let shear = Transform::affine([

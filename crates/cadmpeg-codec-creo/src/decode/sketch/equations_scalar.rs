@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::super::feature_history::dimensions::{
     feature_dimension_table_complete, feature_relation_table_complete,
 };
+#[cfg(test)]
 use super::coordinates::resolved_section_coordinates;
 use super::equations_coordinate::{
     approximately_equal, section_equation_function_six_distance_values,
@@ -1347,11 +1348,22 @@ fn section_equation_radial_constraint_rows_with_scalar_values(
         }).collect::<Vec<_>>()
 }
 
+#[cfg(test)]
 pub(in crate::decode) fn resolved_section_scalar_values(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Result<BTreeMap<SectionScalarVariable, f64>, cadmpeg_core::CodecError> {
     let coordinates = resolved_section_coordinates(ctx, definition)?;
+    Ok(section_scalar_values_with_coordinates(
+        definition,
+        &coordinates,
+    ))
+}
+
+pub(in crate::decode) fn section_scalar_values_with_coordinates(
+    definition: &crate::feature::definitions::FeatureDefinition,
+    coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
+) -> BTreeMap<SectionScalarVariable, f64> {
     let ambiguous_point_ids = definition
         .variables
         .as_ref()
@@ -1362,20 +1374,18 @@ pub(in crate::decode) fn resolved_section_scalar_values(
         values.insert(variable, Some(value));
     }
     for (variable, value) in
-        section_equation_scalar_values_from_coordinates(definition, &coordinates)
+        section_equation_scalar_values_from_coordinates(definition, coordinates)
     {
         merge_scalar_value_candidate(&mut values, variable, value);
     }
-    for (variable, value) in section_equation_function_six_distance_values(
-        definition,
-        &coordinates,
-        &ambiguous_point_ids,
-    ) {
+    for (variable, value) in
+        section_equation_function_six_distance_values(definition, coordinates, &ambiguous_point_ids)
+    {
         merge_scalar_value_candidate(&mut values, variable, value);
     }
     for (variable, value) in section_equation_function_forty_three_axis_distance_values(
         definition,
-        &coordinates,
+        coordinates,
         &ambiguous_point_ids,
     ) {
         merge_scalar_value_candidate(&mut values, variable, value);
@@ -1403,7 +1413,7 @@ pub(in crate::decode) fn resolved_section_scalar_values(
         merge_scalar_value_candidate(&mut values, variable, value);
     }
     for constraint in
-        section_equation_radial_constraints(definition, &coordinates, &ambiguous_point_ids)
+        section_equation_radial_constraints(definition, coordinates, &ambiguous_point_ids)
     {
         for (variable, value) in [
             (
@@ -1430,7 +1440,7 @@ pub(in crate::decode) fn resolved_section_scalar_values(
             resolved.insert(variable, value);
         }
     }
-    Ok(resolved)
+    resolved
 }
 
 #[derive(Clone, Copy)]

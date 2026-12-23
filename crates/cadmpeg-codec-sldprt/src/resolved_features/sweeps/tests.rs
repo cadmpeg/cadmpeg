@@ -710,11 +710,12 @@ fn a_short_source_charges_only_the_used_section_or_path_prefix() {
         lane
     };
     let charged = |lane: FeatureInputLane| {
-        short_source(
+        source_forms(
             &history.features[0],
             std::slice::from_ref(&history),
             &[lane],
         )
+        .short
     };
     assert!(!charged(lane_with(false, None)));
     assert!(charged(lane_with(true, None)));
@@ -821,11 +822,14 @@ fn a_classless_section_child_states_no_short_source_form() {
             profile.ends_with(&format!(":{prefix}")),
             "{profile} names no prefix {prefix}"
         );
-        assert!(!short_source(
-            &history.features[0],
-            std::slice::from_ref(&history),
-            &[lane],
-        ));
+        assert_eq!(
+            source_forms(
+                &history.features[0],
+                std::slice::from_ref(&history),
+                &[lane],
+            ),
+            SourceForms::default()
+        );
     }
 }
 
@@ -857,4 +861,72 @@ fn a_classless_child_does_not_withdraw_a_declared_section() {
     let end = lane.native_payload.len();
     assert_ne!(declared, later);
     assert_eq!(used_section_prefix(&lane, 0, end), Some(declared));
+}
+
+/// `docs/formats/sldprt.md` §2: a cross-section child of the extended form names
+/// its sketch in the source record after a u32 header word. That placement is
+/// the section of its object, and the sweep charges the placement.
+#[test]
+fn a_section_after_a_header_word_charges_its_placement() {
+    let sweep = native("sweep", 31, "moSweep_c");
+    let history = FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![sweep],
+    };
+    let forms = |header: bool| {
+        let mut bytes = Vec::new();
+        let curve = put_class_declaration(&mut bytes, 1, "moGeneralCurveRef_w");
+        put_class_declaration(&mut bytes, 1, "moCompProfile_c");
+        let prefix = bytes.len();
+        bytes.extend_from_slice(&[0x2b, 0x80, 2, 0, 0, 0, 0, 0, 0, 0]);
+        bytes.resize(prefix + 45, 0);
+        bytes.extend_from_slice(&[0xff; 16]);
+        bytes.resize(prefix + 81, 0);
+        if header {
+            bytes.extend_from_slice(&17000u32.to_le_bytes());
+        }
+        let source = bytes.len();
+        bytes.resize(source + 52, 0);
+        bytes[source..source + 4].copy_from_slice(&19u32.to_le_bytes());
+        bytes[source + 4..source + 8].copy_from_slice(&7u32.to_le_bytes());
+        for at in [32, 36, 40] {
+            bytes[source + at..source + at + 4].copy_from_slice(&(-12345i32).to_le_bytes());
+        }
+        bytes[source + 48..source + 52].copy_from_slice(&17000u32.to_le_bytes());
+        let end = bytes.len();
+        let mut lane = lane(bytes);
+        lane.classes = vec![FeatureInputClass {
+            id: "section".into(),
+            parent: lane.id.clone(),
+            ordinal: 0,
+            offset: u64::try_from(curve).unwrap(),
+            name: "moGeneralCurveRef_w".into(),
+        }];
+        lane.names.push(FeatureInputName {
+            id: "sweep".into(),
+            parent: lane.id.clone(),
+            ordinal: 0,
+            offset: 0,
+            object_id: ObjectId::from_value(31),
+            value: "sweep".into(),
+        });
+        assert_eq!(used_section_prefix(&lane, 0, end), Some(prefix));
+        source_forms(
+            &history.features[0],
+            std::slice::from_ref(&history),
+            &[lane],
+        )
+    };
+    assert_eq!(
+        forms(true),
+        SourceForms {
+            short: false,
+            section_header: true
+        }
+    );
+    assert_eq!(forms(false), SourceForms::default());
 }

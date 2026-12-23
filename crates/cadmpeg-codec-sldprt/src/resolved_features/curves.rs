@@ -28,7 +28,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::borrow::Borrow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 const EPS_CURVE_POSITION: f64 = 1.0e-8;
 const EPS_CURVE_GEOMETRY: f64 = 1.0e-9;
@@ -725,12 +725,96 @@ pub(super) fn resolve_slot_marker_arcs(
     entities[*target].geometry = geometry;
 }
 
+/// The profile lines and arcs of a set of sketch entities, by the markers at
+/// their ends.
+struct EndpointCurves<'a> {
+    lines: HashMap<&'a str, Vec<usize>>,
+    witnesses: Vec<CircularArcWitness<'a>>,
+    /// Positions in `witnesses`.
+    witnesses_by_endpoint: HashMap<&'a str, Vec<usize>>,
+}
+
+impl<'a> EndpointCurves<'a> {
+    fn new(entities: &'a [SketchEntity]) -> Self {
+        let mut curves = Self {
+            lines: HashMap::new(),
+            witnesses: Vec::new(),
+            witnesses_by_endpoint: HashMap::new(),
+        };
+        for (index, entity) in entities.iter().enumerate() {
+            let [start, end] = entity.endpoint_refs.as_slice() else {
+                continue;
+            };
+            if entity.construction {
+                continue;
+            }
+            match *entity.geometry.definition() {
+                SketchGeometryDefinition::Line { .. } => {
+                    for endpoint in [start, end] {
+                        curves
+                            .lines
+                            .entry(endpoint.as_str())
+                            .or_default()
+                            .push(index);
+                    }
+                }
+                SketchGeometryDefinition::Arc { center, radius, .. } => {
+                    for endpoint in [start, end] {
+                        curves
+                            .witnesses_by_endpoint
+                            .entry(endpoint.as_str())
+                            .or_default()
+                            .push(curves.witnesses.len());
+                    }
+                    curves.witnesses.push(CircularArcWitness {
+                        index,
+                        sketch: &entity.sketch,
+                        endpoints: [start.as_str(), end.as_str()],
+                        center: center.get(),
+                        radius: radius.get(),
+                    });
+                }
+                _ => {}
+            }
+        }
+        curves
+    }
+
+    /// The lines that end at one of `endpoints`, in entity order.
+    fn lines_at(&self, endpoints: [&str; 2]) -> BTreeSet<usize> {
+        endpoints
+            .iter()
+            .filter_map(|endpoint| self.lines.get(endpoint))
+            .flatten()
+            .copied()
+            .collect()
+    }
+
+    /// The arcs that share an end with one of `lines`, in entity order.
+    fn witnesses_along(
+        &self,
+        lines: &BTreeSet<usize>,
+        entities: &[SketchEntity],
+    ) -> Vec<&CircularArcWitness<'a>> {
+        lines
+            .iter()
+            .flat_map(|line| &entities[*line].endpoint_refs)
+            .filter_map(|endpoint| self.witnesses_by_endpoint.get(endpoint.as_str()))
+            .flatten()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|position| &self.witnesses[position])
+            .collect()
+    }
+}
+
 fn closed_cycle_marker_arc_geometry(
     target_index: usize,
     target: &SketchEntity,
     entities: &[SketchEntity],
     point_by_ref: &HashMap<&str, Point2>,
-    circular_witnesses: &[CircularArcWitness<'_>],
+    curves: &EndpointCurves<'_>,
     tolerance: f64,
 ) -> Option<SketchGeometry> {
     if !matches!((
@@ -752,7 +836,9 @@ fn closed_cycle_marker_arc_geometry(
     ) else {
         return None;
     };
-    let mut candidates = circular_witnesses.iter().filter_map(|witness| {
+    let target_lines = curves.lines_at(target_endpoints);
+    let witnesses = curves.witnesses_along(&target_lines, entities);
+    let mut candidates = witnesses.into_iter().filter_map(|witness| {
         if witness.index == target_index
             || witness.sketch != &target.sketch
             || !witness.radius.is_finite()
@@ -787,45 +873,42 @@ fn closed_cycle_marker_arc_geometry(
         {
             return None;
         }
-        let mut connecting_lines = entities.iter().filter(|entity| {
-            !entity.construction
-                && entity.sketch == target.sketch
-                && entity.endpoint_refs.len() == 2
-                && matches!(
-                    *entity.geometry.definition(),
-                    SketchGeometryDefinition::Line { .. }
-                )
-                && entity
-                    .endpoint_refs
-                    .iter()
-                    .any(|endpoint| target_endpoints.contains(&endpoint.as_str()))
-                && entity
-                    .endpoint_refs
-                    .iter()
-                    .any(|endpoint| witness_endpoints.contains(&endpoint.as_str()))
-                && match (
-                    entity.endpoint_refs.as_slice(),
-                    entity.geometry.definition(),
-                ) {
-                    ([first_ref, second_ref], SketchGeometryDefinition::Line { start, end }) => {
-                        let (Some(first), Some(second)) = (
-                            point_by_ref.get(first_ref.as_str()),
-                            point_by_ref.get(second_ref.as_str()),
-                        ) else {
-                            return false;
-                        };
-                        (same_dimension_length(start.u, first.u)
-                            && same_dimension_length(start.v, first.v)
-                            && same_dimension_length(end.u, second.u)
-                            && same_dimension_length(end.v, second.v))
-                            || (same_dimension_length(start.u, second.u)
-                                && same_dimension_length(start.v, second.v)
-                                && same_dimension_length(end.u, first.u)
-                                && same_dimension_length(end.v, first.v))
-                    }
-                    _ => false,
-                }
-        });
+        let mut connecting_lines =
+            target_lines
+                .iter()
+                .map(|line| &entities[*line])
+                .filter(|entity| {
+                    entity.sketch == target.sketch
+                        && entity
+                            .endpoint_refs
+                            .iter()
+                            .any(|endpoint| witness_endpoints.contains(&endpoint.as_str()))
+                        && match (
+                            entity.endpoint_refs.as_slice(),
+                            entity.geometry.definition(),
+                        ) {
+                            (
+                                [first_ref, second_ref],
+                                SketchGeometryDefinition::Line { start, end },
+                            ) => {
+                                let (Some(first), Some(second)) = (
+                                    point_by_ref.get(first_ref.as_str()),
+                                    point_by_ref.get(second_ref.as_str()),
+                                ) else {
+                                    return false;
+                                };
+                                (same_dimension_length(start.u, first.u)
+                                    && same_dimension_length(start.v, first.v)
+                                    && same_dimension_length(end.u, second.u)
+                                    && same_dimension_length(end.v, second.v))
+                                    || (same_dimension_length(start.u, second.u)
+                                        && same_dimension_length(start.v, second.v)
+                                        && same_dimension_length(end.u, first.u)
+                                        && same_dimension_length(end.v, first.v))
+                            }
+                            _ => false,
+                        }
+                });
         let (Some(first_line), Some(second_line), None) = (
             connecting_lines.next(),
             connecting_lines.next(),
@@ -875,7 +958,7 @@ fn closed_cycle_marker_arc_geometry(
 
 pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], tolerance: f64) {
     let mut points = HashMap::new();
-    let mut point_records = Vec::new();
+    let mut point_records = HashMap::<&SketchId, Vec<(&str, Point2)>>::new();
     for entity in entities.iter() {
         let SketchGeometryDefinition::Point { position } = *entity.geometry.definition() else {
             continue;
@@ -884,7 +967,10 @@ pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], toler
             continue;
         };
         points.insert(native_ref.to_owned(), position.get());
-        point_records.push((&entity.sketch, native_ref, position.get()));
+        point_records
+            .entry(&entity.sketch)
+            .or_default()
+            .push((native_ref, position.get()));
     }
     let mut center_replacements = Vec::new();
     for (index, entity) in entities.iter().enumerate() {
@@ -904,11 +990,8 @@ pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], toler
             continue;
         };
         let mut candidates = Vec::new();
-        for (sketch, reference, center) in &point_records {
-            if *sketch == &entity.sketch
-                && *reference != start_ref.as_str()
-                && *reference != end_ref.as_str()
-            {
+        for (reference, center) in point_records.get(&entity.sketch).into_iter().flatten() {
+            if *reference != start_ref.as_str() && *reference != end_ref.as_str() {
                 candidates.push(*center);
             }
         }
@@ -923,25 +1006,7 @@ pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], toler
     for (index, geometry) in center_replacements {
         entities[index].geometry = geometry;
     }
-    let mut circular_witnesses = Vec::new();
-    for (index, entity) in entities.iter().enumerate() {
-        let SketchGeometryDefinition::Arc { center, radius, .. } = *entity.geometry.definition()
-        else {
-            continue;
-        };
-        let [start, end] = entity.endpoint_refs.as_slice() else {
-            continue;
-        };
-        if !entity.construction {
-            circular_witnesses.push(CircularArcWitness {
-                index,
-                sketch: &entity.sketch,
-                endpoints: [start.as_str(), end.as_str()],
-                center: center.get(),
-                radius: radius.get(),
-            });
-        }
-    }
+    let curves = EndpointCurves::new(entities);
     let mut point_by_ref = HashMap::new();
     for entity in entities.iter() {
         let SketchGeometryDefinition::Point { position } = *entity.geometry.definition() else {
@@ -959,7 +1024,7 @@ pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], toler
             target,
             entities,
             &point_by_ref,
-            &circular_witnesses,
+            &curves,
             tolerance,
         ) {
             cycle_replacements.push((target_index, geometry));
@@ -978,6 +1043,15 @@ pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], toler
             arcs.push(index);
         }
     }
+    let mut arcs_by_endpoint = HashMap::<&str, Vec<usize>>::new();
+    for &index in &arcs {
+        for endpoint in &entities[index].endpoint_refs {
+            arcs_by_endpoint
+                .entry(endpoint.as_str())
+                .or_default()
+                .push(index);
+        }
+    }
     let mut visited = HashSet::new();
     let mut replacements = Vec::new();
     for first in arcs.iter().copied() {
@@ -990,17 +1064,15 @@ pub(super) fn resolve_connected_marker_arcs(entities: &mut [SketchEntity], toler
         let mut cursor = 0;
         while let Some(&current) = component.get(cursor) {
             cursor += 1;
-            for candidate in arcs.iter().copied() {
-                if visited.contains(&candidate)
-                    || !entities[current]
-                        .endpoint_refs
-                        .iter()
-                        .any(|endpoint| entities[candidate].endpoint_refs.contains(endpoint))
+            for endpoint in &entities[current].endpoint_refs {
+                for candidate in arcs_by_endpoint
+                    .remove(endpoint.as_str())
+                    .unwrap_or_default()
                 {
-                    continue;
+                    if visited.insert(candidate) {
+                        component.push(candidate);
+                    }
                 }
-                visited.insert(candidate);
-                component.push(candidate);
             }
         }
         let mut endpoint_refs = Vec::new();

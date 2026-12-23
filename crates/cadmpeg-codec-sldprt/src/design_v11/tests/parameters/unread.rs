@@ -12,6 +12,7 @@ fn nothing_decoded() -> Decoded<'static> {
         classes: std::collections::HashMap::default(),
         stated: std::collections::HashMap::default(),
         named: std::collections::HashMap::default(),
+        numbered: std::collections::HashSet::new(),
     }
 }
 
@@ -80,6 +81,7 @@ fn an_added_ambiguous_cell_uses_its_proven_class_value() {
         classes: std::collections::HashMap::default(),
         stated: [("scalar", Statement::Parameter(StatedParameter::Length(0.0)))].into(),
         named: std::collections::HashMap::default(),
+        numbered: std::collections::HashSet::new(),
     };
     let mut readings = Readings::new(decoded, None, None, std::collections::HashMap::default());
     let (parameters, notes) = entry_parameters(&ir, &native, &enriched, &readings);

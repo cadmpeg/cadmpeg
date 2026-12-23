@@ -456,6 +456,7 @@ pub(crate) fn fixture(
     } else {
         Operation::Fillet {
             sets: vec![FilletSet {
+                stations: Vec::new(),
                 edges: EdgeRead::Native(native),
                 radius: distance,
             }],

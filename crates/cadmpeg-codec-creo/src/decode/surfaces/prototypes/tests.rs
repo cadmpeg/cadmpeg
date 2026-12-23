@@ -693,8 +693,9 @@ fn in_range_section_extent_states_its_declared_end() {
 }
 
 /// A legacy ASCII part whose one spline carrier states an `n` by `n`
-/// interpolation grid with unit-spaced parameters.
-fn legacy_spline_grid_part(n: u32) -> Vec<u8> {
+/// interpolation grid with unit-spaced parameters. The `x` coordinates are
+/// `x_step` apart, and `x_tangent` is their derivative at the `u` boundaries.
+fn legacy_spline_grid_part(n: u32, x_step: f64, x_tangent: f64) -> Vec<u8> {
     let real_array = |values: &[f64]| {
         values
             .iter()
@@ -705,9 +706,9 @@ fn legacy_spline_grid_part(n: u32) -> Vec<u8> {
     let count = usize::try_from(n * n).expect("grid size");
     let parameters: Vec<f64> = (0..n).map(f64::from).collect();
     let points: Vec<f64> = (0..n)
-        .flat_map(|i| (0..n).flat_map(move |j| [f64::from(i), f64::from(j), 0.0]))
+        .flat_map(|i| (0..n).flat_map(move |j| [f64::from(i) * x_step, f64::from(j), 0.0]))
         .collect();
-    let u_tangents: Vec<f64> = (0..count).flat_map(|_| [1.0, 0.0, 0.0]).collect();
+    let u_tangents: Vec<f64> = (0..count).flat_map(|_| [x_tangent, 0.0, 0.0]).collect();
     let v_tangents: Vec<f64> = (0..count).flat_map(|_| [0.0, 1.0, 0.0]).collect();
     let mixed = vec![0.0; count * 3];
     format!(
@@ -772,27 +773,37 @@ ${}
 }
 
 #[test]
-fn legacy_spline_carrier_above_the_interpolation_cap_stays_native_and_charges_its_code() {
-    let admitted = CreoCodec
-        .decode(
-            &mut Cursor::new(legacy_spline_grid_part(2)),
-            &DecodeOptions::default(),
-        )
-        .expect("small grid decodes");
-    assert!(admitted.ir().geometry.surfaces.iter().any(|surface| {
-        surface.id.as_str() == "creo:visibgeom:surface#42"
-            && matches!(
-                surface.geometry.solved(),
-                Some(SolvedSurfaceGeometry::Nurbs(_))
+fn a_legacy_spline_carrier_decodes_whatever_the_size_of_its_grid() {
+    for n in [2, 81] {
+        let result = CreoCodec
+            .decode(
+                &mut Cursor::new(legacy_spline_grid_part(n, 1.0, 1.0)),
+                &DecodeOptions::default(),
             )
-    }));
+            .expect("grid decodes");
+        assert!(
+            result.ir().geometry.surfaces.iter().any(|surface| {
+                surface.id.as_str() == "creo:visibgeom:surface#42"
+                    && matches!(
+                        surface.geometry.solved(),
+                        Some(SolvedSurfaceGeometry::Nurbs(_))
+                    )
+            }),
+            "{n} by {n} grid"
+        );
+        let kind = crate::loss::CreoLossCode::LegacySurfaceCarrierUnresolved.kind();
+        assert!(result.report().losses.iter().all(|loss| loss.code != kind));
+    }
+}
 
+#[test]
+fn a_legacy_spline_carrier_whose_poles_overflow_stays_native_and_charges_its_code() {
     let result = CreoCodec
         .decode(
-            &mut Cursor::new(legacy_spline_grid_part(81)),
+            &mut Cursor::new(legacy_spline_grid_part(3, 0.8e308, -0.8e308)),
             &DecodeOptions::default(),
         )
-        .expect("large grid decodes");
+        .expect("grid decodes");
     let kind = crate::loss::CreoLossCode::LegacySurfaceCarrierUnresolved.kind();
     let charged: Vec<_> = result
         .report()

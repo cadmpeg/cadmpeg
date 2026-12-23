@@ -579,8 +579,8 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
     let vertex_points = vertex_point_positions(ir);
     let replacements = {
         struct TolerantTask<'a> {
-            procedural_id: &'a ProceduralCurveId,
-            edge_id: &'a EdgeId,
+            procedural_index: usize,
+            edge_index: usize,
             edge_reversed: bool,
             owner: &'a CurveId,
             supports: [&'a SurfaceId; 2],
@@ -597,7 +597,13 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
         let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let owners = ir.geometry.procedural_curve_owners();
         let mut tasks = Vec::new();
-        for procedural in ir.geometry.procedural_curves.iter().skip(procedural_start) {
+        for (procedural_index, procedural) in ir
+            .geometry
+            .procedural_curves
+            .iter()
+            .enumerate()
+            .skip(procedural_start)
+        {
             let Some(owner) = owners.get(procedural.id.as_str()) else {
                 continue;
             };
@@ -706,8 +712,8 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
                 continue;
             };
             tasks.push(TolerantTask {
-                procedural_id: &procedural.id,
-                edge_id: &edge.id,
+                procedural_index,
+                edge_index: *edge_index,
                 edge_reversed,
                 owner,
                 supports: [&supports[0], &supports[1]],
@@ -819,8 +825,8 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
                 };
 
                 replacements.push((
-                    task.procedural_id.clone(),
-                    task.edge_id.clone(),
+                    task.procedural_index,
+                    task.edge_index,
                     task.edge_reversed,
                     parameterization,
                 ));
@@ -829,13 +835,8 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
         replacements
     };
 
-    for (procedural_id, edge_id, edge_reversed, parameterization) in replacements {
-        let Some(procedural) = ir
-            .geometry
-            .procedural_curves
-            .iter_mut()
-            .find(|procedural| procedural.id == procedural_id)
-        else {
+    for (procedural_index, edge_index, edge_reversed, parameterization) in replacements {
+        let Some(procedural) = ir.geometry.procedural_curves.get_mut(procedural_index) else {
             continue;
         };
         let range = procedural.edit_definition(|definition| {
@@ -856,7 +857,7 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
         let Some(range) = range else {
             continue;
         };
-        if let Some(edge) = ir.geometry.edges.iter_mut().find(|edge| edge.id == edge_id) {
+        if let Some(edge) = ir.geometry.edges.get_mut(edge_index) {
             if edge_reversed {
                 if let Some(ends) = edge.ends.as_mut() {
                     std::mem::swap(&mut ends.start, &mut ends.end);

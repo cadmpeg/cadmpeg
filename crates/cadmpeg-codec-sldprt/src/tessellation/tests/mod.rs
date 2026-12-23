@@ -1605,12 +1605,12 @@ fn polygonal_planar_hole_excludes_inner_face_mesh() {
             Point2::new(-4.0, 4.0),
         ]))),
         holes: vec![PlanarHole::polygon(
-            vec![
+            TrimPolygon::new(vec![
                 Point2::new(-2.0, -2.0),
                 Point2::new(2.0, -2.0),
                 Point2::new(2.0, 2.0),
                 Point2::new(-2.0, 2.0),
-            ],
+            ]),
             EPS_DISPLAY_QUANTIZATION,
             &cadmpeg_core::decode::WorkBudget::new(usize::MAX),
         )

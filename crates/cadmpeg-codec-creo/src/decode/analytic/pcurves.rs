@@ -29,7 +29,8 @@ use super::super::surfaces::intersections::carrier_intersection_curve;
 use super::carriers::{placed_carriers, surface_carrier};
 use super::edges::{
     nurbs_control_extent, nurbs_intrinsic_parameter_range, orient_periodic_conic_edge_carrier,
-    periodic_conic_edge_parameter_range, point_pair_alignments,
+    periodic_conic_edge_parameter_range, periodic_conic_edge_parameter_range_containing,
+    point_pair_alignments,
 };
 use super::equations::{CarrierEquation, PlaneEquation};
 use super::planes::point_on_carrier;
@@ -2049,7 +2050,7 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                         if scan.curves.angular_two_chart_curve_ids.contains(&curve_id) {
                             EPS_ANGULAR_SAMPLE
                         } else {
-                            EPS_CURVE_SAMPLE
+                            EPS_STORED_SAMPLE
                         };
                     let m = sampled_pcurve_carrier_matches(
                         ctx,
@@ -2184,7 +2185,7 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                     if scan.curves.angular_two_chart_curve_ids.contains(&curve_id) {
                         EPS_ANGULAR_SAMPLE
                     } else {
-                        EPS_CURVE_SAMPLE
+                        EPS_STORED_SAMPLE
                     };
                 if sampled_pcurve_carrier_matches(
                     ctx,
@@ -2249,7 +2250,7 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
         let tolerance = if angular {
             EPS_ANGULAR_SAMPLE
         } else {
-            EPS_CURVE_SAMPLE
+            EPS_STORED_SAMPLE
         };
         if points.is_some_and(|points| !curve_contains_stored_sample(geometry, points, tolerance)) {
             continue;
@@ -2779,6 +2780,76 @@ pub(in crate::decode) fn pcurve_backed_periodic_conic_parameter_range(
         return Ok(None);
     };
     orient_periodic_conic_edge_carrier(ctx, geometry, selected, points)
+}
+
+/// Resolve the increasing parameter interval of a periodic conic edge from
+/// one stored two-chart sample interior point on its adjacent transferred
+/// surfaces.
+pub(in crate::decode) fn sampled_pcurve_periodic_conic_parameter_range(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &crate::container::ContainerScan<'_>,
+    geometry: &mut CurveGeometry,
+    incidence: (u32, [u32; 2]),
+    surfaces: &[Surface],
+    points: [[f64; 3]; 2],
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+) -> Result<Option<[f64; 2]>, cadmpeg_core::CodecError> {
+    let (curve_id, _) = incidence;
+    let mut samples = scan
+        .curves
+        .two_chart_pcurves
+        .iter()
+        .filter(|record| record.curve_id == curve_id);
+    let Some(record) = samples.next() else {
+        return Ok(None);
+    };
+    if samples.next().is_some() || record.samples.len() < 3 {
+        return Ok(None);
+    }
+    let sample = record.samples[record.samples.len() / 2];
+    let mut interior: Option<[f64; 3]> = None;
+    for (face, uv) in record.faces.into_iter().zip(sample) {
+        let Some(surface) = unique_model_surface(surfaces, face) else {
+            return Ok(None);
+        };
+        let geometry_surface = source_carriers.surface_geometry(surface);
+        let Some(point) =
+            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                cadmpeg_ir::eval::decode::surface_point(ctx, geometry_surface, uv[0], uv[1]),
+            )?)?
+        else {
+            return Ok(None);
+        };
+        let point = [point.get().x, point.get().y, point.get().z];
+        if let Some(previous) = interior {
+            let scale = point
+                .into_iter()
+                .chain(previous)
+                .map(f64::abs)
+                .fold(1.0, f64::max);
+            if point
+                .into_iter()
+                .zip(previous)
+                .any(|(a, b)| (a - b).abs() > EPS_STORED_SAMPLE * scale)
+            {
+                return Ok(None);
+            }
+        } else {
+            interior = Some(point);
+        }
+    }
+    let Some(interior) = interior else {
+        return Ok(None);
+    };
+    let Some(candidate) = periodic_conic_edge_parameter_range_containing(
+        geometry,
+        points,
+        interior,
+        EPS_STORED_SAMPLE,
+    ) else {
+        return Ok(None);
+    };
+    orient_periodic_conic_edge_carrier(ctx, geometry, candidate, points)
 }
 
 fn oriented_native_pcurve_endpoints(

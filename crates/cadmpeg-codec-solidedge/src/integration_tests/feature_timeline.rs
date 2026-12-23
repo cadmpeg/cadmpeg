@@ -543,3 +543,55 @@ fn full_decode_reports_an_older_navigator_without_part_objects() {
     assert!(codes.iter().any(|code| code == "feature.storage-unread"));
     assert!(!codes.iter().any(|code| code == "feature.navigator-absent"));
 }
+
+#[test]
+fn a_chain_through_a_construction_object_names_its_assumption() {
+    use test_support::{cluster_and_map, document, part_body, type_table, Object};
+
+    let chained = |id: u32, form, function, previous: u32| {
+        let mut body = part_body(function);
+        body.resize(body.len() + 40, 0);
+        body.extend_from_slice(&previous.to_le_bytes());
+        Object {
+            id,
+            form,
+            flags: 0,
+            body,
+        }
+    };
+    let (cluster, map) = cluster_and_map(&[
+        chained(7, 0, "JMHoleFunction", 31),
+        chained(20, 1, "JMIntersectionCurveAssocFunc", 0),
+        chained(31, 0, "JMMultiSweepProtrusionFunction", 20),
+        chained(60, 1, "JMExtrudedSurfaceAssocFunc", 0),
+    ]);
+    let result = decode(document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        (
+            "PSMtypetable",
+            type_table(&["PartObject", "Construction object"], &[]),
+        ),
+    ]));
+    let ids: Vec<_> = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .map(|feature| feature.id.clone())
+        .collect();
+    assert_eq!(ids, [20, 31, 7].map(crate::features::feature_id));
+    let assumed: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "feature.chain-assumed")
+        .collect();
+    assert_eq!(assumed.len(), 1);
+    assert!(assumed[0]
+        .message
+        .contains("the chain passes through construction objects"));
+    assert!(assumed[0]
+        .message
+        .contains("1 group or construction object"));
+}

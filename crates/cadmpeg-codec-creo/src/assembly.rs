@@ -412,7 +412,7 @@ pub(crate) fn frame_scalar(head: u8, view: &mut View<'_>) -> Option<f64> {
         }
         0x04 | 0x0f | 0x10 => raw = constant_bits(head)?.to_be_bytes(),
         0x18 => {}
-        0x19..=0x4a => crate::scalar::decode_grouped_ieee(head, view, &mut raw)?,
+        0x19..=0x4a => grouped(head, view, &mut raw)?,
         0x4b..=0xdf => {
             raw[..2].copy_from_slice(&crate::scalar::dict_head(head)?.to_be_bytes());
             raw[2..].copy_from_slice(view.take(6)?);
@@ -431,6 +431,30 @@ pub(crate) fn frame_scalar(head: u8, view: &mut View<'_>) -> Option<f64> {
     // endian-exception: reconstructed-scalar
     let value = f64::from_be_bytes(raw);
     value.is_finite().then_some(value)
+}
+
+/// The lattice `19..4a`: five forms for each leading IEEE byte `3c..40`
+/// (`19..31`) and `bc..c0` (`32..4a`).
+fn grouped(head: u8, view: &mut View<'_>, raw: &mut [u8; 8]) -> Option<()> {
+    let (base, first_lead) = if head < 0x32 {
+        (0x19, 0x3c)
+    } else {
+        (0x32, 0xbc)
+    };
+    let rank = head - base;
+    raw[0] = first_lead + rank / 5;
+    match rank % 5 {
+        0 => raw[1..].copy_from_slice(view.take(7)?),
+        1 => {
+            let [second, fill] = view.array::<2>()?;
+            raw[1] = second;
+            raw[2..].fill(fill);
+        }
+        2 => raw[1..3].copy_from_slice(view.take(2)?),
+        4 => raw[1..7].copy_from_slice(view.take(6)?),
+        _ => return None,
+    }
+    Some(())
 }
 
 #[cfg(test)]

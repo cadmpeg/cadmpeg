@@ -597,6 +597,20 @@ pub fn pcurve_for_selector_with_chart(
     selector: i64,
     table: &SubtypeTable,
 ) -> Option<Result<(PcurveNurbs, bool), cadmpeg_core::CodecError>> {
+    pcurve_for_selector_with_construction(ctx, toks, selector, table, &|| {
+        procedural_curve_resolving_refs(ctx, toks, table)
+    })
+}
+
+/// [`pcurve_for_selector_with_chart`] with `construction` in place of
+/// [`procedural_curve_resolving_refs`] of `toks`.
+pub(crate) fn pcurve_for_selector_with_construction(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    toks: &[Token],
+    selector: i64,
+    table: &SubtypeTable,
+    construction: &DecodeConstruction<'_>,
+) -> Option<Result<(PcurveNurbs, bool), cadmpeg_core::CodecError>> {
     let slot = match selector {
         1 | -1 => 0,
         2 | -2 => 1,
@@ -607,15 +621,21 @@ pub fn pcurve_for_selector_with_chart(
         toks,
         slot,
         table,
+        construction,
         &mut crate::nurbs::toks::SmallSeen::default(),
     )
 }
+
+/// Decodes the procedural curve of one token run.
+type DecodeConstruction<'a> =
+    dyn Fn() -> Option<Result<DecodedProceduralCurve, cadmpeg_core::CodecError>> + 'a;
 
 fn pcurve_for_selector_recursive(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     toks: &[Token],
     slot: usize,
     table: &SubtypeTable,
+    construction: &DecodeConstruction<'_>,
     seen: &mut crate::nurbs::toks::SmallSeen,
 ) -> Option<Result<(PcurveNurbs, bool), cadmpeg_core::CodecError>> {
     let _depth = propagate_resource!(ctx.enter_nested("resolve ASM pcurve reference"));
@@ -632,9 +652,15 @@ fn pcurve_for_selector_recursive(
             // resolvable target. An index the table does not hold takes the
             // same route as a target that states no pcurve.
             if let Some(target) = table.span(index) {
-                if let Some(result) =
-                    pcurve_for_selector_recursive(ctx, target.tokens(), slot, table, seen)
-                {
+                let target = target.tokens();
+                if let Some(result) = pcurve_for_selector_recursive(
+                    ctx,
+                    target,
+                    slot,
+                    table,
+                    &|| procedural_curve_resolving_refs(ctx, target, table),
+                    seen,
+                ) {
                     return Some(result);
                 }
             }
@@ -654,7 +680,7 @@ fn pcurve_for_selector_recursive(
         }
     }
     let has_typed_construction = crate::nurbs::toks::owned_construction_subtype(toks).is_some();
-    if let Some(decoded) = procedural_curve_resolving_refs(ctx, toks, table) {
+    if let Some(decoded) = construction() {
         let decoded = match decoded {
             Ok(decoded) => decoded,
             Err(error) => return Some(Err(error)),

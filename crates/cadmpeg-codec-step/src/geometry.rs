@@ -1079,12 +1079,13 @@ fn compress_knots(knots: &[f64]) -> (Vec<f64>, Vec<usize>) {
 }
 
 fn push_int_list(out: &mut String, xs: &[usize]) {
+    let mut itoa_buf = itoa::Buffer::new();
     out.push('(');
     for (i, x) in xs.iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
-        out.push_str(itoa::Buffer::new().format(*x));
+        out.push_str(itoa_buf.format(*x));
     }
     out.push(')');
 }
@@ -1174,8 +1175,9 @@ pub(crate) fn nurbs_surface(e: &mut impl StepEmit, n: &NurbsSurface) -> Option<R
         } else {
             "B_SPLINE_SURFACE_WITH_KNOTS('',"
         });
+        let mut itoa_buf = itoa::Buffer::new();
         for degree in [n.u_degree(), n.v_degree()] {
-            out.push_str(itoa::Buffer::new().format(degree));
+            out.push_str(itoa_buf.format(degree));
             out.push(',');
         }
         out.push('(');

@@ -34,15 +34,12 @@ pub(crate) fn hop_at(r: &Reader<'_>, at: usize) -> bool {
             return false;
         };
         r.slice(at + 6, usize::from(count))
-            .iter()
-            .map(|&byte| char::from(byte))
-            .collect::<String>()
     } else if let Some(class) = r.tagged_class_at(at) {
-        class.to_string()
+        class.as_bytes()
     } else {
         return false;
     };
-    class.ends_with("IdRep_c") || class.ends_with("IdRep2_c")
+    class.ends_with(b"IdRep_c") || class.ends_with(b"IdRep2_c")
 }
 
 /// Whether a back-reference (a u16 index) to an earlier identity object stands at `at`.
@@ -162,7 +159,13 @@ pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
     } else {
         false
     };
+    let edge = r.last_class().is_some_and(|c| &*c == "moEdgeRef_c") && r.eq(h + 20, &MARKER);
+    let [from, _] = r.hop_marks();
     let result = ref_inner(r);
+    if edge && result.is_ok() {
+        let entries = r.pu32(h + 8)?;
+        r.note_edge_ref(h + 20, entries, from);
+    }
     if pushed {
         r.end_face_ref(result.is_ok());
     }

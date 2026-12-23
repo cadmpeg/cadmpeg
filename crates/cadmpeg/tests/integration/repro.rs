@@ -11,7 +11,9 @@ use cadmpeg_registry::repro::Bundle;
 use predicates::prelude::predicate;
 use tempfile::tempdir;
 
-use crate::binary_support::{assert_refused, cadmpeg, read_json, success_json};
+#[cfg(feature = "sldprt")]
+use crate::binary_support::read_json;
+use crate::binary_support::{assert_refused, cadmpeg, success_json};
 
 fn write_report(dir: &Path, extra_points: usize) -> (PathBuf, PathBuf) {
     let input = dir.join("model.json");

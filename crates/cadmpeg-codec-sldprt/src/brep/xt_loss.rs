@@ -38,6 +38,7 @@ pub(super) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         | XtLoss::PcurveDomainExtended { .. }
         | XtLoss::CarrierBlendSectionOrderAssumed { .. }
         | XtLoss::IntersectionOffEdgeBoundaryAssumed { .. }
+        | XtLoss::IntersectionSeamArcAssumed { .. }
         | XtLoss::IntersectionChartCountAssumed { .. } => Code::GeometryCarrierAssumed,
         XtLoss::CarrierPolylineNotTransferred { .. }
         | XtLoss::IntersectionRecordUnresolved { .. }

@@ -1411,3 +1411,104 @@ fn older_profile_edge_names_take_the_naming_type_from_the_carrier() {
         None
     );
 }
+
+#[test]
+fn an_entity_link_selects_only_the_single_closed_curve_of_its_sketch() {
+    let (mut sketch, all) = square_with_hole();
+    let entities = [all[4].clone()];
+    sketch.profiles = vec![vec![CurveUse {
+        entity: entities[0].id.clone(),
+        reversed: false,
+    }]];
+    let raw = [raw_entity(
+        15,
+        SKETCH_ORDINAL + 1,
+        &cadmpeg_core::json!({
+            "form": "circle",
+            "points": {
+                "marker": 2,
+                "metadata": {"values": [2, 0], "width": "u32"},
+                "references": [
+                    {"index": 0, "qualified": false},
+                    {"index": 0, "qualified": false}
+                ]
+            },
+            "auxiliary": [],
+            "center": {"index": 1, "qualified": true},
+            "radius": 0.3,
+            "state": 1
+        }),
+    )];
+    let links = [Located::new(
+        PmDcEntityStyleLinkPayload {
+            save_version_major: 22,
+            header: PmDcLinkedHeader {
+                header_value: 0,
+                header_id: 0,
+                values: [0; 2],
+                flags_extension: None,
+                owner: PmDcReference::new(16, true).expect("owner"),
+                parent: PmDcReference::new(0, false).expect("null"),
+                next: PmDcReference::new(0, false).expect("null"),
+            },
+            value: 0,
+            associative_id: 1,
+            entity_type: super::CURVE_LINK_ENTITY_TYPE,
+        },
+        RecordTypeId::from_bytes(ENTITY_STYLE_LINK_TYPE),
+        cadmpeg_ir::identity_key!("segment"),
+        60,
+    )];
+    let index = ProfileIndex::new(&[], &[], &links, &raw, &entities);
+    assert_eq!(
+        index.regions("segment", SKETCH_ORDINAL, &sketch, &[60]),
+        Some(ProfileRead::Regions {
+            sketch: sketch.id.clone(),
+            regions: vec![loop_region(&sketch, 0, &[])],
+        })
+    );
+    assert!(index
+        .regions("segment", SKETCH_ORDINAL + 1, &sketch, &[60])
+        .is_none());
+    assert!(index
+        .regions("segment", SKETCH_ORDINAL, &sketch, &[61])
+        .is_none());
+    let mut other = sketch.clone();
+    other.id = SketchId::mint("test:design:sketch#other").expect("sketch");
+    assert!(index
+        .regions("segment", SKETCH_ORDINAL, &other, &[60])
+        .is_none());
+    let mut spline = entities.clone();
+    spline[0].curve = ReadCurve::geometric(PlanarCurve::Nurbs(
+        cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            1,
+            vec![0., 0., 1., 2., 3., 4., 4.],
+            vec![
+                Point2::new(0., 0.),
+                Point2::new(2., 0.),
+                Point2::new(2., 2.),
+                Point2::new(0., 2.),
+                Point2::new(0., 0.),
+            ],
+            None,
+            true,
+        )
+        .expect("closed spline"),
+    ));
+    assert!(ProfileIndex::new(&[], &[], &links, &raw, &spline)
+        .regions("segment", SKETCH_ORDINAL, &sketch, &[60])
+        .is_some());
+    let mut open = entities.clone();
+    open[0].curve = ReadCurve::geometric(PlanarCurve::Line {
+        start: point(0., 0.),
+        end: point(1., 0.),
+    });
+    assert!(ProfileIndex::new(&[], &[], &links, &raw, &open)
+        .regions("segment", SKETCH_ORDINAL, &sketch, &[60])
+        .is_none());
+    let mut two = entities.to_vec();
+    two.push(all[0].clone());
+    assert!(ProfileIndex::new(&[], &[], &links, &raw, &two)
+        .regions("segment", SKETCH_ORDINAL, &sketch, &[60])
+        .is_none());
+}

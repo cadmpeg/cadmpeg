@@ -21,13 +21,24 @@ use cadmpeg_ir::examples::unit_cube;
 use predicates::prelude::predicate;
 use tempfile::tempdir;
 
-use crate::binary_support::{assert_refused, cadmpeg, read_json};
+#[cfg(any(
+    feature = "usd",
+    feature = "step",
+    feature = "iges",
+    all(feature = "fcstd", feature = "rhino"),
+    all(feature = "f3d", feature = "sldprt")
+))]
+use crate::binary_support::read_json;
+use crate::binary_support::{assert_refused, cadmpeg};
 #[cfg(feature = "creo")]
 use crate::support::geometryless_creo;
+#[cfg(feature = "step")]
+use crate::support::invalid_cube;
 #[cfg(feature = "sldprt")]
 use crate::support::sldprt_cube;
-use crate::support::{cube_fixture, fixture, invalid_cube};
+use crate::support::{cube_fixture, fixture};
 
+#[cfg(any(feature = "rhino", feature = "iges"))]
 /// Writes a document of one point, `cadir:model:point#KEY`, to
 /// `point.cadir.json` under `dir`.
 fn point_fixture(dir: &std::path::Path, key: &str) -> std::path::PathBuf {

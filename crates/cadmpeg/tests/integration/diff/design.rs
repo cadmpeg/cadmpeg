@@ -22,7 +22,9 @@ use cadmpeg_ir::{CadIr, ProductDefinition, Storage};
 use serde_json::Value;
 use tempfile::tempdir;
 
-use crate::binary_support::{cadmpeg, success_json};
+use crate::binary_support::cadmpeg;
+#[cfg(any(feature = "fcstd", feature = "alibre", feature = "sldprt"))]
+use crate::binary_support::success_json;
 use crate::support::{bare_feature, fixture};
 
 fn run(args: &[&str]) -> (Option<i32>, Value, Vec<u8>) {

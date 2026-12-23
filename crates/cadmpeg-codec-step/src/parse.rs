@@ -2897,6 +2897,8 @@ impl From<CodecError> for ResolveError {
 
 /// What an item's expansion is known to do before it copies anything.
 enum KnownOutcome {
+    /// The item names nothing to expand, so its values stay as they are.
+    Unchanged,
     /// Every expansion in the item fits the remaining nodes.
     Fits,
     /// The item stops at this bound.
@@ -2988,6 +2990,7 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
     ) -> Result<Option<String>, ResolveError> {
         let values = values.collect::<Vec<_>>();
         match self.known_outcome(&values) {
+            KnownOutcome::Unchanged => return Ok(None),
             KnownOutcome::Bounded(bound) => return Ok(Some(bound)),
             KnownOutcome::Unknown if self.discard_allowance.is_none() => {
                 return Ok(Some(Self::discard_limit_bound()));
@@ -3018,6 +3021,7 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
         let node_limit = Self::node_limit_bound();
         let mut budget = self.remaining_nodes;
         let mut payload = self.payload.remaining;
+        let mut changes = false;
         let mut pending = values
             .iter()
             .rev()
@@ -3032,6 +3036,7 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
                     else {
                         continue;
                     };
+                    changes = true;
                     if let Some((_, nodes, octets)) = self.memo.get(name) {
                         let Some(rest) = budget.checked_sub(*nodes) else {
                             return KnownOutcome::Bounded(node_limit);
@@ -3051,12 +3056,18 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
                         return KnownOutcome::Unknown;
                     }
                 }
-                Value::List(values) => pending.extend(values.iter().rev()),
+                Value::List(values) => {
+                    pending.extend(values.iter().rev());
+                }
                 Value::Typed(_, value) => pending.push(value),
                 _ => {}
             }
         }
-        KnownOutcome::Fits
+        if changes {
+            KnownOutcome::Fits
+        } else {
+            KnownOutcome::Unchanged
+        }
     }
 
     fn resolve_root(&mut self, value: &Value) -> Result<Value, ResolveError> {
@@ -3315,6 +3326,7 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
     ) -> Result<Option<String>, ResolveError> {
         let values = values.collect::<Vec<_>>();
         match self.known_outcome(&values) {
+            KnownOutcome::Unchanged => return Ok(None),
             KnownOutcome::Bounded(bound) => return Ok(Some(bound)),
             KnownOutcome::Unknown if self.discard_allowance.is_none() => {
                 return Ok(Some(Self::discard_limit_bound()));
@@ -3345,6 +3357,7 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
         let node_limit = Self::node_limit_bound();
         let mut budget = self.remaining_nodes;
         let mut payload = self.payload.remaining;
+        let mut changes = false;
         let mut pending = values
             .iter()
             .rev()
@@ -3364,6 +3377,7 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
                 }
                 _ => continue,
             };
+            changes |= self.bindings.contains_key(&key);
             let Some(fragment) = self
                 .bindings
                 .get(&key)
@@ -3397,7 +3411,11 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
                 return KnownOutcome::Unknown;
             }
         }
-        KnownOutcome::Fits
+        if changes {
+            KnownOutcome::Fits
+        } else {
+            KnownOutcome::Unchanged
+        }
     }
 
     fn clone_leaf(&mut self, value: &Value) -> Result<Value, ResolveError> {

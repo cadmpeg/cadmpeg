@@ -287,6 +287,42 @@ fn scope_framing_failures_name_the_field() {
     );
 }
 
+/// The tail of a source member after its body reference.
+fn selection_tail(words: [u32; 2]) -> Vec<u8> {
+    let mut bytes = reference(395).to_vec();
+    bytes.extend_from_slice(&words[0].to_le_bytes());
+    for guid in [
+        "11111111-2222-4333-8444-555555555555",
+        "66666666-7777-4888-8999-aaaaaaaaaaaa",
+    ] {
+        crate::test_support::lp_utf16(&mut bytes, guid);
+    }
+    bytes.extend_from_slice(&words[1].to_le_bytes());
+    bytes
+}
+
+#[test]
+fn a_source_member_tail_gives_its_two_selection_words() {
+    let words = |bytes: &[u8]| {
+        selection_words(&mut Cursor {
+            bytes,
+            at: 0,
+            deviations: Vec::new(),
+        })
+    };
+    for stored in [[1, 2], [3, 0]] {
+        assert_eq!(words(&selection_tail(stored)), Some(stored));
+    }
+    let tail = selection_tail([1, 2]);
+    assert_eq!(words(&tail[..tail.len() - 1]), None);
+    let mut no_reference = tail.clone();
+    no_reference[0] = 0;
+    assert_eq!(words(&no_reference), None);
+    let mut no_guid = tail;
+    no_guid[19] = b'x';
+    assert_eq!(words(&no_guid), None);
+}
+
 fn source_stream(
     count: u32,
     members: &[(u32, u32)],
@@ -306,9 +342,10 @@ fn source_stream(
         put(&mut stream, 25 + 11 * ordinal, &reference(*member));
     }
     for (member, body) in members {
-        let mut bytes = record(*member, 40);
+        let mut bytes = record(*member, 32);
         bytes[4..7].copy_from_slice(b"257");
         put(&mut bytes, 21, &reference(*body));
+        bytes.extend_from_slice(&selection_tail([1, 2]));
         records.push(RecordIndexEntry {
             entity_id: u64::from(*member),
             bulk_offset: u64::try_from(stream.len()).unwrap(),

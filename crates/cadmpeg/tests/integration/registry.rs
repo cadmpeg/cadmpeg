@@ -4,7 +4,9 @@
 use predicates::prelude::{predicate, PredicateBooleanExt};
 use tempfile::tempdir;
 
-use crate::binary_support::{assert_refused, cadmpeg};
+#[cfg(feature = "iges")]
+use crate::binary_support::assert_refused;
+use crate::binary_support::cadmpeg;
 use crate::support::{fixture, minimal_rhino_archive};
 
 /// `formats` states read and write separately, because they differ.

@@ -2075,145 +2075,120 @@ fn resolve_targeted_surface(
     rolling: &HashMap<u32, Option<B5Surface>>,
     budget: &WorkBudget,
 ) -> Result<Option<B5Surface>, CodecError> {
-    resolve_targeted_surface_inner(
-        object_id,
+    let mut resolver = TargetedSurfaceResolver {
         records,
         headers,
         resolved,
         rolling,
-        (HashSet::new(), 0),
         budget,
-    )
+        active: HashSet::new(),
+    };
+    resolver.resolve(object_id, 0)
 }
 
-fn resolve_targeted_surface_inner(
-    mut object_id: u32,
-    records: &HashMap<u32, Option<B5Record>>,
-    headers: &HashMap<u32, crate::families::a5a8::records::A8SurfaceHeader>,
-    resolved: &HashMap<u32, Option<B5Surface>>,
-    rolling: &HashMap<u32, Option<B5Surface>>,
-    (mut visited, depth): (HashSet<u32>, usize),
-    budget: &WorkBudget,
-) -> Result<Option<B5Surface>, CodecError> {
-    if depth >= MAX_TARGETED_SURFACE_OFFSET_DEPTH {
-        budget.exhaust();
-        return Ok(None);
-    }
-    if !budget.charge() {
-        return Ok(None);
-    }
-    loop {
-        if !visited.insert(object_id) || records.get(&object_id).is_some_and(Option::is_none) {
+struct TargetedSurfaceResolver<'a> {
+    records: &'a HashMap<u32, Option<B5Record>>,
+    headers: &'a HashMap<u32, crate::families::a5a8::records::A8SurfaceHeader>,
+    resolved: &'a HashMap<u32, Option<B5Surface>>,
+    rolling: &'a HashMap<u32, Option<B5Surface>>,
+    budget: &'a WorkBudget,
+    /// Objects on the current resolution path.
+    active: HashSet<u32>,
+}
+
+impl TargetedSurfaceResolver<'_> {
+    fn resolve(&mut self, object_id: u32, depth: usize) -> Result<Option<B5Surface>, CodecError> {
+        if depth >= MAX_TARGETED_SURFACE_OFFSET_DEPTH {
+            self.budget.exhaust();
             return Ok(None);
         }
-        let rolling_surface = rolling
-            .get(&object_id)
-            .and_then(Option::as_ref)
-            .map(copy_surface)
-            .transpose()?;
-        let resolved_surface = resolved
-            .get(&object_id)
-            .and_then(Option::as_ref)
-            .map(copy_surface)
-            .transpose()?;
-        match (rolling_surface, resolved_surface) {
-            (Some(left), Some(right)) if left != right => return Ok(None),
-            (Some(surface), _) | (_, Some(surface)) => return Ok(Some(surface)),
-            (None, None) => {}
-        }
-        let Some(record) = records.get(&object_id).and_then(Option::as_ref) else {
+        if !self.budget.charge() {
             return Ok(None);
-        };
-        if let Some(target) = surface_alias_target(record) {
-            object_id = target;
-            continue;
         }
-        if let Some(construction) = parse_supported_surface(record) {
-            let Some(carrier) = resolve_targeted_surface_inner(
-                construction.carrier_surface,
-                records,
-                headers,
-                resolved,
-                rolling,
-                (visited.clone(), depth + 1),
-                budget,
-            )?
-            else {
+        let mut path = Vec::new();
+        let surface = self.resolve_path(object_id, depth, &mut path)?;
+        for member in path {
+            self.active.remove(&member);
+        }
+        Ok(surface)
+    }
+
+    /// Follow aliases from `object_id`, adding each object to `path` and to the
+    /// active set, up to the object that carries or constructs the surface.
+    fn resolve_path(
+        &mut self,
+        mut object_id: u32,
+        depth: usize,
+        path: &mut Vec<u32>,
+    ) -> Result<Option<B5Surface>, CodecError> {
+        loop {
+            if !self.active.insert(object_id) {
+                return Ok(None);
+            }
+            path.push(object_id);
+            if self.records.get(&object_id).is_some_and(Option::is_none) {
+                return Ok(None);
+            }
+            let rolling_surface = self.rolling.get(&object_id).and_then(Option::as_ref);
+            let resolved_surface = self.resolved.get(&object_id).and_then(Option::as_ref);
+            match (rolling_surface, resolved_surface) {
+                (Some(left), Some(right)) if left != right => return Ok(None),
+                (Some(surface), _) | (_, Some(surface)) => return copy_surface(surface).map(Some),
+                (None, None) => {}
+            }
+            let Some(record) = self.records.get(&object_id).and_then(Option::as_ref) else {
                 return Ok(None);
             };
-            return Ok(supported_surface_parameters_match_carrier(
-                &construction.parameters,
-                &carrier,
-            )
-            .then_some(carrier));
+            if let Some(target) = surface_alias_target(record) {
+                object_id = target;
+                continue;
+            }
+            if let Some(construction) = parse_supported_surface(record) {
+                let carrier = self.resolve(construction.carrier_surface, depth + 1)?;
+                return Ok(carrier.filter(|carrier| {
+                    supported_surface_parameters_match_carrier(&construction.parameters, carrier)
+                }));
+            }
+            if record.family == 0xb5 && record.class == 0x30 {
+                return self.resolve_analytic_offset(record, depth);
+            }
+            return Ok(surface_node(record, self.headers.get(&object_id)));
         }
-        if record.family == 0xb5 && record.class == 0x30 {
-            return resolve_targeted_analytic_offset(
-                record,
-                records,
-                headers,
-                resolved,
-                rolling,
-                (&visited, depth + 1),
-                budget,
-            );
-        }
-        return Ok(surface_node(record, headers.get(&object_id)));
     }
-}
 
-fn resolve_targeted_analytic_offset(
-    record: &B5Record,
-    records: &HashMap<u32, Option<B5Record>>,
-    headers: &HashMap<u32, crate::families::a5a8::records::A8SurfaceHeader>,
-    resolved: &HashMap<u32, Option<B5Surface>>,
-    rolling: &HashMap<u32, Option<B5Surface>>,
-    (visited, depth): (&HashSet<u32>, usize),
-    budget: &WorkBudget,
-) -> Result<Option<B5Surface>, CodecError> {
-    if record.payload.first() != Some(&0x82) {
-        return Ok(None);
-    }
-    let mut position = 1;
-    let Some(carrier_id) = wire::tokens::object_ref(&record.payload, &mut position, true) else {
-        return Ok(None);
-    };
-    let Some(source_id) = wire::tokens::object_ref(&record.payload, &mut position, true) else {
-        return Ok(None);
-    };
-    let Some(carrier) = resolve_targeted_surface_inner(
-        carrier_id,
-        records,
-        headers,
-        resolved,
-        rolling,
-        (visited.clone(), depth),
-        budget,
-    )?
-    else {
-        return Ok(None);
-    };
-    let mut surfaces = BTreeMap::new();
-    surfaces.insert(carrier_id, copy_surface(&carrier)?);
-    if !matches!(carrier, B5Surface::RollingBall { .. }) {
-        let Some(source) = resolve_targeted_surface_inner(
-            source_id,
-            records,
-            headers,
-            resolved,
-            rolling,
-            (visited.clone(), depth),
-            budget,
-        )?
+    fn resolve_analytic_offset(
+        &mut self,
+        record: &B5Record,
+        depth: usize,
+    ) -> Result<Option<B5Surface>, CodecError> {
+        if record.payload.first() != Some(&0x82) {
+            return Ok(None);
+        }
+        let mut position = 1;
+        let Some(carrier_id) = wire::tokens::object_ref(&record.payload, &mut position, true)
         else {
             return Ok(None);
         };
-        surfaces.insert(source_id, source);
+        let Some(source_id) = wire::tokens::object_ref(&record.payload, &mut position, true) else {
+            return Ok(None);
+        };
+        let Some(carrier) = self.resolve(carrier_id, depth + 1)? else {
+            return Ok(None);
+        };
+        let mut surfaces = BTreeMap::new();
+        surfaces.insert(carrier_id, copy_surface(&carrier)?);
+        if !matches!(carrier, B5Surface::RollingBall { .. }) {
+            let Some(source) = self.resolve(source_id, depth + 1)? else {
+                return Ok(None);
+            };
+            surfaces.insert(source_id, source);
+        }
+        Ok(
+            parse_offset_surface(record, &surfaces, &BTreeMap::new(), &HashMap::new())
+                .is_some()
+                .then_some(carrier),
+        )
     }
-    if parse_offset_surface(record, &surfaces, &BTreeMap::new(), &HashMap::new()).is_none() {
-        return Ok(None);
-    }
-    Ok(Some(carrier))
 }
 
 fn parse_edge(record: &B5Record) -> Option<B5Edge> {

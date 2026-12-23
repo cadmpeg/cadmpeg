@@ -3,6 +3,9 @@ use super::*;
 use crate::design_v11::tests::body_results::{join, part, result};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::container::Rollback;
+use cadmpeg_ir::design::ops::dressup::Offset;
+use cadmpeg_ir::design::ops::dressup::OffsetResult;
+use cadmpeg_ir::design::ops::dressup::OffsetSet;
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 
 #[test]
@@ -118,6 +121,180 @@ fn unread_wrapper_resolves_but_an_opaque_collection_stays_unread() {
                 PickTarget::FeatureResult(feature)
             );
             assert!(picks.as_slice()[0].native.is_some());
+        }
+    }
+}
+
+/// A split of `target` by the surface tool `sheet`.
+fn surface_split() -> FeatureOperation {
+    use cadmpeg_ir::design::ops::body::{Split, SplitMode, SplitTool};
+    FeatureOperation::Split(Box::new(Split {
+        mode: SplitMode::ByTools {
+            targets: Some(super::super::operations::selections::native("target").expect("target")),
+            tools: SplitTool::Geometry {
+                tools: super::super::operations::selections::native("sheet").expect("tool"),
+                extend: None,
+            },
+            method: None,
+            kept: None,
+        },
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    }))
+}
+
+fn surface_tool(operation: &FeatureOperation) -> &Picks<cadmpeg_ir::design::selection::Unordered> {
+    use cadmpeg_ir::design::ops::body::{SplitMode, SplitTool};
+    let FeatureOperation::Split(value) = operation else {
+        panic!("split")
+    };
+    let SplitMode::ByTools {
+        tools: SplitTool::Geometry { tools, .. },
+        ..
+    } = &value.mode
+    else {
+        panic!("surface tool")
+    };
+    assert_eq!(tools.native.as_ref().expect("native")[0], "sheet");
+    &tools.picks
+}
+
+#[test]
+fn split_surface_tool_uses_only_an_unambiguous_active_earlier_sheet() {
+    for case in ["unique", "ambiguous", "suppressed", "rollback", "later"] {
+        let (mut ir, _) = part(Boolean::NewBody, join());
+        let first = ir.design.features[0].id.clone();
+        ir.design.features[1].definition.operation = surface_split();
+        let mut results = vec![result("first", "sheet")];
+        match case {
+            "ambiguous" => {
+                let mut other = ir.design.features[0].clone();
+                other.id = FeatureId::mint("inventor:design:feature#other").expect("id");
+                for container in &mut ir.design.containers {
+                    if let Container::Ordered { members, .. } = container {
+                        members.insert(1, Member::Feature(other.id.clone()));
+                    }
+                }
+                results.push(result("other", "sheet"));
+                ir.design.features.push(other);
+            }
+            "suppressed" => ir.design.features[0].suppressed = Some(Dimension::Literal(true)),
+            "rollback" => {
+                for container in &mut ir.design.containers {
+                    if let Container::Ordered { rollback, .. } = container {
+                        *rollback = Some(Rollback::Before(Member::Feature(first.clone())));
+                    }
+                }
+            }
+            "later" => {
+                for container in &mut ir.design.containers {
+                    if let Container::Ordered { members, .. } = container {
+                        members.reverse();
+                    }
+                }
+            }
+            _ => {}
+        }
+        project(&mut ir, &results).expect("project");
+        let tool = surface_tool(&ir.design.features[1].definition.operation);
+        let resolved = matches!(tool, Picks::Named(picks)
+            if picks.as_slice()[0].target == PickTarget::FeatureResult(first.clone()));
+        assert_eq!(resolved, case == "unique", "{case}");
+    }
+}
+
+fn stitch(wrapper: &str) -> FeatureOperation {
+    use cadmpeg_ir::design::ops::surface::Knit;
+    FeatureOperation::Knit(Box::new(Knit {
+        elements: super::super::operations::selections::native(wrapper).expect("elements"),
+        tolerance: None,
+        simplify: None,
+        healing: None,
+        federation: None,
+        output: cadmpeg_ir::design::options::SheetOutput {
+            solid: None,
+            boolean: None,
+        },
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    }))
+}
+
+fn face_offset(result: OffsetResult) -> FeatureOperation {
+    FeatureOperation::Offset(Box::new(Offset {
+        sets: vec![OffsetSet {
+            faces: Selection {
+                at: Anchor::Input,
+                picks: Picks::Unread,
+                native: None,
+            },
+            distance: None,
+        }],
+        result,
+        join: None,
+        face_meeting: None,
+        native_options: BTreeMap::default(),
+        source_settings: BTreeMap::default(),
+    }))
+}
+
+#[test]
+fn a_stitch_and_a_surface_copy_make_the_bodies_that_later_features_name() {
+    let copy = OffsetResult::Copy(cadmpeg_ir::design::options::SheetOutput {
+        solid: Some(cadmpeg_ir::design::options::Solidify::Sheet),
+        boolean: Some(Boolean::NewBody),
+    });
+    for (case, operation, creates) in [
+        ("stitch", stitch("input"), true),
+        ("surface copy", face_offset(copy), true),
+        ("in-place offset", face_offset(OffsetResult::Move {}), false),
+    ] {
+        let (mut ir, _) = part(Boolean::NewBody, join());
+        let first = ir.design.features[0].id.clone();
+        ir.design.features[0].definition.operation = operation;
+        ir.design.features[1].definition.operation = surface_split();
+        project(&mut ir, &[result("first", "sheet")]).expect("project");
+        let tool = surface_tool(&ir.design.features[1].definition.operation);
+        let resolved = matches!(tool, Picks::Named(picks)
+            if picks.as_slice()[0].target == PickTarget::FeatureResult(first.clone()));
+        assert_eq!(resolved, creates, "{case}");
+    }
+}
+
+#[test]
+fn a_stitch_operand_names_the_feature_that_made_it() {
+    use super::super::operations::selections;
+    let named = |wrapper| selections::named(wrapper, None).expect("pick");
+    let pair = selections::selection(vec![named("sheet"), named("other")]).expect("pair");
+    for (case, elements) in [
+        ("two operands", pair),
+        ("one operand", selections::native("sheet").expect("one")),
+    ] {
+        let (mut ir, _) = part(Boolean::NewBody, join());
+        let first = ir.design.features[0].id.clone();
+        let FeatureOperation::Knit(mut knit) = stitch("sheet") else {
+            panic!("stitch")
+        };
+        knit.elements = elements.clone();
+        ir.design.features[1].definition.operation = FeatureOperation::Knit(knit);
+        project(&mut ir, &[result("first", "sheet")]).expect("project");
+        let findings = cadmpeg_ir::validate::validate_neutral(&ir)
+            .expect("validation")
+            .findings;
+        assert!(
+            !findings.iter().any(|f| f.message.contains("Knit")),
+            "{case}: {findings:?}"
+        );
+        let FeatureOperation::Knit(value) = &ir.design.features[1].definition.operation else {
+            panic!("stitch")
+        };
+        match &value.elements.picks {
+            Picks::Named(picks) => {
+                assert_eq!(case, "two operands");
+                assert_eq!(picks.as_slice()[0].target, PickTarget::FeatureResult(first));
+                assert_eq!(picks.as_slice()[1], named("other"));
+            }
+            _ => assert_eq!(value.elements, elements, "{case}"),
         }
     }
 }

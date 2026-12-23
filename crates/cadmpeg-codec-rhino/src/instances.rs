@@ -1159,14 +1159,8 @@ pub(crate) fn parse_definitions(
                 .unwrap_or_default();
             let v5_layout =
                 archive == ArchiveVersion::V5 || (archive == ArchiveVersion::V6 && first != 0x00);
-            match extract_member_ids(data, class.class_data_range.clone(), archive, v5_layout) {
-                Ok(member_ids) => {
-                    result.scan.member_object_ids.extend(member_ids);
-                }
-                Err(FramingError::Resource(limit)) => return Err(FramingError::Resource(limit)),
-                Err(_) => {}
-            }
-            let mut definition = if v5_layout {
+            let class_data_range = class.class_data_range.clone();
+            let definition = if v5_layout {
                 parse_v5(
                     ctx,
                     data,
@@ -1184,16 +1178,27 @@ pub(crate) fn parse_definitions(
                     archive,
                     &mut warnings,
                 )
-            }?;
-            let userdata_degraded = apply_idef_alternative_path(
-                ctx,
-                data,
-                &userdata,
-                archive,
-                &mut definition,
-                &mut warnings,
-            )?;
-            Ok((definition, userdata_degraded))
+            }
+            .and_then(|mut definition| {
+                let userdata_degraded = apply_idef_alternative_path(
+                    ctx,
+                    data,
+                    &userdata,
+                    archive,
+                    &mut definition,
+                    &mut warnings,
+                )?;
+                Ok((definition, userdata_degraded))
+            });
+            // A definition that does not parse still names its members.
+            if definition.is_err() {
+                match extract_member_ids(data, class_data_range, archive, v5_layout) {
+                    Ok(member_ids) => result.scan.member_object_ids.extend(member_ids),
+                    Err(error @ FramingError::Resource(_)) => return Err(error),
+                    Err(_) => {}
+                }
+            }
+            definition
         })();
 
         result

@@ -2100,7 +2100,8 @@ pub(crate) fn parse_payloads(
         .iter()
         .map(|job| Ok(job.record(job.parse()?)))
         .collect::<Result<Vec<_>, CodecError>>()?;
-    if let Some(error) = jobs.stop {
+    let refused = jobs.refused.into_iter().next().map(|(_, error)| error);
+    if let Some(error) = jobs.stop.or(refused) {
         return Err(error);
     }
     Ok(payloads)
@@ -2133,7 +2134,8 @@ pub(crate) fn parsed_carrier_census(
             }
         }
     }
-    if let Some(error) = jobs.stop {
+    let unbound = jobs.refused.into_iter().next().map(|(_, error)| error);
+    if let Some(error) = jobs.stop.or(unbound) {
         return Err(error);
     }
     if let Some(error) = refused {
@@ -2155,9 +2157,13 @@ impl PayloadJob<'_, '_> {
         parse_reference_payload(&self.name, self.entry.data())
     }
 
+    fn payload_id(&self) -> String {
+        crate::native::native_child_id("shape-payload", &self.property.id, &self.name)
+    }
+
     fn record(&self, payload: ShapePayload) -> ShapePayloadRecord {
         ShapePayloadRecord {
-            id: crate::native::native_child_id("shape-payload", &self.property.id, &self.name),
+            id: self.payload_id(),
             property: self.property.id.clone(),
             entry: self.entry.id().to_owned(),
             payload,
@@ -2165,14 +2171,15 @@ impl PayloadJob<'_, '_> {
     }
 }
 
-/// The exact-shape properties in property order up to the first that does
-/// not bind its entry.
+/// The exact-shape properties in property order.
 struct PayloadJobs<'p, 'e> {
     /// The selected properties with their entries.
     jobs: Vec<PayloadJob<'p, 'e>>,
     /// The properties with a side entry the selection passes over.
     passed: Vec<&'p PropertyRecord>,
-    /// The refusal of the first property that does not bind its entry.
+    /// The properties whose carrier does not read, each with its refusal.
+    refused: Vec<(&'p PropertyRecord, CodecError)>,
+    /// The refusal that ends the decode while binding entries.
     stop: Option<CodecError>,
 }
 
@@ -2190,6 +2197,7 @@ impl<'p, 'e> PayloadJobs<'p, 'e> {
         let mut jobs = Self {
             jobs: Vec::new(),
             passed: Vec::new(),
+            refused: Vec::new(),
             stop: None,
         };
         for property in properties
@@ -2199,6 +2207,10 @@ impl<'p, 'e> PayloadJobs<'p, 'e> {
             let name = match direct_shape_entry(ctx, property) {
                 Ok(Some(name)) => name,
                 Ok(None) => continue,
+                Err(error) if pipeline::costs_one_shape(&error) => {
+                    jobs.refused.push((property, error));
+                    continue;
+                }
                 Err(error) => {
                     jobs.stop = Some(error);
                     break;
@@ -5755,20 +5767,24 @@ fn append_text_curve(
             basis,
         } => {
             let basis_id: CurveId = model_identity("curve", id.as_str(), "basis")?;
+            // A trimmed curve keeps its basis's parameter, so a trim of a trim is a trim of
+            // the curve under both.
+            let mut basis = basis.curve();
+            while let TextCurve::Trimmed { basis: inner, .. } = basis {
+                basis = inner.curve();
+            }
             let basis_index =
-                append_text_curve(ctx, basis.curve(), basis_id.clone(), association, transfer)?;
-            let parameter_range = crate::topology_transfer::normalize_occt_curve_range(
-                transfer.curves[basis_index]
-                    .geometry
-                    .solved()
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::NotImplemented(
-                            "carrier has no solved geometry".into(),
-                        )
-                    })?,
-                Some(*parameter_range),
-            )
-            .unwrap_or(*parameter_range);
+                append_text_curve(ctx, basis, basis_id.clone(), association, transfer)?;
+            let parameter_range = transfer.curves[basis_index]
+                .geometry
+                .solved()
+                .and_then(|basis| {
+                    crate::topology_transfer::normalize_occt_curve_range(
+                        basis,
+                        Some(*parameter_range),
+                    )
+                })
+                .unwrap_or(*parameter_range);
             let procedural_id: CurveId = id.clone();
             let admitted_payload =
                 cadmpeg_ir::geometry::curve_payloads::SubsetCurveConstruction::from_finite_parts(

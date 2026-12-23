@@ -415,22 +415,15 @@ pub(crate) fn unique_coordinate_bijection(
         domains: &[Vec<usize>],
         slots_by_class: &[Vec<usize>],
         slot_classes: &[usize],
-        forced: Option<(usize, usize)>,
     ) -> Result<Option<Vec<usize>>, CodecError> {
         let mut owner = ctx.alloc_filled(slot_classes.len(), None, "catia_bijection_owners")?;
         let mut order = Vec::new();
 
         for (vertex, domain) in domains.iter().enumerate() {
-            let count = if let Some((_, class)) =
-                forced.filter(|(forced_vertex, _)| *forced_vertex == vertex)
-            {
-                slots_by_class[class].len()
-            } else {
-                domain
-                    .iter()
-                    .map(|class| slots_by_class[*class].len())
-                    .sum()
-            };
+            let count = domain
+                .iter()
+                .map(|class| slots_by_class[*class].len())
+                .sum::<usize>();
             order.push((count, vertex));
         }
         order.sort_unstable_by(Ord::cmp);
@@ -450,17 +443,9 @@ pub(crate) fn unique_coordinate_bijection(
             let mut free_slot = None;
             while let Some(vertex) = queue.pop_front() {
                 let mut slots = Vec::new();
-                if let Some((_, class)) =
-                    forced.filter(|(forced_vertex, _)| *forced_vertex == vertex)
-                {
+                for &class in &domains[vertex] {
                     for &slot in &slots_by_class[class] {
                         slots.push(slot);
-                    }
-                } else {
-                    for &class in &domains[vertex] {
-                        for &slot in &slots_by_class[class] {
-                            slots.push(slot);
-                        }
                     }
                 }
                 for slot in slots {
@@ -569,24 +554,36 @@ pub(crate) fn unique_coordinate_bijection(
             slots_by_class[class].push(slot);
         }
     }
-    let Some(classes) = matching(ctx, &class_domains, &slots_by_class, &slot_classes, None)? else {
+    let Some(classes) = matching(ctx, &class_domains, &slots_by_class, &slot_classes)? else {
         return Ok(None);
     };
-    for (vertex, domain) in class_domains.iter().enumerate() {
+    // Every class is filled, so a second assignment exists only when vertices
+    // can exchange classes around a cycle of (assigned class, other class) edges.
+    let mut alternatives =
+        ctx.alloc_filled(class_count, Vec::new(), "catia_bijection_alternatives")?;
+    let mut incoming = ctx.alloc_filled(class_count, 0usize, "catia_bijection_class_incoming")?;
+    for (&assigned, domain) in classes.iter().zip(&class_domains) {
         for &class in domain {
-            if class != classes[vertex]
-                && matching(
-                    ctx,
-                    &class_domains,
-                    &slots_by_class,
-                    &slot_classes,
-                    Some((vertex, class)),
-                )?
-                .is_some()
-            {
-                return Ok(None);
+            if class != assigned {
+                alternatives[assigned].push(class);
+                incoming[class] += 1;
             }
         }
+    }
+    let mut acyclic = Vec::new();
+    acyclic.extend((0..class_count).filter(|&class| incoming[class] == 0));
+    let mut next = 0;
+    while let Some(&class) = acyclic.get(next) {
+        next += 1;
+        for &other in &alternatives[class] {
+            incoming[other] -= 1;
+            if incoming[other] == 0 {
+                acyclic.push(other);
+            }
+        }
+    }
+    if acyclic.len() != class_count {
+        return Ok(None);
     }
     let mut available = ctx.alloc_filled(class_count, Vec::new(), "catia_bijection_available")?;
     for (point, class) in point_classes.into_iter().enumerate() {

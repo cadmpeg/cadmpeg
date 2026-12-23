@@ -1,7 +1,7 @@
-#[cfg(feature = "rhino")]
 use crate::test_support::{
     cube_with_unreadable_point, source_fidelity, two_file_assembly, write_sidecar,
 };
+#[cfg(feature = "rhino")]
 use cadmpeg_test_support::wire;
 
 use std::path::{Path, PathBuf};

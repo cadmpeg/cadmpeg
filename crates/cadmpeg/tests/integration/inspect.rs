@@ -4,15 +4,21 @@
 use std::fs;
 
 use cadmpeg_ir::examples::unit_cube;
+#[cfg(any(feature = "fcstd", feature = "iges", feature = "rhino"))]
 use predicates::prelude::predicate;
 use tempfile::tempdir;
 
-use crate::binary_support::{assert_refused, cadmpeg, read_json, success_json};
+#[cfg(feature = "iges")]
+use crate::binary_support::read_json;
+#[cfg(feature = "rhino")]
+use crate::binary_support::success_json;
+use crate::binary_support::{assert_refused, cadmpeg};
+use crate::support::cube_fixture;
 use crate::support::fixture;
 #[cfg(feature = "fcstd")]
 use crate::support::minimal_fcstd;
 #[cfg(feature = "rhino")]
-use crate::support::{cube_fixture, minimal_rhino_archive, rhino_header, synthetic_rhino_point};
+use crate::support::{minimal_rhino_archive, rhino_header, synthetic_rhino_point};
 
 #[cfg(feature = "fcstd")]
 #[test]

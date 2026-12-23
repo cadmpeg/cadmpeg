@@ -2,6 +2,7 @@
 //! Fixture builders shared by the CLI test groups.
 
 use std::fs;
+#[cfg(feature = "fcstd")]
 use std::io::Write;
 
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
@@ -68,6 +69,7 @@ pub(crate) fn fixture(
     path
 }
 
+#[cfg(feature = "fcstd")]
 pub(crate) fn minimal_fcstd(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
     let path = dir.join(name);
     let file = fs::File::create(&path).unwrap();

@@ -68,6 +68,7 @@ impl Records {
         self.entries.iter().map(pair)
     }
 
+    #[cfg(test)]
     pub(crate) fn keys(&self) -> impl DoubleEndedIterator<Item = &u64> + ExactSizeIterator {
         self.entries.iter().map(|(id, _)| id)
     }
@@ -231,11 +232,6 @@ impl RecordTable {
 
     pub(super) fn contains_key(&self, id: u64) -> bool {
         self.position(id).is_some()
-    }
-
-    pub(super) fn get(&self, id: u64) -> Option<&RawRecord> {
-        let position = self.position(id)?;
-        Some(&self.records.entries[position].1)
     }
 
     pub(super) fn get_mut(&mut self, id: u64) -> Option<&mut RawRecord> {

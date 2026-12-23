@@ -8,7 +8,9 @@ use cadmpeg_ir::examples::unit_cube;
 use predicates::prelude::{predicate, PredicateBooleanExt};
 use tempfile::tempdir;
 
-use crate::binary_support::{assert_refused, cadmpeg, read_json, success_json, success_stdout};
+#[cfg(feature = "sldprt")]
+use crate::binary_support::success_stdout;
+use crate::binary_support::{assert_refused, cadmpeg, read_json, success_json};
 use crate::query_support::write;
 #[cfg(feature = "rhino")]
 use crate::support::minimal_rhino_archive;

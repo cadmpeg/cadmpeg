@@ -18,8 +18,8 @@ use cadmpeg_asm::asm_header;
 use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
-use crate::test_support::round_trip::{decode_smbh, into_source_less, write_and_decode};
+use crate::test_support::native_fixture::{decode_full, f3d_native, update_f3d_native};
+use crate::test_support::round_trip::{decode_smbh, into_source_less, write, write_and_decode};
 use crate::test_support::smbh_blends_fixture::synthetic_full_rolling_ball_smbh;
 use crate::test_support::smbh_curves_fixture::synthetic_geometry_with_procedural_curve_smbh;
 use crate::test_support::smbh_geometry_fixture::dangle_last_reference;
@@ -54,8 +54,8 @@ fn append_wire_carriers(ir: &mut cadmpeg_ir::CadIr, from: &mut cadmpeg_ir::CadIr
 /// The generated model of `smbh`, with no source image and its first wire on
 /// the inward side.
 #[track_caller]
-fn inward_wire(smbh: &[u8], context: &str) -> cadmpeg_ir::CadIr {
-    let mut source_less = into_source_less(decode_smbh(smbh, context));
+fn inward_wire(smbh: &[u8]) -> cadmpeg_ir::CadIr {
+    let mut source_less = into_source_less(decode_full(&f3d_with_smbh(smbh)));
     update_f3d_native(&mut source_less, |native| {
         native.wire_topologies[0].side = cadmpeg_asm::brep::records::WireSide::In;
     });
@@ -79,12 +79,7 @@ fn decode_builds_valid_topology_and_geometry() {
     use cadmpeg_ir::math::Point3;
 
     let f3d = f3d_with_smbh(&synthetic_geometry_smbh());
-    let mut cur = Cursor::new(f3d);
-    let result = EditableDecodeResult::from(
-        F3dCodec
-            .decode(&mut cur, &DecodeOptions::default())
-            .unwrap(),
-    );
+    let result = EditableDecodeResult::from(decode_full(&f3d));
 
     assert!(result.report().geometry_transferred());
     assert!(result
@@ -213,12 +208,7 @@ fn history_topology_decode_matches_full_brep_graph() {
 
 #[test]
 fn decode_transfers_generated_wire_body_topology() {
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_wire_body_smbh())),
-            &DecodeOptions::default(),
-        )
-        .expect("generated wire body decode");
+    let result = decode_full(&f3d_with_smbh(&synthetic_wire_body_smbh()));
     let mut result = EditableDecodeResult::from(result);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(
@@ -255,9 +245,7 @@ fn decode_transfers_generated_wire_body_topology() {
     let mut edited = Vec::new();
     crate::test_support::plan_inherited_write(result.ir(), result.source_fidelity(), &mut edited)
         .expect("wire-side retained edit");
-    let edited = F3dCodec
-        .decode(&mut Cursor::new(edited), &DecodeOptions::default())
-        .expect("wire-side retained round trip");
+    let edited = decode_full(&edited);
     assert_eq!(
         f3d_native(edited.ir()).wire_topologies[0].side,
         cadmpeg_asm::brep::records::WireSide::In
@@ -273,12 +261,7 @@ fn decode_transfers_generated_wire_body_topology() {
 
 #[test]
 fn decode_transfers_isolated_vertex_wire_topology() {
-    let result = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_free_vertex_body_smbh())),
-            &DecodeOptions::default(),
-        )
-        .expect("generated free-vertex body decode");
+    let result = decode_full(&f3d_with_smbh(&synthetic_free_vertex_body_smbh()));
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(
         result.ir().geometry.bodies[0].kind,
@@ -503,11 +486,10 @@ fn generated_source_less_writes_general_face_and_point_wire_body() {
         .points
         .append(&mut free.geometry.points);
 
-    let round_trip = write_and_decode(
+    let round_trip = decode_full(&write(
         &source_less,
         "source-less face-and-point-wire body encode",
-        "source-less face-and-point-wire body round trip",
-    );
+    ));
     assert_eq!(round_trip.ir().geometry.bodies.len(), 1);
     assert_eq!(
         round_trip.ir().geometry.bodies[0].kind,
@@ -576,7 +558,7 @@ fn generated_source_less_writes_solid_and_wire_bodies_together() {
 
 #[test]
 fn generated_source_less_writes_wire_body_topology() {
-    let source_less = inward_wire(&synthetic_wire_body_smbh(), "generated wire body decode");
+    let source_less = inward_wire(&synthetic_wire_body_smbh());
     let expected_curve = source_less.geometry.curves[0].geometry.clone();
     let expected_points = source_less
         .geometry
@@ -585,11 +567,7 @@ fn generated_source_less_writes_wire_body_topology() {
         .map(|point| point.position().get())
         .collect::<Vec<_>>();
 
-    let round_trip = write_and_decode(
-        &source_less,
-        "source-less wire body encode",
-        "source-less wire body round trip",
-    );
+    let round_trip = decode_full(&write(&source_less, "source-less wire body encode"));
     assert_eq!(round_trip.ir().geometry.bodies.len(), 1);
     assert_eq!(
         round_trip.ir().geometry.bodies[0].kind,
@@ -617,16 +595,8 @@ fn generated_source_less_writes_wire_body_topology() {
 
 #[test]
 fn generated_source_less_writes_isolated_vertex_wire() {
-    let source_less = inward_wire(
-        &synthetic_free_vertex_body_smbh(),
-        "generated free-vertex body decode",
-    );
-
-    let round_trip = write_and_decode(
-        &source_less,
-        "source-less free-vertex wire encode",
-        "source-less free-vertex wire round trip",
-    );
+    let source_less = inward_wire(&synthetic_free_vertex_body_smbh());
+    let round_trip = decode_full(&write(&source_less, "source-less free-vertex wire encode"));
     assert_eq!(round_trip.ir().geometry.bodies.len(), 1);
     assert_eq!(
         round_trip.ir().geometry.bodies[0].kind,
@@ -659,12 +629,7 @@ fn generated_source_less_writes_isolated_vertex_wire() {
 
 #[test]
 fn generated_source_less_writes_edge_and_point_wires_on_one_shell() {
-    let decoded = F3dCodec
-        .decode(
-            &mut Cursor::new(f3d_with_smbh(&synthetic_wire_body_smbh())),
-            &DecodeOptions::default(),
-        )
-        .expect("generated wire body decode");
+    let decoded = decode_full(&f3d_with_smbh(&synthetic_wire_body_smbh()));
     let free = F3dCodec
         .decode(
             &mut Cursor::new(f3d_with_smbh(&synthetic_free_vertex_body_smbh())),
@@ -704,9 +669,7 @@ fn generated_source_less_writes_edge_and_point_wires_on_one_shell() {
         .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less mixed-wire shell encode");
-    let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
-        .expect("source-less mixed-wire shell round trip");
+    let round_trip = decode_full(&encoded);
     assert_eq!(round_trip.ir().geometry.shells[0].wire_edges().count(), 1);
     assert_eq!(
         round_trip.ir().geometry.shells[0].free_vertices().count(),
@@ -742,7 +705,7 @@ fn generated_source_less_writes_edge_and_point_wires_on_one_shell() {
 
 #[test]
 fn generated_source_less_writes_two_independent_wire_bodies() {
-    let decoded = decode_smbh(&synthetic_wire_body_smbh(), "generated wire body decode");
+    let decoded = decode_full(&f3d_with_smbh(&synthetic_wire_body_smbh()));
     let mut source_less = into_source_less(decoded);
     let mut second = renamed_copy(
         &source_less,
@@ -799,7 +762,7 @@ fn generated_source_less_writes_two_independent_wire_bodies() {
 
 #[test]
 fn generated_source_less_writes_multi_edge_wire_ring() {
-    let decoded = decode_smbh(&synthetic_wire_body_smbh(), "generated wire body decode");
+    let decoded = decode_full(&f3d_with_smbh(&synthetic_wire_body_smbh()));
     let mut source_less = into_source_less(decoded);
     let mut second = renamed_copy(
         &source_less,
@@ -823,7 +786,7 @@ fn generated_source_less_writes_multi_edge_wire_ring() {
 
 #[test]
 fn generated_source_less_writes_multi_region_wire_body() {
-    let decoded = decode_smbh(&synthetic_wire_body_smbh(), "generated wire body decode");
+    let decoded = decode_full(&f3d_with_smbh(&synthetic_wire_body_smbh()));
     let mut source_less = into_source_less(decoded);
     let mut second = renamed_copy(
         &source_less,
@@ -870,7 +833,7 @@ fn generated_source_less_writes_multi_region_wire_body() {
 
 #[test]
 fn generated_source_less_writes_multi_shell_wire_region() {
-    let decoded = decode_smbh(&synthetic_wire_body_smbh(), "generated wire body decode");
+    let decoded = decode_full(&f3d_with_smbh(&synthetic_wire_body_smbh()));
     let mut source_less = into_source_less(decoded);
     let mut second = renamed_copy(
         &source_less,

@@ -3,6 +3,7 @@
 //! authoring scripts (`corpus/freecad_fcstd/author_fixtures.py`). The values
 //! hold whatever order the rings are listed in.
 
+use std::collections::BTreeMap;
 use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 
@@ -108,6 +109,7 @@ fn freecad_revolved_faces() {
 /// line.
 #[test]
 fn freecad_volumes() {
+    let mut reports = BTreeMap::new();
     for (file, needle, expected) in [
         ("core_design_product.FCStd", "#Cut:", 6000.0 - 160.0 * PI),
         ("core_design_product.FCStd", "#Cylinder:", 256.0 * PI),
@@ -116,8 +118,9 @@ fn freecad_volumes() {
         ("core_operations.FCStd", "#Loft:", 224.0 * PI),
         ("geometry_topology.FCStd", "#Swept:", 80.0 * PI),
     ] {
-        let path = corpus(file);
-        let report = measure_json(&[path.to_str().unwrap()]);
+        let report = reports
+            .entry(file)
+            .or_insert_with(|| measure_json(&[corpus(file).to_str().unwrap()]));
         let bodies: Vec<&Value> = report["measure"]["bodies"]
             .as_array()
             .unwrap()

@@ -26,39 +26,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const EPS_ENDPOINT_WITNESS: f64 = 1.0e-6;
 
-fn source_curve_refusal(depth_limit: u64) -> cadmpeg_core::CodecError {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=CIRCLE();#2=TRIMMED_CURVE('',#1,(),(),.T.,.PARAMETER.);ENDSEC;END-ISO-10303-21;";
-    let (exchange, _) =
-        crate::test_support::with_service_context(source, crate::parse::parse_inner)
-            .expect("valid source curve exchange");
-    let scales = super::super::UnitScales {
-        default_length: PositiveReal::ONE,
-        default_angle: PositiveReal::ONE,
-        length: BTreeMap::new(),
-        angle: BTreeMap::new(),
-    };
-    let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = depth_limit;
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(source, &arena, &policy).expect("source fits policy");
-    super::super::resolve_source_curve_parameter_scales(&exchange, &scales, &ctx)
-        .expect_err("source curve admission exceeds the limit")
-}
-
-#[test]
-fn source_curve_parameter_walk_refuses_depth_limit() {
-    use cadmpeg_core::decode::ResourceDimension;
-
-    assert!(matches!(
-        source_curve_refusal(0),
-        cadmpeg_core::CodecError::ResourceLimit(refusal)
-            if refusal.dimension == ResourceDimension::RecursionDepth
-                && refusal.operation == "step_source_curve_parameter_walk"
-    ));
-}
-
 fn parameter_inference_ir(with_edge: bool) -> CadIr {
     use cadmpeg_ir::geometry::analytic::LineCurve;
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};

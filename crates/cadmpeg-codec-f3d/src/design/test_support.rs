@@ -99,7 +99,7 @@ pub(crate) fn project_sketch_design(
     cadmpeg_core::CodecError,
 > {
     use crate::design::sketch_project::{close_profiles, project_planar_sketches};
-    let (mut sketches, entities) = project_planar_sketches(inputs)?;
+    let (mut sketches, entities) = project_planar_sketches(inputs, linear_tolerance)?;
     close_profiles(ctx, &mut sketches, &entities, linear_tolerance)?;
     Ok((sketches, entities))
 }
@@ -657,6 +657,59 @@ pub(crate) fn push_named_tail_lanes(
     bytes.extend_from_slice(&[0, 1, 0, 0, 1, third]);
     bytes.extend_from_slice(&ordinal.to_le_bytes());
     bytes.extend_from_slice(&[0; 3]);
+}
+
+/// The dimension annotation frame of the operands 40 and 41 after a null operand,
+/// with every reference spelled as a 51-byte typed local reference, and paired
+/// flag byte `0`.
+pub(crate) fn typed_annotation_of(
+    stream: &str,
+    annotation_bytes: Vec<u8>,
+) -> crate::records::dimensions::DesignDimensionAnnotationFrame {
+    let owner_reference_at = 194 + u64_from_index(annotation_bytes.len()) + 1;
+    let operand =
+        |index: u32, at: u64| crate::records::dimensions::DesignDimensionAnnotationOperand {
+            geometry_record_index: std::num::NonZeroU32::new(index),
+            geometry_reference_offset: at + 1,
+            role: 1,
+            role_offset: at + 51,
+        };
+    crate::records::dimensions::DesignDimensionAnnotationFrame::try_new_typed(
+        crate::records::dimensions::DesignDimensionAnnotationFrameDraft {
+            id: format!("{stream}:design-dimension-annotation-frame#50"),
+            companion_record_index: None,
+            governing_companion_record_index: 22,
+            byte_offset: 0,
+            class_tag: crate::records::references::DesignClassTag::try_from("256".to_owned())
+                .unwrap(),
+            record_index: 50,
+            frame_length: 600,
+            operands: vec![operand(0, 24), operand(40, 79), operand(41, 134)],
+            entity_genesis: None,
+            metadata_absent: false,
+            annotation_bytes,
+            annotation_byte_offset: 194,
+            governing_owner_record_index: 21,
+            governing_owner_reference_offset: owner_reference_at,
+            return_members: [40, 41]
+                .into_iter()
+                .zip([owner_reference_at + 55, owner_reference_at + 106])
+                .map(|(value, offset)| crate::records::identity::Located {
+                    value: std::num::NonZeroU32::new(value).unwrap(),
+                    offset,
+                })
+                .collect(),
+            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+                "257".to_owned(),
+            )
+            .unwrap(),
+            paired_byte_offset: 600,
+            owner_reference: 100,
+            owner_reference_offset: 620,
+        },
+        0,
+    )
+    .unwrap()
 }
 
 pub(crate) mod typed_dimension_frame;
