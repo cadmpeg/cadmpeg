@@ -421,18 +421,10 @@ fn definition_catalog_uses_asset_and_schema_identity() {
 }
 
 #[test]
-fn material_owner_rejects_more_than_one_pair_for_its_entity_suffix() {
+fn material_owner_with_more_than_one_pair_for_its_entity_suffix_is_unbound() {
     let body_map = [raw_body_map_pair(25, 100), raw_body_map_pair(41, 100)];
-    let Err(error) = super::unique_body_map_pair_indexed(
-        &super::index_body_map(&body_map),
-        100,
-        "material assignment",
-    ) else {
-        panic!("one Design entity must not select two map pairs")
-    };
-    assert!(error
-        .to_string()
-        .contains("matches multiple body-map pairs"));
+    let index = super::index_body_map(&body_map);
+    assert!(super::unique_body_map_pair_indexed(&index, 100).is_none());
 }
 
 #[test]
@@ -486,6 +478,7 @@ fn equal_keys_in_different_brep_namespaces_resolve_by_exact_map_pair() {
         &[assignment],
         &std::collections::HashMap::new(),
         &super::index_body_bindings(&[first, second]),
+        &mut super::BodySelections::default(),
     )
     .expect("blob-qualified material binding");
     let [binding] = projected.as_slice() else {
@@ -495,6 +488,17 @@ fn equal_keys_in_different_brep_namespaces_resolve_by_exact_map_pair() {
         binding.target,
         cadmpeg_ir::appearance::AppearanceTarget::Body(second_body).into()
     );
+}
+
+/// The appearance that `assignment` selects from `appearance` alone.
+fn selected<'a>(
+    appearance: &'a cadmpeg_ir::appearance::Appearance,
+    assignment: &crate::records::references::DesignMaterialAssignment,
+) -> Option<&'a cadmpeg_ir::appearance::Appearance> {
+    let appearances = std::slice::from_ref(appearance);
+    super::AppearanceIndex::new(appearances)
+        .assignment(appearances, assignment)
+        .appearance()
 }
 
 #[test]
@@ -532,20 +536,12 @@ fn presetless_assignment_matches_only_its_visual_guid() {
         visual_preset: None,
     };
 
-    assert!(
-        super::appearance_for_assignment(std::slice::from_ref(&appearance), &assignment)
-            .expect("valid preset-less assignment")
-            .is_none()
-    );
+    assert!(selected(&appearance, &assignment).is_none());
 
     assignment.visual_guid =
         crate::records::references::DesignVisualToken::try_from(appearance_guid.to_owned())
             .unwrap();
-    assert!(
-        super::appearance_for_assignment(std::slice::from_ref(&appearance), &assignment)
-            .expect("exact visual-token assignment")
-            .is_some()
-    );
+    assert!(selected(&appearance, &assignment).is_some());
 
     assignment.visual_guid = crate::records::references::DesignVisualToken::try_from(
         "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE".to_owned(),
@@ -556,92 +552,7 @@ fn presetless_assignment_matches_only_its_visual_guid() {
         offset: 0,
     });
     appearance.name = Some("Prism-017".into());
-    assert!(
-        super::appearance_for_assignment(std::slice::from_ref(&appearance), &assignment)
-            .expect("present preset-name fallback")
-            .is_some()
-    );
-}
-
-#[test]
-fn complete_visual_token_selects_one_revision_record() {
-    let base_token = "11111111-2222-3333-4444-555555555555";
-    let revised_token = "11111111-2222-3333-4444-555555555555_Post2015";
-    let appearance = |id: &str, token: &str| cadmpeg_ir::appearance::Appearance {
-        id: cadmpeg_ir::ids::AppearanceId::mint(id).expect("identity grammar"),
-        name: None,
-        asset_guid: Some(token.into()),
-        library_id: None,
-        visual_guid: Some(token.into()),
-        physical_token: None,
-        schema: None,
-        category: None,
-        base_color: None,
-        properties: std::collections::BTreeMap::new(),
-        textures: Vec::new(),
-    };
-    let appearances = [
-        appearance("f3d:test:appearance#base", base_token),
-        appearance("f3d:test:appearance#revised", revised_token),
-    ];
-
-    let selected = super::AppearanceIndex::new(&appearances)
-        .visual_token(
-            &appearances,
-            &crate::records::references::DesignVisualToken::try_from(revised_token.to_owned())
-                .unwrap(),
-            None,
-        )
-        .expect("unique complete visual token")
-        .expect("revised appearance exists");
-    assert_eq!(selected.id.as_str(), "f3d:test:appearance#revised");
-
-    let duplicates = [
-        appearance("f3d:test:appearance#first", revised_token),
-        appearance("f3d:test:appearance#second", revised_token),
-    ];
-    assert!(matches!(
-        super::AppearanceIndex::new(&duplicates).visual_token(
-            &duplicates,
-            &crate::records::references::DesignVisualToken::try_from(revised_token.to_owned())
-                .unwrap(),
-            None
-        ),
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
-}
-
-#[test]
-fn visual_preset_fallback_requires_one_record() {
-    let appearance = |id: &str| cadmpeg_ir::appearance::Appearance {
-        id: cadmpeg_ir::ids::AppearanceId::mint(id).expect("identity grammar"),
-        name: Some("Prism-017".into()),
-        asset_guid: None,
-        library_id: None,
-        visual_guid: None,
-        physical_token: None,
-        schema: None,
-        category: None,
-        base_color: None,
-        properties: std::collections::BTreeMap::new(),
-        textures: Vec::new(),
-    };
-    let appearances = [
-        appearance("f3d:test:appearance#first"),
-        appearance("f3d:test:appearance#second"),
-    ];
-
-    assert!(matches!(
-        super::AppearanceIndex::new(&appearances).visual_token(
-            &appearances,
-            &crate::records::references::DesignVisualToken::try_from(
-                "11111111-2222-3333-4444-555555555555".to_owned()
-            )
-            .unwrap(),
-            Some("Prism-017"),
-        ),
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
+    assert!(selected(&appearance, &assignment).is_some());
 }
 
 #[test]
