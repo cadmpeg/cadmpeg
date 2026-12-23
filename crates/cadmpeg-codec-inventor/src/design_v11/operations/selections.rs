@@ -170,7 +170,14 @@ pub(super) fn faces(value: &FaceRead) -> Projected<SetSelection> {
         } => {
             let mut picks = faces
                 .iter()
-                .map(|face| source_pick(face.selector))
+                .map(|face| {
+                    let mut pick = source_pick(face.selector);
+                    pick.witness = face.sample.clone().map(|surface| Witness {
+                        surface: Some(surface),
+                        ..Witness::default()
+                    });
+                    pick
+                })
                 .collect::<Vec<_>>();
             for name in unresolved {
                 picks.push(named(name, None)?);
