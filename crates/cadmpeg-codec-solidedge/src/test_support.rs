@@ -2,6 +2,12 @@
 
 use cadmpeg_container::compound::CompoundClassId;
 use cadmpeg_test_support::bytes::{put_u16, put_u32};
+use std::io::Cursor;
+
+use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picks};
+
+use crate::SolidEdgeCodec;
 
 const SECTOR: usize = 512;
 const MINI_SECTOR: usize = 64;
@@ -25,6 +31,35 @@ fn name_key(name: &str) -> (usize, String) {
 
 fn chunks(len: usize, size: usize) -> usize {
     len.div_ceil(size)
+}
+
+/// The four sides of the square of side 10 mm at the sketch origin.
+pub(crate) fn square() -> Vec<Member2d> {
+    vec![
+        Member2d::Line([0.0, 0.0, 0.01, 0.0]),
+        Member2d::Line([0.01, 0.0, 0.01, 0.01]),
+        Member2d::Line([0.01, 0.01, 0.0, 0.01]),
+        Member2d::Line([0.0, 0.01, 0.0, 0.0]),
+    ]
+}
+
+/// The one target that `selection` picks.
+#[track_caller]
+pub(crate) fn picked_sketch(selection: &OrderedSelection) -> PickTarget {
+    let Picks::Named(members) = &selection.picks else {
+        panic!("expected a named selection");
+    };
+    let [pick] = members.as_slice() else {
+        panic!("expected one pick");
+    };
+    pick.target.clone()
+}
+
+/// Decodes the Solid Edge document `bytes`.
+pub(crate) fn decode(bytes: Vec<u8>) -> DecodeResult {
+    SolidEdgeCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("the document decodes")
 }
 
 /// A compound document with a Solid Edge directory signature and the streams
@@ -1487,7 +1522,7 @@ pub(crate) use assembly::{
     family_document, family_document_with_streams, family_info, link_stream, member_table,
     member_table_of, member_table_with_replacements, plane_pick_bytes, relation_list_body,
     structure_entry, structure_items, structure_node, structure_stream, visibility_stream,
-    AssemblyPatternSpec, MemberSpec, OccurrenceSpec, RecordSpec, RelationSpec, SiteSpec,
+    AssemblyPatternSpec, CopySpec, MemberSpec, OccurrenceSpec, RecordSpec, RelationSpec, SiteSpec,
     PATTERN_OBJECT, PATTERN_SITE,
 };
 
@@ -1606,7 +1641,7 @@ pub(crate) use partitions::{
     two_solid_regions_partition, uncarried_ring_partition, uncarried_swept_ring_partition,
     wire_members_partition,
 };
-use partitions::{integer, node, pointer, pointers, real, vector};
+use partitions::{integer, node, partition_header, pointer, pointers, real, vector};
 
 mod reference_planes;
 pub(crate) use reference_planes::reference_plane_document;

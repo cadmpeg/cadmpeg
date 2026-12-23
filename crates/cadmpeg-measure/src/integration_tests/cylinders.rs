@@ -4,6 +4,7 @@
 
 use std::f64::consts::PI;
 
+use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::CadIr;
 
@@ -39,7 +40,7 @@ fn circle_at(z: f64) -> Circle {
 
 /// The side of the cylinder `r = 10`, `z ∈ [0, 30]`, as one ring with a
 /// seam: bottom circle, seam up, top circle reversed, seam down.
-fn seam_cut_side(sense: Sense) -> CadIr {
+pub(super) fn seam_cut_side(sense: Sense) -> (CadIr, SurfaceId) {
     let mut builder = Builder::new();
     let low = builder.vertex([RADIUS, 0.0, 0.0]);
     let high = builder.vertex([RADIUS, 0.0, HEIGHT]);
@@ -64,12 +65,12 @@ fn seam_cut_side(sense: Sense) -> CadIr {
         ]],
         true,
     );
-    builder.finish(BodyKind::Sheet)
+    (builder.finish(BodyKind::Sheet), surface)
 }
 
 #[test]
 fn a_seam_cut_side_face_measures_the_full_cylinder() {
-    let ir = seam_cut_side(Sense::Forward);
+    let (ir, _) = seam_cut_side(Sense::Forward);
     let report = measure(&ir, &faces());
     let face = only_face(&report);
     let measures = face.measures();
@@ -99,7 +100,7 @@ fn a_seam_cut_side_face_measures_the_full_cylinder() {
     );
     assert_eq!(*face.orientation().consistent(), Some(true));
 
-    let reversed = seam_cut_side(Sense::Reversed);
+    let (reversed, _) = seam_cut_side(Sense::Reversed);
     let report = measure(&reversed, &faces());
     let face = only_face(&report);
     assert_measured(

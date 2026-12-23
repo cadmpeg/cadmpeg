@@ -38,11 +38,11 @@ use cadmpeg_ir::units::UnitVector3;
 
 use crate::construction;
 use crate::extents::{
-    dimension_value, double_slot, is, measure_slot, named, profile_selection, real_at, slot,
-    DIMENSION_CLASS, KIND_AFTER_NAME_HOLE, KIND_FINITE, KIND_THROUGH_ALL, KIND_THROUGH_NEXT,
-    MM_PER_M, PART_CLASS, SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG,
+    dimension_slot, double_slot, is, measure_slot, named, named_of_class, profile_selection,
+    real_at, slot, KIND_AFTER_NAME_HOLE, KIND_FINITE, KIND_THROUGH_ALL, KIND_THROUGH_NEXT,
+    MM_PER_M, SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG,
 };
-use crate::features::{feature_id, function_span, Kind, Listed};
+use crate::features::{feature_id, part_functions, Listed};
 use crate::layout::{
     chamfer_slots, hole_2d, hole_prop_data, hole_slots, hole_thread, thin_wall_slots,
 };
@@ -169,7 +169,7 @@ fn angle(radians: f64, what: &str) -> Result<Dimension<InteriorAngle>, String> {
 
 /// The value of the `CLSID_JDim` a slot names; `None` where the slot holds
 /// `0`.
-fn dimension_slot(
+fn optional_dimension_slot(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
@@ -181,11 +181,7 @@ fn dimension_slot(
     if id == 0 {
         return Ok(None);
     }
-    let (found, class) = named(cluster, types, id, what)?;
-    if class != DIMENSION_CLASS {
-        return Err(format!("the {what} object is of class {class}"));
-    }
-    dimension_value(&found, what).map(Some)
+    dimension_slot(cluster, types, object, end, after, what).map(Some)
 }
 
 /// Whether the slot names a topology proxy.
@@ -281,11 +277,7 @@ fn proxy_at<'a>(
     after: usize,
     what: &str,
 ) -> Result<Object<'a>, String> {
-    let (found, class) = named(cluster, types, slot(object, end, after)?, what)?;
-    if class != PROXY_CLASS {
-        return Err(format!("the {what} object is of class {class}"));
-    }
-    Ok(found)
+    named_of_class(cluster, types, slot(object, end, after)?, what, PROXY_CLASS)
 }
 
 /// The size of a variable-radius set: one station for each vertex proxy,
@@ -343,7 +335,7 @@ fn variable_size(
         } else {
             return Err(format!("vertex {j} is not an end of the edge"));
         };
-        let radius = dimension_slot(
+        let radius = optional_dimension_slot(
             cluster,
             types,
             object,
@@ -463,20 +455,18 @@ fn hole(
     frame: &FrameValue,
 ) -> Result<Read, String> {
     let positions = positions(cluster, types, object, end)?;
-    let (prop, class) = named(
+    let prop = named_of_class(
         cluster,
         types,
         slot(object, end, HOLE_PROP_AFTER_NAME)?,
         "hole properties",
+        PROP_DATA_CLASS,
     )?;
-    if class != PROP_DATA_CLASS {
-        return Err(format!("the hole properties object is of class {class}"));
-    }
     let code = View::u32_le_at(prop.bytes, hole_prop_data::HOLE_TYPE)
         .ok_or_else(|| "the hole properties object is too short".to_owned())?;
     let diameter = real_at(&prop, hole_prop_data::DIAMETER, "hole diameter")?;
     let head_diameter = real_at(&prop, hole_prop_data::HEAD_DIAMETER, "head diameter")?;
-    let head_depth = match dimension_slot(
+    let head_depth = match optional_dimension_slot(
         cluster,
         types,
         object,
@@ -499,7 +489,7 @@ fn hole(
     let head = match code {
         HOLE_SIMPLE => HoleHead::Plain,
         HOLE_COUNTERSINK => {
-            let radians = match dimension_slot(
+            let radians = match optional_dimension_slot(
                 cluster,
                 types,
                 object,
@@ -545,7 +535,7 @@ fn hole(
     let extent = if is(kind, KIND_THROUGH_ALL) {
         Limit::ThroughAll
     } else if is(kind, KIND_FINITE) {
-        let depth = match dimension_slot(
+        let depth = match optional_dimension_slot(
             cluster,
             types,
             object,
@@ -650,7 +640,7 @@ fn round(
         )?;
         let kind = double_slot(cluster, types, object, end, kind_at, "set kind")?;
         let size = if is(kind, SET_CONSTANT_RADIUS) {
-            let radius = dimension_slot(cluster, types, object, end, radius_at, "radius")?
+            let radius = optional_dimension_slot(cluster, types, object, end, radius_at, "radius")?
                 .ok_or_else(|| format!("set {k} has no radius"))?;
             FilletSize::Radius(length(radius, "radius")?)
         } else if is(kind, SET_VARIABLE_RADIUS) && count == 1 {
@@ -768,7 +758,7 @@ fn thinwall(
     if !is(kind, THINWALL_INWARD) {
         return Err(format!("the thin-wall type {kind} is not 4"));
     }
-    let thickness = dimension_slot(
+    let thickness = optional_dimension_slot(
         cluster,
         types,
         object,
@@ -816,30 +806,17 @@ pub(crate) fn project(
     let mut selections = 0_usize;
     let mut threads = 0_usize;
     let mut depths = 0_usize;
-    for entry in listed {
-        let Kind::Function(Some(function)) = &entry.kind else {
-            continue;
-        };
-        if !matches!(
-            function.as_str(),
+    for (object_id, function, object, end) in part_functions(cluster, types, listed, |function| {
+        matches!(
+            function,
             "JMHoleFunction"
                 | "JMRoundFunction"
                 | "JMChamferFunction"
                 | "JMThinwallAssocFunctionNew"
-        ) {
-            continue;
-        }
-        let Some(object) = cluster.object(entry.object) else {
-            continue;
-        };
-        if types.class_name(object.form, object.flags) != Some(PART_CLASS) {
-            continue;
-        }
-        let Some((_, end)) = function_span(&object) else {
-            continue;
-        };
-        let id = feature_id(entry.object);
-        let read = match function.as_str() {
+        )
+    }) {
+        let id = feature_id(object_id);
+        let read = match function {
             "JMHoleFunction" => frame_of(ir, &id, &object, end)
                 .ok_or_else(|| "its profile is not a stated sketch".to_owned())
                 .and_then(|frame| hole(cluster, types, &object, end, &frame)),
@@ -854,8 +831,7 @@ pub(crate) fn project(
                         .is_ok_and(|side| is(side, SIDE_ASSUMED_AGAINST))
                 {
                     losses.push(SolidEdgeLossCode::FeatureHoleSideAssumed.note(format!(
-                        "feature object {:#x}: hole side 3 is assumed to drill against the profile normal",
-                        entry.object
+                        "feature object {object_id:#x}: hole side 3 is assumed to drill against the profile normal"
                     )));
                 }
                 let next_face = match &read.operation {
@@ -864,9 +840,8 @@ pub(crate) fn project(
                 };
                 if next_face {
                     losses.push(SolidEdgeLossCode::FeatureHoleExtentAssumed.note(format!(
-                        "feature object {:#x}: hole extent kind 14 is assumed to end at the next \
-                         face",
-                        entry.object
+                        "feature object {object_id:#x}: hole extent kind 14 is assumed to end at the next \
+                         face"
                     )));
                 }
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
@@ -880,9 +855,8 @@ pub(crate) fn project(
                 }
             }
             Err(reason) => losses.push(SolidEdgeLossCode::FeatureDressupUnread.note(format!(
-                "feature object {:#x} ({function}) does not read: {reason}; the feature stays \
-                 unresolved",
-                entry.object
+                "feature object {object_id:#x} ({function}) does not read: {reason}; the feature stays \
+                 unresolved"
             ))),
         }
     }

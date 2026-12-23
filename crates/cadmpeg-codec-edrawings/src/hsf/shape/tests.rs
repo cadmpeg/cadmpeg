@@ -7,29 +7,12 @@ use crate::dialect::Grammar;
 
 use super::{append_shell, apply, determinant, strip_triangles, MeshData, ShellError};
 use crate::hsf::scene::Scene;
-use crate::test_support::hsf::{
-    matrix, translation, BodySpec, Item, ModelSpec, NodeSpec, IDENTITY,
-};
+use crate::test_support::hsf::{matrix, translation, Item, ModelSpec, IDENTITY};
 
 const LIMITS: (usize, usize) = (1 << 20, 1 << 20);
 
 fn one_body(items: Vec<Item>) -> Vec<u8> {
-    ModelSpec {
-        document: "doc".into(),
-        bodies: vec![BodySpec {
-            colour: None,
-            subs: vec![items],
-        }],
-        tree: vec![NodeSpec::Part {
-            segment: "assempart0".into(),
-            name: "p".into(),
-            body: 0,
-            matrix: None,
-            user_name: false,
-        }],
-        state: None,
-    }
-    .stream()
+    ModelSpec::one_part("doc", "assempart0", "p", items, None).stream()
 }
 
 fn quad(z: f32) -> Item {

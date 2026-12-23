@@ -349,20 +349,6 @@ impl<'ir> CombinedPass<'_, 'ir> {
         (flux_bodies, flux_origins)
     }
 
-    fn face_uses_starved(
-        &self,
-        face: &cadmpeg_ir::topology::Face,
-        starved: &BTreeSet<&'ir str>,
-    ) -> bool {
-        let owners = &self.measurer.owners;
-        face.loops
-            .stated()
-            .filter_map(|loop_id| owners.loop_(loop_id.as_str()))
-            .flat_map(cadmpeg_ir::topology::Loop::coedges)
-            .filter_map(|coedge| owners.coedge(coedge.as_str()))
-            .any(|coedge| starved.contains(coedge.edge.as_str()))
-    }
-
     /// The faces of the document: those of declared bodies under the
     /// declared pass, then under the orientation pass the declared faces
     /// whose declared slice ran out and the other faces. Each pass is
@@ -445,7 +431,7 @@ impl<'ir> CombinedPass<'_, 'ir> {
         for (&face, (result, exhausted)) in declared.iter().zip(rows) {
             if exhausted {
                 oriented.push(face);
-            } else if self.face_uses_starved(face, starved) {
+            } else if self.measurer.uses_starved_edge(face, starved) {
                 starved.insert(face.id.as_str());
             }
             faces.insert(face.id.as_str(), result);
@@ -470,7 +456,7 @@ impl<'ir> CombinedPass<'_, 'ir> {
             oriented.iter().zip(orientations).enumerate()
         {
             let face_id = face.id.as_str();
-            if exhausted || self.face_uses_starved(face, starved) {
+            if exhausted || self.measurer.uses_starved_edge(face, starved) {
                 starved.insert(face_id);
             }
             if position < overridden {

@@ -6,9 +6,27 @@ use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
-use crate::report::WitnessKind;
+use crate::report::{FaceMeasures, MeasureReport, WitnessKind};
 use crate::select::Selection;
 use crate::test_support::builders::{assert_measured, measure, Builder, Circle, Frame};
+
+fn measure_faces(ir: &CadIr) -> MeasureReport {
+    measure(
+        ir,
+        &Selection {
+            all_faces: true,
+            ..Selection::default()
+        },
+    )
+}
+
+#[track_caller]
+fn one_cap(report: &MeasureReport) -> &FaceMeasures {
+    let [face] = report.faces().as_slice() else {
+        panic!("one cap")
+    };
+    face
+}
 
 fn cap(radius: f64, north: bool, reversed: bool, owned_pole: bool) -> CadIr {
     let mut builder = Builder::new();
@@ -85,16 +103,8 @@ fn owned_poles_confirm_their_spherical_caps_at_different_scales() {
     for radius in [0.1, 10.0, 10000.0] {
         for north in [false, true] {
             let ir = cap(radius, north, false, true);
-            let report = measure(
-                &ir,
-                &Selection {
-                    all_faces: true,
-                    ..Selection::default()
-                },
-            );
-            let [face] = report.faces().as_slice() else {
-                panic!("one cap")
-            };
+            let report = measure_faces(&ir);
+            let face = one_cap(&report);
             let area = face.measures().area().measured().unwrap_or_else(|| {
                 panic!(
                     "cap area at radius {radius}, north {north}: {:?}",
@@ -117,16 +127,8 @@ fn owned_poles_confirm_their_spherical_caps_at_different_scales() {
 fn owned_poles_contradict_reversed_spherical_caps() {
     for north in [false, true] {
         let ir = cap(10.0, north, true, true);
-        let report = measure(
-            &ir,
-            &Selection {
-                all_faces: true,
-                ..Selection::default()
-            },
-        );
-        let [face] = report.faces().as_slice() else {
-            panic!("one cap")
-        };
+        let report = measure_faces(&ir);
+        let face = one_cap(&report);
         assert_eq!(*face.orientation().consistent(), Some(false));
         assert!(face.measures().area().unavailable().is_some());
     }
@@ -135,16 +137,8 @@ fn owned_poles_contradict_reversed_spherical_caps() {
 #[test]
 fn a_synthesized_pole_crossing_keeps_the_cap_unconfirmed() {
     let ir = cap(10.0, true, false, false);
-    let report = measure(
-        &ir,
-        &Selection {
-            all_faces: true,
-            ..Selection::default()
-        },
-    );
-    let [face] = report.faces().as_slice() else {
-        panic!("one cap")
-    };
+    let report = measure_faces(&ir);
+    let face = one_cap(&report);
     assert_eq!(*face.orientation().consistent(), None);
     assert!(face
         .measures()
@@ -163,16 +157,8 @@ fn a_placed_cap_uses_its_model_space_pole() {
         [0.0, 1.0, 0.0, -20.0],
         [-1.0, 0.0, 0.0, 30.0],
     ]);
-    let report = measure(
-        &ir,
-        &Selection {
-            all_faces: true,
-            ..Selection::default()
-        },
-    );
-    let [face] = report.faces().as_slice() else {
-        panic!("one cap")
-    };
+    let report = measure_faces(&ir);
+    let face = one_cap(&report);
     assert_eq!(*face.orientation().consistent(), Some(true));
     assert_measured(face.measures().area(), 80.0 * PI, 100.0);
 }
@@ -180,16 +166,8 @@ fn a_placed_cap_uses_its_model_space_pole() {
 #[test]
 fn a_cap_within_the_coincidence_allowance_stays_unconfirmed() {
     let ir = cap(0.01, true, false, true);
-    let report = measure(
-        &ir,
-        &Selection {
-            all_faces: true,
-            ..Selection::default()
-        },
-    );
-    let [face] = report.faces().as_slice() else {
-        panic!("one cap")
-    };
+    let report = measure_faces(&ir);
+    let face = one_cap(&report);
     assert!(face.measures().area().unavailable().is_some());
     assert!(face.orientation().witness().is_none());
 }
@@ -230,16 +208,8 @@ fn an_unresolved_closed_edge_at_a_pole_cannot_confirm_the_face() {
         .carrier = cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(
         cadmpeg_ir::ids::CurveId::mint("test:missing:curve#pole").unwrap(),
     ));
-    let report = measure(
-        &ir,
-        &Selection {
-            all_faces: true,
-            ..Selection::default()
-        },
-    );
-    let [face] = report.faces().as_slice() else {
-        panic!("one cap")
-    };
+    let report = measure_faces(&ir);
+    let face = one_cap(&report);
     assert!(face.orientation().witness().is_none());
 }
 
@@ -295,16 +265,8 @@ fn a_sampled_nurbs_trim_does_not_certify_pole_clearance() {
         .find(|curve| curve.id == circle_curve)
         .unwrap()
         .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry));
-    let report = measure(
-        &ir,
-        &Selection {
-            all_faces: true,
-            ..Selection::default()
-        },
-    );
-    let [face] = report.faces().as_slice() else {
-        panic!("one cap")
-    };
+    let report = measure_faces(&ir);
+    let face = one_cap(&report);
     assert_measured(face.measures().area(), 80.0 * PI, 100.0);
     assert_eq!(*face.orientation().consistent(), None);
     assert!(face
@@ -348,15 +310,7 @@ fn a_degenerate_carrier_away_from_its_vertex_cannot_witness_the_pole() {
         .find(|edge| edge.id == pole_edge)
         .unwrap()
         .carrier = EdgeCarrier::unbounded(Some(curve));
-    let report = measure(
-        &ir,
-        &Selection {
-            all_faces: true,
-            ..Selection::default()
-        },
-    );
-    let [face] = report.faces().as_slice() else {
-        panic!("one cap")
-    };
+    let report = measure_faces(&ir);
+    let face = one_cap(&report);
     assert!(face.orientation().witness().is_none());
 }

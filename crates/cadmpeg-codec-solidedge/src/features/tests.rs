@@ -52,6 +52,37 @@ fn kinds(navigator: Navigator) -> Vec<Kind> {
     }
 }
 
+/// The result of `read` on the cluster that holds `objects`, with `classes`
+/// as its type table.
+fn with_cluster<T>(
+    objects: &[Object],
+    classes: &[&str],
+    read: impl FnOnce(&Cluster<'_>, &TypeTable) -> T,
+) -> T {
+    let (cluster, map) = cluster_and_map(objects);
+    let map = SpaceMap::parse(&map).unwrap();
+    let cluster = Cluster::parse(&cluster, &map).unwrap();
+    let types = TypeTable::parse(&type_table(classes, &[])).unwrap();
+    read(&cluster, &types)
+}
+
+/// The kinds that the navigator of such a cluster lists.
+fn kinds_of(objects: &[Object], classes: &[&str]) -> Vec<Kind> {
+    with_cluster(objects, classes, |cluster, types| {
+        kinds(navigator(cluster, types))
+    })
+}
+
+/// A reference plane object, as a part stores its principal planes.
+fn plane(id: u32) -> Object {
+    Object {
+        id,
+        form: 0,
+        flags: 0,
+        body: vec![0; 8],
+    }
+}
+
 #[test]
 fn navigator_with_no_feature_lists_none() {
     assert_eq!(
@@ -155,24 +186,9 @@ fn unreadable_function_block_leaves_the_kind_unread() {
     body[count_at..count_at + 4].copy_from_slice(&900_u32.to_le_bytes());
     let classes = ["ReferencePlaneObject", "CLSID_JMPart", "Nav"];
     let objects = [
-        Object {
-            id: 1,
-            form: 0,
-            flags: 0,
-            body: vec![0; 8],
-        },
-        Object {
-            id: 2,
-            form: 0,
-            flags: 0,
-            body: vec![0; 8],
-        },
-        Object {
-            id: 3,
-            form: 0,
-            flags: 0,
-            body: vec![0; 8],
-        },
+        plane(1),
+        plane(2),
+        plane(3),
         Object {
             id: 4,
             form: 1,
@@ -186,14 +202,7 @@ fn unreadable_function_block_leaves_the_kind_unread() {
             body: navigator_body([1, 2, 3], &[4]),
         },
     ];
-    let (cluster, map) = cluster_and_map(&objects);
-    let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&cluster, &map).unwrap();
-    let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
-    assert_eq!(
-        kinds(navigator(&cluster, &types)),
-        vec![Kind::Function(None)]
-    );
+    assert_eq!(kinds_of(&objects, &classes), vec![Kind::Function(None)]);
 }
 
 fn damaged(edit: impl FnOnce(&mut Vec<u8>)) -> Navigator {
@@ -263,24 +272,9 @@ fn final_word_value_does_not_change_the_listed_features() {
 fn listed_object_the_cluster_lacks_reads_as_unreadable() {
     let classes = ["ReferencePlaneObject", "Nav"];
     let objects = [
-        Object {
-            id: 1,
-            form: 0,
-            flags: 0,
-            body: vec![0; 8],
-        },
-        Object {
-            id: 2,
-            form: 0,
-            flags: 0,
-            body: vec![0; 8],
-        },
-        Object {
-            id: 3,
-            form: 0,
-            flags: 0,
-            body: vec![0; 8],
-        },
+        plane(1),
+        plane(2),
+        plane(3),
         Object {
             id: 5,
             form: 1,
@@ -288,23 +282,14 @@ fn listed_object_the_cluster_lacks_reads_as_unreadable() {
             body: navigator_body([1, 2, 3], &[44]),
         },
     ];
-    let (cluster, map) = cluster_and_map(&objects);
-    let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&cluster, &map).unwrap();
-    let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
-    assert_eq!(kinds(navigator(&cluster, &types)), vec![Kind::Unreadable]);
+    assert_eq!(kinds_of(&objects, &classes), vec![Kind::Unreadable]);
 }
 
 #[test]
 fn document_without_navigator_is_absent() {
     let classes = ["ReferencePlaneObject", "CLSID_JMPart"];
     let objects = [
-        Object {
-            id: 1,
-            form: 0,
-            flags: 0,
-            body: vec![0; 8],
-        },
+        plane(1),
         Object {
             id: 2,
             form: 1,
@@ -312,14 +297,12 @@ fn document_without_navigator_is_absent() {
             body: part_body("JMHoleFunction"),
         },
     ];
-    let (cluster, map) = cluster_and_map(&objects);
-    let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&cluster, &map).unwrap();
-    let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
-    assert_eq!(navigator(&cluster, &types), Navigator::Absent);
-    assert!(has_feature_objects(&cluster, &types));
-    let none = TypeTable::parse(&type_table(&classes[..1], &[])).unwrap();
-    assert!(!has_feature_objects(&cluster, &none));
+    with_cluster(&objects, &classes, |cluster, types| {
+        assert_eq!(navigator(cluster, types), Navigator::Absent);
+        assert!(has_feature_objects(cluster, types));
+        let none = TypeTable::parse(&type_table(&classes[..1], &[])).unwrap();
+        assert!(!has_feature_objects(cluster, &none));
+    });
 }
 
 #[test]
@@ -440,24 +423,9 @@ fn folder_count_beyond_its_bytes_is_unread() {
         body,
     };
     let objects = [
-        Object {
-            id: 1,
-            form: 0,
-            flags: 0,
-            body: vec![0; 8],
-        },
-        Object {
-            id: 2,
-            form: 0,
-            flags: 0,
-            body: vec![0; 8],
-        },
-        Object {
-            id: 3,
-            form: 0,
-            flags: 0,
-            body: vec![0; 8],
-        },
+        plane(1),
+        plane(2),
+        plane(3),
         object,
         Object {
             id: 5,
@@ -467,22 +435,12 @@ fn folder_count_beyond_its_bytes_is_unread() {
         },
     ];
     let classes = ["ReferencePlaneObject", "CLSID_JMFeatureGroup", "Nav"];
-    let (cluster, map) = cluster_and_map(&objects);
-    let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&cluster, &map).unwrap();
-    let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
-    assert_eq!(kinds(navigator(&cluster, &types)), vec![Kind::Folder(None)]);
+    assert_eq!(kinds_of(&objects, &classes), vec![Kind::Folder(None)]);
 }
 
 #[test]
 fn an_unreadable_listed_object_leaves_the_others_readable() {
     let classes = ["ReferencePlaneObject", "CLSID_JMPart", "Nav"];
-    let plane = |id| Object {
-        id,
-        form: 0,
-        flags: 0,
-        body: vec![0; 8],
-    };
     let objects = [
         plane(1),
         plane(2),
@@ -506,12 +464,8 @@ fn an_unreadable_listed_object_leaves_the_others_readable() {
             body: navigator_body([1, 2, 3], &[10, 44, 11]),
         },
     ];
-    let (cluster, map) = cluster_and_map(&objects);
-    let map = SpaceMap::parse(&map).unwrap();
-    let cluster = Cluster::parse(&cluster, &map).unwrap();
-    let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
     assert_eq!(
-        kinds(navigator(&cluster, &types)),
+        kinds_of(&objects, &classes),
         vec![
             Kind::Function(Some("JMProtrusionFunction".into())),
             Kind::Unreadable,

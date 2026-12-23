@@ -2,20 +2,19 @@
 #![allow(clippy::unwrap_used)]
 
 use std::f64::consts::FRAC_PI_2;
-use std::io::Cursor;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane};
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::units::FinitePoint2;
 
+use crate::test_support::decode;
 use crate::test_support::{
     profile_body, profile_group, sketch_document, sketch_document_with_classes, Member2d,
     ProfileFrame, SKETCH_CLASSES,
 };
-use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre coordinate with the hand-computed one.
 const EPS_MM: f64 = 1e-9;
@@ -30,12 +29,6 @@ const XY: ProfileFrame = ProfileFrame {
     normal: [0.0, 0.0, 1.0],
     x_axis: [1.0, 0.0, 0.0],
 };
-
-fn decode(bytes: Vec<u8>) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
-}
 
 fn with_members(frame: &ProfileFrame, members: &[Member2d]) -> DecodeResult {
     decode(sketch_document(

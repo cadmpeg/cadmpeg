@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::extents::double_slot;
+use crate::extents::{double_slot, output, profile_selection};
 use crate::layout::sweep_scale;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -21,8 +21,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use crate::extents::{output, profile_selection, PART_CLASS};
-use crate::features::{feature_id, function_span, Kind, Listed};
+use crate::features::{feature_id, part_functions, Listed};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{stated_sketch, sweep_profiles, SWEEP_FUNCTION};
@@ -137,23 +136,10 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    for entry in listed {
-        let Kind::Function(Some(function)) = &entry.kind else {
-            continue;
-        };
-        if function != SWEEP_FUNCTION {
-            continue;
-        }
-        let Some(object) = cluster.object(entry.object) else {
-            continue;
-        };
-        if types.class_name(object.form, object.flags) != Some(PART_CLASS) {
-            continue;
-        }
-        let Some((_, end)) = function_span(&object) else {
-            continue;
-        };
-        let id = feature_id(entry.object);
+    for (object_id, function, object, end) in part_functions(cluster, types, listed, |function| {
+        function == SWEEP_FUNCTION
+    }) {
+        let id = feature_id(object_id);
         match sweep(cluster, types, ir, &id, &object, end) {
             Ok((operation, dropped)) => {
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
@@ -165,9 +151,8 @@ pub(crate) fn project(
                 losses.extend(dropped);
             }
             Err(reason) => losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-                "the sweep of feature object {:#x} ({function}) does not read: {reason}; the \
-                 feature stays unresolved",
-                entry.object
+                "the sweep of feature object {object_id:#x} ({function}) does not read: {reason}; the \
+                 feature stays unresolved"
             ))),
         }
     }

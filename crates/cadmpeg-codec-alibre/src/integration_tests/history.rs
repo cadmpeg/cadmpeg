@@ -212,12 +212,7 @@ fn every_specimen_checks_with_a_design() {
             .collect();
         assert!(errors.is_empty(), "{name}: {errors:?}");
         assert_eq!(result.ir().design.scopes.len(), 1, "{name}");
-        let kinds: Vec<_> = result
-            .report()
-            .losses
-            .iter()
-            .map(|loss| loss.code.clone())
-            .collect();
+        let kinds = super::loss_kinds(&result);
         assert!(
             !kinds.contains(&AlibreLossCode::HistoryStreamUnread.kind()),
             "{name}"

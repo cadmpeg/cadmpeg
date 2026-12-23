@@ -63,22 +63,8 @@ fn decode_asm_binary(
     bytes: &[u8],
     header: &BinaryHeader,
 ) -> Result<Decoded, CodecError> {
-    let width = header.width;
-    let stream = crate::dialect::record_stream_start(bytes, Family::Asm, header);
-    let Some(stream) = stream else {
-        return Err(unsupported_unframed(
-            &StreamEvidence::Binary {
-                family: Family::Asm,
-                header,
-                stream: None,
-            },
-            "ASM binary header has no record stream",
-        ));
-    };
-    let (payload, face_children) = if ctx.container_only() {
-        (None, BTreeMap::new())
-    } else {
-        let start = stream.offset();
+    let frame = |start| {
+        let width = header.width;
         // A history-bearing stream ends its solved partition at the delta-state
         // boundary; a history-less stream ends at EOF without a terminator tag.
         let framed = match asm_header::solved_record_limit_with_header(bytes, header) {
@@ -104,50 +90,17 @@ fn decode_asm_binary(
                 CodecError::malformed(format_args!("SAB framing failed: {error}"))
             })
         })?;
-        let brep = decode_with_header(
-            ctx,
-            &records,
-            bytes,
-            Some(&header.metadata),
-            "stream",
-            cadmpeg_asm::asm_format!("sat"),
-            purpose(ctx),
-        )?;
-        (Some(brep), standalone_face_children(&records))
+        Ok((records, false))
     };
-    let mut attributes = BTreeMap::new();
-    source_header_attributes(&header.metadata, Family::Asm, &mut attributes);
-    let evidence = StreamEvidence::Binary {
-        family: Family::Asm,
-        header,
-        stream: Some(stream),
-    };
-    let mut result = build_result(
+    decode_binary(
         ctx,
         token,
-        Sha256Digest::digest(bytes),
-        payload.map(|brep| {
-            (
-                brep,
-                Unprojected {
-                    whole_stream: false,
-                    face_children,
-                },
-            )
-        }),
-        (&header.metadata, attributes),
-        None,
-        layers(&evidence),
-    )?;
-    if header.metadata.unreadable_product_fields().next().is_some() {
-        retain_source(
-            ctx,
-            &mut result,
-            bytes,
-            [("sat:source:header#0", 0..stream.offset())],
-        )?;
-    }
-    Ok(result)
+        bytes,
+        header,
+        Family::Asm,
+        "ASM binary header has no record stream",
+        frame,
+    )
 }
 
 fn decode_acis_binary(
@@ -156,22 +109,7 @@ fn decode_acis_binary(
     bytes: &[u8],
     header: &BinaryHeader,
 ) -> Result<Decoded, CodecError> {
-    let stream = crate::dialect::record_stream_start(bytes, Family::Acis, header);
-    let Some(stream) = stream else {
-        return Err(unsupported_unframed(
-            &StreamEvidence::Binary {
-                family: Family::Acis,
-                header,
-                stream: None,
-            },
-            "ACIS binary header has no record stream",
-        ));
-    };
-    let mut extensions = false;
-    let (payload, face_children) = if ctx.container_only() {
-        (None, BTreeMap::new())
-    } else {
-        let start = stream.offset();
+    let frame = |start| {
         let limit = acis_header::solved_record_limit_with_header(bytes, header);
         let framed = sab::frame_for_header(
             ctx,
@@ -187,9 +125,50 @@ fn decode_acis_binary(
                 CodecError::malformed(format_args!("ACIS SAB framing failed: {error}"))
             })
         })?;
-        extensions =
+        let extensions =
             !sab::normalize_extended_base(&mut records, header.metadata.save_format_version)
                 .is_empty();
+        Ok((records, extensions))
+    };
+    decode_binary(
+        ctx,
+        token,
+        bytes,
+        header,
+        Family::Acis,
+        "ACIS binary header has no record stream",
+        frame,
+    )
+}
+
+/// Decode one binary stream of `family`. `frame` reads the records from the
+/// start of the record stream and states whether it dropped base extensions.
+fn decode_binary(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    bytes: &[u8],
+    header: &BinaryHeader,
+    family: Family,
+    unframed: &str,
+    frame: impl FnOnce(usize) -> Result<(Vec<sab::Record>, bool), CodecError>,
+) -> Result<Decoded, CodecError> {
+    let stream = crate::dialect::record_stream_start(bytes, family, header);
+    let Some(stream) = stream else {
+        return Err(unsupported_unframed(
+            &StreamEvidence::Binary {
+                family,
+                header,
+                stream: None,
+            },
+            unframed,
+        ));
+    };
+    let mut extensions = false;
+    let (payload, face_children) = if ctx.container_only() {
+        (None, BTreeMap::new())
+    } else {
+        let (records, extended) = frame(stream.offset())?;
+        extensions = extended;
         let brep = decode_with_header(
             ctx,
             &records,
@@ -202,12 +181,12 @@ fn decode_acis_binary(
         (Some(brep), standalone_face_children(&records))
     };
     let mut attributes = BTreeMap::new();
-    source_header_attributes(&header.metadata, Family::Acis, &mut attributes);
+    source_header_attributes(&header.metadata, family, &mut attributes);
     // Every band frames and decodes the same way. Classification states
     // whether the grammar applied is the one the framed stream declares; it
     // gates nothing. Build the admitted evidence only after framing succeeds.
     let evidence = StreamEvidence::Binary {
-        family: Family::Acis,
+        family,
         header,
         stream: Some(stream),
     };

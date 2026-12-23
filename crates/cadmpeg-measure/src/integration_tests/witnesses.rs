@@ -4,6 +4,7 @@
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
+use cadmpeg_ir::ids::EdgeId;
 use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::CadIr;
 
@@ -179,9 +180,9 @@ fn everything() -> Selection {
     }
 }
 
-/// A cylinder of radius 5 from `z = 0` to `z = 10` closed by two
-/// hemispheres; the top dome has `top` as its sense.
-pub(super) fn capsule(top: Sense) -> CadIr {
+/// A cylinder of radius 5 from `z = 0` to `z = 10` whose top is closed by a
+/// hemisphere with `top` as its sense, and the circle that bounds its open end.
+pub(super) fn domed_cylinder(top: Sense) -> (Builder, EdgeId) {
     let mut builder = Builder::new();
     let low = builder.vertex([RADIUS, 0.0, 0.0]);
     let high = builder.vertex([RADIUS, 0.0, LENGTH]);
@@ -205,6 +206,12 @@ pub(super) fn capsule(top: Sense) -> CadIr {
     );
     let upper = builder.sphere(Frame::z_up([0.0, 0.0, LENGTH]), RADIUS);
     builder.face(&upper, top, &[vec![(rim, Sense::Forward)]], true);
+    (builder, bottom)
+}
+
+/// [`domed_cylinder`] with a second hemisphere that closes the open end.
+pub(super) fn capsule(top: Sense) -> CadIr {
+    let (mut builder, bottom) = domed_cylinder(top);
     let lower = builder.sphere(Frame::z_up([0.0; 3]), RADIUS);
     builder.face(
         &lower,

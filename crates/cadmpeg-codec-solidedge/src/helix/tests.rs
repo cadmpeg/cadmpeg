@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{HelicalSection, HelicalSweep, HelixLaw, HelixShape};
@@ -11,8 +9,8 @@ use cadmpeg_ir::design::options::{Boolean, Hand, NativeOption};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
 use crate::sketches::sketch_id;
+use crate::test_support::decode;
 use crate::test_support::{helix_document, HelixSpec, Member2d, ProfileFrame, Slot, EXTENT_SET};
-use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre value with the hand-computed one.
 const EPS_VALUE: f64 = 1e-9;
@@ -23,12 +21,6 @@ const XY: ProfileFrame = ProfileFrame {
     normal: [0.0, 0.0, 1.0],
     x_axis: [1.0, 0.0, 0.0],
 };
-
-fn decode(bytes: Vec<u8>) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("synthetic helix value")
-}
 
 fn codes(result: &DecodeResult) -> Vec<String> {
     result

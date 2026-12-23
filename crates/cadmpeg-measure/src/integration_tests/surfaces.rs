@@ -10,43 +10,14 @@ use cadmpeg_ir::topology::{Body, BodyKind, Region, Sense, Shell};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
+use super::cylinders::seam_cut_side;
 use crate::reason::{Category, UnavailableReason};
 use crate::report::{CarrierParameters, RowPlacement, RowStatus, SurfaceMeasures};
 use crate::select::{Selection, SurfaceKind};
-use crate::test_support::builders::{assert_measured, measure, Builder, Frame};
+use crate::test_support::builders::{assert_measured, measure};
 use crate::value::Quantity;
 
 const RADIUS: f64 = 10.0;
-const HEIGHT: f64 = 30.0;
-
-/// The seam-cut side of the cylinder `r = 10`, `z ∈ [0, 30]`.
-fn cylinder_side() -> (CadIr, SurfaceId) {
-    let mut builder = Builder::new();
-    let low = builder.vertex([RADIUS, 0.0, 0.0]);
-    let high = builder.vertex([RADIUS, 0.0, HEIGHT]);
-    let bottom = builder.circle([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], RADIUS, &low);
-    let top = builder.circle(
-        [0.0, 0.0, HEIGHT],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-        RADIUS,
-        &high,
-    );
-    let seam = builder.line(&low, &high);
-    let surface = builder.cylinder(Frame::z_up([0.0; 3]), RADIUS);
-    builder.face(
-        &surface,
-        Sense::Forward,
-        &[vec![
-            (bottom, Sense::Forward),
-            (seam.clone(), Sense::Forward),
-            (top, Sense::Reversed),
-            (seam, Sense::Reversed),
-        ]],
-        true,
-    );
-    (builder.finish(BodyKind::Sheet), surface)
-}
 
 fn surface_row(ir: &CadIr, surface: &SurfaceId) -> SurfaceMeasures {
     let report = measure(
@@ -77,7 +48,7 @@ fn point(quantity: &Quantity<crate::value::Point>) -> [f64; 3] {
 
 #[test]
 fn a_surface_row_reports_the_carrier_and_the_faces_that_use_it() {
-    let (ir, surface) = cylinder_side();
+    let (ir, surface) = seam_cut_side(Sense::Forward);
     let row = surface_row(&ir, &surface);
     assert_eq!(row.carrier().surface(), surface.as_str());
     assert_eq!(*row.carrier().kind(), SurfaceKind::Cylinder);
@@ -106,7 +77,7 @@ fn a_surface_row_reports_the_carrier_and_the_faces_that_use_it() {
 
 #[test]
 fn a_surface_row_is_placed_by_the_body_that_uses_it() {
-    let (mut ir, surface) = cylinder_side();
+    let (mut ir, surface) = seam_cut_side(Sense::Forward);
     ir.geometry.bodies[0].transform = Some(
         Transform::affine([
             [1.0, 0.0, 0.0, 5.0],
@@ -125,7 +96,7 @@ fn a_surface_row_is_placed_by_the_body_that_uses_it() {
 /// The cylinder side with a second body whose face uses the same surface
 /// under another placement.
 fn shared_by_two_placements() -> (CadIr, SurfaceId) {
-    let (mut ir, surface) = cylinder_side();
+    let (mut ir, surface) = seam_cut_side(Sense::Forward);
     let mut face = ir.geometry.faces[0].clone();
     let shell = ShellId::mint("test:model:shell#second").expect("identity");
     let region = RegionId::mint("test:model:region#second").expect("identity");
@@ -179,7 +150,7 @@ fn a_surface_shared_by_bodies_with_different_placements_has_no_placed_parameters
 
 /// The cylinder side with a plane surface no face uses.
 fn with_unused_plane() -> (CadIr, SurfaceId) {
-    let (mut ir, _) = cylinder_side();
+    let (mut ir, _) = seam_cut_side(Sense::Forward);
     let mut builder_surface = ir.geometry.surfaces[0].clone();
     builder_surface.id = SurfaceId::mint("test:model:surface#unused").expect("identity");
     builder_surface.geometry = cadmpeg_ir::geometry::SurfaceGeometry::Solved(
@@ -222,7 +193,7 @@ fn a_surface_no_face_uses_is_reported_as_stored() {
 /// The cylinder side moved onto the parallel offset of its cylinder by
 /// 1 mm: an unknown carrier with a construction and no solved cache.
 fn offset_side() -> (CadIr, SurfaceId, SurfaceId) {
-    let (mut ir, cylinder) = cylinder_side();
+    let (mut ir, cylinder) = seam_cut_side(Sense::Forward);
     let offset = SurfaceId::mint("test:model:surface#offset").expect("identity");
     ir.geometry.surfaces.push(Surface {
         id: offset.clone(),

@@ -2345,16 +2345,15 @@ mod tests {
         ))
     }
 
-    #[test]
-    fn polyline_trim_uses_nearest_points_instead_of_tolerance_witnesses() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[0; 4], &arena, &policy).expect("context");
+    /// One edge over `geometry` from the first of `vertices` to the last,
+    /// each a position with its own tolerance.
+    fn one_edge_document(
+        vertices: &[(Point3, Option<f64>)],
+        geometry: CurveGeometry,
+        tolerance: Option<f64>,
+    ) -> CadIr {
         let mut ir = CadIr::empty();
-        for (id, position) in [
-            (1, Point3::new(0.0, 0.01, 0.0)),
-            (2, Point3::new(10.0, 2.0, 0.0)),
-        ] {
+        for (id, &(position, tolerance)) in (1..).zip(vertices) {
             ir.geometry.points.push(Point::new(
                 point_id(0, id),
                 FinitePoint3::new(position).expect("point"),
@@ -2363,33 +2362,63 @@ mod tests {
             ir.geometry.vertices.push(Vertex {
                 id: vertex_id(0, id),
                 point: point_id(0, id),
-                tolerance: None,
+                tolerance: tolerance.and_then(PositiveLength::new),
             });
         }
         ir.geometry.curves.push(Curve {
             id: curve_id(0, 1),
-            geometry: synthetic_polyline(&[
+            geometry,
+            parameter_range: None,
+            source_object: None,
+        });
+        let last = u32::try_from(vertices.len()).expect("few vertices");
+        ir.geometry.edges.push(Edge {
+            id: edge_id(0, 1),
+            carrier: EdgeCarrier::Curve(curve_id(0, 1)),
+            ends: Some(EdgeEnds::new(vertex_id(0, 1), vertex_id(0, last))),
+            tolerance: tolerance.and_then(PositiveLength::new),
+        });
+        ir
+    }
+
+    /// `ir` after `trim_edges`, with the losses it charged.
+    #[track_caller]
+    fn trimmed(mut ir: CadIr) -> (CadIr, Vec<LossNote>) {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[0; 4], &arena, &policy).expect("context");
+        let mut losses = Vec::new();
+        trim_edges(&ctx, &mut ir, &BTreeMap::new(), 1.0e-6, &mut losses).expect("trim");
+        ctx.finish_session().expect("session");
+        (ir, losses)
+    }
+
+    fn line_along_x() -> CurveGeometry {
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
+                .expect("line"),
+        ))
+    }
+
+    #[test]
+    fn polyline_trim_uses_nearest_points_instead_of_tolerance_witnesses() {
+        let (ir, losses) = trimmed(one_edge_document(
+            &[
+                (Point3::new(0.0, 0.01, 0.0), None),
+                (Point3::new(10.0, 2.0, 0.0), None),
+            ],
+            synthetic_polyline(&[
                 [0.0, 0.0, 0.0],
                 [0.0, 10.0, 0.0],
                 [10.0, 10.0, 0.0],
                 [10.0, 0.0, 0.0],
             ]),
-            parameter_range: None,
-            source_object: None,
-        });
-        ir.geometry.edges.push(Edge {
-            id: edge_id(0, 1),
-            carrier: EdgeCarrier::Curve(curve_id(0, 1)),
-            ends: Some(EdgeEnds::new(vertex_id(0, 1), vertex_id(0, 2))),
-            tolerance: PositiveLength::new(0.02),
-        });
-        let mut losses = Vec::new();
-        trim_edges(&ctx, &mut ir, &BTreeMap::new(), 1e-6, &mut losses).expect("trim");
+            Some(0.02),
+        ));
         assert!(losses.is_empty());
         let range = ir.geometry.edges[0].param_range().expect("range").get();
         assert!((range[0] - 0.001).abs() < 1e-12);
         assert!((range[1] - 2.8).abs() < 1e-12);
-        ctx.finish_session().expect("session");
     }
 
     #[test]
@@ -2448,42 +2477,16 @@ mod tests {
 
     #[test]
     fn off_polyline_endpoint_keeps_the_trim_loss() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[0; 4], &arena, &policy).expect("context");
-        let mut ir = CadIr::empty();
-        for (id, position) in [
-            (1, Point3::new(0.0, 0.0, 0.0)),
-            (2, Point3::new(0.5, 0.03, 0.0)),
-        ] {
-            ir.geometry.points.push(Point::new(
-                point_id(0, id),
-                FinitePoint3::new(position).expect("point"),
-                None,
-            ));
-            ir.geometry.vertices.push(Vertex {
-                id: vertex_id(0, id),
-                point: point_id(0, id),
-                tolerance: None,
-            });
-        }
-        ir.geometry.curves.push(Curve {
-            id: curve_id(0, 1),
-            geometry: synthetic_polyline(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
-            parameter_range: None,
-            source_object: None,
-        });
-        ir.geometry.edges.push(Edge {
-            id: edge_id(0, 1),
-            carrier: EdgeCarrier::Curve(curve_id(0, 1)),
-            ends: Some(EdgeEnds::new(vertex_id(0, 1), vertex_id(0, 2))),
-            tolerance: PositiveLength::new(0.02),
-        });
-        let mut losses = Vec::new();
-        trim_edges(&ctx, &mut ir, &BTreeMap::new(), 1e-6, &mut losses).expect("trim");
+        let (ir, losses) = trimmed(one_edge_document(
+            &[
+                (Point3::new(0.0, 0.0, 0.0), None),
+                (Point3::new(0.5, 0.03, 0.0), None),
+            ],
+            synthetic_polyline(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
+            Some(0.02),
+        ));
         assert_eq!(losses.len(), 1);
         assert!(ir.geometry.edges[0].param_range().is_none());
-        ctx.finish_session().expect("session");
     }
 
     #[test]
@@ -2491,20 +2494,7 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::default();
         let (ctx, _) = DecodeContext::from_root_bytes(&[0; 4], &arena, &policy).expect("context");
-        let mut ir = CadIr::empty();
         let positions = [Point3::new(-1.0, 2.0, 0.0), Point3::new(2.0, 2.0, 0.0)];
-        for (id, position) in (1..=2).zip(positions) {
-            ir.geometry.points.push(Point::new(
-                point_id(0, id),
-                FinitePoint3::new(position).expect("point"),
-                None,
-            ));
-            ir.geometry.vertices.push(Vertex {
-                id: vertex_id(0, id),
-                point: point_id(0, id),
-                tolerance: None,
-            });
-        }
         let curve = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
             3,
             vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
@@ -2520,59 +2510,23 @@ mod tests {
             !crate::intersection::reaches_vertices(&ctx, &geometry, Some(positions), 1e-6)
                 .expect("admission")
         );
-        ir.geometry.curves.push(Curve {
-            id: curve_id(0, 1),
+        ctx.finish_session().expect("session");
+        let (ir, losses) = trimmed(one_edge_document(
+            &positions.map(|position| (position, None)),
             geometry,
-            parameter_range: None,
-            source_object: None,
-        });
-        ir.geometry.edges.push(Edge {
-            id: edge_id(0, 1),
-            carrier: EdgeCarrier::Curve(curve_id(0, 1)),
-            ends: Some(EdgeEnds::new(vertex_id(0, 1), vertex_id(0, 2))),
-            tolerance: None,
-        });
-        let mut losses = Vec::new();
-        trim_edges(&ctx, &mut ir, &BTreeMap::new(), 1e-6, &mut losses).expect("trim");
+            None,
+        ));
         assert_eq!(losses.len(), 1);
         assert!(ir.geometry.edges[0].param_range().is_none());
-        ctx.finish_session().expect("session");
     }
 
     #[test]
     fn closed_edge_on_a_nonperiodic_carrier_trims_without_failing() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[0; 4], &arena, &policy).expect("context");
-        let mut ir = CadIr::empty();
-        let point = point_id(0, 1);
-        ir.geometry.points.push(Point::new(
-            point.clone(),
-            FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).expect("finite"),
+        let (ir, losses) = trimmed(one_edge_document(
+            &[(Point3::new(1.0, 0.0, 0.0), None)],
+            line_along_x(),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: vertex_id(0, 1),
-            point,
-            tolerance: None,
-        });
-        ir.geometry.curves.push(Curve {
-            id: curve_id(0, 1),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
-                    .expect("line"),
-            )),
-            parameter_range: None,
-            source_object: None,
-        });
-        ir.geometry.edges.push(Edge {
-            id: edge_id(0, 1),
-            carrier: EdgeCarrier::Curve(curve_id(0, 1)),
-            ends: Some(EdgeEnds::new(vertex_id(0, 1), vertex_id(0, 1))),
-            tolerance: None,
-        });
-        let mut losses = Vec::new();
-        trim_edges(&ctx, &mut ir, &BTreeMap::new(), 1.0e-6, &mut losses).expect("trim");
         assert_eq!(
             ir.geometry.edges[0].carrier,
             EdgeCarrier::Curve(curve_id(0, 1))
@@ -2582,7 +2536,6 @@ mod tests {
             losses[0].code,
             SolidEdgeLossCode::EdgeTrimUnresolved.note("").code
         );
-        ctx.finish_session().expect("session");
     }
 
     #[test]
@@ -2594,43 +2547,14 @@ mod tests {
             (None, Some(0.02), true),
             (Some(0.005), Some(0.005), false),
         ] {
-            let arena = DecodeArena::new();
-            let policy = DecodePolicy::default();
-            let (ctx, _) =
-                DecodeContext::from_root_bytes(&[0; 4], &arena, &policy).expect("context");
-            let mut ir = CadIr::empty();
-            for (id, position, tolerance) in [
-                (1, Point3::new(0.0, 0.0, 0.0), None),
-                (2, Point3::new(2.0, 0.01, 0.0), vertex_tolerance),
-            ] {
-                ir.geometry.points.push(Point::new(
-                    point_id(0, id),
-                    FinitePoint3::new(position).expect("finite"),
-                    None,
-                ));
-                ir.geometry.vertices.push(Vertex {
-                    id: vertex_id(0, id),
-                    point: point_id(0, id),
-                    tolerance: tolerance.and_then(PositiveLength::new),
-                });
-            }
-            ir.geometry.curves.push(Curve {
-                id: curve_id(0, 1),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
-                        .expect("line"),
-                )),
-                parameter_range: None,
-                source_object: None,
-            });
-            ir.geometry.edges.push(Edge {
-                id: edge_id(0, 1),
-                carrier: EdgeCarrier::Curve(curve_id(0, 1)),
-                ends: Some(EdgeEnds::new(vertex_id(0, 1), vertex_id(0, 2))),
-                tolerance: edge_tolerance.and_then(PositiveLength::new),
-            });
-            let mut losses = Vec::new();
-            trim_edges(&ctx, &mut ir, &BTreeMap::new(), 1.0e-6, &mut losses).expect("trim");
+            let (ir, losses) = trimmed(one_edge_document(
+                &[
+                    (Point3::new(0.0, 0.0, 0.0), None),
+                    (Point3::new(2.0, 0.01, 0.0), vertex_tolerance),
+                ],
+                line_along_x(),
+                edge_tolerance,
+            ));
             assert_eq!(losses.is_empty(), placed);
             let range = ir.geometry.edges[0]
                 .param_range()
@@ -2639,7 +2563,6 @@ mod tests {
             if let Some([start, end]) = range {
                 assert!(start.abs() <= 1.0e-6 && (end - 2.0).abs() <= 1.0e-6);
             }
-            ctx.finish_session().expect("session");
         }
     }
 

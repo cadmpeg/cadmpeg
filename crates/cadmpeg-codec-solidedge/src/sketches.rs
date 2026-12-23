@@ -552,6 +552,16 @@ fn member_ids(list: &Object<'_>) -> Option<Vec<u32>> {
     Some(ids)
 }
 
+/// The object of profile `id`, which is a profile or a pattern profile.
+fn profile_object<'a>(cluster: &Cluster<'a>, types: &TypeTable, id: u32) -> Option<Object<'a>> {
+    let object = cluster.object(id)?;
+    matches!(
+        types.class_name(object.form, object.flags),
+        Some(PROFILE_CLASS | PATTERN_PROFILE_CLASS)
+    )
+    .then_some(object)
+}
+
 /// The member identifiers of profile `id`, in stored order. `None` where the
 /// profile or its member list does not read.
 pub(crate) fn profile_members(
@@ -559,13 +569,7 @@ pub(crate) fn profile_members(
     types: &TypeTable,
     id: u32,
 ) -> Option<Vec<u32>> {
-    let object = cluster.object(id)?;
-    if !matches!(
-        types.class_name(object.form, object.flags),
-        Some(PROFILE_CLASS | PATTERN_PROFILE_CLASS)
-    ) {
-        return None;
-    }
+    let object = profile_object(cluster, types, id)?;
     let (list, _) = profile_list(cluster, types, &object).ok()?;
     member_ids(&list)
 }
@@ -576,13 +580,7 @@ pub(crate) fn profile_frame(
     types: &TypeTable,
     id: u32,
 ) -> Option<FrameValue> {
-    let object = cluster.object(id)?;
-    if !matches!(
-        types.class_name(object.form, object.flags),
-        Some(PROFILE_CLASS | PATTERN_PROFILE_CLASS)
-    ) {
-        return None;
-    }
+    let object = profile_object(cluster, types, id)?;
     frame(object.bytes)
 }
 

@@ -60,6 +60,27 @@ impl Stream {
         &self.bytes
     }
 
+    /// The reference library that holds the stored objects, then the
+    /// trailer. Geometry comes before text, each in descending id order.
+    pub(crate) fn close_with_references(mut self, mut store: Vec<(u32, Vec<u8>)>) -> Vec<u8> {
+        self.open("?Include Library/references");
+        store.sort_by_key(|(id, _)| std::cmp::Reverse(*id));
+        let (texts, geometry): (Vec<_>, Vec<_>) = store
+            .into_iter()
+            .partition(|(_, bytes)| bytes.first() == Some(&b's'));
+        for (_, bytes) in &geometry {
+            self.raw(bytes);
+        }
+        self.close();
+        self.separator();
+        for (_, bytes) in &texts {
+            self.raw(bytes).close();
+        }
+        self.separator().separator();
+        self.trailer_and_end();
+        self.into_bytes()
+    }
+
     /// Consumes the writer.
     pub(crate) fn into_bytes(self) -> Vec<u8> {
         self.bytes
@@ -501,6 +522,33 @@ pub(crate) struct ModelSpec {
     pub(crate) state: Option<(String, Vec<(String, bool)>)>,
 }
 
+impl ModelSpec {
+    /// A document with one part that instances one uncoloured body of `items`.
+    pub(crate) fn one_part(
+        document: &str,
+        segment: &str,
+        name: &str,
+        items: Vec<Item>,
+        matrix: Option<[f32; 12]>,
+    ) -> Self {
+        Self {
+            document: document.into(),
+            bodies: vec![BodySpec {
+                colour: None,
+                subs: vec![items],
+            }],
+            tree: vec![NodeSpec::Part {
+                segment: segment.into(),
+                name: name.into(),
+                body: 0,
+                matrix,
+                user_name: false,
+            }],
+            state: None,
+        }
+    }
+}
+
 /// The library path of body `index`.
 pub(crate) fn body_path(index: usize) -> String {
     format!("/include library/model_1_include/shared/body{index}")
@@ -657,23 +705,7 @@ impl ModelSpec {
         }
         writer.out.close();
         writer.out.separator();
-        writer.out.open("?Include Library/references");
-        let mut store = std::mem::take(&mut writer.store);
-        store.sort_by_key(|(id, _)| std::cmp::Reverse(*id));
-        let (texts, geometry): (Vec<_>, Vec<_>) = store
-            .into_iter()
-            .partition(|(_, bytes)| bytes.first() == Some(&b's'));
-        for (_, bytes) in &geometry {
-            writer.out.raw(bytes);
-        }
-        writer.out.close();
-        writer.out.separator();
-        for (_, bytes) in &texts {
-            writer.out.raw(bytes).close();
-        }
-        writer.out.separator().separator();
-        writer.out.trailer_and_end();
-        writer.out.into_bytes()
+        writer.out.close_with_references(writer.store)
     }
 }
 

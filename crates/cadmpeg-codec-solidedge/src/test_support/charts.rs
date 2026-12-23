@@ -3,16 +3,11 @@
 use cadmpeg_test_support::bytes::{put_u16, put_u32};
 
 use super::{
-    disc_partition, integer, node, pointer, pointers, real, sphere_partition, vector, Object,
+    disc_partition, integer, node, partition_header, pointer, pointers, real, vector, Object,
 };
 
 pub(crate) fn chart_partition(scale: f64) -> Vec<u8> {
-    let sphere = sphere_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&sphere)
-        .unwrap()
-        .unwrap();
-    let start = records.nodes().next().unwrap().range().start;
-    let mut bytes = sphere[..start].to_vec();
+    let mut bytes = partition_header();
     node(&mut bytes, 38, 2);
     integer(&mut bytes, 0);
     for _ in 0..5 {

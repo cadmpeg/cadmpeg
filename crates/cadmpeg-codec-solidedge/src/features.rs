@@ -547,6 +547,31 @@ pub(crate) fn function_span(object: &Object<'_>) -> Option<(String, usize)> {
     Some((String::from_utf8(name.to_vec()).ok()?, end))
 }
 
+/// Each `CLSID_JMPart` feature of `listed` whose function name `wanted`
+/// admits: its object identifier, that name, the object and the offset after
+/// the name.
+pub(crate) fn part_functions<'c, 'a>(
+    cluster: &'c Cluster<'a>,
+    types: &'c TypeTable,
+    listed: &'c [Listed],
+    wanted: impl Fn(&str) -> bool + 'c,
+) -> impl Iterator<Item = (u32, &'c str, Object<'a>, usize)> + 'c {
+    listed.iter().filter_map(move |entry| {
+        let Kind::Function(Some(function)) = &entry.kind else {
+            return None;
+        };
+        if !wanted(function) {
+            return None;
+        }
+        let object = cluster.object(entry.object)?;
+        if types.class_name(object.form, object.flags) != Some(PART_CLASS) {
+            return None;
+        }
+        let (_, end) = function_span(&object)?;
+        Some((entry.object, function.as_str(), object, end))
+    })
+}
+
 /// The operation family of a function name. The families are the decoder's
 /// reading of each function: a protrusion and a cutout extrude, a thin wall
 /// shells, and a base tab and a flange are sheet-metal features.

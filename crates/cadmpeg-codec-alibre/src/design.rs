@@ -126,24 +126,21 @@ fn picked(target: PickTarget) -> Picked {
 }
 
 fn named<O: MemberOrder>(targets: Vec<PickTarget>) -> Result<Selection<O>, CodecError> {
-    Ok(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(targets.into_iter().map(picked).collect())
-                .map_err(|_| invalid("a selection holds a repeated member"))?,
-        ),
-        native: None,
-    })
+    picks_of(targets.into_iter().map(picked).collect(), Vec::new())
 }
 
-fn unread<O: MemberOrder>(native: Vec<String>) -> Result<Selection<O>, CodecError> {
-    let native = (!native.is_empty())
+fn native_text<T: TryFrom<Vec<String>>>(native: Vec<String>) -> Result<Option<T>, CodecError> {
+    (!native.is_empty())
         .then(|| {
             native
                 .try_into()
                 .map_err(|_| invalid("a native selection text is not admitted"))
         })
-        .transpose()?;
+        .transpose()
+}
+
+fn unread<O: MemberOrder>(native: Vec<String>) -> Result<Selection<O>, CodecError> {
+    let native = native_text(native)?;
     Ok(Selection {
         at: Anchor::Input,
         picks: Picks::Unread,
@@ -156,13 +153,7 @@ fn picks_of<O: MemberOrder>(
     picks: Vec<Picked>,
     native: Vec<String>,
 ) -> Result<Selection<O>, CodecError> {
-    let native = (!native.is_empty())
-        .then(|| {
-            native
-                .try_into()
-                .map_err(|_| invalid("a native selection text is not admitted"))
-        })
-        .transpose()?;
+    let native = native_text(native)?;
     Ok(Selection {
         at: Anchor::Input,
         picks: Picks::Named(

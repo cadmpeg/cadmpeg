@@ -940,31 +940,27 @@ pub struct PhysicalSpan {
     pub role: ZipSpanRole,
 }
 
-fn u16_at(bytes: &[u8], offset: u64) -> Result<u16, CodecError> {
+/// The integer that `read` takes from the ZIP source at `offset`.
+fn integer_at<T>(
+    bytes: &[u8],
+    offset: u64,
+    read: fn(&[u8], usize) -> Option<T>,
+) -> Result<T, CodecError> {
     let start = usize::try_from(offset)
         .map_err(|_| CodecError::Malformed("ZIP offset does not fit memory".into()))?;
-    let raw = bytes
-        .get(start..start + 2)
-        .ok_or_else(|| CodecError::Malformed("truncated ZIP integer".into()))?;
-    View::u16_le_at(raw, 0).ok_or_else(|| CodecError::Malformed("truncated ZIP integer".into()))
+    read(bytes, start).ok_or_else(|| CodecError::Malformed("truncated ZIP integer".into()))
+}
+
+fn u16_at(bytes: &[u8], offset: u64) -> Result<u16, CodecError> {
+    integer_at(bytes, offset, View::u16_le_at)
 }
 
 fn u32_at(bytes: &[u8], offset: u64) -> Result<u32, CodecError> {
-    let start = usize::try_from(offset)
-        .map_err(|_| CodecError::Malformed("ZIP offset does not fit memory".into()))?;
-    let raw = bytes
-        .get(start..start + 4)
-        .ok_or_else(|| CodecError::Malformed("truncated ZIP integer".into()))?;
-    View::u32_le_at(raw, 0).ok_or_else(|| CodecError::Malformed("truncated ZIP integer".into()))
+    integer_at(bytes, offset, View::u32_le_at)
 }
 
 fn u64_at(bytes: &[u8], offset: u64) -> Result<u64, CodecError> {
-    let start = usize::try_from(offset)
-        .map_err(|_| CodecError::Malformed("ZIP offset does not fit memory".into()))?;
-    let raw = bytes
-        .get(start..start + 8)
-        .ok_or_else(|| CodecError::Malformed("truncated ZIP integer".into()))?;
-    View::u64_le_at(raw, 0).ok_or_else(|| CodecError::Malformed("truncated ZIP integer".into()))
+    integer_at(bytes, offset, View::u64_le_at)
 }
 
 fn signature_at(bytes: &[u8], offset: u64) -> Option<[u8; 4]> {

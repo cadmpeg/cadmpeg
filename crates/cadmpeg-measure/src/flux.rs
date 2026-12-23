@@ -17,11 +17,11 @@ use std::f64::consts::TAU;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use crate::ahead::integrate_piece;
+use crate::ahead::{integrate_piece, Node};
 use crate::area::LoopCut;
 use crate::boundary::piece::{Piece, Sample};
 use crate::boundary::ResolvedLoop;
-use crate::canonical::column::{span_basis_table, Column, SpanBasis};
+use crate::canonical::column::{Column, SpanBasis};
 use crate::canonical::surface::{Chart, Partials, PlaneChart};
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
@@ -385,6 +385,42 @@ fn orientation_from_tracked(
         flux.error[CLOSURE + axis] = error[1 + axis] + value[ORIENTATION_FLUX + 1 + axis].abs();
     }
     flux
+}
+
+/// One node of the outer integral of `∮ F du`: the inner integral along the
+/// direction the chart takes, per unit of the piece parameter, followed by the
+/// inner errors. `along_u` holds the lower `u` of the domain when the inner
+/// integrals run along `u`.
+fn outer_sample<const C: usize, const T: usize>(
+    sample: Sample,
+    along_u: Option<f64>,
+    (base, cut): (f64, Option<LoopCut<'_>>),
+    across: impl FnOnce(f64, [f64; 2]) -> Measure<([f64; C], [f64; C])>,
+    inner: impl FnOnce(f64, [f64; 2]) -> Measure<([f64; C], [f64; C])>,
+) -> Measure<[f64; T]> {
+    let ((value, error), speed, sign) = if let Some(u0) = along_u {
+        if sample.duv[1] == 0.0 {
+            return Ok([0.0; T]);
+        }
+        (
+            across(sample.uv[1], [u0, sample.uv[0]])?,
+            sample.duv[1],
+            1.0,
+        )
+    } else {
+        if sample.duv[0] == 0.0 {
+            return Ok([0.0; T]);
+        }
+        let v = cut.map_or(sample.uv[1], |cut| cut.wrap(base, sample.uv[1]));
+        (inner(sample.uv[0], [base, v])?, sample.duv[0], -1.0)
+    };
+    Ok(std::array::from_fn(|k| {
+        if k < C {
+            sign * value[k] * speed
+        } else {
+            error[k - C] * speed.abs()
+        }
+    }))
 }
 
 /// Exact polynomial inner integral along `v` for `Plane`, `Cylinder`, and
@@ -870,30 +906,6 @@ fn gk7_first_inner_orientation(
 }
 
 impl FluxFrame<'_, '_> {
-    fn span_bases(&self, along_u: bool) -> Option<Vec<Option<SpanBasis>>> {
-        let Chart::Nurbs(nurbs) = self.chart else {
-            return None;
-        };
-        if nurbs.evaluation.is_some() || nurbs.column_offset.is_some() {
-            return None;
-        }
-        if along_u {
-            let degree = usize::try_from(nurbs.surface.u_degree()).ok()?;
-            span_basis_table(
-                nurbs.surface.u_knots().as_slice(),
-                degree,
-                nurbs.surface.u_count(),
-            )
-        } else {
-            let degree = usize::try_from(nurbs.surface.v_degree()).ok()?;
-            span_basis_table(
-                nurbs.surface.v_knots().as_slice(),
-                degree,
-                nurbs.surface.v_count(),
-            )
-        }
-    }
-
     fn is_orientation_only(&self) -> bool {
         self.active == ORIENTATION_COMPONENTS
     }
@@ -1134,40 +1146,43 @@ impl FluxFrame<'_, '_> {
         if self.is_orientation_only() {
             return self.loop_orientation_flux(eval, resolved, base, cut);
         }
-        let mut flux = Flux::ZERO;
         let along_u = self.along_u();
-        let span_bases = self.span_bases(along_u.is_some());
+        let span_bases = self.chart.span_bases(along_u.is_some());
         let bases = span_bases.as_deref();
         let node = |eval: &Eval<'_, '_>, _: f64, sample: Sample| -> Measure<[f64; TRACKED]> {
-            if let Some(u0) = along_u {
-                if sample.duv[1] == 0.0 {
-                    return Ok([0.0; TRACKED]);
-                }
-                let (value, error) =
-                    self.inner_across(eval, sample.uv[1], [u0, sample.uv[0]], bases)?;
-                let speed = sample.duv[1];
-                return Ok(std::array::from_fn(|k| {
-                    if k < FLUX {
-                        value[k] * speed
-                    } else {
-                        error[k - FLUX] * speed.abs()
-                    }
-                }));
-            }
-            if sample.duv[0] == 0.0 {
-                return Ok([0.0; TRACKED]);
-            }
-            let v = cut.map_or(sample.uv[1], |cut| cut.wrap(base, sample.uv[1]));
-            let (value, error) = self.inner(eval, sample.uv[0], [base, v], bases)?;
-            let speed = sample.duv[0];
-            Ok(std::array::from_fn(|k| {
-                if k < FLUX {
-                    -value[k] * speed
-                } else {
-                    error[k - FLUX] * speed.abs()
-                }
-            }))
+            outer_sample(
+                sample,
+                along_u,
+                (base, cut),
+                |v, u| self.inner_across(eval, v, u, bases),
+                |u, v| self.inner(eval, u, v, bases),
+            )
         };
+        self.sum_pieces(
+            eval,
+            resolved,
+            cut,
+            Target::outer(scales(self.scale, self.reach)).with_active(self.tracked()),
+            &node,
+            |value, error| Flux {
+                value: std::array::from_fn(|k| value[k]),
+                error: std::array::from_fn(|k| error[k] + value[k + FLUX].abs()),
+            },
+        )
+    }
+
+    /// The sum over the pieces of one loop of the flux that `flux_of` reads
+    /// from each piece's integral of `node`.
+    fn sum_pieces<const N: usize>(
+        &self,
+        eval: &Eval<'_, '_>,
+        resolved: &ResolvedLoop<'_>,
+        cut: Option<LoopCut<'_>>,
+        target: Target<N>,
+        node: &Node<'_, N>,
+        flux_of: impl Fn([f64; N], [f64; N]) -> Flux,
+    ) -> Measure<Flux> {
+        let mut flux = Flux::ZERO;
         for (position, piece) in resolved.pieces.iter().enumerate() {
             let integral = integrate_piece(
                 eval,
@@ -1178,21 +1193,13 @@ impl FluxFrame<'_, '_> {
                     position,
                     outer_breaks(eval, self.chart, piece)?,
                 ),
-                Target::outer(scales(self.scale, self.reach)).with_active(self.tracked()),
-                &node,
+                target,
+                node,
             )?;
             if !integral.converged {
                 return Err(not_converged());
             }
-            flux = flux.add(
-                Flux {
-                    value: std::array::from_fn(|k| integral.value[k]),
-                    error: std::array::from_fn(|k| {
-                        integral.error[k] + integral.value[k + FLUX].abs()
-                    }),
-                },
-                1.0,
-            );
+            flux = flux.add(flux_of(integral.value, integral.error), 1.0);
         }
         Ok(flux)
     }
@@ -1227,71 +1234,27 @@ impl FluxFrame<'_, '_> {
         base: f64,
         cut: Option<LoopCut<'_>>,
     ) -> Measure<Flux> {
-        let mut flux = Flux::ZERO;
         let along_u = self.along_u();
-        let span_bases = self.span_bases(along_u.is_some());
+        let span_bases = self.chart.span_bases(along_u.is_some());
         let bases = span_bases.as_deref();
-        let target = Target::outer(orientation_scales(self.scale, self.reach));
-        for (position, piece) in resolved.pieces.iter().enumerate() {
-            let node = |eval: &Eval<'_, '_>,
-                        _: f64,
-                        sample: Sample|
-             -> Measure<[f64; ORIENTATION_TRACKED]> {
-                if let Some(u0) = along_u {
-                    if sample.duv[1] == 0.0 {
-                        return Ok([0.0; ORIENTATION_TRACKED]);
-                    }
-                    let (value, error) = self.inner_orientation_across(
-                        eval,
-                        sample.uv[1],
-                        [u0, sample.uv[0]],
-                        bases,
-                    )?;
-                    let speed = sample.duv[1];
-                    return Ok(std::array::from_fn(|k| {
-                        if k < ORIENTATION_FLUX {
-                            value[k] * speed
-                        } else {
-                            error[k - ORIENTATION_FLUX] * speed.abs()
-                        }
-                    }));
-                }
-                if sample.duv[0] == 0.0 {
-                    return Ok([0.0; ORIENTATION_TRACKED]);
-                }
-                let v = cut.map_or(sample.uv[1], |cut| cut.wrap(base, sample.uv[1]));
-                let (value, error) =
-                    self.inner_orientation(eval, sample.uv[0], [base, v], bases)?;
-                let speed = sample.duv[0];
-                Ok(std::array::from_fn(|k| {
-                    if k < ORIENTATION_FLUX {
-                        -value[k] * speed
-                    } else {
-                        error[k - ORIENTATION_FLUX] * speed.abs()
-                    }
-                }))
+        let node =
+            |eval: &Eval<'_, '_>, _: f64, sample: Sample| -> Measure<[f64; ORIENTATION_TRACKED]> {
+                outer_sample(
+                    sample,
+                    along_u,
+                    (base, cut),
+                    |v, u| self.inner_orientation_across(eval, v, u, bases),
+                    |u, v| self.inner_orientation(eval, u, v, bases),
+                )
             };
-            let integral = integrate_piece(
-                eval,
-                self.chart,
-                piece,
-                &LoopCut::breaks(
-                    cut.as_ref(),
-                    position,
-                    outer_breaks(eval, self.chart, piece)?,
-                ),
-                target,
-                &node,
-            )?;
-            if !integral.converged {
-                return Err(not_converged());
-            }
-            flux = flux.add(
-                orientation_from_tracked(integral.value, integral.error),
-                1.0,
-            );
-        }
-        Ok(flux)
+        self.sum_pieces(
+            eval,
+            resolved,
+            cut,
+            Target::outer(orientation_scales(self.scale, self.reach)),
+            &node,
+            orientation_from_tracked,
+        )
     }
 
     /// `∫_u0^u1 ∫_v0^v1 f du dv` over a parameter rectangle.
@@ -1302,7 +1265,7 @@ impl FluxFrame<'_, '_> {
         v: [f64; 2],
         u_breaks: &[f64],
     ) -> Measure<Flux> {
-        let span_bases = self.span_bases(false);
+        let span_bases = self.chart.span_bases(false);
         let bases = span_bases.as_deref();
         if self.is_orientation_only() {
             let mut charge = |units| eval.charge(units);

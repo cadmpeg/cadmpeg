@@ -23,7 +23,7 @@ use cadmpeg_ir::CadIr;
 use crate::reason::UnavailableReason;
 use crate::report::{FaceMeasures, MeasureReport};
 use crate::select::Selection;
-use crate::test_support::builders::{assert_measured, measure, Builder, Circle, Frame};
+use crate::test_support::builders::{add_curve, assert_measured, measure, Builder, Circle, Frame};
 use crate::value::Quantity;
 
 const RADIUS: f64 = 10.0;
@@ -44,17 +44,6 @@ fn faces() -> Selection {
         all_faces: true,
         ..Selection::default()
     }
-}
-
-fn add_curve(ir: &mut CadIr, name: &str, geometry: SolvedCurveGeometry) -> CurveId {
-    let id = CurveId::mint(format!("test:model:curve#{name}")).unwrap();
-    ir.geometry.curves.push(Curve {
-        id: id.clone(),
-        geometry: CurveGeometry::Solved(geometry),
-        parameter_range: None,
-        source_object: None,
-    });
-    id
 }
 
 /// Replace the geometry of `surface` by the procedural `definition`.

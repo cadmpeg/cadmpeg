@@ -36,6 +36,28 @@ fn sphere_radius(result: &DecodeResult) -> f64 {
     sphere_surface.radius().get()
 }
 
+/// Decodes `bytes`, which must keep the geometry and model of `expected` and
+/// retain the source header up to `header_end`.
+#[track_caller]
+fn recover_keeping_header(
+    bytes: &[u8],
+    expected: &DecodeResult,
+    header_end: usize,
+) -> cadmpeg_test_support::EditableDecodeResult {
+    let recovered = cadmpeg_test_support::EditableDecodeResult::from(decode_bytes(bytes));
+    assert_eq!(recovered.ir().geometry, expected.ir().geometry);
+    assert_eq!(recovered.ir().model, expected.ir().model);
+    assert_eq!(
+        recovered
+            .source_fidelity()
+            .retained_record("sat:source:header#0")
+            .unwrap()
+            .data(),
+        Some(&bytes[..header_end])
+    );
+    recovered
+}
+
 #[test]
 fn binary_product_encoding_recovery_keeps_geometry_and_exact_header() {
     for (kind, first_string) in [(BinaryFixtureKind::Asm, 47), (BinaryFixtureKind::Acis, 31)] {
@@ -51,23 +73,13 @@ fn binary_product_encoding_recovery_keeps_geometry_and_exact_header() {
         for position in positions {
             let mut bytes = original.clone();
             bytes[position] = 0xff;
-            let recovered = cadmpeg_test_support::EditableDecodeResult::from(decode_bytes(&bytes));
-            assert_eq!(recovered.ir().geometry, expected.ir().geometry);
-            assert_eq!(recovered.ir().model, expected.ir().model);
+            let recovered = recover_keeping_header(&bytes, &expected, header_end);
             assert_eq!(recovered.ir().tolerances, expected.ir().tolerances);
             assert!(recovered
                 .report()
                 .losses
                 .iter()
                 .any(|loss| loss.code == SatLossCode::HeaderMetadataNoncanonical.kind()));
-            assert_eq!(
-                recovered
-                    .source_fidelity()
-                    .retained_record("sat:source:header#0")
-                    .unwrap()
-                    .data(),
-                Some(&bytes[..header_end])
-            );
             assert!(cadmpeg_ir::validate_neutral(recovered.ir())
                 .unwrap()
                 .is_ok());
@@ -87,24 +99,13 @@ fn text_record_count_metadata_recovery_keeps_geometry_and_exact_header() {
             "invalid",
         ] {
             let source = original.replacen(" 0 2 2", &format!(" {value} 2 2"), 1);
-            let recovered =
-                cadmpeg_test_support::EditableDecodeResult::from(decode_bytes(source.as_bytes()));
-            assert_eq!(recovered.ir().geometry, expected.ir().geometry);
-            assert_eq!(recovered.ir().model, expected.ir().model);
+            let header_end = source.match_indices('\n').nth(2).unwrap().0 + 1;
+            let recovered = recover_keeping_header(source.as_bytes(), &expected, header_end);
             assert!(recovered
                 .report()
                 .losses
                 .iter()
                 .any(|loss| loss.code == SatLossCode::HeaderMetadataNoncanonical.kind()));
-            let header_end = source.match_indices('\n').nth(2).unwrap().0 + 1;
-            assert_eq!(
-                recovered
-                    .source_fidelity()
-                    .retained_record("sat:source:header#0")
-                    .unwrap()
-                    .data(),
-                Some(&source.as_bytes()[..header_end])
-            );
             assert!(cadmpeg_ir::validate_neutral(recovered.ir())
                 .unwrap()
                 .is_ok());
@@ -127,20 +128,9 @@ fn text_header_metadata_recovery_preserves_geometry_and_exact_header() {
             original.replace("1.000000000000000036e-10", "NaN"),
             original.replace("1.000000000000000036e-10", ""),
         ] {
-            let recovered =
-                cadmpeg_test_support::EditableDecodeResult::from(decode_bytes(source.as_bytes()));
-            assert_eq!(recovered.ir().geometry, expected.ir().geometry);
-            assert_eq!(recovered.ir().model, expected.ir().model);
-            assert!(!recovered.report().losses.is_empty());
             let header_end = source.match_indices('\n').nth(2).unwrap().0 + 1;
-            assert_eq!(
-                recovered
-                    .source_fidelity()
-                    .retained_record("sat:source:header#0")
-                    .unwrap()
-                    .data(),
-                Some(&source.as_bytes()[..header_end])
-            );
+            let recovered = recover_keeping_header(source.as_bytes(), &expected, header_end);
+            assert!(!recovered.report().losses.is_empty());
             assert!(cadmpeg_ir::validate_neutral(recovered.ir())
                 .unwrap()
                 .findings
@@ -1112,9 +1102,10 @@ point $-1 0 0 0#\npoint $-1 5 0 0#\nEnd-of-ACIS-data\n";
     );
 }
 
-#[test]
-fn omitted_use_curve_interval_has_a_sat_loss_code() {
-    use cadmpeg_asm::brep::AsmBrep;
+/// The losses of the text sphere decoded with `graph` as its projection.
+fn sphere_losses_with(
+    graph: cadmpeg_asm::brep::AsmBrep,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use cadmpeg_asm::kernel_header::KernelHeader;
     use std::collections::BTreeMap;
     let bytes = text_sphere_stream(1.0);
@@ -1131,12 +1122,7 @@ fn omitted_use_curve_interval_has_a_sat_loss_code() {
         branch: stream.terminator,
         header: &header,
     }));
-    let mut graph = AsmBrep::default();
-    graph
-        .stats
-        .other_record_kinds
-        .insert("tcoedge-use-curve-invalid-interval".into(), 1);
-    let result = super::build_result(
+    super::build_result(
         &ctx,
         cadmpeg_ir::codec::Codec::native_token(&crate::SatCodec),
         cadmpeg_ir::hash::digest::Sha256Digest::digest(&bytes),
@@ -1144,61 +1130,37 @@ fn omitted_use_curve_interval_has_a_sat_loss_code() {
             graph,
             super::Unprojected {
                 whole_stream: false,
-                face_children: std::collections::BTreeMap::new(),
+                face_children: BTreeMap::new(),
             },
         )),
         (&header, BTreeMap::new()),
         Some(stream.terminator),
         super::layers(&evidence),
     )
-    .unwrap();
-    assert!(result
-        .body
-        .losses
+    .unwrap()
+    .body
+    .losses
+}
+
+#[test]
+fn omitted_use_curve_interval_has_a_sat_loss_code() {
+    let mut graph = cadmpeg_asm::brep::AsmBrep::default();
+    graph
+        .stats
+        .other_record_kinds
+        .insert("tcoedge-use-curve-invalid-interval".into(), 1);
+    assert!(sphere_losses_with(graph)
         .iter()
         .any(|loss| loss.code == SatLossCode::GeometryUseCurveIntervalInvalid.kind()));
 }
 
 #[test]
 fn an_assumed_helix_axis_has_a_sat_loss_code() {
-    use cadmpeg_asm::brep::AsmBrep;
-    use cadmpeg_asm::kernel_header::KernelHeader;
-    use std::collections::BTreeMap;
-    let bytes = text_sphere_stream(1.0);
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &bytes,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    )
-    .unwrap();
-    let stream = cadmpeg_asm::sat::parse(&ctx, &bytes).unwrap();
-    let header: KernelHeader = stream.header.as_kernel_header();
-    let evidence = super::StreamEvidence::Text(Some(super::TextEvidence {
-        branch: stream.terminator,
-        header: &header,
-    }));
     for (assumed, reported) in [(0, false), (3, true)] {
-        let mut graph = AsmBrep::default();
+        let mut graph = cadmpeg_asm::brep::AsmBrep::default();
         graph.stats.helix_axes_assumed = assumed;
-        let result = super::build_result(
-            &ctx,
-            cadmpeg_ir::codec::Codec::native_token(&crate::SatCodec),
-            cadmpeg_ir::hash::digest::Sha256Digest::digest(&bytes),
-            Some((
-                graph,
-                super::Unprojected {
-                    whole_stream: false,
-                    face_children: BTreeMap::new(),
-                },
-            )),
-            (&header, BTreeMap::new()),
-            Some(stream.terminator),
-            super::layers(&evidence),
-        )
-        .unwrap();
         assert_eq!(
-            result.body.losses.iter().any(|loss| loss.code
+            sphere_losses_with(graph).iter().any(|loss| loss.code
                 == SatLossCode::GeometryHelixAxisAssumed.kind()
                 && loss.message.starts_with("3 helix curve record(s) ")),
             reported

@@ -13,6 +13,7 @@ use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::units::FiniteVector3;
 
+use super::column::{span_basis_table, SpanBasis};
 use super::placement::Placement;
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
@@ -418,31 +419,23 @@ impl<'ir> NurbsChart<'ir> {
     ) -> Measure<Partials> {
         let [u, v] = self.in_domain([u, v]);
         if self.evaluation.is_none() {
-            let fast = if charge {
-                super::column::nurbs_surface_partials_fast_in_domain_with_hint(
-                    eval,
-                    self.surface,
-                    u,
-                    v,
-                    self.domain,
-                    self.placement,
-                    span_hint,
-                )?
-            } else {
-                super::column::nurbs_surface_partials_fast_in_domain_uncharged_with_hint(
-                    eval,
-                    self.surface,
-                    u,
-                    v,
-                    self.domain,
-                    self.placement,
-                    span_hint,
-                )?
-            };
+            let fast = super::column::nurbs_surface_partials_fast_in_domain_with_hint(
+                eval,
+                self.surface,
+                [u, v],
+                self.domain,
+                self.placement,
+                span_hint,
+                charge,
+            )?;
             if let Some(fast) = fast {
                 return Ok(fast);
             }
         }
+        self.evaluated_partials(eval, u, v)
+    }
+
+    fn evaluated_partials(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Partials> {
         let local = eval
             .work
             .evaluate(eval.ctx, |admission| match self.evaluation {
@@ -490,45 +483,20 @@ impl<'ir> NurbsChart<'ir> {
     ) -> Measure<(Point3, Option<Partials>)> {
         let [u, v] = self.in_domain([u, v]);
         if self.evaluation.is_none() {
-            let fast = if charge_as_partials {
-                super::column::nurbs_surface_point_fast_in_domain_charging_partials_with_hint(
-                    eval,
-                    self.surface,
-                    u,
-                    v,
-                    self.domain,
-                    self.placement,
-                    span_hint,
-                )?
-            } else {
-                super::column::nurbs_surface_point_fast_in_domain_with_hint(
-                    eval,
-                    self.surface,
-                    u,
-                    v,
-                    self.domain,
-                    self.placement,
-                    span_hint,
-                )?
-            };
+            let fast = super::column::nurbs_surface_point_fast_in_domain_with_hint(
+                eval,
+                self.surface,
+                [u, v],
+                self.domain,
+                self.placement,
+                span_hint,
+                charge_as_partials,
+            )?;
             if let Some(fast) = fast {
                 return Ok((fast, None));
             }
         }
-        let local = eval
-            .work
-            .evaluate(eval.ctx, |admission| match self.evaluation {
-                Some(surface) => cadmpeg_ir::eval::model_surface_partials_by_id(
-                    admission, eval.index, surface, u, v,
-                ),
-                None => cadmpeg_ir::eval::nurbs_surface_partials(admission, self.surface, u, v),
-            })?;
-        let placement = self.placement;
-        let partials = Partials {
-            point: placement.point(local.point.get()),
-            du: placement.vector(local.du.get()),
-            dv: placement.vector(local.dv.get()),
-        };
+        let partials = self.evaluated_partials(eval, u, v)?;
         Ok((partials.point, Some(partials)))
     }
 
@@ -882,6 +850,24 @@ impl Chart<'_> {
             },
             _ => false,
         }
+    }
+
+    /// The basis of every knot span of the inner direction, `u` when
+    /// `along_u`, for a NURBS chart the columns evaluate themselves.
+    pub(crate) fn span_bases(&self, along_u: bool) -> Option<Vec<Option<SpanBasis>>> {
+        let Self::Nurbs(nurbs) = self else {
+            return None;
+        };
+        if nurbs.evaluation.is_some() || nurbs.column_offset.is_some() {
+            return None;
+        }
+        let surface = nurbs.surface;
+        let (degree, knots, count) = if along_u {
+            (surface.u_degree(), surface.u_knots(), surface.u_count())
+        } else {
+            (surface.v_degree(), surface.v_knots(), surface.v_count())
+        };
+        span_basis_table(knots.as_slice(), usize::try_from(degree).ok()?, count)
     }
 
     /// The periods of `u` and `v`.

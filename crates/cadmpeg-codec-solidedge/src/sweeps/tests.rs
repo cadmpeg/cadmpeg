@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{Sweep, SweepSection};
 use cadmpeg_ir::design::options::{BodyForm, Boolean};
-use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picks};
+use cadmpeg_ir::design::selection::PickTarget;
 
 use crate::features::feature_id;
 use crate::sketches::sketch_id;
+use crate::test_support::decode;
+use crate::test_support::picked_sketch;
+use crate::test_support::square;
 use crate::test_support::sweep::{sweep_document, sweep_section_set, sweep_trace_set};
 use crate::test_support::{Member2d, ProfileFrame};
-use crate::SolidEdgeCodec;
 
 /// The path profile: the XY plane with normal +Z.
 const PATH_FRAME: ProfileFrame = ProfileFrame {
@@ -28,12 +28,6 @@ const SECTION_FRAME: ProfileFrame = ProfileFrame {
     normal: [1.0, 0.0, 0.0],
     x_axis: [0.0, 1.0, 0.0],
 };
-
-fn decode(bytes: Vec<u8>) -> DecodeResult {
-    SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap()
-}
 
 fn codes(result: &DecodeResult) -> Vec<String> {
     result
@@ -56,26 +50,6 @@ fn path() -> Vec<Member2d> {
 /// A guide of 50 mm along x, offset by 5 mm.
 fn guide() -> Vec<Member2d> {
     vec![Member2d::Line([0.0, 0.005, 0.050, 0.005])]
-}
-
-/// A square section of 10 mm.
-fn square() -> Vec<Member2d> {
-    vec![
-        Member2d::Line([0.0, 0.0, 0.010, 0.0]),
-        Member2d::Line([0.010, 0.0, 0.010, 0.010]),
-        Member2d::Line([0.010, 0.010, 0.0, 0.010]),
-        Member2d::Line([0.0, 0.010, 0.0, 0.0]),
-    ]
-}
-
-fn picked_sketch(selection: &OrderedSelection) -> PickTarget {
-    let Picks::Named(members) = &selection.picks else {
-        panic!("expected a named selection");
-    };
-    let [pick] = members.as_slice() else {
-        panic!("expected one pick");
-    };
-    pick.target.clone()
 }
 
 fn sweep_of(result: &DecodeResult) -> &Sweep {

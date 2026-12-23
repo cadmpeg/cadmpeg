@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::io::Cursor;
+use cadmpeg_parasolid::records::node_type;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use crate::test_support;
 
-use crate::{test_support, SolidEdgeCodec};
-
-use super::{assert_geometry_valid, charged, decode_partition, EPS_RING_VERTEX_MM};
+use super::{
+    assert_geometry_valid, charged, decode_partition, first_field_range, EPS_RING_VERTEX_MM,
+};
 
 const EPS_ISOLINE_POLE_MM: f64 = 1.0e-9;
 
@@ -17,15 +17,7 @@ const EPS_ISOLINE_POLE_MM: f64 = 1.0e-9;
 #[test]
 fn a_loop_with_an_unresolved_edge_is_undecoded_after_an_early_stop() {
     let mut partition = test_support::cube_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&partition)
-        .unwrap()
-        .unwrap();
-    let range = records
-        .nodes()
-        .find(|node| node.kind() == cadmpeg_parasolid::records::node_type::FIN)
-        .unwrap()
-        .field_range("edge")
-        .unwrap();
+    let range = first_field_range(&partition, node_type::FIN, "edge");
     partition[range].copy_from_slice(&4000u16.to_be_bytes());
     let mut stopped = partition.clone();
     stopped.truncate(stopped.len() - 4);
@@ -54,9 +46,7 @@ fn a_loop_with_an_unresolved_edge_is_undecoded_after_an_early_stop() {
 #[test]
 fn carrier_reference_order_preserves_a_closed_cube() {
     let bytes = test_support::with_partitions(&[test_support::cube_partition()]);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = test_support::decode(bytes);
     let ir = result.ir();
     assert_eq!(ir.geometry.bodies.len(), 1);
     assert_eq!(ir.geometry.faces.len(), 6);
@@ -73,7 +63,6 @@ fn carrier_reference_order_preserves_a_closed_cube() {
 
 #[test]
 fn edge_naming_a_fin_outside_any_loop_reads_through_its_radial_fin() {
-    use cadmpeg_parasolid::records::node_type;
     let mut partition = test_support::cube_partition();
     let records = cadmpeg_parasolid::records::PrimaryRecords::read(&partition)
         .unwrap()
@@ -91,9 +80,7 @@ fn edge_naming_a_fin_outside_any_loop_reads_through_its_radial_fin() {
         .unwrap();
     partition[range].copy_from_slice(&1u16.to_be_bytes());
     let bytes = test_support::with_partitions(&[partition]);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = test_support::decode(bytes);
     let ir = result.ir();
     assert_eq!(ir.geometry.faces.len(), 6);
     assert_eq!(ir.geometry.edges.len(), 12);
@@ -109,9 +96,7 @@ fn edge_naming_a_fin_outside_any_loop_reads_through_its_radial_fin() {
 #[test]
 fn vertexless_ring_edge_is_bounded_by_one_vertex_on_its_carrier() {
     let bytes = test_support::with_partitions(&[test_support::disc_partition()]);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = test_support::decode(bytes);
     let ir = result.ir();
     assert_eq!(ir.geometry.faces.len(), 1);
     assert_eq!(ir.geometry.edges.len(), 1);
@@ -139,9 +124,7 @@ fn vertexless_ring_edge_is_bounded_by_one_vertex_on_its_carrier() {
 #[test]
 fn a_support_that_only_a_solved_intersection_names_leaves_the_body_stated() {
     let bytes = test_support::with_partitions(&[test_support::intersection_ring_partition()]);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = test_support::decode(bytes);
     let ir = result.ir();
     assert_eq!(ir.geometry.bodies.len(), 1);
     assert_eq!(ir.geometry.faces.len(), 1);
@@ -416,9 +399,7 @@ fn tolerant_construction_curve_that_misses_vertices_keeps_loss() {
 fn an_unused_procedural_support_stays_with_its_construction() {
     let bytes =
         test_support::with_partitions(&[test_support::intersection_swept_support_partition()]);
-    let result = SolidEdgeCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .unwrap();
+    let result = test_support::decode(bytes);
     let ir = result.ir();
     assert_eq!(ir.geometry.bodies.len(), 1);
     assert_eq!(ir.geometry.faces.len(), 1);
