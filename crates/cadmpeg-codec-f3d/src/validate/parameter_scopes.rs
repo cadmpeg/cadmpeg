@@ -1163,7 +1163,9 @@ pub(super) fn validate_parameter_scopes(
                         scope,
                     )
                     .and_then(crate::records::feature::assembly_features::typed_insert_prologue);
-                let typed_transform = typed_prologue.and_then(|form| form.typed_transform_offset());
+                let typed_transform = typed_prologue.and_then(
+                    crate::records::feature::assembly_features::InsertPrologueForm::typed_transform_offset,
+                );
                 let typed_identity_prologue = typed_prologue.is_some_and(|form| !form.matrix);
                 let read_frames =
                     crate::records::feature::assembly_features::component_insert_read_frame_lengths(
