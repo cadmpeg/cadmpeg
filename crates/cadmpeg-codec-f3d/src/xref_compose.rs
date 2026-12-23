@@ -697,6 +697,87 @@ pub(crate) mod operation_pose {
             Ok(None)
         }
 
+        /// Whether the placements that `path` names before its last one are the innermost
+        /// containing placements of the occurrence `i`.
+        fn binds(
+            &self,
+            i: usize,
+            path: &[u64],
+            stream: &str,
+            streams: &BTreeMap<String, String>,
+            carriers: &BTreeMap<String, u64>,
+        ) -> Result<bool, CodecError> {
+            let containing = path
+                .split_last()
+                .map_or(&[][..], |(_, containing)| containing);
+            let mut at = self.parent(i)?;
+            for expected in containing.iter().rev() {
+                let Some(j) = at else { return Ok(false) };
+                let Some(owner) = self
+                    .occurrence(j)?
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                else {
+                    return Ok(false);
+                };
+                if streams.get(owner).map(String::as_str) != Some(stream)
+                    || carriers.get(owner) != Some(expected)
+                {
+                    return Ok(false);
+                }
+                at = self.parent(j)?;
+            }
+            Ok(true)
+        }
+
+        fn depth(&self, i: usize) -> Result<usize, CodecError> {
+            let mut depth = 0;
+            let mut at = self.parent(i)?;
+            while let Some(j) = at {
+                depth += 1;
+                if depth > self.occurrences.len() {
+                    return Err(CodecError::malformed("F3D operation pose owner cycle"));
+                }
+                at = self.parent(j)?;
+            }
+            Ok(depth)
+        }
+
+        /// Give an occurrence that a later move of its container carries its pose in
+        /// `table_poses` where the placement in `stored` confirms that pose alone.
+        fn keep_confirmed(
+            &mut self,
+            table_poses: BTreeMap<usize, (Option<usize>, Transform)>,
+            stored: &BTreeMap<String, Transform>,
+        ) -> Result<(), CodecError> {
+            let mut outermost_first = Vec::new();
+            for (i, pose) in table_poses {
+                outermost_first.push((self.depth(i)?, i, pose));
+            }
+            outermost_first.sort_by_key(|(depth, i, _)| (*depth, *i));
+            for (_, i, pose) in outermost_first {
+                let Some(carried) = self.candidates.get(&i).copied() else {
+                    continue;
+                };
+                let placement = self
+                    .occurrence(i)?
+                    .native_ref
+                    .as_ref()
+                    .and_then(|key| stored.get(key.as_str()))
+                    .copied()
+                    .unwrap_or_default();
+                if agree(self.local(i)?, placement) {
+                    continue;
+                }
+                self.candidates.insert(i, pose);
+                if !agree(self.local(i)?, placement) {
+                    self.candidates.insert(i, carried);
+                }
+            }
+            Ok(())
+        }
+
         fn placed_world(&self, mut i: usize) -> Result<Transform, CodecError> {
             let mut chain = Vec::new();
             loop {
@@ -795,8 +876,8 @@ pub(crate) mod operation_pose {
     pub(crate) enum FrameAssumption {
         /// The table has an unsettled form.
         RootComponent,
-        /// The container stands at a component-path record that no table of the
-        /// container confirms.
+        /// The container stands at a component-path record that no usable
+        /// direct table of the container confirms.
         RecordedContainer,
     }
 
@@ -806,7 +887,7 @@ pub(crate) mod operation_pose {
     ) {
         for (assumption, reason) in [
             (FrameAssumption::RootComponent, "take the pose of an operation table whose path names the containing occurrences; the pose is assumed to stand in the root component frame, and the stored placement does not confirm it"),
-            (FrameAssumption::RecordedContainer, "take the pose of an operation table inside an occurrence that stands at its component-path record; the tables of both are assumed to state one captured position, a containing occurrence without a table is assumed to stand at its captured pose, and the stored placement does not confirm it"),
+            (FrameAssumption::RecordedContainer, "take the pose of an operation table inside an occurrence that stands at its component-path record; the tables of both are assumed to state one captured position, a containing occurrence without a usable direct table is assumed to stand at its captured pose, and the stored placement does not confirm it"),
         ] {
             let count = definitions
                 .iter()
@@ -869,7 +950,10 @@ pub(crate) mod operation_pose {
                 if let Some(transform) = r.transform() {
                     stored.insert(r.id.clone(), neutral_transform(transform.value)?);
                 }
-                if let Some(record) = r.current_pose.as_ref().and_then(|pose| {
+                // The table of the container places it where its record is superseded.
+                let placed_by_table = poses.get(&r.id).is_some_and(|pose| !pose.overruled);
+                let current = r.current_pose.as_ref().filter(|_| !placed_by_table);
+                if let Some(record) = current.and_then(|pose| {
                     crate::design::components::neutral_affine(pose.transform.map_or(
                         crate::xref::IDENTITY_ROWS,
                         crate::records::xref::XrefPlacementTransform::rows,
@@ -902,9 +986,10 @@ pub(crate) mod operation_pose {
         let mut groups = BTreeMap::<&str, Vec<usize>>::new();
         let mut unbound = BTreeSet::new();
         // The frame of each table pose, and the poses whose container stands at a
-        // component-path record that no table of the container states.
+        // component-path record that no usable direct table of the container states.
         let mut frames = BTreeMap::new();
         let mut unconfirmed = BTreeSet::new();
+        let mut table_poses = BTreeMap::new();
         for (i, o) in placement.occurrences.iter().enumerate() {
             let Some(key) = o
                 .native_ref
@@ -920,33 +1005,7 @@ pub(crate) mod operation_pose {
             let Some(pose) = poses.get(key) else {
                 continue;
             };
-            let containing = pose
-                .path_record_indices
-                .split_last()
-                .map_or(&[][..], |(_, containing)| containing);
-            let mut at = placement.parent(i)?;
-            let mut binds = true;
-            for &expected in containing.iter().rev() {
-                let owner_ref = match at {
-                    Some(j) => placement
-                        .occurrence(j)?
-                        .native_ref
-                        .as_ref()
-                        .map(cadmpeg_ir::ids::Identity::as_str),
-                    None => None,
-                };
-                if owner_ref.and_then(|r| streams.get(r)) != Some(stream)
-                    || owner_ref.and_then(|r| carriers.get(r)) != Some(&expected)
-                {
-                    binds = false;
-                    break;
-                }
-                at = match at {
-                    Some(j) => placement.parent(j)?,
-                    None => None,
-                };
-            }
-            if !binds {
+            if !placement.binds(i, &pose.path_record_indices, stream, &streams, &carriers)? {
                 losses.push(F3dLossCode::OperationPoseNative.note(format!(
                     "occurrence {}: operation table outer placement is not an ancestor; the definition keeps its stored pose",
                     o.id
@@ -980,7 +1039,21 @@ pub(crate) mod operation_pose {
             let matrix = neutral_transform(pose.matrix)?;
             let mut candidate = (boundary, matrix);
             if let Some((container, key)) = placement.recorded_container(i, boundary, &records)? {
-                if let Some(table) = poses.get(key).filter(|table| table.overruled) {
+                let table = match poses.get(key) {
+                    Some(table)
+                        if placement.binds(
+                            container,
+                            &table.path_record_indices,
+                            stream,
+                            &streams,
+                            &carriers,
+                        )? =>
+                    {
+                        Some(table)
+                    }
+                    _ => None,
+                };
+                if let Some(table) = table {
                     let captured = neutral_transform(table.matrix)?;
                     if !agree(
                         placement.world(container, true)?,
@@ -992,6 +1065,7 @@ pub(crate) mod operation_pose {
                             .try_inverse_affine()
                             .and_then(|inverse| inverse.compose(matrix))
                             .map_err(|_| CodecError::malformed("F3D operation pose inverse"))?;
+                        table_poses.insert(i, candidate);
                         candidate = (Some(container), inner);
                         unconfirmed.insert(i);
                     }
@@ -1009,6 +1083,7 @@ pub(crate) mod operation_pose {
                 }
             }
         }
+        placement.keep_confirmed(table_poses, &stored)?;
         let mut refused = BTreeSet::new();
         loop {
             let mut newly_refused = Vec::new();
@@ -1100,11 +1175,10 @@ pub(crate) mod operation_pose {
             let mut assumed_container = false;
             for &i in instances {
                 placed.push((i, local));
-                if !agree(local, stored.get(key).copied().unwrap_or_default())
-                    && placement.parent_leaves_pose_frame(i, frames.get(&i).copied().flatten())?
-                {
-                    assumed_frame = true;
+                if !agree(local, stored.get(key).copied().unwrap_or_default()) {
                     assumed_container |= unconfirmed.contains(&i);
+                    assumed_frame |=
+                        placement.parent_leaves_pose_frame(i, frames.get(&i).copied().flatten())?;
                 }
             }
             if assumed_container {

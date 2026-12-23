@@ -49,6 +49,8 @@ struct Link {
     placed: Rows,
     stored: Rows,
     table: Option<Transform>,
+    /// The placements that the path of the table names in front of `chain`.
+    former: &'static [u64],
 }
 
 fn link(record: u32, stored: Rows, table: Option<Transform>) -> Link {
@@ -57,6 +59,7 @@ fn link(record: u32, stored: Rows, table: Option<Transform>) -> Link {
         placed: stored,
         stored,
         table,
+        former: &[],
     }
 }
 
@@ -71,6 +74,11 @@ fn container(captured: Option<Rows>) -> Link {
 /// Project the tables of `chain`, outermost first. The first occurrence has the
 /// record `RECORD`, which takes precedence over its table where `overruled`.
 fn projected(chain: &[Link], overruled: bool) -> (Vec<Transform>, usize) {
+    projected_at(RECORD, chain, overruled)
+}
+
+/// [`projected`] with `record` in place of `RECORD`.
+fn projected_at(record: Rows, chain: &[Link], overruled: bool) -> (Vec<Transform>, usize) {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut ir = cadmpeg_ir::CadIr::empty();
     let mut carriers = Vec::new();
@@ -105,22 +113,23 @@ fn projected(chain: &[Link], overruled: bool) -> (Vec<Transform>, usize) {
             carrier.current_pose = Some(XrefCurrentPose {
                 carrier_record_index: 900,
                 frame_bytes: Vec::new().into(),
-                transform: Some(centimetres(affine(RECORD)).try_into().unwrap()),
+                transform: Some(centimetres(affine(record)).try_into().unwrap()),
             });
         }
         carriers.push(carrier);
         path.push(u64::from(link.record));
         if let Some(world) = link.table {
             let matrix = centimetres(world);
+            let named = [link.former, &path].concat();
             poses.insert(
                 id.clone(),
                 OperationPose {
                     matrix,
-                    frame: entry_frame(1, &path, 2, [1, 0], matrix),
+                    frame: entry_frame(1, &named, 2, [1, 0], matrix),
                     carrier: 20,
                     source_root_record_index: 3,
-                    outer_record_index: (at > 0).then(|| path[0]),
-                    path_record_indices: path.clone(),
+                    outer_record_index: (named.len() > 1).then(|| named[0]),
+                    path_record_indices: named,
                     path_ordinal: None,
                     table_version: Some(1),
                     overruled: at == 0 && overruled,
@@ -172,6 +181,7 @@ fn projected(chain: &[Link], overruled: bool) -> (Vec<Transform>, usize) {
     (transforms, frame_assumed(&losses))
 }
 
+const ORIGIN: Rows = shifted(0.0, 0.0, 0.0);
 const STORED: Rows = shifted(0.0, 30.0, 0.0);
 const MOVED: Rows = shifted(0.0, 5.0, 8.0);
 
@@ -248,7 +258,92 @@ fn a_move_after_the_captured_position_carries_every_contained_level() {
 fn a_container_that_its_table_places_gives_the_frame_of_the_table() {
     // The record of the container is superseded: its table places it.
     let mut outer = container(Some(TURNED));
-    outer.placed = shifted(0.0, 0.0, 0.0);
+    outer.placed = ORIGIN;
+    let (placed, frames) = projected(
+        &[outer, link(10, STORED, Some(product(&[TURNED, MOVED])))],
+        false,
+    );
+    assert_rows(placed[0], TURNED);
+    assert_rows(placed[1], MOVED);
+    assert_eq!(frames, 0);
+}
+
+#[test]
+fn a_container_table_that_names_a_former_container_states_no_captured_position() {
+    for (local, assumed) in [(STORED, 0), (MOVED, 1)] {
+        let mut outer = container(Some(TURNED));
+        outer.former = &[13];
+        let (placed, frames) = projected(
+            &[outer, link(10, STORED, Some(product(&[RECORD, local])))],
+            true,
+        );
+        assert_rows(placed[0], RECORD);
+        assert_rows(placed[1], local);
+        assert_eq!(frames, assumed);
+    }
+}
+
+#[test]
+fn a_container_that_returns_to_the_origin_carries_the_contained_occurrence() {
+    for captured in [Some(TURNED), None] {
+        for (local, assumed) in [(STORED, 0), (MOVED, 1)] {
+            let mut outer = container(captured);
+            outer.placed = ORIGIN;
+            let world = product(&[captured.unwrap_or(ORIGIN), local]);
+            let (placed, frames) =
+                projected_at(ORIGIN, &[outer, link(10, STORED, Some(world))], true);
+            assert_rows(placed[0], ORIGIN);
+            assert_rows(placed[1], local);
+            assert_eq!(frames, assumed);
+        }
+    }
+}
+
+#[test]
+fn the_stored_placement_decides_where_it_confirms_the_table_pose_alone() {
+    // The tables of the contained occurrences state the pose of the record. Each
+    // occurrence takes the reading that its own stored placement confirms.
+    for (stored, local, assumed) in [
+        (STORED, product(&[STORED]), 0),
+        (
+            MOVED,
+            affine(TURNED)
+                .try_inverse_affine()
+                .unwrap()
+                .compose(product(&[RECORD, STORED]))
+                .unwrap(),
+            1,
+        ),
+    ] {
+        let (placed, frames) = projected(
+            &[
+                container(Some(TURNED)),
+                link(10, stored, Some(product(&[RECORD, STORED]))),
+            ],
+            true,
+        );
+        assert_rows(placed[0], RECORD);
+        assert!(crate::xref::operation_pose::agree(placed[1], local));
+        assert_eq!(frames, assumed);
+    }
+    let (placed, frames) = projected(
+        &[
+            container(Some(TURNED)),
+            link(11, STORED, Some(product(&[RECORD, STORED]))),
+            link(10, MOVED, Some(product(&[RECORD, STORED, MOVED]))),
+        ],
+        true,
+    );
+    assert_rows(placed[1], STORED);
+    assert_rows(placed[2], MOVED);
+    assert_eq!(frames, 0);
+}
+
+#[test]
+fn a_container_with_a_superseded_record_at_its_placement_charges_no_captured_position() {
+    // The superseded record equals the placement of the carrier; the table places it.
+    let mut outer = container(Some(TURNED));
+    outer.placed = RECORD;
     let (placed, frames) = projected(
         &[outer, link(10, STORED, Some(product(&[TURNED, MOVED])))],
         false,
