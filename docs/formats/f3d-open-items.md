@@ -2313,15 +2313,45 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 Bounded-face Chamfer members are tracked in DR-481.
 
-### DR-390. Fillet set flag of the chordal and compact forms, marker bytes, and compact flag run
+### DR-390. Fillet set flag of the compact form and compact flag run
 
-**Question.** Do the flag bytes of the chordal, compact, and 107-byte asymmetric fillet set forms encode tangent chain, do the chordal and compact forms store curvature continuity, and what do the set marker byte, the `00 01` tail of the current flag run, and the compact flag-run form encode?
+**Question.** Does the flag byte of the compact fillet set form encode tangent chain, does that form store curvature continuity, and what do the `00 01` tail of the current flag run and the compact flag-run form encode?
 
-**Known.** `f3d.md` §3.1 "A parameter-owned `Fillet` scope names its fillet sets in a prefix" gives their positions and admitted values. The decoder stores the flag of every set form that has one, the 107-byte asymmetric form included, as the set's `tangent_chain`, reads curvature continuity in the constant form only, and stores `rolling_ball_corner = true` for the compact flag run, whose first byte is `01`. The decoder admits the compact run `01 01`; a compact frame can store `01 00` in its place. The byte after the compact run's `01 01` is zero. The decoder reads a nonzero value there as padding and reports `feature.fillet-padding-assumed`.
+**Known.** `f3d.md` §3.1 "A parameter-owned `Fillet` scope names its fillet sets in a prefix" gives their positions and admitted values. The decoder stores the flag of the compact form as the set's `tangent_chain`, reads no curvature continuity in that form, and stores `rolling_ball_corner = true` for the compact flag run, whose first byte is `01`. The decoder admits the compact run `01 01`; a compact frame can store `01 00` in its place. The byte after the compact run's `01 01` is zero. The decoder reads a nonzero value there as padding and reports `feature.fillet-padding-assumed`.
 
-**Need.** Chordal, compact, and weighted two-offset Fillet saves with tangent chain off, with curvature continuity, and with setback corners.
+**Need.** Compact Fillet saves with tangent chain off, with curvature continuity, and with setback corners.
 
 **Conflict.** None.
+
+### DR-4212. Fillet sets of faces, rules, and full rounds
+
+**Question.** Which stored relation names the faces of a Fillet set with a null edge-group reference, and what do the fields of the rule and full-round set records store?
+
+**Known.** `f3d.md` §3.1 "A parameter-owned `Fillet` scope names its fillet sets in a prefix" gives the prefix, the group count, and the current set form with its nullable edge-group reference. A constant set of selected faces is the 87-byte current form: the constant-radius flag at offset 23, the tangent-chain flag at offset 26, a null edge-group reference at offset 29, the `Radius` owner reference at offset 53, the set ordinal at offset 68, and the `TangencyWeight` owner reference at offset 72. A list of one edge set and one face set has group count `1`. A rule Fillet has compatibility word `1` and one 87-byte set record: the byte at offset 27 is `1`, marked references start at offsets 52 and 63, the u32 at offset 74 is `1` for a rule between two face selections and `2` for the other rules, and the u32 at offset 83 is `1` for fillets, `2` for rounds, and `3` for both. A full round has compatibility word `2` and one 77-byte set record, whose marked reference at offset 51 names its group. The other bytes of these records are zero.
+
+**Need.** A Fillet of one selected face, with the record that names the face. A rule Fillet with tangent chain and with curvature continuity, and a full round with each of its settings changed.
+
+**Note.** The decoder admits a set list only when each set names an edge group and has one of the forms of `f3d.md`. Another list stays native with `feature.fillet-set-list-native`, and the design layer pairs the parameters with the groups by order.
+
+### DR-4212A. Curvature-continuity flag of a two-offset Fillet set
+
+**Question.** Which value of the curvature-continuity byte of a two-offset set states curvature continuity, and which section does each value give?
+
+**Known.** `f3d.md` §3.1 "The current set form stores ten zero bytes" gives the byte at offset 25. Two-offset sets store `0` or `1` there. Sets that differ only in this byte give the same solid. The Fusion API returns curvature continuity for `1` and tangent continuity for `0`. A set created through the API with curvature continuity stores `0`, and one created with tangent continuity stores `1`.
+
+**Need.** The continuity that the Fillet dialog shows for a two-offset set with each value, and a two-offset set whose section is curvature continuous.
+
+**Note.** The decoder states no section profile for a two-offset set and charges `feature.fillet-set-flag-assumed` for each value. The native record keeps the byte.
+
+### DR-4212B. Padding bytes of the current Fillet set form
+
+**Question.** What do the four bytes after the `Radius` owner reference and the four bytes after the `TangencyWeight` owner reference of a current-form Fillet set store, and what do the last nine bytes of the current flag run store?
+
+**Known.** `f3d.md` §3.1 "The current set form stores ten zero bytes" and "A parameter-owned `Fillet` scope names its fillet sets in a prefix" give their positions. The compact form leaves unset the four bytes after each of the same two references and the last eight bytes of its flag run. The nine bytes of the current flag run store zeros, 16-byte-aligned addresses, or text fragments.
+
+**Need.** Current-form Fillets that store nonzero bytes there, with their settings.
+
+**Note.** The decoder reads the bytes of a set as padding and reports `feature.fillet-padding-assumed` when one of them is nonzero. It refuses a current flag run whose last nine bytes are not zero, and the set list stays native.
 
 ### DR-460. Chamfer set flag of the compact form, fixed byte, and auxiliary record
 
@@ -5138,17 +5168,17 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Note.** The decoder reads no flag byte of a timeline group.
 
-### DR-1279. Support face of each offset of a two-offset Fillet set
+### DR-1279. Support face of each offset of a two-offset Fillet set without a reversal byte
 
-**Question.** Which support face of a selected edge takes `EdgeOffset1`, and which byte of the set reverses the assignment?
+**Question.** Does a two-offset Fillet set without a tangency weight exchange the support faces of its two offsets, and which field states it?
 
-**Known.** `f3d.md` §3.1 gives the 97-byte and 107-byte asymmetric set forms. Each form names an `EdgeOffset1` owner and an `EdgeOffset2` owner. The two-distance Chamfer set stores a distance-reversal byte at offset `22`, and DR-341 gives its side convention. The 107-byte form has a byte at the same offset.
+**Known.** `f3d.md` §3.1 "A two-offset set gives one offset to each support face" gives the side rule and the reversal byte of the current set form. The 97-byte asymmetric form names an `EdgeOffset1` owner and an `EdgeOffset2` owner and stores no reversal byte. It stores u32 `1` at offset 27, u32 `2` at offset 84, and u32 `3` at offset 93.
 
-**Need.** One Fillet with unequal offsets on an edge between two faces, saved with and without the reversal control. Compare both set frames and measure the setback on each support face in the output state. Repeat with edges whose support loops run in opposite directions, and with the 97-byte form.
+**Need.** A pair of saves in the 97-byte form that differ only in the reversal control, with the setback on each support face.
 
 **Conflict.** None.
 
-**Note.** The decoder reads `EdgeOffset1` as the offset on the face whose loop traverses the edge in its own direction, and offset `22` value `1` as the reversal of that assignment. It reports `feature.fillet-offset-side-assumed`.
+**Note.** The decoder reads such a set, and a set that only the order of its parameter owners gives, as unreversed. It reports `feature.fillet-offset-side-assumed`.
 
 ### DR-3813. Face recipes of a `Loft` section whose Design references name no tag
 

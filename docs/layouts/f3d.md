@@ -25,7 +25,7 @@ Primary indexed-header prefixes use header-relative offsets.
 Shared record notes:
 Records `design_decal_scope_prefix`, `design_decal_scope_extended_prefix`, `design_decal_scope_typed_prefix`, `design_decal_scope_typed_extended_prefix`: Offsets are relative to the Decal scope's primary indexed header. The remaining scope payload follows this fixed prefix.
 Records `chamfer_set_equal`, `chamfer_set_equal_face_group`, `chamfer_set_two_distances`, `chamfer_set_distance_angle`, `chamfer_set_compact_equal`: Offsets are relative to the primary header of the set record; the frame ends at its paired indexed header.
-Records `fillet_set_constant`, `fillet_set_chordal`, `fillet_set_compact_constant`, `fillet_set_asymmetric`, `fillet_set_variable`: Offsets are relative to the set record indexed header; the frame ends at the next indexed header.
+Records `fillet_set_current_flags`, `fillet_set_compact_constant`, `fillet_set_asymmetric`: Offsets are relative to the set record indexed header; the frame ends at the next indexed header.
 Records `design_draft_scope_class318_shifted`, `design_draft_scope_class372`, `design_draft_scope_class448`: Offsets are relative to the primary Draft indexed header. The paired indexed header begins at offset 340.
 Records `paramesh_flagged_mesh_body_join_prefix`, `paramesh_mesh_body_join_prefix`: Offsets are relative to the mesh-body primary indexed header. Presentation fields occupy the unstated spans, and the primary record can continue after this fixed prefix.
 Records `paramesh_mesh_collection_prefix`, `paramesh_flagged_mesh_collection_prefix`: Offsets are relative to the mesh-collection indexed header. The nested CommonData record starts at the end of this prefix.
@@ -988,51 +988,26 @@ Parsed by:
 | 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | nine zero bytes at offsets 11 through 19 |
 | 20 | 1 | `prologue_byte` | `u8` | little | spec | a prologue byte at offset 20 |
 
-## `fillet_set_constant`
+## `fillet_set_current_flags`
 
-Spec §3.1 · layout: byte offsets · size: 97 B
+Spec §3.1 · layout: byte offsets · size: 28 B
 
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/fillet_set.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A fillet set is one indexed record |
-| 11 | 12 | `zero_run_12_at_11` | `bytes[12]` | little | spec | Every byte that the form does not name is zero |
-| 23 | 1 | `form_marker` | `u8` | little | spec | `+23: u8 1` · value `1` |
-| 24 | 1 | `zero_run_1_at_24` | `bytes[1]` | little | spec | Every byte that the form does not name is zero |
-| 25 | 1 | `curvature_continuity` | `u8` | little | spec | `+25: u8 curvature continuity` |
-| 26 | 1 | `tangent_chain` | `u8` | little | spec | `+26: u8 tangent chain` |
-| 27 | 2 | `zero_run_2_at_27` | `bytes[2]` | little | spec | Every byte that the form does not name is zero |
-| 29 | 11 | `edge_group_reference` | `bytes[11]` | little | spec | `+29: edge-group reference` |
-| 40 | 23 | `zero_run_23_at_40` | `bytes[23]` | little | spec | Every byte that the form does not name is zero |
-| 63 | 11 | `radius_owner_reference` | `bytes[11]` | little | spec | `+63: Radius owner reference` |
-| 74 | 4 | `zero_run_4_at_74` | `bytes[4]` | little | spec | Every byte that the form does not name is zero |
-| 78 | 4 | `set_ordinal` | `u32` | little | spec | `+78: u32 set ordinal` |
-| 82 | 11 | `tangency_weight_owner_reference` | `bytes[11]` | little | spec | `+82: TangencyWeight owner reference` |
-| 93 | 4 | `zero_run_4_at_93` | `bytes[4]` | little | spec | Every byte that the form does not name is zero |
-
-## `fillet_set_chordal`
-
-Spec §3.1 · layout: byte offsets · size: 97 B
+Offsets are relative to the set record indexed header. Nullable references and counted runs of variable length follow.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/fillet_set.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A fillet set is one indexed record |
-| 11 | 11 | `zero_run_11_at_11` | `bytes[11]` | little | spec | Every byte that the form does not name is zero |
-| 22 | 1 | `form_marker` | `u8` | little | spec | `+22: u8 1`; `+26: u8 flag` · value `1` |
-| 23 | 3 | `zero_run_3_at_23` | `bytes[3]` | little | spec | Every byte that the form does not name is zero |
-| 26 | 1 | `flag` | `u8` | little | spec | `+26: u8 flag` |
-| 27 | 1 | `zero_run_1_at_27` | `bytes[1]` | little | spec | Every byte that the form does not name is zero |
-| 28 | 11 | `chord_length_owner_reference` | `bytes[11]` | little | spec | `+28: ChordLen owner reference` |
-| 39 | 11 | `edge_group_reference` | `bytes[11]` | little | spec | `+39: edge-group reference` |
-| 50 | 28 | `zero_run_28_at_50` | `bytes[28]` | little | spec | Every byte that the form does not name is zero |
-| 78 | 4 | `set_ordinal` | `u32` | little | spec | `+78: u32 set ordinal` |
-| 82 | 11 | `tangency_weight_owner_reference` | `bytes[11]` | little | spec | `+82: TangencyWeight owner reference` |
-| 93 | 4 | `zero_run_4_at_93` | `bytes[4]` | little | spec | Every byte that the form does not name is zero |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | Offsets are relative to the set's indexed header |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | The current set form stores ten zero bytes at offsets 11 through 20 |
+| 21 | 1 | `two_offsets` | `u8` | little | spec | `+21` two offsets |
+| 22 | 1 | `chordal` | `u8` | little | spec | `+22` chord length |
+| 23 | 1 | `constant` | `u8` | little | spec | `+23` constant radius |
+| 24 | 1 | `offset_reversal` | `u8` | little | spec | `+24` offset reversal |
+| 25 | 1 | `curvature_continuity` | `u8` | little | spec | `+25` curvature continuity |
+| 26 | 1 | `tangent_chain` | `u8` | little | spec | `+26` tangent chain |
+| 27 | 1 | `zero_byte` | `u8` | little | spec | a zero byte at offset 27 |
 
 ## `fillet_set_compact_constant`
 
@@ -1099,60 +1074,6 @@ Parsed by:
 | 84 | 4 | `first_control_word` | `u32` | little | spec | `+84: u32 2` · value `2` |
 | 88 | 5 | `zero_run_5_at_88` | `bytes[5]` | little | spec | Every byte that the form does not name is zero |
 | 93 | 4 | `second_control_word` | `u32` | little | spec | `+93: u32 3` · value `3` |
-
-## `fillet_set_weighted_offsets`
-
-Spec §3.1 · layout: byte offsets · size: 107 B
-
-Offsets are relative to the set record indexed header; the frame ends at the next indexed header.
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/fillet_set.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A fillet set is one indexed record |
-| 11 | 10 | `zero_run_10_at_11` | `bytes[10]` | little | spec | Every byte that the form does not name is zero |
-| 21 | 1 | `form_marker` | `u8` | little | spec | `+21: u8 1` · value `1` |
-| 22 | 1 | `distance_reversal` | `u8` | little | spec | `+22: u8 distance reversal` |
-| 23 | 3 | `zero_run_3_at_23` | `bytes[3]` | little | spec | Every byte that the form does not name is zero |
-| 26 | 1 | `flag` | `u8` | little | spec | `+26: u8 flag` |
-| 27 | 2 | `zero_run_2_at_27` | `bytes[2]` | little | spec | Every byte that the form does not name is zero |
-| 29 | 11 | `edge_group_reference` | `bytes[11]` | little | spec | `+29: edge-group reference` |
-| 40 | 1 | `zero_run_1_at_40` | `bytes[1]` | little | spec | Every byte that the form does not name is zero |
-| 41 | 11 | `offset_one_owner_reference` | `bytes[11]` | little | spec | `+41: EdgeOffset1 owner reference` |
-| 52 | 11 | `offset_two_owner_reference` | `bytes[11]` | little | spec | `+52: EdgeOffset2 owner reference` |
-| 63 | 29 | `zero_run_29_at_63` | `bytes[29]` | little | spec | Every byte that the form does not name is zero |
-| 92 | 11 | `tangency_weight_owner_reference` | `bytes[11]` | little | spec | `+92: TangencyWeight owner reference` |
-| 103 | 4 | `zero_run_4_at_103` | `bytes[4]` | little | spec | Every byte that the form does not name is zero |
-
-## `fillet_set_variable`
-
-Spec §3.1 · layout: byte offsets · size: 153 B
-
-Offsets are relative to the set record indexed header; the frame ends at the next indexed header.
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/fillet_set.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A fillet set is one indexed record |
-| 11 | 18 | `zero_run_18_at_11` | `bytes[18]` | little | spec | Every byte that the form does not name is zero |
-| 29 | 11 | `edge_group_reference` | `bytes[11]` | little | spec | `+29: edge-group reference` |
-| 40 | 7 | `zero_run_7_at_40` | `bytes[7]` | little | spec | Every byte that the form does not name is zero |
-| 47 | 4 | `midpoint_parameter_count` | `u32` | little | spec | `+47: u32 2` · value `2` |
-| 51 | 11 | `midpoint_parameter_one_owner_reference` | `bytes[11]` | little | spec | `+51: first MidParams owner reference` |
-| 62 | 11 | `midpoint_parameter_two_owner_reference` | `bytes[11]` | little | spec | `+62: second MidParams owner reference` |
-| 73 | 4 | `zero_run_4_at_73` | `bytes[4]` | little | spec | Every byte that the form does not name is zero |
-| 77 | 4 | `radius_count` | `u32` | little | spec | `+77: u32 4` · value `4` |
-| 81 | 11 | `start_radius_owner_reference` | `bytes[11]` | little | spec | `+81: StartRadius owner reference` |
-| 92 | 11 | `end_radius_owner_reference` | `bytes[11]` | little | spec | `+92: EndRadius owner reference` |
-| 103 | 11 | `middle_radius_one_owner_reference` | `bytes[11]` | little | spec | `+103: first MidRadius owner reference` |
-| 114 | 11 | `middle_radius_two_owner_reference` | `bytes[11]` | little | spec | `+114: second MidRadius owner reference` |
-| 125 | 13 | `zero_run_13_at_125` | `bytes[13]` | little | spec | Every byte that the form does not name is zero |
-| 138 | 11 | `tangency_weight_owner_reference` | `bytes[11]` | little | spec | `+138: TangencyWeight owner reference` |
-| 149 | 4 | `zero_run_4_at_149` | `bytes[4]` | little | spec | Every byte that the form does not name is zero |
 
 ## `thicken_scope_prologue`
 
