@@ -4,6 +4,7 @@
 use std::cmp::Reverse;
 use std::collections::hash_map::Entry;
 use std::collections::BTreeSet;
+use std::hash::BuildHasher;
 use std::ops::Range;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -335,13 +336,14 @@ impl<'a> Builder<'a> {
                 }
                 ChunkOp::Coord {
                     key,
+                    hash,
                     finite,
                     start,
                     end,
                 } => {
                     let (global_ref, line_opt) = self
                         .emitter
-                        .emit_coord_deferred(*key, *finite, chunk_idx, *start, *end);
+                        .emit_coord_deferred(*key, *hash, *finite, chunk_idx, *start, *end);
                     local_to_global.push(global_ref);
                     op_to_global_line.push(line_opt);
                 }
@@ -443,13 +445,17 @@ impl<'a> Builder<'a> {
         for (id, r) in chunk.curve_refs {
             self.curve_refs.insert(id, map_ref(r));
         }
-        for (id, refs) in chunk.edge_refs {
-            self.edge_refs
-                .insert(id, refs.into_iter().map(map_ref).collect());
+        for (id, mut refs) in chunk.edge_refs {
+            for r in &mut refs {
+                *r = map_ref(*r);
+            }
+            self.edge_refs.insert(id, refs);
         }
-        for (key, refs) in chunk.edge_occurrence_refs {
-            self.edge_occurrence_refs
-                .insert(key, refs.into_iter().map(map_ref).collect());
+        for (key, mut refs) in chunk.edge_occurrence_refs {
+            for r in &mut refs {
+                *r = map_ref(*r);
+            }
+            self.edge_occurrence_refs.insert(key, refs);
         }
         for (id, r) in chunk.edge_midpoints {
             self.edge_midpoints.insert(id, map_ref(r));
@@ -1107,20 +1113,17 @@ fn classify_single_region<'a>(
     (plan, touches, need_surface_set_check)
 }
 
-fn mark_dense_owner(owners: &mut [usize], idx: u32, reg_idx: usize, self_contained: &mut [bool]) {
-    let Ok(pos) = usize::try_from(idx) else {
-        return;
-    };
-    let slot = &mut owners[pos];
+fn mark_dense_owner(owners: &mut [u32], idx: u32, reg_idx: u32, self_contained: &mut [bool]) {
+    let slot = &mut owners[usize_from_u32(idx)];
     let prev = *slot;
-    if prev == usize::MAX - 1 {
+    if prev == u32::MAX - 1 {
         *slot = reg_idx;
     } else if prev != reg_idx {
-        if prev != usize::MAX {
-            self_contained[prev] = false;
+        if prev != u32::MAX {
+            self_contained[usize_from_u32(prev)] = false;
         }
-        self_contained[reg_idx] = false;
-        *slot = usize::MAX;
+        self_contained[usize_from_u32(reg_idx)] = false;
+        *slot = u32::MAX;
     }
 }
 
@@ -1169,7 +1172,7 @@ fn classify_regions<'a>(builder: &Builder<'a>, regions: &'a [Region]) -> Vec<Reg
                 .collect()
         };
 
-    let empty_owner = usize::MAX - 1;
+    let empty_owner = u32::MAX - 1;
     let mut shell_owners = vec![empty_owner; tables.shells.len()];
     let mut face_owners = vec![empty_owner; tables.faces.len()];
     let mut loop_owners = vec![empty_owner; tables.loops.len()];
@@ -1180,11 +1183,12 @@ fn classify_regions<'a>(builder: &Builder<'a>, regions: &'a [Region]) -> Vec<Reg
     let mut surface_owners = vec![empty_owner; tables.surfaces.len()];
     let mut curve_owners = vec![empty_owner; tables.curves.len()];
     let mut pcurve_owners = vec![empty_owner; tables.pcurves.len()];
-    let mut dangling_owners: FastMap<(u8, &'a str), usize> = FastMap::default();
+    let mut dangling_owners: FastMap<(u8, &'a str), u32> = FastMap::default();
     let mut self_contained = vec![true; regions.len()];
     let mut plans = Vec::with_capacity(regions.len());
 
     for (reg_idx, (mut plan, touches, need_surface_set_check)) in entries.into_iter().enumerate() {
+        let reg_u32 = u32::try_from(reg_idx).unwrap_or(u32::MAX - 2);
         if need_surface_set_check
             && builder
                 .qualifying_surface_set_faces(plan.shells())
@@ -1195,48 +1199,48 @@ fn classify_regions<'a>(builder: &Builder<'a>, regions: &'a [Region]) -> Vec<Reg
         }
         plans.push(plan);
         for idx in touches.shells {
-            mark_dense_owner(&mut shell_owners, idx, reg_idx, &mut self_contained);
+            mark_dense_owner(&mut shell_owners, idx, reg_u32, &mut self_contained);
         }
         for idx in touches.faces {
-            mark_dense_owner(&mut face_owners, idx, reg_idx, &mut self_contained);
+            mark_dense_owner(&mut face_owners, idx, reg_u32, &mut self_contained);
         }
         for idx in touches.loops {
-            mark_dense_owner(&mut loop_owners, idx, reg_idx, &mut self_contained);
+            mark_dense_owner(&mut loop_owners, idx, reg_u32, &mut self_contained);
         }
         for idx in touches.coedges {
-            mark_dense_owner(&mut coedge_owners, idx, reg_idx, &mut self_contained);
+            mark_dense_owner(&mut coedge_owners, idx, reg_u32, &mut self_contained);
         }
         for idx in touches.edges {
-            mark_dense_owner(&mut edge_owners, idx, reg_idx, &mut self_contained);
+            mark_dense_owner(&mut edge_owners, idx, reg_u32, &mut self_contained);
         }
         for idx in touches.vertices {
-            mark_dense_owner(&mut vertex_owners, idx, reg_idx, &mut self_contained);
+            mark_dense_owner(&mut vertex_owners, idx, reg_u32, &mut self_contained);
         }
         for idx in touches.points {
-            mark_dense_owner(&mut point_owners, idx, reg_idx, &mut self_contained);
+            mark_dense_owner(&mut point_owners, idx, reg_u32, &mut self_contained);
         }
         for idx in touches.surfaces {
-            mark_dense_owner(&mut surface_owners, idx, reg_idx, &mut self_contained);
+            mark_dense_owner(&mut surface_owners, idx, reg_u32, &mut self_contained);
         }
         for idx in touches.curves {
-            mark_dense_owner(&mut curve_owners, idx, reg_idx, &mut self_contained);
+            mark_dense_owner(&mut curve_owners, idx, reg_u32, &mut self_contained);
         }
         for idx in touches.pcurves {
-            mark_dense_owner(&mut pcurve_owners, idx, reg_idx, &mut self_contained);
+            mark_dense_owner(&mut pcurve_owners, idx, reg_u32, &mut self_contained);
         }
         for key in touches.dangling {
             match dangling_owners.entry(key) {
                 Entry::Vacant(e) => {
-                    e.insert(reg_idx);
+                    e.insert(reg_u32);
                 }
                 Entry::Occupied(mut e) => {
                     let prev = *e.get();
-                    if prev != reg_idx {
-                        if prev != usize::MAX {
-                            self_contained[prev] = false;
+                    if prev != reg_u32 {
+                        if prev != u32::MAX {
+                            self_contained[usize_from_u32(prev)] = false;
                         }
                         self_contained[reg_idx] = false;
-                        *e.get_mut() = usize::MAX;
+                        *e.get_mut() = u32::MAX;
                     }
                 }
             }
@@ -1275,6 +1279,7 @@ enum ChunkOp {
     PcurveContext,
     Coord {
         key: CoordinateKey,
+        hash: u64,
         finite: bool,
         start: usize,
         end: usize,
@@ -1454,8 +1459,10 @@ impl StepEmit for ChunkEmitter {
         self.text.push_str("))");
         let end = self.text.len();
         let op_idx = self.ops.len();
+        let hash = FastBuildHasher::default().hash_one(key);
         self.ops.push(ChunkOp::Coord {
             key,
+            hash,
             finite,
             start,
             end,

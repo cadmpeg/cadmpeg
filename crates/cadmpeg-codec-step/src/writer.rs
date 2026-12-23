@@ -300,7 +300,7 @@ pub(crate) struct Emitter {
     lines: Vec<Line>,
     arena: String,
     deferred_chunks: Vec<DeferredChunk>,
-    coordinates: HashMap<CoordinateKey, Ref, FastBuildHasher>,
+    coordinates: HashTable<(u64, CoordinateKey, Ref)>,
     last_coordinate: Option<(Ref, CoordinateKey)>,
     /// Run-length encoded document records for emitted instances.
     record_runs: Vec<(usize, Option<Rc<str>>)>,
@@ -347,7 +347,7 @@ impl Emitter {
             span_overflow: false,
             arena: String::new(),
             deferred_chunks: Vec::new(),
-            coordinates: HashMap::default(),
+            coordinates: HashTable::new(),
             last_coordinate: None,
             interned: HashTable::new(),
             key: String::new(),
@@ -395,7 +395,7 @@ impl Emitter {
             .min(1 << 22);
         if est_coords > self.coordinates.capacity() {
             self.coordinates
-                .reserve(est_coords - self.coordinates.len());
+                .reserve(est_coords - self.coordinates.len(), |entry| entry.0);
         }
     }
 
@@ -590,13 +590,14 @@ impl Emitter {
     pub(crate) fn emit_coord_deferred(
         &mut self,
         key: CoordinateKey,
+        hash: u64,
         finite: bool,
         chunk_idx: usize,
         text_start: usize,
         text_end: usize,
     ) -> (Ref, Option<usize>) {
         if finite {
-            if let Some(&reference) = self.coordinates.get(&key) {
+            if let Some(&(_, _, reference)) = self.coordinates.find(hash, |entry| entry.1 == key) {
                 return (reference, None);
             }
         }
@@ -626,7 +627,8 @@ impl Emitter {
         }
         let reference = Ref(id);
         if finite {
-            self.coordinates.insert(key, reference);
+            self.coordinates
+                .insert_unique(hash, (hash, key, reference), |entry| entry.0);
             self.last_coordinate = Some((reference, key));
         }
         (reference, Some(index))
@@ -732,8 +734,11 @@ impl Emitter {
             bits: std::array::from_fn(|i| values.get(i).copied().unwrap_or(f64::NAN).to_bits()),
         };
         let finite = values.iter().all(|v| v.is_finite());
-        if let Some(&reference) = self.coordinates.get(&key).filter(|_| finite) {
-            return reference;
+        let hash = FastBuildHasher::default().hash_one(key);
+        if finite {
+            if let Some(&(_, _, reference)) = self.coordinates.find(hash, |entry| entry.1 == key) {
+                return reference;
+            }
         }
         let reference = self.emit_with_checked(tally, Some(!finite), true, |out| {
             out.push_str(tally);
@@ -747,7 +752,8 @@ impl Emitter {
             out.push_str("))");
         });
         if finite {
-            self.coordinates.insert(key, reference);
+            self.coordinates
+                .insert_unique(hash, (hash, key, reference), |entry| entry.0);
             self.last_coordinate = Some((reference, key));
         }
         reference
@@ -980,7 +986,10 @@ impl Emitter {
                 return Some(self.emit_raw(tally, &named));
             }
             if let Some((_, key)) = self.last_coordinate.filter(|(r, _)| *r == reference) {
-                self.coordinates.remove(&key);
+                let hash = FastBuildHasher::default().hash_one(key);
+                if let Ok(entry) = self.coordinates.find_entry(hash, |entry| entry.1 == key) {
+                    entry.remove();
+                }
                 self.last_coordinate = None;
             }
         }
