@@ -540,7 +540,7 @@ fn scene_fully_tagged_paths_bind_through_complete_occurrence_chains() {
 }
 
 #[test]
-fn scene_rows_inside_an_unread_document_are_not_lost_overrides() {
+fn scene_rows_inside_an_unread_document_have_their_own_loss() {
     use cadmpeg_ir::products::{ExternalDocument, Storage};
 
     let arena = DecodeArena::new();
@@ -572,7 +572,7 @@ fn scene_rows_inside_an_unread_document_are_not_lost_overrides() {
     // Inside the link: one and two levels deeper.
     let mut world = encoded(&[3, 17, 3, 29]);
     world.extend(encoded(&[3, 17, 3, 29, 3, 31]));
-    // Lost: under a read definition, under a shared path, under no
+    // Not inside an unread document: under a read definition, under a shared path, under no
     // occurrence, and in a mixed tagged path.
     world.extend(encoded(&[3, 19, 3, 29]));
     world.extend(encoded(&[3, 21, 3, 29]));
@@ -605,9 +605,17 @@ fn scene_rows_inside_an_unread_document_are_not_lost_overrides() {
     assert!(rows
         .iter()
         .all(|row| row.binding == SceneBinding::Unbound {}));
-    assert_eq!(losses.len(), 1);
+    assert_eq!(losses.len(), 2);
     assert_eq!(losses[0].code, F3dLossCode::SceneOverrideUnbound.kind());
     assert!(losses[0].message.starts_with("4 display override"));
+    assert_eq!(
+        losses[1].code,
+        F3dLossCode::SceneOverrideDocumentUnread.kind()
+    );
+    assert_eq!(
+        losses[1].message,
+        "2 display override row(s) belong to an external document that was not read"
+    );
 }
 
 #[test]

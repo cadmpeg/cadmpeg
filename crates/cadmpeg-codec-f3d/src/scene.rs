@@ -382,6 +382,7 @@ pub(crate) fn bind(
         }
     }
     let mut unbound = 0;
+    let mut unread = 0;
     let mut ambiguous = 0;
     for record in &mut rows {
         if record.tagged_from.is_some_and(|first| first != 0) {
@@ -398,9 +399,9 @@ pub(crate) fn bind(
                 SceneBinding::Ambiguous {}
             }
             None => {
-                // A row inside an unread document displays nothing the model
-                // holds, so it is not a lost override.
-                if !continues_unread(&record.path.0, &paths, &unread_paths) {
+                if continues_unread(&record.path.0, &paths, &unread_paths) {
+                    unread += 1;
+                } else {
                     unbound += 1;
                 }
                 SceneBinding::Unbound {}
@@ -409,6 +410,11 @@ pub(crate) fn bind(
     }
     if unbound > 0 {
         losses.push(F3dLossCode::SceneOverrideUnbound.note(format!("{unbound} display override row(s) have no neutral occurrence at their alternating record-index path")));
+    }
+    if unread > 0 {
+        losses.push(F3dLossCode::SceneOverrideDocumentUnread.note(format!(
+            "{unread} display override row(s) belong to an external document that was not read"
+        )));
     }
     if ambiguous > 0 {
         losses.push(F3dLossCode::SceneOverrideAmbiguous.note(format!("{ambiguous} display override row(s) share their alternating record-index path with multiple neutral occurrences")));
