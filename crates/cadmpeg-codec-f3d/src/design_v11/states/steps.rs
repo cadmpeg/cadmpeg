@@ -278,6 +278,7 @@ impl Sink for Stepper<'_, '_> {
             None => false,
             Some(Some(next)) => {
                 head == Some(next)
+                    || self.pending.contains_key(next)
                     || self.uses.get(next).copied().unwrap_or(0) != 1
                     || self
                         .targets
