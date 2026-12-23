@@ -63,7 +63,7 @@ fn a_sketch_pattern_projects_point_picks_and_a_resolved_reference() {
         &[("moProfileFeature_c", "Sketch1", 8), ("moSketchPattern_c", "Pattern1", 30)],
     );
     let native = crate::test_support::native::load_under(
-        ir.native.namespace("sldprt").unwrap(),
+        ir.native.namespace_any("sldprt").unwrap(),
         cadmpeg_core::decode::ResourceLimits::default(),
         ir.tolerances.linear,
     )
