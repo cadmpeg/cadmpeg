@@ -311,7 +311,8 @@ pub(crate) enum Operation {
         op: BodyBoolean,
         solid: bool,
     },
-    /// A contour flange. The thickness is on the right side of the profile.
+    /// A contour flange. A forward `side` puts the thickness on the right side
+    /// of the profile.
     Contour {
         profile: ProfileRead,
         direction: UnitVector3,
@@ -320,6 +321,7 @@ pub(crate) enum Operation {
         inside_radius: NonNegativeLength,
         neutral: Option<cadmpeg_ir::scalar::FiniteReal>,
         attachment: Option<operands::ContourAttachment>,
+        side: operands::PlateSide,
     },
     Fillet {
         sets: Vec<FilletSet>,
@@ -392,9 +394,11 @@ pub(crate) enum Operation {
         attachment: EdgeRead,
     },
     Bend(Box<Bend>),
-    /// A corner of a bend that changes no body.
+    /// A separate Corner Seam. `seam` is set for two resolved edges and a
+    /// seam reading.
     CornerSeam {
         edges: EdgeRead,
+        seam: Option<Box<operands::SeamRead>>,
     },
     Corner {
         bend: FeatureId,

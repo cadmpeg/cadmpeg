@@ -418,7 +418,7 @@ Tagging slot 0 requires its input and result body revisions and its topology-nam
 
 **Question.** Which thickness distributions do other contour plate-side values and attachment modes select?
 
-**Known.** Section 13.5 defines the Right thickness side for plate-side enumeration `(2, 0)` with attachment modes `(9, 1)` and `(9, 4)`.
+**Known.** Section 13.5 defines the Right thickness side for plate-side enumeration `(2, 0)` with attachment modes `(9, 1)` and `(9, 4)`. Plate-side enumeration `(2, 1)` reads as the Left side with `feature.sheet-metal-contour-side-assumed`, because DE-32 states that side for a plate. No contour flange confirms it.
 
 **Need.** Thickness-side mappings for other plate-side values and attachment-mode pairs.
 
@@ -446,7 +446,7 @@ Tagging slot 0 requires its input and result body revisions and its topology-nam
 
 **Need.** Corner designs that admit laser weld, no replacement, intersection, full round, and round with radius relief. Compare the separate seam properties with the flange child corner control. Change the auxiliary length and the controls outside slots 0, 1, 3, 12, 13, and 18 independently.
 
-**Note.** The separate Corner Seam retains its operation as native sheet metal with `feature.corner-seam-native`. Unresolved controls carry `feature.corner-seam-controls-assumed`. The overlap reading uses maximum-gap measurement with `feature.corner-seam-gap-measure-assumed`. The 2016 builder cannot create laser weld relief or a separate gap seam type. No replacement, intersection, full round, and round with radius relief require a corner where those controls are reachable.
+**Note.** The separate Corner Seam retains its operation as native sheet metal with `feature.corner-seam-native`. Unresolved controls carry `feature.corner-seam-controls-assumed`. The overlap reading uses maximum-gap measurement with `feature.corner-seam-gap-measure-assumed`. Two selected edges read as one corner with `feature.corner-seam-pairing-assumed`. The member that overlaps, and the effect of slot 1 on it, stay open. The 2016 builder cannot create laser weld relief or a separate gap seam type. No replacement, intersection, full round, and round with radius relief require a corner where those controls are reachable.
 
 ### DE-24. Feature class `55dbdf16d3118c9b6000f2b21d6eefb0`
 

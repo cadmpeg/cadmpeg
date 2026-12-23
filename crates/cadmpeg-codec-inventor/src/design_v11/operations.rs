@@ -211,6 +211,7 @@ pub(super) fn project(
             }
             if matches!(recorded, Operation::CornerSeam { .. }) {
                 if let FeatureOperation::SheetMetal(sheet) = &mut definition.operation {
+                    bind_corner_seam(&mut sheet.kind, &binding);
                     for (key, slot) in [
                         (cadmpeg_ir::codec_name!("inventor:gap"), 3),
                         (cadmpeg_ir::codec_name!("inventor:thickness"), 2),
@@ -361,6 +362,36 @@ fn withhold_planes(operation: &mut FeatureOperation, tolerances: &Tolerances) ->
             .is_some();
     }
     withheld
+}
+
+/// Replace the literal seam gap and relief size by their parameters.
+fn bind_corner_seam(
+    kind: &mut cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind,
+    binding: &impl Fn(usize) -> Option<cadmpeg_ir::design::ids::ParameterId>,
+) {
+    use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, CornerSeamForm, SheetMetalKind};
+
+    let SheetMetalKind::CornerSeam { seam, relief, .. } = kind else {
+        return;
+    };
+    if let CornerSeamForm::Butt { gap: Some(gap) }
+    | CornerSeamForm::Overlap { gap: Some(gap), .. } = seam
+    {
+        if let Some(id) = binding(3) {
+            *gap = Dimension::Parameter(id);
+        }
+    }
+    if let Some(
+        CornerRelief::Round {
+            diameter: Some(size),
+        }
+        | CornerRelief::Square { width: Some(size) },
+    ) = relief
+    {
+        if let Some(id) = binding(12) {
+            *size = Dimension::Parameter(id);
+        }
+    }
 }
 
 fn bind_operands(

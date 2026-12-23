@@ -3,6 +3,7 @@
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, CornerSeamForm};
 use cadmpeg_ir::ids::{HistoricalEdgeId, HistoricalFaceId};
 use cadmpeg_ir::scalar::{InteriorAngle, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::FinitePoint3;
@@ -22,6 +23,13 @@ pub(crate) struct GeneratedEdge {
 pub(crate) struct ContourAttachment {
     pub(crate) native: String,
     pub(crate) selectors: Vec<u32>,
+}
+
+/// The seam form and relief that a separate Corner Seam states.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SeamRead {
+    pub(crate) form: CornerSeamForm,
+    pub(crate) relief: Option<CornerRelief>,
 }
 
 /// An edge of the body state that the feature takes in.
