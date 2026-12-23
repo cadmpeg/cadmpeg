@@ -2143,14 +2143,14 @@ fn collect_body_appearances(
         return Ok(out);
     }
     let stream_nodes = crate::design::decode::body::scanned_browser_nodes(bytes);
-    let nodes = crate::design::decode::body::named_node_entities(&stream_nodes);
+    let nodes = &stream_nodes.named;
     let mut unnamed_set = Vec::new();
     let mut owned = BTreeSet::new();
     for frame in crate::metastream::primary_record_frames(metadata, bytes.len())? {
         if let Some(version) = bodies.get(&frame.entity_id) {
             let settled = SETTLED_BODY_APPEARANCE_VERSIONS.contains(version);
             let record = lp_utf16_strings(&bytes[frame.start..frame.end]);
-            let set = body_record_appearances(&record, &nodes);
+            let set = body_record_appearances(&record, nodes);
             if !settled {
                 out.version_assumed.extend(set.iter().cloned());
             }
@@ -2163,21 +2163,21 @@ fn collect_body_appearances(
             }
             out.set.extend(set);
             out.own
-                .extend(own_appearances(&record, &nodes, frame.entity_id));
+                .extend(own_appearances(&record, nodes, frame.entity_id));
             let Some((visual, library)) = stored_appearance(&record) else {
-                if stores_unread_token(&record, &nodes) {
+                if stores_unread_token(&record, nodes) {
                     out.stored.push(frame.entity_id);
                 }
                 continue;
             };
             out.stored.push(frame.entity_id);
             let unnamed = *version < crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION
-                && names_no_node(&record, &stream_nodes);
+                && names_no_other_body(&record, &stream_nodes.every, frame.entity_id);
             let given = match library {
                 APPEARANCE_LIBRARY_ID if unnamed => &mut unnamed_set,
                 crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID
                     if unnamed
-                        || record_node_candidate(&record, visual, &nodes)
+                        || record_node_candidate(&record, visual, nodes)
                             == Some(frame.entity_id) =>
                 {
                     &mut out.material
@@ -2187,6 +2187,9 @@ fn collect_body_appearances(
             if let Ok(token) = DesignVisualToken::try_from(record[visual].1.clone()) {
                 if !settled {
                     out.version_assumed.push((frame.entity_id, token.clone()));
+                }
+                if unnamed {
+                    owned.insert((frame.entity_id, token.clone()));
                 }
                 given.push((frame.entity_id, token));
             }
@@ -2198,8 +2201,13 @@ fn collect_body_appearances(
         .iter()
         .map(|(entity, _)| *entity)
         .collect::<BTreeSet<_>>();
-    unnamed_set.retain(|(entity, _)| !named.contains(entity));
-    out.set.extend(unnamed_set);
+    // Which of the two the body shows is open (DR-4237): the appearance from
+    // the record of another body replaces the one from the body's own record.
+    let (replaced, set) = unnamed_set
+        .into_iter()
+        .partition::<Vec<_>, _>(|(entity, _)| named.contains(entity));
+    out.material.extend(replaced);
+    out.set.extend(set);
     Ok(out)
 }
 
@@ -2335,15 +2343,19 @@ fn stored_appearance(strings: &[(usize, String)]) -> Option<(usize, &str)> {
         .then(|| (visual, strings[library].1.as_str()))
 }
 
-/// Whether no string of one body-presentation record is the GUID of a browser
-/// node of its stream. The body-map pair of the record then names its body.
-fn names_no_node(
+/// Whether no string of the body-presentation record of `entity` is the GUID
+/// of a browser node of another body. The body-map pair of the record then
+/// names its body.
+fn names_no_other_body(
     strings: &[(usize, String)],
     stream_nodes: &std::collections::HashMap<String, Option<u64>>,
+    entity: u64,
 ) -> bool {
-    strings
-        .iter()
-        .all(|(_, value)| !stream_nodes.contains_key(&value.to_ascii_lowercase()))
+    strings.iter().all(|(_, value)| {
+        stream_nodes
+            .get(&value.to_ascii_lowercase())
+            .is_none_or(|named| *named == Some(entity))
+    })
 }
 
 /// Whether a record in which [`stored_appearance`] finds no visual token

@@ -142,25 +142,37 @@ fn unnamed_body(stated: UnnamedBody<'_>) -> (Vec<String>, usize, usize) {
     body_appearance(f3d_with_unnamed_body(&synthetic_geometry_smbh(), stated))
 }
 
+const UNNAMED: UnnamedBody<'_> = UnnamedBody {
+    library: APPEARANCE_LIBRARY_ID,
+    version: 18,
+    guid: true,
+    nodes: &[],
+    other: None,
+};
+const LIBRARIES: [&str; 2] = [APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID];
+
 /// The body-map pair with the index of the record names the body when no
 /// browser node has the GUID of the record.
 #[test]
 fn a_body_record_without_a_browser_node_states_the_appearance_of_its_body() {
     let bound = || vec![BODY_VISUAL.to_owned()];
-    for library in [APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID] {
+    for library in LIBRARIES {
         for (version, expected) in [
             (15, (bound(), 0, 0)),
             (17, (bound(), 0, 1)),
             (18, (bound(), 0, 0)),
+            (19, (Vec::new(), 1, 0)),
             (20, (Vec::new(), 1, 0)),
         ] {
-            let stated = UnnamedBody {
-                library,
-                version,
-                nodes: &[],
-                other: None,
-            };
-            assert_eq!(unnamed_body(stated), expected, "{library} {version}");
+            for guid in [false, true] {
+                let stated = UnnamedBody {
+                    library,
+                    version,
+                    guid,
+                    ..UNNAMED
+                };
+                assert_eq!(unnamed_body(stated), expected, "{library} {version} {guid}");
+            }
         }
     }
 }
@@ -169,38 +181,76 @@ fn a_body_record_without_a_browser_node_states_the_appearance_of_its_body() {
 /// such nodes name no single one.
 #[test]
 fn a_body_record_with_the_browser_node_of_another_body_states_no_appearance() {
-    for library in [APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID] {
-        for nodes in [&[1][..], &[1, 2]] {
+    for library in LIBRARIES {
+        for nodes in [
+            &[(1, 1)][..],
+            &[(1, 1), (1, 2)],
+            &[(0, 1)],
+            &[(0, 985), (0, 1)],
+        ] {
             let stated = UnnamedBody {
                 library,
-                version: 18,
                 nodes,
-                other: None,
+                ..UNNAMED
             };
-            assert_eq!(unnamed_body(stated), (Vec::new(), 1, 0), "{nodes:?}");
+            assert_eq!(
+                unnamed_body(stated),
+                (Vec::new(), 1, 0),
+                "{library} {nodes:?}"
+            );
         }
     }
 }
 
+/// A reference with a zero target names no body.
+#[test]
+fn a_browser_node_of_the_body_or_of_no_body_agrees_with_the_body_map() {
+    for library in LIBRARIES {
+        for nodes in [&[(0, 985)][..], &[(0, 0)], &[(1, 0)]] {
+            let stated = UnnamedBody {
+                library,
+                nodes,
+                ..UNNAMED
+            };
+            let bound = vec![BODY_VISUAL.to_owned()];
+            assert_eq!(unnamed_body(stated), (bound, 0, 0), "{library} {nodes:?}");
+        }
+    }
+}
+
+/// The body takes the appearance from the record of another body before its
+/// own, and its own when that one is not decoded.
 #[test]
 fn a_record_that_names_the_body_precedes_one_without_a_browser_node() {
-    let stated = UnnamedBody {
-        library: APPEARANCE_LIBRARY_ID,
-        version: 18,
-        nodes: &[],
-        other: Some(OTHER_VISUAL),
-    };
-    let bytes = f3d_with_unnamed_body(&synthetic_geometry_smbh(), stated);
-    let result = decode(bytes.clone());
-    assert_eq!(
-        body_appearance(bytes),
-        (vec![OTHER_VISUAL.to_owned()], 0, 0)
-    );
-    for (code, charged) in [
-        ("material.body-appearance-owner-assumed", 1),
-        ("appearance.body-override-superseded", 0),
-    ] {
-        assert_eq!(count_losses(&result, code), charged, "{code}");
+    for library in LIBRARIES {
+        for (other, asset, shown, unread, owner, replaced) in [
+            (OTHER_VISUAL, true, OTHER_VISUAL, 0, 1, 1),
+            (OTHER_VISUAL, false, BODY_VISUAL, 1, 0, 0),
+            (BODY_VISUAL, true, BODY_VISUAL, 0, 0, 0),
+        ] {
+            let stated = UnnamedBody {
+                library,
+                other: Some((other, asset)),
+                ..UNNAMED
+            };
+            let bytes = f3d_with_unnamed_body(&synthetic_geometry_smbh(), stated);
+            let result = decode(bytes.clone());
+            assert_eq!(
+                body_appearance(bytes),
+                (vec![shown.to_owned()], unread, 0),
+                "{library} {other} {asset}"
+            );
+            for (code, charged) in [
+                ("material.body-appearance-owner-assumed", owner),
+                ("appearance.body-override-precedence-assumed", replaced),
+            ] {
+                assert_eq!(
+                    count_losses(&result, code),
+                    charged,
+                    "{code} {library} {other} {asset}"
+                );
+            }
+        }
     }
 }
 

@@ -1855,37 +1855,56 @@ fn typed_browser_node_hidden_flags_from_parts(
 /// adjacent entity suffix joins the node back to the Design body map.
 #[cfg(test)]
 pub(crate) fn scanned_browser_node_entities(bytes: &[u8]) -> HashMap<String, u64> {
-    named_node_entities(&scanned_browser_nodes(bytes))
+    scanned_browser_nodes(bytes).named
 }
 
-/// The entity suffix of each browser-node GUID that names one entity.
-pub(crate) fn named_node_entities(nodes: &HashMap<String, Option<u64>>) -> HashMap<String, u64> {
-    nodes
-        .iter()
-        .filter_map(|(guid, entity)| Some((guid.clone(), (*entity)?)))
-        .collect()
+/// The browser-node GUIDs of one Design stream, in lower case.
+pub(crate) struct ScannedBrowserNodes {
+    /// The entity suffix of each GUID that names one entity, from the nodes
+    /// that store one in the byte after the hidden flag.
+    pub(crate) named: HashMap<String, u64>,
+    /// The entity suffix of each GUID, from the nodes of both forms, and none
+    /// for a GUID that several entities have.
+    pub(crate) every: HashMap<String, Option<u64>>,
 }
 
-/// The entity suffix of each browser-node GUID of one Design stream, and none
-/// for a GUID that several entities have.
-pub(crate) fn scanned_browser_nodes(bytes: &[u8]) -> HashMap<String, Option<u64>> {
-    let mut nodes = HashMap::new();
-    for record in scan_browser_node_identities(bytes) {
+pub(crate) fn scanned_browser_nodes(bytes: &[u8]) -> ScannedBrowserNodes {
+    fn insert(nodes: &mut HashMap<String, Option<u64>>, guid: String, suffix: u64) {
         nodes
-            .entry(record.guid.to_ascii_lowercase())
+            .entry(guid)
             .and_modify(|entity| {
-                if *entity != Some(record.entity_suffix) {
+                if *entity != Some(suffix) {
                     *entity = None;
                 }
             })
-            .or_insert(Some(record.entity_suffix));
+            .or_insert(Some(suffix));
     }
-    nodes
+    let mut named = HashMap::new();
+    let mut every = HashMap::new();
+    for record in scan_browser_node_identities(bytes) {
+        let guid = record.guid.to_ascii_lowercase();
+        if record.flagged {
+            insert(&mut named, guid.clone(), record.entity_suffix);
+        }
+        // A marked reference has a nonzero target.
+        if record.entity_suffix != 0 {
+            insert(&mut every, guid, record.entity_suffix);
+        }
+    }
+    ScannedBrowserNodes {
+        named: named
+            .into_iter()
+            .filter_map(|(guid, entity)| Some((guid, entity?)))
+            .collect(),
+        every,
+    }
 }
 
 #[derive(Debug)]
 struct ScannedBrowserNodeIdentity {
     guid: String,
+    /// The byte after the hidden flag.
+    flagged: bool,
     entity_suffix: u64,
 }
 
@@ -1903,7 +1922,7 @@ fn scan_browser_node_identities(bytes: &[u8]) -> Vec<ScannedBrowserNodeIdentity>
             continue;
         }
         let flag_at = at + 4 + GUID_BYTES;
-        if bytes.get(flag_at + 1..flag_at + 3) == Some(&[0x01, 0x01]) {
+        if let Some([flagged @ (0 | 1), 1]) = bytes.get(flag_at + 1..flag_at + 3) {
             if let (0 | 1, Some(member)) = (bytes[flag_at], View::u64_le_at(bytes, flag_at + 3)) {
                 let mut guid = String::new();
                 for pair in bytes[at + 4..at + 4 + GUID_BYTES].chunks_exact(2) {
@@ -1911,6 +1930,7 @@ fn scan_browser_node_identities(bytes: &[u8]) -> Vec<ScannedBrowserNodeIdentity>
                 }
                 out.push(ScannedBrowserNodeIdentity {
                     guid,
+                    flagged: *flagged == 1,
                     entity_suffix: member,
                 });
             }

@@ -153,13 +153,13 @@ impl Design {
     }
 
     /// Add a record that stores one browser-node member with the GUID `guid`
-    /// for each of `entities`.
-    fn add_browser_nodes(&mut self, guid: &str, entities: &[u64]) {
+    /// for each of `nodes`: the byte after the hidden flag, and the entity.
+    fn add_browser_nodes(&mut self, guid: &str, nodes: &[(u8, u64)]) {
         let start = u64::try_from(self.bulk.len()).expect("record offset");
         let mut record = self.register(FEATURE_APPEARANCE, NODE_RECORD, &[NODE_RECORD]);
-        for entity in entities {
+        for (flagged, entity) in nodes {
             lp_utf16(&mut record, guid);
-            record.extend_from_slice(&[0, 1, 1]);
+            record.extend_from_slice(&[0, *flagged, 1]);
             record.extend_from_slice(&entity.to_le_bytes());
         }
         self.bulk.extend(record);
@@ -348,23 +348,29 @@ pub(crate) struct UnnamedBody<'a> {
     pub(crate) library: &'a str,
     /// The type version of the record.
     pub(crate) version: u32,
-    /// The entities of the browser nodes with the GUID of the record.
-    pub(crate) nodes: &'a [u64],
-    /// The visual token of a second record, which names the body.
-    pub(crate) other: Option<&'a str>,
+    /// Whether the record stores a browser-node GUID.
+    pub(crate) guid: bool,
+    /// The byte after the hidden flag and the entity of each browser node with
+    /// the GUID of the record.
+    pub(crate) nodes: &'a [(u8, u64)],
+    /// The visual token of a second record, which names the body, and whether
+    /// the archive holds its appearance.
+    pub(crate) other: Option<(&'a str, bool)>,
 }
 
 pub(crate) fn f3d_with_unnamed_body(smbh: &[u8], stated: UnnamedBody<'_>) -> Vec<u8> {
     let mut design = Design::generated();
     design.replace_in_body(APPEARANCE_LIBRARY_ID, stated.library);
-    design.replace_in_body(NODE_GUID, UNNAMED_GUID);
+    design.replace_in_body(NODE_GUID, if stated.guid { UNNAMED_GUID } else { "" });
     if !stated.nodes.is_empty() {
         design.add_browser_nodes(UNNAMED_GUID, stated.nodes);
     }
     let mut visuals = vec![BODY_VISUAL];
-    if let Some(visual) = stated.other {
+    if let Some((visual, asset)) = stated.other {
         design.add_appearance_record(EARLIER_BODY_PRESENTATION, visual);
-        visuals.push(visual);
+        if asset {
+            visuals.push(visual);
+        }
     }
     design.set_body_version(stated.version);
     design.archive(smbh, &visuals)
