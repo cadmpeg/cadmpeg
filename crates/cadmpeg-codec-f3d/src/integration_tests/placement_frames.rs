@@ -181,6 +181,10 @@ fn a_joint_origin_at_the_component_origin_states_the_identity_frame() {
         let result = decode(archive.to_vec());
         let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
         assert!(validation.is_ok(), "{validation:#?}");
+        let findings = crate::test_support::with_decode_context(|ctx| {
+            crate::validate::validate_native(ctx, result.ir()).unwrap()
+        });
+        assert!(findings.is_empty(), "{findings:#?}");
         let frames = result
             .ir()
             .design
