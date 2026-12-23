@@ -273,7 +273,7 @@ pub(crate) fn decode(
                     for (key, body) in keys {
                         stored_bodies.keys.entry(key).or_insert(body);
                     }
-                    if brep::has_body_without_construction_role(&records) {
+                    if brep::body_roles(&records, &displays).0 > 0 {
                         partition_losses.push(SolidEdgeLossCode::BodyConstruction.note(
                             "a construction partition holds a body without the construction \
                              role; each of its bodies is a construction body, not design geometry",

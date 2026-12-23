@@ -256,15 +256,6 @@ pub(crate) fn body_roles(
     (design.len(), construction.len())
 }
 
-/// Whether a body of the partition does not have the construction role.
-pub(crate) fn has_body_without_construction_role(records: &PrimaryRecords<'_>) -> bool {
-    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
-    let roles = role_values(&nodes);
-    nodes.values().any(|node| {
-        node.kind() == kind::BODY && body_role(&roles, node.index()) != Some(ROLE_CONSTRUCTION)
-    })
-}
-
 /// Body role identifiers mapped to their partition-scoped IR identities.
 pub(crate) fn body_keys(records: &PrimaryRecords<'_>, stream: u32) -> BTreeMap<u32, BodyId> {
     let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
