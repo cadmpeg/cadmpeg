@@ -576,7 +576,18 @@ fn an_analytic_curve_reads_its_values_after_an_inline_typed_reference() {
                 .is_some()
         );
 
-        // A null reference is no wrapper.
+        // A null reference is no wrapper, also where the values follow its one
+        // byte.
+        let mut null_reference = vec![0; 134];
+        for value in &values {
+            null_reference.extend_from_slice(&f64::to_le_bytes(*value));
+        }
+        push_typed_member_reference(&mut null_reference, 37, POINT);
+        assert!(
+            tested_decode_sketch_curve_geometry(&null_reference, 0, 41, class, 0)
+                .expect("curve admission")
+                .is_none()
+        );
         payload[133] = 0;
         assert!(
             tested_decode_sketch_curve_geometry(&payload, 0, 41, class, 0)
