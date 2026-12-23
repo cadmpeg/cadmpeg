@@ -878,6 +878,8 @@ fn partial_wall_and_bend_report_the_unread_selections() {
             fixture.values().inside_radius.get(),
         )
         .expect("radius"),
+        plate: None,
+        controls: None,
     });
     let features = [plate, bend];
     let nodes = features.iter().map(node).collect::<Vec<_>>();
@@ -1702,4 +1704,47 @@ fn an_attachment_that_names_the_seam_gap_charges_the_width_assumption() {
         losses[0].code,
         crate::loss::InventorLossCode::FeatureSheetMetalReliefWidthAssumed.kind()
     );
+}
+
+#[test]
+fn a_bend_pairs_with_the_one_unattached_plate_that_precedes_it() {
+    let fixture = Fixture::unattached();
+    let index = crate::feature::tests::test_projection_index(
+        &fixture.properties,
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+    );
+    let id = FeatureId::mint("inventor:design:feature#plate").expect("feature");
+    let pair = |features: Vec<PmDcFeature>, precedes: bool| {
+        let inventory = FeatureInventory {
+            features,
+            ..FeatureInventory::default()
+        };
+        unattached_plate(&fixture.bend, &index, &inventory, |plate| {
+            (precedes && plate.id() == fixture.plate.id()).then(|| id.clone())
+        })
+    };
+    let records = || vec![fixture.plate.clone(), fixture.bend.clone()];
+    let read = pair(records(), true).expect("pair");
+    assert_eq!(read.plate, id);
+    assert_eq!(
+        read.attachment,
+        fixture
+            .property(crate::test_support::sheet_metal::reference(5))
+            .expect("attachment")
+            .id()
+    );
+    assert_eq!(pair(records(), false), None);
+    let second = crate::test_support::sheet_metal::feature(
+        101,
+        &[1, 2, 3, 4, 5, 0, 0, 6, 7, 0, 0, 0, 0, 0, 0, 13, 14],
+    );
+    let mut repeated = records();
+    repeated.push(second);
+    assert_eq!(pair(repeated, true), None);
 }

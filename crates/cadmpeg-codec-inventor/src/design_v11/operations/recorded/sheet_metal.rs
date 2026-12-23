@@ -35,27 +35,35 @@ pub(super) fn native_options(
             NativeOption::OrderedSelection(selections::edges(attachment)?),
         );
     }
-    if let Operation::Bend(bend) = operation {
+    let controls = match operation {
+        Operation::Bend(bend) => Some((&bend.relief, bend.transition)),
+        Operation::BendWithUnreadLine {
+            controls: Some(controls),
+            ..
+        } => Some((&controls.relief, controls.transition)),
+        _ => None,
+    };
+    if let Some((relief, transition)) = controls {
         for (key, value) in [
             (
                 cadmpeg_ir::codec_name!("inventor:relief_width"),
-                bend.relief.width.get(),
+                relief.width.get(),
             ),
             (
                 cadmpeg_ir::codec_name!("inventor:relief_depth"),
-                bend.relief.depth.get(),
+                relief.depth.get(),
             ),
             (
                 cadmpeg_ir::codec_name!("inventor:minimum_remnant"),
-                bend.relief.minimum_remnant.get(),
+                relief.minimum_remnant.get(),
             ),
             (
                 cadmpeg_ir::codec_name!("inventor:seam_gap"),
-                bend.relief.seam_gap.get(),
+                relief.seam_gap.get(),
             ),
             (
                 cadmpeg_ir::codec_name!("inventor:transition_radius"),
-                bend.transition.get(),
+                transition.get(),
             ),
         ] {
             options.insert(
@@ -161,6 +169,7 @@ pub(super) fn kind(
         Operation::BendWithUnreadLine {
             native,
             inside_radius,
+            ..
         } => unread_bend(native, *inside_radius)?,
         Operation::CornerSeam { .. } => sheet::SheetMetalKind::Native(
             cadmpeg_core::nonblank_literal!("inventor:SheetMetalCornerSeam"),
