@@ -1286,6 +1286,32 @@ fn a_joint_does_not_follow_the_history_that_it_changes() {
     }
 }
 
+/// A joint keeps its owner and every output body, whether another component
+/// holds all of them or a part, and whether their membership is admitted.
+#[test]
+fn a_joint_does_not_follow_the_component_of_its_outputs() {
+    for kind in [DesignFeatureKind::Assemble, DesignFeatureKind::AsBuilt] {
+        for outputs in [&[Some(1)][..], &[Some(0), Some(1)][..], &[None][..]] {
+            let mut document = Document::new([(20, kind.clone())]);
+            for (at, definition) in outputs.iter().enumerate() {
+                let body = body(&format!("output-{at}"));
+                document.scope(20).output_bodies.push(body.clone());
+                match definition {
+                    Some(definition) => document.definitions[*definition].bodies.push(body),
+                    None => document
+                        .native
+                        .design_body_bindings
+                        .push(unadmitted_binding(&body, 0)),
+                }
+            }
+            assert_eq!(document.owner(20), Some(0), "{kind:?} {outputs:?}");
+            let (owned, losses) = document.read();
+            assert!(losses.is_empty(), "{losses:?}");
+            assert_eq!(document.feature(&owned, 20).outputs.len(), outputs.len());
+        }
+    }
+}
+
 /// The selection operand of the feature 20 that names `identity`, or the
 /// entity `part` of it.
 fn selection(

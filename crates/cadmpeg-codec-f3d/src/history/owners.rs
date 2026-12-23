@@ -517,11 +517,13 @@ fn read(
         // A feature whose scope states its owner can create and change bodies
         // of other components: they stay its outputs. A linked scope of a
         // Reverse Normal keeps the bodies of its own component where it names
-        // any.
+        // any. A joint or a rigid group keeps every output body.
         let linked = scope
             .reverse_normal_operation()
             .is_some_and(|operation| operation.link.is_some());
-        let owned_bodies = feature.owner.as_ref().and_then(bodies_of).filter(|owned| {
+        let follows_outputs = !component_context::is_joint(scope);
+        let owner = feature.owner.as_ref().filter(|_| follows_outputs);
+        let owned_bodies = owner.and_then(bodies_of).filter(|owned| {
             !feature.stated || linked && feature.outputs.iter().any(|body| owned.contains(body))
         });
         if let Some(owned_bodies) = owned_bodies {
