@@ -1201,6 +1201,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
     let mut occurrence_appearances = occurrences::OccurrenceAppearances::default();
     let mut version_assumed = BTreeSet::new();
     let mut owner_assumed = BTreeSet::new();
+    let mut map_assumed = BTreeSet::new();
     let mut doubled = 0_usize;
     for (stream, body_map) in bulkstreams.iter().zip(&body_maps) {
         for (entity_suffix, visual_guid) in &stream.body_appearances.material {
@@ -1224,6 +1225,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
                 &mut version_assumed,
             ),
             (&stream.body_appearances.owner_assumed, &mut owner_assumed),
+            (&stream.body_appearances.map_assumed, &mut map_assumed),
         ] {
             for (entity_suffix, visual_guid) in given {
                 if let (Some(body), Some(appearance)) = (
@@ -1318,6 +1320,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
     bind_body_overrides(&mut bindings, &mut BTreeSet::new(), &mut losses, overrides);
     let mut versions = 0_usize;
     let mut owners = 0_usize;
+    let mut mapped = 0_usize;
     let mut assumed_tokens = 0_usize;
     stored_appearances.retain(|body| !selections.several.contains(body));
     for binding in &bindings {
@@ -1326,6 +1329,7 @@ pub(crate) fn bind_with_body_bindings<'a>(
             let shown = (body.clone(), binding.appearance.clone());
             versions += usize::from(version_assumed.contains(&shown));
             owners += usize::from(owner_assumed.contains(&shown));
+            mapped += usize::from(map_assumed.contains(&shown));
             assumed_tokens += usize::from(selections.assumed.contains(&shown));
         }
     }
@@ -1357,6 +1361,11 @@ pub(crate) fn bind_with_body_bindings<'a>(
     if owners != 0 {
         losses.push(F3dLossCode::BodyAppearanceOwnerAssumed.note(format!(
             "{owners} body or bodies take their appearance from the body-presentation record of another body, whose browser-node GUID names them; that they show it is assumed (DR-4237)."
+        )));
+    }
+    if mapped != 0 {
+        losses.push(F3dLossCode::BodyAppearanceOwnerAssumed.note(format!(
+            "{mapped} body or bodies take their appearance from a body-presentation record that the body map alone joins to them; that the record describes them is assumed (DR-4237)."
         )));
     }
     if assumed_face_entries != 0 {
@@ -2099,6 +2108,8 @@ struct BodyAppearances {
     version_assumed: Vec<(u64, DesignVisualToken)>,
     /// The members of `set` that only the record of another body gives.
     owner_assumed: Vec<(u64, DesignVisualToken)>,
+    /// The appearances of a record that the body map alone joins to its body.
+    map_assumed: Vec<(u64, DesignVisualToken)>,
 }
 
 /// The type version of each body-presentation record, by its entity ID.
@@ -2166,12 +2177,11 @@ fn collect_body_appearances(
             let unnamed = *version < crate::records::presentation::BODY_PRESENTATION_TYPE_VERSION
                 && !names_body
                 && names_no_other_body(&record, &stream_nodes.every, frame.entity_id);
+            let names_node = record_node_candidate(&record, visual, nodes) == Some(frame.entity_id);
             let given = match library {
                 APPEARANCE_LIBRARY_ID if unnamed => &mut unnamed_set,
                 crate::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID
-                    if unnamed
-                        || record_node_candidate(&record, visual, nodes)
-                            == Some(frame.entity_id) =>
+                    if unnamed || names_node =>
                 {
                     &mut out.material
                 }
@@ -2180,6 +2190,9 @@ fn collect_body_appearances(
             if let Ok(token) = DesignVisualToken::try_from(record[visual].1.clone()) {
                 if !settled {
                     out.version_assumed.push((frame.entity_id, token.clone()));
+                }
+                if !names_node {
+                    out.map_assumed.push((frame.entity_id, token.clone()));
                 }
                 owned.insert((frame.entity_id, token.clone()));
                 given.push((frame.entity_id, token));

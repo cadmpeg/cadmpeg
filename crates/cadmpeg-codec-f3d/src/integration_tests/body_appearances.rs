@@ -142,8 +142,16 @@ fn an_unread_appearance_of_a_body_charges_a_loss() {
     }
 }
 
-fn unnamed_body(stated: UnnamedBody<'_>) -> (Vec<String>, usize, usize) {
-    body_appearance(f3d_with_unnamed_body(&synthetic_geometry_smbh(), stated))
+/// The appearances of the body, and the counts of the unread, the version, and
+/// the owner losses.
+fn unnamed_body(stated: UnnamedBody<'_>) -> (Vec<String>, usize, usize, usize) {
+    let bytes = f3d_with_unnamed_body(&synthetic_geometry_smbh(), stated);
+    let owner = count_losses(
+        &decode(bytes.clone()),
+        "material.body-appearance-owner-assumed",
+    );
+    let (shown, unread, version) = body_appearance(bytes);
+    (shown, unread, version, owner)
 }
 
 const UNNAMED: UnnamedBody<'_> = UnnamedBody {
@@ -163,10 +171,10 @@ fn a_body_record_without_a_browser_node_states_the_appearance_of_its_body() {
     let bound = || vec![BODY_VISUAL.to_owned()];
     for library in LIBRARIES {
         for (version, expected) in [
-            (15, (bound(), 0, 0)),
-            (17, (bound(), 0, 1)),
-            (18, (bound(), 0, 0)),
-            (20, (Vec::new(), 1, 0)),
+            (15, (bound(), 0, 0, 1)),
+            (17, (bound(), 0, 1, 1)),
+            (18, (bound(), 0, 0, 1)),
+            (20, (Vec::new(), 1, 0, 0)),
         ] {
             for guid in [false, true] {
                 let stated = UnnamedBody {
@@ -190,7 +198,7 @@ fn a_current_body_record_without_a_guid_stays_unread() {
             guid: false,
             ..UNNAMED
         };
-        assert_eq!(unnamed_body(stated), (Vec::new(), 1, 0), "{library}");
+        assert_eq!(unnamed_body(stated), (Vec::new(), 1, 0, 0), "{library}");
     }
 }
 
@@ -206,7 +214,7 @@ fn a_current_body_record_with_a_node_of_the_other_form_states_its_appearance() {
             ..UNNAMED
         };
         let bound = vec![BODY_VISUAL.to_owned()];
-        assert_eq!(unnamed_body(stated), (bound, 0, 0), "{library}");
+        assert_eq!(unnamed_body(stated), (bound, 0, 0, 0), "{library}");
     }
 }
 
@@ -261,7 +269,7 @@ fn a_body_record_with_the_browser_node_of_another_body_states_no_appearance() {
             };
             assert_eq!(
                 unnamed_body(stated),
-                (Vec::new(), 1, 0),
+                (Vec::new(), 1, 0, 0),
                 "{library} {nodes:?}"
             );
         }
@@ -279,7 +287,11 @@ fn a_browser_node_of_the_body_or_of_no_body_agrees_with_the_body_map() {
                 ..UNNAMED
             };
             let bound = vec![BODY_VISUAL.to_owned()];
-            assert_eq!(unnamed_body(stated), (bound, 0, 0), "{library} {nodes:?}");
+            assert_eq!(
+                unnamed_body(stated),
+                (bound, 0, 0, 1),
+                "{library} {nodes:?}"
+            );
         }
     }
 }
@@ -296,7 +308,7 @@ fn a_record_of_another_type_is_no_browser_node() {
             ..UNNAMED
         };
         let bound = vec![BODY_VISUAL.to_owned()];
-        assert_eq!(unnamed_body(stated), (bound, 0, 0), "{library}");
+        assert_eq!(unnamed_body(stated), (bound, 0, 0, 1), "{library}");
     }
 }
 
@@ -307,8 +319,8 @@ fn a_record_that_names_the_body_precedes_one_without_a_browser_node() {
     for library in LIBRARIES {
         for (other, asset, shown, unread, owner, replaced) in [
             (OTHER_VISUAL, true, OTHER_VISUAL, 0, 1, 1),
-            (OTHER_VISUAL, false, BODY_VISUAL, 1, 0, 0),
-            (BODY_VISUAL, true, BODY_VISUAL, 0, 0, 0),
+            (OTHER_VISUAL, false, BODY_VISUAL, 1, 1, 0),
+            (BODY_VISUAL, true, BODY_VISUAL, 0, 1, 0),
         ] {
             let stated = UnnamedBody {
                 library,
