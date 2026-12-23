@@ -572,15 +572,16 @@ Unstated regions:
 Spec §9.1 · layout: byte offsets · size: 20 B
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+- `crates/cadmpeg-codec-solidedge/src/assembly/collection.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 15 | 1 | `form` | `u8` | little | spec | The `u8` at object offset 15 is the form |
 | 16 | 4 | `count` | `u32` | little | spec | The `u32` at object offset 16 is the |
 
 Unstated regions:
 
-- `0..16` (16 B): §9.1 states no field before the occurrence count.
+- `0..15` (15 B): §9.1 states no field before the form byte.
 
 ## `assembly_reference`
 
@@ -592,7 +593,7 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 14 | 1 | `role` | `u8` | little | spec | \| 14 \| `u8` pattern role: `0x20` for the seed of an assembly pattern, `0x40` for a copy of one, `0` otherwise \| |
-| 16 | 4 | `state` | `u32` | little | spec | \| 16 \| `u32` state word: `2` for a grounded occurrence, `4` for an occurrence that is not grounded \| |
+| 16 | 4 | `state` | `u32` | little | spec | \| 16 \| `u32` state word: `2` for a grounded occurrence, `1` or `4` for an occurrence that is not grounded \| |
 | 113 | 4 | `site` | `u32` | little | spec | \| 113 \| `u32` identifier of the `CLSID_JSite` or `JSite` object of the referenced document \| |
 | 125 | 72 | `rotation` | `f64[9]` | little | spec | \| 125 \| nine `f64`: the rotation `R`, row-major \| |
 | 197 | 24 | `translation` | `f64[3]` | little | spec | \| 197 \| three `f64`: the translation `t`, in metres \| |
@@ -2682,35 +2683,59 @@ Parsed by:
 
 ## `visibility_header`
 
-Spec §9.12 · layout: byte offsets · size: 108 B
+Spec §9.12 · layout: byte offsets · size: 4 B
 
-The hidden-occurrence records follow the header.
+The root node follows the form word.
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+- `crates/cadmpeg-codec-solidedge/src/assembly/visibility.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 104 | 4 | `count` | `u32` | little | spec | The `u32` `m` is at offset 104 |
+| 0 | 4 | `form` | `u32` | little | spec | The stream is a `u32` form word and one root node |
 
-Unstated regions:
+## `visibility_placement`
 
-- `0..104` (104 B): Header bytes.
+Spec §9.12 · layout: byte offsets · size: 140 B
+
+The placement block of an entry. It states no visibility.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/visibility.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `head` | `u32[2]` | little | spec | A placement block has 140 bytes |
+| 8 | 4 | `identifier` | `u32` | little | spec | A placement block has 140 bytes |
+| 12 | 128 | `values` | `f64[16]` | little | spec | A placement block has 140 bytes |
+
+## `visibility_property`
+
+Spec §9.12 · layout: byte offsets · size: 12 B
+
+Three words of a node property. They state no visibility.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/visibility.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `words` | `u32[3]` | little | spec | `p` property records of 12 bytes |
 
 ## `visibility_record`
 
 Spec §9.12 · layout: byte offsets · size: 12 B
 
-One record per hidden occurrence.
+The head of an entry or a node of form 2.
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+- `crates/cadmpeg-codec-solidedge/src/assembly/visibility.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `marker` | `u32` | little | spec | \| 0 \| `u32` `0x40000002` \| · value `1073741826` |
-| 4 | 4 | `zero` | `u32` | little | spec | \| 4 \| `u32` `0` \| · value `0` |
-| 8 | 4 | `occurrence` | `u32` | little | spec | \| 8 \| `u32` identifier of a hidden `CLSID_JAsmReference` object (§9.2) \| |
+| 0 | 4 | `flags` | `u32` | little | spec | \| 0 \| `u32` flags \| |
+| 4 | 4 | `reserved` | `u32` | little | spec | \| 4 \| `u32` `0` \| |
+| 8 | 4 | `occurrence` | `u32` | little | spec | \| 8 \| `u32` object identifier \| |
 
 ## `family_member_header`
 

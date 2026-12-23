@@ -122,26 +122,28 @@ pub(crate) fn decode(
         let mut kernels = Vec::new();
         let mut given_up = Vec::new();
         let mut all_design_bodies_read = true;
+        let (mut primary_bodies, mut primary_regions) = (0_usize, 0_usize);
         for (ordinal, entry) in snapshot.entries().iter().enumerate() {
             let CompoundEntry::Stream(entry) = entry else {
                 continue;
             };
-            if !member
-                .relative(entry.path())
-                .is_some_and(partition::is_primary)
-            {
+            let Some(content) = member.relative(entry.path()).and_then(partition::content) else {
                 continue;
-            }
+            };
+            let primary = content == partition::Content::Primary;
             found = true;
             // The losses of a partition that does not decode leave no body
             // to describe, so they join the report only with the partition.
-            let mut partition_losses = vec![SolidEdgeLossCode::PrimaryStateAssumed.note(
-                "primary partition supplies the saved body state; delta selection is unresolved",
-            )];
+            let mut partition_losses = Vec::new();
+            if primary {
+                partition_losses.push(SolidEdgeLossCode::PrimaryStateAssumed.note(
+                    "primary partition supplies the saved body state; delta selection is unresolved",
+                ));
+            }
             let source = match ctx.run_part(|| snapshot.open(ctx, entry))? {
                 Ok(source) => source,
                 Err(error) => {
-                    all_design_bodies_read = false;
+                    all_design_bodies_read &= !primary;
                     let stream = cadmpeg_ir::ids::Identity::compose(
                         &cadmpeg_ir::identity_namespace!("solidedge", "container", "stream"),
                         cadmpeg_ir::ids::IdentityKey::encode_key_text(entry.path()),
@@ -241,23 +243,42 @@ pub(crate) fn decode(
                     cadmpeg_core::decode::u64_from_index(candidate.geometry.entity_count()),
                     "admit Solid Edge partition entities",
                 )?;
+                let stored = (
+                    candidate.geometry.bodies.len(),
+                    candidate.geometry.regions.len(),
+                );
                 ir.try_append(
                     candidate.geometry,
                     candidate.model,
                     candidate.native,
                     |_| Ok(Ok::<_, CodecError>(())),
                 )??;
-                stored_bodies.keys.extend(brep::body_keys(&records, stream));
-                all_design_bodies_read &=
-                    records.is_terminated() && !brep::has_construction_body(&records);
-                design_bodies.extend(brep::design_bodies(&records, stream));
+                let keys = brep::body_keys(&records, stream);
+                if primary {
+                    primary_bodies += stored.0;
+                    primary_regions += stored.1;
+                    stored_bodies.keys.extend(keys);
+                    all_design_bodies_read &=
+                        records.is_terminated() && !brep::has_construction_body(&records);
+                    design_bodies.extend(brep::design_bodies(&records, stream));
+                } else {
+                    for (key, body) in keys {
+                        stored_bodies.keys.entry(key).or_insert(body);
+                    }
+                    if brep::has_body_without_construction_role(&records) {
+                        partition_losses.push(SolidEdgeLossCode::BodyConstruction.note(
+                            "a construction partition holds a body without the construction \
+                             role; each of its bodies is a construction body, not design geometry",
+                        ));
+                    }
+                }
                 stored_resolutions.extend(resolutions);
                 Ok::<_, CodecError>(())
             })?;
             match result {
                 Ok(()) => body.losses.extend(partition_losses),
                 Err(error) => {
-                    all_design_bodies_read = false;
+                    all_design_bodies_read &= !primary;
                     let part = Part::at(
                         "solidedge",
                         "partition",
@@ -273,15 +294,14 @@ pub(crate) fn decode(
         if !found {
             body.losses.push(
                 SolidEdgeLossCode::BodiesPending.note(
-                    "document stores no primary body partition stream; no saved body geometry is available",
+                    "document stores no primary body partition stream and no construction partition stream; no saved body geometry is available",
                 ),
             );
         }
         if let Ok(cluster) = cluster {
             if design {
-                stored_bodies.sole = all_design_bodies_read
-                    && ir.geometry.bodies.len() == 1
-                    && ir.geometry.regions.len() == 1;
+                stored_bodies.sole =
+                    all_design_bodies_read && primary_bodies == 1 && primary_regions == 1;
                 features::project(
                     ctx,
                     &member,

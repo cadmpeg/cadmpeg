@@ -214,7 +214,7 @@ fn role_values<'a>(nodes: &Nodes<'a>) -> BTreeMap<u32, Vec<Node<'a>>> {
 pub(crate) struct StoredBodies {
     /// Body role identifiers mapped to their partition-scoped IR identities.
     pub(crate) keys: BTreeMap<u32, BodyId>,
-    /// The document stores one body, in one region, and it is not a
+    /// The primary partitions store one body, in one region, and it is not a
     /// construction body.
     pub(crate) sole: bool,
 }
@@ -225,6 +225,15 @@ pub(crate) fn has_construction_body(records: &PrimaryRecords<'_>) -> bool {
     let roles = role_values(&nodes);
     nodes.values().any(|node| {
         node.kind() == kind::BODY && body_role(&roles, node.index()) == Some(ROLE_CONSTRUCTION)
+    })
+}
+
+/// Whether a body of the partition does not have the construction role.
+pub(crate) fn has_body_without_construction_role(records: &PrimaryRecords<'_>) -> bool {
+    let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+    let roles = role_values(&nodes);
+    nodes.values().any(|node| {
+        node.kind() == kind::BODY && body_role(&roles, node.index()) != Some(ROLE_CONSTRUCTION)
     })
 }
 

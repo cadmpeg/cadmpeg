@@ -1420,3 +1420,45 @@ fn a_part_without_body_storage_decodes_with_an_explicit_absence_message() {
                 .message
                 .contains("stores no primary body partition stream")));
 }
+
+#[test]
+fn a_construction_partition_supplies_construction_bodies() {
+    use crate::loss::SolidEdgeLossCode::{BodiesPending, BodyConstruction, PrimaryStateAssumed};
+    let key = "MONIKER/BODY_ID_ATTRIB";
+    let streams = [
+        test_support::sphere_partition(),
+        test_support::role_partition(key, "SE 7.0.0.1 Type86"),
+        test_support::role_partition(key, "SE 7.0.0.1 Type96"),
+    ];
+    for partition in streams {
+        let result = decode(test_support::document(&[(
+            "PARASOLID/CNSTRCT0.P_B",
+            partition,
+        )]));
+        assert_eq!(result.ir().geometry.bodies.len(), 1);
+        assert_eq!(result.ir().geometry.faces.len(), 1);
+        assert!(!charged(&result, BodiesPending));
+        assert!(!charged(&result, PrimaryStateAssumed));
+        let notes = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == BodyConstruction.note("").code)
+            .count();
+        assert_eq!(notes, 1);
+        assert_geometry_valid(result.ir());
+    }
+}
+
+#[test]
+fn a_construction_partition_does_not_change_the_design_partition() {
+    use crate::loss::SolidEdgeLossCode::{BodyConstruction, PrimaryStateAssumed};
+    let result = decode(test_support::document(&[
+        ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
+        ("PARASOLID/CNSTRCT0.P_B", test_support::sphere_partition()),
+    ]));
+    assert_eq!(result.ir().geometry.bodies.len(), 2);
+    assert!(charged(&result, PrimaryStateAssumed));
+    assert!(charged(&result, BodyConstruction));
+    assert_geometry_valid(result.ir());
+}
