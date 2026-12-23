@@ -10,6 +10,8 @@
     clippy::trivially_copy_pass_by_ref
 )]
 
+use crate::records::sketch_geometry::SketchCurveGeometry;
+use crate::records::sketch_relations::SketchRelationDefinition;
 use crate::test_support::native_fixture::{decode_full, f3d_native, update_f3d_native};
 use crate::test_support::round_trip::rewrite_and_decode_full;
 use crate::test_support::smbh_geometry_fixture::{
@@ -354,4 +356,112 @@ fn history_records_are_restored_from_a_brep_stream_whose_name_their_ids_escape()
     assert!(f3d_native(decoded.ir()).asm_histories[0].holds_state_headers_only());
     let histories = crate::test_support::history::with_state_children(&source, decoded.ir());
     assert!(!histories[0].holds_state_headers_only());
+}
+
+#[test]
+fn design_records_do_not_depend_on_the_name_of_the_asset_folder() {
+    let source = f3d_with_smbh_and_protein(&synthetic_geometry_smbh());
+    let renamed = with_design_asset_base(&source, ESCAPED_ASSET_BASE);
+    let [plain, escaped] = [&source, &renamed].map(|source| f3d_native(decode_full(source).ir()));
+    macro_rules! assert_same_count {
+        ($($arena:ident),+ $(,)?) => {
+            $(assert_eq!(
+                escaped.$arena.len(),
+                plain.$arena.len(),
+                stringify!($arena)
+            );
+            assert!(!plain.$arena.is_empty(), stringify!($arena));)+
+        };
+    }
+    assert_same_count!(
+        persistent_references,
+        construction_recipes,
+        design_body_members,
+        design_entity_headers,
+        design_types,
+        sketch_points,
+        sketch_curve_identities,
+        sketch_relations,
+    );
+}
+
+#[test]
+fn design_edits_are_written_to_a_stream_whose_name_its_record_ids_escape() {
+    let source = with_design_asset_base(
+        &f3d_with_smbh_and_protein(&synthetic_geometry_smbh()),
+        ESCAPED_ASSET_BASE,
+    );
+    let (mut edited, _, fidelity) = decode_full(&source).into_parts();
+    let arc = SketchCurveGeometry::arc(
+        cadmpeg_ir::math::Point3::new(10.0, 20.0, 0.0),
+        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+        35.0,
+        0.25,
+        2.75,
+    )
+    .expect("edited arc");
+    let point_id = update_f3d_native(&mut edited, |native| {
+        native.persistent_references[0].value = 9_001;
+        let recipe = &mut native.construction_recipes[0];
+        recipe.record_index =
+            recipe
+                .record_index
+                .map(|index| crate::records::identity::RecordedValue {
+                    value: 777,
+                    ..index
+                });
+        native.design_body_members[0].flags = 7;
+        native
+            .design_entity_headers
+            .iter_mut()
+            .find_map(|header| header.sketch_references_mut())
+            .expect("a sketch entity header")
+            .record_reference = Some(585);
+        native
+            .design_types
+            .iter_mut()
+            .find(|design_type| design_type.entities.values().copied().eq([33, 44]))
+            .expect("the relation design type")
+            .set_version(9);
+        let point = &mut native.sketch_points[0];
+        let mut coordinates = point.coordinates();
+        coordinates.u = 12.5;
+        point.try_set_coordinates(coordinates).unwrap();
+        native.sketch_curve_identities[0].geometry = Some(arc.clone());
+        let relation = &mut native.sketch_relations[0];
+        relation.definition =
+            SketchRelationDefinition::new(0x40, relation.definition.pattern().cloned())
+                .expect("valid relation definition");
+        native.sketch_points[0].id.clone()
+    });
+    assert!(point_id.contains("%20Asset"), "{point_id}");
+
+    let round_trip = rewrite_and_decode_full(&edited, &fidelity, "escaped-stream Design edits");
+    let native = f3d_native(round_trip.ir());
+    assert_eq!(native.persistent_references[0].value, 9_001);
+    assert_eq!(
+        native.construction_recipes[0]
+            .record_index
+            .map(|index| index.value),
+        Some(777)
+    );
+    assert_eq!(native.design_body_members[0].flags, 7);
+    assert!(native
+        .design_entity_headers
+        .iter()
+        .filter_map(|header| header.sketch_references())
+        .any(|list| list.record_reference == Some(585)));
+    assert!(native
+        .design_types
+        .iter()
+        .any(|design_type| design_type.version == 9
+            && design_type.entities.values().copied().eq([33, 44])));
+    assert!((native.sketch_points[0].coordinates().u - 12.5).abs() <= 1e-9);
+    let Some(SketchCurveGeometry::Arc { radius, .. }) = &native.sketch_curve_identities[0].geometry
+    else {
+        panic!("the rewritten sketch curve is an arc")
+    };
+    assert!((radius.get() - 35.0).abs() <= 1e-9);
+    assert_eq!(native.sketch_relations[0].definition.state(), 0x40);
 }
