@@ -1152,9 +1152,9 @@ impl Arena {
         let mismatch = || CodecError::malformed("an F3D state row names no row of the last state");
         let too_many = || CodecError::malformed("an F3D retention graph holds too many edges");
         let too_many_rows = || CodecError::malformed("an F3D retention graph holds too many rows");
-        let _ = id_from_index(rows.len())
-            .filter(|&n| n < MULTI_ROW)
-            .ok_or_else(too_many_rows)?;
+        if id_from_index(rows.len()).is_none_or(|n| n >= MULTI_ROW) {
+            return Err(too_many_rows());
+        }
         match origins {
             Some(ArenaOrigins::Identity(len)) => {
                 if usize::try_from(*len).ok() != Some(self.keys.len())
