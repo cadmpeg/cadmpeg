@@ -109,6 +109,7 @@ where
         operand.deleted_boundary_edge_slots.clear();
         operand.transition_deleted_edge_slots.clear();
         operand.clause_edge_slots.clear();
+        operand.two_clause_edge_slot = None;
         operand.updated_boundary_edge_slots.clear();
         operand.treatment_radius_candidates.clear();
         operand.changed_boundary_edge_contexts.clear();
@@ -691,29 +692,16 @@ pub(super) fn bind_historical_edge_operand<'a>(
     }
     let union_only_boundaries = face_boundaries.absorb(union_boundaries);
     operand.recipe_reference_contexts = reference_contexts;
-    if crate::design::decode::operands::edge_operands::has_two_clause_edge_recipe(&scope.kind())
+    if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfacePatch
         && operand.surface_patch_recipe_structure.is_some()
     {
-        let patch = scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfacePatch;
-        if patch {
-            operand.resolved_edge_slot = surface_patch_edge_reference_slot(
-                operand.surface_patch_recipe_structure.as_ref(),
-                &operand.recipe_references,
-                topology,
-                topology_queries,
-            );
-        }
-        if !patch || crate::design::edge_resolve::resolved_edge_operand(operand).is_none() {
-            operand.resolved_edge_slot = surface_patch_edge_operand_slot(
-                operand.surface_patch_recipe_structure.as_ref(),
-                &operand.recipe_references,
-                topology,
-                topology_queries,
-            );
-        }
-        if patch || operand.resolved_edge_slot.is_some() {
-            return Ok(EdgeReading::Plain);
-        }
+        operand.resolved_edge_slot = surface_patch_edge_operand_slot(
+            operand.surface_patch_recipe_structure.as_ref(),
+            &operand.recipe_references,
+            topology,
+            topology_queries,
+        );
+        return Ok(EdgeReading::Plain);
     }
     if matches!(
         crate::design::design_feature_family(&scope.kind()),
@@ -897,6 +885,11 @@ pub(super) fn bind_historical_edge_operand<'a>(
             });
         }
     }
+    if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfaceExtend {
+        if let Some(edge) = surface_extend_edge_slot(operand, topology, topology_queries) {
+            crate::design::edge_resolve::bind_two_clause_edge(operand, edge);
+        }
+    }
     Ok(EdgeReading::Plain)
 }
 
@@ -1047,6 +1040,71 @@ pub(super) fn historical_edge_axis(
         .then_some(first)
 }
 
+/// The edge that the two-clause tail of a `SurfaceExtend` operand selects in
+/// `topology`, for names of one Design reference each and a shared face name
+/// of one face.
+fn surface_extend_edge_slot<'a>(
+    operand: &crate::records::topology::edge_identity::DesignEdgeOperand,
+    topology: &'a AsmHistoricalTopology,
+    topology_queries: &mut TopologyQueryCache<'a>,
+) -> Option<i64> {
+    let structure = operand.surface_patch_recipe_structure.as_ref()?;
+    let references = &operand.recipe_references;
+    if crate::records::dimensions::reference_lanes(references).len() != references.len() {
+        return None;
+    }
+    let [first, second] = &structure.clauses;
+    let face = common_surface_patch_reference(
+        &first.face_reference_ordinals,
+        &second.face_reference_ordinals,
+    )?;
+    let face = references.get(usize::try_from(face).ok()?)?;
+    if face.candidate_faces.len() != 1 {
+        return None;
+    }
+    surface_patch_edge_operand_slot(Some(structure), references, topology, topology_queries)
+}
+
+/// Bind the edge that the two-clause tail of a `SurfaceExtend` operand selects
+/// in one terminal state alone. The terminal fields of the operand and its
+/// edge describe one state.
+fn bind_terminal_surface_extend_edge<'a>(
+    operand: &mut crate::records::topology::edge_identity::DesignEdgeOperand,
+    terminal_topologies: &[(i64, &'a AsmHistoricalTopology)],
+    topology_queries: &mut TopologyQueryCache<'a>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let mut matched = None;
+    for (state_id, topology) in terminal_topologies {
+        if let Some(edge) = surface_extend_edge_slot(operand, topology, topology_queries) {
+            if matched.is_some() {
+                return Ok(());
+            }
+            matched = Some((*state_id, *topology, edge));
+        }
+    }
+    let Some((state_id, topology, edge)) = matched else {
+        return Ok(());
+    };
+    match operand.recipe_state_id {
+        Some(bound) if bound != state_id => {}
+        Some(_) => {
+            crate::design::edge_resolve::bind_two_clause_edge(operand, edge);
+        }
+        None => {
+            let mut bound = operand.clone();
+            bind_active_edge_operand_candidates(
+                &mut bound,
+                &[(state_id, topology)],
+                topology_queries,
+            )?;
+            if crate::design::edge_resolve::bind_two_clause_edge(&mut bound, edge) {
+                *operand = bound;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn bind_active_edge_operand_for_scope<'a>(
     operand: &mut crate::records::topology::edge_identity::DesignEdgeOperand,
     scope: &crate::records::feature::scope::DesignParameterScope,
@@ -1054,35 +1112,32 @@ pub(super) fn bind_active_edge_operand_for_scope<'a>(
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     bind_active_edge_operand_candidates(operand, terminal_topologies, topology_queries)?;
-    if crate::design::decode::operands::edge_operands::has_two_clause_edge_recipe(&scope.kind())
+    if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfaceExtend {
+        bind_terminal_surface_extend_edge(operand, terminal_topologies, topology_queries)?;
+    }
+    if scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfacePatch
         && operand.surface_patch_recipe_structure.is_some()
     {
-        let mut one_state = |slot: TwoClauseSlot<'a>| {
-            let mut matched = None;
-            for (state_id, topology) in terminal_topologies {
-                if let Some(edge) = slot(
-                    operand.surface_patch_recipe_structure.as_ref(),
-                    &operand.recipe_references,
-                    topology,
-                    topology_queries,
-                ) {
-                    if matched.is_some() {
-                        return None;
-                    }
-                    matched = Some((*state_id, edge));
+        operand.recipe_state_id = None;
+        operand.resolved_edge_slot = None;
+        let mut matched = None;
+        let mut ambiguous = false;
+        for (state_id, topology) in terminal_topologies {
+            if let Some(edge) = surface_patch_edge_operand_slot(
+                operand.surface_patch_recipe_structure.as_ref(),
+                &operand.recipe_references,
+                topology,
+                topology_queries,
+            ) {
+                if matched.is_some() {
+                    ambiguous = true;
+                    break;
                 }
+                matched = Some((*state_id, edge));
             }
-            matched
-        };
-        let by_name = one_state(surface_patch_edge_operand_slot);
-        let patch = scope.kind() == crate::records::feature::scope::DesignFeatureKind::SurfacePatch;
-        if patch {
-            let by_reference = one_state(surface_patch_edge_reference_slot);
-            operand.recipe_state_id = by_reference.map(|(state_id, _)| state_id);
-            operand.resolved_edge_slot = by_reference.map(|(_, edge)| edge);
         }
-        if !patch || crate::design::edge_resolve::resolved_edge_operand(operand).is_none() {
-            if let Some((state_id, edge)) = by_name {
+        if !ambiguous {
+            if let Some((state_id, edge)) = matched {
                 operand.recipe_state_id = Some(state_id);
                 operand.resolved_edge_slot = Some(edge);
             }
@@ -1253,41 +1308,13 @@ pub(super) fn unique_open_boundary_recipe_edge(
     candidates.next().is_none().then_some(edge)
 }
 
-type TwoClauseSlot<'a> = fn(
-    Option<&crate::records::topology::edge_recipe::DesignSurfacePatchRecipeStructure>,
-    &[crate::records::dimensions::DesignRecipeReference],
-    &'a AsmHistoricalTopology,
-    &mut TopologyQueryCache<'a>,
-) -> Option<i64>;
-
-/// The edge of a two-clause recipe whose ordinals count Design references.
-pub(super) fn surface_patch_edge_reference_slot<'a>(
-    structure: Option<&crate::records::topology::edge_recipe::DesignSurfacePatchRecipeStructure>,
-    recipe_references: &[crate::records::dimensions::DesignRecipeReference],
-    topology: &'a AsmHistoricalTopology,
-    topology_queries: &mut TopologyQueryCache<'a>,
-) -> Option<i64> {
-    let lanes = recipe_references.chunks(1).collect::<Vec<_>>();
-    two_clause_edge_slot(structure?, &lanes, topology, topology_queries)
-}
-
-/// The edge of a two-clause recipe whose ordinals count prefix references.
 pub(super) fn surface_patch_edge_operand_slot<'a>(
     structure: Option<&crate::records::topology::edge_recipe::DesignSurfacePatchRecipeStructure>,
     recipe_references: &[crate::records::dimensions::DesignRecipeReference],
     topology: &'a AsmHistoricalTopology,
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Option<i64> {
-    let lanes = crate::records::dimensions::reference_lanes(recipe_references);
-    two_clause_edge_slot(structure?, &lanes, topology, topology_queries)
-}
-
-fn two_clause_edge_slot<'a>(
-    structure: &crate::records::topology::edge_recipe::DesignSurfacePatchRecipeStructure,
-    lanes: &[&[crate::records::dimensions::DesignRecipeReference]],
-    topology: &'a AsmHistoricalTopology,
-    topology_queries: &mut TopologyQueryCache<'a>,
-) -> Option<i64> {
+    let structure = structure?;
     let [first, second] = &structure.clauses;
     let common_edge_reference = common_surface_patch_reference(
         &first.edge_reference_ordinals,
@@ -1297,39 +1324,35 @@ fn two_clause_edge_slot<'a>(
         &first.face_reference_ordinals,
         &second.face_reference_ordinals,
     )?;
-    let edge_lane = usize::try_from(common_edge_reference)
+    let edge_reference = usize::try_from(common_edge_reference)
         .ok()
-        .and_then(|ordinal| lanes.get(ordinal))?;
-    let face_lane = usize::try_from(common_face_reference)
+        .and_then(|ordinal| recipe_references.get(ordinal))?;
+    let face_reference = usize::try_from(common_face_reference)
         .ok()
-        .and_then(|ordinal| lanes.get(ordinal))?;
-    for reference in *face_lane {
-        let mut distinct = HashSet::new();
-        if !reference
-            .candidate_faces
-            .iter()
-            .all(|face| distinct.insert(face))
-        {
-            return None;
-        }
-    }
-    let named_faces = crate::records::dimensions::common_or_all(
-        face_lane
-            .iter()
-            .map(|reference| reference.candidate_faces.iter().cloned()),
-    );
-    if named_faces.is_empty() {
+        .and_then(|ordinal| recipe_references.get(ordinal))?;
+    if edge_reference.candidate_edges.is_empty() {
         return None;
     }
-    let faces = super::selection::faces_in_topology(&named_faces, topology);
-    let face_boundary_edges = face_boundary_edges(&faces, topology, topology_queries);
-    let candidates = crate::records::dimensions::common_or_all(edge_lane.iter().map(|reference| {
-        reference
-            .candidate_edges
+    if face_reference.candidate_faces.is_empty()
+        || face_reference
+            .candidate_faces
             .iter()
-            .filter_map(|edge| stable_ref(edge.as_str()))
-            .filter(|edge| face_boundary_edges.contains(edge))
-    }));
+            .collect::<HashSet<_>>()
+            .len()
+            != face_reference.candidate_faces.len()
+    {
+        return None;
+    }
+    let faces = super::selection::faces_in_topology(&face_reference.candidate_faces, topology);
+    let face_boundary_edges = face_boundary_edges(&faces, topology, topology_queries);
+    let mut candidates = edge_reference
+        .candidate_edges
+        .iter()
+        .filter_map(|edge| stable_ref(edge.as_str()))
+        .filter(|edge| face_boundary_edges.contains(edge))
+        .collect::<Vec<_>>();
+    candidates.sort_unstable_by(Ord::cmp);
+    candidates.dedup();
     match candidates.as_slice() {
         [edge] => Some(*edge),
         _ => None,

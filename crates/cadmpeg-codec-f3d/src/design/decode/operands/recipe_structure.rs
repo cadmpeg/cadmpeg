@@ -82,7 +82,7 @@ pub(crate) fn surface_patch_recipe_structure(
         let (&face_count_word, tail) = remaining.split_first()?;
         let face_count = usize::try_from(face_count_word)
             .ok()
-            .filter(|count| *count >= 1)?;
+            .filter(|count| (1..=tail.len() / 2).contains(count))?;
         remaining = tail;
         let mut fields = Vec::new();
         let mut face_reference_ordinals = Vec::with_capacity(face_count);

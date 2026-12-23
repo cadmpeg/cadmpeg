@@ -2707,17 +2707,26 @@ fn changed_boundary_count_edge_group_candidates<'a>(
 }
 
 pub(crate) fn resolved_edge_operand(operand: &DesignEdgeOperand) -> Option<i64> {
-    if operand.surface_patch_recipe_structure.is_some() && operand.resolved_edge_slot.is_some() {
-        return operand.resolved_edge_slot;
-    }
     if !operand.recipe_program.is_empty() && operand.recipe_structure.is_none() {
-        return None;
+        return operand.two_clause_edge_slot;
     }
     operand
         .resolved_edge_slot
         .or_else(|| primary_terminal_reference_shared_edge(operand))
         .or_else(|| primary_side_changed_reference_edge(operand))
         .or_else(|| secondary_side_neighbor_edge(operand))
+}
+
+/// Bind `edge`, which the two-clause tail of `operand` selects, unless another
+/// rule selects another edge. Returns whether `edge` is bound.
+pub(crate) fn bind_two_clause_edge(operand: &mut DesignEdgeOperand, edge: i64) -> bool {
+    let other = resolved_edge_operand(operand).or(operand.resolved_edge_slot);
+    if other.is_some_and(|other| other != edge) {
+        return false;
+    }
+    operand.resolved_edge_slot = Some(edge);
+    operand.two_clause_edge_slot = Some(edge);
+    true
 }
 
 pub(crate) fn side_neighbor_assumed(operand: &DesignEdgeOperand) -> bool {

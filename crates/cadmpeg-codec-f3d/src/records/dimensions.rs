@@ -155,28 +155,6 @@ pub(crate) fn reference_lanes(
     lanes
 }
 
-/// The candidates that every nonempty list of one prefix-reference ordinal
-/// holds, or all candidates when no candidate is common, in order and once.
-pub(crate) fn common_or_all<T: Ord, L: IntoIterator<Item = T>>(
-    lists: impl IntoIterator<Item = L>,
-) -> Vec<T> {
-    let mut counts = std::collections::BTreeMap::<T, usize>::new();
-    let mut filled = 0;
-    for list in lists {
-        let distinct = list.into_iter().collect::<std::collections::BTreeSet<_>>();
-        filled += usize::from(!distinct.is_empty());
-        for candidate in distinct {
-            *counts.entry(candidate).or_default() += 1;
-        }
-    }
-    let any_common = counts.values().any(|count| *count == filled);
-    counts
-        .into_iter()
-        .filter(|(_, count)| !any_common || *count == filled)
-        .map(|(candidate, _)| candidate)
-        .collect()
-}
-
 impl DesignRecipeReference {
     /// Whether the token bytes follow the u32 selector field without a length
     /// prefix.

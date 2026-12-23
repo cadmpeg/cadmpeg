@@ -5075,17 +5075,17 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Note.** The decoder gives the parameters to the joint, without a position, and charges one `parameter.joint-origin-owner-assumed` loss that names them. A joint scope with no decoded operand frame and no datum envelope can name the same `JointOrigin` scope; the decoder does not compare it. When another joint scope also names a `JointOrigin` scope with no timeline position, or another parameter of the stream has the name, the design omits the parameter. The source setting `f3d:role` keeps the source kind of each parameter. The neutral joint does not state the operand to which a group belongs.
 
-### DR-4352. Two-clause edge recipes whose clauses share no single edge and face
+### DR-4352. Two-clause edge recipes outside one shared edge of one shared face
 
-**Question.** Which edge does a `SurfacePatch` or `SurfaceExtend` operand with the two-clause recipe tail select when its clauses share no edge ordinal or several face ordinals, or when the shared edge does not bound the shared face? Do the clause ordinals of a `SurfacePatch` recipe count prefix references or Design references, where a name has several Design references?
+**Question.** Which edge does a `SurfacePatch` or `SurfaceExtend` operand with the two-clause recipe tail select when its clauses share no edge ordinal or several face ordinals, when the shared edge does not bound the shared face, or when the shared face name has several faces? Do the clause ordinals count prefix names or Design references, where a name has several Design references? When the words of the tail also match the standard two-side grammar and the two rules select different edges, which edge is the selected one?
 
-**Known.** `f3d.md` §3.1 "An edge operand of a `SurfacePatch` or `SurfaceExtend` scope can use an alternate recipe tail" gives the tail and the rule for one shared edge and one shared face. The words of the tail can also match the grammar of the standard two-side tail. The two grammars read the same ordinals differently: the clause ordinals are zero-based, and the first-side values are one-based.
+**Known.** `f3d.md` §3.1 "An edge operand of a `SurfacePatch` or `SurfaceExtend` scope can use an alternate recipe tail" gives the tail and the rule for one shared edge and one shared face. The two grammars read the same ordinals differently: the clause ordinals are zero-based, and the first-side values are one-based.
 
-**Need.** A `SurfaceExtend` and a `SurfacePatch` that each select one edge of a face with two or more faces around an end vertex of the edge, saved with the picked edge known, and the same pick after an edit that splits the supporting face.
+**Need.** A `SurfaceExtend` and a `SurfacePatch` that each select one edge of a face with two or more faces around an end vertex of the edge, saved with the picked edge known; the same pick after an edit that splits the supporting face; and the same pick after an edit that gives one name a second Design reference.
 
 **Conflict.** None.
 
-**Note.** When the two-clause rule selects no edge, the decoder keeps the result of the standard rules. For a `SurfacePatch` operand, the reading by Design reference comes first.
+**Note.** A `SurfacePatch` operand reads the ordinals as Design-reference ordinals. A `SurfaceExtend` operand takes no edge from the tail when a name has several Design references or the shared face name has several faces, and it keeps the edge of the standard rules when the two rules differ. Its edge then has the losses of the standard rules.
 
 ### DR-4065Q. Untyped T-spline record kinds and unresolved radial symmetry pairs
 

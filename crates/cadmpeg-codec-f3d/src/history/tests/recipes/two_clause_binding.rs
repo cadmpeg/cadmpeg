@@ -155,11 +155,12 @@ fn a_two_clause_recipe_binds_its_common_edge_in_the_entering_state() {
         let operand = bound(kind.clone(), true, [21, TARGET, 23, 24]);
         assert_eq!(operand.recipe_state_id, Some(1), "{kind:?}");
         assert_eq!(operand.resolved_edge_slot, Some(TARGET), "{kind:?}");
-        assert_eq!(
-            crate::design::edge_resolve::resolved_edge_operand(&operand),
-            Some(TARGET),
-            "{kind:?}"
-        );
+        if kind == DesignFeatureKind::SurfaceExtend {
+            assert_eq!(
+                crate::design::edge_resolve::resolved_edge_operand(&operand),
+                Some(TARGET)
+            );
+        }
     }
 }
 
@@ -185,37 +186,6 @@ fn a_common_edge_off_the_common_face_binds_nothing() {
             );
         }
     }
-}
-
-#[test]
-fn clause_ordinals_count_names_and_not_their_design_references() {
-    let mut operand = decoded(DesignFeatureKind::SurfaceExtend).operand;
-    let references = &mut operand.recipe_references;
-    references[0].operand_offset = Some(1);
-    references[0].candidate_edges = Vec::new();
-    references[1].candidate_faces = vec![FaceId::mint(format!("f3d:brep:entity#{FACE}")).unwrap()];
-    let mut second = references[0].clone();
-    second.candidate_edges = vec![EdgeId::mint(format!("f3d:brep:entity#{TARGET}")).unwrap()];
-    references.insert(1, second);
-    let topology = topology([21, TARGET, 23, 24]);
-    let slot = |references: &[crate::records::dimensions::DesignRecipeReference]| {
-        crate::history::edge_operand_history::surface_patch_edge_operand_slot(
-            operand.surface_patch_recipe_structure.as_ref(),
-            references,
-            &topology,
-            &mut crate::history::topology_cache::TopologyQueryCache::default(),
-        )
-    };
-    assert_eq!(slot(&operand.recipe_references), Some(TARGET));
-
-    let mut repeated = operand.recipe_references.clone();
-    let face = repeated[2].candidate_faces[0].clone();
-    repeated[2].candidate_faces.push(face);
-    assert_eq!(slot(&repeated), None);
-
-    let mut unnamed = operand.recipe_references.clone();
-    unnamed[2].candidate_faces.clear();
-    assert_eq!(slot(&unnamed), None);
 }
 
 /// `topology` with a second face whose loop also uses the target edge. The
@@ -281,109 +251,67 @@ fn an_extension_without_a_common_edge_takes_the_standard_reading() {
     }
 }
 
+/// The two-clause and the standard reading of one program select edge 25 and
+/// the target edge, or both select the target edge. A `SurfaceExtend` operand
+/// keeps what the standard rules give.
 #[test]
-fn the_common_edge_precedes_the_edge_of_the_standard_reading() {
-    let mut program = TWO_FACE_PROGRAM;
+fn an_extension_keeps_the_standard_edge_where_the_two_rules_differ() {
+    let mut program = TWO_FACE_PROGRAM.to_vec();
     // The second clause names faces 1 and 3, so face 1 alone is common.
     program[28] = 3;
-    let mut topology = two_face_topology();
-    topology
-        .persistent_subentity_tags
-        .push(AsmHistoricalPersistentSubentityTag {
-            entity_kind: AsmHistoricalEntityKind::Edge,
-            entity_ref: 25,
-            selector: 1,
-            token: "3".into(),
-            token_integer: 0,
-            design_references: vec![i64::from(DESIGN_REFERENCE)],
-            ordinal: 0,
-        });
+    // One topology entry in the first clause.
+    program.splice(23..24, [1, 0, 4, 2, 1, 2, 3, 2, 3]);
     let names = ["8", "6", "-3", "3", "4", "5"].map(|name| (name, &[DESIGN_REFERENCE][..]));
-    for executed in [true, false] {
-        for kind in KINDS {
+    for (tail_edge, executed) in [(25, true), (25, false), (TARGET, true), (TARGET, false)] {
+        let mut topology = two_face_topology();
+        topology
+            .persistent_subentity_tags
+            .push(AsmHistoricalPersistentSubentityTag {
+                entity_kind: AsmHistoricalEntityKind::Edge,
+                entity_ref: tail_edge,
+                selector: 1,
+                token: "3".into(),
+                token_integer: 0,
+                design_references: vec![i64::from(DESIGN_REFERENCE)],
+                ordinal: 0,
+            });
+        let bind = |kind: &DesignFeatureKind, tail: bool| {
             let mut records = decoded_with(kind.clone(), &names, &program);
+            assert!(records.operand.recipe_structure.is_some());
             let face = |slot: i64| FaceId::mint(format!("f3d:brep:entity#{slot}")).unwrap();
             records.operand.candidate_faces = vec![face(FACE)];
             let references = &mut records.operand.recipe_references;
             references[0].candidate_faces = vec![face(FACE)];
             references[1].candidate_faces = vec![face(12)];
-            references[3].candidate_edges = vec![EdgeId::mint("f3d:brep:entity#25").unwrap()];
-            let mut standard = records.operand.clone();
-            let operand = bound_records(records, executed, &topology);
-            assert_eq!(operand.resolved_edge_slot, Some(25), "{kind:?} {executed}");
-            if kind == DesignFeatureKind::SurfaceExtend {
-                standard.surface_patch_recipe_structure = None;
-                let mut records = decoded_with(kind.clone(), &names, &program);
-                records.operand = standard;
-                let operand = bound_records(records, executed, &topology);
-                assert_eq!(operand.resolved_edge_slot, Some(TARGET), "{executed}");
+            references[3].candidate_edges =
+                vec![EdgeId::mint(format!("f3d:brep:entity#{tail_edge}")).unwrap()];
+            let structure = records.operand.surface_patch_recipe_structure.take();
+            assert!(structure.is_some());
+            if tail {
+                records.operand.surface_patch_recipe_structure = structure;
             }
-        }
+            bound_records(records, executed, &topology)
+        };
+        let patch = bind(&DesignFeatureKind::SurfacePatch, true);
+        assert_eq!(patch.resolved_edge_slot, Some(tail_edge), "{executed}");
+        let standard = bind(&DesignFeatureKind::SurfaceExtend, false);
+        assert_eq!(standard.resolved_edge_slot, Some(TARGET), "{executed}");
+        assert!(!standard.recipe_selectors.is_empty(), "{executed}");
+        let mut extend = bind(&DesignFeatureKind::SurfaceExtend, true);
+        assert_eq!(
+            extend.two_clause_edge_slot,
+            (tail_edge == TARGET).then_some(TARGET),
+            "{executed}"
+        );
+        extend.two_clause_edge_slot = None;
+        extend.surface_patch_recipe_structure = None;
+        assert_eq!(extend, standard, "{tail_edge} {executed}");
     }
 }
 
-#[test]
-fn the_edge_that_every_design_reference_lists_precedes_the_others() {
-    let mut operand = decoded(DesignFeatureKind::SurfaceExtend).operand;
-    let edges = |slots: &[i64]| {
-        slots
-            .iter()
-            .map(|slot| EdgeId::mint(format!("f3d:brep:entity#{slot}")).unwrap())
-            .collect::<Vec<_>>()
-    };
-    let topology = topology([21, TARGET, 23, 24]);
-    let references = &mut operand.recipe_references;
-    references[0].operand_offset = Some(1);
-    references[1].candidate_faces = vec![FaceId::mint(format!("f3d:brep:entity#{FACE}")).unwrap()];
-    references.insert(1, references[0].clone());
-    let mut slot = |first: &[i64], second: &[i64]| {
-        operand.recipe_references[0].candidate_edges = edges(first);
-        operand.recipe_references[1].candidate_edges = edges(second);
-        crate::history::edge_operand_history::surface_patch_edge_operand_slot(
-            operand.surface_patch_recipe_structure.as_ref(),
-            &operand.recipe_references,
-            &topology,
-            &mut crate::history::topology_cache::TopologyQueryCache::default(),
-        )
-    };
-    assert_eq!(slot(&[TARGET], &[TARGET, 24]), Some(TARGET));
-    assert_eq!(slot(&[TARGET], &[]), Some(TARGET));
-    assert_eq!(slot(&[TARGET], &[24]), None);
-}
-
-#[test]
-fn the_face_that_every_design_reference_lists_precedes_the_others() {
-    let mut operand = decoded(DesignFeatureKind::SurfaceExtend).operand;
-    let faces = |slots: &[i64]| {
-        slots
-            .iter()
-            .map(|slot| FaceId::mint(format!("f3d:brep:entity#{slot}")).unwrap())
-            .collect::<Vec<_>>()
-    };
-    let references = &mut operand.recipe_references;
-    references[0].candidate_edges = [21, 25]
-        .map(|slot| EdgeId::mint(format!("f3d:brep:entity#{slot}")).unwrap())
-        .to_vec();
-    references[1].operand_offset = Some(1);
-    references[1].candidate_faces = faces(&[FACE]);
-    references.insert(2, references[1].clone());
-    references[2].candidate_faces = faces(&[FACE, 12]);
-    let slot = |references: &[crate::records::dimensions::DesignRecipeReference]| {
-        crate::history::edge_operand_history::surface_patch_edge_operand_slot(
-            operand.surface_patch_recipe_structure.as_ref(),
-            references,
-            &two_face_topology(),
-            &mut crate::history::topology_cache::TopologyQueryCache::default(),
-        )
-    };
-    assert_eq!(slot(&operand.recipe_references), Some(21));
-    let mut disjoint = operand.recipe_references.clone();
-    disjoint[2].candidate_faces = faces(&[12]);
-    assert_eq!(slot(&disjoint), None);
-}
-
 /// The edge name has two Design references that list different edges of the
-/// face, or edges that share only the target.
+/// face, or edges that share only the target. A `SurfaceExtend` operand with
+/// such a name takes no edge from the tail.
 #[test]
 fn a_patch_keeps_the_edge_of_the_first_design_reference() {
     let topology = topology([21, TARGET, 23, 24]);
@@ -404,13 +332,13 @@ fn a_patch_keeps_the_edge_of_the_first_design_reference() {
             DesignFeatureKind::SurfacePatch,
             vec![TARGET, 24],
             vec![TARGET],
-            Some(TARGET),
+            None,
         ),
         (
             DesignFeatureKind::SurfaceExtend,
             vec![TARGET, 24],
             vec![TARGET],
-            Some(TARGET),
+            None,
         ),
     ] {
         let mut records = decoded(kind.clone());
@@ -462,8 +390,8 @@ fn a_patch_keeps_the_edge_of_the_first_design_reference() {
 fn a_patch_keeps_the_edge_that_counting_design_references_selects() {
     let topology = topology([21, TARGET, 23, 24]);
     for (kind, expected) in [
-        (DesignFeatureKind::SurfacePatch, TARGET),
-        (DesignFeatureKind::SurfaceExtend, 23),
+        (DesignFeatureKind::SurfacePatch, Some(TARGET)),
+        (DesignFeatureKind::SurfaceExtend, None),
     ] {
         let mut records = decoded(kind.clone());
         let edge = |slot: i64| vec![EdgeId::mint(format!("f3d:brep:entity#{slot}")).unwrap()];
@@ -486,7 +414,7 @@ fn a_patch_keeps_the_edge_that_counting_design_references_selects() {
         other.candidate_edges = edge(TARGET);
         references.insert(2, other);
         let operand = bound_records(records, false, &topology);
-        assert_eq!(operand.resolved_edge_slot, Some(expected), "{kind:?}");
+        assert_eq!(operand.resolved_edge_slot, expected, "{kind:?}");
     }
 }
 
@@ -523,8 +451,8 @@ fn an_executed_patch_keeps_the_edge_that_counting_design_references_selects() {
         ("3", one),
     ];
     for (kind, expected) in [
-        (DesignFeatureKind::SurfacePatch, TARGET),
-        (DesignFeatureKind::SurfaceExtend, 23),
+        (DesignFeatureKind::SurfacePatch, Some(TARGET)),
+        (DesignFeatureKind::SurfaceExtend, None),
     ] {
         let mut records = decoded_with(
             kind.clone(),
@@ -542,7 +470,7 @@ fn an_executed_patch_keeps_the_edge_that_counting_design_references_selects() {
             clause.edge_reference_ordinals = edges;
         }
         let operand = bound_records(records, true, &topology);
-        assert_eq!(operand.resolved_edge_slot, Some(expected), "{kind:?}");
+        assert_eq!(operand.resolved_edge_slot, expected, "{kind:?}");
     }
 }
 
@@ -572,4 +500,55 @@ fn an_edge_in_each_of_two_terminal_states_binds_nothing() {
         assert_eq!(bind(&[(1, &topology)]), (Some(1), Some(TARGET)), "{kind:?}");
         assert_eq!(bind(&[(1, &topology), (4, &topology)]).1, None, "{kind:?}");
     }
+}
+
+#[test]
+fn an_extension_takes_no_edge_from_a_face_name_of_two_faces() {
+    let mut records = decoded(DesignFeatureKind::SurfaceExtend);
+    let references = &mut records.operand.recipe_references;
+    references[0].candidate_edges =
+        vec![EdgeId::mint(format!("f3d:brep:entity#{TARGET}")).unwrap()];
+    references[1].candidate_faces = [FACE, 12]
+        .map(|slot| FaceId::mint(format!("f3d:brep:entity#{slot}")).unwrap())
+        .to_vec();
+    let operand = bound_records(records, false, &topology([21, TARGET, 23, 24]));
+    assert_eq!(operand.resolved_edge_slot, None);
+}
+
+/// Both states have the face of the operand, so the standard rules take no
+/// state. The first state has the face without its target edge, so the tail
+/// selects the edge in the second state alone.
+#[test]
+fn the_terminal_fields_of_an_extension_and_its_edge_describe_one_state() {
+    let first = topology([21, 25, 23, 24]);
+    let second = topology([21, TARGET, 23, 24]);
+    let mut other_face = two_face_topology();
+    other_face.faces.retain(|face| *face == 12);
+    let face = |slot: i64| FaceId::mint(format!("f3d:brep:entity#{slot}")).unwrap();
+    let bind = |candidate: i64, states: &[(i64, &AsmHistoricalTopology)]| {
+        let mut records = decoded(DesignFeatureKind::SurfaceExtend);
+        records.operand.candidate_faces = vec![face(candidate)];
+        let references = &mut records.operand.recipe_references;
+        references[0].candidate_edges =
+            vec![EdgeId::mint(format!("f3d:brep:entity#{TARGET}")).unwrap()];
+        references[1].candidate_faces = vec![face(FACE)];
+        crate::history::edge_operand_history::bind_active_edge_operand_for_scope(
+            &mut records.operand,
+            &records.scope,
+            states,
+            &mut crate::history::topology_cache::TopologyQueryCache::default(),
+        )
+        .unwrap();
+        records.operand
+    };
+    let bound = bind(FACE, &[(1, &first), (4, &second)]);
+    assert_eq!(bound.recipe_state_id, Some(4));
+    assert_eq!(bound.resolved_edge_slot, Some(TARGET));
+    assert_eq!(bound.terminal_candidate_faces, [face(FACE)]);
+    assert_eq!(bound.terminal_boundary_edge_slots, [21, TARGET, 23, 24]);
+
+    let kept = bind(12, &[(1, &other_face), (4, &second)]);
+    assert_eq!(kept.recipe_state_id, Some(1));
+    assert_eq!(kept.terminal_candidate_faces, [face(12)]);
+    assert_eq!(kept.resolved_edge_slot, None);
 }
