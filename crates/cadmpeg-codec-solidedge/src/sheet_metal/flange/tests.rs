@@ -343,6 +343,34 @@ fn radius_without_a_relation_overrides_the_rule() {
 }
 
 #[test]
+fn a_flange_keeps_its_readable_edge_beside_an_unread_record() {
+    let result = decode(&[FlangeSpec {
+        unread_edge_records: 1,
+        ..FlangeSpec::default()
+    }]);
+    let Picks::Named(picks) = &flange(&result, 0).edges.picks else {
+        panic!("expected the readable edge");
+    };
+    let picks = picks.as_slice();
+    assert_eq!(picks.len(), 2);
+    assert!(picks[0].witness.is_some());
+    assert!(picks[1].witness.is_none() && picks[1].native.is_some());
+    let reasons = |text: &str| {
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| {
+                loss.code.local_code() == "sheet-metal.flange-field-unread"
+                    && loss.message.contains(text)
+            })
+            .count()
+    };
+    assert_eq!(reasons("a record of the edge object does not read"), 1);
+    assert_eq!(reasons("does not store a straight edge"), 0);
+}
+
+#[test]
 fn chained_flanges_state_one_feature_each() {
     let second = FlangeSpec {
         proxy_len: 575,

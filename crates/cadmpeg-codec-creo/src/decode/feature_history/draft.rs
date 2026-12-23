@@ -444,9 +444,11 @@ pub(in super::super) fn schema_operation(
             &scan.surfaces.rows,
         );
         let mut solved = simple_hole_geometry(scan, feature_id);
-        if solved.is_none() {
+        let direction_from_axis = solved.is_none();
+        if direction_from_axis {
             solved = compact_simple_hole_geometry(scan, feature_id);
         }
+        let direction_from_axis = direction_from_axis && solved.is_some();
         let simple_form = solved.is_some() || compact_cylinder_id.is_some();
         let boundary_drilled = if drilled_dimensions.is_none()
             && drilled_placement.is_none()
@@ -609,6 +611,7 @@ pub(in super::super) fn schema_operation(
         return Ok(Operation::Hole(Hole {
             entry,
             placements,
+            direction_from_axis,
             form,
             diameter,
             depth: depth

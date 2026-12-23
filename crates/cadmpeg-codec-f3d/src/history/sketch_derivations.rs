@@ -113,6 +113,8 @@ pub(crate) struct SourceResolutionInputs<'a> {
     /// The ids of the placements that measure from the foot of the design
     /// origin.
     pub(crate) foot_origin: &'a BTreeSet<String>,
+    /// The linear tolerance of the document, in millimetres.
+    pub(crate) linear_tolerance: f64,
 }
 
 /// The kind words that project the source onto the sketch plane.
@@ -809,6 +811,7 @@ fn choose_source(findings: Vec<Finding<SourceHit>>) -> SourceChoice {
 struct ResultRecords<'a> {
     placements: HashMap<(&'a str, u32), Option<&'a DesignSketchPlacement>>,
     foot_origin: &'a BTreeSet<String>,
+    linear_tolerance: f64,
     /// The owner of each point record.
     points: HashMap<(&'a str, u32), Option<Option<u32>>>,
     curves: HashMap<(&'a str, u32), Option<&'a SketchCurveIdentity>>,
@@ -824,6 +827,7 @@ impl<'a> ResultRecords<'a> {
                 ))
             })),
             foot_origin: inputs.foot_origin,
+            linear_tolerance: inputs.linear_tolerance,
             points: unique(inputs.sketch_points.iter().filter_map(|point| {
                 Some((
                     (native_stream(&point.id)?, point.record_index),
@@ -887,7 +891,7 @@ impl<'a> ResultRecords<'a> {
             else {
                 return Ok(None);
             };
-            let Some(geometry) = planar_curve(curve)? else {
+            let Some(geometry) = planar_curve(curve, self.linear_tolerance)? else {
                 return Ok(None);
             };
             curves.push(geometry);
@@ -2459,7 +2463,7 @@ mod tests {
     /// point of another sketch.
     fn gives_results(derivation: &SketchDerivation, placements: &[DesignSketchPlacement]) -> bool {
         let curves = [
-            sketch_line(30, 0.0),
+            sketch_line(30, 5.0e-7),
             sketch_line(31, 4.0),
             SketchCurveIdentity {
                 owner_reference: Some(43),
@@ -2484,6 +2488,7 @@ mod tests {
             sketch_curves: &curves,
             placements,
             foot_origin: &foot_origin,
+            linear_tolerance: 1.0e-6,
         });
         records.points.insert((STREAM, 40), Some(Some(42)));
         records.points.insert((STREAM, 41), Some(Some(43)));

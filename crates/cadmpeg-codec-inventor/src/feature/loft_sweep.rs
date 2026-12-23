@@ -169,8 +169,8 @@ pub(super) fn parse_sections(
     let count = source.counted(u64::from(count), 4).ok_or_else(|| {
         CodecError::malformed("Inventor loft section list count exceeds remaining payload")
     })?;
-    let mut items = ctx.alloc_filled(
-        count.get(),
+    let mut items = ctx.alloc_filled_bounded(
+        count,
         PmDcReference::from_packed(0),
         "retain Inventor loft section references",
     )?;

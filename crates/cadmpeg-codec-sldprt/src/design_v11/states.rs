@@ -49,6 +49,7 @@ use cadmpeg_ir::schema::{EntityKind, EntitySchema};
 use super::names::Names;
 
 pub(super) mod between;
+pub(super) mod booleans;
 use crate::design_read::configurations::{of_record, Configuration};
 use crate::history::project::neutral_configuration_id;
 use crate::loss::{NamedCount, SldprtLossCode};

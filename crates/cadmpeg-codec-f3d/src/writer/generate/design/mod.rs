@@ -66,6 +66,7 @@ use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::StepRef;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::presentation::GeneratedDesignRegistry;
@@ -975,11 +976,12 @@ fn run_end(
 /// Returns [`CodecError::ResourceLimit`], scoped to the session, where the
 /// evaluation's base chain exceeds `limits` (§2.5).
 pub(in crate::writer::generate) fn state_at_marker(
+    token: NativeToken,
     target: &CadIr,
     limits: &ResourceLimits,
 ) -> Result<Option<(CadIr, Option<LossNote>)>, CodecError> {
     // A native Design names the records of the current state.
-    if target.native.namespace("f3d").is_some() {
+    if target.native.own(token).is_some() {
         return Ok(None);
     }
     let Some(scope) = root_scope(target) else {

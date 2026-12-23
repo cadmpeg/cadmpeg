@@ -81,7 +81,12 @@ fn native(
 fn path_findings(native: &crate::native::F3dNative) -> usize {
     crate::test_support::with_decode_context(|decode| {
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(&ir, native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::path_features::validate_path_feature_operand_roles(&ctx, &mut findings);
         findings.len()
@@ -97,7 +102,12 @@ fn a_to_object_revolve_admits_its_target_group_role() {
             native.design_parameter_scopes = vec![scope(travel, vec![100, 101])];
             native.design_construction_operand_groups[0].operand_role =
                 DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5);
-            let ctx = super::super::Ctx::new(&ir, &native, decode);
+            let ctx = super::super::Ctx::new(
+                &ir,
+                &native,
+                decode,
+                cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+            );
             let mut findings = Vec::new();
             super::super::construction_operands::validate_construction_operand_groups(
                 &ctx,

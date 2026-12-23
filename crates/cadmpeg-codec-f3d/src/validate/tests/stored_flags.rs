@@ -2,8 +2,8 @@
 
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::path_features::{
-    DesignLoftConstruction, DesignStoredFlag, DesignSweepConstruction, DesignSweepOrientation,
-    DesignSweepProfileScaling,
+    DesignLoftConstruction, DesignLoftEndCondition, DesignStoredFlag, DesignSweepConstruction,
+    DesignSweepOrientation, DesignSweepProfileScaling,
 };
 use crate::records::feature::scope::{DesignScopePayload, DesignSweepScope};
 use crate::records::topology::construction::DesignConstructionOperandRole;
@@ -22,6 +22,19 @@ const FRAME: u64 = 220;
 /// after its scope header, whose flags are at those offsets from it, and
 /// whose section list names its two groups when `listed`.
 fn loft_findings(operation: u64, closed: Option<u64>, solid: Option<u64>, listed: bool) -> usize {
+    edited_loft_findings(operation, listed, |loft, start| {
+        loft.closed_flag = closed.map(|offset| flag(start + offset));
+        loft.solid_flag = solid.map(|offset| flag(start + offset));
+    })
+}
+
+/// The path-feature findings of a Loft whose operation is `operation` bytes
+/// after its scope header, after `edit` with the offset of that header.
+fn edited_loft_findings(
+    operation: u64,
+    listed: bool,
+    edit: impl FnOnce(&mut DesignLoftConstruction, u64),
+) -> usize {
     crate::test_support::with_decode_context(|decode| {
         let mut native = super::construction_group::native(true, false);
         let mut second = native.design_construction_operand_groups[0].clone();
@@ -40,15 +53,20 @@ fn loft_findings(operation: u64, closed: Option<u64>, solid: Option<u64>, listed
                 draft.layout_fixture_references();
                 draft.frame_length = FRAME;
                 draft.paired_byte_offset = draft.byte_offset + FRAME;
-                draft.payload = DesignScopePayload::Loft(Some(DesignLoftConstruction {
+                let mut loft = DesignLoftConstruction {
                     operation: DesignExtrudeOperation::NewBody,
                     operation_offset: start + operation,
                     reference_target: None,
                     section_records: if listed { sections } else { Vec::new() },
                     rail_groups: Vec::new(),
-                    closed_flag: closed.map(|offset| flag(start + offset)),
-                    solid_flag: solid.map(|offset| flag(start + offset)),
-                }));
+                    closed_flag: None,
+                    solid_flag: None,
+                    merge_flag: None,
+                    first_condition: None,
+                    last_condition: None,
+                };
+                edit(&mut loft, start);
+                draft.payload = DesignScopePayload::Loft(Some(loft));
                 draft.layout_fixture_tail();
             })
             .unwrap();
@@ -56,7 +74,12 @@ fn loft_findings(operation: u64, closed: Option<u64>, solid: Option<u64>, listed
             group.operand_role = DesignConstructionOperandRole::Other(DesignOperandRole::PROFILE);
         }
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::path_features::validate_path_feature_operand_roles(&ctx, &mut findings);
         findings.len()
@@ -93,6 +116,44 @@ fn loft_flags_out_of_their_form_give_one_finding() {
         );
     }
     assert_eq!(loft_findings(29, Some(56), Some(57), false), 1);
+}
+
+#[test]
+fn a_loft_merge_flag_validates_only_as_the_fourth_flag_before_the_operation() {
+    let findings = |operation, merge| {
+        edited_loft_findings(operation, true, |loft, start| {
+            loft.merge_flag = Some(flag(start + merge));
+        })
+    };
+    assert_eq!(findings(29, 28), 0);
+    assert_eq!(findings(25, 24), 0);
+    assert_eq!(findings(29, 27), 1);
+    assert_eq!(findings(28, 27), 1);
+    assert_eq!(findings(24, 23), 1);
+}
+
+#[test]
+fn loft_end_conditions_validate_in_body_order_with_listed_owners() {
+    let findings = |first: Option<u64>, last: Option<u64>, owner: Option<u32>| {
+        edited_loft_findings(29, true, |loft, start| {
+            let condition = |offset| DesignLoftEndCondition {
+                alignment: 0,
+                value: 3,
+                offset: start + offset,
+                angle_owner: owner,
+                weight_owner: owner,
+            };
+            loft.first_condition = first.map(condition);
+            loft.last_condition = last.map(condition);
+        })
+    };
+    assert_eq!(findings(Some(90), Some(47), None), 0);
+    assert_eq!(findings(Some(90), None, Some(101)), 0);
+    assert_eq!(findings(None, Some(47), None), 0);
+    assert_eq!(findings(Some(47), Some(90), None), 1);
+    assert_eq!(findings(Some(90), Some(29), None), 1);
+    assert_eq!(findings(Some(100), Some(47), None), 1);
+    assert_eq!(findings(Some(90), Some(47), Some(999)), 1);
 }
 
 /// The path-feature findings of a joining six-lane or two-lane Sweep whose
@@ -157,7 +218,12 @@ fn sweep_findings_with(
             native.design_construction_operand_groups.push(group);
         }
         let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let ctx = super::super::Ctx::new(
+            &ir,
+            &native,
+            decode,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
         let mut findings = Vec::new();
         super::super::path_features::validate_path_feature_operand_roles(&ctx, &mut findings);
         findings.len()

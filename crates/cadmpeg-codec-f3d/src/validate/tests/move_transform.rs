@@ -153,7 +153,12 @@ fn move_transform_validator_reports_shifted_matrix_location() {
             };
             let ir = cadmpeg_ir::examples::unit_cube().unwrap();
             let validate = |native: &crate::native::F3dNative| {
-                let ctx = super::super::Ctx::new(&ir, native, decode);
+                let ctx = super::super::Ctx::new(
+                    &ir,
+                    native,
+                    decode,
+                    cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+                );
                 let mut findings = Vec::new();
                 super::super::parameter_scopes::validate_parameter_scopes(&ctx, &mut findings)
                     .unwrap();

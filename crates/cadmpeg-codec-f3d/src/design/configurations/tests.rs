@@ -497,14 +497,14 @@ fn configurations_without_history_are_reported_as_unscoped() {
     let mut losses = Vec::new();
     crate::test_support::with_decode_context(|ctx| {
         ir.native
-            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
             .set_arena(ctx, "design_configurations", &[native])
             .unwrap();
         crate::design_v11::project(
             ctx,
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             &mut ir,
             cadmpeg_core::decode::DecodeDepth::Design,
-            &[],
             &std::collections::HashMap::new(),
             crate::design_v11::Reads::default(),
             &mut losses,

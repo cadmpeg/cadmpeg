@@ -857,6 +857,14 @@ pub(crate) enum Slot {
         target_offset: usize,
         value: f64,
     },
+    /// A `CLSID_JDim` of `length` bytes with its target at `target` and the
+    /// repeated target at `repeat`.
+    DimLegacy {
+        length: usize,
+        target: usize,
+        repeat: usize,
+        value: f64,
+    },
     /// A `CLSID_JDim` whose repeated target differs from its target.
     DimBroken(f64),
     /// A `CLSID_JMRefAxis` through `point` along `direction`.
@@ -906,6 +914,18 @@ fn slot_object(id: u32, slot: Slot) -> Option<Object> {
             target_offset,
             value,
         } => (15, dim_body(target_offset, 7, 7, value)),
+        Slot::DimLegacy {
+            length,
+            target,
+            repeat,
+            value,
+        } => {
+            let mut body = vec![0_u8; length - 8];
+            put_words(&mut body, target - 4, &[1, 7]);
+            put_words(&mut body, repeat, &[7]);
+            put_reals(&mut body, repeat + 4, &[value]);
+            (15, body)
+        }
         Slot::DimBroken(value) => (15, dim_body(148, 7, 8, value)),
         Slot::Axis { point, direction } => {
             let mut body = vec![0_u8; 61 - 8];
@@ -1319,6 +1339,9 @@ pub(crate) enum Dress {
         direction: [f64; 3],
         length: f64,
     },
+    /// A `CLSID_JMTopologyProxy` that holds straight edges by start, direction
+    /// and length, in metres.
+    Edges(&'static [([f64; 3], [f64; 3], f64)]),
     /// A `CLSID_JMTopologyProxy` that holds a vertex, in metres.
     Vertex([f64; 3]),
     /// A `CLSID_JMHolePropData`.
@@ -1345,14 +1368,32 @@ pub(crate) fn dressup_document(
     profile: Option<(&ProfileFrame, &[Member2d])>,
     slots: &[(usize, Dress)],
 ) -> Vec<u8> {
+    let (words, extra) = match profile {
+        Some((frame, members)) => (
+            vec![(68, EXTENT_SET + 1)],
+            profile_group(EXTENT_SET, frame, 1, 200, members),
+        ),
+        None => (Vec::new(), Vec::new()),
+    };
+    slotted_document(function, &words, extra, slots, &DRESSUP_CLASSES)
+}
+
+/// A document with one feature of `function` that stores each word of `words`
+/// at its byte count after the function name, and whose slots hold `slots`.
+fn slotted_document(
+    function: &str,
+    words: &[(usize, u32)],
+    mut extra: Vec<Object>,
+    slots: &[(usize, Dress)],
+    classes: &[&str],
+) -> Vec<u8> {
     let mut body = part_body(function);
     let end = body.len();
-    let last = slots.iter().map(|(after, _)| *after).max().unwrap_or(0);
-    body.resize(end + last.max(MIN_BLOCK) + 4, 0);
-    let mut extra = Vec::new();
-    if let Some((frame, members)) = profile {
-        body[end + 68..end + 72].copy_from_slice(&(EXTENT_SET + 1).to_le_bytes());
-        extra = profile_group(EXTENT_SET, frame, 1, 200, members);
+    let afters = slots.iter().map(|(after, _)| *after);
+    let last = afters.chain(words.iter().map(|(after, _)| *after)).max();
+    body.resize(end + last.unwrap_or(0).max(MIN_BLOCK) + 4, 0);
+    for (after, word) in words {
+        body[end + after..end + after + 4].copy_from_slice(&word.to_le_bytes());
     }
     for (index, (after, dress)) in slots.iter().enumerate() {
         let id = SLOT_OBJECT + u32::try_from(index).unwrap();
@@ -1376,6 +1417,22 @@ pub(crate) fn dressup_document(
                 }
                 for value in [0.0, *length, 0.0] {
                     bytes.extend_from_slice(&f64::to_le_bytes(value));
+                }
+                Some(Object {
+                    id,
+                    form: 19,
+                    flags: 0,
+                    body: bytes,
+                })
+            }
+            Dress::Edges(edges) => {
+                let mut bytes = Vec::new();
+                for (start, direction, length) in *edges {
+                    bytes.extend(proxy_geometry_prefix());
+                    bytes.push(3);
+                    for value in start.iter().chain(direction).chain(&[0.0, *length]) {
+                        bytes.extend_from_slice(&value.to_le_bytes());
+                    }
                 }
                 Some(Object {
                     id,
@@ -1429,8 +1486,10 @@ pub(crate) fn dressup_document(
             extra.push(object);
         }
     }
-    feature_with_groups(body, extra, &DRESSUP_CLASSES)
+    feature_with_groups(body, extra, classes)
 }
+
+pub(crate) mod pattern_profile;
 
 pub(crate) mod sweep;
 

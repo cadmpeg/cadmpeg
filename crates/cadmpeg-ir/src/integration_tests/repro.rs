@@ -91,7 +91,9 @@ fn repro_native_feature_closure_keeps_numeric_joins_and_type_rows() {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::service();
     let ctx = cadmpeg_core::decode::DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
-    let native = document.native.namespace_mut(crate::codec_id!("synthetic"));
+    let native = document
+        .native
+        .namespace_any_mut(crate::codec_id!("synthetic"));
     for (arena, records) in [
         (
             "scopes",
@@ -136,7 +138,7 @@ fn repro_native_feature_closure_keeps_numeric_joins_and_type_rows() {
     };
     let bundle = cut(&document, &finding, &CutOptions::default()).unwrap();
     assert!(!json::to_string(&bundle).unwrap().contains("PLANTED"));
-    let native = bundle.document.native.namespace("synthetic").unwrap();
+    let native = bundle.document.native.namespace_any("synthetic").unwrap();
     for arena in [
         "scopes",
         "operands",

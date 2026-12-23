@@ -17,7 +17,7 @@ fn a_native_namespace_is_named_by_a_codec_id() {
         json::from_value::<crate::Native>(cadmpeg_core::json!({ key: {"records": []} }))
     };
     let native = read("fcstd").unwrap();
-    assert!(native.namespace("fcstd").is_some());
+    assert!(native.namespace_any("fcstd").is_some());
     for key in ["", "FCStd", "my-codec", "f3d:design"] {
         assert!(read(key).is_err(), "{key:?}");
     }
@@ -188,7 +188,7 @@ fn typed_native_read_errors_identify_the_arena_and_stored_record() {
     let mut document = crate::CadIr::empty();
     document
         .native
-        .namespace_mut(crate::codec_id!("future"))
+        .namespace_any_mut(crate::codec_id!("future"))
         .set_arena(
             &crate::native::test_ctx(),
             "records",
@@ -199,7 +199,7 @@ fn typed_native_read_errors_identify_the_arena_and_stored_record() {
         )
         .unwrap();
     let document: crate::CadIr = json::from_value(json::to_value(document).unwrap()).unwrap();
-    let namespace = document.native.namespace("future").unwrap();
+    let namespace = document.native.namespace_any("future").unwrap();
     // The iterator borrows the stored arena key, so a temporary lookup name
     // does not have to survive the iterator.
     let mut records = namespace.arena_iter_as::<Record>(&String::from("records"));
@@ -270,11 +270,11 @@ fn typed_native_write_errors_identify_input_ordinal_without_replacing_the_arena(
 fn native_loss_counts_carry_a_nonempty_arena_population() {
     let mut native = crate::native::Native::default();
     native
-        .namespace_mut(crate::codec_id!("future"))
+        .namespace_any_mut(crate::codec_id!("future"))
         .arenas_mut()
         .insert(cadmpeg_core::nonblank_literal!("empty"), Vec::new());
     native
-        .namespace_mut(crate::codec_id!("future"))
+        .namespace_any_mut(crate::codec_id!("future"))
         .arenas_mut()
         .insert(
             cadmpeg_core::nonblank_literal!("records"),
@@ -380,7 +380,7 @@ fn deeply_nested_native_values_survive_every_stored_record_reader() {
     let mut document = crate::CadIr::empty();
     document
         .native
-        .namespace_mut(crate::codec_id!("future"))
+        .namespace_any_mut(crate::codec_id!("future"))
         .arenas_mut()
         .insert(
             cadmpeg_core::nonblank_literal!("records"),
@@ -388,7 +388,7 @@ fn deeply_nested_native_values_survive_every_stored_record_reader() {
         );
     let wire = json::to_value(&document).unwrap();
     let admitted = json::from_value::<crate::CadIr>(wire).unwrap();
-    let record = &admitted.native.namespace("future").unwrap().arenas()["records"][0];
+    let record = &admitted.native.namespace_any("future").unwrap().arenas()["records"][0];
     assert_eq!(record.fields().unwrap(), fields);
     assert_eq!(record.field("nested"), Some(nested));
     assert_eq!(record.field("missing"), None);
@@ -609,7 +609,7 @@ fn native_records_use_own_ids_for_counts_diff_and_validation() {
     let mut right = left.clone();
     right
         .native
-        .namespace_mut(crate::codec_id!("f3d"))
+        .namespace_any_mut(crate::codec_id!("f3d"))
         .arenas_mut()
         .insert(
             cadmpeg_core::nonblank_literal!("act_guids"),
@@ -621,7 +621,7 @@ fn native_records_use_own_ids_for_counts_diff_and_validation() {
         );
     right
         .native
-        .namespace_mut(crate::codec_id!("sldprt"))
+        .namespace_any_mut(crate::codec_id!("sldprt"))
         .arenas_mut()
         .insert(
             cadmpeg_core::nonblank_literal!("configurations"),
@@ -660,7 +660,7 @@ fn native_records_use_own_ids_for_counts_diff_and_validation() {
 
     right
         .native
-        .namespace_mut(crate::codec_id!("sldprt"))
+        .namespace_any_mut(crate::codec_id!("sldprt"))
         .arenas_mut()
         .get_mut("configurations")
         .unwrap()[0] = NativeRecord::new(

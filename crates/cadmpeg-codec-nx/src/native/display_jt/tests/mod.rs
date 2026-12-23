@@ -1891,7 +1891,7 @@ fn display_jt_lane_above_the_arithmetic_work_bound_reports_its_loss() {
         .decode(&mut std::io::Cursor::new(file), &DecodeOptions::default())
         .expect("a bounded JT lane is not a decode error");
 
-    let namespace = result.ir().native.namespace("nx").expect("NX records");
+    let namespace = result.ir().native.namespace_any("nx").expect("NX records");
     assert!(!namespace.arenas()["display_jt_shape_lod_elements"].is_empty());
     assert!(namespace
         .arenas()
