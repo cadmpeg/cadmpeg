@@ -428,3 +428,35 @@ fn a_reference_site_does_not_move_a_class_the_feature_stream_holds_at_its_index(
     held.push((13, opening));
     assert_eq!(end_with_features(&stream, &features_with(&held)), 15);
 }
+
+#[test]
+fn archive_walker_two_byte_filter_and_shared_scan_matches_reference() {
+    let opening_a = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
+    let opening_b = [0x11, 0x99, 0x33, 0x44, 0x55, 0x66];
+    let mut stream = named_part();
+    stream.extend(declaration("moAlpha_c"));
+    stream.extend_from_slice(&opening_a);
+    stream.extend(declaration("moBeta_c"));
+    stream.extend_from_slice(&opening_b);
+    // Distractor sharing only the first byte of both openings.
+    stream.extend_from_slice(&[0x11, 0x00, 0x33, 0x44, 0x55, 0x66]);
+    for _ in 0..3 {
+        stream.extend_from_slice(&tag(12));
+        stream.extend_from_slice(&opening_a);
+    }
+    let features = features_with(&[(7, opening_a), (9, opening_b)]);
+    let scan = super::SharedArchiveScan::build(&stream, &features).unwrap();
+    assert_eq!(scan.openings.get(&opening_a[..]).map(Vec::len), Some(4));
+    assert_eq!(scan.openings.get(&opening_b[..]).map(Vec::len), Some(1));
+    assert_eq!(
+        scan.feature_openings.get(&opening_a[..]).map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(
+        scan.feature_openings.get(&opening_b[..]).map(Vec::len),
+        Some(1)
+    );
+    let ctx = test_context();
+    let result = super::walked(&stream, Some(15), &features, &ctx).unwrap();
+    assert_eq!(result.next, 11);
+}

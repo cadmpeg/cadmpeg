@@ -165,8 +165,10 @@ pub(crate) enum F3dLossCode {
     /// Planar sketch-curve tails with two opaque bytes read the byte before
     /// the u32 lane as the tail marker.
     SketchCurveTailMarkerAssumed,
-    /// Planar sketch-curve tails with two opaque bytes read a u32 lane of `1`
-    /// as construction geometry.
+    /// Planar sketch-curve tails with a first pad byte of `1` read their
+    /// construction state from that byte after three opaque bytes, u32 `0`,
+    /// and flag byte `1`, or from the u32 lane after two opaque bytes and
+    /// lane `1` or third pad byte `1`.
     SketchCurveTailConstructionAssumed,
     /// Planar sketch-line tails after two inline-typed point references, other
     /// than the spline control-frame tail, are read with the pad and fields of
@@ -258,6 +260,15 @@ pub(crate) enum F3dLossCode {
     /// Component definitions stored as revised records that each bind a context
     /// UUID; the earliest record defines the component.
     ComponentDefinitionRevised,
+    /// Component definition records that do not have the specified form up to the
+    /// end of their property groups.
+    ComponentPropertiesUnread,
+    /// Stored component properties of a named property set, or of a name other
+    /// than the built-in ones.
+    ComponentPropertyUnassigned,
+    /// Stored part numbers or descriptions of components that no product
+    /// definition states.
+    ComponentPropertiesUnplaced,
     /// Registered component entities with no context-UUID binding in this
     /// document; their naming spaces are dropped.
     ComponentNamingSpaceUnbound,
@@ -698,6 +709,10 @@ pub(crate) enum F3dLossCode {
     DesignSketchDimensionUnbound,
     /// The design omits model parameters whose owner is unresolved.
     ParameterOwnerUnresolvedOmitted,
+    /// Model parameters of a joint origin with no timeline position are assumed to
+    /// be parameters of the one joint whose decoded operands name the joint
+    /// origin.
+    ParameterJointOriginOwnerAssumed,
     /// The design omits parameters with a blank name.
     ParameterNameBlank,
     /// Configuration rows of a document without a design scope of its own; the design states none of them.
@@ -710,6 +725,8 @@ pub(crate) enum F3dLossCode {
     ConfigurationScopeWithoutActiveRow,
     /// Configuration properties the design does not state.
     ConfigurationPropertyUnprojected,
+    /// Configuration rows with an empty part-number cell, whose part number is read as the row name.
+    ConfigurationPartNumberNameAssumed,
     /// The rollback marker of a timeline is not read, or a built item follows a rolled-back item; the marker is stated at its most likely position.
     HistoryRollbackUnread,
     /// An unread timeline item precedes the first rolled-back item; the rollback marker can stand before it.
@@ -908,6 +925,10 @@ pub(crate) enum F3dLossCode {
     /// An Extrude reads the offset of a target along the outward normal of the target face.
     FeatureExtrudeTargetOffsetAssumed,
     FeatureExtrudeZeroSideTaperIgnored,
+    /// The taper of an Intersect, of a Cut with a wall thickness, or of a Cut
+    /// whose profile is not known to have no hole, is read as the taper of an
+    /// Extrude that adds material.
+    FeatureExtrudeToolTaperAssumed,
     /// An Extrude face profile's inferred face set lists unresolved members in face-slot order.
     FeatureExtrudeProfileFaceOrderAssumed,
     /// An Extrude face profile's end-cap search stopped at a local cap.
@@ -1673,6 +1694,9 @@ impl F3dLossCode {
             Self::ComponentInsertOrderUnknown => "assembly.component-insert-order-unknown",
             Self::ComponentInsertContainerAssumed => "assembly.component-insert-container-assumed",
             Self::ComponentDefinitionRevised => "assembly.component-definition-revised",
+            Self::ComponentPropertiesUnread => "assembly.component-properties-unread",
+            Self::ComponentPropertyUnassigned => "assembly.component-property-unassigned",
+            Self::ComponentPropertiesUnplaced => "assembly.component-properties-unplaced",
             Self::ComponentNamingSpaceUnbound => "assembly.component-naming-space-unbound",
             Self::ComponentReferenceContextAssumed => {
                 "assembly.component-reference-context-assumed"
@@ -1951,6 +1975,7 @@ impl F3dLossCode {
             Self::DesignScopeBodyUnspanned => "design.scope-body-unspanned",
             Self::DesignSketchDimensionUnbound => "design.sketch-dimension-unbound",
             Self::ParameterOwnerUnresolvedOmitted => "parameter.owner-unresolved-omitted",
+            Self::ParameterJointOriginOwnerAssumed => "parameter.joint-origin-owner-assumed",
             Self::ParameterNameBlank => "parameter.name-blank",
             Self::ConfigurationReferencedDesignUnscoped => {
                 "configuration.referenced-design-unscoped"
@@ -1961,6 +1986,7 @@ impl F3dLossCode {
             }
             Self::ConfigurationScopeWithoutActiveRow => "configuration.scope-without-active-row",
             Self::ConfigurationPropertyUnprojected => "configuration.property-unprojected",
+            Self::ConfigurationPartNumberNameAssumed => "configuration.part-number-name-assumed",
             Self::HistoryRollbackUnread => "history.rollback-unread",
             Self::HistoryRollbackBoundUnread => "history.rollback-bound-unread",
             Self::HistoryTimelineGroupUnread => "history.timeline-group-unread",
@@ -2084,6 +2110,7 @@ impl F3dLossCode {
             }
             Self::FeatureExtrudeTargetOffsetAssumed => "feature.extrude-target-offset-assumed",
             Self::FeatureExtrudeZeroSideTaperIgnored => "feature.extrude-zero-side-taper-ignored",
+            Self::FeatureExtrudeToolTaperAssumed => "feature.extrude-tool-taper-assumed",
             Self::FeatureExtrudeProfileFaceOrderAssumed => {
                 "feature.extrude-profile-face-order-assumed"
             }
@@ -2736,6 +2763,9 @@ impl F3dLossCode {
             | Self::LocalOccurrenceTypeUnregistered
             | Self::RootInstanceDefinitionUnbound
             | Self::ComponentDefinitionRevised
+            | Self::ComponentPropertiesUnread
+            | Self::ComponentPropertyUnassigned
+            | Self::ComponentPropertiesUnplaced
             | Self::ComponentNamingSpaceUnbound
             | Self::ComponentReferenceContextAssumed
             | Self::AssemblyAlignmentPartial
@@ -2892,12 +2922,14 @@ impl F3dLossCode {
             | Self::ParameterReferencedDesignUnscoped
             | Self::ParameterOwnerOutsideTimeline
             | Self::ParameterOwnerUnresolvedOmitted
+            | Self::ParameterJointOriginOwnerAssumed
             | Self::ParameterNameBlank
             | Self::ConfigurationReferencedDesignUnscoped
             | Self::ConfigurationOverrideUnstated
             | Self::ConfigurationOverrideValueUnprojected
             | Self::ConfigurationScopeWithoutActiveRow
             | Self::ConfigurationPropertyUnprojected
+            | Self::ConfigurationPartNumberNameAssumed
             | Self::HistoryRollbackUnread
             | Self::HistoryRollbackBoundUnread
             | Self::HistoryTimelineGroupUnread
@@ -2977,6 +3009,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
             | Self::FeatureExtrudeTargetOffsetAssumed
             | Self::FeatureExtrudeZeroSideTaperIgnored
+            | Self::FeatureExtrudeToolTaperAssumed
             | Self::FeatureExtrudeProfileFaceOrderAssumed
             | Self::FeatureExtrudeProfileFaceSearchCapped
             | Self::FeatureExtrudeProfileCapFacesInferred
@@ -3555,12 +3588,14 @@ impl F3dLossCode {
             | Self::ParameterReferencedDesignUnscoped
             | Self::ParameterOwnerOutsideTimeline
             | Self::ParameterOwnerUnresolvedOmitted
+            | Self::ParameterJointOriginOwnerAssumed
             | Self::ParameterNameBlank
             | Self::ConfigurationReferencedDesignUnscoped
             | Self::ConfigurationOverrideUnstated
             | Self::ConfigurationOverrideValueUnprojected
             | Self::ConfigurationScopeWithoutActiveRow
             | Self::ConfigurationPropertyUnprojected
+            | Self::ConfigurationPartNumberNameAssumed
             | Self::HistoryRollbackUnread
             | Self::HistoryRollbackBoundUnread
             | Self::HistoryTimelineGroupUnread
@@ -3635,6 +3670,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
             | Self::FeatureExtrudeTargetOffsetAssumed
             | Self::FeatureExtrudeZeroSideTaperIgnored
+            | Self::FeatureExtrudeToolTaperAssumed
             | Self::FeatureExtrudeProfileFaceOrderAssumed
             | Self::FeatureExtrudeProfileFaceSearchCapped
             | Self::FeatureExtrudeProfileCapFacesInferred
@@ -3872,6 +3908,9 @@ impl F3dLossCode {
             | Self::LocalOccurrenceEnvelopeSuperseded
             | Self::RootInstanceDefinitionUnbound
             | Self::ComponentDefinitionRevised
+            | Self::ComponentPropertiesUnread
+            | Self::ComponentPropertyUnassigned
+            | Self::ComponentPropertiesUnplaced
             | Self::ComponentNamingSpaceUnbound
             | Self::ComponentReferenceContextAssumed
             | Self::AssemblyMemberJointPlacementBound => {
@@ -4181,6 +4220,9 @@ mod tests {
                 "assembly.component-insert-container-assumed",
                 "assembly.legacy-insert-frame-assumed",
                 "assembly.component-definition-revised",
+                "assembly.component-properties-unread",
+                "assembly.component-property-unassigned",
+                "assembly.component-properties-unplaced",
                 "assembly.component-naming-space-unbound",
                 "assembly.component-reference-context-assumed",
                 "assembly.root-instance-definition-unbound",
@@ -4380,12 +4422,14 @@ mod tests {
                 "design.scope-body-unspanned",
                 "design.sketch-dimension-unbound",
                 "parameter.owner-unresolved-omitted",
+                "parameter.joint-origin-owner-assumed",
                 "parameter.name-blank",
                 "configuration.referenced-design-unscoped",
                 "configuration.override-unstated",
                 "configuration.override-value-unprojected",
                 "configuration.scope-without-active-row",
                 "configuration.property-unprojected",
+                "configuration.part-number-name-assumed",
                 "history.rollback-unread",
                 "history.rollback-bound-unread",
                 "history.timeline-group-unread",
@@ -4468,6 +4512,7 @@ mod tests {
                 "feature.extrude-start-offset-direction-assumed",
                 "feature.extrude-target-offset-assumed",
                 "feature.extrude-zero-side-taper-ignored",
+                "feature.extrude-tool-taper-assumed",
                 "feature.extrude-profile-face-order-assumed",
                 "feature.extrude-profile-face-search-capped",
                 "feature.extrude-profile-cap-faces-inferred",

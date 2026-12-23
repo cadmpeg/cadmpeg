@@ -725,6 +725,22 @@ pub(super) fn validate_dependencies(
             }
             continue;
         }
+        if matches!(value(source, "splitType"), Some("PART" | "FACE"))
+            && matches!(key, "tool" | "faceTools")
+        {
+            if let Some(native) = datum_plane(source, key)? {
+                if matches!(native.as_str(), "Top" | "Front" | "Right") {
+                    continue;
+                }
+                history.plane(&native)?;
+                reference(&native)?;
+                dependencies
+                    .entry(key.to_owned())
+                    .or_default()
+                    .insert(native.clone(), native);
+                continue;
+            }
+        }
         let consumed = match operation {
             Operation::OffsetPlane => key == "entities",
             Operation::Sketch => key == "sketchPlane",
