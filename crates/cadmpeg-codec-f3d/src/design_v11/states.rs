@@ -1014,7 +1014,8 @@ fn contested_binding(histories: &[History<'_>], contested: usize, state: i64) ->
 
 /// Binds to one of `histories`, whose heads are `heads`, the state of each
 /// item of `entries` that its scope tail does not place, walking latest
-/// first from each head. An item with no scope tail that is the one such
+/// first from the last state of each history that stores an identity.
+/// An item with no scope tail that is the one such
 /// item between two items of a history whose stored states do not meet, or
 /// between the last item of a history and a head above its state, takes
 /// that gap. An item whose state id several histories store takes a unique
@@ -1031,7 +1032,21 @@ fn resolve(
     heads: &[Option<i64>],
     histories: &[History<'_>],
 ) -> Vec<(usize, String)> {
-    let mut at = heads.to_vec();
+    // An item stores the identity of the state that it commits, so a head
+    // without one is the state of no item.
+    let mut at = histories
+        .iter()
+        .zip(heads)
+        .map(|(history, head)| {
+            history
+                .states
+                .keys()
+                .rev()
+                .find(|state| **state != stored_states::UNNUMBERED_HEAD)
+                .copied()
+                .or(*head)
+        })
+        .collect::<Vec<_>>();
     let mut tailless = vec![Vec::<usize>::new(); heads.len()];
     let mut later = vec![None::<usize>; heads.len()];
     let mut stopped = BTreeSet::new();
@@ -1871,7 +1886,7 @@ fn tails_assumed(
         let later = history
             .states
             .range((std::ops::Bound::Excluded(state), std::ops::Bound::Unbounded))
-            .map(|(later, _)| later.to_string())
+            .map(|(later, _)| stored_states::stored_id(*later).to_string())
             .collect::<Vec<_>>();
         if later.is_empty() {
             continue;
@@ -2279,7 +2294,8 @@ struct History<'s> {
     name: &'s str,
     /// The prefix of the record ids of the blob.
     space: String,
-    /// The native id of each stored state, by state id.
+    /// The native id of each stored state, by state id. The head has the
+    /// highest key.
     states: BTreeMap<i64, String>,
 }
 
@@ -2864,7 +2880,7 @@ impl<'r> Reader<'r, '_> {
                 if Some(read.head) != heads[index] {
                     return Err(format!(
                         "its walk starts at state {}, which is not its latest state",
-                        read.head
+                        stored_states::stored_id(read.head)
                     ));
                 }
                 if stepper.head_differs() {
@@ -3343,9 +3359,10 @@ impl<'r> Reader<'r, '_> {
                         )))
                     }
                 };
-                let name = target
-                    .as_ref()
-                    .map_or_else(|| "empty".to_owned(), |target| target.state.to_string());
+                let name = target.as_ref().map_or_else(
+                    || "empty".to_owned(),
+                    |target| stored_states::stored_id(target.state).to_string(),
+                );
                 let next = match steps.pop_front() {
                     Some(Change::Stepped(mut change, next)) => {
                         merge(&mut delta, &mut change);
@@ -4322,11 +4339,7 @@ impl<'a> HistoryBreps<'a> {
                 let stream = crate::history::history_stream(&history.id)?;
                 Some((
                     crate::ids::decode_identity_key_component(stream)?,
-                    history
-                        .states()
-                        .iter()
-                        .map(|state| (state.state_id, state.id.clone()))
-                        .collect(),
+                    stored_states::ordered_states(history),
                 ))
             })
             .collect();

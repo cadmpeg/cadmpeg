@@ -155,6 +155,30 @@ pub(crate) struct Blob<'a> {
     pub(crate) history_boundary: usize,
 }
 
+/// The identity that the reads of this module give to a history head whose
+/// header stores the identity `0`. The states before that head store higher
+/// identities, and this one orders the head after them.
+pub(crate) const UNNUMBERED_HEAD: i64 = i64::MAX;
+
+/// The identity by which the reads order a state whose header stores
+/// `state_id` and links the node indices `previous_ref` and `next_ref`.
+fn ordered_id(state_id: i64, previous_ref: Option<i64>, next_ref: Option<i64>) -> i64 {
+    if state_id == 0 && previous_ref.is_none() && next_ref.is_some() {
+        UNNUMBERED_HEAD
+    } else {
+        state_id
+    }
+}
+
+/// The identity that the header of the state `ordered` stores.
+pub(crate) fn stored_id(ordered: i64) -> i64 {
+    if ordered == UNNUMBERED_HEAD {
+        0
+    } else {
+        ordered
+    }
+}
+
 /// One state of a history, with the consumed bodies it keeps.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Want {
@@ -600,10 +624,13 @@ impl StateReader {
             )?
             .ok_or_else(|| "the history or its record archive does not decode".to_owned()))
         })?;
-        let (states, cached) = match unbound {
+        let (mut states, cached) = match unbound {
             Ok(unbound) => unbound,
             Err(reason) => return Ok(Err(reason)),
         };
+        for state in &mut states {
+            state.state_id = ordered_id(state.state_id, state.previous_ref, state.next_ref);
+        }
         let crate::history_records::CachedRecordArchive {
             archive,
             active_count,
@@ -780,7 +807,7 @@ impl StateReader {
                     continue;
                 }
                 if let Some((slot, by)) = ambiguous.first() {
-                    let reason = format!("slot {slot} is updated twice by state {by}");
+                    let reason = format!("slot {slot} is updated twice by state {}", stored_id(by));
                     stopped = Some(format!("a later state is not read ({reason})"));
                     sink.state(want, Err(reason));
                     continue;
@@ -1008,7 +1035,8 @@ impl StateReader {
                         continue;
                     }
                     if let Some((slot, by)) = ambiguous.first() {
-                        let reason = format!("slot {slot} is updated twice by state {by}");
+                        let reason =
+                            format!("slot {slot} is updated twice by state {}", stored_id(by));
                         stopped = Some(format!("a later state is not read ({reason})"));
                         sink.state(want, Err(reason));
                         continue;
@@ -1417,7 +1445,8 @@ impl StateReader {
                         continue;
                     }
                     if let Some((slot, by)) = ambiguous.first() {
-                        let reason = format!("slot {slot} is updated twice by state {by}");
+                        let reason =
+                            format!("slot {slot} is updated twice by state {}", stored_id(by));
                         stopped = Some(format!("a later state is not read ({reason})"));
                         post_stop.push(PostStop {
                             want: want.clone(),
@@ -1651,7 +1680,8 @@ impl StateReader {
                         continue;
                     }
                     if let Some((slot, by)) = ambiguous.first() {
-                        let reason = format!("slot {slot} is updated twice by state {by}");
+                        let reason =
+                            format!("slot {slot} is updated twice by state {}", stored_id(by));
                         commit_stopped = Some(format!("a later state is not read ({reason})"));
                         sink.state(want, Err(reason));
                         continue;
@@ -2297,16 +2327,28 @@ impl StateDecoder<'_> {
 }
 
 /// The state id of each `delta_state` of the history of `blob` and the
-/// native id of its record, read from the state headers.
+/// native id of its record, read from the state headers. The key of a head
+/// that stores the identity `0` is [`UNNUMBERED_HEAD`].
 pub(crate) fn state_ids(blob: &Blob<'_>) -> Option<BTreeMap<i64, String>> {
     let history = super::decode_header_index_from(blob.bytes, blob.stream, blob.width, 0)?;
-    Some(
-        history
-            .states()
-            .iter()
-            .map(|state| (state.state_id, state.id.clone()))
-            .collect(),
-    )
+    Some(ordered_states(&history))
+}
+
+/// The native id of the record of each state of `history`, keyed as by
+/// [`state_ids`].
+pub(crate) fn ordered_states(
+    history: &crate::history_records::AsmHistory,
+) -> BTreeMap<i64, String> {
+    history
+        .states()
+        .iter()
+        .map(|state| {
+            (
+                ordered_id(state.state_id, state.previous_ref, state.next_ref),
+                state.id.clone(),
+            )
+        })
+        .collect()
 }
 
 /// The slots whose revision a state of a walk does not fix: each slot that
