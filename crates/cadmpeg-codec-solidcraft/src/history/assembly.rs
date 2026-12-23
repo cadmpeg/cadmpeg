@@ -196,7 +196,7 @@ fn connector(snap: &Snap, path: OccurrencePath) -> Option<JointConnector> {
     let placed = Transform::affine(
         [0, 1, 2].map(|row| [snap.x[row], y[row], snap.z[row], snap.origin[row]]),
     )?;
-    let input: ConstructionInput = make::coincident(reference);
+    let input: ConstructionInput = ConstructionInput::coincident(reference);
     Some(JointConnector::Frame(Construction {
         inputs: vec![input],
         after: vec![PostStep::Fixed(placed)],

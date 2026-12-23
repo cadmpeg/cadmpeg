@@ -1744,7 +1744,8 @@ pub fn nurbs_pcurve_parameter_domain(
     crate::topology::IncreasingParameterInterval::new([lower, upper])
 }
 
-const NURBS_SEARCH_MAX_INTERVALS: usize = 512;
+/// The most knot intervals that one curve or surface parameter search visits.
+pub const NURBS_SEARCH_MAX_INTERVALS: usize = 512;
 const MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS: usize = 12;
 
 #[derive(Clone, Copy)]
@@ -2035,7 +2036,9 @@ fn validated_nurbs_curve_weights(curve: &NurbsCurve) -> Option<ValidatedNurbsWei
     Some(ValidatedNurbsWeights::Rational(weights))
 }
 
-fn nurbs_curve_speed_bound_about(curve: &NurbsCurve, origin: Point3) -> Option<FiniteReal> {
+/// Speed bound of a structurally valid rational NURBS curve, with the control
+/// points taken relative to `origin`.
+pub fn nurbs_curve_speed_bound_about(curve: &NurbsCurve, origin: Point3) -> Option<FiniteReal> {
     speed_bound_by(
         curve.degree(),
         curve.knots(),
@@ -2051,7 +2054,9 @@ fn nurbs_curve_speed_bound_about(curve: &NurbsCurve, origin: Point3) -> Option<F
     )
 }
 
-fn interval_distance_to_parameter(interval: [FiniteReal; 2], parameter: FiniteReal) -> f64 {
+/// The distance from `parameter` to `interval`; zero inside it.
+#[must_use]
+pub fn interval_distance_to_parameter(interval: [FiniteReal; 2], parameter: FiniteReal) -> f64 {
     let [lower, upper] = interval.map(FiniteReal::get);
     let parameter = parameter.get();
     if parameter < lower {
@@ -2093,7 +2098,12 @@ impl Ord for SearchInterval {
 }
 
 /// Retain only the nearest knot intervals that the bounded search can visit.
-fn bounded_nearest_intervals(boundaries: &[FiniteReal], seed: FiniteReal) -> Vec<[FiniteReal; 2]> {
+/// The nearest interval is last.
+#[must_use]
+pub fn bounded_nearest_intervals(
+    boundaries: &[FiniteReal],
+    seed: FiniteReal,
+) -> Vec<[FiniteReal; 2]> {
     let mut nearest = BinaryHeap::new();
     for pair in boundaries.windows(2) {
         if pair[0] >= pair[1] {
@@ -2147,15 +2157,23 @@ fn bounded_tail_intervals(boundaries: &[f64]) -> PcurveIntervals {
     }
 }
 
+/// What [`nearest_boundary_witness`] finds.
 #[derive(Debug, PartialEq)]
-enum BoundaryWitness {
+pub enum BoundaryWitness {
+    /// The distance of a boundary is not evaluable.
     Invalid,
+    /// No boundary lies within the tolerance.
     NoMatch,
+    /// The admissible boundary nearest the seed.
     Found(FiniteReal),
 }
 
 /// Find the nearest admissible distinct boundary without cloning and sorting knots.
-fn nearest_boundary_witness<F>(
+///
+/// # Errors
+///
+/// Returns the refusal of `distance`.
+pub fn nearest_boundary_witness<F>(
     boundaries: &[FiniteReal],
     seed: FiniteReal,
     tolerance: f64,

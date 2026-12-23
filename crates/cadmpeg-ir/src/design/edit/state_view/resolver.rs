@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
 
-use super::super::states::{apply_map, reach_counted, record_ref_id, topology_arenas, State};
+use super::super::states::{apply_map, reach_counted, record_ref_id, State};
 use super::super::EditError;
 use super::{ResolvedState, StateResolutionError};
 use crate::design::evaluation::{StateBase, StateDelta};
@@ -20,6 +20,7 @@ use crate::document::Topology;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::index::identities::FastBuildHasher;
 use crate::schema::ArenaRecord;
+use crate::topology_arenas;
 use crate::transform::Transform;
 use crate::CadIr;
 

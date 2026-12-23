@@ -244,6 +244,17 @@ fn plain_cross_component(a: f64, b: f64, c: f64, d: f64) -> Option<f64> {
     }
 }
 
+impl std::ops::Add<Vector3> for Point3 {
+    type Output = Point3;
+
+    /// The point translated by `offset`. The product in `point +
+    /// vector.scale(s)` is rounded before the sum, unlike
+    /// [`Point3::translated`].
+    fn add(self, offset: Vector3) -> Point3 {
+        Point3::new(self.x + offset.x, self.y + offset.y, self.z + offset.z)
+    }
+}
+
 impl std::ops::Add for Vector3 {
     type Output = Vector3;
 

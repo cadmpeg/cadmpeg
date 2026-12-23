@@ -3,10 +3,7 @@
 //! selections, and native options.
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::construction::{
-    kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference, InputRole,
-    PlaneValue, Relation, Subject,
-};
+use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{
     ContainerId, FeatureId, ParameterId, SketchConstraintId, SketchEntityId, SketchId,
@@ -165,21 +162,6 @@ pub(super) fn plane(value: &Frame) -> Option<Construction<kinds::Plane>> {
         resolved: Some(plane_value(value)?),
         ..Construction::default()
     })
-}
-
-/// A construction input that coincides with the picks of `reference`.
-pub(super) fn coincident(
-    reference: Selection<cadmpeg_ir::design::selection::Ordered>,
-) -> ConstructionInput {
-    ConstructionInput {
-        role: Some(InputRole {
-            subject: Subject::Whole,
-            relation: Relation::Coincident,
-        }),
-        reference: Some(InputReference::Picks(reference)),
-        value: None,
-        reversed: None,
-    }
 }
 
 pub(super) fn picked(target: PickTarget) -> Picked {

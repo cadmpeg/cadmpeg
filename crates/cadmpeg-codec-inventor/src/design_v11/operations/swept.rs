@@ -4,8 +4,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::construction::{
-    kinds, AxisValue, Construction, ConstructionInput, InputReference, InputRole, PlaneValue,
-    Relation, Subject,
+    kinds, AxisValue, Construction, ConstructionInput, PlaneValue,
 };
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput, Targets};
@@ -46,28 +45,14 @@ pub(super) fn axis(
     })
 }
 
-pub(super) fn reference(
-    reference: cadmpeg_ir::design::selection::OrderedSelection,
-) -> ConstructionInput {
-    ConstructionInput {
-        role: Some(InputRole {
-            subject: Subject::Whole,
-            relation: Relation::Coincident,
-        }),
-        reference: Some(InputReference::Picks(reference)),
-        value: None,
-        reversed: None,
-    }
-}
-
 pub(super) fn datum_plane(id: &FeatureId) -> Projected<Construction<kinds::Plane>> {
     Ok(Construction {
-        inputs: vec![reference(selections::selection(vec![selections::picked(
-            cadmpeg_ir::design::selection::PickTarget::Datum {
+        inputs: vec![ConstructionInput::coincident(selections::selection(vec![
+            selections::picked(cadmpeg_ir::design::selection::PickTarget::Datum {
                 feature: id.clone(),
                 part: None,
-            },
-        )])?)],
+            }),
+        ])?)],
         after: Vec::new(),
         solution: None,
         mode: None,
@@ -82,9 +67,9 @@ pub(super) fn plane(
     source: Option<PlaneSource>,
 ) -> Projected<Construction<kinds::Plane>> {
     Ok(Construction {
-        inputs: vec![reference(selections::selection(vec![selections::named(
-            native, None,
-        )?])?)],
+        inputs: vec![ConstructionInput::coincident(selections::selection(vec![
+            selections::named(native, None)?,
+        ])?)],
         mode: source.map(|source| {
             source_mode(match source {
                 PlaneSource::WorkPlane => {

@@ -31,7 +31,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
-use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
+use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionInput, FrameValue};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
@@ -410,7 +410,7 @@ impl Walk<'_, '_> {
             None => {
                 let source = record.get("plane").unwrap_or(&Value::Null).to_string();
                 placed.inputs = make::unread(source)
-                    .map(make::coincident)
+                    .map(ConstructionInput::coincident)
                     .into_iter()
                     .collect();
             }
@@ -425,7 +425,7 @@ impl Walk<'_, '_> {
                     },
                 )
             }) {
-                placed.inputs = vec![make::coincident(selection)];
+                placed.inputs = vec![ConstructionInput::coincident(selection)];
             }
         }
         let points = sketch::points(body);

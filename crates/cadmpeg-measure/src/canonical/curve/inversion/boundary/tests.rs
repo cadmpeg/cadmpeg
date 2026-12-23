@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::BoundaryIndex;
-use crate::canonical::curve::inversion::{
-    nearest_boundary_witness, BoundaryWitness, MAX_CACHED_CURVE_POINTS,
-};
+use crate::canonical::curve::inversion::MAX_CACHED_CURVE_POINTS;
 use cadmpeg_core::decode::ResourceLimit;
+use cadmpeg_ir::eval::{nearest_boundary_witness, BoundaryWitness};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint3;

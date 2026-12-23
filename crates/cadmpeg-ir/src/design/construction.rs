@@ -244,6 +244,22 @@ pub struct ConstructionInput {
     pub reversed: Option<bool>,
 }
 
+impl ConstructionInput {
+    /// The picks that the whole subject is coincident with.
+    #[must_use]
+    pub fn coincident(reference: OrderedSelection) -> Self {
+        Self {
+            role: Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Coincident,
+            }),
+            reference: Some(InputReference::Picks(reference)),
+            value: None,
+            reversed: None,
+        }
+    }
+}
+
 /// The reference of a construction input.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

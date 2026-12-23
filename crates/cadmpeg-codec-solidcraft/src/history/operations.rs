@@ -305,10 +305,12 @@ impl Inputs<'_> {
             "construction" => {
                 let feature = reference.get("feature")?.as_u64()?;
                 self.planes.contains_key(&feature).then_some(())?;
-                Some(make::coincident(make::named(vec![PickTarget::Datum {
-                    feature: make::feature_id(&feature.to_string()),
-                    part: None,
-                }])?))
+                Some(ConstructionInput::coincident(make::named(vec![
+                    PickTarget::Datum {
+                        feature: make::feature_id(&feature.to_string()),
+                        part: None,
+                    },
+                ])?))
             }
             "flipped" => {
                 if reference.get("about_y").and_then(Value::as_bool) == Some(true) {
@@ -1158,7 +1160,7 @@ fn origin_input(name: &str) -> Option<ConstructionInput> {
         "YZ" => PrincipalEntity::YzPlane,
         _ => return None,
     };
-    Some(make::coincident(make::named(vec![
+    Some(ConstructionInput::coincident(make::named(vec![
         PickTarget::Principal {
             entity,
             container: None,

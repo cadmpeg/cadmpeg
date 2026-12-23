@@ -290,13 +290,10 @@ fn feature_operation(
 const PLACEHOLDER_CLASS: &str = "feature";
 
 fn native(class: &str) -> Result<FeatureOperation, CodecError> {
-    Ok(FeatureOperation::Native {
-        kind: CodecName::new(&cadmpeg_ir::codec_id!("catia"), class)
+    Ok(FeatureOperation::native(
+        CodecName::new(&cadmpeg_ir::codec_id!("catia"), class)
             .ok_or_else(|| CodecError::malformed("CATIA compact class name is blank"))?,
-        marker: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })
+    ))
 }
 
 const fn unread<O: MemberOrder>(place: Place<'_>) -> Selection<O> {

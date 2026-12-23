@@ -618,7 +618,7 @@ impl<'a> Nodes<'a> {
                 let distance = self.0[index].side((origin, normal), distance, &mut report);
                 self.set_distance(index, distance);
                 let along = distance.get() / normal.norm();
-                frames.insert(index, (moved(origin, normal, along), normal, u_axis));
+                frames.insert(index, (origin + normal.scale(along), normal, u_axis));
                 changed = true;
             }
             let bindings = (0..self.0.len())
@@ -790,7 +790,7 @@ impl<'a> Nodes<'a> {
                 };
                 if let Some((origin, normal, u_axis)) = frame {
                     frames[index] = Some((
-                        moved(origin, normal, distance.get() / normal.norm()),
+                        origin + normal.scale(distance.get() / normal.norm()),
                         normal,
                         u_axis,
                     ));
@@ -803,15 +803,6 @@ impl<'a> Nodes<'a> {
         }
         frames
     }
-}
-
-/// `origin` moved along `direction` by `distance` times its length.
-fn moved(origin: Point3, direction: Vector3, distance: f64) -> Point3 {
-    Point3::new(
-        origin.x + direction.x * distance,
-        origin.y + direction.y * distance,
-        origin.z + direction.z * distance,
-    )
 }
 
 /// The plane that the chain of zero-distance offsets `aliases` makes of the
