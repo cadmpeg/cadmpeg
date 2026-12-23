@@ -708,6 +708,18 @@ the feature as incomplete. A list that does not fit in the feature block adds
 `sketch.unread`; a profile that is not a stated sketch adds
 `feature.extent-unread`.
 
+A trace identifier can name a topology proxy in place of a profile. A proxy
+that holds the counted ASCII name `JMGetSmoothEdgeSeq` selects a sequence of
+edges of the curve that a construction object made. The `u32` identifier at 6
+bytes after that name, which includes its zero byte, names that construction
+object. The geometry records of the proxy (§7.6) hold the edges. When the
+object is an earlier intersection curve (§12.1), the decoder reads the trace as
+these edges in the result of that curve and charges
+`feature.sweep-curve-path-assumed`. A record that does not read charges
+`feature.selection-unread` and marks the feature as incomplete. A proxy that
+does not name such a curve, or that holds no readable edge, leaves the sweep
+unresolved and charges `feature.extent-unread`.
+
 The sweep scale pair consists of two `Double Value Object` references.
 Relative to the end of the section list, the start reference is at byte 600
 and the end reference is at byte 628. Each value is a dimensionless scale.
@@ -2275,6 +2287,48 @@ dimension in metres as the offset distance along the surface normals and
 the operation as a copy offset. This reading charges
 `feature.construction-offset-assumed`: the output closure remains unresolved,
 and so does face membership when the face selection is incomplete.
+
+A construction object with the counted ASCII function name
+`JMExtrudedSurfaceAssocFunc` stores an extruded surface. These slots hold
+object identifiers of the surface:
+
+| Offset after name | Field |
+| ---: | --- |
+| 72 | surface profile (§5.3) |
+| 100 | surface extent kind `Double Value Object` |
+| 128 | surface side `Double Value Object` |
+| 156 | surface depth dimension |
+
+The decoder reads extent kind `13` only. Side `1`, `2` and `3` have the
+meaning of the extent side of a protrusion (§6.2), and side `3` states the
+total depth of both sides. The depth slot names a `CLSID_JDim` or a
+`Double Value Object`, and the depth is in metres. The depth slot is not the
+depth slot of a protrusion (§6.1). The decoder reads the operation as an
+extrusion of the profile into a sheet body of its own and charges
+`feature.construction-extrude-assumed`. An unread operand leaves the operation
+unresolved, marks the feature members unstated and charges
+`feature.construction-extrude-unread`.
+
+A construction object with the counted ASCII function name
+`JMIntersectionCurveAssocFunc` stores the curve where the faces of two
+features meet. These slots hold object identifiers of topology proxies:
+
+| Offset after name | Field |
+| ---: | --- |
+| 68 | first face set proxy |
+| 96 | second face set proxy |
+
+Each proxy holds the counted ASCII name `JMGetAllFacesOfFeature`. The `u32`
+identifier at 22 bytes after that name, which includes its zero byte, names the
+feature whose faces the proxy selects. The decoder reads the operation as the
+intersection of the results of the two features and charges
+`feature.construction-intersection-assumed`. The two features are different
+steps before the curve. A proxy that does not state this leaves the operation
+unresolved, marks the feature members unstated and charges
+`feature.construction-intersection-unread`.
+
+An extruded surface and an intersection curve add no design body and change
+none.
 
 ### 12.2 Body entries of PartsLiteData
 
