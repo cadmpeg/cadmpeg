@@ -191,8 +191,12 @@ fn fixed_layout_states_operands(
 ) -> bool {
     version(scope, types) == Some(3)
         && matches!(
-            alignment.form,
-            Some(DesignAssemblyAlignmentForm::Qualified(_))
+            &alignment.form,
+            Some(DesignAssemblyAlignmentForm::Qualified(operands))
+                if !operands.iter().any(|operand| matches!(
+                    operand.qualifier,
+                    DesignAssemblyOperandQualifier::AxialTarget { .. }
+                ))
         )
         && AssemblyScopeGeneration::for_scope(scope)
             .operand_frame_variant()
@@ -202,8 +206,8 @@ fn fixed_layout_states_operands(
 
 /// The number of additional owners before the alignment owners in local
 /// order. It is not zero where the fixed layout of a version-3 scope puts its
-/// placement owners first and the alignment owners are at the ordinals of that
-/// layout.
+/// placement owners first and the four alignment owners are at the ordinals of
+/// that layout.
 fn leading_additional_owners(
     scope: &DesignParameterScope,
     alignment: &DesignAssemblyAlignment,
@@ -217,7 +221,7 @@ fn leading_additional_owners(
     let bounds = additional
         .checked_add(4)
         .and_then(|count| AssemblyScopeGeneration::for_scope(scope).alignment_lane_bounds(count));
-    let Some((start, end)) = bounds else {
+    let Some((start, end)) = bounds.filter(|(start, end)| end - start == 4) else {
         return 0;
     };
     let at_layout_ordinals = alignment

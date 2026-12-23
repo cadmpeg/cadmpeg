@@ -50,10 +50,13 @@ pub(super) fn exact_variable_reference_operand_qualifiers(
 /// Whether the record that the connector frame of `operand` references states
 /// its qualifier, in place of the locator references of the scope.
 pub(super) fn states_carrier(operand: &DesignQualifiedAssemblyOperand) -> bool {
-    operand
-        .qualifier
-        .occurrence_path()
-        .is_none_or(|path| path.link().locator_reference_offset == operand.frame.reference_offset)
+    match &operand.qualifier {
+        DesignAssemblyOperandQualifier::OccurrencePath { path } => {
+            path.link().locator_reference_offset == operand.frame.reference_offset
+        }
+        DesignAssemblyOperandQualifier::JointOrigin { .. } => true,
+        DesignAssemblyOperandQualifier::AxialTarget { .. } => false,
+    }
 }
 
 /// Whether both `operands` of a variable-reference `scope` have a carrier

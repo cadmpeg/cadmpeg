@@ -199,9 +199,9 @@ pub(super) fn assembly_alignment<'c>(
 }
 
 /// The alignment of a version-3 scope that a fixed layout reads as `fixed`.
-/// The values of the version-3 grammar, `stated`, come first. Operands that
-/// only the fixed layout gives stay, with the losses that name what they
-/// assume.
+/// The values of the version-3 grammar, `stated`, come first, but the operands
+/// are those of the fixed layout. Where the two differ, the joint record at
+/// another index stays unbound, and the losses name what the operands assume.
 fn with_fixed_layout(
     sources: &Sources<'_>,
     scope: &DesignParameterScope,
@@ -220,13 +220,14 @@ fn with_fixed_layout(
         if !is_qualified(&fixed) {
             return stated;
         }
-        let withheld = !is_qualified(&stated);
-        if withheld {
+        let replaced = stated.form != fixed.form;
+        if replaced {
             stated.form.clone_from(&fixed.form);
+            stated.joint_reference = None;
         }
         stated.paths_place_occurrences = true;
         if super::assembly_v3::valid_alignment(scope, &stated, sources.types, sources.owners) {
-            if withheld {
+            if replaced {
                 losses.extend(super::assembly_v3::assumed_operand_paths(
                     sources.bytes,
                     scope,

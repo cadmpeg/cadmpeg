@@ -2737,7 +2737,8 @@ Z-offset, X-offset, Y-offset order. Two zero bytes and a u32 additional-owner
 count `K` follow. A positive count supplies `K` nonnull owner references and
 selects the extended tail below. A zero count does not exclude it. These
 owners follow the four alignment owners in local-ordinal order, except in the
-732-byte form below, and occur in the scope reference table.
+fixed layouts below that put placement owners first, and occur in the scope
+reference table.
 The zero-count form occupies six zero bytes. U32 locator count `2`, two
 nonnull locator references, and a nonnull joint reference follow. The joint
 reference selects a version-3, version-4, or version-5 record of type GUID
@@ -2820,24 +2821,31 @@ class pair. A fixed `Assemble` layout of this section also reads a version-3
 scope when it admits its span or class pair, its owner count, and the position
 of its alignment owners in the reference table. The facing byte, owner
 references, joint reference and tail of such a scope are those of the version-3
-grammar. When the additional owners of a 732-byte scope are its placement owners
-at ordinals zero through three, their references precede the alignment owners in
-local-ordinal order; their role is open (DR-506), and the decoder reports
+grammar, except where this section names `assembly.scope-grammar-unread`. The
+additional owners can include the placement owners of the fixed layout: the
+owners at ordinals zero through three of a 732-byte scope, or zero through seven
+of a class-283/264 or class-347/260 scope. The references of all additional
+owners are then in local-ordinal order, with those of the placement owners
+before the ordinals of the alignment owners. The role of additional owners is
+open (DR-506), and the decoder reports
 `assembly.additional-owner-motion-assumed`.
 
-The operands of the fixed layout also apply where the version-3 grammar gives
-none. In the class-283/264 and class-347/260 generations, these are the class-363
-carriers and the class-307 JointOrigin scopes that the connector references
-name. In two further forms the operands are assumed. In the first, the joint
+The operands of such a scope are those of the fixed layout where that layout
+gives operands. In the class-283/264
+and class-347/260 generations, the class-363 carriers and the class-307
+JointOrigin scopes that both connector references name give the operands, also
+when the locator references name occurrence paths. In two forms the operands are
+assumed. In the first, the joint
 reference names a record at another index than the one before the scope, and the
 conditions under which that record binds do not hold; the motion binding is open
 (DR-250), and the decoder reports `assembly.motion-binding-assumed`. In the
 second, a flag byte is `1`, except for the flags `01 00` of a suppressed scope;
 the state is open (DR-249), and the decoder reports
 `assembly.no-result-paths-assumed`. The operands of a path that skips its
-wrapper index come from the version-3 grammar alone. When the version-3 grammar
-gives no alignment for a scope that a fixed layout reads, the decoder keeps the
-values of the fixed layout and reports `assembly.scope-grammar-unread`. The
+wrapper index come from the version-3 grammar alone. The decoder keeps all
+values of the fixed layout and reports `assembly.scope-grammar-unread` in two
+cases: the version-3 grammar gives no alignment for the scope, or the operands
+come from the operand envelopes of a class-383/258 or class-388/266 scope. The
 joint then states no facing, except in the fixed layouts whose field table has a
 facing byte.
 
@@ -3360,6 +3368,7 @@ A version-3 `Assemble` scope can reference a joint record at another index than 
 - No other `Assemble` or `As-built` scope references the joint record, and the record at the index after it is not such a scope.
 - The two flag bytes of the scope tail are `00 00`, or `01 00` in a suppressed scope.
 - Each path that is not a root path leads through all its keys to a projected occurrence.
+- These paths give the operands of the scope. In the class-283/264 and class-347/260 generations, connector references that name class-363 carriers or class-307 JointOrigin scopes take their place.
 
 Another scope with a joint record at another index is open (DR-250), and the decoder reports `assembly.motion-binding-assumed`. Its connectors keep their frames. A scope that a fixed `Assemble` layout also reads keeps the operands of that layout; the connectors of each other scope have no occurrence, and the decoder reports `assembly.connector-operands-assumed`.
 

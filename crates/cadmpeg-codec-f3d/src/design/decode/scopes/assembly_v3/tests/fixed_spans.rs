@@ -41,7 +41,18 @@ impl Fixture {
         Option<DesignAssemblyAlignment>,
         Vec<cadmpeg_ir::report::loss::LossKind>,
     ) {
-        let claims = super::super::separate_joint::JointClaims::new();
+        self.decode_with(&super::super::separate_joint::JointClaims::new(), &[])
+    }
+
+    /// Decode with the joint records that scopes claim and the occurrences.
+    pub(super) fn decode_with(
+        &self,
+        claims: &super::super::separate_joint::JointClaims,
+        occurrences: &[crate::records::feature::assembly_features::DesignComponentOccurrence],
+    ) -> (
+        Option<DesignAssemblyAlignment>,
+        Vec<cadmpeg_ir::report::loss::LossKind>,
+    ) {
         let mut losses = Vec::new();
         let alignment = crate::test_support::with_decode_context(|ctx| {
             super::super::super::assembly_alignment::assembly_alignment(
@@ -51,10 +62,10 @@ impl Fixture {
                     records: &IndexedRecordOffsets::build(&self.bytes),
                     types: &self.types,
                     owners: &self.owners,
-                    occurrences: &[],
+                    occurrences,
                 },
                 &self.scope,
-                || &claims,
+                || claims,
                 &mut losses,
             )
         })
@@ -65,7 +76,7 @@ impl Fixture {
         )
     }
 
-    fn valid(&self, alignment: &DesignAssemblyAlignment) -> bool {
+    pub(super) fn valid(&self, alignment: &DesignAssemblyAlignment) -> bool {
         valid_alignment(&self.scope, alignment, &self.types, &self.owners)
     }
 
@@ -496,32 +507,41 @@ fn a_path_that_skips_its_wrapper_index_keeps_the_version_grammar() {
 
 /// A 627-byte scope of a variable-reference class pair, whose owners have
 /// class 289 and 103-byte frames.
-fn variable_reference_scope(class: &str, paired: &str, paths: bool) -> Fixture {
+pub(super) fn variable_reference_scope(class: &str, paired: &str, paths: bool) -> Fixture {
     let mut fixture = fixed_span(true, false, paths);
     fixture.set_classes(class, paired);
     fixture.owners = fixture
         .owners
         .iter()
-        .map(|owner| {
-            DesignParameterOwner::try_from(DesignParameterOwnerWire {
-                id: owner.id().to_owned(),
-                byte_offset: u64::from(owner.record_index()) * 200,
-                frame_length: 103,
-                class_tag: "289".to_owned().try_into().unwrap(),
-                record_index: owner.record_index(),
-                scope_record_index: 30,
-                local_ordinal: owner.local_ordinal(),
-                evaluated_value: owner.evaluated_value().get(),
-                evaluated_value_offset: owner.evaluated_value_offset(),
-                parameter_record_index: owner.record_index() + 1,
-                owned_ordinal: owner.local_ordinal(),
-                variant: None,
-                companion_record_index: owner.record_index() + 2,
-            })
-            .unwrap()
-        })
+        .map(|owner| short_owner("289", owner, owner.record_index(), owner.local_ordinal()))
         .collect();
     fixture
+}
+
+/// The parameter owner `record_index` with the value of `owner` in a 103-byte
+/// frame of class `class`.
+fn short_owner(
+    class: &str,
+    owner: &DesignParameterOwner,
+    record_index: u32,
+    local_ordinal: u32,
+) -> DesignParameterOwner {
+    DesignParameterOwner::try_from(DesignParameterOwnerWire {
+        id: format!("f3d:Design/BulkStream.dat:design-parameter-owner#{record_index}"),
+        byte_offset: u64::from(record_index) * 200,
+        frame_length: 103,
+        class_tag: class.to_owned().try_into().unwrap(),
+        record_index,
+        scope_record_index: 30,
+        local_ordinal,
+        evaluated_value: owner.evaluated_value().get(),
+        evaluated_value_offset: u64::from(record_index) * 200 + 40,
+        parameter_record_index: record_index + 1,
+        owned_ordinal: local_ordinal,
+        variant: None,
+        companion_record_index: record_index + 2,
+    })
+    .unwrap()
 }
 
 #[test]
@@ -623,7 +643,7 @@ fn append_carrier(fixture: &mut Fixture, carrier: u32, transform: [[f64; 4]; 4])
 }
 
 /// Append a class-307 `JointOrigin` scope.
-fn append_joint_origin(fixture: &mut Fixture, index: u32) {
+pub(super) fn append_joint_origin(fixture: &mut Fixture, index: u32) {
     use crate::layout::assembly_class_307_264_joint_origin_scope as origin;
     let mut marks = vec![
         (origin::FIRST_REFERENCE, 31),
@@ -706,4 +726,293 @@ fn the_carriers_of_a_variable_reference_scope_keep_its_facing() {
             assert!(!fixture.valid(&other_carrier));
         }
     }
+}
+
+/// The connector references of a variable-reference scope give its operands
+/// also when its locator references name occurrence paths.
+#[test]
+fn the_carriers_of_a_variable_reference_scope_come_before_its_locator_paths() {
+    for (class, paired) in [("283", "264"), ("347", "260")] {
+        let base = variable_reference_scope(class, paired, true);
+        let typed = base.decode().0.unwrap();
+        let transforms = typed
+            .operand_frames()
+            .unwrap()
+            .map(|frame| frame.transform.rows());
+        for carriers in [[true, true], [true, false], [false, false]] {
+            for earlier_joint in [false, true] {
+                let mut fixture = variable_reference_scope(class, paired, true);
+                if earlier_joint {
+                    fixture.name_earlier_joint();
+                }
+                for ((index, transform), carrier) in
+                    [10, 20].into_iter().zip(transforms).zip(carriers)
+                {
+                    if carrier {
+                        append_carrier(&mut fixture, index, transform);
+                    } else {
+                        append_joint_origin(&mut fixture, index);
+                    }
+                }
+                indexed_header(&mut fixture.bytes, *b"494", 201);
+                let (decoded, losses) = fixture.decode();
+                let decoded = decoded.unwrap();
+                assert_ne!(decoded.form, typed.form);
+                let Some(DesignAssemblyAlignmentForm::Qualified(operands)) = &decoded.form else {
+                    panic!("qualified connectors: {losses:?}");
+                };
+                for ((operand, carrier), index) in operands.iter().zip(carriers).zip([10, 20]) {
+                    match &operand.qualifier {
+                        DesignAssemblyOperandQualifier::OccurrencePath { path } => {
+                            assert!(carrier);
+                            assert_eq!(path.link().locator_record_index, index);
+                        }
+                        DesignAssemblyOperandQualifier::JointOrigin {
+                            scope_record_index, ..
+                        } => {
+                            assert!(!carrier);
+                            assert_eq!(*scope_record_index, index);
+                        }
+                        DesignAssemblyOperandQualifier::AxialTarget { .. } => {
+                            panic!("no axial target")
+                        }
+                    }
+                }
+                assert_eq!(decoded.frame_sense, Some(DesignJointFrameSense::Opposed));
+                if earlier_joint {
+                    assert_eq!(losses, [F3dLossCode::AssemblyMotionBindingAssumed.kind()]);
+                } else {
+                    assert!(losses.is_empty(), "{losses:?}");
+                }
+                assert!(fixture.valid(&decoded));
+            }
+        }
+    }
+}
+
+/// The additional owners of a variable-reference scope can be its eight
+/// placement owners, and the owners after its alignment owners.
+#[test]
+fn a_variable_reference_scope_can_name_its_placement_owners_as_additional_owners() {
+    let placement = [100, 103, 106, 109, 112, 115, 118, 121];
+    let mut swapped = placement;
+    swapped.swap(0, 7);
+    let mut with_limits = placement.to_vec();
+    with_limits.extend([136, 139]);
+    for (run, reads) in [
+        (placement.to_vec(), true),
+        (with_limits, true),
+        (swapped.to_vec(), false),
+    ] {
+        let count = u32::try_from(run.len()).unwrap() + 4;
+        let (mut bytes, mut scope, owners, mut types) =
+            versioned_fixture(3, count, false, true, false, 8);
+        extended_tails::add_owner_run(&mut bytes, &mut scope, &types, &run, false);
+        add_tail_reference(&mut bytes, &mut scope, &mut types, false);
+        let owners = (0..count)
+            .map(|ordinal| {
+                let owner = owners.iter().find(|owner| owner.local_ordinal() == ordinal);
+                short_owner(
+                    "289",
+                    owner.unwrap_or(&owners[0]),
+                    100 + 3 * ordinal,
+                    ordinal,
+                )
+            })
+            .collect();
+        let mut fixture = Fixture {
+            bytes,
+            scope,
+            owners,
+            types,
+        };
+        fixture.set_classes("283", "264");
+        let grammar = parse(&fixture.bytes, &fixture.scope, &fixture.types).unwrap();
+        for frame in &grammar.frames {
+            append_carrier(
+                &mut fixture,
+                frame.reference_record_index,
+                frame.transform.rows(),
+            );
+        }
+        indexed_header(&mut fixture.bytes, *b"494", 200);
+        let (decoded, losses) = fixture.decode();
+        let decoded = decoded.unwrap();
+        assert!(is_qualified(&decoded));
+        assert_eq!(decoded.offset(), [2.0, -3.0, 4.0]);
+        if reads {
+            assert_eq!(decoded.frame_sense, Some(DesignJointFrameSense::Opposed));
+            assert!(losses.is_empty(), "{losses:?}");
+            assert!(fixture.valid(&decoded));
+        } else {
+            assert_eq!(decoded.frame_sense, None);
+            assert_eq!(losses, [F3dLossCode::AssemblyScopeGrammarUnread.kind()]);
+        }
+    }
+}
+
+/// An axial layout has two alignment owners. It does not place the four
+/// alignment owners of the version-3 grammar.
+#[test]
+fn an_axial_span_keeps_its_additional_owners_after_its_alignment_owners() {
+    // The angle, Z, X and Y owner references.
+    for (references, run, reads) in [
+        ([100, 109, 103, 106], [112, 115], true),
+        ([112, 109, 115, 106], [100, 103], false),
+    ] {
+        let (mut bytes, mut scope, mut owners, mut types) =
+            named_fixture(3, 8, false, true, false, 0, "Assembler");
+        owners.truncate(6);
+        for (ordinal, owner) in references.into_iter().enumerate() {
+            crate::test_support::write_marked_reference(&mut bytes, 312 + 11 * ordinal, owner);
+        }
+        extended_tails::add_owner_run(&mut bytes, &mut scope, &types, &run, false);
+        add_tail_reference(&mut bytes, &mut scope, &mut types, false);
+        assert_eq!(scope.frame_length(), 705);
+        let fixture = Fixture {
+            bytes,
+            scope,
+            owners,
+            types,
+        };
+        let (decoded, losses) = fixture.decode();
+        assert_eq!(decoded.is_some(), reads);
+        assert!(losses.is_empty());
+    }
+}
+
+#[test]
+fn the_joint_origin_targets_of_an_axial_span_hold_in_each_version() {
+    let four = versioned_fixture(4, 26, false, true, true, 0);
+    let mut three = named_fixture(3, 10, false, true, false, 0, "Assembler");
+    add_tail_reference(&mut three.0, &mut three.1, &mut three.3, false);
+    for ((bytes, scope, owners, types), span) in [(four, 772), (three, 705)] {
+        let fixture = Fixture {
+            bytes,
+            scope,
+            owners,
+            types,
+        };
+        assert_eq!(fixture.scope.frame_length(), span);
+        let (decoded, losses) = fixture.decode();
+        let decoded = decoded.unwrap();
+        assert!(losses.is_empty());
+        let frames = decoded.operand_frames().unwrap();
+        let mut scopes = vec![fixture.scope_with(decoded)];
+        for frame in frames {
+            let index = frame.reference_record_index;
+            let mut origin = DesignParameterScope::empty(
+                &format!("f3d:Design/BulkStream.dat:joint-origin#{index}"),
+                DesignFeatureKind::JointOrigin,
+                index,
+            );
+            origin.with_joint_origin_transform(frame.transform);
+            scopes.push(origin);
+        }
+        super::super::super::axial_assembly::bind_axial_assembly_operand_targets(
+            &fixture.bytes,
+            &IndexedRecordOffsets::build(&fixture.bytes),
+            &mut scopes,
+        )
+        .unwrap();
+        let bound = scopes[0].assembly_alignment().unwrap();
+        let Some(DesignAssemblyAlignmentForm::Qualified(operands)) = &bound.form else {
+            panic!("axial targets of the {span}-byte scope");
+        };
+        assert!(operands.iter().all(|operand| matches!(
+            operand.qualifier,
+            DesignAssemblyOperandQualifier::AxialTarget { .. }
+        )));
+        assert!(fixture.valid(bound), "span {span}");
+        let mut placing = bound.clone();
+        placing.paths_place_occurrences = true;
+        assert!(!fixture.valid(&placing));
+    }
+}
+
+/// Append the class-451 locator, the class-412 path and the class-369 wrapper
+/// of a class-388/266 scope.
+fn append_class_388_path(bytes: &mut Vec<u8>, locator: u32) {
+    use crate::layout::{
+        assembly_legacy_class_369_path_wrapper_one as wrapper,
+        assembly_legacy_class_412_path_425 as path, assembly_operand_path_locator as envelope,
+    };
+    let mark = crate::test_support::write_marked_reference;
+    let mut start = bytes.len();
+    indexed_header(bytes, *b"451", locator);
+    bytes.resize(start + envelope::LEN, 0);
+    mark(bytes, start + envelope::NONZERO_RECORD_REFERENCE, 10);
+    for diagonal in 0..4 {
+        let at = start + envelope::TRANSFORM + 40 * diagonal;
+        bytes[at..at + 8].copy_from_slice(&1_f64.to_le_bytes());
+    }
+    mark(bytes, start + envelope::SCOPE_BACKLINK, 30);
+    mark(bytes, start + envelope::WRAPPER_REFERENCE, locator + 2);
+    bytes[start + envelope::CONSTANT_TWO] = 2;
+
+    start = bytes.len();
+    indexed_header(bytes, *b"412", locator + 1);
+    bytes.resize(start + path::LEN, 0);
+    bytes[start + path::PATH_MARKER] = path::PATH_MARKER_VALUE;
+    bytes[start + path::IDENTITY_SEPARATOR] = 2;
+    bytes[start + path::PATH_TAIL_COUNT] = 2;
+    let guid = crate::bytes::lp_utf16_bytes(OTHER_GUID).unwrap();
+    for at in [
+        path::OCCURRENCE_GUID,
+        path::FIRST_IDENTITY_GUID,
+        path::SECOND_IDENTITY_GUID,
+        path::THIRD_IDENTITY_GUID,
+        path::FOURTH_IDENTITY_GUID,
+    ] {
+        bytes[start + at..start + at + guid.len()].copy_from_slice(&guid);
+    }
+
+    start = bytes.len();
+    indexed_header(bytes, *b"369", locator + 2);
+    bytes.resize(start + wrapper::LEN, 0);
+    bytes[start + wrapper::WRAPPER_MARKER] = 1;
+    bytes[start + wrapper::PATH_COUNT] = 1;
+    mark(bytes, start + wrapper::PATH_REFERENCE, locator + 1);
+}
+
+/// The class-388/266 envelopes give the operands, and the scope keeps the
+/// values of its fixed layout.
+#[test]
+fn a_class_388_266_scope_keeps_its_fixed_layout_and_names_the_loss() {
+    use super::super::super::legacy_operand_paths::CLASS_388_OWNER_REFERENCE_ORDINALS;
+    let (bytes, scope, owners, types) = versioned_fixture(3, 35, false, true, false, 4);
+    assert_eq!(scope.frame_length(), 968);
+    let owners = (0_u32..)
+        .zip(CLASS_388_OWNER_REFERENCE_ORDINALS)
+        .map(|(ordinal, position)| {
+            let owner = owners.iter().find(|owner| owner.local_ordinal() == ordinal);
+            let record_index = 100 + 3 * u32::try_from(position).unwrap();
+            short_owner("282", owner.unwrap_or(&owners[0]), record_index, ordinal)
+        })
+        .collect();
+    let mut fixture = Fixture {
+        bytes,
+        scope,
+        owners,
+        types,
+    };
+    fixture.set_classes("388", "266");
+    let trailer = crate::layout::assembly_class_388_266_scope_968::REFERENCE_TRAILER;
+    fixture.bytes[trailer..trailer + 4].fill(0xff);
+    for locator in [40, 50] {
+        append_class_388_path(&mut fixture.bytes, locator);
+    }
+    indexed_header(&mut fixture.bytes, *b"494", 200);
+    assert!(parse(&fixture.bytes, &fixture.scope, &fixture.types).is_some());
+    let (decoded, losses) = fixture.decode();
+    let decoded = decoded.unwrap();
+    let paths = decoded.operand_path_refs().unwrap();
+    assert_eq!(
+        paths.map(|path| (path.link().locator_record_index, path.class_tag().as_str())),
+        [(40, "412"), (50, "412")]
+    );
+    assert_eq!(decoded.offset(), [2.0, -3.0, 4.0]);
+    assert_eq!(decoded.frame_sense, None);
+    assert!(!decoded.paths_place_occurrences);
+    assert_eq!(losses, [F3dLossCode::AssemblyScopeGrammarUnread.kind()]);
 }

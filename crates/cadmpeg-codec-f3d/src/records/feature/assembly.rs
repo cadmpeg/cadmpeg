@@ -312,8 +312,8 @@ pub(crate) struct DesignAssemblyAlignment {
     /// `As-built` scope without freedoms.
     pub(crate) joint_code: Option<Located<u32>>,
     /// Whether the fixed layout that the span or the class pair of a version-3
-    /// `Assemble` scope selects also reads its operand paths. The first
-    /// occurrence key of each path of such a scope places its occurrence.
+    /// `Assemble` scope selects gives its operands. The first occurrence key of
+    /// each path of such a scope places its occurrence.
     pub(crate) paths_place_occurrences: bool,
     /// Members of a rigid group after the two in `form`, in scope order.
     pub(crate) additional_members: Vec<DesignQualifiedAssemblyOperand>,
