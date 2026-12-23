@@ -1174,18 +1174,31 @@ by `targets` with the `tool` query. `keepTools` retains the tool, and
 `keepTools` means false. With false retention, sheet and wire body tools are
 consumed. Plane and sketch tools remain because they are construction entities.
 Face and edge tools select subentities; their owning bodies remain.
-Without a tool-class hint, the decoder accepts face tools only when every
-`tool` ID resolves to a face and every `targets` ID resolves to a body at the
-feature input. Other selections remain unresolved and name `tool` or `targets`.
-A solid tool, or an unclassified tool that is not a face, requires `keepTools`
-true. An absent `keepBothSides` keeps
+Without a tool-class hint, the decoder accepts two tool forms: every `tool` ID
+resolves to a face, or every `tool` query selects the `SWEPT_BODY` `BODY` of
+an earlier `NEW` surface extrude. Face IDs and every `targets` ID must resolve
+at the feature input. A sheet ID that no rollback state lists, also not the
+state directly after its surface extrude, does not show that the sheet was
+consumed: the decoder reads the sheet as present and charges
+`history.split-tool-state-assumed`. It does so only when that extrude is typed
+and not suppressed. A sheet that the state after its extrude lists and the
+feature input omits stays refused. Other selections remain unresolved and name
+`tool` or `targets`. A solid tool, or any other unclassified tool, requires
+`keepTools` true. An absent `keepBothSides` keeps
 both sides. `keepBothSides` false keeps the front side when `keepFront` is true
 and the opposite side when it is false; an absent `keepFront` is then read as
 false. The decoder reads the front side as the side the tool's oriented
 normal points to and charges `history.split-side-assumed` for each one-side
 split (ONSHAPE-042).
+A single construction-plane creation query names the plane feature as the tool.
+The plane must precede the split, be unsuppressed, and have a resolved frame.
+Default planes use the same rule. A plane tool for `PART` still requires every
+target body to resolve at the feature input.
 `FACE` cuts `faceTargets` with
-`faceTools`. `projectionType` selects `NORMAL_TO_TARGET` or `DIRECTION`.
+`faceTools`. A plane tool uses intersection. A stored `projectionType`,
+`directionQuery` or `useSketchPlaneDirection` has no effect on a plane tool.
+The front side of the default plane `Front` is the side of its normal `-Y`.
+Other tools with no `projectionType` remain unresolved. `projectionType` selects `NORMAL_TO_TARGET` or `DIRECTION`.
 `DIRECTION` uses the sketch normal when `useSketchPlaneDirection` is true;
 otherwise `directionQuery` supplies the direction. Active `useTrimmed` and
 `keepToolSurfaces` controls require an unresolved operation. Unread parameters
@@ -1229,6 +1242,15 @@ and vertex overrides have no admitted line-section form.
 Surface extrusion and revolution use `bodyType: SURFACE` and
 `surfaceEntities`. `surfaceOperationType` selects `NEW` or `ADD`;
 `defaultSurfaceScope` and `booleanSurfaceScope` state the merge scope.
+
+A surface extrusion takes `SKETCH_ENTITY` `EDGE` queries in `surfaceEntities`
+as its profile curves. The curves belong to one sketch and form an open chain or
+a closed curve. With `surfaceOperationType` `NEW`, the operation creates a sheet
+body from the selected sketch entities. With `ADD`, the sheet joins the bodies
+of the stored merge scope. A `BLIND` bound with `symmetric` true takes `depth`
+as the total distance, centered on the sketch plane; with `symmetric` false, the
+sheet starts at the sketch plane. A selected sketch point and a deterministic ID
+without a sketch query stay unresolved.
 
 ### Solid feature parameter forms
 

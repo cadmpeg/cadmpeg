@@ -134,6 +134,18 @@ struct Design {
 impl Design {
     fn of(ir: &CadIr) -> Option<Self> {
         let scope = ir.design.scopes.first()?;
+        let mut current_by_feature = HashMap::default();
+        let mut current_by_container = HashMap::default();
+        for (index, state) in scope.current.iter().enumerate() {
+            match &state.at {
+                Position::After(Member::Feature(feature)) => {
+                    current_by_feature.entry(feature).or_insert(index);
+                }
+                Position::Start(container) | Position::After(Member::Container(container)) => {
+                    current_by_container.entry(container).or_insert(index);
+                }
+            }
+        }
         let mut bodies = Vec::new();
         let mut member_of = HashMap::default();
         for container in &ir.design.containers {
@@ -153,12 +165,13 @@ impl Design {
                     Member::Container(_) => None,
                 })
                 .collect::<Vec<_>>();
-            let Some(current) = scope.current.iter().position(|state| match &state.at {
-                Position::After(Member::Feature(feature)) => members.contains(feature),
-                Position::Start(container) | Position::After(Member::Container(container)) => {
-                    container == id
-                }
-            }) else {
+            let Some(current) = members
+                .iter()
+                .filter_map(|feature| current_by_feature.get(feature))
+                .chain(current_by_container.get(id))
+                .min()
+                .copied()
+            else {
                 continue;
             };
             let tip = match &scope.current[current].at {

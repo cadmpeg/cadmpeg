@@ -1619,14 +1619,14 @@ fn material_losses(report: &cadmpeg_ir::codec::DecodeBody) -> Vec<&str> {
         .collect()
 }
 
-/// The candidate window is the strings between the appearance marker and the
+/// The candidate window is the strings between the library identifier and the
 /// visual token, and the token itself is outside it.
 #[test]
 fn a_body_node_candidate_reads_the_strings_between_the_marker_and_the_visual_token() {
-    const APPEARANCE_MARKER: &str = "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C";
+    const LIBRARY: &str = "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C";
     let strings = vec![
         (0usize, "prefix".to_string()),
-        (1, APPEARANCE_MARKER.to_string()),
+        (1, LIBRARY.to_string()),
         (2, "node-a".to_string()),
         (3, "node-b".to_string()),
         (4, "visual".to_string()),
@@ -1635,21 +1635,66 @@ fn a_body_node_candidate_reads_the_strings_between_the_marker_and_the_visual_tok
         ("node-a".to_string(), 7u64),
         ("node-b".to_string(), 9u64),
     ]);
+    let mut window = crate::materials::BodyNodeWindow::new(&strings, &nodes);
     assert_eq!(
-        crate::materials::body_node_candidate(&strings, 3, &nodes),
-        Some(7),
-        "the window ends before the visual token"
-    );
-    assert_eq!(
-        crate::materials::body_node_candidate(&strings, 2, &nodes),
+        window.candidate(2),
         None,
         "a window with no candidate names no entity"
     );
     assert_eq!(
-        crate::materials::body_node_candidate(&strings, 4, &nodes),
+        window.candidate(3),
+        Some(7),
+        "the window ends before the visual token"
+    );
+    assert_eq!(
+        window.candidate(4),
         None,
         "two candidates that disagree name no entity"
     );
+}
+
+/// Each sequence of up to six strings over the standard library, another
+/// library with its material token, two nodes and an unnamed string, read at
+/// every token by one window and by a direct scan.
+#[test]
+fn a_moving_body_node_window_reads_the_strings_of_each_token() {
+    const STANDARD: &str = "C1EEA57C-3F56-45FC-B8CB-A9EC46A9994C";
+    const OTHER: &str = "11111111-2222-3333-4444-555555555555";
+    const MATERIAL: &str = "PrismMaterial-018";
+    const VALUES: [&str; 6] = [STANDARD, OTHER, MATERIAL, "Node-A", "node-b", "unnamed"];
+    const LENGTH: usize = 6;
+    let nodes = std::collections::HashMap::from([
+        ("node-a".to_string(), 7u64),
+        ("node-b".to_string(), 9u64),
+    ]);
+    let places = u32::try_from(LENGTH).unwrap();
+    for case in 0..VALUES.len().pow(places) {
+        let values = (0..places)
+            .map(|place| VALUES[case / VALUES.len().pow(place) % VALUES.len()])
+            .collect::<Vec<_>>();
+        let strings = values
+            .iter()
+            .map(|value| (0usize, (*value).to_string()))
+            .collect::<Vec<_>>();
+        let mut window = crate::materials::BodyNodeWindow::new(&strings, &nodes);
+        for token in 0..LENGTH {
+            let read = &values[..=token];
+            let library = read
+                .iter()
+                .rposition(|value| *value == STANDARD)
+                .or_else(|| read.windows(2).position(|pair| pair == [OTHER, MATERIAL]));
+            let named = library
+                .map(|library| {
+                    values[library.saturating_sub(3)..token]
+                        .iter()
+                        .filter_map(|value| nodes.get(&value.to_lowercase()).copied())
+                        .collect::<std::collections::BTreeSet<_>>()
+                })
+                .unwrap_or_default();
+            let expected = named.first().copied().filter(|_| named.len() == 1);
+            assert_eq!(window.candidate(token), expected, "{values:?} at {token}");
+        }
+    }
 }
 
 #[test]

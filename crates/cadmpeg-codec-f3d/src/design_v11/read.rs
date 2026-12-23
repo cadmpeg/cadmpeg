@@ -70,6 +70,7 @@ use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection, DesignMemberEvidence,
     DesignUnresolvedMemberReason,
 };
+use crate::records::topology::edge_identity::DesignEdgeOperand;
 use crate::records::topology::entity_selection::{
     DesignEntitySelectionOperand, DesignProfileCurveSelection,
 };
@@ -103,7 +104,7 @@ pub(super) struct Index<'a> {
     profile_curves: HashMap<OperandKey<'a>, Option<&'a DesignProfileCurveSelection>>,
     edges: HashMap<OperandKey<'a>, Option<EdgeSlot>>,
     group_faces: HashMap<OperandKey<'a>, Option<(i64, i64)>>,
-    edge_records: BTreeSet<OperandKey<'a>>,
+    edge_operands: HashMap<OperandKey<'a>, Option<&'a DesignEdgeOperand>>,
     fillet_radius_groups: HashMap<(&'a str, u32), Vec<&'a DesignFilletRadiusGroup>>,
     scalar_owners: HashMap<OperandKey<'a>, Option<&'a DesignParameterOwner>>,
     pub(super) placements: &'a [DesignPlacementConstruction],
@@ -544,14 +545,13 @@ impl<'a> Index<'a> {
             )),
             edges,
             group_faces,
-            edge_records: records
-                .design_edge_operands
-                .iter()
-                .filter_map(|operand| {
-                    let stream = native_stream(&operand.id)?;
-                    Some((stream, operand.scope_record_index, operand.record_index()))
-                })
-                .collect(),
+            edge_operands: unique(records.design_edge_operands.iter().filter_map(|operand| {
+                let stream = native_stream(&operand.id)?;
+                Some((
+                    (stream, operand.scope_record_index, operand.record_index()),
+                    operand,
+                ))
+            })),
             direct_faces,
             fillet_radius_groups,
             scalar_owners: unique(records.design_parameter_owners.iter().filter_map(|owner| {
@@ -1474,9 +1474,19 @@ impl<'a> Read<'a> {
     pub(super) fn is_edge(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
         native_stream(&scope.id).is_some_and(|stream| {
             self.index
-                .edge_records
-                .contains(&(stream, scope.record_index, record))
+                .edge_operands
+                .contains_key(&(stream, scope.record_index, record))
         })
+    }
+
+    /// The edge-recipe operand of `scope` at `record`.
+    pub(super) fn edge_operand(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+    ) -> Option<&'a DesignEdgeOperand> {
+        let key = (native_stream(&scope.id)?, scope.record_index, record);
+        *self.index.edge_operands.get(&key)?
     }
 
     /// The groups of the fillet `scope` whose law its owners give, in order.
@@ -2106,6 +2116,26 @@ impl<'a> Read<'a> {
         input(state, slot)
     }
 
+    /// Whether the records show without an assumption that `group` selects one
+    /// edge of the state before the feature, and that edge is plain
+    /// ([`DesignInputEntity::plain_edge`]).
+    pub(super) fn one_plain_edge(
+        scope: &'a DesignParameterScope,
+        group: &DesignConstructionOperandGroup,
+    ) -> bool {
+        let Some(selected) = &group.selected else {
+            return false;
+        };
+        let ([_], [slot]) = (group.members(), selected.slots.as_slice()) else {
+            return false;
+        };
+        selected.entity == DesignGroupEntity::Edge
+            && !selected.inferred
+            && scope.previous_history_state_id() == Some(selected.state_id)
+            && Self::input(scope, selected.state_id, selected.entity, *slot)
+                .is_some_and(|edge| edge.plain_edge)
+    }
+
     /// The face slot that the face selection of the Hole `scope` at `record`
     /// names in the state before the Hole, with whether its placement supplies it.
     pub(super) fn hole_start_face(
@@ -2524,6 +2554,7 @@ mod tests {
                 slot: 7,
                 witness: Witness::default(),
                 reversed: false,
+                plain_edge: false,
             }],
         )];
         let mut missing = stored.clone();
@@ -2622,6 +2653,7 @@ mod tests {
                 slot: 7,
                 witness: Witness::default(),
                 reversed: false,
+                plain_edge: false,
             }],
         )];
         let mut document = Document::new([stored]);
