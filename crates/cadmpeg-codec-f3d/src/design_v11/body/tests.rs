@@ -383,11 +383,7 @@ impl Document {
             &self.records,
             &self.ir.model.assets,
             None,
-            (
-                &self.ir.geometry.bodies,
-                &self.ir.geometry.subds,
-                &self.ir.geometry.procedural_surfaces,
-            ),
+            (&self.ir.geometry.bodies, &self.ir.geometry.subds),
             &self.ir.design.features,
         );
         index.body_tails = self.body_tails.clone();

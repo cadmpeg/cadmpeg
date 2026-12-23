@@ -489,6 +489,12 @@ pub(crate) enum F3dLossCode {
     /// A Thread scope stores face-entry count `0` for a thread whose
     /// modeled flag is `1`; the thread is read as modeled.
     ThreadModeledEntriesAbsent,
+    /// A Thread scope stores face entries and no designation copy, as no known
+    /// type version does; its members are read in the order of the others.
+    ThreadLayoutAssumed,
+    /// A Thread scope names a length or an offset owner that its reference
+    /// table or the owner records do not confirm.
+    ThreadOwnerUnresolved,
     /// The stored radius of the face an external Thread names exceeds half its
     /// major diameter; it is read as the radius before the operation resizes the
     /// face to the major diameter.
@@ -2018,6 +2024,8 @@ impl F3dLossCode {
             Self::FeatureDefinitionIncomplete => "feature.definition-incomplete",
             Self::ThreadModeledFlagAssumed => "feature.thread-modeled-flag-assumed",
             Self::ThreadModeledEntriesAbsent => "feature.thread-modeled-entries-absent",
+            Self::ThreadLayoutAssumed => "feature.thread-layout-assumed",
+            Self::ThreadOwnerUnresolved => "feature.thread-owner-unresolved",
             Self::ThreadFaceRadiusAboveMajorAssumed => {
                 "feature.thread-face-radius-above-major-assumed"
             }
@@ -3059,6 +3067,8 @@ impl F3dLossCode {
             | Self::FeatureFilletSetInputUnresolved
             | Self::ThreadModeledFlagAssumed
             | Self::ThreadModeledEntriesAbsent
+            | Self::ThreadLayoutAssumed
+            | Self::ThreadOwnerUnresolved
             | Self::ThreadFaceRadiusAboveMajorAssumed
             | Self::ThreadHoleNative
             | Self::ThreadConstructionUnresolved
@@ -3762,6 +3772,8 @@ impl F3dLossCode {
             | Self::FeatureFilletSetInputUnresolved
             | Self::ThreadModeledFlagAssumed
             | Self::ThreadModeledEntriesAbsent
+            | Self::ThreadLayoutAssumed
+            | Self::ThreadOwnerUnresolved
             | Self::ThreadFaceRadiusAboveMajorAssumed
             | Self::ThreadHoleNative
             | Self::ThreadConstructionUnresolved

@@ -2,8 +2,10 @@
 //! Thread constructions, forms, diameters and nominal sizes.
 
 use crate::records::identity::Located;
+use cadmpeg_ir::design::options::Hand;
 use cadmpeg_ir::scalar::PositiveReal;
 use serde::{ser::SerializeStruct, Deserialize, Serialize, Serializer};
+use std::collections::HashSet;
 use std::num::NonZeroU32;
 
 cadmpeg_core::named_optional_field!(
@@ -26,33 +28,6 @@ pub(crate) struct DesignThreadOwners {
     pub(crate) length_record_index: u32,
     /// Record index of the offset owner, whose local ordinal is `0`.
     pub(crate) offset_record_index: u32,
-}
-
-impl DesignThreadOwners {
-    /// Whether each owner record of `scope` that these indices name holds the
-    /// local ordinal and a value that its member admits. A thread along the
-    /// full face length can store length zero.
-    pub(crate) fn hold(
-        self,
-        scope: &super::scope::DesignParameterScope,
-        owners: &[crate::records::parameters::DesignParameterOwner],
-        full_length: bool,
-    ) -> bool {
-        let named = |record_index| {
-            owners.iter().filter(move |owner| {
-                crate::ids::native_stream(owner.id()) == crate::ids::native_stream(&scope.id)
-                    && owner.scope_record_index() == scope.record_index
-                    && owner.record_index() == record_index
-            })
-        };
-        self.length_record_index != self.offset_record_index
-            && named(self.offset_record_index)
-                .all(|owner| owner.local_ordinal() == 0 && owner.evaluated_value().get() >= 0.0)
-            && named(self.length_record_index).all(|owner| {
-                let length = owner.evaluated_value().get();
-                owner.local_ordinal() == 1 && (length > 0.0 || (full_length && length == 0.0))
-            })
-    }
 }
 
 /// The construction that a `Thread` scope stores.
@@ -85,32 +60,54 @@ pub(crate) struct DesignThreadConstruction {
     pub(crate) hole: Option<Located<NonZeroU32>>,
     /// The length and offset owners.
     pub(crate) owners: Option<DesignThreadOwners>,
-    /// Whether the thread is right-handed.
-    pub(crate) right_handed: bool,
+    /// The turning sense of the thread.
+    pub(crate) hand: Hand,
     /// The face-selection groups, in selection order.
     pub(crate) face_group_record_indices: Vec<u32>,
 }
 
 impl DesignThreadConstruction {
-    /// Whether the scope reference table lists each face-selection group and
-    /// owner that the construction names, each group once, and the owner
-    /// records admit the members that name them.
-    pub(crate) fn references_hold(
+    /// Whether the scope reference table lists each face-selection group that
+    /// the construction names, and the construction names each group once.
+    pub(crate) fn groups_hold(&self, scope: &super::scope::DesignParameterScope) -> bool {
+        let table = scope.reference_members();
+        let table = table.values().collect::<HashSet<_>>();
+        let mut groups = HashSet::new();
+        self.face_group_record_indices
+            .iter()
+            .all(|group| table.contains(group) && groups.insert(*group))
+    }
+
+    /// Whether the scope reference table lists the two owners, and each has a
+    /// record of `scope` with the local ordinal and a value that its member
+    /// admits. A thread along the full face length can store length zero.
+    pub(crate) fn owners_hold(
         &self,
         scope: &super::scope::DesignParameterScope,
         owners: &[crate::records::parameters::DesignParameterOwner],
     ) -> bool {
-        let table = scope.reference_members();
-        let listed = |record: &u32| table.values().any(|reference| reference == record);
-        let mut groups = std::collections::HashSet::new();
-        self.face_group_record_indices
-            .iter()
-            .all(|group| listed(group) && groups.insert(*group))
-            && self.owners.is_none_or(|named| {
-                listed(&named.length_record_index)
-                    && listed(&named.offset_record_index)
-                    && named.hold(scope, owners, self.full_length)
-            })
+        let Some(named) = self.owners else {
+            return true;
+        };
+        let holds = |record_index, ordinal, zero_admitted: bool| {
+            let mut records = owners.iter().filter(|owner| {
+                crate::ids::native_stream(owner.id()) == crate::ids::native_stream(&scope.id)
+                    && owner.scope_record_index() == scope.record_index
+                    && owner.record_index() == record_index
+            });
+            let (Some(owner), None) = (records.next(), records.next()) else {
+                return false;
+            };
+            let value = owner.evaluated_value().get();
+            owner.local_ordinal() == ordinal
+                && (value > 0.0 || (zero_admitted && value >= 0.0))
+                && scope
+                    .reference_members()
+                    .values()
+                    .any(|listed| *listed == record_index)
+        };
+        holds(named.offset_record_index, 0, true)
+            && holds(named.length_record_index, 1, self.full_length)
     }
 }
 
@@ -215,6 +212,7 @@ pub(crate) struct DesignThreadAngle(f64);
 
 impl DesignThreadAngle {
     /// The 60-degree profile angle.
+    #[cfg(test)]
     pub(crate) const SIXTY: Self = Self(60.0);
 
     /// Admit a finite angle strictly between zero and 180 degrees.
@@ -236,7 +234,7 @@ impl Serialize for DesignThreadConstruction {
             .ok_or_else(|| serde::ser::Error::custom("nominal_size_text is not a positive size"))?;
         let mut fields = serializer.serialize_struct(
             "DesignThreadConstructionWire",
-            17 + 2 * usize::from(self.hole.is_some()) + usize::from(self.owners.is_some()),
+            16 + 2 * usize::from(self.hole.is_some()) + usize::from(self.owners.is_some()),
         )?;
         fields.serialize_field("external", &self.external)?;
         fields.serialize_field("class", self.class.as_str())?;
@@ -259,7 +257,7 @@ impl Serialize for DesignThreadConstruction {
         if let Some(owners) = &self.owners {
             fields.serialize_field("owners", owners)?;
         }
-        fields.serialize_field("right_handed", &self.right_handed)?;
+        fields.serialize_field("hand", &self.hand)?;
         fields.serialize_field("face_group_record_indices", &self.face_group_record_indices)?;
         fields.end()
     }
@@ -316,8 +314,8 @@ struct DesignThreadConstructionWire {
         deserialize_with = "deserialize_owners"
     )]
     owners: Option<DesignThreadOwners>,
-    /// Whether the thread is right-handed.
-    right_handed: bool,
+    /// The turning sense of the thread.
+    hand: Hand,
     /// The face-selection groups, in selection order.
     face_group_record_indices: Vec<u32>,
 }
@@ -367,7 +365,7 @@ impl TryFrom<DesignThreadConstructionWire> for DesignThreadConstruction {
             full_length: value.full_length,
             hole,
             owners: value.owners,
-            right_handed: value.right_handed,
+            hand: value.hand,
             face_group_record_indices: value.face_group_record_indices,
         })
     }

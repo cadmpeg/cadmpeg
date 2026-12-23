@@ -8,7 +8,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::dressup::{
     Bore, Hole, HoleShape, StandardSize, Thread, ThreadLength, ThreadSpec,
 };
-use cadmpeg_ir::design::options::{Hand, NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
@@ -19,7 +19,6 @@ use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::thread::DesignThreadConstruction;
-use crate::records::topology::extrude_selection::DesignOperandRole;
 
 pub(super) fn result_scope<'a>(
     hole: &'a DesignParameterScope,
@@ -221,11 +220,7 @@ fn spec(stored: &DesignThreadConstruction, length: Option<ThreadLength>) -> Thre
         minor_diameter: millimetres(stored.diameters.minor()),
         pitch_diameter: millimetres(stored.diameters.pitch()),
         pitch: millimetres(stored.pitch.get()),
-        hand: Some(if stored.right_handed {
-            Hand::Right
-        } else {
-            Hand::Left
-        }),
+        hand: Some(stored.hand),
         length,
         modeled: Some(Dimension::Literal(stored.modeled)),
     }

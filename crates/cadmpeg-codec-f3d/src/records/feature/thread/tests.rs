@@ -7,7 +7,7 @@ use crate::records::feature::thread::{
 use cadmpeg_core::serde_erase::json;
 
 fn thread_wire() -> serde_json::Value {
-    cadmpeg_core::json!({"external":true, "class":"6g", "designation_offset":38, "designation":"M1", "nominal_size_text":"1.0", "nominal_size":1.0, "profile":"ISO Metric profile", "major_diameter":1.0, "minor_diameter":0.5, "pitch":0.1, "pitch_diameter":0.75, "modeled":false, "angle":60.0, "full_length":true, "right_handed":true, "face_group_record_indices":[10]})
+    cadmpeg_core::json!({"external":true, "class":"6g", "designation_offset":38, "designation":"M1", "nominal_size_text":"1.0", "nominal_size":1.0, "profile":"ISO Metric profile", "major_diameter":1.0, "minor_diameter":0.5, "pitch":0.1, "pitch_diameter":0.75, "modeled":false, "angle":60.0, "full_length":true, "hand":"right", "face_group_record_indices":[10]})
 }
 
 #[test]
@@ -114,10 +114,13 @@ fn a_thread_without_owners_has_the_full_length() {
 
 #[test]
 fn the_side_and_the_hand_are_required_and_round_trip() {
-    for field in ["external", "right_handed"] {
-        for flag in [false, true] {
+    for (field, values) in [
+        ("external", cadmpeg_core::json!([false, true])),
+        ("hand", cadmpeg_core::json!(["left", "right"])),
+    ] {
+        for value in values.as_array().unwrap() {
             let mut wire = thread_wire();
-            wire[field] = cadmpeg_core::json!(flag);
+            wire[field] = value.clone();
             let construction: DesignThreadConstruction = json::from_value(wire.clone()).unwrap();
             assert_eq!(json::to_value(&construction).unwrap(), wire);
         }

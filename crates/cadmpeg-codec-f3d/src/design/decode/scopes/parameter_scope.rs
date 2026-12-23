@@ -71,9 +71,7 @@ use super::surfaces::exact_surface_stitch_operation;
 use super::surfaces::exact_surface_untrim_operation;
 use super::surfaces::surface_extend_loss;
 use super::thicken_shell::exact_thicken_operation;
-use super::thread::{
-    stored_thread, thread_construction_loss, thread_modeled_entries_loss, thread_modeled_flag_loss,
-};
+use super::thread::{stored_thread, thread_construction_loss, thread_losses};
 use super::work_geometry::{
     direct_joint_origin_frame, exact_joint_origin_frame, exact_work_plane_frame,
     ScopePlacementFrame,
@@ -1188,14 +1186,13 @@ fn decode_header_chunk(
             }
         }
         {
-            let stored = stored_thread(bytes, &scope, parameter_owners)
+            let stored = stored_thread(bytes, &scope)
                 .map_err(|refusal| {
                     losses.extend(thread_construction_loss(bytes, &scope, refusal));
                 })
                 .ok();
             if let Some(stored) = &stored {
-                losses.extend(thread_modeled_flag_loss(&scope, stored));
-                losses.extend(thread_modeled_entries_loss(&scope, stored));
+                losses.extend(thread_losses(&scope, stored, parameter_owners));
             }
             if let scope::DesignScopePayloadMut::Thread(slot) = scope.payload_mut() {
                 *slot = stored.map(|stored| stored.construction);

@@ -4,8 +4,10 @@ use super::*;
 use crate::design_v11::body::tests::{group, names, referring, scope, scope_at, Document, Stated};
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayload};
 use crate::records::feature::thread::DesignThreadOwners;
+use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::options::Hand;
 
 const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 
@@ -21,7 +23,7 @@ pub(super) fn construction() -> DesignThreadConstruction {
         "profile": "ISO Metric profile", "major_diameter": 1.0,
         "minor_diameter": 0.8, "pitch_diameter": 0.9, "pitch": 0.15,
         "modeled": true, "angle": 60.0, "full_length": true,
-        "right_handed": false, "face_group_record_indices": [100]
+        "hand": "left", "face_group_record_indices": [100]
     }))
     .unwrap()
 }
@@ -60,7 +62,7 @@ fn a_thread_states_its_face_size_hand_and_diameters() {
     );
     assert_eq!(thread.spec.hand, Some(Hand::Left));
     let mut right = construction();
-    right.right_handed = true;
+    right.hand = Hand::Right;
     let right = document(&right).stated();
     assert_eq!(stated_thread(&right).spec.hand, Some(Hand::Right));
     for (actual, millimetres) in [
@@ -169,7 +171,7 @@ fn inch_table_physical_scalars_and_tpi_use_design_centimetres() {
         "profile": "ANSI Unified Screw Threads", "major_diameter": 1.27,
         "minor_diameter": 1.1, "pitch_diameter": 1.2, "pitch": 2.54 / 28.0,
         "modeled": false, "angle": 60.0, "full_length": true,
-        "right_handed": true, "face_group_record_indices": [10]
+        "hand": "right", "face_group_record_indices": [10]
     }))
     .unwrap();
     let projected = spec(&construction, None);

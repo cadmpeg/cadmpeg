@@ -1516,7 +1516,7 @@ pub(super) fn validate_parameter_scopes(
             None => true,
             Some(construction) => {
                 let table = scope.reference_members();
-                construction.references_hold(scope, &native.design_parameter_owners)
+                construction.groups_hold(scope)
                     && construction.designation_offset > scope.byte_offset()
                     && construction.hole.is_none_or(|hole| {
                         hole.offset > construction.designation_offset

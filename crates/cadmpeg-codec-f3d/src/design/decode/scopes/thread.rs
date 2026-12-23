@@ -13,6 +13,7 @@ use crate::records::feature::thread;
 use crate::records::feature::thread::DesignThreadConstruction;
 use crate::records::identity::Located;
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::design::options::Hand;
 use cadmpeg_ir::report::loss::LossNote;
 use std::num::NonZeroU32;
 
@@ -93,7 +94,7 @@ impl std::fmt::Display for ThreadRefusal {
                 "its members from the thread class through the face-selection groups do not read",
             ),
             Self::References => f.write_str(
-                "its face-selection groups or owners disagree with the scope or the owner records",
+                "its face-selection groups disagree with the reference table of the scope",
             ),
         }
     }
@@ -140,6 +141,8 @@ pub(super) struct StoredThread {
     pub(super) construction: DesignThreadConstruction,
     /// `None` in a record without that member.
     pub(super) entries: Option<usize>,
+    /// Whether the record has the members of a known type version.
+    pub(super) known_layout: bool,
 }
 
 /// Which of the members that depend on the type version a Thread record stores.
@@ -180,7 +183,6 @@ const LAYOUTS: [Layout; 4] = [
 pub(super) fn stored_thread(
     bytes: &[u8],
     scope: &DesignParameterScope,
-    owners: &[crate::records::parameters::DesignParameterOwner],
 ) -> Result<StoredThread, ThreadRefusal> {
     if scope.kind() != scope::DesignFeatureKind::Thread {
         return Err(ThreadRefusal::NotThread);
@@ -206,7 +208,7 @@ pub(super) fn stored_thread(
             )
         })
         .ok_or(ThreadRefusal::Members)?;
-    if !stored.construction.references_hold(scope, owners) {
+    if !stored.construction.groups_hold(scope) {
         return Err(ThreadRefusal::References);
     }
     Ok(stored)
@@ -271,7 +273,7 @@ fn thread_members(
         None
     };
     let class = take_text(record, &mut at, 1..=THREAD_CLASS_UNITS)?;
-    if !class.chars().all(|unit| unit.is_ascii_alphanumeric()) {
+    if class.chars().any(char::is_control) {
         return None;
     }
     let designation_copy = if layout.designation_copy {
@@ -318,7 +320,11 @@ fn thread_members(
         }),
         _ => return None,
     };
-    let right_handed = flag_at(record, at)?;
+    let hand = if flag_at(record, at)? {
+        Hand::Right
+    } else {
+        Hand::Left
+    };
     at += 1;
     if View::u32_le_at(record, at)? == 0 {
         if record.get(at..at.checked_add(GROUP_LIST_ZERO_BLOCK)?)? != [0; GROUP_LIST_ZERO_BLOCK] {
@@ -354,10 +360,11 @@ fn thread_members(
             full_length,
             hole,
             owners,
-            right_handed,
+            hand,
             face_group_record_indices,
         },
         entries,
+        known_layout: layout.entries == layout.designation_copy,
     })
 }
 
@@ -396,7 +403,32 @@ fn take_thread_reference(
     }
 }
 
-pub(super) fn thread_modeled_entries_loss(
+/// The losses of a Thread whose construction is read.
+pub(super) fn thread_losses(
+    scope: &DesignParameterScope,
+    stored: &StoredThread,
+    owners: &[crate::records::parameters::DesignParameterOwner],
+) -> impl Iterator<Item = LossNote> {
+    let layout = (!stored.known_layout).then(|| {
+        crate::loss::F3dLossCode::ThreadLayoutAssumed.note(format!(
+            "Thread scope {} stores face entries and no designation copy, as no known type version does; its members are read in the order of the other versions (DR-142).",
+            scope.id
+        ))
+    });
+    let owner = (!stored.construction.owners_hold(scope, owners)).then(|| {
+        crate::loss::F3dLossCode::ThreadOwnerUnresolved.note(format!(
+            "Thread scope {} names a length or an offset owner that its reference table does not list, or whose record is absent or does not have the ordinal and the value of its member; the length and the start of the thread come from the owner with the ordinal of each, or are not stated.",
+            scope.id
+        ))
+    });
+    layout
+        .into_iter()
+        .chain(owner)
+        .chain(thread_modeled_flag_loss(scope, stored))
+        .chain(thread_modeled_entries_loss(scope, stored))
+}
+
+fn thread_modeled_entries_loss(
     scope: &DesignParameterScope,
     stored: &StoredThread,
 ) -> Option<LossNote> {
@@ -408,7 +440,7 @@ pub(super) fn thread_modeled_entries_loss(
     })
 }
 
-pub(super) fn thread_modeled_flag_loss(
+fn thread_modeled_flag_loss(
     scope: &DesignParameterScope,
     stored: &StoredThread,
 ) -> Option<LossNote> {

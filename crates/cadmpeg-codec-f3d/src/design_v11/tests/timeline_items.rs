@@ -384,7 +384,7 @@ fn an_item_after_a_hole_with_a_thread_companion_takes_no_feature_of_another_reco
             offset: 0,
         }),
         owners: None,
-        right_handed: true,
+        hand: cadmpeg_ir::design::options::Hand::Right,
     });
     let sketch = scope(STREAM, DesignFeatureKind::Sketch, 20);
     let scopes = [hole, thread, sketch];

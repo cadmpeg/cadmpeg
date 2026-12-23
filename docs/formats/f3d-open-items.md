@@ -2525,7 +2525,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** A modeled Thread can store side byte `0` and class `6H` while its decoded final minor cylinder has radius `2.117` mm and a forward declared normal. The measurement of that face has an undetermined loop normal because its procedural boundary curves lack a derivative evaluator. The declared normal and the internal-side reading require reconciliation.
 
-**Note.** The decoder reads each record in the four layouts that the face entries, the designation copy, and the Hole reference give, and takes the first layout that reads the record through its last face-selection group. In a record without the face entries and with a null current history-state identity, it reads modeled flag `0` as a cosmetic thread and reports `feature.thread-modeled-flag-assumed`. A record that no layout reads, such as one with an empty class, stays an unresolved Thread operation, and `feature.thread-construction-unresolved` names the refused stage.
+**Note.** The decoder reads each record in the four layouts that the face entries, the designation copy, and the Hole reference give, and takes the first layout that reads the record through its last face-selection group. It charges `feature.thread-layout-assumed` for a record with the face entries and no designation copy. In a record without the face entries and with a null current history-state identity, it reads modeled flag `0` as a cosmetic thread and reports `feature.thread-modeled-flag-assumed`. A record that no layout reads, such as one with an empty class, stays an unresolved Thread operation, and `feature.thread-construction-unresolved` names the refused stage.
 
 ### DR-152. Mirror selection run with role 0x10
 

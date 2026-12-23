@@ -186,7 +186,7 @@ fn a_parameter_of_the_thread_of_a_hole_records_the_hole() {
                 "profile": "ISO Metric profile", "major_diameter": 0.4,
                 "minor_diameter": 0.33, "pitch_diameter": 0.36, "pitch": 0.07,
                 "modeled": false, "angle": 60.0, "full_length": true,
-                "right_handed": true, "face_group_record_indices": []
+                "hand": "right", "face_group_record_indices": []
             }))
             .unwrap();
         construction.hole = Some(Located {
