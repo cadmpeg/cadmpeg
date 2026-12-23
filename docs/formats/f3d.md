@@ -2793,9 +2793,9 @@ path of one such record with two or more keys can have its version-1 wrapper at
 index `N+3`: the type table registers no record at index `N+2`, and the wrapper
 directly follows the path record. This form has locator version 2 or 3. A
 scope with such a path is read with this grammar also when it has one of the
-fixed spans below. A joint with such a path names its operands only when the
-keys of each connector select a projected occurrence or the root completely.
-In each other case the operand containers are open (DR-490): the joint keeps
+fixed spans below or one of the class pairs 283/264 and 347/260. A joint with
+such a path names its operands only when the keys of each connector select a
+projected occurrence or the root completely. In each other case the operand containers are open (DR-490): the joint keeps
 native operands, and `assembly.connector-operands-assumed` and
 `assembly.motion-binding-assumed` are reported. The ordered
 occurrence GUIDs traverse child occurrences within the selected insertion,
