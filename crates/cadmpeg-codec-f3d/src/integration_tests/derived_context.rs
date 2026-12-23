@@ -14,7 +14,8 @@ use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
 use crate::loss::F3dLossCode;
 use crate::records::feature::derived_context::ZERO_GUID;
 use crate::test_support::assembly_fixture::{
-    f3z_archive, f3z_archive_with_design_description, redirections_json,
+    f3d_with_identity_xrefs, f3z_archive, f3z_archive_with_design_description, redirections_json,
+    XREF_ROLE,
 };
 use crate::test_support::record_archive::RecordArchive;
 use crate::test_support::zip_fixture::f3d_with_smbh;
@@ -167,27 +168,24 @@ fn a_decode_without_the_modeling_history_reports_no_derive_source() {
 /// the version that the archive states for it, and whether the archive has it.
 type Source = (&'static str, Option<&'static str>, bool);
 
-/// The path of the document that the derive of `root` links in an archive
-/// with the members `sources`, whether the decode read it, and the losses that
-/// name an archive member or several definitions.
-fn source_in_an_archive(
-    root: &[u8],
-    sources: &[Source],
-) -> (Option<String>, bool, Vec<String>, DecodeResult) {
+/// The decode of an archive with the members `design` and `sources`. The
+/// design is the root of the archive, or a component that the root places
+/// where `placed` holds.
+fn decode_beside(design: &[u8], placed: bool, sources: &[Source]) -> DecodeResult {
     let targets = sources
         .iter()
         .map(|(path, ..)| (*path, "source-role"))
         .collect::<Vec<_>>();
     let mut table: serde_json::Value =
-        serde_json::from_str(&redirections_json("root.f3d", &targets)).unwrap();
+        serde_json::from_str(&redirections_json("design.f3d", &targets)).unwrap();
     for row in table["references"].as_array_mut().into_iter().flatten() {
         row["type"] = "DERIVED".into();
     }
-    let mut zip = zip::ZipWriter::new_append(Cursor::new(root.to_vec())).unwrap();
+    let mut zip = zip::ZipWriter::new_append(Cursor::new(design.to_vec())).unwrap();
     let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
     zip.start_file("RedirectionsStream.dat", stored).unwrap();
     zip.write_all(table.to_string().as_bytes()).unwrap();
-    let root = zip.finish().unwrap().into_inner();
+    let design = zip.finish().unwrap().into_inner();
 
     let objects = sources
         .iter()
@@ -207,7 +205,12 @@ fn source_in_an_archive(
         "designDescription": { "designGraphs": [{ "rootIds": [], "designObjects": objects }] }
     });
     let member = f3d_with_smbh(&super::synthetic_geometry_smbh());
-    let mut members = vec![("root.f3d", &root[..])];
+    let assembly =
+        f3d_with_identity_xrefs("assembly-design", "root.f3d", &[("design.f3d", XREF_ROLE)]);
+    let mut members = vec![("design.f3d", &design[..])];
+    if placed {
+        members.push(("root.f3d", &assembly[..]));
+    }
     members.extend(
         sources
             .iter()
@@ -215,11 +218,22 @@ fn source_in_an_archive(
             .map(|(path, ..)| (*path, &member[..])),
     );
     let archive = f3z_archive_with_design_description(
-        "root.f3d",
+        if placed { "root.f3d" } else { "design.f3d" },
         &members,
         description.to_string().as_bytes(),
     );
-    let result = decode(&archive, DecodeDemand::everything());
+    decode(&archive, DecodeDemand::everything())
+}
+
+/// The path of the document that the derive of `design` links in the archive
+/// of `decode_beside`, whether the decode read it, and the losses that name an
+/// archive member or several definitions.
+fn source_in_an_archive(
+    design: &[u8],
+    placed: bool,
+    sources: &[Source],
+) -> (Option<String>, bool, Vec<String>, DecodeResult) {
+    let result = decode_beside(design, placed, sources);
     let ir = result.ir();
     let [document] = ir
         .design
@@ -258,92 +272,167 @@ fn source_in_an_archive(
     (path, read, named, result)
 }
 
+/// The loss of the archive member `path` that is read as the document of the
+/// derive record because of `reason`.
+fn read_as(path: &str, reason: &str) -> String {
+    format!("the archive member {path} is read as the document `{NAME}` that a derive record names: {reason} (DR-4509).")
+}
+
+/// The loss of the archive member `path` of another version.
+fn passed(path: &str) -> String {
+    format!("the archive member {path} is not read as the document `{NAME}` that a derive record names: it has the stored asset GUID and another version (DR-4509).")
+}
+
 #[test]
 fn a_derive_links_the_archive_member_with_its_version_or_its_asset() {
+    // The asset GUID of each member.
     let asset = crate::manifest::GENERATED_ASSET_FOLDER_GUID;
-    let by_asset = |path: &str| {
-        vec![format!(
-            "the archive member {path} is read as the document `{NAME}` that a derive record names (DR-4509)."
-        )]
-    };
-    let one: &[Source] = &[("source.f3d", Some(VERSION), true)];
-    let unversioned: &[Source] = &[("source.f3d", None, true)];
-    let newer: &[Source] = &[("source.f3d", Some(OTHER_VERSION), true)];
-    let absent: &[Source] = &[("source.f3d", Some(VERSION), false)];
-    let two: &[Source] = &[
-        ("first.f3d", Some(VERSION), true),
-        ("second.f3d", Some(VERSION), true),
-    ];
-    let after_another: &[Source] = &[
-        ("another.f3d", Some(OTHER_VERSION), true),
-        ("source.f3d", Some(VERSION), true),
-    ];
-    for (asset, version, sources, path, read, losses) in [
+    let of = |path, version| (path, version, true);
+    let [exact, unversioned, newer] =
+        [Some(VERSION), None, Some(OTHER_VERSION)].map(|version| of("source.f3d", version));
+    let absent = ("source.f3d", Some(VERSION), false);
+    let by_asset = || vec![read_as("source.f3d", "it has the stored asset GUID")];
+    let found = Some(("source.f3d", true));
+    for (asset, version, sources, member, losses) in [
+        (asset, Some(VERSION), vec![exact], found, Vec::new()),
+        (ZERO_GUID, Some(VERSION), vec![exact], found, Vec::new()),
         (
             GUID,
             Some(VERSION),
-            one,
-            Some("source.f3d"),
-            true,
-            Vec::new(),
-        ),
-        (
-            GUID,
-            Some(VERSION),
-            after_another,
-            Some("source.f3d"),
-            true,
-            Vec::new(),
-        ),
-        (
-            GUID,
-            Some(VERSION),
-            absent,
-            Some("source.f3d"),
-            false,
-            Vec::new(),
-        ),
-        (
-            GUID,
-            Some(VERSION),
-            two,
-            Some("first.f3d"),
-            true,
-            by_asset("first.f3d"),
+            vec![exact],
+            found,
+            vec![read_as(
+                "source.f3d",
+                "it has the stored version and another asset GUID",
+            )],
         ),
         (
             asset,
             Some(VERSION),
-            unversioned,
-            Some("source.f3d"),
-            true,
-            by_asset("source.f3d"),
+            vec![of("another.f3d", Some(OTHER_VERSION)), exact],
+            found,
+            Vec::new(),
         ),
-        // The member has the asset GUID of the record and another version.
-        (asset, Some(VERSION), newer, None, false, Vec::new()),
-        (GUID, Some(VERSION), unversioned, None, false, Vec::new()),
+        (
+            GUID,
+            Some(VERSION),
+            vec![absent],
+            Some(("source.f3d", false)),
+            Vec::new(),
+        ),
+        (
+            asset,
+            Some(VERSION),
+            vec![
+                of("second.f3d", Some(VERSION)),
+                of("first.f3d", Some(VERSION)),
+            ],
+            Some(("first.f3d", true)),
+            vec![read_as("first.f3d", "2 members have the stored version")],
+        ),
+        (
+            asset,
+            Some(VERSION),
+            vec![("another.f3d", Some(VERSION), false), exact],
+            found,
+            vec![read_as("source.f3d", "2 members have the stored version")],
+        ),
+        (asset, Some(VERSION), vec![unversioned], found, by_asset()),
+        (
+            asset,
+            Some(VERSION),
+            vec![newer],
+            None,
+            vec![passed("source.f3d")],
+        ),
+        (GUID, Some(VERSION), vec![newer], None, Vec::new()),
+        (GUID, Some(VERSION), vec![unversioned], None, Vec::new()),
+        (asset, None, vec![exact], found, by_asset()),
+        (asset, None, vec![unversioned], found, by_asset()),
+        (asset, None, vec![newer], None, vec![passed("source.f3d")]),
         (
             asset,
             None,
-            one,
-            Some("source.f3d"),
-            true,
-            by_asset("source.f3d"),
+            vec![
+                of("another.f3d", Some(OTHER_VERSION)),
+                exact,
+                of("third.f3d", None),
+            ],
+            found,
+            vec![
+                read_as("source.f3d", "2 members have the stored asset GUID"),
+                passed("another.f3d"),
+            ],
         ),
-        (GUID, None, one, None, false, Vec::new()),
-        (ZERO_GUID, None, one, None, false, Vec::new()),
+        (GUID, None, vec![exact], None, Vec::new()),
+        (GUID, None, vec![unversioned], None, Vec::new()),
+        (ZERO_GUID, None, vec![unversioned], None, Vec::new()),
     ] {
-        let case = format!("{asset} {version:?} {sources:?}");
-        let (found, found_read, found_losses, result) =
-            source_in_an_archive(&design_of(asset, version), sources);
-        assert_eq!(found.as_deref(), path, "{case}");
-        assert_eq!(found_read, read, "{case}");
-        assert_eq!(found_losses, losses, "{case}");
-        let definitions = &result.ir().model.product_definitions;
-        let named = definitions
-            .iter()
-            .filter(|row| row.source_name.as_deref() == Some(NAME))
-            .count();
-        assert_eq!(named, usize::from(path.is_none()), "{case}");
+        for placed in [false, true] {
+            let case = format!("{asset} {version:?} {sources:?} {placed}");
+            let (path, read, found_losses, result) =
+                source_in_an_archive(&design_of(asset, version), placed, &sources);
+            assert_eq!(path.as_deref().map(|path| (path, read)), member, "{case}");
+            assert_eq!(found_losses, losses, "{case}");
+            let definitions = &result.ir().model.product_definitions;
+            let named = definitions
+                .iter()
+                .filter(|row| row.source_name.as_deref() == Some(NAME))
+                .count();
+            assert_eq!(named, usize::from(member.is_none()), "{case}");
+        }
+    }
+}
+
+/// A design whose one timeline item is an `ExternalDerived` record of one body
+/// of the document with the asset GUID `asset`.
+fn external_derive_of(asset: &str) -> Vec<u8> {
+    let element = |body: &mut Vec<u8>, record: u64, type_guid: &str| {
+        body.push(1);
+        body.extend_from_slice(&record.to_le_bytes());
+        body.push(1);
+        body.extend_from_slice(&77u64.to_le_bytes());
+        body.push(0);
+        lp_ascii(body, type_guid);
+    };
+    let mut body = vec![0; 8];
+    body.extend_from_slice(&[1, 0, 0, 0, 0, 0]);
+    lp_utf16(&mut body, asset);
+    element(&mut body, 3, ROOT_TYPE);
+    body.push(0);
+    lp_utf16(&mut body, NAME);
+    lp_utf16(&mut body, NAME);
+    push_reference_u64(&mut body, 479);
+    element(&mut body, 275, "D3937028-C20C-4E65-B010-94AD418A5C20");
+    body.extend_from_slice(&[0xFF; 4]);
+    lp_utf16(&mut body, "ExternalDerived");
+    body.extend_from_slice(&[0; 8]);
+    lp_utf16(&mut body, "Derived from Source");
+    let mut records = RecordArchive::new();
+    records.append_unpaired((EXTERNAL_DERIVE_TYPE, 4), RECORD, &body);
+    records.finish(&super::synthetic_geometry_smbh(), RECORD)
+}
+
+#[test]
+fn an_archive_follows_the_external_derive_of_its_root_and_not_of_a_placed_member() {
+    let design = external_derive_of(crate::manifest::GENERATED_ASSET_FOLDER_GUID);
+    for placed in [false, true] {
+        let result = decode_beside(&design, placed, &[("source.f3d", None, true)]);
+        let ir = result.ir();
+        let links = ir.design.features.iter().filter(|feature| {
+            matches!(
+                &feature.definition.operation,
+                FeatureOperation::Stored {
+                    origin: StoredOrigin::Linked(_),
+                    ..
+                }
+            )
+        });
+        assert_eq!(links.count(), usize::from(!placed));
+        let sources = ir.model.product_definitions.iter().filter(|definition| {
+            matches!(&definition.storage, Storage::File { document, .. }
+                if document.path.as_ref().is_some_and(|path| path.as_str() == "source.f3d"))
+        });
+        assert_eq!(sources.count(), usize::from(!placed));
     }
 }

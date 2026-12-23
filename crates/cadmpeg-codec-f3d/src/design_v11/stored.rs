@@ -149,6 +149,9 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
             source.assume(F3dLossCode::FeatureDerivedSourceAssumed, link.assumed);
             source.mark(link.field, cadmpeg_ir::Exactness::Inferred);
             source.unread.extend(link.unread);
+            for element in link.unstated {
+                source.unstated(element);
+            }
             if part {
                 source
                     .unread

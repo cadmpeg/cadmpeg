@@ -3,6 +3,7 @@
 //! the archive packs
 //! ([spec §1.5](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#15-multi-document-archives-f3z)).
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -29,16 +30,17 @@ use crate::records::feature::derived_context::DesignDerivedContext;
 use crate::xref::message_name;
 
 /// The derive records of one archive member, in both forms, and the members
-/// its Redirections table lists as derived sources.
+/// its Redirections table lists as derived sources and as external components.
 struct Document {
     asset_guid: Option<String>,
     derives: Vec<DesignExternalDerive>,
     contexts: Vec<DesignDerivedContext>,
     sources: Vec<String>,
+    placed: Vec<String>,
 }
 
-/// The derive records of the model root and of the members it reaches through
-/// derives, with the archive member each names.
+/// The derive records of the model root and of the members it reaches, with
+/// the archive member each names.
 #[derive(Default)]
 pub(super) struct Followed {
     /// The model root's member path.
@@ -49,6 +51,9 @@ pub(super) struct Followed {
     /// The source member of each `DerivedContext` record, by the external
     /// definition of the document that it names.
     contexts: BTreeMap<ProductDefinitionId, Source>,
+    /// The members with the stored asset GUID of a `DerivedContext` record and
+    /// another version, by the definition of the document that it names.
+    passed: BTreeMap<ProductDefinitionId, BTreeSet<String>>,
     /// The identity of each followed source member.
     identities: BTreeMap<String, ExternalDocument>,
     /// The definition and placement scope of each source member that the
@@ -59,8 +64,9 @@ pub(super) struct Followed {
 /// The archive member that holds the document of a `DerivedContext` record.
 struct Source {
     path: String,
-    /// The member is the one that states the version URN of the record.
-    settled: bool,
+    /// What the reading rests on, where it is not the one member with the
+    /// stored version URN and no other asset GUID.
+    assumed: Option<String>,
 }
 
 impl Followed {
@@ -77,6 +83,25 @@ impl Followed {
         scope: String,
     ) {
         self.merged.insert(path.to_owned(), (definition, scope));
+    }
+
+    /// Records the member of a record that names `document`. A member that the
+    /// stored version settles goes before another one.
+    fn join(&mut self, document: ProductDefinitionId, source: Source) {
+        match self.contexts.entry(document) {
+            Entry::Vacant(vacant) => {
+                vacant.insert(source);
+            }
+            Entry::Occupied(mut held) if held.get().path != source.path => {
+                let held = held.get_mut();
+                if held.assumed.is_some() && source.assumed.is_none() {
+                    *held = source;
+                }
+                held.assumed =
+                    Some("the tables of the deriving documents list different members".to_owned());
+            }
+            Entry::Occupied(_) => {}
+        }
     }
 }
 
@@ -95,22 +120,38 @@ fn read_document(
     let read = session
         .archive
         .with_member_scan(&session.scan, path, |scan| {
-            let derives = decode_external_derives(scan)?;
-            let contexts = crate::design::decode::derived_context::decode(ctx, scan)?;
-            let sources = match crate::xref::decode(ctx, scan, &mut Vec::new()) {
-                Ok(Some(table)) => table
-                    .derived_references
-                    .iter()
-                    .map(|row| row.relative_path.as_str().to_owned())
-                    .collect(),
-                Ok(None) => Vec::new(),
-                Err(failure) => return Err(failure.error),
+            let (sources, placed): (Vec<_>, _) =
+                match crate::xref::decode(ctx, scan, &mut Vec::new()) {
+                    Ok(Some(table)) => (
+                        table
+                            .derived_references
+                            .iter()
+                            .map(|row| row.relative_path.as_str().to_owned())
+                            .collect(),
+                        table
+                            .references
+                            .iter()
+                            .map(|row| row.relative_path.as_str().to_owned())
+                            .collect(),
+                    ),
+                    Ok(None) => (Vec::new(), Vec::new()),
+                    Err(failure) => return Err(failure.error),
+                };
+            // A derive reaches only the members that the table lists as sources.
+            let (derives, contexts) = if sources.is_empty() {
+                (Vec::new(), Vec::new())
+            } else {
+                (
+                    decode_external_derives(scan)?,
+                    crate::design::decode::derived_context::decode(ctx, scan)?,
+                )
             };
             Ok(Document {
                 asset_guid: scan.design_asset_guid().map(str::to_owned),
                 derives,
                 contexts,
                 sources,
+                placed,
             })
         });
     match read {
@@ -118,6 +159,21 @@ fn read_document(
         Err(error @ CodecError::ResourceLimit(_)) => Err(error),
         Err(_) => Ok(None),
     }
+}
+
+/// The document at `path`, read once. `None` where the archive does not hold
+/// it or it is unreadable.
+fn document<'c>(
+    ctx: &DecodeContext<'_>,
+    session: &F3zSession<'_>,
+    cache: &'c mut BTreeMap<String, Option<Document>>,
+    path: &str,
+) -> Result<Option<&'c Document>, CodecError> {
+    if !cache.contains_key(path) {
+        let document = read_document(ctx, session, path)?;
+        cache.insert(path.to_owned(), document);
+    }
+    Ok(cache.get(path).and_then(Option::as_ref))
 }
 
 /// The member among `candidates` whose Design asset GUID is `guid`.
@@ -129,66 +185,95 @@ fn locate(
     guid: &str,
 ) -> Result<Option<String>, CodecError> {
     for path in candidates {
-        if !cache.contains_key(path) {
-            let document = read_document(ctx, session, path)?;
-            cache.insert(path.clone(), document);
-        }
-        let matches = cache
-            .get(path)
-            .and_then(Option::as_ref)
-            .and_then(|document| document.asset_guid.as_deref())
-            .is_some_and(|asset| asset.eq_ignore_ascii_case(guid));
-        if matches {
+        let asset = document(ctx, session, cache, path)?
+            .and_then(|document| document.asset_guid.as_deref());
+        if asset.is_some_and(|asset| asset.eq_ignore_ascii_case(guid)) {
             return Ok(Some(path.clone()));
         }
     }
     Ok(None)
 }
 
-/// The member among `sources` that holds the document of `context`: one that
-/// states its version URN, or else the first of the Design asset GUID that the
-/// record stores and of no other version.
+/// Whether the version URN `stated` of a member is that of another version
+/// than `context` stores: its version URN, or else the version number at the
+/// end of the document name.
+fn is_another_version(context: &DesignDerivedContext, stated: &str) -> bool {
+    if let Some(version) = &context.source_version_urn {
+        return version != stated;
+    }
+    let number = |text: &str, before| {
+        let (_, number) = text.rsplit_once::<&str>(before)?;
+        number.parse::<u64>().ok()
+    };
+    number(&context.source_name, " v")
+        .zip(number(stated, "?version="))
+        .is_some_and(|(stored, stated)| stored != stated)
+}
+
+/// The members among `sources` that hold the document of `context`, and those
+/// that it passes over: the members for which the design description states its
+/// version URN, or else those with the Design asset GUID that it stores, of
+/// which the ones of another version are passed over.
 fn context_source(
     ctx: &DecodeContext<'_>,
     session: &F3zSession<'_>,
     cache: &mut BTreeMap<String, Option<Document>>,
     sources: &[String],
     context: &DesignDerivedContext,
-) -> Result<Option<Source>, CodecError> {
+) -> Result<(Option<Source>, Vec<String>), CodecError> {
     let version = context.source_version_urn.as_deref();
     let stated = |path: &str| {
         let identity = session.document_identity(path)?;
         identity.version.as_ref().map(NonBlankString::as_str)
     };
-    if version.is_some() {
-        let same = sources
-            .iter()
-            .filter(|path| stated(path) == version)
-            .collect::<BTreeSet<_>>();
-        if let Some(path) = same.first() {
-            return Ok(Some(Source {
-                path: (*path).clone(),
-                settled: same.len() == 1,
-            }));
-        }
+    let mut sources = sources.to_vec();
+    sources.sort_unstable();
+    sources.dedup();
+    let mut same = Vec::new();
+    let mut other = Vec::new();
+    for path in &sources {
+        let asset = document(ctx, session, cache, path)?
+            .and_then(|document| document.asset_guid.as_deref())
+            .zip(context.source_asset.as_deref())
+            .map(|(asset, stored)| asset.eq_ignore_ascii_case(stored));
+        same.push((path, asset));
     }
-    let Some(guid) = &context.source_asset else {
-        return Ok(None);
-    };
-    let candidates = sources
+    let versioned = |path: &str| version.is_some() && stated(path) == version;
+    let by_version = same.iter().any(|(path, _)| versioned(path));
+    same.retain(|(path, asset)| {
+        if by_version {
+            return versioned(path);
+        }
+        if *asset != Some(true) {
+            return false;
+        }
+        let another = stated(path).is_some_and(|stated| is_another_version(context, stated));
+        if another {
+            other.push((*path).clone());
+        }
+        !another
+    });
+    let Some((path, asset)) = same
         .iter()
-        .filter(|path| version.is_none() || stated(path).is_none())
-        .cloned()
-        .collect::<Vec<_>>();
-    let path = locate(ctx, session, cache, &candidates, guid)?;
-    Ok(path.map(|path| Source {
-        path,
-        settled: false,
-    }))
+        .find(|(_, asset)| *asset == Some(true))
+        .or(same.first())
+    else {
+        return Ok((None, other));
+    };
+    let assumed = match (by_version, same.len(), *asset != Some(false)) {
+        (true, 1, true) => None,
+        (true, 1, false) => Some("it has the stored version and another asset GUID".to_owned()),
+        (true, count, _) => Some(format!("{count} members have the stored version")),
+        (false, 1, _) => Some("it has the stored asset GUID".to_owned()),
+        (false, count, _) => Some(format!("{count} members have the stored asset GUID")),
+    };
+    let path = (*path).clone();
+    Ok((Some(Source { path, assumed }), other))
 }
 
 /// Resolves each derive record of the model root, and of each member it
-/// reaches, to the archive member that holds its source document.
+/// reaches through derives, to the archive member that holds its source
+/// document, and the `DerivedContext` records of the members that it places.
 pub(super) fn resolve(
     ctx: &DecodeContext<'_>,
     session: &F3zSession<'_>,
@@ -199,19 +284,25 @@ pub(super) fn resolve(
         ..Followed::default()
     };
     let mut cache = BTreeMap::new();
-    let document = read_document(ctx, session, &root)?;
-    cache.insert(root.clone(), document);
-    let mut visited = BTreeSet::from([root.clone()]);
-    let mut pending = vec![root];
-    while let Some(from) = pending.pop() {
-        let (derives, contexts, sources) = match cache.get(&from).and_then(Option::as_ref) {
-            Some(document) => (
-                document.derives.clone(),
-                document.contexts.clone(),
-                document.sources.clone(),
-            ),
-            None => continue,
+    // Each member, and whether derives reach it.
+    let mut visited = BTreeSet::from([(root.clone(), true)]);
+    let mut pending = vec![(root, true)];
+    while let Some((from, derived)) = pending.pop() {
+        let Some(document) = document(ctx, session, &mut cache, &from)? else {
+            continue;
         };
+        let derives = if derived {
+            document.derives.clone()
+        } else {
+            Vec::new()
+        };
+        let contexts = document.contexts.clone();
+        let sources = document.sources.clone();
+        for to in &document.placed {
+            if visited.insert((to.clone(), false)) {
+                pending.push((to.clone(), false));
+            }
+        }
         let mut targets = Vec::new();
         for derive in derives {
             let Some(to) = locate(
@@ -232,17 +323,22 @@ pub(super) fn resolve(
             targets.push(to);
         }
         for context in contexts {
-            let Some(source) = context_source(ctx, session, &mut cache, &sources, &context)? else {
-                continue;
-            };
-            targets.push(source.path.clone());
-            followed
-                .contexts
-                .entry(definition_id(&context))
-                .or_insert(source);
+            let document = definition_id(&context);
+            let (source, passed) = context_source(ctx, session, &mut cache, &sources, &context)?;
+            if !passed.is_empty() {
+                followed
+                    .passed
+                    .entry(document.clone())
+                    .or_default()
+                    .extend(passed);
+            }
+            if let Some(source) = source {
+                targets.push(source.path.clone());
+                followed.join(document, source);
+            }
         }
         for to in targets {
-            if visited.insert(to.clone()) {
+            if visited.insert((to.clone(), true)) {
                 let identity = session.document_identity(&to).cloned().unwrap_or_default();
                 followed.identities.insert(
                     to.clone(),
@@ -251,7 +347,7 @@ pub(super) fn resolve(
                         ..identity
                     },
                 );
-                pending.push(to);
+                pending.push((to, true));
             }
         }
     }
@@ -519,29 +615,44 @@ pub(super) fn apply(
             ));
         }
     }
+    let known = || {
+        let followed_paths = followed.identities.keys();
+        let passed = followed.passed.values().flatten();
+        followed_paths
+            .chain(passed)
+            .map(String::as_str)
+            .chain([followed.root.as_str()])
+    };
+    let names = ir
+        .model
+        .product_definitions
+        .iter()
+        .filter_map(|definition| Some((&definition.id, definition.source_name.as_deref()?)))
+        .collect::<BTreeMap<_, _>>();
     let mut members = BTreeMap::new();
     for (document, source) in &followed.contexts {
-        let named = ir
-            .model
-            .product_definitions
-            .iter()
-            .find(|definition| definition.id == *document);
-        let (Some(member), Some(named)) = (definitions.get(&source.path), named) else {
+        let (Some(member), Some(name)) = (definitions.get(&source.path), names.get(document))
+        else {
             continue;
         };
-        if !source.settled {
-            let known = followed
-                .identities
-                .keys()
-                .map(String::as_str)
-                .chain([followed.root.as_str()]);
+        if let Some(assumed) = &source.assumed {
             losses.push(F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-                "the archive member {} is read as the document `{}` that a derive record names (DR-4509).",
-                message_name(&source.path, known),
-                named.source_name.as_deref().unwrap_or_default()
+                "the archive member {} is read as the document `{name}` that a derive record names: {assumed} (DR-4509).",
+                message_name(&source.path, known())
             )));
         }
         members.insert(document.clone(), member.clone());
+    }
+    for (document, passed) in &followed.passed {
+        let Some(name) = names.get(document) else {
+            continue;
+        };
+        for path in passed {
+            losses.push(F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
+                "the archive member {} is not read as the document `{name}` that a derive record names: it has the stored asset GUID and another version (DR-4509).",
+                message_name(path, known())
+            )));
+        }
     }
     unite(ir, &members, losses)
 }

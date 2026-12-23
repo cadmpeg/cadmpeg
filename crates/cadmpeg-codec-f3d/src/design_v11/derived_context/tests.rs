@@ -78,12 +78,17 @@ fn all(context: &DesignDerivedContext) -> BTreeSet<u32> {
     scopes.map(|scope| scope.scope_record_index).collect()
 }
 
-/// The link of `context` for its scopes `led`, and what it leaves unread of
-/// the source. The field that its assumption names is stated.
-fn link(context: &DesignDerivedContext, led: &BTreeSet<u32>) -> (Link, Option<&'static str>) {
+/// The link of `context` for its scopes `led`, what it does not state of the
+/// source, and the elements that its selection leaves out. The field that its
+/// assumption names is stated.
+fn link(
+    context: &DesignDerivedContext,
+    led: &BTreeSet<u32>,
+) -> (Link, Vec<&'static str>, Vec<&'static str>) {
     let Linked {
         origin,
         unread,
+        unstated,
         assumed,
         field,
     } = linked(context, led);
@@ -93,7 +98,7 @@ fn link(context: &DesignDerivedContext, led: &BTreeSet<u32>) -> (Link, Option<&'
     let path = format!("/{}", field.replace('.', "/"));
     assert!(value.pointer(&path).is_some(), "{path}: {value}");
     match origin {
-        StoredOrigin::Linked(link) => (*link, unread),
+        StoredOrigin::Linked(link) => (*link, unread, unstated),
         other => panic!("a link: {other:?}"),
     }
 }
@@ -149,8 +154,8 @@ fn each_source_body_in_the_source_document_is_one_pick_of_the_link() {
             ],
         ],
     );
-    let (link, unread) = link(&context, &all(&context));
-    assert_eq!(unread, None);
+    let (link, unread, unstated) = link(&context, &all(&context));
+    assert!(unread.is_empty() && unstated.is_empty());
     assert!(link.document.is_none() && link.transform.is_none() && link.scale.is_none());
     assert_eq!(link.associative, None);
     assert_eq!(
@@ -179,64 +184,93 @@ fn each_source_body_in_the_source_document_is_one_pick_of_the_link() {
     assert_eq!(records, [vec![855], vec![856], vec![857]]);
 }
 
-/// What the link of a record whose scopes name the elements `scopes` leaves
-/// unread of the source. The link names the source document alone.
-fn unread(scopes: &[&[Option<Element>]]) -> &'static str {
-    let context = context(40, scopes);
-    let (link, unread) = link(&context, &all(&context));
-    assert!(link.source.is_none());
-    assert_eq!(
-        link.document.expect("the document").definition,
-        definition_id(&context)
-    );
-    unread.expect("the source bodies are unread")
+/// The record of each body that `link` selects. `None` where it selects none.
+fn picked(link: &Link) -> Option<Vec<i64>> {
+    let Picks::Named(picks) = &link.source.as_ref()?.picks else {
+        return None;
+    };
+    let record = |value: &NativeNameValue| match value {
+        NativeNameValue::Integers(record) => record[0],
+        other => panic!("{other:?}"),
+    };
+    let picks = picks.as_slice().iter();
+    Some(
+        picks
+            .map(|pick| record(&pick.native.as_ref().unwrap().value))
+            .collect(),
+    )
 }
+
+const NONE: &str = "the source bodies (the derive record names none for the feature)";
+const ABSENT: &str =
+    "the source body of a scope or of a reference of a scope (the derive record names none)";
 
 #[test]
 fn a_record_that_names_no_body_links_the_document() {
     let scopes: [&[&[Option<Element>]]; 5] =
         [&[], &[&[]], &[&[None]], &[&[], &[None]], &[&[None; 2]]];
     for scopes in scopes {
-        assert_eq!(
-            unread(scopes),
-            "the source bodies (the derive record names none for the feature)"
-        );
+        let context = context(40, scopes);
+        let (link, unread, unstated) = link(&context, &all(&context));
+        assert!(link.source.is_none());
+        let document = link.document.expect("the document");
+        assert_eq!(document.definition, definition_id(&context));
+        assert_eq!((unread, unstated), (vec![NONE], Vec::new()));
     }
 }
 
 #[test]
-fn a_source_that_is_not_a_body_of_the_source_document_leaves_the_bodies_unread() {
+fn an_element_that_is_no_body_of_the_source_document_stays_beside_the_selection() {
     let inside = Some((Body, 855, IN));
-    for (other, reason) in [
+    for (other, element) in [
         (
-            Some((Body, 856, Some(false))),
-            "the source bodies (the derive record names one with another source identity)",
+            (Body, 856, Some(false)),
+            "a source body with another source identity",
         ),
         (
-            Some((Body, 856, None)),
-            "the source bodies (the derive record does not settle the document of one)",
+            (Body, 856, None),
+            "a source body whose document the derive record does not settle",
         ),
+        ((Sketch, 856, IN), "a source sketch"),
         (
-            Some((Sketch, 856, IN)),
-            "the source elements (the derive record names a sketch)",
-        ),
-        (
-            None,
-            "the source bodies (the derive record names none for a scope or for a reference of a scope)",
+            (Body, 1 << 63, IN),
+            "a source body whose record index exceeds the range of a name",
         ),
     ] {
-        assert_eq!(unread(&[&[inside, other]]), reason);
-        assert_eq!(unread(&[&[inside], &[other]]), reason);
+        let other = Some(other);
+        let scopes: [&[&[Option<Element>]]; 3] = [
+            &[&[inside, other]],
+            &[&[other], &[inside]],
+            &[&[other, other], &[inside]],
+        ];
+        for scopes in scopes {
+            let context = context(40, scopes);
+            let (link, unread, unstated) = link(&context, &all(&context));
+            assert_eq!(picked(&link), Some(vec![855]), "{element}");
+            assert!(link.document.is_none());
+            assert_eq!((unread, unstated), (Vec::new(), vec![element]));
+        }
+        // The record names elements, and none of them is selected.
+        let context = context(40, &[&[other, None]]);
+        let (link, unread, unstated) = link(&context, &all(&context));
+        assert_eq!(link.source.unwrap().picks, Picks::Unread);
+        let document = link.document.expect("the document");
+        assert_eq!(document.definition, definition_id(&context));
+        assert_eq!((unread, unstated), (vec![ABSENT, element], Vec::new()));
     }
-    assert_eq!(
-        unread(&[&[inside], &[]]),
-        "the source bodies (the derive record names none for a scope or for a reference of a scope)"
-    );
-    let above = Some((Body, 1 << 63, IN));
-    assert_eq!(
-        unread(&[&[above]]),
-        "the source bodies (the record index of one exceeds the range of a name)"
-    );
+}
+
+#[test]
+fn a_scope_or_a_reference_without_a_source_leaves_the_other_bodies_selected() {
+    let inside = Some((Body, 855, IN));
+    let scopes: [&[&[Option<Element>]]; 3] =
+        [&[&[inside, None]], &[&[inside], &[]], &[&[None], &[inside]]];
+    for scopes in scopes {
+        let context = context(40, scopes);
+        let (link, unread, unstated) = link(&context, &all(&context));
+        assert_eq!(picked(&link), Some(vec![855]));
+        assert_eq!((unread, unstated), (vec![ABSENT], Vec::new()));
+    }
 }
 
 #[test]
@@ -245,32 +279,14 @@ fn the_sources_of_a_scope_that_the_feature_does_not_hold_are_no_picks() {
         40,
         &[&[Some((Body, 855, IN))], &[Some((Body, 856, IN))], &[]],
     );
-    let picked = |led: &[u32]| {
-        let (link, unread) = link(&context, &led.iter().copied().collect());
-        let picks = link.source.map(|source| match source.picks {
-            Picks::Named(picks) => picks
-                .into_vec()
-                .into_iter()
-                .map(|pick| pick.native.unwrap().value)
-                .collect::<Vec<_>>(),
-            other => panic!("{other:?}"),
-        });
-        (picks, unread)
+    let of = |led: &[u32]| {
+        let (link, unread, _) = link(&context, &led.iter().copied().collect());
+        (picked(&link), unread)
     };
-    let record = |record| NativeNameValue::Integers(vec![record]);
-    assert_eq!(picked(&[41]), (Some(vec![record(855)]), None));
-    assert_eq!(picked(&[42]), (Some(vec![record(856)]), None));
-    assert_eq!(
-        picked(&[41, 42]),
-        (Some(vec![record(855), record(856)]), None)
-    );
-    assert_eq!(
-        picked(&[43]),
-        (
-            None,
-            Some("the source bodies (the derive record names none for the feature)")
-        )
-    );
+    assert_eq!(of(&[41]), (Some(vec![855]), Vec::new()));
+    assert_eq!(of(&[42]), (Some(vec![856]), Vec::new()));
+    assert_eq!(of(&[41, 42]), (Some(vec![855, 856]), Vec::new()));
+    assert_eq!(of(&[43]), (None, vec![NONE]));
 }
 
 fn derived_scope(stream: &str, record: u32) -> DesignParameterScope {
@@ -464,13 +480,34 @@ fn the_records_of_one_cloud_file_version_share_one_definition() {
         contexts[3].source_version_urn = Some(VERSION.replace("17", "18"));
     });
     assert_eq!(found, [0, 3]);
-    let id = &context(50, &[]).id;
+    assert_eq!(losses, [shared(50, "Other v17", "another name")]);
+}
+
+/// The loss of the record `record`, whose document `name` has `other` than
+/// that of the first record of its version.
+fn shared(record: u32, name: &str, other: &str) -> LossNote {
+    let id = &context(record, &[]).id;
+    F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
+        "derive record {id}: the document `{name}` has {other} than the document `Source v17` of the same stored version, and both are read as one (DR-4509)."
+    ))
+}
+
+#[test]
+fn a_loss_names_each_record_of_a_shared_version_with_another_asset() {
+    let (found, losses) = definitions_of([40, 50, 60], |contexts| {
+        contexts[0].source_asset = Some("AAAAAAAA-2222-4333-8444-555555555555".to_owned());
+        contexts[1].source_asset = Some("aaaaaaaa-2222-4333-8444-555555555555".to_owned());
+        contexts[2].source_name = "Other v17".to_owned();
+    });
+    assert_eq!(found, [0]);
     assert_eq!(
         losses,
-        [F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-            "derive record {id}: the document `Other v17` has the stored version of the document `Source v17` and takes its name (DR-4509)."
-        ))]
+        [shared(60, "Other v17", "another name and asset GUID")]
     );
+    let (_, losses) = definitions_of([40, 50], |contexts| {
+        contexts[1].source_asset = Some("aaaaaaaa-2222-4333-8444-555555555555".to_owned());
+    });
+    assert_eq!(losses, [shared(50, "Source v17", "another asset GUID")]);
 }
 
 #[test]
@@ -560,10 +597,8 @@ fn united(
 #[test]
 fn a_derive_links_the_definition_that_the_document_has_of_its_source() {
     let external = held("external", Some(VERSION), false);
-    let file = held("file", Some(VERSION), true);
     let own = definition_id(&two_records()[0]);
     for (rows, target) in [
-        (vec![external.clone(), file.clone()], file.id.clone()),
         (vec![external.clone()], external.id.clone()),
         (vec![held("latest", None, false)], own.clone()),
         (
@@ -584,22 +619,27 @@ fn a_derive_links_the_definition_that_the_document_has_of_its_source() {
 
 #[test]
 fn a_loss_names_the_definitions_that_state_one_source_version() {
-    for read in [false, true] {
-        let rows = ["first", "second"].map(|key| held(key, Some(VERSION), read));
-        let [first, second] = rows.clone().map(|row| row.id);
+    // The first document that the decode read goes before the others.
+    for (read, linked) in [
+        ([false, false, false], 0),
+        ([true, true, true], 0),
+        ([false, true, true], 1),
+        ([false, false, true], 2),
+    ] {
+        let mut keys = 0..;
+        let rows = read.map(|read| held(&keys.next().unwrap().to_string(), Some(VERSION), read));
+        let ids = rows.clone().map(|row| row.id);
         let (ir, losses) = united(rows.to_vec(), &BTreeMap::new());
-        assert_eq!(named(&ir), vec![first.clone(); 3]);
-        assert_eq!(defined(&ir), [first.clone(), second]);
+        assert_eq!(named(&ir), vec![ids[linked].clone(); 3]);
+        assert_eq!(defined(&ir), ids);
         assert_eq!(
             losses,
             [F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-                "2 definitions have the stored version of the derive source `Source v17`, and the derive links the first of them, {first} (DR-4509)."
+                "3 definitions have the stored version of the derive source `Source v17`, and the derive links {} (DR-4509).",
+                ids[linked]
             ))]
         );
     }
-    // One of them is a document that the decode read.
-    let rows = [false, true].map(|read| held(&read.to_string(), Some(VERSION), read));
-    assert_eq!(united(rows.to_vec(), &BTreeMap::new()).1, []);
 }
 
 #[test]

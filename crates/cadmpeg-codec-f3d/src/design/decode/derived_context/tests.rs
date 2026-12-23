@@ -15,6 +15,8 @@ use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::{indexed_header, lp_ascii, lp_utf16, push_reference_u64};
 
 const RECORD: u32 = 470;
+/// The entity that the type table lists for `RECORD`.
+const ENTITY: u64 = 470;
 const ASSET: &str = "1111abcd-2222-4333-8444-555555555555";
 const OTHER_ASSET: &str = "9999abcd-2222-4333-8444-555555555555";
 /// The value of each GUID that the reader does not keep.
@@ -550,13 +552,7 @@ type Row = (
     &'static str,
     &'static [u64],
 );
-const CONTEXT_ROW: Row = (
-    CONTEXT_TYPE,
-    EXTERNAL_DERIVE_TYPE,
-    2,
-    "Fusion",
-    &[RECORD as u64],
-);
+const CONTEXT_ROW: Row = (CONTEXT_TYPE, EXTERNAL_DERIVE_TYPE, 2, "Fusion", &[ENTITY]);
 
 fn base_row(version: u32) -> Row {
     (EXTERNAL_DERIVE_TYPE, "", version, "Fusion", &[])
@@ -651,7 +647,7 @@ fn a_record_whose_header_names_another_type_or_record_stays_unread() {
 fn a_record_that_its_type_row_names_twice_is_one_record() {
     let bytes = frame(Form::Key, ASSET, &[486], &[]).bytes;
     let (type_guid, base, version, add_in, _) = CONTEXT_ROW;
-    let twice = (type_guid, base, version, add_in, &[RECORD as u64; 2][..]);
+    let twice = (type_guid, base, version, add_in, &[ENTITY; 2][..]);
     assert_eq!(decoded((&[twice, base_row(2)], &bytes), None).len(), 1);
 }
 

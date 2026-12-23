@@ -236,12 +236,16 @@ fn linked(stated: &Stated) -> (&[BodyId], &cadmpeg_ir::design::feature::Link) {
         panic!("a link: {:#?}", stated.operation);
     };
     assert!(link.transform.is_none() && link.associative.is_none());
-    assert_ne!(link.source.is_some(), link.document.is_some());
+    let selected = link
+        .source
+        .as_ref()
+        .is_some_and(|source| source.picks != cadmpeg_ir::design::selection::Picks::Unread);
+    assert_ne!(selected, link.document.is_some());
     assert!(stated.noted(F3dLossCode::FeatureDerivedSourceAssumed));
     let [mark] = stated.marks.as_slice() else {
         panic!("one mark: {:#?}", stated.marks);
     };
-    let field = if link.source.is_some() {
+    let field = if selected {
         "value.origin.source"
     } else {
         "value.origin.document"
@@ -260,7 +264,7 @@ fn a_derived_base_links_the_source_document_that_its_derive_record_names() {
         }
         body
     };
-    for (body_of, has_picks, unread) in [
+    for (body_of, has_source, unread) in [
         (
             serde_json::Value::Null,
             false,
@@ -273,21 +277,86 @@ fn a_derived_base_links_the_source_document_that_its_derive_record_names() {
         ),
         (
             body_of(Some(false)),
-            false,
-            "does not state the source bodies (the derive record names one with another source identity), the frame",
+            true,
+            "does not state a source body with another source identity, the frame",
         ),
         (
             body_of(None),
-            false,
-            "does not state the source bodies (the derive record does not settle the document of one), the frame",
+            true,
+            "does not state a source body whose document the derive record does not settle, the frame",
         ),
     ] {
         let stated = derived_from(Some(&[(SCOPE, body_of)]));
         assert!(stated.lost(unread), "{:#?}", stated.losses);
         let (bodies, link) = linked(&stated);
         assert_eq!(bodies, [body("a")]);
-        assert_eq!(link.source.is_some(), has_picks);
+        assert_eq!(link.source.is_some(), has_source);
+        assert!(!stated.marked);
     }
+}
+
+/// The feature of two chained derived base scopes of the derive record
+/// `OWNER`, which has the rows `rows`.
+fn chained(rows: &[serde_json::Value]) -> Stated {
+    let scopes = [(SCOPE, 7), (SCOPE + 1, 8)].map(|(record, body)| {
+        let mut scope = scope_at(DesignFeatureKind::native("Derived Base Feature"), record);
+        let state = i64::from(record - SCOPE + 1);
+        scope
+            .try_edit(|draft| {
+                draft.byte_offset = 100;
+                draft.history_state_id = Some(state + 1);
+                draft.previous_history_state_id = Some(state);
+                draft.reference_count_offset = draft.byte_offset + 9;
+                draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
+                draft.layout_fixture_references();
+                draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
+                draft.frame_length = draft.paired_byte_offset - draft.byte_offset;
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        scope.derived_base_owner = Some(DesignDerivedBaseOwner {
+            record_index: Located {
+                value: OWNER,
+                offset: 0,
+            },
+            repeat_offset: 0,
+            result_body: Some(Located {
+                value: body,
+                offset: 0,
+            }),
+        });
+        scope
+    });
+    let mut document = bound(Document::new(scopes), &["a", "b"], &[(7, "a"), (8, "b")]);
+    document.grouped = vec![SCOPE + 1];
+    document.records.design_derived_contexts = vec![derive_record(rows)];
+    document.stated()
+}
+
+#[test]
+fn the_link_of_chained_scopes_selects_the_bodies_of_each_that_the_record_names() {
+    let row = |record: u32, source: u64, settled: bool| {
+        cadmpeg_core::json!({ "scope_record_index": record, "sources": [
+            { "kind": "body", "record_index": source, "matches_source_identity": settled }
+        ] })
+    };
+    let rows = [row(SCOPE, 855, true), row(SCOPE + 1, 856, true)];
+    let both = chained(&rows);
+    let (bodies, link) = linked(&both);
+    assert_eq!(bodies, [body("a"), body("b")]);
+    assert_eq!(picks(link.source.as_ref().unwrap()).len(), 2);
+    assert!(!both.marked);
+
+    // The record names one of the two scopes.
+    let one = chained(&rows[..1]);
+    assert_eq!(contributed(&one), Some(&[body("a"), body("b")][..]));
+    assert!(one.lost("the source and the frame of the derived bodies"));
+
+    // The selection leaves out a body of another document.
+    let part = chained(&[rows[0].clone(), row(SCOPE + 1, 856, false)]);
+    assert_eq!(picks(linked(&part).1.source.as_ref().unwrap()).len(), 1);
+    assert!(part.lost("a source body with another source identity"));
+    assert!(part.marked);
 }
 
 #[test]

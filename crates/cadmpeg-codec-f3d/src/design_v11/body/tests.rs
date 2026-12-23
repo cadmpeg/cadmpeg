@@ -198,6 +198,8 @@ pub(in crate::design_v11) struct Document {
         Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
     definitions: Vec<ProductDefinition>,
     pub(in crate::design_v11) occurrences: Vec<Occurrence>,
+    /// The scopes that are no feature of their own.
+    pub(in crate::design_v11) grouped: Vec<u32>,
 }
 
 pub(in crate::design_v11) struct Stated {
@@ -221,6 +223,7 @@ impl Document {
             body_tails: Vec::new(),
             definitions: Vec::new(),
             occurrences: Vec::new(),
+            grouped: Vec::new(),
         }
     }
 
@@ -362,6 +365,7 @@ impl Document {
             .records
             .design_parameter_scopes
             .iter()
+            .filter(|scope| !self.grouped.contains(&scope.record_index))
             .map(crate::record_ids::neutral_feature_id)
             .collect::<BTreeSet<_>>();
         let root = crate::tree::file_root_id();

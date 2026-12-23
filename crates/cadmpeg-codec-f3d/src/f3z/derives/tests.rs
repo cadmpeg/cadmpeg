@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{apply, link_features, link_timeline_item, Followed};
+use super::{apply, is_another_version, link_features, link_timeline_item, Followed, Source};
 use crate::design::decode::external_derive::DesignExternalDerive;
 use crate::design_v11::derived_context::source_selection;
 use crate::loss::F3dLossCode;
@@ -353,4 +353,85 @@ fn a_derive_note_states_the_file_name_of_a_stored_path() {
         notes[0]
     );
     assert!(!notes[0].contains("invented-account"), "{}", notes[0]);
+}
+
+#[test]
+fn the_records_of_one_document_in_two_members_take_the_member_that_the_version_settles() {
+    let conflict = Some("the tables of the deriving documents list different members".to_owned());
+    let by_asset = Some("it has the stored asset GUID".to_owned());
+    for (rows, path, assumed) in [
+        (
+            vec![("a.f3d", None), ("a.f3d", by_asset.clone())],
+            "a.f3d",
+            None,
+        ),
+        (
+            vec![("a.f3d", None), ("b.f3d", None)],
+            "a.f3d",
+            conflict.clone(),
+        ),
+        (
+            vec![("a.f3d", by_asset.clone()), ("b.f3d", None)],
+            "b.f3d",
+            conflict.clone(),
+        ),
+        (
+            vec![("a.f3d", None), ("b.f3d", by_asset.clone())],
+            "a.f3d",
+            conflict.clone(),
+        ),
+        (
+            vec![("a.f3d", by_asset.clone()), ("b.f3d", by_asset)],
+            "a.f3d",
+            conflict,
+        ),
+    ] {
+        let mut followed = Followed::default();
+        for (path, assumed) in rows {
+            let path = path.to_owned();
+            followed.join(definition(), Source { path, assumed });
+        }
+        let source = &followed.contexts[&definition()];
+        assert_eq!((source.path.as_str(), &source.assumed), (path, &assumed));
+    }
+}
+
+#[test]
+fn the_number_at_the_end_of_a_document_name_is_its_version() {
+    let context = |name: &str, version: Option<&str>| {
+        let mut record = cadmpeg_core::json!({
+            "id": "f3d:Design/BulkStream.dat:design-derived-context#40", "byte_offset": 40,
+            "record_index": 40, "ordinal": 1, "source_name": name, "scopes": []
+        });
+        if let Some(version) = version {
+            record["source_version_urn"] = version.into();
+        }
+        cadmpeg_core::serde_erase::json::from_value(record).unwrap()
+    };
+    for (name, version, stated, another) in [
+        ("Source v17", None, "urn:x?version=17", false),
+        ("Source v17", None, "urn:x?version=18", true),
+        ("Source v1 v17", None, "urn:x?version=1", true),
+        ("Source", None, "urn:x?version=18", false),
+        ("Source v17", None, "urn:x", false),
+        (
+            "Source v17",
+            Some("urn:x?version=3"),
+            "urn:x?version=3",
+            false,
+        ),
+        (
+            "Source v17",
+            Some("urn:x?version=17"),
+            "urn:y?version=17",
+            true,
+        ),
+    ] {
+        let context = context(name, version);
+        assert_eq!(
+            is_another_version(&context, stated),
+            another,
+            "{name} {stated}"
+        );
+    }
 }

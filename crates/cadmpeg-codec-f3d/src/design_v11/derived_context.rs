@@ -94,6 +94,8 @@ fn definition(context: &DesignDerivedContext) -> ProductDefinition {
 pub(crate) enum LinkSource {
     Elements(SetSelection),
     Document(ProductDefinitionId),
+    /// The document, and elements that the decoder does not state.
+    Unread(ProductDefinitionId),
 }
 
 /// The origin of a derived feature: a link to `source` that states no map.
@@ -102,15 +104,23 @@ pub(crate) fn derived_origin(
     associative: Option<bool>,
     native_ref: Option<Identity>,
 ) -> StoredOrigin {
+    let document = |definition| {
+        Some(DefinitionRef {
+            definition,
+            configuration: None,
+        })
+    };
     let (source, document) = match source {
         LinkSource::Elements(source) => (Some(source), None),
-        LinkSource::Document(definition) => (
-            None,
-            Some(DefinitionRef {
-                definition,
-                configuration: None,
-            }),
-        ),
+        LinkSource::Document(definition) => (None, document(definition)),
+        LinkSource::Unread(definition) => {
+            let source = SetSelection {
+                at: Anchor::Current,
+                picks: Picks::Unread,
+                native: None,
+            };
+            (Some(source), document(definition))
+        }
     };
     StoredOrigin::Linked(Box::new(Link {
         source,
@@ -183,59 +193,64 @@ pub(crate) fn source_selection(
     })
 }
 
-/// The source bodies that the derive operation `context` names for its scopes
-/// `led`, where each of them names one or more bodies with the source
-/// identity of the root component element and nothing else. Otherwise, what
-/// the link leaves unread of them.
-fn bodies(
-    context: &DesignDerivedContext,
-    led: &BTreeSet<u32>,
-) -> Result<SetSelection, &'static str> {
-    const UNREAD: &str = "the source bodies (the derive record names none for the feature)";
-    const PARTIAL: &str = "the source bodies (the derive record names none for a scope or for a reference of a scope)";
+/// What the derive operation names for its scopes.
+#[derive(Default)]
+struct Sources {
+    /// The bodies with the source identity of the root component element.
+    bodies: Vec<u64>,
+    /// The other elements that the record names.
+    held: BTreeSet<&'static str>,
+    /// What the record does not name.
+    absent: Option<&'static str>,
+}
+
+/// The source elements that the derive operation `context` names for its
+/// scopes `led`.
+fn sources(context: &DesignDerivedContext, led: &BTreeSet<u32>) -> Sources {
     let scopes = context
         .scopes
         .iter()
-        .filter(|scope| led.contains(&scope.scope_record_index))
-        .collect::<Vec<_>>();
-    let mut sources = scopes.iter().flat_map(|scope| &scope.sources);
-    if sources.all(Option::is_none) {
-        return Err(UNREAD);
-    }
-    let mut bodies = Vec::new();
+        .filter(|scope| led.contains(&scope.scope_record_index));
+    let mut sources = Sources::default();
+    let mut absent = false;
     for scope in scopes {
-        if scope.sources.is_empty() {
-            return Err(PARTIAL);
-        }
+        absent |= scope.sources.is_empty();
         for source in &scope.sources {
-            let source = source.as_ref().ok_or(PARTIAL)?;
-            match (source.kind, source.matches_source_identity) {
-                (DesignDerivedSourceKind::Body, Some(true)) => bodies.push(source.record_index),
-                (DesignDerivedSourceKind::Sketch, _) => {
-                    return Err("the source elements (the derive record names a sketch)");
+            let Some(source) = source else {
+                absent = true;
+                continue;
+            };
+            let held = match (source.kind, source.matches_source_identity) {
+                (DesignDerivedSourceKind::Body, Some(true)) => {
+                    if i64::try_from(source.record_index).is_ok() {
+                        sources.bodies.push(source.record_index);
+                        continue;
+                    }
+                    "a source body whose record index exceeds the range of a name"
                 }
-                (_, Some(false)) => {
-                    return Err(
-                        "the source bodies (the derive record names one with another source identity)",
-                    );
-                }
-                (_, None) => {
-                    return Err(
-                        "the source bodies (the derive record does not settle the document of one)",
-                    );
-                }
-            }
+                (DesignDerivedSourceKind::Sketch, _) => "a source sketch",
+                (_, Some(false)) => "a source body with another source identity",
+                (_, None) => "a source body whose document the derive record does not settle",
+            };
+            sources.held.insert(held);
         }
     }
-    source_selection(&bodies, &[], &definition_id(context))
-        .ok_or("the source bodies (the record index of one exceeds the range of a name)")
+    if sources.bodies.is_empty() && sources.held.is_empty() {
+        sources.absent = Some("the source bodies (the derive record names none for the feature)");
+    } else if absent {
+        sources.absent = Some("the source body of a scope or of a reference of a scope (the derive record names none)");
+    }
+    sources
 }
 
 /// The link that the decoder reads from a derive record.
 pub(super) struct Linked {
     pub(super) origin: StoredOrigin,
-    /// What the link leaves unread of the source.
-    pub(super) unread: Option<&'static str>,
+    /// What the link does not state of the source.
+    pub(super) unread: Vec<&'static str>,
+    /// The elements that the record names and that a selection of others
+    /// leaves out.
+    pub(super) unstated: Vec<&'static str>,
     /// The reading that no stored field settles.
     pub(super) assumed: String,
     /// The path of the field that states this reading.
@@ -246,23 +261,38 @@ pub(super) struct Linked {
 /// `context`: it names the document alone where the source bodies are unread.
 pub(super) fn linked(context: &DesignDerivedContext, led: &BTreeSet<u32>) -> Linked {
     let name = &context.source_name;
-    let (source, unread, assumed, field) = match bodies(context, led) {
-        Ok(bodies) => (
-            LinkSource::Elements(bodies),
-            None,
+    let definition = definition_id(context);
+    let Sources {
+        bodies,
+        held,
+        absent,
+    } = sources(context, led);
+    let mut unread = absent.into_iter().collect::<Vec<_>>();
+    let mut unstated = held.into_iter().collect::<Vec<_>>();
+    let (source, assumed, field) = if let Some(picks) = source_selection(&bodies, &[], &definition)
+    {
+        (
+            LinkSource::Elements(picks),
             format!("the document `{name}` that the derive record names is read as the source of the derive, and the bodies with the source identity of its root component as the source bodies (DR-4509)"),
             "value.origin.source",
-        ),
-        Err(unread) => (
-            LinkSource::Document(definition_id(context)),
-            Some(unread),
+        )
+    } else {
+        let source = if unstated.is_empty() {
+            LinkSource::Document(definition)
+        } else {
+            LinkSource::Unread(definition)
+        };
+        unread.append(&mut unstated);
+        (
+            source,
             format!("the document `{name}` that the derive record names is read as the source of the derive (DR-4509)"),
             "value.origin.document",
-        ),
+        )
     };
     Linked {
         origin: derived_origin(source, None, native_record_id(context.id.clone())),
         unread,
+        unstated,
         assumed,
         field,
     }
@@ -312,12 +342,11 @@ pub(super) fn link_items(
             losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
                 "feature {}: the design operation does not state {}.",
                 feature.id,
-                Vec::from_iter(
-                    link.unread
-                        .into_iter()
-                        .chain([UNREAD_FRAME, UNREAD_ASSOCIATIVITY])
-                )
-                .join(", ")
+                link.unread
+                    .into_iter()
+                    .chain([UNREAD_FRAME, UNREAD_ASSOCIATIVITY])
+                    .collect::<Vec<_>>()
+                    .join(", ")
             )));
             losses.push(
                 F3dLossCode::FeatureDerivedSourceAssumed
@@ -345,7 +374,7 @@ fn link_record(feature: &Feature) -> Option<&str> {
 
 /// Add the external definition of the document of each derive record that a
 /// feature of `ir` links to. Of the records that share a definition, the first
-/// gives its name, and a loss names each other name.
+/// gives its name, and a loss names each with another name or asset GUID.
 pub(super) fn define(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -363,21 +392,30 @@ pub(super) fn define(
         .iter()
         .filter(|context| named.contains(context.id.as_str()))
     {
-        let name = context.source_name.as_str();
         match known.entry(definition_id(context)) {
             Entry::Vacant(vacant) => {
-                vacant.insert(name);
+                vacant.insert(context);
                 ctx.charge_entities(1, "F3D derive source definition")?;
                 ir.model.product_definitions.push(definition(context));
             }
-            Entry::Occupied(first) if *first.get() != name => {
+            Entry::Occupied(first) => {
+                let first = *first.get();
+                let asset = first
+                    .source_asset
+                    .as_ref()
+                    .zip(context.source_asset.as_ref())
+                    .is_some_and(|(first, other)| !first.eq_ignore_ascii_case(other));
+                let other = match (first.source_name != context.source_name, asset) {
+                    (false, false) => continue,
+                    (true, false) => "another name",
+                    (false, true) => "another asset GUID",
+                    (true, true) => "another name and asset GUID",
+                };
                 losses.push(F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-                    "derive record {}: the document `{name}` has the stored version of the document `{}` and takes its name (DR-4509).",
-                    context.id,
-                    first.get()
+                    "derive record {}: the document `{}` has {other} than the document `{}` of the same stored version, and both are read as one (DR-4509).",
+                    context.id, context.source_name, first.source_name
                 )));
             }
-            Entry::Occupied(_) => {}
         }
     }
     Ok(())
@@ -406,25 +444,26 @@ pub(crate) fn unite(
     let definitions = &mut ir.model.product_definitions;
     let derives =
         |definition: &&ProductDefinition| definition.id.as_str().contains("derive:document#");
-    // The definitions of each document that the decode read, and the others.
-    let mut stated = [BTreeMap::<_, Vec<_>>::new(), BTreeMap::new()];
-    for definition in definitions.iter().filter(|row| !derives(row)) {
-        if let Some(identity) = identity(definition) {
-            let read = matches!(definition.storage, Storage::File { .. });
-            let [files, external] = &mut stated;
-            let held = if read { files } else { external };
-            held.entry(identity).or_default().push(&definition.id);
+    // The documents that the decode read go before the others.
+    let mut stated = BTreeMap::<_, Vec<_>>::new();
+    for read in [true, false] {
+        for definition in definitions
+            .iter()
+            .filter(|row| !derives(row) && matches!(row.storage, Storage::File { .. }) == read)
+        {
+            if let Some(identity) = identity(definition) {
+                stated.entry(identity).or_default().push(&definition.id);
+            }
         }
     }
     let mut united = BTreeMap::new();
     for definition in definitions.iter().filter(derives) {
         let held = members.get(&definition.id).or_else(|| {
-            let identity = identity(definition)?;
-            let held = stated.iter().find_map(|held| held.get(&identity))?;
+            let held = stated.get(&identity(definition)?)?;
             let (first, others) = held.split_first()?;
             if !others.is_empty() {
                 losses.push(F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-                    "{} definitions have the stored version of the derive source `{}`, and the derive links the first of them, {first} (DR-4509).",
+                    "{} definitions have the stored version of the derive source `{}`, and the derive links {first} (DR-4509).",
                     held.len(),
                     definition.source_name.as_deref().unwrap_or_default()
                 )));
