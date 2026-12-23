@@ -25,6 +25,19 @@ use crate::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 use crate::records::xref::XrefReference;
 use crate::xref::{self, XrefTable};
 
+/// The name that a merge message gives the member path `path`.
+fn member_message_name<'a>(
+    archive: &super::archive::ArchiveSession,
+    table: Option<&XrefTable>,
+    path: &'a str,
+) -> std::borrow::Cow<'a, str> {
+    let members = archive.members.keys().map(String::as_str);
+    xref::message_name(
+        path,
+        members.chain(table.into_iter().flat_map(XrefTable::paths)),
+    )
+}
+
 /// What the merge states beside the merged document.
 #[derive(Default)]
 pub(super) struct Stated {
@@ -394,10 +407,13 @@ impl MergeSession<'_, '_> {
         for placement in placements {
             let reference = placement.reference;
             let occurrence = placement.scope;
-            let label = xref::design_for(table, reference)
-                .map_or(reference.relative_path.as_str(), |design| {
-                    design.display_name.as_str()
-                });
+            let design = xref::design_for(table, reference);
+            let label = design.map_or(reference.relative_path.as_str(), |design| {
+                design.display_name.as_str()
+            });
+            let path_name =
+                member_message_name(self.archive, Some(table), reference.relative_path.as_str());
+            let message_label = design.map_or(&*path_name, |design| design.display_name.as_str());
             if self
                 .stack
                 .iter()
@@ -407,8 +423,7 @@ impl MergeSession<'_, '_> {
                     &mut parent_report.losses,
                     F3dLossCode::XrefCycle,
                     format_args!(
-                        "xref {label}: reference cycle through {}; the occurrence was not resolved",
-                        reference.relative_path
+                        "xref {message_label}: reference cycle through {path_name}; the occurrence was not resolved"
                     ),
                 );
                 continue;
@@ -449,8 +464,7 @@ impl MergeSession<'_, '_> {
                             &mut parent_report.losses,
                             F3dLossCode::XrefMemberMissing,
                             format_args!(
-                                "xref {label}: member {} is not present in the archive; the occurrence was not resolved",
-                                reference.relative_path
+                                "xref {message_label}: member {path_name} is not present in the archive; the occurrence was not resolved"
                             ),
                         );
                     }
@@ -631,8 +645,10 @@ impl MergeSession<'_, '_> {
                     )?;
                 }
                 for loss in &mut component_report.losses {
-                    loss.message =
-                        format!("xref {label}: {}", rescope_text(&loss.message, &occurrence));
+                    loss.message = format!(
+                        "xref {message_label}: {}",
+                        rescope_text(&loss.message, &occurrence)
+                    );
                     cadmpeg_ir::unknown::part::map_give_up(loss, |id| {
                         Ok(rescope_text(id, &occurrence))
                     })?;
@@ -709,8 +725,7 @@ impl MergeSession<'_, '_> {
                 .push((placement.parent.clone(), member.table.clone()));
             merged += descendants + 1;
             parent_report.notes.push(format!(
-                "xref {label}: merged {} as occurrence {occurrence} (shared definition; {descendants} nested occurrence(s))",
-                reference.relative_path
+                "xref {message_label}: merged {path_name} as occurrence {occurrence} (shared definition; {descendants} nested occurrence(s))"
             ));
         }
         Ok(merged)
@@ -747,7 +762,7 @@ impl MergeSession<'_, '_> {
         scope: &str,
     ) -> Result<Option<MemberDefinition>, CodecError> {
         let occurrence = scope.to_owned();
-        let label = path;
+        let name = member_message_name(self.archive, None, path);
         if self.failed.contains(path) {
             return Ok(None);
         }
@@ -776,7 +791,7 @@ impl MergeSession<'_, '_> {
                     &mut parent_report.losses,
                     F3dLossCode::XrefMemberMissing,
                     format_args!(
-                        "xref {label}: member {path} is not present in the archive; the occurrence was not resolved"
+                        "xref {name}: member {name} is not present in the archive; the occurrence was not resolved"
                     ),
                 );
             }
@@ -830,7 +845,7 @@ impl MergeSession<'_, '_> {
             body: mut component_report,
             source_fidelity: component_fidelity,
         } = component;
-        let definition = define_member(self.ctx, &mut component_ir, label, path)?;
+        let definition = define_member(self.ctx, &mut component_ir, path, path)?;
         self.linear_tolerances.insert(
             format!("{occurrence}@"),
             component_ir.tolerances.linear.get(),
@@ -940,7 +955,7 @@ impl MergeSession<'_, '_> {
             )?;
         }
         for loss in &mut component_report.losses {
-            loss.message = format!("xref {label}: {}", rescope_text(&loss.message, &occurrence));
+            loss.message = format!("xref {name}: {}", rescope_text(&loss.message, &occurrence));
             cadmpeg_ir::unknown::part::map_give_up(loss, |id| Ok(rescope_text(id, &occurrence)))?;
         }
         parent_report.losses.append(&mut component_report.losses);

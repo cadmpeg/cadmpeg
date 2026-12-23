@@ -18,6 +18,8 @@
 mod act_roles;
 mod cam;
 
+use std::borrow::Cow;
+
 use cadmpeg_core::decode::u64_from_index;
 
 use cadmpeg_ir::annotations::StreamHandle;
@@ -4195,8 +4197,8 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
                     .iter()
                     .any(|role| role == reference.neutron_role.as_str())
             })
-            .map_or("an unresolved target", |reference| {
-                reference.relative_path.as_str()
+            .map_or(Cow::Borrowed("an unresolved target"), |reference| {
+                table.message_name(reference.relative_path.as_str())
             });
         if failure.pose_unstated {
             push_loss_vec(
@@ -4238,7 +4240,8 @@ fn report_xref_placement_overrides(report: &mut DecodeBody, table: &crate::xref:
             F3dLossCode::XrefPlacementSuperseded,
             format_args!(
                 "{count} structured placement record(s) for external occurrence {} and role {} were superseded by scope-bound Component Insert carrier(s)",
-                reference.relative_path, reference.neutron_role
+                table.message_name(reference.relative_path.as_str()),
+                reference.neutron_role
             ),
         );
     }
@@ -4462,14 +4465,16 @@ fn apply_assembly_classification(
                 "xref {}: {} -> {} (lineage {}, version {}, {})",
                 reference.ordinal,
                 design.display_name,
-                design.target_file_name,
+                table.message_name(design.target_file_name.as_str()),
                 design.lineage_urn,
                 design.version_urn,
                 property_note
             )),
             None => report.notes.push(format!(
                 "xref {}: -> {} ({})",
-                reference.ordinal, reference.relative_path, property_note
+                reference.ordinal,
+                table.message_name(reference.relative_path.as_str()),
+                property_note
             )),
         }
     }
