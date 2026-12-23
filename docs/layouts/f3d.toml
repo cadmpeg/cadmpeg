@@ -45410,11 +45410,11 @@ size = 22
 note = "The specification states no field in this range."
 
 [[record.field]]
-name = "scalar_124"
+name = "start_fraction"
 offset = 124
 type = "f64"
 source = "spec"
-anchor = "an f64 at offset 124"
+anchor = "the start fraction as an f64 at offset 124"
 
 [[record.field]]
 name = "reference_count"

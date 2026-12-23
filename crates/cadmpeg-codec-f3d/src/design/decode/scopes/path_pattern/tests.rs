@@ -21,6 +21,7 @@ struct PathPatternFrame {
     marker: u8,
     distance_marker: [u8; 4],
     settings_tail: usize,
+    start_fraction: f64,
     start_parameter: f64,
     foreign_start_frame: bool,
 }
@@ -38,6 +39,7 @@ impl Default for PathPatternFrame {
             marker: 1,
             distance_marker: [0xff; 4],
             settings_tail: 0,
+            start_fraction: 0.5,
             start_parameter: 0.5,
             foreign_start_frame: false,
         }
@@ -68,7 +70,8 @@ fn path_pattern_frame(frame: PathPatternFrame) -> Vec<u8> {
     bytes.resize(settings_at + 79, 0);
     bytes.extend([frame.marker, frame.flip, 0, frame.symmetric]);
     push_marked_reference(&mut bytes, 333);
-    bytes.resize(settings_at + 132, 0);
+    bytes.resize(settings_at + 124, 0);
+    bytes.extend(frame.start_fraction.to_le_bytes());
     let references = |bytes: &mut Vec<u8>, count: u32| {
         bytes.extend(count.to_le_bytes());
         for _ in 0..count {
@@ -183,7 +186,9 @@ fn path_pattern_settings_read_the_settings_and_path_start_records() {
         assert!(settings_read.flipped.unwrap().value);
         assert!(!settings_read.path_oriented.unwrap().value);
         assert!(!settings_read.symmetric.unwrap().value);
-        assert!(!settings_read.reordered_owners);
+        assert!(!settings_read.reordered_owners && !settings_read.assumed_frame);
+        assert_eq!(settings_read.compute_option.unwrap().value, 2);
+        assert_eq!(settings_read.start_fraction.unwrap().value.get(), 0.5);
         assert_eq!(settings_read.path_group_record_index, Some(333));
         assert_eq!(settings_read.start_record_index, Some(319));
         assert_eq!(settings_read.start_frame_end, Some(524));
@@ -207,7 +212,8 @@ fn path_pattern_settings_read_the_settings_and_path_start_records() {
             })
             .unwrap();
             assert_eq!(read.total_extent.unwrap().value, distance_type == 1);
-            assert!(read.symmetric.unwrap().value);
+            assert_eq!(read.compute_option.unwrap().value, 2);
+            assert!(read.symmetric.unwrap().value && !read.assumed_frame);
         }
     }
     let members =
@@ -218,10 +224,36 @@ fn path_pattern_settings_read_the_settings_and_path_start_records() {
     assert_eq!(reordered.start_parameter.unwrap().value.get(), 0.5);
     let apart = members(vec![319, 331, 333, 341]);
     assert!(!apart.reordered_owners && apart.settings_record_index == Some(322));
+    // Records of 267 and 298 bytes keep the place of their controls when their
+    // owners or their lists do not agree with it.
     for unlinked in [vec![319, 341, 331, 333], vec![319, 333]] {
-        let read = members(unlinked);
-        assert!(read.start_parameter.is_some() && read.settings_record_index.is_none());
+        let fixed = members(unlinked.clone());
+        assert!(fixed.assumed_frame && !fixed.reordered_owners);
+        assert!(fixed.total_extent.is_some() && fixed.flipped.is_some());
+        let listed = PathPatternFrame {
+            references: 1,
+            ..PathPatternFrame::default()
+        };
+        let other_length = read(listed, &settings, &other, unlinked).unwrap();
+        assert!(other_length.start_parameter.is_some());
+        assert!(other_length.settings_record_index.is_none());
     }
+    let unclosed = valid(PathPatternFrame {
+        instances: 1,
+        settings_tail: 16,
+        ..PathPatternFrame::default()
+    })
+    .unwrap();
+    assert!(unclosed.assumed_frame && unclosed.total_extent.unwrap().value);
+    assert!(unclosed.flipped.unwrap().value && unclosed.path_oriented.is_some());
+    let long = PathPatternFrame {
+        settings_tail: 31,
+        ..PathPatternFrame::default()
+    };
+    let unclosed = read(long, &settings, &other, vec![319, 331, 341, 333]).unwrap();
+    assert!(unclosed.assumed_frame && unclosed.reordered_owners);
+    assert!(unclosed.total_extent.unwrap().value && unclosed.flipped.unwrap().value);
+    assert!(valid(long).is_some_and(|read| read.settings_record_index.is_none()));
     for frame in [
         PathPatternFrame {
             distance_type: 2,

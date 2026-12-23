@@ -1612,11 +1612,11 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 **Note.** Selections made by the every-name rule report `feature.extrude-face-recipe-every-name-assumed`.
 
-### DR-4065M. `Optimized` Compute option of a rectangular pattern
+### DR-4065M. `Optimized` Compute option of a pattern
 
-**Question.** How does the `Optimized` Compute option of a rectangular pattern differ on the wire from `Adjust`, and which stored instance differences depend on it?
+**Question.** How does the `Optimized` Compute option of a rectangular or path pattern differ on the wire from `Adjust`, and which stored instance differences depend on it?
 
-**Known.** A rectangular pattern stores a Compute option value representing `Optimized`. The decoder reads `Optimized` as the `Adjust` method because no separate neutral option distinguishes them.
+**Known.** A rectangular pattern and a path pattern store a Compute option value representing `Optimized`. The decoder reads `Optimized` as the `Adjust` method because no separate neutral option distinguishes them.
 
 **Need.** Three saves of the same rectangular pattern over a hole or extrusion with Compute set to `Optimized`, `Identical`, and `Adjust`, comparing the pattern scope bytes, Compute option word, and output instance faces.
 
@@ -3690,13 +3690,13 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Conflict.** None.
 
-### DR-290. First placement distance of a flipped path pattern
+### DR-290. Instance placement of a path pattern with a start point
 
-**Question.** What does the f64 at offset 94 of a path-pattern settings record encode when the flip flag is `1`?
+**Question.** Where does a path pattern whose start fraction is not zero put its second and later instances on each side of the seed, and its first instance on a curved path? What does the f64 at offset 94 of a path-pattern settings record encode when the flip flag is `1`?
 
-**Known.** `f3d.md` §3.1 "The path-pattern scope prefix names its settings record" gives the record. It states the value for flip flag `0`: the adjacent spacing minus the path length from the path start to the pattern start point. The decoder reads neither this value nor the start fraction at offset 124.
+**Known.** `f3d.md` §3.1 "The path-pattern scope prefix names its settings record" gives the record. It states the value for flip flag `0`: the adjacent spacing minus the path length from the path start to the pattern start point. It also gives the place of the first instance of each side on a straight path. For a start fraction other than zero the decoder keeps the count, the distance, the distance type, the flip flag, and the start fraction as `f3d:path_*` native options, states no pitch, and reports `feature.design-operand-omitted`. The decoder does not read the value at offset 94.
 
-**Need.** Saves of one path pattern with a start fraction other than zero that differ in the flip flag alone, with the two values compared against the instance positions.
+**Need.** A path pattern of four instances with start fraction 0.25 along a line, the same pattern along an arc, and the first one with the flip flag set, each with its instance positions.
 
 **Conflict.** None.
 
@@ -4497,15 +4497,15 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 ### DR-493. Partial PathPattern seed and placement semantics
 
-**Question.** Which native evidence distinguishes a feature index from a coincident topology identity in a role-`0x4` PathPattern seed? Does a settings record whose owners stand before the seed group place the instances by the same fields as the other records? On which side of the start point does a symmetric path pattern of an even count put its unpaired instance, and does a symmetric extent measure one side or both?
+**Question.** Which native evidence distinguishes a feature index from a coincident topology identity in a role-`0x4` PathPattern seed? Does a settings record whose owners stand before the seed group place the instances by the same fields as the other records? On which side of the start point does a symmetric path pattern of an even count put its unpaired instance, and does a symmetric extent measure one side or both? Where are the controls of a settings record whose lists do not end at the next indexed header?
 
-**Known.** Role-`0x4` seed members carry a 29-byte compact identity. When this identity is the record index of the scope of an earlier feature, the decoder states that feature as the seed; otherwise the seed keeps its native identity with `feature.design-operand-native`. Both readings report `feature.path-pattern-feature-seed-assumed`. Reordered references place count and distance owners before the seed group. The decoder reads such a record by the same fields and reports `feature.path-pattern-reordered-settings-assumed`. A marked path reference survives an unclosed group join with `feature.design-operand-omitted`. An unavailable start parameter reports `feature.design-operand-omitted`.
+**Known.** Role-`0x4` seed members carry a 29-byte compact identity. When this identity is the record index of the scope of an earlier feature, the decoder states that feature as the seed; otherwise the seed keeps its native identity with `feature.design-operand-native`. Both readings report `feature.path-pattern-feature-seed-assumed`. Reordered references place count and distance owners before the seed group. The decoder reads such a record by the same fields and reports `feature.path-pattern-reordered-settings-assumed`. A record of 267 bytes, or a reordered one of 298 bytes, can have lists that do not end at the next indexed header or owner references that do not agree with the scope reference table. The decoder reads its controls at offset 136 and reports `feature.path-pattern-settings-frame-assumed`. A marked path reference survives an unclosed group join with `feature.design-operand-omitted`. An unavailable start parameter reports `feature.design-operand-omitted`.
 
 **Need.** Independent feature and face seeds with colliding identity values, controlled edits that vary instance count and distribution in the reordered settings form, and symmetric path patterns with an even count, with the extent distance type, and with the flip flag.
 
 **Conflict.** A compact identity can also match a topology identity in the captured history.
 
-**Note.** DR-290 tracks the first placement distance at settings offset 94 of a flipped pattern. A symmetric pattern states its count as the total of both sides. Its extent stays `None`, the flip flag of a symmetric pattern stays the native option `f3d:path_flipped`, and `feature.design-operand-omitted` reports an even count and an extent. Unavailable placement controls report `feature.design-operand-omitted`.
+**Note.** DR-290 tracks the placement from a start point that is not the start of the path. A symmetric pattern states its count as the total of both sides. Its extent stays `None`, the flip flag of a symmetric pattern stays the native option `f3d:path_flipped`, and `feature.design-operand-omitted` reports an even count and an extent. Unavailable placement controls report `feature.design-operand-omitted`.
 
 ### DR-550. Captured component-position semantics and frame
 

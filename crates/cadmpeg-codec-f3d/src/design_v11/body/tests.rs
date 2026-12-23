@@ -38,6 +38,7 @@ use cadmpeg_ir::units::FinitePoint3;
 
 mod circular_spacing;
 mod named_delete_face;
+mod path_patterns;
 mod pipe;
 mod shell;
 mod split_compact_selection;
@@ -1345,6 +1346,14 @@ fn path_document(reordered_owners: bool) -> Document {
         flipped: located(true),
         path_oriented: located(false),
         symmetric: located(false),
+        compute_option: Some(Located {
+            value: 2,
+            offset: 0,
+        }),
+        start_fraction: Some(Located {
+            value: crate::test_support::real(0.0),
+            offset: 0,
+        }),
         path_group_record_index: Some(333),
         ..DesignPathPatternSettings::default()
     });
@@ -1359,6 +1368,18 @@ fn path_document(reordered_owners: bool) -> Document {
             ValueKind::Quantity(Quantity::LENGTH),
             ParameterValue::Number(crate::test_support::real(15.0)),
         )
+}
+
+/// The stored settings of the path pattern of `document`.
+fn path_settings(
+    document: &mut Document,
+) -> &mut crate::records::feature::patterns::DesignPathPatternSettings {
+    let DesignScopePayloadMut::PathPattern(Some(settings)) =
+        document.records.design_parameter_scopes[0].payload_mut()
+    else {
+        panic!("path pattern")
+    };
+    settings
 }
 
 /// The seed member stores the record index of the scope of an Extrude.
@@ -1398,11 +1419,7 @@ fn a_path_pattern_names_the_feature_that_its_seed_member_indexes() {
 fn a_symmetric_path_pattern_states_what_its_count_covers() {
     let stated = |count, total, flip| {
         let mut document = path_document(false);
-        let DesignScopePayloadMut::PathPattern(Some(settings)) =
-            document.records.design_parameter_scopes[0].payload_mut()
-        else {
-            panic!("path pattern")
-        };
+        let settings = path_settings(&mut document);
         for (flag, value) in [
             (&mut settings.symmetric, true),
             (&mut settings.total_extent, total),
@@ -1480,6 +1497,7 @@ fn an_unread_path_frame_reports_its_start_and_controls() {
         "the distance",
         "the side of the instances",
         "the orientation of the instances",
+        "the Compute option",
     ] {
         assert!(stated.lost(field), "missing {field}: {:?}", stated.losses);
     }

@@ -1309,6 +1309,9 @@ pub(crate) enum F3dLossCode {
     FeatureSurfaceBoundaryFlagRecordAssumed,
     FeaturePathPatternFeatureSeedAssumed,
     FeaturePathPatternReorderedSettingsAssumed,
+    /// The lists or the owner references of a path-pattern settings record do
+    /// not agree with the place at which its controls are read.
+    FeaturePathPatternSettingsFrameAssumed,
     /// A `SurfaceRuled` scope stores another property-block presence byte than
     /// `1`, and its controls are read where they fit.
     SurfaceRuledHeaderAssumed,
@@ -2543,6 +2546,9 @@ impl F3dLossCode {
             Self::FeaturePathPatternReorderedSettingsAssumed => {
                 "feature.path-pattern-reordered-settings-assumed"
             }
+            Self::FeaturePathPatternSettingsFrameAssumed => {
+                "feature.path-pattern-settings-frame-assumed"
+            }
             Self::SurfaceRuledHeaderAssumed => "feature.surface-ruled-header-assumed",
             Self::SurfaceRuledInputAssumed => "feature.surface-ruled-input-assumed",
             Self::FeatureThickenFlagsAssumed => "feature.thicken-flags-assumed",
@@ -3393,6 +3399,7 @@ impl F3dLossCode {
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
             | Self::FeaturePathPatternReorderedSettingsAssumed
+            | Self::FeaturePathPatternSettingsFrameAssumed
             | Self::SurfaceRuledHeaderAssumed
             | Self::SurfaceRuledInputAssumed
             | Self::FeatureThickenFlagsAssumed
@@ -4082,6 +4089,7 @@ impl F3dLossCode {
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
             | Self::FeaturePathPatternReorderedSettingsAssumed
+            | Self::FeaturePathPatternSettingsFrameAssumed
             | Self::SurfaceRuledHeaderAssumed
             | Self::SurfaceRuledInputAssumed
             | Self::FeatureThickenFlagsAssumed
@@ -4981,6 +4989,7 @@ mod tests {
                 "feature.surface-boundary-flag-record-assumed",
                 "feature.path-pattern-feature-seed-assumed",
                 "feature.path-pattern-reordered-settings-assumed",
+                "feature.path-pattern-settings-frame-assumed",
                 "feature.surface-ruled-header-assumed",
                 "feature.surface-ruled-input-assumed",
                 "feature.thicken-flags-assumed",

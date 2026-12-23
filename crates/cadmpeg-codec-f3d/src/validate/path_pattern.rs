@@ -58,38 +58,49 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
             .then_some(header.byte_offset)
         };
         let at = |base: u64, offset: usize| base.checked_add(u64_from_index(offset));
-        let settings_valid = match (
-            settings.settings_record_index,
-            settings.settings_byte_offset,
-        ) {
-            (Some(index), Some(offset)) => typed_header(index, PATH_PATTERN_SETTINGS_TYPE)
-                .filter(|base| *base == offset)
-                .is_some_and(|base| {
-                    settings.flipped.as_ref().is_none_or(|value| {
-                        Some(value.offset) == at(base, settings_layout::FLIPPED)
-                    }) && settings.path_oriented.as_ref().is_none_or(|value| {
-                        Some(value.offset) == at(base, settings_layout::PATH_ORIENTED)
-                    }) && settings.symmetric.as_ref().is_none_or(|value| {
-                        Some(value.offset) == at(base, settings_layout::SYMMETRIC)
-                    }) && settings.total_extent.as_ref().is_none_or(|value| {
+        let settings_valid =
+            match (
+                settings.settings_record_index,
+                settings.settings_byte_offset,
+            ) {
+                (Some(index), Some(offset)) => typed_header(index, PATH_PATTERN_SETTINGS_TYPE)
+                    .filter(|base| *base == offset)
+                    .is_some_and(|base| {
                         // The controls follow a counted list of references.
-                        at(base, settings_layout::LEN + controls_layout::DISTANCE_TYPE)
-                            .and_then(|first| value.offset.checked_sub(first))
-                            .is_some_and(|listed| {
-                                listed.is_multiple_of(u64_from_index(MARKED_REFERENCE_LEN))
-                            })
-                    })
-                }),
-            (None, None) => {
-                settings.flipped.is_none()
-                    && settings.path_oriented.is_none()
-                    && settings.symmetric.is_none()
-                    && settings.total_extent.is_none()
-                    && settings.path_group_record_index.is_none()
-                    && !settings.reordered_owners
-            }
-            _ => false,
-        };
+                        let control = |offset: u64, field: usize| {
+                            at(base, settings_layout::LEN + field)
+                                .and_then(|first| offset.checked_sub(first))
+                                .is_some_and(|listed| {
+                                    listed.is_multiple_of(u64_from_index(MARKED_REFERENCE_LEN))
+                                })
+                        };
+                        settings.flipped.as_ref().is_none_or(|value| {
+                            Some(value.offset) == at(base, settings_layout::FLIPPED)
+                        }) && settings.path_oriented.as_ref().is_none_or(|value| {
+                            Some(value.offset) == at(base, settings_layout::PATH_ORIENTED)
+                        }) && settings.symmetric.as_ref().is_none_or(|value| {
+                            Some(value.offset) == at(base, settings_layout::SYMMETRIC)
+                        }) && settings.start_fraction.as_ref().is_none_or(|value| {
+                            Some(value.offset) == at(base, settings_layout::START_FRACTION)
+                        }) && settings.total_extent.as_ref().is_none_or(|value| {
+                            control(value.offset, controls_layout::DISTANCE_TYPE)
+                        }) && settings.compute_option.as_ref().is_none_or(|value| {
+                            control(value.offset, controls_layout::COMPUTE_OPTION)
+                        })
+                    }),
+                (None, None) => {
+                    settings.flipped.is_none()
+                        && settings.path_oriented.is_none()
+                        && settings.symmetric.is_none()
+                        && settings.total_extent.is_none()
+                        && settings.path_group_record_index.is_none()
+                        && settings.compute_option.is_none()
+                        && settings.start_fraction.is_none()
+                        && !settings.reordered_owners
+                        && !settings.assumed_frame
+                }
+                _ => false,
+            };
         let start_base = settings
             .start_record_index
             .and_then(|index| typed_header(index, PATH_PATTERN_START_TYPE));

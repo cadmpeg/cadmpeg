@@ -13131,7 +13131,7 @@ Parsed by:
 | 82 | 1 | `symmetric` | `u8` | little | spec | the symmetric flag at offset 82 |
 | 83 | 11 | `path_group_reference` | `bytes[11]` | little | spec | a marked reference to the path group at offset 83 |
 | 94 | 8 | `scalar_94` | `f64` | little | spec | an f64 at offset 94 |
-| 124 | 8 | `scalar_124` | `f64` | little | spec | an f64 at offset 124 |
+| 124 | 8 | `start_fraction` | `f64` | little | spec | the start fraction as an f64 at offset 124 |
 | 132 | 4 | `reference_count` | `u32` | little | spec | a u32 reference count at offset 132 |
 
 Unstated regions:

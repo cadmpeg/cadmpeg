@@ -9,9 +9,9 @@ use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{feature, operation, picks, scalar, wire};
 use crate::F3dCodec;
 
-/// The run of the path pattern of a corpus file, its orientation, and the
-/// number of picks of its path. The seed is the second Extrude.
-fn path_run(bytes: &[u8], count: f64, pitch: f64) -> (serde_json::Value, String, usize) {
+/// The IR of a corpus file whose path pattern has the second Extrude as its
+/// seed and the Adjust method, and whether a loss names its start point.
+fn path_pattern(bytes: &[u8]) -> (serde_json::Value, bool) {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
@@ -23,6 +23,13 @@ fn path_run(bytes: &[u8], count: f64, pitch: f64) -> (serde_json::Value, String,
     assert!(!charged(
         F3dLossCode::FeaturePathPatternReorderedSettingsAssumed
     ));
+    assert!(!charged(
+        F3dLossCode::FeaturePathPatternSettingsFrameAssumed
+    ));
+    let start = losses.iter().any(|loss| {
+        loss.code == F3dLossCode::FeatureDesignOperandOmitted.kind()
+            && loss.message.contains("a start point that is not the start")
+    });
     let ir = wire(result.ir());
     let pattern = operation(feature(&ir, "PathPattern1"), "pattern");
     assert_eq!(pattern["seeds"]["kind"], "features", "{pattern}");
@@ -31,42 +38,46 @@ fn path_run(bytes: &[u8], count: f64, pitch: f64) -> (serde_json::Value, String,
     };
     assert_eq!(seed["target"]["kind"], "feature_result", "{seed}");
     assert_eq!(seed["target"]["value"], feature(&ir, "Extrude2")["id"]);
-    let layout = &pattern["layout"];
-    assert_eq!(layout["kind"], "path", "{pattern}");
-    let layout = &layout["value"];
-    let spacing = &layout["run"]["spacing"];
-    assert_eq!(spacing["kind"], "pitch", "{layout}");
-    assert_eq!(scalar(&ir, &spacing["value"]["count"]), count);
-    assert_eq!(scalar(&ir, &spacing["value"]["pitch"]), pitch);
-    (
-        layout["run"]["sides"].clone(),
-        layout["orientation"]["kind"]
-            .as_str()
-            .expect("an orientation")
-            .to_owned(),
-        picks(&layout["path"]).len(),
-    )
+    assert_eq!(pattern["seeds"]["method"]["kind"], "adjust", "{pattern}");
+    assert_eq!(pattern["layout"]["kind"], "path", "{pattern}");
+    (ir, start)
 }
 
 #[test]
 fn a_path_pattern_of_four_instances_follows_its_path() {
-    let (sides, orientation, path) = path_run(
-        include_bytes!("../../../../corpus/f3d/path_pattern_oriented.f3d"),
-        4.0,
-        15.0,
-    );
-    assert_eq!(sides["kind"], "one");
-    assert_eq!((orientation.as_str(), path), ("follow", 2));
+    let (ir, start) = path_pattern(include_bytes!(
+        "../../../../corpus/f3d/path_pattern_oriented.f3d"
+    ));
+    assert!(!start);
+    let layout = &operation(feature(&ir, "PathPattern1"), "pattern")["layout"]["value"];
+    let spacing = &layout["run"]["spacing"];
+    assert_eq!(spacing["kind"], "pitch", "{layout}");
+    assert_eq!(scalar(&ir, &spacing["value"]["count"]), 4.0);
+    assert_eq!(scalar(&ir, &spacing["value"]["pitch"]), 15.0);
+    assert_eq!(layout["run"]["sides"]["kind"], "one", "{layout}");
+    assert_eq!(layout["orientation"]["kind"], "follow", "{layout}");
+    assert_eq!(picks(&layout["path"]).len(), 2);
 }
 
+/// The built body has its holes 5 mm from the seed on each side: the distance
+/// of 10 mm less the 15 mm from the start of the path to the start point.
 #[test]
-fn a_symmetric_path_pattern_counts_the_instances_of_both_sides() {
-    let (sides, orientation, path) = path_run(
-        include_bytes!("../../../../corpus/f3d/path_pattern_symmetric.f3d"),
-        3.0,
-        10.0,
-    );
-    assert_eq!(sides["kind"], "symmetric");
-    assert_eq!(sides["value"]["count"], "total", "{sides}");
-    assert_eq!((orientation.as_str(), path), ("fixed", 1));
+fn a_symmetric_path_pattern_from_a_start_point_states_no_pitch() {
+    let (ir, start) = path_pattern(include_bytes!(
+        "../../../../corpus/f3d/path_pattern_symmetric.f3d"
+    ));
+    assert!(start);
+    let pattern = operation(feature(&ir, "PathPattern1"), "pattern");
+    let layout = &pattern["layout"]["value"];
+    let run = &layout["run"];
+    assert_eq!(run["spacing"]["kind"], "native", "{layout}");
+    assert_eq!(run["spacing"]["value"], "f3d:path_spacing", "{layout}");
+    assert_eq!(run["sides"]["kind"], "symmetric", "{layout}");
+    assert_eq!(run["sides"]["value"]["count"], "total", "{layout}");
+    assert_eq!(layout["orientation"]["kind"], "fixed", "{layout}");
+    assert_eq!(picks(&layout["path"]).len(), 1);
+    let option = |name: &str| scalar(&ir, &pattern["native_options"][name]["value"]);
+    assert_eq!(option("f3d:path_count"), 3.0);
+    assert_eq!(option("f3d:path_distance"), 10.0);
+    assert_eq!(option("f3d:path_start_fraction"), 0.5);
 }

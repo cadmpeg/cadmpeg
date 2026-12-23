@@ -298,34 +298,12 @@ pub(super) fn rectangular(
                     ),
                 );
             }
-            let option = distribution.compute_option.value;
-            match (&mut seeds, option) {
-                (PatternSeeds::Features { method, .. }, 1) => {
-                    *method = Some(PatternMethod::Identical);
-                }
-                (PatternSeeds::Features { method, .. }, 2) => {
-                    *method = Some(PatternMethod::Adjust { against: None });
-                }
-                (PatternSeeds::Features { method, .. }, 0) => {
-                    *method = Some(PatternMethod::Adjust { against: None });
-                    source.assume(
-                        F3dLossCode::FeaturePatternOptimizedComputeAssumed,
-                        "the stored Compute option is Optimized, and the pattern is read as the Adjust method",
-                    );
-                }
-                (PatternSeeds::Bodies { .. }, _) => {
-                    source_settings.insert(
-                        cadmpeg_ir::codec_name!("f3d:compute_option"),
-                        NativeOption::Integer(Dimension::Literal(i64::from(option))),
-                    );
-                }
-                _ => {
-                    native_options.insert(
-                        cadmpeg_ir::codec_name!("f3d:compute_option"),
-                        NativeOption::Integer(Dimension::Literal(i64::from(option))),
-                    );
-                }
-            }
+            state_compute_option(
+                distribution.compute_option.value,
+                &mut seeds,
+                [&mut native_options, &mut source_settings],
+                source,
+            );
             for key in &distribution.suppressed.value {
                 match suppressed_instance(stored, *key) {
                     Some(index) => instances.push(InstanceOverride {
@@ -343,6 +321,38 @@ pub(super) fn rectangular(
         pattern.source_settings = source_settings;
     }
     Some(operation)
+}
+
+/// State a stored Compute option as the method of feature seeds. For face seeds
+/// it is a native option, and for body seeds a source setting.
+pub(super) fn state_compute_option(
+    option: u32,
+    seeds: &mut PatternSeeds,
+    [native_options, source_settings]: [&mut NativeOptions; 2],
+    source: &mut Source<'_>,
+) {
+    let options = match (seeds, option) {
+        (PatternSeeds::Features { method, .. }, 1) => {
+            *method = Some(PatternMethod::Identical);
+            return;
+        }
+        (PatternSeeds::Features { method, .. }, 0 | 2) => {
+            *method = Some(PatternMethod::Adjust { against: None });
+            if option == 0 {
+                source.assume(
+                    F3dLossCode::FeaturePatternOptimizedComputeAssumed,
+                    "the stored Compute option is Optimized, and the pattern is read as the Adjust method",
+                );
+            }
+            return;
+        }
+        (PatternSeeds::Bodies { .. }, _) => source_settings,
+        _ => native_options,
+    };
+    options.insert(
+        cadmpeg_ir::codec_name!("f3d:compute_option"),
+        NativeOption::Integer(Dimension::Literal(i64::from(option))),
+    );
 }
 
 /// The instance that a stored key suppresses: an odd position of a symmetric

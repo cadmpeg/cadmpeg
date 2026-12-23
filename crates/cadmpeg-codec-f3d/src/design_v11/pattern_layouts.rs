@@ -17,10 +17,11 @@ use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::units::FinitePoint3;
 
 use super::body::{input, Source, MM_PER_CM};
+use super::pattern::state_compute_option;
 use super::read;
 use crate::loss::F3dLossCode;
 use crate::records::feature::mirror::DesignMirrorConstruction;
@@ -521,10 +522,27 @@ pub(super) fn path(
     let flipped = read(|stored| &stored.flipped);
     let oriented = read(|stored| &stored.path_oriented);
     let symmetric = read(|stored| &stored.symmetric);
+    let start_fraction = stored
+        .and_then(|stored| stored.start_fraction.as_ref())
+        .map(|fraction| fraction.value);
+    // Instances are placed from the start point, and a `Path` run starts at the
+    // seed. The two agree where the start point is the start of the path.
+    let displaced = start_fraction.map_or(total.is_some(), |fraction| fraction != FiniteReal::ZERO);
     if stored.is_some_and(|stored| stored.reordered_owners) {
         source.assume(
             F3dLossCode::FeaturePathPatternReorderedSettingsAssumed,
             "the settings are read from the payload although the parameter owners of the scope are in another order",
+        );
+    }
+    if stored.is_some_and(|stored| stored.assumed_frame) {
+        source.assume(
+            F3dLossCode::FeaturePathPatternSettingsFrameAssumed,
+            "the settings are read at fixed places although the lists or the owner references of their record do not agree with them",
+        );
+    }
+    if displaced {
+        source.unstated(
+            "the placement of the instances from a start point that is not the start of the path",
         );
     }
     for (held, operand) in [
@@ -540,13 +558,15 @@ pub(super) fn path(
             source.unstated(operand);
         }
     }
+    if let Some(flipped) =
+        flipped.filter(|flipped| displaced || (*flipped && symmetric == Some(true)))
+    {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("f3d:path_flipped"),
+            NativeOption::Bool(Dimension::Literal(flipped)),
+        );
+    }
     let sides = if symmetric == Some(true) {
-        if flipped == Some(true) {
-            native_options.insert(
-                cadmpeg_ir::codec_name!("f3d:path_flipped"),
-                NativeOption::Bool(Dimension::Literal(true)),
-            );
-        }
         if total == Some(true) {
             source.unstated("the extent on each side of the run");
         }
@@ -558,7 +578,7 @@ pub(super) fn path(
             extent: None,
         })
     } else {
-        flipped.map(|flipped| {
+        flipped.filter(|_| !displaced).map(|flipped| {
             if flipped {
                 RunSides::Against
             } else {
@@ -574,7 +594,7 @@ pub(super) fn path(
         }
     });
     let spacing = match total {
-        Some(total) => {
+        Some(total) if !displaced => {
             let count = count.map(Dimension::Parameter);
             let distance = distance.map(Dimension::Parameter);
             if total {
@@ -589,7 +609,19 @@ pub(super) fn path(
                 }
             }
         }
-        None => {
+        _ => {
+            native_options.extend(total.map(|total| {
+                (
+                    cadmpeg_ir::codec_name!("f3d:path_total_extent"),
+                    NativeOption::Bool(Dimension::Literal(total)),
+                )
+            }));
+            native_options.extend(start_fraction.map(|fraction| {
+                (
+                    cadmpeg_ir::codec_name!("f3d:path_start_fraction"),
+                    NativeOption::Real(Dimension::Literal(fraction)),
+                )
+            }));
             native_options.extend(count.map(|count| {
                 (
                     cadmpeg_ir::codec_name!("f3d:path_count"),
@@ -633,7 +665,7 @@ pub(super) fn path(
         })
         .collect::<Option<Vec<_>>>()
         .filter(|_| seeds.role() == DesignOperandRole::BODIES_A);
-    let seeds = match identities {
+    let mut seeds = match identities {
         Some(identities) => {
             source.assume(
                 F3dLossCode::FeaturePathPatternFeatureSeedAssumed,
@@ -654,5 +686,19 @@ pub(super) fn path(
         }
         None => group_seeds(Some(seeds), source),
     };
-    Some(pattern(seeds, layout, Vec::new(), native_options))
+    let mut source_settings = NativeOptions::new();
+    match stored.and_then(|stored| stored.compute_option.as_ref()) {
+        Some(option) => state_compute_option(
+            option.value,
+            &mut seeds,
+            [&mut native_options, &mut source_settings],
+            source,
+        ),
+        None => source.unstated("the Compute option"),
+    }
+    let mut operation = pattern(seeds, layout, Vec::new(), native_options);
+    if let FeatureOperation::Pattern(pattern) = &mut operation {
+        pattern.source_settings = source_settings;
+    }
+    Some(operation)
 }

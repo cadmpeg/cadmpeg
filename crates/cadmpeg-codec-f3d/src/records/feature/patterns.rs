@@ -1600,6 +1600,10 @@ pub(crate) struct DesignPathPatternSettings {
     #[doc = "The scope reference table places both parameter owners before its seed group."]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) reordered_owners: bool,
+    /// The controls are read directly after the fixed settings, and the lists or
+    /// the owner references of the record do not agree with this place.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) assumed_frame: bool,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -1641,6 +1645,20 @@ pub(crate) struct DesignPathPatternSettings {
         deserialize_with = "deserialize_path_pattern_symmetric"
     )]
     pub(crate) symmetric: Option<Located<bool>>,
+    /// Compute option: `0` Optimized, `1` Identical, `2` Adjust.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_path_pattern_compute_option"
+    )]
+    pub(crate) compute_option: Option<Located<u32>>,
+    /// Position of the pattern start point as a fraction of the path length.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_path_pattern_start_fraction"
+    )]
+    pub(crate) start_fraction: Option<Located<FiniteReal>>,
     /// Path group named by the settings record.
     #[serde(
         default,
@@ -1693,6 +1711,18 @@ cadmpeg_core::named_optional_field!(
     deserialize_path_pattern_symmetric,
     Located<bool>,
     "symmetric"
+);
+
+cadmpeg_core::named_optional_field!(
+    deserialize_path_pattern_compute_option,
+    Located<u32>,
+    "compute_option"
+);
+
+cadmpeg_core::named_optional_field!(
+    deserialize_path_pattern_start_fraction,
+    Located<FiniteReal>,
+    "start_fraction"
 );
 
 cadmpeg_core::named_optional_field!(

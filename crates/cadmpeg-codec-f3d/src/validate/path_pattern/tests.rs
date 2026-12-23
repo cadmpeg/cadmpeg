@@ -9,6 +9,7 @@ use crate::records::identity::Located;
 fn settings() -> DesignPathPatternSettings {
     DesignPathPatternSettings {
         reordered_owners: false,
+        assumed_frame: false,
         settings_record_index: Some(322),
         settings_byte_offset: Some(1_000),
         total_extent: Some(Located {
@@ -26,6 +27,14 @@ fn settings() -> DesignPathPatternSettings {
         symmetric: Some(Located {
             value: false,
             offset: 1_082,
+        }),
+        compute_option: Some(Located {
+            value: 2,
+            offset: 1_144,
+        }),
+        start_fraction: Some(Located {
+            value: cadmpeg_ir::scalar::FiniteReal::ZERO,
+            offset: 1_124,
         }),
         path_group_record_index: Some(333),
         start_record_index: Some(319),
@@ -147,6 +156,12 @@ fn path_pattern_settings_link_their_typed_records_and_offsets() {
             "{offset}"
         );
     }
+    let mut moved_compute = settings();
+    moved_compute.compute_option.as_mut().unwrap().offset = 1_143;
+    assert_eq!(finding_count(&native(moved_compute, vec![319, 333], 3)), 1);
+    let mut moved_fraction = settings();
+    moved_fraction.start_fraction.as_mut().unwrap().offset = 1_125;
+    assert_eq!(finding_count(&native(moved_fraction, vec![319, 333], 3)), 1);
     let mut moved_side = settings();
     moved_side.symmetric.as_mut().unwrap().offset = 1_083;
     assert_eq!(finding_count(&native(moved_side, vec![319, 333], 3)), 1);

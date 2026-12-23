@@ -11853,6 +11853,8 @@ pub(crate) mod path_pattern_settings {
     pub(crate) const SYMMETRIC: usize = 82;
     /// Offset of `path_group_reference` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const PATH_GROUP_REFERENCE: usize = 83;
+    /// Offset of `start_fraction` (`f64`, little-endian). Spec §Assembly operands.
+    pub(crate) const START_FRACTION: usize = 124;
     /// Offset of `reference_count` (`u32`, little-endian). Spec §Assembly operands.
     pub(crate) const REFERENCE_COUNT: usize = 132;
 }
@@ -11865,6 +11867,8 @@ pub(crate) mod path_pattern_settings {
 /// Offsets are relative to the end of the counted references of path_pattern_settings. The instance entries follow at offset 25.
 /// ```
 pub(crate) mod path_pattern_controls {
+    /// Offset of `compute_option` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const COMPUTE_OPTION: usize = 8;
     /// Offset of `distance_type_marker` (`bytes[4]`). Spec §Assembly operands.
     pub(crate) const DISTANCE_TYPE_MARKER: usize = 16;
     /// Offset of `distance_type` (`u8`). Spec §Assembly operands.
