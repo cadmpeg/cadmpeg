@@ -26,6 +26,9 @@ use super::{
     InputReference, Length, LossNote, Members, PickTarget, Picks, Selection, Stating,
 };
 
+/// Slack on a stored full turn, for an angle a unit conversion rounds.
+const FULL_TURN_TOLERANCE_DEGREES: f64 = 1.0e-9;
+
 /// The design pattern of `read`, and whether a stored operand is not in it.
 /// `None` where its seeds or its layout have no statement.
 pub(super) fn state(
@@ -309,7 +312,19 @@ impl Layout<'_> {
 
     fn polar(&mut self, read: &ReadPolar) -> Option<CircularLayout> {
         let angle = |degrees: f64| Angle::new(degrees.to_radians());
-        let spacing = self.spacing(read.spacing.as_ref(), read.count, ("Angle", ""), angle)?;
+        let spacing = match &read.spacing {
+            // A whole turn has one gap per instance: the last instance is not
+            // on the first, so the angle is not the first-to-last span.
+            Some(ReadSpacing::Extent(stored))
+                if read.count > 1
+                    && (stored.get() - 360.0).abs() <= FULL_TURN_TOLERANCE_DEGREES =>
+            {
+                Spacing::Fit {
+                    count: Some(self.dimension("Occurrences", read.count, f64::from(read.count))),
+                }
+            }
+            spacing => self.spacing(spacing.as_ref(), read.count, ("Angle", ""), angle)?,
+        };
         Some(CircularLayout {
             axis: Construction {
                 inputs: self.reference(&read.reference),

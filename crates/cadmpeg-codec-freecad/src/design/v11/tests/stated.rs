@@ -1097,15 +1097,13 @@ fn polar(mode: i64, occurrences: i64, spacings: &[f64]) -> Value {
 }
 
 #[test]
-fn a_whole_turn_is_divided_as_it_is_stored() {
+fn a_whole_turn_fits_its_instances_into_the_turn() {
     let spacing = polar(0, 15, &[-1.0; 14]);
-    assert_eq!(spacing["kind"], json!("span"));
-    for (name, stored) in [("count", "Occurrences"), ("span", "Angle")] {
-        assert_eq!(
-            spacing["value"][name]["value"],
-            json!(format!("fcstd:design:parameter#Pattern:{stored}"))
-        );
-    }
+    assert_eq!(spacing["kind"], json!("fit"));
+    assert_eq!(
+        spacing["value"]["count"]["value"],
+        json!("fcstd:design:parameter#Pattern:Occurrences")
+    );
 }
 
 #[test]
