@@ -579,7 +579,7 @@ fn work_plane_feature_name_supports_typed_references_and_skips_origin_planes() {
     bulk.extend_from_slice(&406u64.to_le_bytes());
     bulk.resize(constructed_offset + 130, 0);
     crate::test_support::lp_utf16(&mut bulk, "12_406");
-    push_typed_ref(&mut bulk, 12, "A7AEA631-985B-4DD1-8CE2-DE2C14B54081");
+    push_typed_ref(&mut bulk, 12, "A8635B5F-1E2C-45FD-8BA9-0173B0FEB75E");
     bulk.extend_from_slice(&2u32.to_le_bytes());
     bulk.extend_from_slice(&[0; 5]);
     push_typed_ref(&mut bulk, 407, "D869265F-F339-4751-A066-91D30F81FF08");
@@ -706,7 +706,7 @@ fn work_plane_bind_feature_names_handles_metadata_mismatch_without_failing() {
     crate::test_support::lp_utf16(&mut bulk, "12_406");
     bulk.push(1);
     bulk.extend_from_slice(&12u64.to_le_bytes());
-    crate::test_support::lp_ascii(&mut bulk, "A7AEA631-985B-4DD1-8CE2-DE2C14B54081");
+    crate::test_support::lp_ascii(&mut bulk, "A8635B5F-1E2C-45FD-8BA9-0173B0FEB75E");
     bulk.extend_from_slice(&[0, 0]);
     bulk.extend_from_slice(&2u32.to_le_bytes());
     bulk.extend_from_slice(&[0; 5]);
